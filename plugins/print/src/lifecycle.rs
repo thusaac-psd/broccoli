@@ -9,9 +9,9 @@
 use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 
-/// A claim that has not reached `done` or `failed` within this many seconds
-/// belongs to a station that died, and any station may claim the job again.
-/// Until another station does, the original station may still report on it.
+/// A claim that has not reported `printing` within this many seconds belongs
+/// to a station that died, and any station may claim the job again. Until
+/// another station does, the original station may still report on it.
 pub const CLAIM_LEASE_SECS: i64 = 600;
 
 /// One allowed source of a move: the state it leaves and the condition the job
@@ -138,16 +138,18 @@ impl Change<'_> {
                 ],
                 Canceled,
             ),
-            Change::Reprint => (&[always!(Done), always!(Failed)], Pending),
-            Change::Pin { .. } => (&[always!(Pending), always!(Done), always!(Failed)], Pending),
-            Change::Claim { .. } => (
-                &[
-                    always!(Pending),
-                    lease_expired!(Claimed),
-                    lease_expired!(Printing),
-                ],
-                Claimed,
+            // A job stuck in `printing` past its lease (its station died, or
+            // its report was lost) waits for staff to send it again, since it
+            // may well be on paper. One still within its lease is printing.
+            Change::Reprint => (
+                &[always!(Done), always!(Failed), lease_expired!(Printing)],
+                Pending,
             ),
+            Change::Pin { .. } => (&[always!(Pending), always!(Done), always!(Failed)], Pending),
+            // A lapsed claim that never started printing goes back to any
+            // station. One that reported `printing` has reached a printer, so
+            // it is never taken over: a second station would print it again.
+            Change::Claim { .. } => (&[always!(Pending), lease_expired!(Claimed)], Claimed),
             Change::Report { report, .. } => match report {
                 StationReport::Printing => (&[always!(Claimed)], Printing),
                 StationReport::Done => (&[always!(Claimed), always!(Printing)], Done),
@@ -229,15 +231,60 @@ impl Change<'_> {
                 let status = format!("status = {}", p.bind(edge.from.as_str()));
                 match edge.when {
                     When::Always => status,
-                    When::LeaseExpired => format!(
-                        "({status} AND claimed_at <= NOW() - ({}::int * INTERVAL '1 second'))",
-                        p.bind(CLAIM_LEASE_SECS)
-                    ),
+                    When::LeaseExpired => format!("({status} AND {})", lease_expired_sql(p)),
                 }
             })
             .collect::<Vec<_>>()
             .join(" OR ")
     }
+}
+
+/// Whether the job's claim is older than [`CLAIM_LEASE_SECS`], as SQL.
+pub fn lease_expired_sql(p: &mut Params) -> String {
+    format!(
+        "COALESCE(claimed_at <= NOW() - ({}::int * INTERVAL '1 second'), false)",
+        p.bind(CLAIM_LEASE_SECS)
+    )
+}
+
+/// A move staff make on a job from the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StaffMove {
+    Approve,
+    Cancel,
+    Reprint,
+    Pin,
+}
+
+impl StaffMove {
+    const ALL: [StaffMove; 4] = [Self::Approve, Self::Cancel, Self::Reprint, Self::Pin];
+
+    fn change(self) -> Change<'static> {
+        match self {
+            Self::Approve => Change::Approve,
+            Self::Cancel => Change::Cancel,
+            Self::Reprint => Change::Reprint,
+            Self::Pin => Change::Pin { printer: None },
+        }
+    }
+}
+
+/// The staff moves the edge table lets a job in `status` take now, given
+/// whether its claim's lease expired, so the queue offers only those.
+pub fn staff_moves(status: JobStatus, lease_expired: bool) -> Vec<StaffMove> {
+    StaffMove::ALL
+        .into_iter()
+        .filter(|m| {
+            m.change().edge().0.iter().any(|edge| {
+                edge.from == status
+                    && match edge.when {
+                        When::Always => true,
+                        When::LeaseExpired => lease_expired,
+                    }
+            })
+        })
+        .collect()
 }
 
 /// Whether a job may print on one of `printers`, an SQL list of printer
@@ -324,13 +371,33 @@ mod tests {
     fn requeueing_moves_never_bypass_approval_or_revive_canceled_or_in_flight_jobs() {
         let pin = Change::Pin { printer: None };
         for change in [Change::Reprint, pin] {
-            for from in [PendingApproval, Canceled, Claimed, Printing] {
+            for from in [PendingApproval, Canceled, Claimed] {
                 assert!(!allowed(change, from), "{change:?} from {from:?}");
             }
         }
+        assert!(!allowed(pin, Printing));
+        let resend = Change::Reprint.edge().0.iter().find(|e| e.from == Printing);
+        assert_eq!(
+            resend.map(|e| e.when),
+            Some(When::LeaseExpired),
+            "a job still printing is never sent again"
+        );
         assert!(allowed(Change::Reprint, Done));
         assert!(allowed(Change::Reprint, Failed));
         assert!(allowed(pin, Pending));
+    }
+
+    #[test]
+    fn the_queue_offers_exactly_the_moves_the_table_allows() {
+        use StaffMove::*;
+        assert_eq!(staff_moves(PendingApproval, false), vec![Approve, Cancel]);
+        assert_eq!(staff_moves(Pending, false), vec![Cancel, Pin]);
+        assert_eq!(staff_moves(Claimed, true), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, false), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, true), vec![Cancel, Reprint]);
+        assert_eq!(staff_moves(Done, false), vec![Reprint, Pin]);
+        assert_eq!(staff_moves(Failed, false), vec![Cancel, Reprint, Pin]);
+        assert_eq!(staff_moves(Canceled, true), vec![]);
     }
 
     #[test]
@@ -350,14 +417,22 @@ mod tests {
 
     #[test]
     fn only_a_claim_takes_over_a_held_job_and_only_once_its_lease_expired() {
-        for status in [Claimed, Printing] {
-            let claim = Change::Claim {
-                station: "s",
-                printer: "main",
-            };
-            let edge = claim.edge().0.iter().find(|e| e.from == status);
-            assert_eq!(edge.map(|e| e.when), Some(When::LeaseExpired));
-        }
+        let claim = Change::Claim {
+            station: "s",
+            printer: "main",
+        };
+        let edge = claim.edge().0.iter().find(|e| e.from == Claimed);
+        assert_eq!(edge.map(|e| e.when), Some(When::LeaseExpired));
+    }
+
+    #[test]
+    fn a_job_that_reached_a_printer_is_never_claimed_again_but_staff_can_resend_it() {
+        let claim = Change::Claim {
+            station: "s",
+            printer: "main",
+        };
+        assert!(!claim.edge().0.iter().any(|e| e.from == Printing));
+        assert!(allowed(Change::Reprint, Printing));
     }
 
     #[test]

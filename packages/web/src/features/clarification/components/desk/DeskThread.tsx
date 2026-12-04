@@ -1,3 +1,4 @@
+import { useServerNow } from '@broccoli/web-sdk/api';
 import type {
   Clarification,
   ClarificationReply,
@@ -26,7 +27,13 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { foldReplies, isAskerReply, needsAnswer } from '../../queue';
+import {
+  claimNeedsRenewal,
+  foldReplies,
+  isAskerReply,
+  liveClaimant,
+  needsAnswer,
+} from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import type { AnswerDraft } from './answer-draft';
 import { AnswerComposer } from './AnswerComposer';
@@ -49,7 +56,7 @@ export function DeskThread({
   sending,
   onClaim,
   onResolve,
-  onTogglePublic,
+  onSetPublic,
   onBack,
 }: {
   contestId: number;
@@ -62,7 +69,7 @@ export function DeskThread({
   sending: boolean;
   onClaim: (claimed: boolean) => void;
   onResolve: (resolved: boolean) => void;
-  onTogglePublic: (replyId: number) => void;
+  onSetPublic: (replyId: number, isPublic: boolean) => void;
   /** Back to the list, on a phone where the list and thread take turns. */
   onBack: () => void;
 }) {
@@ -71,8 +78,11 @@ export function DeskThread({
   const isQuestion = c.clarification_type === 'question';
   const isAnnouncement = c.clarification_type === 'announcement';
   const isMessage = c.clarification_type === 'direct_message';
-  const claimedByOther = c.claimed_by != null && c.claimed_by !== viewerId;
-  const claimedByMe = c.claimed_by === viewerId;
+  // A claim left behind by a judge who closed the desk lapses, and the
+  // question is free again.
+  const now = useServerNow(30_000);
+  const claimant = liveClaimant(c, now);
+  const claimedByOther = claimant != null && claimant !== viewerId;
 
   // A claim this pane made and the judge left without answering is given
   // back, so the question does not sit claimed by someone who moved on.
@@ -85,9 +95,26 @@ export function DeskThread({
       if (claimedHere.current) releaseRef.current(false);
     };
   }, [c.id]);
+  // Only another judge's claim ends this pane's: its own claim, even one
+  // past the lapse, is still the one to give back.
+  const heldByMe = c.claimed_by === viewerId;
   useEffect(() => {
-    if (!claimedByMe) claimedHere.current = false;
-  }, [claimedByMe]);
+    if (!heldByMe) claimedHere.current = false;
+  }, [heldByMe]);
+  // Drafting renews this judge's ageing claim once per claim, so it never
+  // lapses while they write.
+  const renewedFor = useRef<string | null>(null);
+  const onDraft = (value: AnswerDraft) => {
+    onDraftChange(value);
+    if (
+      isQuestion &&
+      claimNeedsRenewal(c, viewerId, now) &&
+      renewedFor.current !== c.claimed_at
+    ) {
+      renewedFor.current = c.claimed_at ?? null;
+      claim();
+    }
+  };
 
   // A long back-and-forth folds its middle, keeping the question's first
   // answer and the latest messages in view.
@@ -98,7 +125,7 @@ export function DeskThread({
       key={r.id}
       reply={r}
       fromAsker={isAskerReply(c, r)}
-      onTogglePublic={() => onTogglePublic(r.id)}
+      onTogglePublic={() => onSetPublic(r.id, !r.is_public)}
     />
   );
 
@@ -254,7 +281,7 @@ export function DeskThread({
           <AnswerComposer
             contestId={contestId}
             draft={draft}
-            onChange={onDraftChange}
+            onChange={onDraft}
             onSend={() => {
               claimedHere.current = false;
               onSend();
@@ -273,8 +300,15 @@ export function DeskThread({
                 : t('clarification.send')
             }
             onFirstInput={() => {
-              if (isQuestion && c.claimed_by == null) claim();
+              if (isQuestion && (claimant == null || heldByMe)) claim();
             }}
+            blockedReason={
+              isQuestion && claimedByOther
+                ? t('clarification.desk.takeOverToAnswer', {
+                    name: c.claimed_by_name ?? '',
+                  })
+                : undefined
+            }
           />
         </div>
       )}

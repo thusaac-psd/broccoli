@@ -23,7 +23,7 @@ use tracing::instrument;
 // `render_threads`, which renders it only through the kernel's
 // `fetch_visible_batch` (`visibility::host_rules::decide_clarification`) and
 // masks it with `into_masked_json`. `reply_clarification`/
-// `toggle_reply_public`/`resolve_clarification` are write paths on a single
+// `set_reply_public`/`resolve_clarification` are write paths on a single
 // clarification the caller must already be the admin, author, or recipient
 // of (asserted inline, since "is a party to this thread" has no
 // `Resource::Clarification` read-decision equivalent) - the
@@ -51,7 +51,7 @@ use crate::extractors::path::AppPath;
 use crate::models::clarification::*;
 use crate::services::shared_reads::{self, Kept, Unserved};
 use crate::state::AppState;
-use crate::utils::contest::{find_contest, require_contest_participant};
+use crate::utils::contest::{find_contest, require_contest_participant, require_contest_started};
 use crate::utils::rate_limit;
 use crate::utils::soft_delete::{SoftDeletable, find_active_child};
 use crate::visibility::{Action, Resource, ResourceScope, Subject, VisibilityKernel};
@@ -658,6 +658,12 @@ pub async fn create_clarification(
     if !is_admin {
         let contest = find_contest(&state.db, contest_id).await?;
         require_contest_participant(&state.db, &auth_user, &contest).await?;
+        // Before the start nobody but staff names a problem: which ids the
+        // contest holds is as hidden as the problems themselves, and a
+        // found-or-not answer would reveal it.
+        if payload.problem_id.is_some() {
+            require_contest_started(&auth_user, &contest, state.clock.now())?;
+        }
         rate_limit::admit_clarification(&state.mq, auth_user.user_id).await?;
     }
 
@@ -806,7 +812,7 @@ pub async fn reply_clarification(
     let txn = state.db.begin().await?;
 
     // Only admins may publish a reply to ALL participants - the same gate the
-    // create path and toggle_reply_public enforce. A non-admin author/recipient
+    // create path and set_reply_public enforce. A non-admin author/recipient
     // may reply, but their supplied `is_public` is forced false; otherwise they
     // could broadcast arbitrary content to every participant. A reply is only
     // ever shown under its question, so a public reply publishes the question.
@@ -858,30 +864,32 @@ pub async fn reply_clarification(
 
 #[utoipa::path(
     post,
-    path = "/{clarification_id}/replies/{reply_id}/toggle-public",
+    path = "/{clarification_id}/replies/{reply_id}/public",
     tag = "Clarifications",
-    operation_id = "toggleReplyPublic",
-    summary = "Toggle a reply's public visibility",
-    description = "Requires `contest:manage` permission. Publishes a private reply, which also publishes its question, or makes a public reply private again. \
-                   A question stays public once published.",
+    operation_id = "setReplyPublic",
+    summary = "Publish a reply or make it private",
+    description = "Requires `contest:manage` permission. Sets whether a reply is public: publishing a private reply also publishes its question. \
+                   Setting the visibility a reply already has changes nothing. A question stays public once published.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("clarification_id" = i32, Path, description = "Clarification ID"),
         ("reply_id" = i32, Path, description = "Reply ID"),
     ),
+    request_body = SetReplyPublicRequest,
     responses(
-        (status = 200, description = "Reply visibility toggled", body = ClarificationReplyResponse),
+        (status = 200, description = "The reply, with the visibility asked for", body = ClarificationReplyResponse),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Reply or Clarification not found (NOT_FOUND)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user))]
-pub async fn toggle_reply_public(
+#[instrument(skip(state, auth_user, payload))]
+pub async fn set_reply_public(
     auth_user: AuthUser,
     State(state): State<AppState>,
     AppPath((contest_id, clarification_id, reply_id)): AppPath<(i32, i32, i32)>,
+    AppJson(payload): AppJson<SetReplyPublicRequest>,
 ) -> Result<Json<ClarificationReplyResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
 
@@ -902,7 +910,7 @@ pub async fn toggle_reply_public(
         .await?
         .ok_or_else(|| AppError::NotFound("Reply not found".into()))?;
 
-    let new_is_public = !reply.is_public;
+    let new_is_public = payload.is_public;
     let thread_public = parent.is_public || new_is_public;
     let (thread_author, thread_recipient) = (parent.author_id, parent.recipient_id);
     let mut active: clarification_reply::ActiveModel = reply.into();
@@ -1080,12 +1088,35 @@ pub async fn claim_clarification(
     // question another judge has since taken over leaves that claim alone.
     // The condition is in the UPDATE, so a takeover that lands meanwhile is
     // never overwritten.
+    //
+    // A claim lands only on a question still unresolved when it writes: an
+    // answer that resolves it meanwhile clears the claim, and a claim
+    // written after it would show the resolved question as taken.
     let model = if payload.claimed {
-        let mut active: clarification::ActiveModel = existing.into();
-        active.claimed_by = Set(Some(auth_user.user_id));
-        active.claimed_at = Set(Some(now));
-        active.updated_at = Set(now);
-        active.update(&state.db).await?
+        let claimed = clarification::Entity::update_many()
+            .col_expr(
+                clarification::Column::ClaimedBy,
+                Expr::value(Some(auth_user.user_id)),
+            )
+            .col_expr(clarification::Column::ClaimedAt, Expr::value(Some(now)))
+            .col_expr(clarification::Column::UpdatedAt, Expr::value(now))
+            .filter(clarification::Column::Id.eq(existing.id))
+            .filter(clarification::Column::Resolved.eq(false))
+            .exec(&state.db)
+            .await?;
+        if claimed.rows_affected == 0 {
+            return Err(AppError::Validation(
+                "Only an unresolved question can be claimed".into(),
+            ));
+        }
+        find_active_child::<contest::Entity, clarification::Entity, _, _>(
+            &state.db,
+            clarification::Column::ContestId,
+            contest_id,
+            clarification_id,
+            "Clarification",
+        )
+        .await?
     } else {
         clarification::Entity::update_many()
             .col_expr(

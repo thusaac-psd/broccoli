@@ -5,6 +5,7 @@ import { buildAdminJobsQueryParams } from '../lib/adminJobsQuery';
 import type {
   AdminJobsQuery,
   ArbitraryJobInput,
+  JobContest,
   ListResponse,
   PagedResponse,
   PrintJob,
@@ -44,6 +45,9 @@ export function usePrintApi() {
       reprintJob: (id: number) =>
         api.post(`${ROUTES}/admin/jobs/${id}/reprint`),
       cancelJob: (id: number) => api.post(`${ROUTES}/admin/jobs/${id}/cancel`),
+
+      listJobContests: () =>
+        api.get<ListResponse<JobContest>>(`${ROUTES}/admin/contests`),
 
       listStations: () =>
         api.get<ListResponse<PrintStation>>(`${ROUTES}/admin/stations`),

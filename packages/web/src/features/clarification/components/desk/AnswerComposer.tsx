@@ -23,6 +23,7 @@ export function AnswerComposer({
   canResolve = true,
   textareaRef,
   onFirstInput,
+  blockedReason,
 }: {
   contestId: number;
   draft: AnswerDraft;
@@ -37,12 +38,19 @@ export function AnswerComposer({
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   /** Called on the first keystroke into an empty box (to claim the question). */
   onFirstInput?: () => void;
+  /**
+   * Why sending waits, shown beside the button: another judge is answering
+   * this question and has to be taken over first, so two answers never
+   * cross.
+   */
+  blockedReason?: string;
 }) {
   const { t } = useTranslation();
   const publishId = useId();
   const resolveId = useId();
   const length = draft.content.trim().length;
-  const canSend = isSendableMessage(draft.content) && !sending;
+  const canSend =
+    isSendableMessage(draft.content) && !sending && blockedReason === undefined;
 
   const send = () => {
     if (canSend) onSend();
@@ -147,6 +155,11 @@ export function AnswerComposer({
           {sending ? t('clarification.sending') : sendLabel}
         </Button>
       </div>
+      {blockedReason !== undefined && (
+        <p className="text-right text-xs text-muted-foreground">
+          {blockedReason}
+        </p>
+      )}
     </div>
   );
 }

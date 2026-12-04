@@ -1,3 +1,4 @@
+import { useServerNow } from '@broccoli/web-sdk/api';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input } from '@broccoli/web-sdk/ui';
@@ -19,6 +20,7 @@ import {
   ANSWER_MANY_MAX,
   DESK_VIEWS,
   type DeskView,
+  liveClaimant,
   needsAnswer,
 } from '../../queue';
 import { ListPager } from '../ListPager';
@@ -78,6 +80,7 @@ export function DeskQueue({
   view,
   items,
   selectedId,
+  pickedId,
   onSelect,
   checked,
   onToggleCheck,
@@ -94,6 +97,8 @@ export function DeskQueue({
   view: DeskView;
   items: readonly Clarification[];
   selectedId: number | null;
+  /** The thread the reader picked, which the list pages to; none while the first thread opens on its own. */
+  pickedId: number | null;
   onSelect: (id: number) => void;
   checked: ReadonlySet<number>;
   onToggleCheck: (id: number) => void;
@@ -110,14 +115,16 @@ export function DeskQueue({
   listKey: string;
 }) {
   const { t } = useTranslation();
+  const now = useServerNow(30_000);
   // A contest's "all" view can hold thousands of threads: the list shows a
   // page at a time, and follows J and K onto the next page.
-  const selectedAt = items.findIndex((c) => c.id === selectedId);
-  const { page, setPage, start } = useListPage(
+  const pickedAt = items.findIndex((c) => c.id === pickedId);
+  const { page, setPage, start, pickedPage, moved } = useListPage(
     items.length,
     PAGE,
     listKey,
-    selectedAt,
+    pickedId,
+    pickedAt,
   );
   const shown = items.slice(start, start + PAGE);
   const full = checked.size >= ANSWER_MANY_MAX;
@@ -221,9 +228,21 @@ export function DeskQueue({
               onToggleCheck={() => onToggleCheck(c.id)}
               checkDisabled={full && !checked.has(c.id)}
               viewerId={viewerId}
+              now={now}
             />
           ))}
         </ul>
+      )}
+      {/* The list keeps its page when other judges' answers move rows, so
+          the open question can slide onto another page: say where it went. */}
+      {moved && (
+        <button
+          type="button"
+          className="shrink-0 border-t px-3 py-1.5 text-left text-xs text-primary hover:underline"
+          onClick={() => setPage(pickedPage)}
+        >
+          {t('clarification.desk.openMoved', { page: pickedPage + 1 })}
+        </button>
       )}
       <ListPager
         page={page}
@@ -247,6 +266,7 @@ function QueueRow({
   onToggleCheck,
   checkDisabled,
   viewerId,
+  now,
 }: {
   clarification: Clarification;
   problem: ProblemChoice | undefined;
@@ -256,6 +276,8 @@ function QueueRow({
   onToggleCheck: () => void;
   checkDisabled: boolean;
   viewerId: number;
+  /** The server clock, which says whether a claim has lapsed. */
+  now: number;
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLLIElement>(null);
@@ -266,6 +288,7 @@ function QueueRow({
   const isQuestion = c.clarification_type === 'question';
   const waiting = needsAnswer(c);
   const last = c.replies.at(-1);
+  const claimant = liveClaimant(c, now);
   return (
     <li
       ref={ref}
@@ -334,19 +357,19 @@ function QueueRow({
         <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
           {c.content}
         </p>
-        {(c.claimed_by != null || (last && !waiting && isQuestion)) && (
+        {(claimant != null || (last && !waiting && isQuestion)) && (
           <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-            {c.claimed_by != null && (
+            {claimant != null && (
               <span
                 className={cn(
                   'inline-flex items-center gap-1 rounded px-1 py-0.5',
-                  c.claimed_by === viewerId
+                  claimant === viewerId
                     ? 'bg-primary/10 text-primary'
                     : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
                 )}
               >
                 <Hand className="h-3 w-3" />
-                {c.claimed_by === viewerId
+                {claimant === viewerId
                   ? t('clarification.desk.claimedByYou')
                   : t('clarification.desk.claimedBy', {
                       name: c.claimed_by_name ?? '',

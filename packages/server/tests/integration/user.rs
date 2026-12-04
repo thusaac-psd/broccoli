@@ -496,6 +496,52 @@ mod role_management {
         assert!(roles.contains(&json!("contestant")));
     }
 
+    /// The venue roles ship built in, since roles are not created through
+    /// the API: a runner holds only `contest:assist`, and a judge runs
+    /// contests without managing users.
+    #[tokio::test]
+    async fn the_venue_roles_ship_with_their_permissions() {
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("super_admin", "securepass", "admin")
+            .await;
+        let permissions = |role: &'static str| {
+            let app = &app;
+            let admin_token = &admin_token;
+            async move {
+                let res = app
+                    .get_with_token(&routes::role_permissions(role), admin_token)
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                let mut names: Vec<String> = res
+                    .body
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p.as_str().unwrap().to_owned())
+                    .collect();
+                names.sort();
+                names
+            }
+        };
+        assert_eq!(permissions("runner").await, ["contest:assist"]);
+        assert_eq!(
+            permissions("judge").await,
+            [
+                "contest:assist",
+                "contest:manage",
+                "submission:rejudge",
+                "submission:view_all"
+            ]
+        );
+
+        let judge = app
+            .create_user_with_role("venue_judge", "securepass", "judge")
+            .await;
+        let res = app.get_with_token(routes::USERS, &judge).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+    }
+
     #[tokio::test]
     async fn admin_can_manage_role_permissions() {
         let app = TestApp::spawn().await;

@@ -22,8 +22,9 @@ import { AlertCircle, Loader2, Printer, Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useParams } from 'react-router';
 
+import { useAnnouncePrinted } from './hooks/useAnnouncePrinted';
 import { usePrintApi } from './hooks/usePrintApi';
-import { announcePrinted, printFailure } from './lib/send';
+import { printFailure } from './lib/send';
 
 /** Languages a print job can be highlighted as, by their proper names. */
 const LANGUAGES: { value: string; name?: string }[] = [
@@ -38,7 +39,19 @@ const LANGUAGES: { value: string; name?: string }[] = [
   { value: 'text' },
 ];
 
-export function PrintToolbarButton() {
+interface Props {
+  /** The editor's open file, which the dialog opens with. */
+  file?: { filename: string; content: string };
+  /** The editor's language id. */
+  language?: string;
+}
+
+/** The print language for an editor language id: its own, or plain text. */
+function printLanguage(id: string | undefined): string {
+  return LANGUAGES.some((l) => l.value === id) ? (id as string) : 'text';
+}
+
+export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const api = usePrintApi();
@@ -47,6 +60,7 @@ export function PrintToolbarButton() {
   const problemId = params.problemId ? Number(params.problemId) : undefined;
 
   const dialog = useAsyncDialog();
+  const printed = useAnnouncePrinted();
   const [filename, setFilename] = useState('print.txt');
   const [language, setLanguage] = useState('cpp');
   const [source, setSource] = useState('');
@@ -69,7 +83,7 @@ export function PrintToolbarButton() {
         language,
         source,
       });
-      announcePrinted(result, t);
+      printed(result);
       setSource('');
     });
   };
@@ -85,7 +99,15 @@ export function PrintToolbarButton() {
         className="gap-1.5"
         title={t('print.action.printCode')}
         aria-label={t('print.action.printCode')}
-        onClick={() => dialog.onOpenChange(true)}
+        onClick={() => {
+          // The dialog opens on the code in the editor.
+          if (file?.content.trim()) {
+            setFilename(file.filename);
+            setLanguage(printLanguage(editorLanguage));
+            setSource(file.content);
+          }
+          dialog.onOpenChange(true);
+        }}
       >
         <Printer className="h-4 w-4" />
         <span className="hidden sm:inline">{t('print.action.print')}</span>

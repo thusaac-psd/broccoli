@@ -437,16 +437,24 @@ pub async fn lock_participant_window<C: sea_orm::ConnectionTrait>(
     // key anyway; taking it here, before the participant's row, keeps the
     // order of `set_start_offset` and `remove_participant` (contest row
     // `FOR UPDATE`, then the participant's), so the two never deadlock.
-    contest::Entity::find_by_id(contest.id)
+    //
+    // The row the lock returns is the one checked: a pause or resume takes
+    // the row `FOR UPDATE`, so it either committed before this lock and its
+    // pause is seen here, or it waits until this write commits and reads
+    // its clock after `at`. `contest` was read before the lock and may
+    // predate a pause.
+    let locked = contest::Entity::find_by_id(contest.id)
         .lock(LockType::KeyShare)
         .one(txn)
-        .await?;
+        .await?
+        .ok_or_else(|| AppError::NotFound("Contest not found".into()))?;
+    require_contest_running(auth_user, &locked, at)?;
     let offset = contest_user::Entity::find_by_id((contest.id, auth_user.user_id))
         .lock_shared()
         .one(txn)
         .await?
         .map_or(0, |r| r.start_offset_seconds);
-    participant_window(contest, offset, at)
+    participant_window(&locked, offset, at)
 }
 
 /// A contestant's own submit window: from their start, the contest's start

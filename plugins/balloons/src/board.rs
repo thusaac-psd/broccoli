@@ -224,6 +224,30 @@ pub fn contest(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkEr
     }))
 }
 
+/// A contest a runner may work: open now (activated and not deactivated),
+/// newest first. Whether it uses balloons is its config's to say.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct VenueRow {
+    pub id: i32,
+    pub title: String,
+}
+
+/// The contests open now, newest first, at most [`MAX_VENUES`]. A runner
+/// holds `contest:assist`, not a registration, so this reads the contests
+/// itself rather than through the host's contest list.
+pub fn open_contests(host: &Host) -> Result<Vec<VenueRow>, SdkError> {
+    let sql = format!(
+        "SELECT id, title FROM contest \
+         WHERE deleted_at IS NULL AND activate_time <= now() \
+           AND (deactivate_time IS NULL OR deactivate_time > now()) \
+         ORDER BY id DESC LIMIT {MAX_VENUES}"
+    );
+    host.db.query(&sql)
+}
+
+/// The most open contests the runners' contest list reads.
+pub const MAX_VENUES: i64 = 200;
+
 /// A problem of the contest and its balloon.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ProblemRow {
@@ -500,8 +524,9 @@ pub fn roster(host: &Host, contest_id: i32, named: usize) -> Result<Roster, SdkE
 pub enum Move {
     /// Take waiting balloons to deliver.
     Claim,
-    /// Put claimed balloons back in the queue.
-    Release,
+    /// Put claimed balloons the runner holds back in the queue, and, with
+    /// `force`, ones another runner holds.
+    Release { force: bool },
     /// Hand balloons over: waiting ones, ones the runner holds, and, with
     /// `force`, ones another runner holds.
     Deliver { force: bool },
@@ -578,15 +603,22 @@ fn move_sql(
             ),
             solving,
         ),
-        Move::Release => (
+        // Only the holder's own claim unless forced, so a release retried or
+        // sent from a stale page never takes back a balloon another runner
+        // has claimed since.
+        Move::Release { force } => (
             format!(
                 "WITH {} \
                  DELETE FROM balloon b USING want w \
                  WHERE b.contest_id = $1 AND b.user_id = w.user_id AND b.problem_id = w.problem_id \
-                   AND b.state = 'claimed'",
+                   AND b.state = 'claimed' AND ({force} OR b.runner_id = $3)",
                 want(2)
             ),
-            vec![Value::from(contest_id), items_json(items)],
+            vec![
+                Value::from(contest_id),
+                items_json(items),
+                Value::from(runner),
+            ],
         ),
         Move::Undeliver => (
             format!(

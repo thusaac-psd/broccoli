@@ -259,6 +259,9 @@ impl<'a, C: ConnectionTrait> DlqService<'a, C> {
 
         let messages = query
             .order_by_desc(dead_letter_message::Column::LastFailedAt)
+            // One transaction dead-letters many units at once, all failed
+            // at the same instant: the id keeps each page's rows its own.
+            .order_by_desc(dead_letter_message::Column::Id)
             .offset(window.offset())
             .limit(window.limit())
             .all(self.conn)

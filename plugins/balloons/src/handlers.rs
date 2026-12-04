@@ -770,10 +770,24 @@ pub fn handle_summary(
     })
 }
 
+/// The contests open now that use balloons, for a runner to pick from: a
+/// runner is not registered in them, so the host's contest list leaves a
+/// private one out.
+pub fn handle_venues(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    req.require_user_id()?;
+    let mut data = Vec::new();
+    for contest in board::open_contests(host)? {
+        if config::load(host, contest.id)?.enabled {
+            data.push(contest);
+        }
+    }
+    ok(serde_json::json!({ "data": data }))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MoveRequest {
     pub items: Vec<Item>,
-    /// Deliver a balloon another runner holds.
+    /// Deliver, or put back, a balloon another runner holds.
     #[serde(default)]
     pub force: bool,
 }
@@ -840,7 +854,7 @@ pub fn handle_release(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |_| Move::Release)
+    handle_move(host, req, |body| Move::Release { force: body.force })
 }
 
 pub fn handle_deliver(
@@ -1481,6 +1495,44 @@ mod tests {
                 color_name: "x".repeat(MAX_COLOR_NAME_CHARS + 1),
             }])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn a_runner_is_offered_the_open_contests_that_use_balloons() {
+        use std::collections::HashMap;
+        let host = Host::mock();
+        host.db.queue_query_result(serde_json::json!([
+            { "id": 9, "title": "Finals" },
+            { "id": 4, "title": "Warmup" },
+        ]));
+        host.config.seed(
+            "contest",
+            "9",
+            config::NAMESPACE,
+            serde_json::json!({ "enabled": true }),
+        );
+        let req = PluginHttpRequest {
+            method: "GET".into(),
+            path: String::new(),
+            params: HashMap::new(),
+            query: HashMap::new(),
+            headers: HashMap::new(),
+            body: None,
+            auth: Some(PluginHttpAuth {
+                user_id: 3,
+                username: "runner".into(),
+                roles: vec![],
+                permissions: vec!["contest:assist".into()],
+            }),
+            contest: None,
+            problem_id: None,
+            viewer: None,
+        };
+        let resp = handle_venues(&host, &req).unwrap();
+        assert_eq!(
+            resp.body.unwrap()["data"],
+            serde_json::json!([{ "id": 9, "title": "Finals" }])
         );
     }
 }

@@ -46,6 +46,7 @@ export interface UseServerTableOptions<T> {
   pollEveryMs?: number;
   state?: ControlledServerTableState;
   onPageChange?: (page: number) => void;
+  /** Told every search change, whether or not `state` controls the table. */
   onSearchChange?: (search: string) => void;
   onSortChange?: (
     sortBy: string | undefined,
@@ -134,10 +135,8 @@ export function useServerTable<T>({
 
   const setSearch = useCallback(
     (nextSearch: string) => {
-      if (state) {
-        onSearchChange?.(nextSearch);
-        return;
-      }
+      onSearchChange?.(nextSearch);
+      if (state) return;
       setInternalSearch(nextSearch);
       setInternalPage(1);
     },

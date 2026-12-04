@@ -21,10 +21,11 @@ volunteer sets things up once before the contest, and runners only need the
 
 Runners need the `contest:assist` permission. It lets them work the balloon
 queue and nothing else, so they cannot change the contest or read submissions.
-Admins have it already. For volunteers, open **Users**, then **Roles &
-Permissions**, create a role such as `runner` with `contest:assist`, and give it
-to each runner's account. Whoever sets balloons up needs `contest:manage` as
-well as `contest:assist`.
+Admins have it already. For volunteers, open **Users** and give each runner's
+account the built-in `runner` role, which holds `contest:assist` and nothing
+more. Whoever sets balloons up needs `contest:manage` as well: the built-in
+`judge` role has both. Permissions are not per contest, so a judge can manage
+every contest on the server.
 
 ### Turn on balloons
 
@@ -64,8 +65,10 @@ explains. A team with no seat still gets its balloons, and its row shows
 
 ## Run balloons
 
-Open **Balloons** in the contest sidebar. The number next to it is how many
-balloons are waiting. If you cover one room, pick it at the top right. The page
+Open **Balloons** in the main sidebar and pick the contest: it lists every open
+contest that uses balloons, including private ones you are not registered in.
+Inside the contest, the number next to **Balloons** is how many balloons are
+waiting. If you cover one room, pick it at the top right. The page
 remembers your choice.
 
 ### Take balloons from the queue

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::lifecycle::{JobStatus, StationReport};
+use crate::lifecycle::{JobStatus, StaffMove, StationReport};
 
 // Mirror the client's default rendering so the server max_pages guard predicts
 // the real page count. The client still enforces its own hard limit.
@@ -94,9 +94,18 @@ pub struct JobRow {
     pub room: Option<String>,
     #[serde(default)]
     pub seat: Option<String>,
+    /// The title of the job's contest.
+    #[serde(default)]
+    pub contest_title: Option<String>,
     pub created_at: Option<f64>,
     pub claimed_at: Option<f64>,
     pub printed_at: Option<f64>,
+    /// Whether the claim is older than the lease, read for the staff queue.
+    #[serde(default, skip_serializing)]
+    pub lease_expired: bool,
+    /// The moves staff may make on the job now, filled for the staff queue.
+    #[serde(default)]
+    pub actions: Vec<StaffMove>,
 }
 
 /// A claimable job handed to a station, source included.

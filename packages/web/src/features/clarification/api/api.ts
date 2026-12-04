@@ -75,14 +75,15 @@ export async function resolveClarification(
   return data as Clarification;
 }
 
-export async function toggleReplyPublic(
+export async function setReplyPublic(
   apiClient: ApiClient,
   contestId: number,
   clarificationId: number,
   replyId: number,
+  isPublic: boolean,
 ): Promise<ClarificationReply> {
   const { data, error } = await apiClient.POST(
-    '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/toggle-public',
+    '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/public',
     {
       params: {
         path: {
@@ -91,6 +92,7 @@ export async function toggleReplyPublic(
           reply_id: replyId,
         },
       },
+      body: { is_public: isPublic },
     },
   );
   if (error) throw error;

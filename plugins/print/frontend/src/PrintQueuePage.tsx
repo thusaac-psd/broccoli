@@ -4,7 +4,11 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { unsettledMessageKey, useAsyncSubmit } from '@broccoli/web-sdk/hooks';
+import {
+  unsettledMessageKey,
+  useAsyncSubmit,
+  useSelection,
+} from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
@@ -38,13 +42,13 @@ import {
   Crosshair,
   RotateCcw,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { StationsPanel } from './components/StationsPanel';
 import { StatusPill } from './components/StatusPill';
 import { usePrintApi } from './hooks/usePrintApi';
 import { ALL_STATUSES, formatRelative } from './lib/format';
-import type { PrintJob } from './types';
+import type { PrintJob, StaffMove } from './types';
 
 const PER_PAGE = 25;
 
@@ -56,11 +60,22 @@ export function PrintQueuePage() {
   const api = usePrintApi();
 
   const [statusFilter, setStatusFilter] = useState('');
+  const [contestFilter, setContestFilter] = useState('');
   const [stationFilter, setStationFilter] = useState('');
   const [printerFilter, setPrinterFilter] = useState('');
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [search, setSearch] = useState('');
+  // Picked jobs, kept across pages and dropped when the filters or search
+  // change, so a batch action never reaches a job the queue no longer shows.
+  const [selected, setSelected] = useSelection<number>([
+    statusFilter,
+    contestFilter,
+    stationFilter,
+    printerFilter,
+    search,
+  ]);
   const [confirm, confirmDialog] = useConfirmDialog();
   const batchSubmit = useAsyncSubmit();
+  const [approving, setApproving] = useState(false);
   const [batchConfirm, setBatchConfirm] = useState<{
     type: 'reprint' | 'cancel' | 'pin';
     count: number;
@@ -83,6 +98,13 @@ export function PrintQueuePage() {
       stations.flatMap((s) => (Array.isArray(s.printers) ? s.printers : [])),
     ),
   ];
+
+  // The contests that have jobs, for the contest filter.
+  const { data: contestsResp, isSuccess: contestsLoaded } = useQuery({
+    queryKey: ['print', 'jobs', 'contests'],
+    queryFn: () => api.listJobContests(),
+  });
+  const contests = contestsLoaded ? contestsResp.data : [];
 
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
@@ -136,10 +158,21 @@ export function PrintQueuePage() {
     [api],
   );
 
+  // The moves each listed job allowed when last fetched. A batch action goes
+  // only to the picked jobs that allow it, so a mixed pick never stops on a
+  // job in the wrong state.
+  const movesOf = useRef(new Map<number, StaffMove[]>());
+  const pickedFor = useCallback(
+    (move: StaffMove) =>
+      [...selected].filter((id) => movesOf.current.get(id)?.includes(move)),
+    [selected],
+  );
   const batchAct = useCallback(
-    (action: (id: number) => Promise<IdempotentResult<unknown>>) =>
-      act([...selected].map((id) => () => action(id))),
-    [selected, act],
+    (
+      move: StaffMove,
+      action: (id: number) => Promise<IdempotentResult<unknown>>,
+    ) => act(pickedFor(move).map((id) => () => action(id))),
+    [pickedFor, act],
   );
 
   const toggleOne = useCallback((id: number, on: boolean) => {
@@ -162,13 +195,21 @@ export function PrintQueuePage() {
         sort_order?: 'asc' | 'desc';
       },
     ) =>
-      api.adminListJobs({
-        ...params,
-        status: statusFilter || undefined,
-        station: stationFilter || undefined,
-        printer: printerFilter || undefined,
-      }),
-    [api, statusFilter, stationFilter, printerFilter],
+      api
+        .adminListJobs({
+          ...params,
+          status: statusFilter || undefined,
+          contest_id: contestFilter || undefined,
+          station: stationFilter || undefined,
+          printer: printerFilter || undefined,
+        })
+        .then((resp) => {
+          for (const job of resp.data) {
+            movesOf.current.set(job.id, job.actions ?? []);
+          }
+          return resp;
+        }),
+    [api, statusFilter, contestFilter, stationFilter, printerFilter],
   );
 
   const columns = useMemo<DataTableColumn<PrintJob>[]>(
@@ -242,6 +283,15 @@ export function PrintQueuePage() {
             </div>
           );
         },
+      },
+      {
+        id: 'contest',
+        header: t('print.queue.col.contest'),
+        cell: ({ row }) => (
+          <span className="block max-w-40 truncate text-xs text-muted-foreground">
+            {row.original.contest_title ?? '—'}
+          </span>
+        ),
       },
       {
         id: 'problem',
@@ -333,7 +383,7 @@ export function PrintQueuePage() {
               >
                 <Code2 className="h-4 w-4" />
               </Button>
-              {job.status === 'pending_approval' && (
+              {job.actions?.includes('approve') && (
                 <Button
                   aria-label={t('print.queue.action.approve')}
                   variant="ghost"
@@ -345,7 +395,7 @@ export function PrintQueuePage() {
                   <CheckCircle2 className="h-4 w-4" />
                 </Button>
               )}
-              {['done', 'failed', 'canceled'].includes(job.status) && (
+              {job.actions?.includes('reprint') && (
                 <Button
                   aria-label={t('print.queue.action.reprint')}
                   variant="ghost"
@@ -367,7 +417,7 @@ export function PrintQueuePage() {
                   <RotateCcw className="h-4 w-4" />
                 </Button>
               )}
-              {!['done', 'canceled'].includes(job.status) && (
+              {job.actions?.includes('cancel') && (
                 <Button
                   aria-label={t('print.queue.action.cancel')}
                   variant="ghost"
@@ -390,35 +440,34 @@ export function PrintQueuePage() {
                   <Ban className="h-4 w-4" />
                 </Button>
               )}
-              {printerNames.length > 0 &&
-                !['done', 'canceled'].includes(job.status) && (
-                  <Select
-                    value=""
-                    onValueChange={(v) =>
-                      actNow(() =>
-                        api.pinJob(job.id, v === '__clear__' ? null : v),
-                      )
-                    }
+              {printerNames.length > 0 && job.actions?.includes('pin') && (
+                <Select
+                  value=""
+                  onValueChange={(v) =>
+                    actNow(() =>
+                      api.pinJob(job.id, v === '__clear__' ? null : v),
+                    )
+                  }
+                >
+                  <SelectTrigger
+                    className="h-7 w-7 px-0"
+                    aria-label={t('print.queue.action.pin')}
+                    title={t('print.queue.action.pin')}
                   >
-                    <SelectTrigger
-                      className="h-7 w-7 px-0"
-                      aria-label={t('print.queue.action.pin')}
-                      title={t('print.queue.action.pin')}
-                    >
-                      <Crosshair className="h-3.5 w-3.5" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__clear__">
-                        {t('print.queue.action.clearPin')}
+                    <Crosshair className="h-3.5 w-3.5" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__clear__">
+                      {t('print.queue.action.clearPin')}
+                    </SelectItem>
+                    {printerNames.map((p) => (
+                      <SelectItem key={p} value={p}>
+                        {p}
                       </SelectItem>
-                      {printerNames.map((p) => (
-                        <SelectItem key={p} value={p}>
-                          {p}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
           );
         },
@@ -451,6 +500,13 @@ export function PrintQueuePage() {
     </Select>
   );
 
+  const bulk = {
+    approve: pickedFor('approve').length,
+    reprint: pickedFor('reprint').length,
+    cancel: pickedFor('cancel').length,
+    pin: pickedFor('pin').length,
+  };
+
   const toolbar = (
     <div className="flex flex-wrap items-center gap-2">
       {filterSelect(
@@ -459,6 +515,13 @@ export function PrintQueuePage() {
         setStatusFilter,
         ALL_STATUSES.map((s) => ({ value: s, label: t(`print.status.${s}`) })),
       )}
+      {contests.length > 0 &&
+        filterSelect(
+          t('print.queue.col.contest'),
+          contestFilter,
+          setContestFilter,
+          contests.map((c) => ({ value: String(c.id), label: c.title })),
+        )}
       {stationNames.length > 0 &&
         filterSelect(
           t('print.queue.col.station'),
@@ -479,37 +542,60 @@ export function PrintQueuePage() {
           <span className="text-xs text-muted-foreground">
             {t('print.queue.selected', { count: selected.size })}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 gap-1 text-xs"
-            onClick={() =>
-              setBatchConfirm({
-                type: 'reprint',
-                count: selected.size,
-                fn: () => batchAct((id) => api.reprintJob(id)),
-              })
-            }
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            {t('print.queue.action.reprint')}
-          </Button>
-          <Button
-            variant="destructive"
-            size="sm"
-            className="h-7 gap-1 text-xs"
-            onClick={() =>
-              setBatchConfirm({
-                type: 'cancel',
-                count: selected.size,
-                fn: () => batchAct((id) => api.cancelJob(id)),
-              })
-            }
-          >
-            <Ban className="h-3.5 w-3.5" />
-            {t('print.queue.action.cancel')}
-          </Button>
-          {printerNames.length > 0 && (
+          {bulk.approve > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 text-xs"
+              disabled={approving}
+              onClick={() => {
+                setApproving(true);
+                batchAct('approve', (id) => api.approveJob(id))
+                  .catch((error: unknown) =>
+                    toast.error(errorMessage(error, t('print.action.failed'))),
+                  )
+                  .finally(() => setApproving(false));
+              }}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              {t('print.queue.action.approve')}
+            </Button>
+          )}
+          {bulk.reprint > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 text-xs"
+              onClick={() =>
+                setBatchConfirm({
+                  type: 'reprint',
+                  count: bulk.reprint,
+                  fn: () => batchAct('reprint', (id) => api.reprintJob(id)),
+                })
+              }
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {t('print.queue.action.reprint')}
+            </Button>
+          )}
+          {bulk.cancel > 0 && (
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-7 gap-1 text-xs"
+              onClick={() =>
+                setBatchConfirm({
+                  type: 'cancel',
+                  count: bulk.cancel,
+                  fn: () => batchAct('cancel', (id) => api.cancelJob(id)),
+                })
+              }
+            >
+              <Ban className="h-3.5 w-3.5" />
+              {t('print.queue.action.cancel')}
+            </Button>
+          )}
+          {printerNames.length > 0 && bulk.pin > 0 && (
             <Button
               variant="outline"
               size="sm"
@@ -517,9 +603,9 @@ export function PrintQueuePage() {
               onClick={() =>
                 setBatchConfirm({
                   type: 'pin',
-                  count: selected.size,
+                  count: bulk.pin,
                   fn: (printer) =>
-                    batchAct((id) => api.pinJob(id, printer ?? null)),
+                    batchAct('pin', (id) => api.pinJob(id, printer ?? null)),
                 })
               }
             >
@@ -563,12 +649,14 @@ export function PrintQueuePage() {
               'print',
               'jobs',
               statusFilter || 'all',
+              contestFilter,
               stationFilter,
               printerFilter,
             ]}
             pollEveryMs={10_000}
             fetchFn={fetchJobs}
             searchable
+            onSearchChange={setSearch}
             searchPlaceholder={t('print.queue.search')}
             defaultPerPage={PER_PAGE}
             defaultSortBy="created_at"

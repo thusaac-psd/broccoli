@@ -290,9 +290,13 @@ pub fn handle_print_arbitrary(
     // Label the printout when the code was printed from a contest problem page.
     // Scoped by (contest_id, problem_id), so an unrelated problem id yields no
     // label rather than leaking one; contest access is already checked above.
+    // Before the start a contestant's print carries no label: which problems
+    // the contest holds is hidden until then, and a label would name one.
     let problem_label = match body.problem_id {
-        Some(pid) => jobs::fetch_problem_label(host, contest_id, pid)?,
-        None => None,
+        Some(pid) if req.is_staff() || contest.phase.has_started() => {
+            jobs::fetch_problem_label(host, contest_id, pid)?
+        }
+        _ => None,
     };
 
     let language = body
@@ -482,6 +486,14 @@ pub fn handle_admin_stations(
     ok(serde_json::json!({ "data": stations }))
 }
 
+pub fn handle_admin_contests(
+    host: &Host,
+    _req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contests = jobs::list_job_contests(host)?;
+    ok(serde_json::json!({ "data": contests }))
+}
+
 pub fn handle_station_heartbeat(
     host: &Host,
     req: &PluginHttpRequest,
@@ -628,6 +640,12 @@ mod tests {
     #[test]
     fn arbitrary_print_is_off_unless_the_contest_allows_it() {
         let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "5",
+            config::NAMESPACE,
+            json!({ "enabled": true }),
+        );
         let err =
             handle_print_arbitrary(&host, &arbitrary_request(10, true, scratch())).unwrap_err();
         assert_eq!(err.into_response().status, 403);
@@ -641,7 +659,7 @@ mod tests {
             "contest",
             "5",
             config::NAMESPACE,
-            json!({ "allow_arbitrary": true }),
+            json!({ "enabled": true, "allow_arbitrary": true }),
         );
         let err =
             handle_print_arbitrary(&host, &arbitrary_request(10, false, scratch())).unwrap_err();
@@ -656,7 +674,7 @@ mod tests {
             "contest",
             "5",
             config::NAMESPACE,
-            json!({ "allow_arbitrary": true, "max_jobs_per_user": 3 }),
+            json!({ "enabled": true, "allow_arbitrary": true, "max_jobs_per_user": 3 }),
         );
         host.db.queue_execute_result(1); // quota claimed
         host.db.queue_execute_result(1); // job inserted
@@ -675,6 +693,38 @@ mod tests {
         );
     }
 
+    /// Before the start a contestant's print names no problem: the label
+    /// lookup never runs, so the job reveals nothing about which problems
+    /// the contest holds.
+    #[test]
+    fn arbitrary_print_before_the_start_reads_no_problem_label() {
+        let host = Host::mock();
+        host.config.seed(
+            "contest",
+            "5",
+            config::NAMESPACE,
+            json!({ "enabled": true, "allow_arbitrary": true, "max_jobs_per_user": 3 }),
+        );
+        host.db.queue_execute_result(1); // quota claimed
+        host.db.queue_execute_result(1); // job inserted
+        let mut body = scratch();
+        body["problem_id"] = json!(42);
+        let mut req = arbitrary_request(10, true, body);
+        if let Some(contest) = req.contest.as_mut() {
+            contest.phase = broccoli_server_sdk::types::ContestPhase::Upcoming;
+        }
+        let resp = handle_print_arbitrary(&host, &req).unwrap();
+        assert_eq!(resp.status, 201);
+        assert!(
+            host.db
+                .queries()
+                .iter()
+                .all(|q| !q.sql.contains("contest_problem")),
+            "{:?}",
+            host.db.queries()
+        );
+    }
+
     #[test]
     fn arbitrary_print_past_the_quota_is_refused_and_queues_nothing() {
         let host = Host::mock();
@@ -682,7 +732,7 @@ mod tests {
             "contest",
             "5",
             config::NAMESPACE,
-            json!({ "allow_arbitrary": true }),
+            json!({ "enabled": true, "allow_arbitrary": true }),
         );
         host.db.queue_execute_result(0); // quota exhausted
         let err =

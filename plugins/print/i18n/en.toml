@@ -28,6 +28,7 @@
 'print.queue.tab.jobs' = 'Jobs'
 'print.queue.tab.stations' = 'Stations'
 'print.queue.col.id' = 'ID'
+'print.queue.col.contest' = 'Contest'
 'print.queue.col.who' = 'Contestant'
 'print.queue.col.problem' = 'Problem'
 'print.queue.col.language' = 'Lang'

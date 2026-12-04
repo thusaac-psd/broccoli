@@ -17,6 +17,12 @@ permissions = ["logger", "sql", "config:read"]
 # contest may be private.
 [[server.routes]]
 method = "GET"
+path = "/api/plugins/balloons/contests"
+handler = "api_venues"
+permission = "contest:assist"
+
+[[server.routes]]
+method = "GET"
 path = "/api/plugins/balloons/contests/{contest_id}/board"
 handler = "api_board"
 permission = "contest:assist"
@@ -105,6 +111,21 @@ css = ["styles.css"]
 [web.components]
 BalloonsPage = "BalloonsPage"
 BalloonsNavItem = "BalloonsNavItem"
+VenuesPage = "VenuesPage"
+VenuesNavItem = "VenuesNavItem"
+
+# The contests that use balloons, for runners, who are not registered in a
+# private contest and so never find it in the contest list.
+[[web.slots]]
+name = "sidebar.platform.menu"
+position = "append"
+component = "VenuesNavItem"
+permission = "contest:assist"
+
+[[web.routes]]
+path = "/balloons"
+component = "VenuesPage"
+title = "balloons.venues.title"
 
 # The contest's Balloons page, in the contest's own sidebar menu, for runners.
 [[web.slots]]

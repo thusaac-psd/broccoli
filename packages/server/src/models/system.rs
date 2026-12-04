@@ -542,7 +542,7 @@ pub struct FleetCounts {
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct FleetResponse {
     /// This page: offline machines first, then those taking no work, then
-    /// busy, then idle, each by name.
+    /// stale ones, then every busy or idle one, each by name.
     pub entries: Vec<FleetEntry>,
     pub pagination: crate::models::shared::Pagination,
     /// Every machine by state, whatever the search.

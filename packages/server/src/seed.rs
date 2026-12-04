@@ -10,7 +10,18 @@ use crate::utils::hash;
 use crate::utils::soft_delete::SoftDeletable;
 
 const ADMIN_ROLE: &str = "admin";
-const DEFAULT_ROLES: &[&str] = &[ADMIN_ROLE, "problem_setter", "contestant"];
+/// The built-in roles. `judge` and `runner` are for the people running a
+/// venue: a judge runs contests (answers questions, rejudges, reads every
+/// submission) without managing users, plugins or the system, and a runner
+/// works the venue queues that `contest:assist` opens, which show no
+/// submission.
+const DEFAULT_ROLES: &[&str] = &[
+    ADMIN_ROLE,
+    "problem_setter",
+    "judge",
+    "runner",
+    "contestant",
+];
 
 const DEFAULT_MAPPINGS: &[(&str, &str)] = &[
     ("admin", perm::SUBMISSION_SUBMIT),
@@ -35,6 +46,11 @@ const DEFAULT_MAPPINGS: &[(&str, &str)] = &[
     ("problem_setter", perm::SUBMISSION_VIEW_ALL),
     ("problem_setter", perm::PROBLEM_CREATE),
     ("problem_setter", perm::PROBLEM_EDIT),
+    ("judge", perm::CONTEST_MANAGE),
+    ("judge", perm::CONTEST_ASSIST),
+    ("judge", perm::SUBMISSION_VIEW_ALL),
+    ("judge", perm::SUBMISSION_REJUDGE),
+    ("runner", perm::CONTEST_ASSIST),
     ("contestant", perm::SUBMISSION_SUBMIT),
 ];
 

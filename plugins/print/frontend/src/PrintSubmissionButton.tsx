@@ -13,8 +13,9 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { AlertCircle, FileText, Loader2, Printer } from 'lucide-react';
 
+import { useAnnouncePrinted } from './hooks/useAnnouncePrinted';
 import { usePrintApi } from './hooks/usePrintApi';
-import { announcePrinted, printFailure } from './lib/send';
+import { printFailure } from './lib/send';
 
 interface Props {
   submission?: Submission | null;
@@ -25,6 +26,7 @@ export function PrintSubmissionButton({ submission }: Props) {
   const errorMessage = useErrorMessage();
   const api = usePrintApi();
   const dialog = useAsyncDialog();
+  const printed = useAnnouncePrinted();
 
   const files = submission?.files ?? [];
 
@@ -36,7 +38,7 @@ export function PrintSubmissionButton({ submission }: Props) {
 
   const submit = () =>
     void dialog.submit(async () => {
-      announcePrinted(await api.printSubmission(contestId, submission.id), t);
+      printed(await api.printSubmission(contestId, submission.id));
     });
 
   return (

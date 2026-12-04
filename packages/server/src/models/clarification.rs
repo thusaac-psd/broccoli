@@ -7,6 +7,14 @@ pub use broccoli_api_types::clarification::{
     ClarificationTemplateResponse, CreateClarificationRequest, CreateClarificationTemplateRequest,
 };
 
+/// The visibility a reply should have. A desired state, not a flip, so two
+/// judges publishing at once, a double click or a retry all leave it public.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetReplyPublicRequest {
+    #[schema(example = true)]
+    pub is_public: bool,
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct ReplyClarificationRequest {
     #[schema(example = "Yes, the input is always sorted in ascending order.")]

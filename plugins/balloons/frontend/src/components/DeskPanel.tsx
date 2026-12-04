@@ -58,7 +58,7 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
       : confirm({
           title: t('balloons.desk.putBackTitle', { runner: runner(line) }),
           confirmLabel: t('balloons.action.putBack'),
-          onConfirm: () => move('release', [itemOf(line)]),
+          onConfirm: () => move('release', [itemOf(line)], { force: true }),
         });
 
   const markDelivered = (line: Line) =>

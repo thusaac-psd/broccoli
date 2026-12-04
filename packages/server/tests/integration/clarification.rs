@@ -33,6 +33,68 @@ mod clarification_creation {
         assert_eq!(res.body["is_public"], false);
     }
 
+    /// Before the start a contestant may ask about the contest, but not name
+    /// a problem: a problem in the contest and one outside it get the same
+    /// refusal, so asking reveals nothing about which ids the contest holds.
+    #[tokio::test]
+    async fn a_question_names_no_problem_before_the_start() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let user = app
+            .create_user_with_role("user1", "pass1234", "contestant")
+            .await;
+        let created = app
+            .post_with_token(
+                routes::CONTESTS,
+                &json!({
+                    "title": "Later",
+                    "description": "Starts later.",
+                    "activate_time": "2020-01-01T00:00:00Z",
+                    "start_time": "2098-01-01T00:00:00Z",
+                    "end_time": "2099-01-02T00:00:00Z",
+                    "is_public": true,
+                    "contest_type": "standard",
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(created.status, 201, "{}", created.text);
+        let cid = created.id();
+        let inside = app.create_problem(&admin, "Inside").await;
+        let outside = app.create_problem(&admin, "Outside").await;
+        app.add_problem_to_contest(cid, inside, &admin).await;
+        app.register_for_contest(cid, &user).await;
+
+        let mut answers = Vec::new();
+        for problem_id in [inside, outside] {
+            let res = app
+                .post_with_token(
+                    &routes::contest_clarifications(cid),
+                    &json!({
+                        "content": "Is N <= 1000?",
+                        "clarification_type": "question",
+                        "problem_id": problem_id,
+                    }),
+                    &user,
+                )
+                .await;
+            answers.push((res.status, res.body["code"].clone()));
+        }
+        assert_eq!(answers[0], answers[1], "{answers:?}");
+        assert_eq!(answers[0].0, 400, "{answers:?}");
+
+        let general = app
+            .post_with_token(
+                &routes::contest_clarifications(cid),
+                &json!({ "content": "When does it start?", "clarification_type": "question" }),
+                &user,
+            )
+            .await;
+        assert_eq!(general.status, 201, "{}", general.text);
+    }
+
     #[tokio::test]
     async fn contestant_cannot_create_announcement_or_dm() {
         let app = TestApp::spawn().await;
@@ -228,13 +290,24 @@ mod clarification_visibility {
 
         let toggled = app
             .post_with_token(
-                &routes::contest_clarification_toggle(cid, clar_id, reply_id),
-                &json!({}),
+                &routes::contest_clarification_reply_public(cid, clar_id, reply_id),
+                &json!({ "is_public": true }),
                 &admin,
             )
             .await;
         assert_eq!(toggled.status, 200);
         assert_eq!(toggled.body["is_public"], true);
+        // A second judge publishing from a stale desk, or a double click,
+        // leaves it public rather than flipping it back.
+        let again = app
+            .post_with_token(
+                &routes::contest_clarification_reply_public(cid, clar_id, reply_id),
+                &json!({ "is_public": true }),
+                &admin,
+            )
+            .await;
+        assert_eq!(again.status, 200, "{}", again.text);
+        assert_eq!(again.body["is_public"], true);
 
         let after = app
             .get_with_token(&routes::contest_clarifications(cid), &u2)
@@ -248,8 +321,8 @@ mod clarification_visibility {
         // Making the reply private again hides it from U2 but leaves the
         // question public: it may carry other public replies.
         app.post_with_token(
-            &routes::contest_clarification_toggle(cid, clar_id, reply_id),
-            &json!({}),
+            &routes::contest_clarification_reply_public(cid, clar_id, reply_id),
+            &json!({ "is_public": false }),
             &admin,
         )
         .await;
@@ -313,8 +386,8 @@ mod clarification_asker {
         assert_eq!(answer.status, 200, "{}", answer.text);
         let toggled = app
             .post_with_token(
-                &routes::contest_clarification_toggle(cid, clar_id, follow_up_id),
-                &json!({}),
+                &routes::contest_clarification_reply_public(cid, clar_id, follow_up_id),
+                &json!({ "is_public": true }),
                 &admin,
             )
             .await;
@@ -1051,8 +1124,8 @@ mod clarification_revalidation {
 
         post(
             &app,
-            &routes::contest_clarification_toggle(cid, asked, reply),
-            json!({}),
+            &routes::contest_clarification_reply_public(cid, asked, reply),
+            json!({ "is_public": true }),
             &admin,
         )
         .await;
@@ -1258,8 +1331,8 @@ mod clarification_revalidation {
 
         post(
             &app,
-            &routes::contest_clarification_toggle(cid, asked, public_reply),
-            json!({}),
+            &routes::contest_clarification_reply_public(cid, asked, public_reply),
+            json!({ "is_public": false }),
             &admin,
         )
         .await;
@@ -1319,8 +1392,8 @@ mod clarification_revalidation {
         .await;
         post(
             &app,
-            &routes::contest_clarification_toggle(cid, asked, follow_up),
-            json!({}),
+            &routes::contest_clarification_reply_public(cid, asked, follow_up),
+            json!({ "is_public": true }),
             &admin,
         )
         .await;
@@ -1643,8 +1716,8 @@ mod clarification_desk {
         let res = d
             .app
             .post_with_token(
-                &routes::contest_clarification_toggle(d.cid, first, follow_up),
-                &json!({}),
+                &routes::contest_clarification_reply_public(d.cid, first, follow_up),
+                &json!({ "is_public": true }),
                 &d.admin,
             )
             .await;

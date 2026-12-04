@@ -1,5 +1,6 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
+import { useSelection } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
@@ -36,7 +37,6 @@ import { ManageUserRolesDialog } from '@/features/user-management/components/Man
 import { RegistrationSwitch } from '@/features/user-management/components/RegistrationSwitch';
 import { UserBulkActions } from '@/features/user-management/components/UserBulkActions';
 import type { ManagedUserRow } from '@/features/user-management/types';
-import { useSelection } from '@/hooks/use-selection';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 
 function useUserColumns({

@@ -217,6 +217,17 @@ async fn a_balloon_goes_from_solve_to_desk_and_back_after_a_rejudge() {
         lost[0]["runner_name"], "flow_runner",
         "the second runner learns who has it: {lost:?}"
     );
+    // A release from another runner, a retry or a stale page, leaves the
+    // claim alone; the desk takes it back only by forcing it.
+    let kept = act(&app, &c, &other, "release", item(first_id, a)).await;
+    assert_eq!(kept[0]["state"], "claimed", "{kept:?}");
+    assert_eq!(kept[0]["runner_name"], "flow_runner", "{kept:?}");
+    let mut forced = item(first_id, a);
+    forced["force"] = json!(true);
+    let back = act(&app, &c, &other, "release", forced).await;
+    assert_eq!(back[0]["state"], Value::Null, "{back:?}");
+    let again = act(&app, &c, &runner, "claim", item(first_id, a)).await;
+    assert_eq!(again[0]["state"], "claimed");
 
     let done = act(&app, &c, &runner, "deliver", item(first_id, a)).await;
     assert_eq!(done[0]["state"], "delivered");
