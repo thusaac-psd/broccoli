@@ -39,11 +39,17 @@ pub fn init() -> FnResult<String> {
     let host = Host::new();
     // Games keep wall-clock deadlines and stages open at wall-clock starts,
     // so the type does not follow the contest clock, and the host refuses to
-    // pause a bracket (`ContestTypeOptions::follows_contest_clock`).
-    host.registry.register_contest_type_with_admission(
+    // pause a bracket (`ContestTypeOptions::follows_contest_clock`). A game's
+    // submission is accepted or not (score 1 or 0), so it shows no points.
+    host.registry.register_contest_type_with_options(
         "codelink-bracket",
         "handle_codelink_bracket_submission",
         "handle_codelink_bracket_code_run",
+        broccoli_server_sdk::ContestTypeOptions {
+            submission_admission: true,
+            pass_fail: true,
+            ..Default::default()
+        },
     )?;
     host.log
         .info("codelink-bracket contest plugin registered")?;
