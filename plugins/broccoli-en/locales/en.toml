@@ -312,6 +312,7 @@
 'submissionDetail.caseChanges' = "{count, plural, one {# case change} other {# case changes}} vs current"
 'submissionDetail.caseChangesUnknown' = "{count, plural, one {# case hidden} other {# cases hidden}} - cannot verify change vs current"
 'submissionDetail.changedFromCase' = "Changed from {verdict}, {score} pts"
+'submissionDetail.changedFromCaseVerdict' = "Changed from {verdict}"
 'submissionDetail.maskedCaseDiff' = "Result hidden - cannot verify change"
 'submissionDetail.hiddenValue' = "hidden"
 'submissionDetail.newCaseInVersion' = "New in this version"

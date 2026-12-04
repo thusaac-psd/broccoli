@@ -20,11 +20,16 @@ export interface ContestTypeHandlerScoring {
 /**
  * How a contest type's submissions are scored: `scores` for a type that
  * scores them, `pass_fail` for one its plugin registered as pass or fail,
- * and `unknown` until the registries load or while no plugin registers the
+ * `unknown` until the registries load or while no plugin registers the
  * type (its plugin is unloaded or failing), when a score may be one that
- * says nothing.
+ * says nothing, and `unavailable` when the registries failed to load, so a
+ * score shows as unavailable rather than vanishing.
  */
-export type ContestTypeScoring = 'scores' | 'pass_fail' | 'unknown';
+export type ContestTypeScoring =
+  | 'scores'
+  | 'pass_fail'
+  | 'unknown'
+  | 'unavailable';
 
 /** The {@link ContestTypeScoring} of `contestType` in `handlers`. */
 export function contestTypeScoring(
@@ -64,7 +69,11 @@ export function getSubmissionScoreDisplay(
     return { kind: 'placeholder', label: t('result.scoreInProgress') };
   }
   if (scoring === 'pass_fail') return { kind: 'none' };
-  if (outcome.status === 'Judged' && score != null) {
+  if (
+    outcome.status === 'Judged' &&
+    score != null &&
+    scoring !== 'unavailable'
+  ) {
     return scoring === 'scores'
       ? { kind: 'score', value: formatScoreValue(score) }
       : { kind: 'none' };

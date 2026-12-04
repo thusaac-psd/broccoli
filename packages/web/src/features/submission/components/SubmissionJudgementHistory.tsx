@@ -499,6 +499,7 @@ function JudgementRow({
                   <TestCaseDiffNote
                     testCase={testCase}
                     currentTestCase={currentTestCase}
+                    showScores={showScores}
                   />
                 )}
               />
@@ -590,11 +591,13 @@ function JudgementDeltaSummary({
 function TestCaseDiffNote({
   currentTestCase,
   testCase,
+  showScores,
 }: {
   currentTestCase: SubmissionJudgement['test_case_results'][number] | undefined;
   testCase: SubmissionJudgement['test_case_results'][number];
+  showScores: boolean;
 }) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
   if (!currentTestCase) {
     return (
       <Badge variant="outline">{t('submissionDetail.newCaseInVersion')}</Badge>
@@ -620,8 +623,21 @@ function TestCaseDiffNote({
   // (a different field could be the one that changed), so fall back to an
   // explicit placeholder instead of feeding `null`/`undefined` into the
   // translation interpolation.
-  const verdictLabel =
-    currentTestCase.verdict ?? t('submissionDetail.hiddenValue');
+  const verdictLabel = currentTestCase.verdict
+    ? getVerdictBadge(
+        { verdict: currentTestCase.verdict, status: 'Judged' },
+        { t, lookup },
+      ).label
+    : t('submissionDetail.hiddenValue');
+  if (!showScores) {
+    return (
+      <Badge variant="outline">
+        {t('submissionDetail.changedFromCaseVerdict', {
+          verdict: verdictLabel,
+        })}
+      </Badge>
+    );
+  }
   const scoreLabel =
     currentTestCase.score == null
       ? t('submissionDetail.hiddenValue')
