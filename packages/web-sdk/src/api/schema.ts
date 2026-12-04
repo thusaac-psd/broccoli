@@ -1213,7 +1213,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/toggle-public': {
+  '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/public': {
     parameters: {
       query?: never;
       header?: never;
@@ -1223,10 +1223,10 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Toggle a reply's public visibility
-     * @description Requires `contest:manage` permission. Publishes a private reply, which also publishes its question, or makes a public reply private again. A question stays public once published.
+     * Publish a reply or make it private
+     * @description Requires `contest:manage` permission. Sets whether a reply is public: publishing a private reply also publishes its question. Setting the visibility a reply already has changes nothing. A question stays public once published.
      */
-    post: operations['toggleReplyPublic'];
+    post: operations['setReplyPublic'];
     delete?: never;
     options?: never;
     head?: never;
@@ -5299,7 +5299,7 @@ export interface components {
       counts: components['schemas']['FleetCounts'];
       /**
        * @description This page: offline machines first, then those taking no work, then
-       *     busy, then idle, each by name.
+       *     stale ones, then every busy or idle one, each by name.
        */
       entries: components['schemas']['FleetEntry'][];
       pagination: components['schemas']['Pagination'];
@@ -6702,6 +6702,14 @@ export interface components {
        *     it out says nothing, so it is refused rather than read as `null`.
        */
       enabled: boolean | null;
+    };
+    /**
+     * @description The visibility a reply should have. A desired state, not a flip, so two
+     *     judges publishing at once, a double click or a retry all leave it public.
+     */
+    SetReplyPublicRequest: {
+      /** @example true */
+      is_public: boolean;
     };
     SetStartOffsetRequest: {
       /**
@@ -11575,7 +11583,7 @@ export interface operations {
       };
     };
   };
-  toggleReplyPublic: {
+  setReplyPublic: {
     parameters: {
       query?: never;
       header?: never;
@@ -11589,9 +11597,13 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetReplyPublicRequest'];
+      };
+    };
     responses: {
-      /** @description Reply visibility toggled */
+      /** @description The reply, with the visibility asked for */
       200: {
         headers: {
           [name: string]: unknown;

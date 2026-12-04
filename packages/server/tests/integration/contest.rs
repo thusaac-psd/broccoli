@@ -3295,8 +3295,8 @@ mod soft_deleted_contest_children {
 
         let res = app
             .post_with_token(
-                &routes::contest_clarification_toggle(cid, clar_id, reply_id),
-                &json!({}),
+                &routes::contest_clarification_reply_public(cid, clar_id, reply_id),
+                &json!({ "is_public": true }),
                 &admin,
             )
             .await;

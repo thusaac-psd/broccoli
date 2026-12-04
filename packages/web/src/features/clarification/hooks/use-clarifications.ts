@@ -23,7 +23,7 @@ import {
   fetchClarificationTemplates,
   replyClarification,
   resolveClarification,
-  toggleReplyPublic,
+  setReplyPublic,
 } from '../api/api';
 
 /** An earlier send already posted it (its response was lost): a success. */
@@ -188,18 +188,23 @@ export function useResolveClarification(contestId: number) {
   });
 }
 
-export function useToggleReplyPublic(contestId: number) {
+export function useSetReplyPublic(contestId: number) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (payload: { clarificationId: number; replyId: number }) =>
-      toggleReplyPublic(
+    mutationFn: (payload: {
+      clarificationId: number;
+      replyId: number;
+      isPublic: boolean;
+    }) =>
+      setReplyPublic(
         apiClient,
         contestId,
         payload.clarificationId,
         payload.replyId,
+        payload.isPublic,
       ),
     onSuccess: (data) => {
       toast.success(

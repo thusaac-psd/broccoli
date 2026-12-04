@@ -328,10 +328,12 @@ pub mod routes {
         format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/reply")
     }
 
-    pub fn contest_clarification_toggle(contest_id: i32, clar_id: i32, reply_id: i32) -> String {
-        format!(
-            "/api/v1/contests/{contest_id}/clarifications/{clar_id}/replies/{reply_id}/toggle-public"
-        )
+    pub fn contest_clarification_reply_public(
+        contest_id: i32,
+        clar_id: i32,
+        reply_id: i32,
+    ) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/replies/{reply_id}/public")
     }
 
     pub fn contest_clarification_claim(contest_id: i32, clar_id: i32) -> String {

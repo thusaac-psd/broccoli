@@ -345,7 +345,7 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
             handlers::clarification::create_clarification,
         ))
         .routes(routes!(handlers::clarification::reply_clarification))
-        .routes(routes!(handlers::clarification::toggle_reply_public))
+        .routes(routes!(handlers::clarification::set_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
         .routes(routes!(handlers::clarification::claim_clarification))
         .routes(routes!(handlers::clarification::answer_clarifications))

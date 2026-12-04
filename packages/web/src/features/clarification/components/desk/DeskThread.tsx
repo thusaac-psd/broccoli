@@ -49,7 +49,7 @@ export function DeskThread({
   sending,
   onClaim,
   onResolve,
-  onTogglePublic,
+  onSetPublic,
   onBack,
 }: {
   contestId: number;
@@ -62,7 +62,7 @@ export function DeskThread({
   sending: boolean;
   onClaim: (claimed: boolean) => void;
   onResolve: (resolved: boolean) => void;
-  onTogglePublic: (replyId: number) => void;
+  onSetPublic: (replyId: number, isPublic: boolean) => void;
   /** Back to the list, on a phone where the list and thread take turns. */
   onBack: () => void;
 }) {
@@ -98,7 +98,7 @@ export function DeskThread({
       key={r.id}
       reply={r}
       fromAsker={isAskerReply(c, r)}
-      onTogglePublic={() => onTogglePublic(r.id)}
+      onTogglePublic={() => onSetPublic(r.id, !r.is_public)}
     />
   );
 
