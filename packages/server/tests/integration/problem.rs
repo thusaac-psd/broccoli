@@ -459,6 +459,43 @@ mod problem_listing {
         assert_eq!(res.body["code"], "VALIDATION_ERROR");
     }
 
+    /// Problems with one title page in id order, in the direction asked,
+    /// so a page never repeats or skips one.
+    #[tokio::test]
+    async fn problems_with_one_title_page_in_id_order() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("admin_ties", "password123", "admin")
+            .await;
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            ids.push(app.create_problem(&token, "Same title").await);
+        }
+        for order in ["asc", "desc"] {
+            let mut listed = Vec::new();
+            for page in 1..=2 {
+                let res = app
+                    .get_with_token(
+                        &format!(
+                            "{}?sort_by=title&sort_order={order}&per_page=2&page={page}",
+                            routes::PROBLEMS
+                        ),
+                        &token,
+                    )
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                for row in res.body["data"].as_array().unwrap() {
+                    listed.push(row["id"].as_i64().unwrap() as i32);
+                }
+            }
+            let mut expected = ids.clone();
+            if order == "desc" {
+                expected.reverse();
+            }
+            assert_eq!(listed, expected, "{order}");
+        }
+    }
+
     #[tokio::test]
     async fn list_can_sort_problems_by_title() {
         let app = TestApp::spawn().await;

@@ -193,7 +193,10 @@ pub async fn list_problems(
 
     let total = select.clone().count(&state.db).await?;
 
-    select = select.order_by(sort_column, sort_order);
+    // Titles and instants tie: the id keeps each page's rows its own.
+    select = select
+        .order_by(sort_column, sort_order.clone())
+        .order_by(problem::Column::Id, sort_order);
 
     let data = select
         .offset(Some(window.offset()))

@@ -163,6 +163,47 @@ mod dlq_listing {
         assert!(res.body["pagination"]["total_pages"].as_u64().unwrap() >= 3);
     }
 
+    /// Letters dead-lettered together share one failure instant: every
+    /// page still holds its own rows, newest letter first.
+    #[tokio::test]
+    async fn letters_failed_at_one_instant_page_without_repeats() {
+        use sea_orm::{ColumnTrait, QueryFilter, sea_query::Expr};
+        let app = TestApp::spawn().await;
+        let admin_token = app
+            .create_user_with_role("admin_ties", "password123", "admin")
+            .await;
+        let mut ids = Vec::new();
+        for i in 0..5 {
+            ids.push(create_dlq_entry(&app, 300 + i, "operation_task", false).await);
+        }
+        let instant = Utc::now();
+        dead_letter_message::Entity::update_many()
+            .col_expr(
+                dead_letter_message::Column::LastFailedAt,
+                Expr::value(instant),
+            )
+            .filter(dead_letter_message::Column::Id.is_in(ids.clone()))
+            .exec(&app.db)
+            .await
+            .unwrap();
+
+        let mut listed = Vec::new();
+        for page in 1..=3 {
+            let res = app
+                .get_with_token(
+                    &format!("{}?per_page=2&page={page}", routes::DLQ),
+                    &admin_token,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            for row in res.body["data"].as_array().unwrap() {
+                listed.push(row["id"].as_i64().unwrap() as i32);
+            }
+        }
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        assert_eq!(listed, ids);
+    }
+
     #[tokio::test]
     async fn unauthenticated_user_cannot_list_dlq() {
         let app = TestApp::spawn().await;

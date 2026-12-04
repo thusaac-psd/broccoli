@@ -329,10 +329,13 @@ pub fn list_admin_jobs(host: &Host, f: &JobFilters) -> Result<(Vec<JobRow>, i64)
     let offset = (page - 1) * per_page;
     let limit_ph = pp.bind(per_page);
     let offset_ph = pp.bind(offset);
+    // One print request writes all its files in one statement, so they share
+    // `created_at`, and statuses and usernames tie too: the id keeps each
+    // page's rows its own.
+    let direction = sort_direction(&f.sort_order);
     let page_sql = format!(
-        "SELECT {JOB_COLS} FROM print_job {where_clause} ORDER BY {} {} LIMIT {limit_ph} OFFSET {offset_ph}",
+        "SELECT {JOB_COLS} FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
         sort_column(&f.sort_by),
-        sort_direction(&f.sort_order),
     );
     let rows = host
         .db
@@ -526,5 +529,32 @@ mod tests {
         assert!(queries[0].sql.contains("COUNT(*)"));
         assert!(queries[1].sql.contains("ILIKE"));
         assert!(queries[1].sql.contains("LIMIT"));
+    }
+
+    #[test]
+    fn every_admin_sort_ends_on_the_id_in_its_direction() {
+        for (sort_by, order, expected) in [
+            ("created_at", "desc", "ORDER BY created_at DESC, id DESC"),
+            ("status", "asc", "ORDER BY status ASC, id ASC"),
+            ("username", "desc", "ORDER BY username DESC, id DESC"),
+        ] {
+            let host = Host::mock();
+            host.db.queue_query_result(json!([{ "count": 0 }]));
+            host.db.queue_query_result(json!([]));
+            let filters = JobFilters {
+                status: None,
+                contest_id: None,
+                station: None,
+                printer: None,
+                search: None,
+                page: 2,
+                per_page: 25,
+                sort_by: sort_by.into(),
+                sort_order: order.into(),
+            };
+            list_admin_jobs(&host, &filters).unwrap();
+            let sql = &host.db.queries()[1].sql;
+            assert!(sql.contains(expected), "{sql}");
+        }
     }
 }

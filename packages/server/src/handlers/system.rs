@@ -174,12 +174,7 @@ pub async fn list_fleet(
                 || e.ip_addresses.iter().any(|ip| ip.contains(q.as_str()))
         });
     }
-    entries.sort_by(|a, b| {
-        a.state.cmp(&b.state).then_with(|| {
-            let name = |e: &FleetEntry| e.hostname.clone().unwrap_or_else(|| e.id.clone());
-            name(a).cmp(&name(b)).then_with(|| a.id.cmp(&b.id))
-        })
-    });
+    entries.sort_by(fleet_order);
     let total = entries.len() as u64;
     let entries = entries
         .into_iter()
@@ -1462,6 +1457,67 @@ fn parse_worker_payloads(
         }
     }
     (current, incompatible)
+}
+
+/// The fleet list's order: the machines that need walking to first, then
+/// every working one by name, then id. Busy and idle share a place, since a
+/// worker flips between them with every submission and a page that polls
+/// would otherwise reshuffle its rows.
+fn fleet_order(a: &FleetEntry, b: &FleetEntry) -> std::cmp::Ordering {
+    let place = |state: FleetState| match state {
+        FleetState::Busy | FleetState::Idle => FleetState::Busy,
+        other => other,
+    };
+    let name = |e: &FleetEntry| e.hostname.clone().unwrap_or_else(|| e.id.clone());
+    place(a.state)
+        .cmp(&place(b.state))
+        .then_with(|| name(a).cmp(&name(b)))
+        .then_with(|| a.id.cmp(&b.id))
+}
+
+#[cfg(test)]
+mod fleet_order_tests {
+    use super::*;
+
+    fn entry(id: &str, state: FleetState) -> FleetEntry {
+        FleetEntry {
+            id: id.into(),
+            state,
+            hostname: None,
+            ip_addresses: vec![],
+            seconds_since_last_seen: 0,
+            live: None,
+        }
+    }
+
+    #[test]
+    fn a_worker_flipping_between_busy_and_idle_keeps_its_place() {
+        let order = |states: [FleetState; 3]| {
+            let mut entries: Vec<FleetEntry> = ["lab-a", "lab-b", "lab-c"]
+                .into_iter()
+                .zip(states)
+                .map(|(id, state)| entry(id, state))
+                .collect();
+            entries.sort_by(fleet_order);
+            entries.into_iter().map(|e| e.id).collect::<Vec<_>>()
+        };
+        let before = order([FleetState::Idle, FleetState::Busy, FleetState::Idle]);
+        let after = order([FleetState::Busy, FleetState::Idle, FleetState::Busy]);
+        assert_eq!(before, ["lab-a", "lab-b", "lab-c"]);
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn machines_that_need_attention_come_first() {
+        let mut entries = vec![
+            entry("lab-a", FleetState::Idle),
+            entry("lab-z", FleetState::Offline),
+            entry("lab-m", FleetState::Refusing),
+        ];
+        entries.sort_by(fleet_order);
+        let ids: Vec<_> = entries.into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["lab-z", "lab-m", "lab-a"]);
+    }
 }
 
 #[cfg(test)]
