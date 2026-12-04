@@ -413,7 +413,7 @@ pub async fn get_contest_my_info(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The contest type cannot change once the contest has a submission (CONTEST_TYPE_LOCKED)", body = ErrorBody),
+        (status = 409, description = "The contest type cannot change once the contest has a submission (CONTEST_TYPE_LOCKED); the start time cannot change once the contest has started and has a submission, a code run or a pause (CONTEST_START_LOCKED)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -445,6 +445,15 @@ pub async fn update_contest(
         return Err(AppError::ContestTypeLocked);
     }
 
+    // Compared in milliseconds: a form that reads the contest and sends its
+    // start back unchanged carries it at a browser clock's precision.
+    let start_changes = payload.start_time.is_some_and(|start_time| {
+        start_time.timestamp_millis() != existing.start_time.timestamp_millis()
+    });
+    if start_changes && start_is_anchored(&txn, &existing, state.clock.now()).await? {
+        return Err(AppError::ContestStartLocked);
+    }
+
     validate_contest_timeline(
         payload.activate_time.unwrap_or(existing.activate_time),
         payload.start_time.unwrap_or(existing.start_time),
@@ -463,7 +472,7 @@ pub async fn update_contest(
     if let Some(activate_time) = payload.activate_time {
         active.activate_time = Set(activate_time);
     }
-    if let Some(start_time) = payload.start_time {
+    if let Some(start_time) = payload.start_time.filter(|_| start_changes) {
         active.start_time = Set(start_time);
     }
     if let Some(end_time) = payload.end_time {
@@ -505,6 +514,38 @@ pub async fn update_contest(
 
     Ok(Json(contest_response(&state, model).await?))
 }
+/// Whether `contest`'s start anchors something already on its clock, so it
+/// can no longer move: once it has started, every submission and code run is
+/// placed at its time since the start, and a pause counts only from the
+/// start. A new start would put a submission before the contest began (where
+/// a board clamps it to minute 0) or keep a pause open across an "upcoming"
+/// contest that no control can resume. Before the start, and for a started
+/// contest no one has used, the start moves freely; a running contest takes
+/// more time from a pause, and from a later end.
+async fn start_is_anchored<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    contest: &contest::Model,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<bool, AppError> {
+    use crate::entity::code_run;
+    if now < contest.start_time {
+        return Ok(false);
+    }
+    if !contest.pauses.0.is_empty()
+        || crate::utils::contest::contest_has_submissions(db, contest.id).await?
+    {
+        return Ok(true);
+    }
+    Ok(code_run::Entity::find()
+        .select_only()
+        .column(code_run::Column::Id)
+        .filter(code_run::Column::ContestId.eq(contest.id))
+        .into_tuple::<i32>()
+        .one(db)
+        .await?
+        .is_some())
+}
+
 #[utoipa::path(
     delete,
     path = "/{id}",

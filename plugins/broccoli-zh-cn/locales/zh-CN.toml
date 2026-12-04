@@ -1901,6 +1901,7 @@
 'apiError.REGISTRATION_CLOSED' = "注册已关闭，请联系组织者获取账号。"
 'apiError.LIVE_UPDATES_OFF' = "实时更新已关闭，本页面会定时自动刷新。"
 'apiError.CONTEST_TYPE_LOCKED' = "比赛已有提交，比赛类型不能再更改。"
+'apiError.CONTEST_START_LOCKED' = "比赛已开始且已有提交、代码运行或暂停记录，开始时间不能再更改。请改用暂停。"
 'apiError.PRACTICE_NOT_JUDGED' = "此题目的比赛类型只评测比赛中的提交，因此不接受练习提交。"
 'apiError.PLUGIN_SQL_CONTENDED' = "数据库正常应答，但插件的数据库查询一直找不到空闲连接，因此评测已停止重试。"
 'apiError.PLUGIN_SQL_CONNECTION_LOST' = "数据库正常应答，但插件的数据库连接一再被切断，因此评测已停止重试。"

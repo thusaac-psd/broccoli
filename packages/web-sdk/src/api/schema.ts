@@ -10640,7 +10640,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description The contest type cannot change once the contest has a submission (CONTEST_TYPE_LOCKED) */
+      /** @description The contest type cannot change once the contest has a submission (CONTEST_TYPE_LOCKED); the start time cannot change once the contest has started and has a submission, a code run or a pause (CONTEST_START_LOCKED) */
       409: {
         headers: {
           [name: string]: unknown;
