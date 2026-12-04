@@ -195,12 +195,16 @@ pub struct ContestListItem {
     /// a list shows `ends_at`, never `end_time`, so a paused contest reads
     /// its moved end.
     pub timeline: ContestTimeline,
+    /// The viewer's own window when they are a participant, as
+    /// `getContestMyInfo` gives it: a late starter's start and end, each
+    /// moved by the pauses. A list shows it in place of the contest's.
+    pub my_window: Option<ContestWindow>,
     /// Set while the plugin that provides the contest's type cannot serve it:
     /// submissions are refused and its results are unavailable.
     pub plugin_outage: Option<crate::visibility::PluginOutage>,
 }
 
-/// [`ContestListItem`] as it arrives, `timeline` optional.
+/// [`ContestListItem`] as it arrives, `timeline` and `my_window` optional.
 #[derive(Deserialize)]
 struct ContestListItemWire {
     id: i32,
@@ -219,6 +223,8 @@ struct ContestListItemWire {
     phase: ContestPhase,
     #[serde(default)]
     timeline: Option<ContestTimeline>,
+    #[serde(default)]
+    my_window: Option<ContestWindow>,
     plugin_outage: Option<crate::visibility::PluginOutage>,
 }
 
@@ -244,6 +250,7 @@ impl From<ContestListItemWire> for ContestListItem {
             created_at: w.created_at,
             updated_at: w.updated_at,
             phase: w.phase,
+            my_window: w.my_window,
             plugin_outage: w.plugin_outage,
         }
     }

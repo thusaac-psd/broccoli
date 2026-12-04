@@ -4298,6 +4298,7 @@ export interface components {
       id: number;
       /** @example true */
       is_public: boolean;
+      my_window?: components['schemas']['ContestWindow'] | null;
       /** @description Where the contest is now, on the server's clock. */
       phase: components['schemas']['ContestPhase'];
       plugin_outage?: components['schemas']['PluginOutage'] | null;
