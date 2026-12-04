@@ -4,7 +4,8 @@ import { Pause } from 'lucide-react';
 
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
 
-/** One line on every page of a contest while it is paused. */
+/** One line on every page of a contest while it is paused, with the
+ * reason its organizers gave. */
 export function ContestPausedBanner({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const { contest } = useContestInfo(contestId);
@@ -17,7 +18,10 @@ export function ContestPausedBanner({ contestId }: { contestId: number }) {
     >
       <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span className="font-medium">{t('contest.paused.banner')}</span>
-      <span className="text-xs opacity-80">
+      {contest.pause_reason && (
+        <span className="min-w-0 truncate">{contest.pause_reason}</span>
+      )}
+      <span className="shrink-0 text-xs opacity-80">
         <Timestamp value={since} />
       </span>
     </div>

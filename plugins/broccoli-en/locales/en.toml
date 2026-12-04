@@ -405,7 +405,7 @@
 'contest.paused.banner' = "Contest paused"
 'contest.pause.action' = "Pause contest"
 'contest.pause.confirm' = "Pause the contest?"
-'contest.pause.reason' = "Reason (optional)"
+'contest.pause.reason' = "Reason, shown to contestants (optional)"
 'contest.pause.done' = "Contest paused"
 'contest.resume.action' = "Resume contest"
 'contest.resume.confirm' = "Resume the contest?"

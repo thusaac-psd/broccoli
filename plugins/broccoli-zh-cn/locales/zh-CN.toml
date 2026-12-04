@@ -406,7 +406,7 @@
 'contest.paused.banner' = "比赛已暂停"
 'contest.pause.action' = "暂停比赛"
 'contest.pause.confirm' = "确定暂停比赛？"
-'contest.pause.reason' = "原因（选填）"
+'contest.pause.reason' = "原因（选填，参赛者可见）"
 'contest.pause.done' = "比赛已暂停"
 'contest.resume.action' = "继续比赛"
 'contest.resume.confirm' = "确定继续比赛？"

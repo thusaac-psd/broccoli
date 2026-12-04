@@ -8,13 +8,15 @@ sidebar_position: 6
 
 Pause a running contest when contestants cannot work, after a network or
 judging outage for example. Open the contest and press Pause contest under
-Actions. You can give a reason, which the record of the pause keeps.
+Actions. You can give a reason: contestants see it next to the Contest
+paused line, and the record of the pause keeps it.
 
 While the contest is paused
 
 - contestants cannot submit or run code, and the server answers that the
   contest is paused
-- every page of the contest shows a Contest paused line
+- every page of the contest shows a Contest paused line, with the reason
+  if you gave one
 - the countdown stops where it was
 
 Contestants' pages hear of a pause, and of the resume, within about ten
