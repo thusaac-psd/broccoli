@@ -752,9 +752,10 @@ BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE=false
 BROCCOLI__STORAGE__OBJECT_STORAGE__BUCKET=broccoli-1250000000
 ```
 
-Export these before `./install.sh` and it writes them into every env file it generates, `connection.env` included. The bucket name carries its APPID suffix. Give each role the keys of a CAM
-sub-user limited to that bucket and these actions, and nothing else (no bucket
-listing or administration):
+Export these before `./install.sh` and it writes them into every env file it
+generates, `connection.env` included. The bucket name carries its APPID suffix.
+Give each role the keys of a CAM sub-user limited to that bucket and these
+actions, and nothing else (no bucket listing or administration):
 
 | Role   | Object actions                                                       |
 | ------ | -------------------------------------------------------------------- |
