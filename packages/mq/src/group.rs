@@ -200,14 +200,26 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
     }
 
     /// Take over up to `max` entries that have been idle for [`CLAIM_IDLE`],
-    /// across all streams.
-    pub async fn reclaim(&self, max: usize) -> Result<Vec<Delivery<T>>, MqError> {
+    /// across all streams, except this consumer's own entries in `tracked`:
+    /// those are still running here, idle only because a link outage kept
+    /// their refresh from Redis.
+    pub async fn reclaim(
+        &self,
+        max: usize,
+        tracked: &[EntryRef],
+    ) -> Result<Vec<Delivery<T>>, MqError> {
         let mut out = Vec::new();
         for stream in &self.inner.streams {
             let room = max.saturating_sub(out.len());
             if room == 0 {
                 break;
             }
+            let ids: Vec<&str> = tracked
+                .iter()
+                .filter(|e| e.stream == *stream)
+                .map(|e| e.id.as_str())
+                .collect();
+            let ids = &ids;
             let reply: (RedisTime, Vec<ReclaimedEntry>) = self
                 .run_or_regroup(|mut c| async move {
                     scripts::RECLAIM
@@ -218,6 +230,7 @@ impl<T: DeserializeOwned> GroupConsumer<T> {
                         .arg(CLAIM_IDLE.as_millis() as u64)
                         .arg(room)
                         .arg(self.every_delivery_counts())
+                        .arg(ids)
                         .invoke_async(&mut c)
                         .await
                 })

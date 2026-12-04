@@ -83,15 +83,20 @@ pub(crate) fn standings_restriction(
 /// raw, in epoch ms, with its contestant's start offset, and placed on that
 /// contestant's clock in Rust (`ContestClock::with_offset`), so the query
 /// costs the same however often the contest paused.
+///
+/// Only a participant's submissions count: staff may submit to a contest they
+/// manage without being registered (`require_participant_window`), and a
+/// removed team's rows stay behind. Neither has a row on the board, so
+/// neither may take a first solve or hold one back while it is judged.
 #[cfg(any(target_arch = "wasm32", test))]
 fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
                 {created} AS created_ms, \
-                COALESCE(cu.start_offset_seconds, 0) AS start_offset_seconds \
+                cu.start_offset_seconds \
          FROM submission s \
-         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
+         JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
@@ -675,7 +680,7 @@ mod filter_tests {
         );
         // Contest 20's current window has been revealed; contest 10 has no
         // record at all (the fail-frozen default).
-        let window = crate::config::FreezeWindow::current(60, START_EPOCH, DUR).unwrap();
+        let window = crate::config::FreezeWindow::current(60, START_EPOCH, DUR, DUR).unwrap();
         let record = serde_json::to_string(&window).unwrap();
         host.storage.set(&[("reveal:20", record.as_str())]).unwrap();
 
@@ -824,6 +829,16 @@ mod sql_tests {
         assert!(!sql.contains("JOIN contest c"), "{sql}");
     }
 
+    /// Only participants' submissions reach the board: a staff member's
+    /// run or a removed team's would otherwise take a first solve no row
+    /// shows.
+    #[test]
+    fn the_board_query_reads_only_participants_submissions() {
+        let sql = board_submissions_sql("$1", "");
+        assert!(sql.contains(" JOIN contest_user cu ON"), "{sql}");
+        assert!(!sql.contains("LEFT JOIN contest_user"), "{sql}");
+    }
+
     /// The board reads submissions still being judged as well as those with
     /// a result: a board counts them as pending, and a first solve waits
     /// for them.
@@ -857,9 +872,9 @@ use serde::Serialize;
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::config::ContestConfig;
 #[cfg(any(target_arch = "wasm32", test))]
-use crate::config::{FreezeWindow, is_revealed, reveal_key};
+use crate::config::{FreezeWindow, freeze_cut_key, freeze_duration_ms, is_revealed, reveal_key};
 #[cfg(target_arch = "wasm32")]
-use crate::config::{ProblemState, freeze_view, freeze_window_start_ms};
+use crate::config::{ProblemState, freeze_cut_to_record, freeze_view, freeze_window_start_ms};
 #[cfg(target_arch = "wasm32")]
 use crate::evaluate::{
     evaluate_short_circuit_detached, handle_detached_eval_callback, recover_detached_callback_error,
@@ -986,21 +1001,34 @@ fn decide_visibility_decisions(
             // contest in the batch. A storage read error is swallowed to an
             // empty map, so every contest in this batch counts as not
             // revealed: fail frozen, never accidentally unfreeze.
-            let keys: Vec<String> = contest_ids.iter().map(|cid| reveal_key(*cid)).collect();
-            let reveal_records: HashMap<i32, String> = if keys.is_empty() {
-                HashMap::new()
-            } else {
-                let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
-                let mut raw = host.storage.get(&key_refs).ok().unwrap_or_default();
-                contest_ids
-                    .iter()
-                    .zip(keys.iter())
-                    .filter_map(|(contest_id, key)| raw.remove(key).map(|r| (*contest_id, r)))
-                    .collect()
-            };
-            Ok((configs, reveal_records))
+            // The same read carries each contest's freeze cut; a lost one
+            // reads the window from the contest's length alone.
+            let keys: Vec<String> = contest_ids
+                .iter()
+                .flat_map(|cid| [reveal_key(*cid), freeze_cut_key(*cid)])
+                .collect();
+            let (reveal_records, cuts): (HashMap<i32, String>, HashMap<i32, String>) =
+                if keys.is_empty() {
+                    (HashMap::new(), HashMap::new())
+                } else {
+                    let key_refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+                    let mut raw = host.storage.get(&key_refs).ok().unwrap_or_default();
+                    let mut take =
+                        |key: String, contest_id: i32| raw.remove(&key).map(|r| (contest_id, r));
+                    let reveals = contest_ids
+                        .iter()
+                        .filter_map(|cid| take(reveal_key(*cid), *cid))
+                        .collect();
+                    let cuts = contest_ids
+                        .iter()
+                        .filter_map(|cid| take(freeze_cut_key(*cid), *cid))
+                        .collect();
+                    (reveals, cuts)
+                };
+            Ok((configs, reveal_records, cuts))
         },
-        |(configs, reveal_records), submission: &ContestSubmission<'_, SubmissionFreezeRow>| {
+        |(configs, reveal_records, cuts),
+         submission: &ContestSubmission<'_, SubmissionFreezeRow>| {
             // The host stamps the phase of every contest it resolved; one it
             // did not resolve fails hidden.
             let Some(phase) = submission.resource.contest_phase else {
@@ -1022,11 +1050,16 @@ fn decide_visibility_decisions(
             }
             let row = submission.row;
             let duration_ms = row.duration_ms.unwrap_or(0.0) as i64;
-            let window = FreezeWindow::current(
-                config.freeze_minutes_for(duration_ms),
-                row.start_epoch_ms.unwrap_or(0.0) as i64,
+            let start_epoch_ms = row.start_epoch_ms.unwrap_or(0.0) as i64;
+            let freeze_minutes = config.freeze_minutes_for(duration_ms);
+            let freeze_duration = freeze_duration_ms(
+                freeze_minutes,
+                start_epoch_ms,
                 duration_ms,
+                cuts.get(&submission.contest_id).map(String::as_str),
             );
+            let window =
+                FreezeWindow::current(freeze_minutes, start_epoch_ms, duration_ms, freeze_duration);
             let revealed = is_revealed(
                 reveal_records
                     .get(&submission.contest_id)
@@ -1035,10 +1068,10 @@ fn decide_visibility_decisions(
             );
             if must_hide_other_submission(
                 config.public_standings,
-                config.freeze_minutes_for(duration_ms),
+                freeze_minutes,
                 phase.stage(),
                 revealed,
-                duration_ms,
+                freeze_duration,
                 row.now_elapsed_ms.unwrap_or(0.0) as i64,
                 row.submission_elapsed_ms.unwrap_or(0.0).max(0.0) as i64,
             ) {
@@ -1262,6 +1295,28 @@ fn query_contest_times(host: &Host, contest_id: i32) -> Result<ContestTimes, Api
     })
 }
 
+/// The length the freeze rules read for this contest
+/// ([`freeze_duration_ms`]), from its recorded freeze cut. A storage error
+/// reads the contest's own length.
+#[cfg(target_arch = "wasm32")]
+fn freeze_length(host: &Host, contest_id: i32, freeze_minutes: i32, times: &ContestTimes) -> i64 {
+    let cut = match host.storage.get_one(&freeze_cut_key(contest_id)) {
+        Ok(cut) => cut,
+        Err(error) => {
+            let _ = host
+                .log
+                .info(&format!("Could not read the freeze cut: {error}"));
+            None
+        }
+    };
+    freeze_duration_ms(
+        freeze_minutes,
+        times.start_epoch_ms,
+        times.duration_ms,
+        cut.as_deref(),
+    )
+}
+
 /// Reveal (unfreeze) the scoreboard. Organizer-only, and only once the contest
 /// has ended with a freeze configured. Records the freeze window it reveals, so
 /// a later change to the contest times or `freeze_minutes` freezes the board
@@ -1280,10 +1335,13 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     }
     let config = ContestConfig::load(host, contest_id)?;
     let times = query_contest_times(host, contest_id)?;
+    let freeze_minutes = config.freeze_minutes_for(times.duration_ms);
+    let freeze_duration = freeze_length(host, contest_id, freeze_minutes, &times);
     let Some(window) = FreezeWindow::current(
-        config.freeze_minutes_for(times.duration_ms),
+        freeze_minutes,
         times.start_epoch_ms,
         times.duration_ms,
+        freeze_duration,
     ) else {
         return Err(PluginHttpResponse::refuse(
             409,
@@ -1414,9 +1472,13 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
     let config = ContestConfig::load(host, contest_id)?;
     let times = query_contest_times(host, contest_id)?;
     let freeze_minutes = config.freeze_minutes_for(times.duration_ms);
-    let Some(window) =
-        FreezeWindow::current(freeze_minutes, times.start_epoch_ms, times.duration_ms)
-    else {
+    let freeze_duration = freeze_length(host, contest_id, freeze_minutes, &times);
+    let Some(window) = FreezeWindow::current(
+        freeze_minutes,
+        times.start_epoch_ms,
+        times.duration_ms,
+        freeze_duration,
+    ) else {
         return Err(PluginHttpResponse::refuse(
             409,
             crate::refusal::Refusal::NoFreezeToReveal,
@@ -1442,7 +1504,7 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         teams: &teams,
         problem_ids: &problem_ids,
         submissions: &submissions,
-        freeze_start_ms: freeze_window_start_ms(freeze_minutes, times.duration_ms),
+        freeze_start_ms: freeze_window_start_ms(freeze_minutes, freeze_duration),
         count_compile_error: config.count_compile_error,
         penalty_minutes: config.penalty_minutes,
     });
@@ -1522,29 +1584,69 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // ends, the board unfreezes for everyone. A storage read error is swallowed
     // to "not revealed": fail frozen, never accidentally unfreeze.
     let freeze_possible = config.freeze_minutes > 0 && (phase == "during" || phase == "after");
-    let (revealed, time, duration_ms, now_elapsed_ms) = if freeze_possible {
+    //
+    // The first board to see the window open records where it opened
+    // (`FreezeCut`), so an end moved later while it is open keeps it open.
+    let (revealed, time, freeze_minutes, freeze_duration, now_elapsed_ms) = if freeze_possible {
         let times = query_contest_times(host, contest_id)?;
-        let record = host.storage.get_one(&reveal_key(contest_id)).ok().flatten();
-        let window = FreezeWindow::current(
-            config.freeze_minutes_for(times.duration_ms),
+        let (reveal, cut) = (reveal_key(contest_id), freeze_cut_key(contest_id));
+        let mut records = host
+            .storage
+            .get(&[reveal.as_str(), cut.as_str()])
+            .ok()
+            .unwrap_or_default();
+        let (record, cut) = (records.remove(&reveal), records.remove(&cut));
+        let freeze_minutes = config.freeze_minutes_for(times.duration_ms);
+        let freeze_duration = freeze_duration_ms(
+            freeze_minutes,
             times.start_epoch_ms,
             times.duration_ms,
+            cut.as_deref(),
         );
-        (
-            is_revealed(record.as_deref(), window),
-            Some(times.time),
+        let window = FreezeWindow::current(
+            freeze_minutes,
+            times.start_epoch_ms,
             times.duration_ms,
+            freeze_duration,
+        );
+        let revealed = is_revealed(record.as_deref(), window);
+        let open = crate::config::freeze_window_open(
+            freeze_minutes,
+            phase,
+            revealed,
+            freeze_duration,
+            times.now_elapsed_ms,
+        );
+        if let Some(new_cut) = freeze_cut_to_record(
+            freeze_minutes,
+            times.start_epoch_ms,
+            freeze_duration,
+            open,
+            cut.as_deref(),
+        ) && let Err(error) = host
+            .storage
+            .set(&[(freeze_cut_key(contest_id).as_str(), new_cut.as_str())])
+        {
+            let _ = host.log.info(&format!(
+                "Could not record where the freeze opened: {error}"
+            ));
+        }
+        (
+            revealed,
+            Some(times.time),
+            freeze_minutes,
+            freeze_duration,
             times.now_elapsed_ms,
         )
     } else {
-        (false, None, 0, 0)
+        (false, None, 0, 0, 0)
     };
     let fview = freeze_view(
-        config.freeze_minutes_for(duration_ms),
+        freeze_minutes,
         phase,
         can_view_all,
         revealed,
-        duration_ms,
+        freeze_duration,
         now_elapsed_ms,
     );
     let freeze_start_ms = fview.freeze_start_ms;
@@ -1659,7 +1761,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // one: when (epoch milliseconds) their board froze.
             // On the contest's clock: a pause before the freeze moves it.
             "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
-                time.wall_ms(freeze_window_start_ms(config.freeze_minutes_for(duration_ms), duration_ms))
+                time.wall_ms(freeze_window_start_ms(freeze_minutes, freeze_duration))
             }),
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problem_labels,

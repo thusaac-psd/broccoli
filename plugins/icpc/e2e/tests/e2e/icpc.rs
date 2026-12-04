@@ -2358,3 +2358,155 @@ async fn a_frozen_board_counts_tries_still_being_judged_and_a_first_solve_waits_
     assert_eq!(cell(bob_id, "B")["pending"], 1, "{}", board.text);
     assert_eq!(cell(bob_id, "C")["pending"], 1, "{}", board.text);
 }
+
+/// A first solve belongs to a team on the board. Staff may submit to a
+/// contest they manage without registering, to check a reference solution
+/// mid-contest, and a removed team's submissions stay behind: neither takes
+/// the balloon from the team that solved first, nor holds it back while it
+/// is still being judged.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_submission_by_someone_off_the_board_neither_takes_nor_holds_a_first_solve() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_staff_admin", "password", "admin")
+        .await;
+    let alice = app
+        .create_authenticated_user("icpc_staff_alice", "password")
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Staff Contest", "icpc", true, true)
+        .await;
+    let mut problems = Vec::new();
+    for label in ["A", "B"] {
+        let problem_id = app
+            .create_problem(&admin, &format!("ICPC Staff {label}"))
+            .await;
+        app.add_problem_to_contest_with_label(contest_id, problem_id, label, &admin)
+            .await;
+        problems.push(problem_id);
+    }
+    let (a, b) = (problems[0], problems[1]);
+    app.register_for_contest(contest_id, &alice).await;
+    let start = open_icpc_freeze_window(&app, contest_id, &admin).await;
+    let admin_id = user_id_by_username(&app, "icpc_staff_admin").await;
+    let alice_id = user_id_by_username(&app, "icpc_staff_alice").await;
+    let at = |minute: i64| start + Duration::minutes(minute);
+
+    // The unregistered admin solves A at minute 1 and has a B from minute 1
+    // still being judged; Alice solves both at minute 2.
+    seed_current_icpc_submission(&app, admin_id, a, contest_id, Verdict::Accepted, at(1), 1).await;
+    seed_icpc_submission_at(
+        &app,
+        admin_id,
+        b,
+        contest_id,
+        SubmissionStatus::Running,
+        None,
+        at(1),
+    )
+    .await;
+    seed_current_icpc_submission(&app, alice_id, a, contest_id, Verdict::Accepted, at(2), 1).await;
+    seed_current_icpc_submission(&app, alice_id, b, contest_id, Verdict::Accepted, at(2), 1).await;
+
+    let board_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let board = app.get_with_token(&board_path, &alice).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    let rows = board.body["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().all(|row| row["user_id"] != admin_id),
+        "{}",
+        board.text
+    );
+    let cell = |label: &str| -> Value {
+        rows.iter()
+            .find(|row| row["user_id"] == alice_id)
+            .map(|row| row["problems"][label].clone())
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(cell("A")["first_solve"], true, "{}", board.text);
+    assert_eq!(cell("B")["first_solve"], true, "{}", board.text);
+}
+
+/// Moving the end later while the freeze is open keeps it open: the window is
+/// the contest's last minutes, and without the recorded cut its opening would
+/// move past now, so every result it hid would read live, for good. The
+/// freeze grows by the extension instead.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_end_moved_later_during_the_freeze_keeps_the_board_frozen() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_extend_admin", "password", "admin")
+        .await;
+    let alice = app
+        .create_authenticated_user("icpc_extend_alice", "password")
+        .await;
+    let bob = app
+        .create_authenticated_user("icpc_extend_bob", "password")
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Extend Contest", "icpc", true, true)
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC Extend A").await;
+    app.add_problem_to_contest_with_label(contest_id, problem_id, "A", &admin)
+        .await;
+    app.register_for_contest(contest_id, &alice).await;
+    app.register_for_contest(contest_id, &bob).await;
+    // Ten minutes long, the last four frozen: it froze at 6, and it is 8 now.
+    let start = open_icpc_freeze_window(&app, contest_id, &admin).await;
+    let bob_id = user_id_by_username(&app, "icpc_extend_bob").await;
+    let solved = seed_current_icpc_submission(
+        &app,
+        bob_id,
+        problem_id,
+        contest_id,
+        Verdict::Accepted,
+        start + Duration::minutes(7),
+        1,
+    )
+    .await;
+
+    let board_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let bob_cell = |board: &Value| -> Value {
+        board["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["user_id"] == bob_id)
+            .map(|row| row["problems"]["A"].clone())
+            .unwrap_or(Value::Null)
+    };
+    let board = app.get_with_token(&board_path, &alice).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(board.body["frozen"], true, "{}", board.text);
+    assert_eq!(bob_cell(&board.body)["pending"], 1, "{}", board.text);
+
+    // Twenty more minutes: the window would now open at 26.
+    let current = app
+        .get_with_token(&format!("/api/v1/contests/{contest_id}"), &admin)
+        .await;
+    let end: chrono::DateTime<Utc> = current.body["end_time"].as_str().unwrap().parse().unwrap();
+    let extended = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest_id}"),
+            &json!({"end_time": (end + Duration::minutes(20)).to_rfc3339()}),
+            &admin,
+        )
+        .await;
+    assert_eq!(extended.status, 200, "{}", extended.text);
+
+    let board = app.get_with_token(&board_path, &alice).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(board.body["frozen"], true, "{}", board.text);
+    assert_eq!(bob_cell(&board.body)["pending"], 1, "{}", board.text);
+    assert_ne!(bob_cell(&board.body)["solved"], true, "{}", board.text);
+    let peer = app
+        .get_with_token(&format!("/api/v1/submissions/{solved}"), &alice)
+        .await;
+    assert_eq!(peer.status, 200, "{}", peer.text);
+    assert_eq!(
+        peer.body["withheld"],
+        json!({"reason": "hidden"}),
+        "{}",
+        peer.text
+    );
+}

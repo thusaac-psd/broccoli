@@ -207,6 +207,9 @@ host_codes! {
     /// again.
     SubmissionFormatBroken = "SUBMISSION_FORMAT_BROKEN";
     ContestTypeLocked = "CONTEST_TYPE_LOCKED";
+    /// The contest has started and has a submission, a code run or a pause,
+    /// each placed on the clock its start anchors: the start is fixed.
+    ContestStartLocked = "CONTEST_START_LOCKED";
     PracticeNotJudged = "PRACTICE_NOT_JUDGED";
     PluginSqlContended = "PLUGIN_SQL_CONTENDED";
     PluginSqlConnectionLost = "PLUGIN_SQL_CONNECTION_LOST";

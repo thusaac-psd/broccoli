@@ -98,13 +98,93 @@ pub struct FreezeWindow {
 }
 
 impl FreezeWindow {
-    /// The contest's current window, `None` when no freeze is configured.
-    pub fn current(freeze_minutes: i32, start_epoch_ms: i64, duration_ms: i64) -> Option<Self> {
+    /// The contest's current window, `None` when no freeze is configured:
+    /// from where it opens, read from `freeze_duration` (the length
+    /// [`freeze_duration_ms`] gives), to the contest's own end, read from
+    /// `duration_ms`, so an end moved after a reveal freezes the board again.
+    pub fn current(
+        freeze_minutes: i32,
+        start_epoch_ms: i64,
+        duration_ms: i64,
+        freeze_duration: i64,
+    ) -> Option<Self> {
         (freeze_minutes > 0).then(|| Self {
-            from_ms: start_epoch_ms + freeze_window_start_ms(freeze_minutes, duration_ms),
+            from_ms: start_epoch_ms + freeze_window_start_ms(freeze_minutes, freeze_duration),
             until_ms: start_epoch_ms + duration_ms,
         })
     }
+}
+
+/// Where a contest's freeze opened: recorded by the first board computed with
+/// the window open, on the contest started at `start_epoch_ms`. Contestants'
+/// boards poll throughout a contest, so one is computed within seconds of
+/// the opening.
+/// The window is the last `freeze_minutes` of the contest, so moving the end
+/// later while it is open would move its opening past now and show every
+/// frozen result live, for good. The record keeps the opening where it was:
+/// a later end makes the freeze longer, never reopens what it hid, and a
+/// shorter `freeze_minutes` leaves an open freeze as it is. An end moved
+/// earlier, or a longer freeze, still opens it earlier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FreezeCut {
+    pub start_epoch_ms: i64,
+    /// Contest time (ms since the start, pauses taken out) the window opened.
+    pub cut_ms: i64,
+}
+
+/// Storage key of a contest's [`FreezeCut`].
+pub fn freeze_cut_key(contest_id: i32) -> String {
+    format!("freeze_cut:{contest_id}")
+}
+
+/// The length, in ms, the freeze rules read for a contest lasting
+/// `duration_ms` with `freeze_minutes` of freeze: the contest's own length,
+/// or shorter, so that its window opens no later than a recorded
+/// [`FreezeCut`] of this start. Every freeze rule reads the window's opening
+/// as `freeze_window_start_ms(freeze_minutes, this)`. A record of another
+/// start (the contest was rescheduled before anyone used it) or one that
+/// does not parse leaves the length as it is.
+pub fn freeze_duration_ms(
+    freeze_minutes: i32,
+    start_epoch_ms: i64,
+    duration_ms: i64,
+    cut: Option<&str>,
+) -> i64 {
+    let recorded = cut
+        .and_then(|c| serde_json::from_str::<FreezeCut>(c).ok())
+        .filter(|c| freeze_minutes > 0 && c.start_epoch_ms == start_epoch_ms);
+    match recorded {
+        Some(c) => duration_ms.min(c.cut_ms + i64::from(freeze_minutes) * 60_000),
+        None => duration_ms,
+    }
+}
+
+/// The [`FreezeCut`] to record when the window is open and no record of this
+/// start exists, as JSON; `None` when there is nothing to record. A record is
+/// written once: an end moved earlier, or a longer freeze, opens the window
+/// earlier on read ([`freeze_duration_ms`]) without moving the record, so
+/// undoing the change opens it where it first opened again.
+/// `freeze_duration` is [`freeze_duration_ms`]'s answer.
+pub fn freeze_cut_to_record(
+    freeze_minutes: i32,
+    start_epoch_ms: i64,
+    freeze_duration: i64,
+    window_open: bool,
+    cut: Option<&str>,
+) -> Option<String> {
+    let cut_ms = freeze_window_start_ms(freeze_minutes, freeze_duration);
+    let held = cut
+        .and_then(|c| serde_json::from_str::<FreezeCut>(c).ok())
+        .is_some_and(|c| c.start_epoch_ms == start_epoch_ms);
+    (window_open && freeze_minutes > 0 && !held)
+        .then(|| {
+            serde_json::to_string(&FreezeCut {
+                start_epoch_ms,
+                cut_ms,
+            })
+            .ok()
+        })
+        .flatten()
 }
 
 /// Storage key of a contest's reveal record.
@@ -372,22 +452,130 @@ mod tests {
     #[test]
     fn a_reveal_lasts_only_while_the_revealed_window_is_current() {
         const START: i64 = 1_700_000_000_000;
-        let revealed = FreezeWindow::current(60, START, DUR);
+        let revealed = FreezeWindow::current(60, START, DUR, DUR);
         let record = serde_json::to_string(&revealed.unwrap()).unwrap();
         assert!(is_revealed(Some(&record), revealed));
 
-        let longer_freeze = FreezeWindow::current(90, START, DUR);
-        let extended_end = FreezeWindow::current(60, START, DUR + 30 * 60_000);
-        let moved_start = FreezeWindow::current(60, START + 60_000, DUR);
+        let longer_freeze = FreezeWindow::current(90, START, DUR, DUR);
+        let extended_end = FreezeWindow::current(60, START, DUR + 30 * 60_000, DUR + 30 * 60_000);
+        let moved_start = FreezeWindow::current(60, START + 60_000, DUR, DUR);
         for changed in [longer_freeze, extended_end, moved_start] {
             assert!(!is_revealed(Some(&record), changed), "{changed:?}");
         }
         assert!(!is_revealed(
             Some(&record),
-            FreezeWindow::current(0, START, DUR)
+            FreezeWindow::current(0, START, DUR, DUR)
         ));
         assert!(!is_revealed(None, revealed));
         assert!(!is_revealed(Some("garbage"), revealed));
+    }
+
+    #[test]
+    fn an_end_moved_later_inside_the_freeze_keeps_the_window_open() {
+        const START: i64 = 1_700_000_000_000;
+        const EXTENDED: i64 = DUR + 30 * 60_000;
+        // At 250 minutes the window (opened at 240) is open; it is recorded.
+        let length = freeze_duration_ms(60, START, DUR, None);
+        assert!(freeze_window_open(
+            60,
+            "during",
+            false,
+            length,
+            250 * 60_000
+        ));
+        let record = freeze_cut_to_record(60, START, length, true, None).unwrap();
+        assert_eq!(
+            freeze_cut_to_record(60, START, length, true, Some(&record)),
+            None,
+            "a held record is not written again"
+        );
+
+        // The end moves 30 minutes later: without the record the window would
+        // open at 270 and the board would read live at 250.
+        assert!(!freeze_window_open(
+            60,
+            "during",
+            false,
+            EXTENDED,
+            250 * 60_000
+        ));
+        let length = freeze_duration_ms(60, START, EXTENDED, Some(&record));
+        assert!(freeze_window_open(
+            60,
+            "during",
+            false,
+            length,
+            250 * 60_000
+        ));
+        assert_eq!(freeze_window_start_ms(60, length), FREEZE_START);
+        let view = freeze_view(60, "during", false, false, length, 250 * 60_000);
+        assert!(view.frozen);
+        assert_eq!(view.freeze_start_ms, FREEZE_START);
+    }
+
+    #[test]
+    fn an_end_moved_after_a_reveal_freezes_the_board_again_despite_the_record() {
+        const START: i64 = 1_700_000_000_000;
+        const EXTENDED: i64 = DUR + 20 * 60_000;
+        let record = serde_json::to_string(&FreezeCut {
+            start_epoch_ms: START,
+            cut_ms: FREEZE_START,
+        })
+        .unwrap();
+        let revealed = FreezeWindow::current(60, START, DUR, DUR).unwrap();
+        let reveal = serde_json::to_string(&revealed).unwrap();
+        let length = freeze_duration_ms(60, START, EXTENDED, Some(&record));
+        let now = FreezeWindow::current(60, START, EXTENDED, length);
+        assert_eq!(now.unwrap().from_ms, revealed.from_ms);
+        assert!(!is_revealed(Some(&reveal), now));
+    }
+
+    #[test]
+    fn a_freeze_record_never_opens_the_window_later_and_follows_its_start() {
+        const START: i64 = 1_700_000_000_000;
+        let record = serde_json::to_string(&FreezeCut {
+            start_epoch_ms: START,
+            cut_ms: FREEZE_START,
+        })
+        .unwrap();
+        // An end moved earlier, or a longer freeze, opens it earlier still.
+        let shorter = DUR - 30 * 60_000;
+        assert_eq!(
+            freeze_duration_ms(60, START, shorter, Some(&record)),
+            shorter
+        );
+        assert_eq!(
+            freeze_window_start_ms(90, freeze_duration_ms(90, START, DUR, Some(&record))),
+            210 * 60_000
+        );
+        // A record of another start, garbage, or no freeze leave the length.
+        assert_eq!(
+            freeze_duration_ms(60, START + 1, DUR + 1, Some(&record)),
+            DUR + 1
+        );
+        assert_eq!(
+            freeze_duration_ms(60, START, DUR + 1, Some("garbage")),
+            DUR + 1
+        );
+        assert_eq!(
+            freeze_duration_ms(0, START, DUR + 1, Some(&record)),
+            DUR + 1
+        );
+        // Nothing to record before the window opens or without a freeze.
+        assert_eq!(freeze_cut_to_record(60, START, DUR, false, None), None);
+        assert_eq!(freeze_cut_to_record(0, START, DUR, true, None), None);
+        // A record is written once: an end moved earlier and back opens the
+        // window where it first opened.
+        assert_eq!(
+            freeze_cut_to_record(60, START, shorter, true, Some(&record)),
+            None
+        );
+        assert_eq!(
+            freeze_window_start_ms(60, freeze_duration_ms(60, START, DUR, Some(&record))),
+            FREEZE_START
+        );
+        // A record of another start is replaced.
+        assert!(freeze_cut_to_record(60, START + 1, DUR, true, Some(&record)).is_some());
     }
 
     #[test]

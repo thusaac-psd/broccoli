@@ -129,6 +129,24 @@ const CONTEST_PAGE: &str = "100";
 /// The cookie the server reads a refresh token from.
 const REFRESH_COOKIE: &str = "broccoli_refresh";
 
+/// The header that makes a POST happen once ([`Client::post_once`]).
+const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
+
+/// The server's answer to a key whose first request is still running.
+const IDEMPOTENCY_KEY_IN_PROGRESS: &str = "IDEMPOTENCY_KEY_IN_PROGRESS";
+
+/// How long a submission's sends may take in all: past the server's own
+/// request deadline (60 seconds), so the server answers before this gives up.
+const SUBMIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(100);
+
+/// The pause before a submission is sent again.
+const SUBMIT_RESEND_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A fresh idempotency key: 128 random bits, as hex.
+fn idempotency_key() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}
+
 /// API client over one [`Session`]. On a 401 it refreshes the session once and
 /// resends the request. Clones of the session share its token rotation, so the
 /// client is `Send + Sync` and can be shared across threads.
@@ -276,6 +294,54 @@ impl Client {
                 .header("Authorization", bearer)
                 .send_json(body)
         })
+    }
+
+    /// POST a submission once, whatever the network does: every send carries
+    /// one `Idempotency-Key`, so a resend after a lost answer replays the
+    /// server's first answer instead of submitting again. The sends share one
+    /// deadline, past the server's own request deadline, so a slow answer
+    /// still arrives and a server that never answers costs at most that long.
+    /// A send that never reached the server's answer (no connection, a
+    /// timeout, a proxy's 502, 503 or 504) or found the first send still
+    /// running is sent again while the deadline allows; any other answer is
+    /// the answer.
+    fn post_once<B: Serialize>(&self, path: &str, body: &B) -> ClientResult<Response> {
+        let url = self.url(path);
+        let key = idempotency_key();
+        let deadline = Instant::now() + SUBMIT_DEADLINE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let sent = self.authorized(&url, |bearer| {
+                self.agent
+                    .post(&url)
+                    .config()
+                    .timeout_global(Some(left))
+                    .build()
+                    .header("Authorization", bearer)
+                    .header(IDEMPOTENCY_KEY_HEADER, &key)
+                    .send_json(body)
+            });
+            let resend = match &sent {
+                Err(ClientError::Network { .. }) => true,
+                Ok(resp) => matches!(resp.status().as_u16(), 502..=504),
+                Err(_) => false,
+            };
+            let sent = match sent {
+                Ok(resp) if resp.status().as_u16() == 409 => {
+                    let error = ApiError::from_response(resp);
+                    if error.code != IDEMPOTENCY_KEY_IN_PROGRESS {
+                        return Err(error.into());
+                    }
+                    Err(error.into())
+                }
+                other if !resend => return other,
+                other => other,
+            };
+            if Instant::now() + SUBMIT_RESEND_WAIT >= deadline {
+                return sent;
+            }
+            std::thread::sleep(SUBMIT_RESEND_WAIT);
+        }
     }
 
     fn delete(&self, path: &str) -> ClientResult<Response> {
@@ -632,7 +698,7 @@ impl Client {
             language: language.to_string(),
             contest_type: contest_type.map(String::from),
         };
-        let resp = self.post(
+        let resp = self.post_once(
             &format!(
                 "/api/v1/contests/{}/problems/{}/submissions",
                 contest_id, problem_id
@@ -655,7 +721,7 @@ impl Client {
             language: language.to_string(),
             contest_type: contest_type.map(String::from),
         };
-        let resp = self.post(
+        let resp = self.post_once(
             &format!("/api/v1/problems/{}/submissions", problem_id),
             &body,
         )?;
@@ -925,6 +991,121 @@ mod tests {
             head
         });
         (url, handle)
+    }
+
+    /// A server that answers each request in turn with the next of
+    /// `answers` (status, JSON body) and returns every request's headers.
+    fn answer_each(
+        answers: &[(&str, &str)],
+    ) -> (ServerUrl, std::thread::JoinHandle<Vec<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url: ServerUrl = format!("http://{}", listener.local_addr().unwrap())
+            .parse()
+            .unwrap();
+        let answers: Vec<(String, String)> = answers
+            .iter()
+            .map(|(s, b)| (s.to_string(), b.to_string()))
+            .collect();
+        let handle = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for (status, body) in answers {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut head = Vec::new();
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim_end().to_string();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap();
+                    }
+                    head.push(line);
+                }
+                let mut request_body = vec![0u8; length];
+                std::io::Read::read_exact(&mut reader, &mut request_body).unwrap();
+                let mut stream = stream;
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nDate: {SERVER_DATE}\r\nContent-Length: {}\r\n\
+                     Content-Type: application/json\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                heads.push(head);
+            }
+            heads
+        });
+        (url, handle)
+    }
+
+    fn key_of(head: &[String]) -> Option<String> {
+        head.iter().find_map(|h| {
+            let (name, value) = h.split_once(':')?;
+            name.eq_ignore_ascii_case("idempotency-key")
+                .then(|| value.trim().to_string())
+        })
+    }
+
+    /// A submission sent again after finding its first send still running
+    /// carries the same key, so the server answers it once.
+    #[test]
+    fn a_submission_resent_carries_its_first_key() {
+        let (url, server) = answer_each(&[
+            (
+                "409 Conflict",
+                r#"{"code": "IDEMPOTENCY_KEY_IN_PROGRESS", "message": "still running"}"#,
+            ),
+            ("201 Created", "{}"),
+        ]);
+        let client = Client::new(Session::explicit(url, "token".into()));
+        let resp = client
+            .post_once(
+                "/api/v1/problems/1/submissions",
+                &serde_json::json!({"a": 1}),
+            )
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 201);
+        let heads = server.join().unwrap();
+        assert_eq!(heads.len(), 2);
+        let first = key_of(&heads[0]).expect("the first send carries a key");
+        assert_eq!(key_of(&heads[1]).as_deref(), Some(first.as_str()));
+        assert_eq!(first.len(), 32);
+    }
+
+    /// A proxy's 502 never reached the server's answer: the submission is
+    /// sent again with its key.
+    #[test]
+    fn a_submission_a_proxy_dropped_is_resent() {
+        let (url, server) = answer_each(&[("502 Bad Gateway", ""), ("201 Created", "{}")]);
+        let client = Client::new(Session::explicit(url, "token".into()));
+        let resp = client
+            .post_once("/api/v1/problems/1/submissions", &serde_json::json!({}))
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 201);
+        let heads = server.join().unwrap();
+        assert_eq!(key_of(&heads[0]), key_of(&heads[1]));
+    }
+
+    /// Any other refusal is the answer: nothing is sent again.
+    #[test]
+    fn a_refused_submission_is_not_resent() {
+        let (url, server) = answer_each(&[(
+            "409 Conflict",
+            r#"{"code": "IDEMPOTENCY_OUTCOME_UNKNOWN", "message": "check first"}"#,
+        )]);
+        let client = Client::new(Session::explicit(url, "token".into()));
+        let err = client
+            .post_once("/api/v1/problems/1/submissions", &serde_json::json!({}))
+            .unwrap_err();
+        assert!(
+            matches!(&err, ClientError::Api(e) if e.code == "IDEMPOTENCY_OUTCOME_UNKNOWN"),
+            "{err:?}"
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
     }
 
     #[test]

@@ -159,6 +159,9 @@ pub enum AppError {
     ContestTypeUnavailable(String),
     /// The contest already has a submission, so its contest type is fixed.
     ContestTypeLocked,
+    /// The contest has started and has a submission, a code run or a pause,
+    /// so its start time is fixed.
+    ContestStartLocked,
     /// Problem `.0`'s stored submission format does not parse
     /// ([`crate::entity::problem::BrokenSubmissionFormat`]).
     SubmissionFormatBroken(i32),
@@ -527,6 +530,15 @@ impl AppError {
                 simple(
                     HostCode::ContestTypeLocked,
                     "The contest type cannot change once the contest has a submission".into(),
+                ),
+            ),
+            AppError::ContestStartLocked => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ContestStartLocked,
+                    "The start time cannot change once the contest has started and has a \
+                     submission, a code run or a pause; pause the contest instead"
+                        .into(),
                 ),
             ),
             AppError::ContestTypeUnavailable(contest_type) => (

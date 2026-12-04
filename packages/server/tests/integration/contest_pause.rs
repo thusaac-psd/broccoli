@@ -523,3 +523,143 @@ async fn a_write_that_read_the_contest_before_a_pause_is_refused() {
         "{res:?}"
     );
 }
+
+/// A started contest's start anchors its pauses, submissions and code runs,
+/// so it moves only while none exist: a "restart" of a paused contest would
+/// otherwise leave the pause open across an upcoming contest no control can
+/// resume, and put earlier submissions before the new start.
+#[tokio::test]
+async fn the_start_of_a_started_contest_is_fixed_once_it_paused() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 10 * MIN, now + 60 * MIN).await;
+    let contest_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+    let later_start = |minutes: i64| json!({"start_time": at_ms(now + minutes * MIN).to_rfc3339()});
+
+    // Started, but no one has used it: the start still moves.
+    let moved = app
+        .patch_with_token(&contest_path, &later_start(-5), &s.admin)
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+
+    let paused = app
+        .post_with_token(&pause_path(s.contest_id, "pause"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(paused.status, 200, "{}", paused.text);
+    let refused = app
+        .patch_with_token(&contest_path, &later_start(30), &s.admin)
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(
+        refused.body["code"], "CONTEST_START_LOCKED",
+        "{}",
+        refused.text
+    );
+
+    // Resumed, the pause still counts from the start.
+    let resumed = app
+        .post_with_token(&pause_path(s.contest_id, "resume"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(resumed.status, 200, "{}", resumed.text);
+    let refused = app
+        .patch_with_token(&contest_path, &later_start(30), &s.admin)
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+
+    // The end still moves, and a PATCH that names the same start, even at a
+    // browser's millisecond precision, is no change.
+    let stored = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let start_ms = stored.start_time.timestamp_millis();
+    let mut row: contest::ActiveModel = stored.into();
+    row.start_time = Set(at_ms(start_ms) + Duration::microseconds(789));
+    row.update(&app.db)
+        .await
+        .expect("store a start finer than a millisecond");
+    let extended = app
+        .patch_with_token(
+            &contest_path,
+            &json!({
+                "start_time": at_ms(start_ms).to_rfc3339(),
+                "end_time": at_ms(now + 90 * MIN).to_rfc3339(),
+            }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(extended.status, 200, "{}", extended.text);
+}
+
+#[tokio::test]
+async fn the_start_of_a_started_contest_is_fixed_once_it_has_a_submission() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 10 * MIN, now + 60 * MIN).await;
+    let contest_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+    let submitted = app
+        .post_with_token(
+            &routes::contest_problem_submissions(s.contest_id, s.problem_id),
+            &submission_body(),
+            &s.contestant,
+        )
+        .await;
+    assert_eq!(submitted.status, 201, "{}", submitted.text);
+    let refused = app
+        .patch_with_token(
+            &contest_path,
+            &json!({"start_time": at_ms(now + 5 * MIN).to_rfc3339()}),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(
+        refused.body["code"], "CONTEST_START_LOCKED",
+        "{}",
+        refused.text
+    );
+}
+
+#[tokio::test]
+async fn the_start_of_a_started_contest_is_fixed_once_it_ran_code() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 10 * MIN, now + 60 * MIN).await;
+    let ran = app
+        .post_with_token(
+            &routes::contest_problem_code_runs(s.contest_id, s.problem_id),
+            &code_run_body(),
+            &s.contestant,
+        )
+        .await;
+    assert!((200..300).contains(&ran.status), "{}", ran.text);
+    let refused = app
+        .patch_with_token(
+            &format!("{}/{}", routes::CONTESTS, s.contest_id),
+            &json!({"start_time": at_ms(now + 5 * MIN).to_rfc3339()}),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(refused.status, 409, "{}", refused.text);
+    assert_eq!(
+        refused.body["code"], "CONTEST_START_LOCKED",
+        "{}",
+        refused.text
+    );
+}
+
+#[tokio::test]
+async fn the_start_of_an_upcoming_contest_moves_freely() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now + 10 * MIN, now + 60 * MIN).await;
+    let moved = app
+        .patch_with_token(
+            &format!("{}/{}", routes::CONTESTS, s.contest_id),
+            &json!({"start_time": at_ms(now + 20 * MIN).to_rfc3339()}),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+}

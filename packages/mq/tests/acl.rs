@@ -128,7 +128,7 @@ async fn a_worker_user_runs_a_worker_and_writes_nothing_only_servers_write() {
     );
     assert_eq!(tasks.ack(&delivery.entry).await.unwrap(), Settled::Done);
     worker.drain_unread_private_streams().await.unwrap();
-    tasks.reclaim(1).await.unwrap();
+    tasks.reclaim(1, &[]).await.unwrap();
 
     let mut w = conn(&worker_url).await;
     let _: () = redis::cmd("SET")

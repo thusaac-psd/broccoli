@@ -90,10 +90,11 @@ pub fn build_operation(
                 path: "stderr.txt".to_string(),
             },
         },
-        collect: vec![
-            OutputSpec::file("output.txt"),
-            OutputSpec::file("stderr.txt"),
-        ],
+        // The output only: the contestant's stderr reaches the result as its
+        // inline preview, and nothing reads the whole file, which a program
+        // left printing debug output fills up to the file size limit on every
+        // test, an upload from the lab across the WAN while the slot is held.
+        collect: vec![OutputSpec::file("output.txt")],
         depends_on: exec_depends,
         cache: None,
         mounts: vec![],
@@ -421,12 +422,12 @@ mod tests {
     }
 
     #[test]
-    fn exec_step_collects_stdout_and_stderr() {
+    fn exec_step_collects_stdout_but_not_stderr() {
         let ops = build_operation(&make_req(), &compiled_lang(), &default_config(), None).unwrap();
 
         let exec = &ops[0].tasks[1];
         assert!(exec.collect.contains(&OutputSpec::file("output.txt")));
-        assert!(exec.collect.contains(&OutputSpec::file("stderr.txt")));
+        assert!(!exec.collect.contains(&OutputSpec::file("stderr.txt")));
     }
 
     #[test]
@@ -675,7 +676,7 @@ mod tests {
             other => panic!("expected exec stdout Pipe, got {other:?}"),
         }
         assert!(!exec.collect.contains(&OutputSpec::file("output.txt")));
-        assert!(exec.collect.contains(&OutputSpec::file("stderr.txt")));
+        assert!(!exec.collect.contains(&OutputSpec::file("stderr.txt")));
 
         // The channel is declared on the op.
         assert!(ops[0].channels.iter().any(|c| c.name == "sol_out"));
