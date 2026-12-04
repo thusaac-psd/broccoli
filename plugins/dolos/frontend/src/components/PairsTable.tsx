@@ -151,17 +151,29 @@ export function PairsTable({
         cell: ({ row }) => (
           <button
             type="button"
-            className="flex min-w-44 flex-wrap items-center gap-1.5 text-left font-medium text-foreground hover:text-primary"
+            className="flex items-center gap-1.5 whitespace-nowrap text-left font-medium text-foreground hover:text-primary"
             onClick={() => setOpenPair(row.original.id)}
           >
-            <span>
+            <span
+              className="max-w-28 truncate 2xl:max-w-52"
+              title={personName(
+                row.original.left_username,
+                row.original.left_display_name,
+              )}
+            >
               {personName(
                 row.original.left_username,
                 row.original.left_display_name,
               )}
             </span>
-            <ArrowLeftRight className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>
+            <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span
+              className="max-w-28 truncate 2xl:max-w-52"
+              title={personName(
+                row.original.right_username,
+                row.original.right_display_name,
+              )}
+            >
               {personName(
                 row.original.right_username,
                 row.original.right_display_name,
@@ -293,7 +305,7 @@ export function PairsTable({
             problemId: v === 'all' ? undefined : Number(v),
           })
         }
-        className="w-44"
+        className="w-auto max-w-72"
       />
       <FilterDropdown
         icon={<Filter className="h-4 w-4" />}
@@ -305,7 +317,7 @@ export function PairsTable({
             review: v === 'all' ? undefined : (v as Review),
           })
         }
-        className="w-44"
+        className="w-auto"
       />
       <FilterDropdown
         icon={<Gauge className="h-4 w-4" />}
@@ -319,7 +331,7 @@ export function PairsTable({
             minSimilarity: v === 'all' ? undefined : Number(v),
           })
         }
-        className="w-52"
+        className="w-auto"
       />
       {active && (
         <Button
