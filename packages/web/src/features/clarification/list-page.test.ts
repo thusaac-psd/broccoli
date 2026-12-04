@@ -51,3 +51,15 @@ test('an unchanged pane returns the same state', () => {
     start,
   );
 });
+
+test('a picked thread not listed yet is followed once it appears', () => {
+  const waiting = nextListPage(start, {
+    resetKey: 'open',
+    pickedId: 12,
+    pickedPage: -1,
+  });
+  assert.deepEqual(
+    nextListPage(waiting, { resetKey: 'open', pickedId: 12, pickedPage: 3 }),
+    { key: 'open', page: 3, followed: 12 },
+  );
+});

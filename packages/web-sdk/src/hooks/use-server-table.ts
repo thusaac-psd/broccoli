@@ -46,6 +46,7 @@ export interface UseServerTableOptions<T> {
   pollEveryMs?: number;
   state?: ControlledServerTableState;
   onPageChange?: (page: number) => void;
+  /** Told every search change, whether or not `state` controls the table. */
   onSearchChange?: (search: string) => void;
   onSortChange?: (
     sortBy: string | undefined,

@@ -22,10 +22,13 @@ export function nextListPage(
 ): ListPageState {
   const base =
     state.key === resetKey ? state : { key: resetKey, page: 0, followed: null };
+  // A thread not listed yet (a deep link that arrives before the list
+  // catches up) is followed once it appears.
   if (pickedId === null || pickedPage < 0) {
-    return base === state && state.followed === pickedId
+    const followed = pickedId === null ? null : base.followed;
+    return base === state && state.followed === followed
       ? state
-      : { ...base, followed: pickedId };
+      : { ...base, followed };
   }
   if (base.followed === pickedId) return base;
   return { key: resetKey, page: pickedPage, followed: pickedId };

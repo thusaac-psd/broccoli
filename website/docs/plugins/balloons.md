@@ -24,7 +24,8 @@ queue and nothing else, so they cannot change the contest or read submissions.
 Admins have it already. For volunteers, open **Users** and give each runner's
 account the built-in `runner` role, which holds `contest:assist` and nothing
 more. Whoever sets balloons up needs `contest:manage` as well: the built-in
-`judge` role has both.
+`judge` role has both. Permissions are not per contest, so a judge can manage
+every contest on the server.
 
 ### Turn on balloons
 
