@@ -93,8 +93,6 @@
 'icpc.results.stage.kicker' = "滚榜"
 'icpc.results.stage.final' = "最终排名"
 'icpc.results.stage.solvedClimbs' = "{team} 通过 {label}，上升 {places} 名至第 {rank} 名"
-'icpc.results.stage.solvedStays' = "{team} 通过 {label}"
-'icpc.results.stage.notSolved' = "{team} 未通过 {label}"
 'icpc.results.stage.blackout' = "已黑屏"
 'icpc.results.header.solved' = "题数"
 'icpc.results.line.gold' = "金牌线"

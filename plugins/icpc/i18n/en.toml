@@ -79,8 +79,6 @@
 'icpc.results.stage.kicker' = "Results"
 'icpc.results.stage.final' = "Final standings"
 'icpc.results.stage.solvedClimbs' = "{team} solves {label}, up {places} to #{rank}"
-'icpc.results.stage.solvedStays' = "{team} solves {label}"
-'icpc.results.stage.notSolved' = "{team} misses {label}"
 'icpc.results.stage.blackout' = "Screen off"
 'icpc.results.header.solved' = "Solved"
 'icpc.results.line.gold' = "Gold line"

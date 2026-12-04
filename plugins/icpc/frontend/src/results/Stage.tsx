@@ -65,13 +65,21 @@ const MIN_NAME_SCALE = 0.6;
 
 export const MEDAL_STYLE: Record<
   Medal,
-  { disc: string; edge: string; glow: string; line: string; tag: string }
+  {
+    disc: string;
+    edge: string;
+    glow: string;
+    line: string;
+    tag: string;
+    text: string;
+  }
 > = {
   gold: {
     disc: 'linear-gradient(140deg, #FFF1BF 0%, #F2C94C 38%, #C8921E 72%, #FFE08A 100%)',
     edge: 'border-l-[#E5B83B]',
     line: 'bg-[#E5B83B]/70',
     tag: 'bg-[#E5B83B]',
+    text: 'text-[#F2C94C]',
     glow: 'rgba(242, 201, 76, 0.55)',
   },
   silver: {
@@ -79,6 +87,7 @@ export const MEDAL_STYLE: Record<
     edge: 'border-l-[#C3CAD3]',
     line: 'bg-[#C3CAD3]/60',
     tag: 'bg-[#C3CAD3]',
+    text: 'text-[#D5DBE3]',
     glow: 'rgba(213, 219, 227, 0.45)',
   },
   bronze: {
@@ -86,6 +95,7 @@ export const MEDAL_STYLE: Record<
     edge: 'border-l-[#CD8A4E]',
     line: 'bg-[#CD8A4E]/70',
     tag: 'bg-[#CD8A4E]',
+    text: 'text-[#E3A270]',
     glow: 'rgba(217, 146, 90, 0.5)',
   },
 };
@@ -403,14 +413,15 @@ export function StageView({
         ? cursorOf(upcoming)
         : 0;
 
-  const lastEvent =
-    current?.kind === 'resolve' && step?.kind === 'reveal'
+  const climbed =
+    current?.kind === 'resolve' &&
+    step?.kind === 'reveal' &&
+    step.to < step.from
       ? {
           name: data.teams[step.team].display_name,
           label: data.problem_labels[step.problem],
-          solved: step.cell?.solved ?? false,
           rank: ranks[step.to],
-          climbed: step.from - step.to,
+          places: step.from - step.to,
         }
       : null;
 
@@ -488,37 +499,24 @@ export function StageView({
         </div>
       </div>
 
-      {/* The latest result, in words, for teams that climb off screen. */}
+      {/* A climb, in words, at the foot of the stage: the climbing team
+          often lands above the camera, out of view. Results that move no
+          one show in their row alone. */}
       <div
         aria-live="polite"
-        className="pointer-events-none absolute left-1/2 bottom-[11cqh] -translate-x-1/2"
+        className="pointer-events-none absolute inset-x-0 bottom-[2.5cqh] flex justify-center"
       >
-        {lastEvent && (
+        {climbed && (
           <div
             key={beat}
-            className={cn(
-              'icpc-rise max-w-[90cqw] truncate rounded-full px-[1.2em] py-[0.45em] text-[clamp(11px,1.5cqw,24px)] font-semibold shadow-2xl ring-1',
-              lastEvent.solved
-                ? 'bg-emerald-950/95 text-emerald-100 ring-emerald-400/40'
-                : 'bg-zinc-900/95 text-zinc-200 ring-white/15',
-            )}
+            className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40"
           >
-            {lastEvent.solved
-              ? lastEvent.climbed > 0
-                ? t('icpc.results.stage.solvedClimbs', {
-                    team: lastEvent.name,
-                    label: lastEvent.label,
-                    rank: lastEvent.rank,
-                    places: lastEvent.climbed,
-                  })
-                : t('icpc.results.stage.solvedStays', {
-                    team: lastEvent.name,
-                    label: lastEvent.label,
-                  })
-              : t('icpc.results.stage.notSolved', {
-                  team: lastEvent.name,
-                  label: lastEvent.label,
-                })}
+            {t('icpc.results.stage.solvedClimbs', {
+              team: climbed.name,
+              label: climbed.label,
+              rank: climbed.rank,
+              places: climbed.places,
+            })}
           </div>
         )}
       </div>
@@ -754,12 +752,17 @@ function BoardView({
   // About thirteen rows fill a projector, whatever its resolution.
   const rowHeight = Math.round(Math.max(16, Math.min(84, size.height / 13)));
   const maxTop = Math.max(0, count * rowHeight - size.height);
+  // The camera stops on a row's edge, so no row sits cut in half under the
+  // header.
   const topFor = (position: number, anchor: number) =>
     Math.max(
       0,
       Math.min(
         maxTop,
-        position * rowHeight - size.height * anchor + rowHeight / 2,
+        Math.round(
+          (position * rowHeight - size.height * anchor + rowHeight / 2) /
+            rowHeight,
+        ) * rowHeight,
       ),
     );
 
@@ -841,7 +844,19 @@ function BoardView({
           </span>
         ))}
       </div>
-      <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={frame}
+        className="relative min-h-0 flex-1 overflow-hidden"
+        // The rows below the screen fade out at its foot rather than end
+        // in a cut.
+        style={
+          top < maxTop
+            ? {
+                maskImage: `linear-gradient(to bottom, black calc(100% - ${rowHeight}px), transparent)`,
+              }
+            : undefined
+        }
+      >
         <div
           className="relative will-change-transform"
           style={{
@@ -1217,9 +1232,8 @@ function AwardCard({
   const glow = medal ? MEDAL_STYLE[medal].glow : 'rgba(110, 231, 183, 0.45)';
   return (
     <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/60 backdrop-blur-[3px]">
-      {(champion || medal === 'gold') && (
-        <Confetti pieces={champion ? 140 : 70} />
-      )}
+      {/* Kept for the champion, so the last award is the biggest. */}
+      {champion && <Confetti pieces={140} />}
       <div
         className="icpc-award relative z-[6] flex w-[min(80cqw,62rem)] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c]/95 px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
         style={{
@@ -1228,13 +1242,15 @@ function AwardCard({
       >
         {/* The rays turn about the medal's centre, wherever it sits. */}
         <span className="relative flex items-center justify-center">
-          <span
-            className="icpc-rays pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[70cqh]"
-            style={{
-              background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
-            }}
-            aria-hidden="true"
-          />
+          {medal && (
+            <span
+              className="icpc-rays pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[70cqh]"
+              style={{
+                background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
+              }}
+              aria-hidden="true"
+            />
+          )}
           {medal ? (
             <span
               className="icpc-medal icpc-medal-in relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
@@ -1255,7 +1271,11 @@ function AwardCard({
         <p
           className={cn(
             'relative pl-[0.3em] text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em]',
-            champion ? 'icpc-shimmer' : 'text-sky-300',
+            champion
+              ? 'icpc-shimmer'
+              : medal
+                ? MEDAL_STYLE[medal].text
+                : 'text-emerald-300',
           )}
         >
           {heading}
