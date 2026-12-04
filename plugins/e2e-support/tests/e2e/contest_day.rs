@@ -8,8 +8,12 @@ use stress_test::workload::{Limits, Summary, WorkloadArgs, execute};
 /// The plugins the contest day's identifiers name beyond the stack.
 const DAY_PLUGINS: &[&str] = &["ioi", "communication-evaluator"];
 
-/// The plugins the batch-only scenarios' identifiers name beyond the stack.
-const BATCH_PLUGINS: &[&str] = &["ioi"];
+/// The plugins the smoke day's identifiers name beyond the stack.
+const SMOKE_PLUGINS: &[&str] = &["ioi"];
+
+/// The arrivals a cut keeps: every solution of the day once, then more by
+/// weight. A cut checks verdicts; the load test checks load.
+const CUT_ARRIVALS: u64 = 150;
 
 /// In-process workers judging at once.
 const WORKERS: usize = 4;
@@ -106,7 +110,9 @@ fn the_scenario_is_a_whole_contest_day() {
 }
 
 /// The batch day is the contest day without its communication problems: the
-/// same batch problems, tests and solutions, contestants and arrivals.
+/// same batch problems, tests and solutions, contestants and arrivals. So
+/// the day's cut already judges the batch day's problems and solutions, and no
+/// test runs that second cut.
 #[test]
 fn the_batch_day_is_the_contest_day_without_its_communication_problems() {
     let day = ScenarioSet::load(&scenario_dir("contest-day")).expect("the day loads");
@@ -209,9 +215,9 @@ async fn run(scenario: &str, plugins: &[&str], limits: Limits) -> Summary {
     summary
 }
 
-/// A cut of the day on any sandbox: a few contestants per contest and a few
-/// hundred of the arrivals, tolerating the verdicts the sandbox does not
-/// give reliably.
+/// A cut of the day on any sandbox: a few contestants per contest and
+/// `CUT_ARRIVALS` of the arrivals, tolerating the verdicts the sandbox does
+/// not give reliably.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cut_of_the_day_gets_every_expected_verdict() {
     let summary = run(
@@ -219,30 +225,14 @@ async fn a_cut_of_the_day_gets_every_expected_verdict() {
         DAY_PLUGINS,
         Limits {
             max_contestants: Some(20),
-            max_arrivals: Some(300),
+            max_arrivals: Some(CUT_ARRIVALS),
             unreliable: unreliable(),
         },
     )
     .await;
-    assert!(summary.submitted > 0 && summary.submitted <= 300);
+    assert!(summary.submitted > 0 && summary.submitted <= CUT_ARRIVALS);
     assert_eq!(summary.viewers, 20);
     assert!(summary.clarifications_posted > 0);
-}
-
-/// The same cut of the batch day.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_cut_of_the_batch_day_gets_every_expected_verdict() {
-    let summary = run(
-        "contest-day-batch",
-        BATCH_PLUGINS,
-        Limits {
-            max_contestants: Some(20),
-            max_arrivals: Some(300),
-            unreliable: unreliable(),
-        },
-    )
-    .await;
-    assert!(summary.submitted > 0 && summary.submitted <= 300);
 }
 
 /// The whole smoke day.
@@ -250,7 +240,7 @@ async fn a_cut_of_the_batch_day_gets_every_expected_verdict() {
 async fn the_smoke_day_gets_every_expected_verdict() {
     let summary = run(
         "smoke",
-        BATCH_PLUGINS,
+        SMOKE_PLUGINS,
         Limits {
             max_contestants: None,
             max_arrivals: None,
@@ -271,10 +261,10 @@ async fn a_cut_of_the_day_gets_every_expected_verdict_on_isolate() {
         DAY_PLUGINS,
         Limits {
             max_contestants: Some(20),
-            max_arrivals: Some(300),
+            max_arrivals: Some(CUT_ARRIVALS),
             unreliable: Vec::new(),
         },
     )
     .await;
-    assert!(summary.submitted > 0 && summary.submitted <= 300);
+    assert!(summary.submitted > 0 && summary.submitted <= CUT_ARRIVALS);
 }
