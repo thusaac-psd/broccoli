@@ -924,6 +924,10 @@ function BoardView({
                     : medalFor(finalRank, board.score[team].solved, medals)
                 }
                 final={finalRank !== null}
+                firsts={
+                  finalRank !== null &&
+                  board.cells[team].some((c) => c?.solved && c.first_solve)
+                }
                 settling={team === settling}
                 score={board.score[team]}
                 cells={board.cells[team]}
@@ -954,6 +958,8 @@ interface RowProps {
   rank: number;
   medal: Medal | null;
   final: boolean;
+  /** Final, with a first solve: the row wears the first-solve badge. */
+  firsts: boolean;
   settling: boolean;
   score: { solved: number; penalty: number };
   cells: (ProblemCell | null)[];
@@ -976,6 +982,7 @@ const Row = memo(function Row({
   rank,
   medal,
   final,
+  firsts,
   settling,
   score,
   cells,
@@ -990,6 +997,7 @@ const Row = memo(function Row({
   transition,
   fade,
 }: RowProps) {
+  const { t } = useTranslation();
   const solved =
     resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
   return (
@@ -1050,8 +1058,23 @@ const Row = memo(function Row({
           </span>
         )}
       </span>
-      <span className="min-w-0 truncate font-semibold" title={username}>
-        {name}
+      <span className="flex min-w-0 items-center gap-[0.35em]">
+        <span className="min-w-0 truncate font-semibold" title={username}>
+          {name}
+        </span>
+        {firsts && (
+          // A first solve is honoured in the row, as the team's place
+          // settles; the award card is for medals unless asked for.
+          <span
+            className={cn(
+              'flex aspect-square h-[1.15em] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950',
+              settling && 'icpc-badge-in',
+            )}
+          >
+            <Bolt />
+            <span className="sr-only">{t('icpc.results.legend.first')}</span>
+          </span>
+        )}
       </span>
       <span className="text-center font-mono text-[1.1em] font-bold tabular-nums">
         {score.solved}
@@ -1063,6 +1086,7 @@ const Row = memo(function Row({
         <Cell
           key={i}
           cell={cell}
+          glow={settling && (cell?.first_solve ?? false)}
           armed={armedProblem === i}
           flashKey={resolvedProblem === i ? resolvedKey : null}
         />
@@ -1083,10 +1107,13 @@ const SPARKS = Array.from({ length: 10 }, (_, i) => {
 
 function Cell({
   cell,
+  glow,
   armed,
   flashKey,
 }: {
   cell: ProblemCell | null;
+  /** A first solve whose team's place just settled. */
+  glow: boolean;
   armed: boolean;
   flashKey: number | null;
 }) {
@@ -1100,6 +1127,7 @@ function Cell({
         className={cn(
           base,
           flashKey !== null && 'icpc-flip',
+          glow && 'icpc-first-glow',
           cell.first_solve
             ? 'bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950 ring-2 ring-emerald-100'
             : 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-emerald-950',

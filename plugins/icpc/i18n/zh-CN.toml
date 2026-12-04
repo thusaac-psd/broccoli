@@ -87,7 +87,7 @@
 'icpc.results.options.bronze' = "铜牌"
 'icpc.results.options.startAt' = "从第几名开始逐个揭晓"
 'icpc.results.options.ofTeams' = "共 {teams} 队"
-'icpc.results.options.firstSolves' = "一血队伍单独展示"
+'icpc.results.options.firstSolves' = "一血队伍单独颁奖"
 'icpc.results.stage.label' = "滚榜"
 'icpc.results.stage.roleDescription' = "演示"
 'icpc.results.stage.kicker' = "滚榜"

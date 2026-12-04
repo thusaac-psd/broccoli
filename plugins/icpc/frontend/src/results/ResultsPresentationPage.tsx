@@ -246,7 +246,7 @@ function defaultOptions(teams: number): PresentationSettings {
   const medals = { gold: each, silver: each, bronze: each };
   return {
     medals,
-    honourFirstSolves: true,
+    honourFirstSolves: false,
     startAt: Math.min(teams, Math.max(25, 3 * each + 10)),
   };
 }

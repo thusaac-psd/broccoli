@@ -73,7 +73,7 @@
 'icpc.results.options.bronze' = "Bronze"
 'icpc.results.options.startAt' = "Reveal live from place"
 'icpc.results.options.ofTeams' = "of {teams}"
-'icpc.results.options.firstSolves' = "Pause on first solves"
+'icpc.results.options.firstSolves' = "Award card for first solves"
 'icpc.results.stage.label' = "Results presentation"
 'icpc.results.stage.roleDescription' = "presentation"
 'icpc.results.stage.kicker' = "Results"
