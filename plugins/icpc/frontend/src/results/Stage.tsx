@@ -40,17 +40,62 @@ import {
 } from './show';
 
 /**
- * How long auto-play holds each beat at 1x, in ms, after any move: the
- * ICPC resolver's pacing, a pending cell held a second before its result
- * and a solve left longer on screen than a miss.
+ * The ICPC resolver's pauses, in ms at 1x: the cursor settles on a team,
+ * then on its pending cell, then holds the result (a climb, a solve that
+ * stays, a miss) and lets go of the cell.
  */
-const HOLD_MS = {
-  arm: 1000,
-  solved: 1500,
-  climbed: 700,
-  missed: 850,
-  finalize: 900,
+export const DELAY_MS = {
+  selectTeam: 1300,
+  selectProblem: 1000,
+  solvedMove: 2250,
+  solvedStay: 1500,
+  failed: 850,
+  deselect: 250,
 } as const;
+
+/** Whether a beat is the first of its team's: the cursor arrives there. */
+export function selectsTeam(
+  beats: Beat[],
+  steps: ResolverResponse['steps'],
+  beat: number,
+): boolean {
+  const prev = beats[beat - 1];
+  return !prev || steps[prev.step].team !== steps[beats[beat].step].team;
+}
+
+/**
+ * How long auto-play holds a beat before the next, in ms: the resolver's
+ * pauses for the steps the beat stands for. Null on an award, which waits
+ * for the presenter.
+ */
+export function holdMs(
+  beats: Beat[],
+  steps: ResolverResponse['steps'],
+  beat: number,
+  speed: number,
+): number | null {
+  const { kind } = beats[beat];
+  const step = steps[beats[beat].step];
+  const selects = selectsTeam(beats, steps, beat) ? DELAY_MS.selectTeam : 0;
+  let ms: number;
+  if (kind === 'award') return null;
+  if (kind === 'arm') ms = selects + DELAY_MS.selectProblem;
+  else if (kind === 'resolve' && step.kind === 'reveal') {
+    const climb = step.from - step.to;
+    ms =
+      (!step.cell?.solved
+        ? DELAY_MS.failed
+        : climb > 0
+          ? Math.max(DELAY_MS.solvedMove, moveDuration(climb, 1) + 200)
+          : DELAY_MS.solvedStay) + DELAY_MS.deselect;
+  } else {
+    // A team with nothing pending is still visited, as the resolver does.
+    ms = selects
+      ? selects + DELAY_MS.selectProblem + DELAY_MS.deselect
+      : DELAY_MS.deselect;
+  }
+  return ms / speed;
+}
 
 /**
  * How long a move across `rows` rows takes at `speed`: about the square
@@ -62,7 +107,7 @@ export function moveDuration(rows: number, speed: number): number {
 }
 
 /** One easing for every move, slow in and slow out, so nothing lurches. */
-const EASE = 'cubic-bezier(0.45, 0, 0.25, 1)';
+const EASE = 'cubic-bezier(0.4, 0, 0.2, 1)';
 
 /** How far ahead of the camera's window rows are kept in the page. */
 const OVERSCAN = 4;
@@ -77,7 +122,6 @@ export const MEDAL_STYLE: Record<
   {
     disc: string;
     edge: string;
-    glow: string;
     line: string;
     tag: string;
     text: string;
@@ -92,7 +136,6 @@ export const MEDAL_STYLE: Record<
     tag: 'bg-[#E5B83B]',
     text: 'text-[#F2C94C]',
     tint: 'bg-[#E5B83B]/[0.09]',
-    glow: 'rgba(242, 201, 76, 0.55)',
   },
   silver: {
     disc: 'linear-gradient(140deg, #F4F6F9 0%, #B9C2CD 38%, #737E8C 72%, #D9DFE6 100%)',
@@ -101,7 +144,6 @@ export const MEDAL_STYLE: Record<
     tag: 'bg-[#C3CAD3]',
     text: 'text-[#D5DBE3]',
     tint: 'bg-[#C3CAD3]/[0.07]',
-    glow: 'rgba(213, 219, 227, 0.45)',
   },
   bronze: {
     disc: 'linear-gradient(140deg, #FFD9B5 0%, #D9925A 38%, #8E5428 72%, #F0B98A 100%)',
@@ -110,8 +152,14 @@ export const MEDAL_STYLE: Record<
     tag: 'bg-[#CD8A4E]',
     text: 'text-[#E3A270]',
     tint: 'bg-[#CD8A4E]/[0.09]',
-    glow: 'rgba(217, 146, 90, 0.5)',
   },
+};
+
+/** Each medal's colour as a plain value, for borders and type. */
+const MEDAL_ACCENT: Record<Medal, string> = {
+  gold: '#E5B83B',
+  silver: '#C3CAD3',
+  bronze: '#CD8A4E',
 };
 
 export interface ShowControls {
@@ -160,7 +208,6 @@ export function useShow({
   const { beat, resting, blackout, speed } = state;
   const finished = beat >= total;
   const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
-  const step = current ? data.steps[current.step] : null;
 
   const go = useCallback(
     (target: number, animated: boolean, rest = false) =>
@@ -249,20 +296,24 @@ export function useShow({
       setPlaying(false);
       return;
     }
-    const kind = current?.kind ?? 'finalize';
-    if (kind === 'award') return;
-    let wait = HOLD_MS.finalize / speed;
-    if (kind === 'arm') wait = HOLD_MS.arm / speed;
-    if (kind === 'resolve' && step?.kind === 'reveal') {
-      wait = !step.cell?.solved
-        ? HOLD_MS.missed / speed
-        : step.from === step.to
-          ? HOLD_MS.solved / speed
-          : moveDuration(step.from - step.to, speed) + HOLD_MS.climbed / speed;
-    }
+    // Resting before the first press, the next press comes at once.
+    const wait =
+      beat < 0 || state.resting ? 0 : holdMs(beats, data.steps, beat, speed);
+    if (wait === null) return;
     const id = setTimeout(() => go(beat + 1, true), wait);
     return () => clearTimeout(id);
-  }, [playing, hold, blackout, finished, current, step, speed, beat, go]);
+  }, [
+    playing,
+    hold,
+    blackout,
+    finished,
+    speed,
+    beat,
+    go,
+    beats,
+    data,
+    state.resting,
+  ]);
 
   return {
     state,
@@ -439,6 +490,21 @@ export function StageView({
         }
       : null;
 
+  // Arriving at a team, the cursor settles on it before its pending cell
+  // lights up, as the resolver selects the team and then the problem.
+  const arriving =
+    animate && current?.kind === 'arm' && selectsTeam(beats, data.steps, beat);
+  const [armedBeat, setArmedBeat] = useState(arriving ? -2 : beat);
+  if (!arriving && armedBeat !== beat) setArmedBeat(beat);
+  useEffect(() => {
+    if (!arriving) return;
+    const id = setTimeout(
+      () => setArmedBeat(beat),
+      DELAY_MS.selectTeam / speed,
+    );
+    return () => clearTimeout(id);
+  }, [arriving, beat, speed]);
+
   // The award shown, and the one fading out for a moment after it, so the
   // board comes back gently rather than in one bright cut.
   const award =
@@ -494,7 +560,9 @@ export function StageView({
               : null
           }
           armed={
-            current?.kind === 'arm' && step?.kind === 'reveal'
+            current?.kind === 'arm' &&
+            step?.kind === 'reveal' &&
+            armedBeat === beat
               ? { team: step.team, problem: step.problem }
               : null
           }
@@ -920,9 +988,9 @@ function BoardView({
               <div
                 key={tier}
                 className={cn(
-                  // Under the rows, so a row sliding past keeps its name
-                  // on top.
-                  'pointer-events-none absolute inset-x-0 h-[2px]',
+                  // Over the rows, so a row sliding past or the band
+                  // never hides the line; under the climbing team only.
+                  'pointer-events-none absolute inset-x-0 z-10 h-[2px]',
                   MEDAL_STYLE[tier].line,
                 )}
                 style={{ top: places * rowHeight - 1, fontSize }}
@@ -975,6 +1043,7 @@ function BoardView({
                 resolvedKey={resolved?.team === team ? resolved.beat : null}
                 transition={rowTransition}
                 fade={animate}
+                rankDelay={climb ? climbMs * 0.8 : 0}
               />
             );
           })}
@@ -1031,6 +1100,8 @@ interface RowProps {
   transition: string;
   /** Whether colour changes fade, as on a press, or land at once. */
   fade: boolean;
+  /** How long a new rank waits to roll in: until the rows have moved. */
+  rankDelay: number;
 }
 
 const Row = memo(function Row({
@@ -1053,6 +1124,7 @@ const Row = memo(function Row({
   resolvedKey,
   transition,
   fade,
+  rankDelay,
 }: RowProps) {
   const { t } = useTranslation();
   const solved =
@@ -1105,7 +1177,7 @@ const Row = memo(function Row({
             )}
             style={{ background: MEDAL_STYLE[medal].disc }}
           >
-            {rank}
+            <Rolling value={rank} roll={fade} delay={rankDelay} />
           </span>
         ) : (
           <span
@@ -1115,7 +1187,7 @@ const Row = memo(function Row({
               settling && 'icpc-rank-in',
             )}
           >
-            {rank}
+            <Rolling value={rank} roll={fade} delay={rankDelay} />
           </span>
         )}
       </span>
@@ -1136,10 +1208,10 @@ const Row = memo(function Row({
         )}
       </span>
       <span className="text-center font-mono text-[1.1em] font-bold tabular-nums">
-        {score.solved}
+        <Rolling value={score.solved} roll={fade} />
       </span>
       <span className="text-center font-mono tabular-nums text-white/60">
-        {score.penalty}
+        <Rolling value={score.penalty} roll={fade} />
       </span>
       {cells.map((cell, i) => (
         <Cell
@@ -1153,6 +1225,47 @@ const Row = memo(function Row({
     </div>
   );
 });
+
+/**
+ * A number that rolls to its new value instead of jumping: the old one
+ * slides out, the new one slides in, after `delay` ms (a rank waits for its
+ * row to land). Still when `roll` is off, as on a jump.
+ */
+function Rolling({
+  value,
+  roll,
+  delay = 0,
+}: {
+  value: number;
+  roll: boolean;
+  delay?: number;
+}) {
+  const [shown, setShown] = useState({ value, prev: value, key: 0 });
+  if (shown.value !== value) {
+    setShown({ value, prev: shown.value, key: shown.key + 1 });
+  }
+  if (!roll || shown.key === 0) return <>{value}</>;
+  const timing: CSSProperties = { animationDelay: `${delay}ms` };
+  return (
+    <span className="relative inline-grid overflow-hidden">
+      <span
+        key={`out-${shown.key}`}
+        className="icpc-roll-out col-start-1 row-start-1"
+        style={timing}
+        aria-hidden="true"
+      >
+        {shown.prev}
+      </span>
+      <span
+        key={`in-${shown.key}`}
+        className="icpc-roll-in col-start-1 row-start-1"
+        style={timing}
+      >
+        {value}
+      </span>
+    </span>
+  );
+}
 
 /** The smallest a long team name shrinks to in its row before it is cut. */
 const MIN_ROW_NAME_SCALE = 0.72;
@@ -1352,77 +1465,121 @@ function AwardCard({
         ? t(`icpc.results.award.${medal}`)
         : t('icpc.results.award.firstSolve');
   const champion = rank === 1;
-  const glow = medal ? MEDAL_STYLE[medal].glow : 'rgba(110, 231, 183, 0.45)';
+  const accent = medal ? MEDAL_ACCENT[medal] : '#34D399';
+  const line = (delay: number): CSSProperties => ({
+    animationDelay: `${delay}ms`,
+  });
   return (
+    // A band over the top of the dimmed board, as the ICPC resolver lays its
+    // award over the team's photo: the place, the name, the citation. The
+    // camera keeps the team low on the screen, so its row stays in view.
     <div
       className={cn(
-        'absolute inset-0 z-[5] flex items-center justify-center bg-black/60 backdrop-blur-[3px]',
-        leaving && 'icpc-award-out',
+        'absolute inset-0 z-[5] bg-gradient-to-b from-black/90 via-black/60 to-black/20',
+        leaving ? 'icpc-award-out' : 'icpc-dim-in',
       )}
       aria-hidden={leaving || undefined}
     >
       {/* Kept for the champion, so the last award is the biggest. */}
       {champion && <Confetti pieces={140} />}
       <div
-        className="icpc-award relative z-[6] flex w-[72cqw] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c] px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
+        className={cn(
+          // The wipe is the entrance only: leaving, the bar fades whole.
+          !leaving && 'icpc-award',
+          'absolute inset-x-0 top-[15cqh] z-[6] flex flex-wrap items-center gap-x-[3cqw] gap-y-[2cqh] overflow-hidden bg-[#0d1016] py-[3.4cqh] pl-[5cqw] pr-[4cqw] shadow-[0_2cqh_8cqh_rgba(0,0,0,0.55)]',
+          champion && 'py-[4.6cqh]',
+        )}
         style={{
-          boxShadow: `0 0 0 1px ${glow}, 0 2cqh 10cqh rgba(0,0,0,0.65), 0 0 14cqh ${glow}`,
+          borderLeft: `1.1cqw solid ${accent}`,
+          backgroundImage: `linear-gradient(90deg, ${accent}26, transparent 45%)`,
         }}
       >
-        {/* The rays turn about the medal's centre, wherever it sits. */}
-        <span className="relative flex items-center justify-center">
-          {medal && (
-            <span
-              className="icpc-rays pointer-events-none absolute left-1/2 top-1/2 aspect-square w-[70cqh]"
-              style={{
-                background: `repeating-conic-gradient(from 0deg, ${glow} 0deg 6deg, transparent 6deg 18deg)`,
-              }}
-              aria-hidden="true"
-            />
-          )}
-          {medal ? (
-            <span
-              className="icpc-medal icpc-medal-in relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
-              style={{ background: MEDAL_STYLE[medal].disc }}
-              aria-hidden="true"
-            >
-              {champion ? <Trophy /> : rank}
-            </span>
-          ) : (
-            <span
-              className="relative flex aspect-square h-[11cqh] items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-[4cqh] font-black text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]"
-              aria-hidden="true"
-            >
-              <Bolt />
-            </span>
-          )}
-        </span>
-        <p
+        {/* The light catches the band once as it lands. */}
+        <span
+          className="icpc-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/[0.09] to-transparent"
+          style={{ animationDelay: '450ms' }}
+          aria-hidden="true"
+        />
+        <span
           className={cn(
-            'relative pl-[0.3em] text-[clamp(16px,2.2cqw,38px)] font-bold uppercase tracking-[0.3em]',
-            champion
-              ? 'icpc-shimmer'
-              : medal
-                ? MEDAL_STYLE[medal].text
-                : 'text-emerald-300',
+            'icpc-medal-in flex aspect-square shrink-0 items-center justify-center rounded-full font-black shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]',
+            champion ? 'h-[22cqh] text-[8cqh]' : 'h-[16cqh] text-[6.4cqh]',
+            medal ? 'text-[#1a1408]' : 'text-emerald-950',
           )}
+          style={{
+            background: medal
+              ? MEDAL_STYLE[medal].disc
+              : 'linear-gradient(140deg, #D1FAE5, #34D399)',
+            animationDelay: '250ms',
+          }}
+          aria-hidden="true"
         >
-          {heading}
-        </p>
-        <FitName name={data.teams[team].display_name} />
-        <p className="relative text-[clamp(15px,1.8cqw,32px)] text-white/85">
-          {t('icpc.results.award.summary', {
-            rank,
-            solved: score.solved,
-            penalty: score.penalty,
-          })}
-        </p>
-        {firsts.length > 0 && (
-          <p className="relative rounded-full bg-emerald-400/15 px-5 py-1.5 text-[clamp(13px,1.4cqw,24px)] font-semibold text-emerald-200">
-            {t('icpc.results.award.firstTo', { labels: list(firsts) })}
+          {champion ? <Trophy /> : medal ? rank : <Bolt />}
+        </span>
+        <div className="flex min-w-0 flex-1 basis-[40cqw] flex-col gap-[0.6cqh] text-left">
+          <p
+            className={cn(
+              'icpc-line-in font-black uppercase tracking-[0.3em]',
+              champion
+                ? 'icpc-shimmer text-[clamp(18px,2.6cqw,48px)]'
+                : 'text-[clamp(14px,1.9cqw,34px)]',
+            )}
+            style={{ ...line(320), color: champion ? undefined : accent }}
+          >
+            {heading}
           </p>
-        )}
+          <div className="icpc-line-in" style={line(400)}>
+            <FitName name={data.teams[team].display_name} big={champion} />
+          </div>
+        </div>
+        {/* The citation as figures, each under its own label. */}
+        <dl
+          className="icpc-line-in flex shrink-0 items-stretch gap-[2.4cqw] border-l border-white/15 pl-[2.6cqw]"
+          style={line(480)}
+        >
+          <Stat label={t('icpc.results.award.stat.rank')} value={rank} />
+          <Stat
+            label={t('icpc.results.award.stat.solved')}
+            value={score.solved}
+          />
+          <Stat
+            label={t('icpc.results.award.stat.penalty')}
+            value={score.penalty}
+          />
+          {firsts.length > 0 && (
+            <div className="flex flex-col justify-between gap-[0.8cqh]">
+              <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold uppercase tracking-[0.2em] text-emerald-300/80">
+                {t('icpc.results.award.stat.first')}
+              </dt>
+              <dd className="flex gap-[0.5cqw]" aria-label={list(firsts)}>
+                {firsts.map((label) => (
+                  <span
+                    key={label}
+                    className="flex h-[5.2cqh] min-w-[5.2cqh] items-center justify-center rounded-[0.8cqh] bg-emerald-300 px-[0.6cqw] text-[clamp(14px,1.9cqw,34px)] font-black text-emerald-950"
+                    aria-hidden="true"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </dd>
+            </div>
+          )}
+        </dl>
       </div>
+    </div>
+  );
+}
+
+/** One figure of an award's citation, under its label. */
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="flex flex-col justify-between gap-[0.8cqh]">
+      <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold uppercase tracking-[0.2em] text-white/50">
+        {label}
+      </dt>
+      <dd className="text-[clamp(18px,3.2cqw,58px)] font-bold leading-none tabular-nums text-white">
+        {value}
+      </dd>
     </div>
   );
 }
@@ -1432,7 +1589,7 @@ function AwardCard({
  * a long name never leaves its last word or character alone on a line. A
  * name too long to read on one line wraps evenly instead.
  */
-function FitName({ name }: { name: string }) {
+function FitName({ name, big }: { name: string; big: boolean }) {
   const box = useRef<HTMLHeadingElement>(null);
   const text = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -1460,7 +1617,12 @@ function FitName({ name }: { name: string }) {
   return (
     <h2
       ref={box}
-      className="relative w-full text-[calc(clamp(28px,5cqw,84px)*var(--fit,1))] font-black leading-[1.1] [overflow-wrap:anywhere] [text-wrap:balance]"
+      className={cn(
+        'relative w-full font-black leading-[1.1] [overflow-wrap:anywhere] [text-wrap:balance]',
+        big
+          ? 'text-[calc(clamp(32px,6.2cqw,110px)*var(--fit,1))]'
+          : 'text-[calc(clamp(28px,5cqw,90px)*var(--fit,1))]',
+      )}
     >
       <span ref={text}>{name}</span>
     </h2>
