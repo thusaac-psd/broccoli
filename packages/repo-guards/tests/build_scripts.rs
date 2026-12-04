@@ -2,8 +2,8 @@
 //! (`std::env::var("CARGO_MANIFEST_DIR")`), never with `env!`. `env!` bakes
 //! the directory in when the build script compiles, and cargo reuses that
 //! compiled script for another checkout sharing the target directory, which
-//! then reads the first checkout's tree. Ordinary crate code may use `env!`:
-//! it compiles per checkout.
+//! then reads the first checkout's tree. `repo_guards::repo_root` reads it
+//! at run time too, for the same reason.
 
 use repo_guards::{
     Finding, assert_no_findings, line_at, relative, source_files, without_line_comments,

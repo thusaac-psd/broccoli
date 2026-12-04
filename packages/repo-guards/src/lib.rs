@@ -8,8 +8,15 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// The repository root: this crate lives at `packages/repo-guards`.
+///
+/// Read from `CARGO_MANIFEST_DIR` as `cargo test` sets it for this run, not
+/// as it was when the guard was compiled: a target directory shared by two
+/// checkouts can run a guard built in one of them, which would then scan
+/// that checkout instead of this one.
 pub fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest_dir = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from);
+    Path::new(&manifest_dir)
         .ancestors()
         .nth(2)
         .expect("packages/repo-guards sits two levels below the root")
