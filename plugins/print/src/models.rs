@@ -94,6 +94,9 @@ pub struct JobRow {
     pub room: Option<String>,
     #[serde(default)]
     pub seat: Option<String>,
+    /// The title of the job's contest.
+    #[serde(default)]
+    pub contest_title: Option<String>,
     pub created_at: Option<f64>,
     pub claimed_at: Option<f64>,
     pub printed_at: Option<f64>,

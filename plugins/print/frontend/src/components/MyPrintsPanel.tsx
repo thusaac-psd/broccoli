@@ -4,6 +4,7 @@ import { QueryLoading, QueryView } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 
+import { MY_JOBS_KEY } from '../hooks/useAnnouncePrinted';
 import { usePrintApi } from '../hooks/usePrintApi';
 import type { PrintJob } from '../types';
 import { StatusPill } from './StatusPill';
@@ -17,7 +18,7 @@ export function MyPrintsPanel({ contestId }: Props) {
   const api = usePrintApi();
 
   const query = useQuery({
-    queryKey: ['print', 'my-jobs', contestId],
+    queryKey: [...MY_JOBS_KEY, contestId],
     queryFn: () => api.myJobs(contestId),
     refetchInterval: pollInterval(10_000),
     enabled: !!contestId,

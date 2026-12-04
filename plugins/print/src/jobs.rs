@@ -28,7 +28,7 @@ const JOB_COLS: &str = concat!(
     submission_id, language, filename, pages_est, pages, target_printer, status, \
     claimed_by, claimed_printer, error, ",
     seat_cols!(),
-    ", \
+    ", (SELECT c.title FROM contest c WHERE c.id = print_job.contest_id) AS contest_title, \
     EXTRACT(EPOCH FROM created_at) AS created_at, \
     EXTRACT(EPOCH FROM claimed_at) AS claimed_at, \
     EXTRACT(EPOCH FROM printed_at) AS printed_at"
@@ -255,6 +255,22 @@ pub fn list_my_jobs(
     }
     sql.push_str(" ORDER BY created_at DESC LIMIT 200");
     host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// A contest that has print jobs, for the staff queue's contest filter.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct JobContest {
+    pub id: i32,
+    pub title: String,
+}
+
+/// Every contest with at least one print job, newest first.
+pub fn list_job_contests(host: &Host) -> Result<Vec<JobContest>, SdkError> {
+    host.db.query(
+        "SELECT c.id, c.title FROM contest c \
+         WHERE EXISTS (SELECT 1 FROM print_job j WHERE j.contest_id = c.id) \
+         ORDER BY c.id DESC",
+    )
 }
 
 fn build_filter_where(p: &mut Params, f: &JobFilters) -> String {

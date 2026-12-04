@@ -16,6 +16,8 @@ export interface PrintJob {
   /** Where the team sits, from the contest's seat plan. */
   room?: string | null;
   seat?: string | null;
+  /** The title of the job's contest. */
+  contest_title?: string | null;
   problem_label: string | null;
   submission_id: number | null;
   language: string;
@@ -79,6 +81,13 @@ export interface AdminJobsQuery {
   sort_by?: string;
   sort_order?: 'asc' | 'desc';
   status?: string;
+  contest_id?: string;
   station?: string;
   printer?: string;
+}
+
+/** A contest that has print jobs, as the staff queue's filter lists it. */
+export interface JobContest {
+  id: number;
+  title: string;
 }

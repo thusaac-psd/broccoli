@@ -61,6 +61,7 @@ export function PrintQueuePage() {
   const api = usePrintApi();
 
   const [statusFilter, setStatusFilter] = useState('');
+  const [contestFilter, setContestFilter] = useState('');
   const [stationFilter, setStationFilter] = useState('');
   const [printerFilter, setPrinterFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -68,12 +69,14 @@ export function PrintQueuePage() {
   // change, so a batch action never reaches a job the queue no longer shows.
   const [selected, setSelected] = useSelection<number>([
     statusFilter,
+    contestFilter,
     stationFilter,
     printerFilter,
     search,
   ]);
   const [confirm, confirmDialog] = useConfirmDialog();
   const batchSubmit = useAsyncSubmit();
+  const [approving, setApproving] = useState(false);
   const [batchConfirm, setBatchConfirm] = useState<{
     type: 'reprint' | 'cancel' | 'pin';
     count: number;
@@ -96,6 +99,13 @@ export function PrintQueuePage() {
       stations.flatMap((s) => (Array.isArray(s.printers) ? s.printers : [])),
     ),
   ];
+
+  // The contests that have jobs, for the contest filter.
+  const { data: contestsResp, isSuccess: contestsLoaded } = useQuery({
+    queryKey: ['print', 'jobs', 'contests'],
+    queryFn: () => api.listJobContests(),
+  });
+  const contests = contestsLoaded ? contestsResp.data : [];
 
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
@@ -178,10 +188,11 @@ export function PrintQueuePage() {
       api.adminListJobs({
         ...params,
         status: statusFilter || undefined,
+        contest_id: contestFilter || undefined,
         station: stationFilter || undefined,
         printer: printerFilter || undefined,
       }),
-    [api, statusFilter, stationFilter, printerFilter],
+    [api, statusFilter, contestFilter, stationFilter, printerFilter],
   );
 
   const columns = useMemo<DataTableColumn<PrintJob>[]>(
@@ -255,6 +266,15 @@ export function PrintQueuePage() {
             </div>
           );
         },
+      },
+      {
+        id: 'contest',
+        header: t('print.queue.col.contest'),
+        cell: ({ row }) => (
+          <span className="block max-w-40 truncate text-xs text-muted-foreground">
+            {row.original.contest_title ?? '—'}
+          </span>
+        ),
       },
       {
         id: 'problem',
@@ -358,7 +378,7 @@ export function PrintQueuePage() {
                   <CheckCircle2 className="h-4 w-4" />
                 </Button>
               )}
-              {['done', 'failed', 'canceled'].includes(job.status) && (
+              {['done', 'failed', 'printing'].includes(job.status) && (
                 <Button
                   aria-label={t('print.queue.action.reprint')}
                   variant="ghost"
@@ -404,7 +424,7 @@ export function PrintQueuePage() {
                 </Button>
               )}
               {printerNames.length > 0 &&
-                !['done', 'canceled'].includes(job.status) && (
+                ['pending', 'done', 'failed'].includes(job.status) && (
                   <Select
                     value=""
                     onValueChange={(v) =>
@@ -472,6 +492,13 @@ export function PrintQueuePage() {
         setStatusFilter,
         ALL_STATUSES.map((s) => ({ value: s, label: t(`print.status.${s}`) })),
       )}
+      {contests.length > 0 &&
+        filterSelect(
+          t('print.queue.col.contest'),
+          contestFilter,
+          setContestFilter,
+          contests.map((c) => ({ value: String(c.id), label: c.title })),
+        )}
       {stationNames.length > 0 &&
         filterSelect(
           t('print.queue.col.station'),
@@ -492,6 +519,23 @@ export function PrintQueuePage() {
           <span className="text-xs text-muted-foreground">
             {t('print.queue.selected', { count: selected.size })}
           </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 gap-1 text-xs"
+            disabled={approving}
+            onClick={() => {
+              setApproving(true);
+              batchAct((id) => api.approveJob(id))
+                .catch((error: unknown) =>
+                  toast.error(errorMessage(error, t('print.action.failed'))),
+                )
+                .finally(() => setApproving(false));
+            }}
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {t('print.queue.action.approve')}
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -584,6 +628,7 @@ export function PrintQueuePage() {
               'print',
               'jobs',
               statusFilter || 'all',
+              contestFilter,
               stationFilter,
               printerFilter,
             ]}

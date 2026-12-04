@@ -29,6 +29,7 @@
 'print.queue.tab.jobs' = '打印任务'
 'print.queue.tab.stations' = '打印站'
 'print.queue.col.id' = '编号'
+'print.queue.col.contest' = '比赛'
 'print.queue.col.who' = '参赛者'
 'print.queue.col.problem' = '题目'
 'print.queue.col.language' = '语言'

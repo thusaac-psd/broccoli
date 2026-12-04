@@ -75,6 +75,12 @@ path = "/api/plugins/print/admin/stations"
 handler = "api_admin_stations"
 permission = "contest:manage"
 
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/print/admin/contests"
+handler = "api_admin_contests"
+permission = "contest:manage"
+
 # -- Station endpoints (PUBLIC routes; handler validates PrintStation token) --
 [[server.routes]]
 method = "POST"

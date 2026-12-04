@@ -573,6 +573,10 @@ function CodeEditorContent({
         name="problem-detail.editor.toolbar"
         as="div"
         className="flex items-center gap-1"
+        slotProps={{
+          file: { filename: activeFile.filename, content: activeFile.content },
+          language: selectedLanguage.id,
+        }}
       />
       {contestTypes && contestTypes.length > 0 && onContestTypeChange && (
         <DropdownMenu>
