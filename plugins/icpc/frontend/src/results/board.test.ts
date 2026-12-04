@@ -12,6 +12,7 @@ import {
   finalStandings,
   finalTally,
   medalFor,
+  medalLines,
   pendingCells,
   type ResolverResponse,
   restingBeat,
@@ -272,4 +273,35 @@ test('the fingerprint tells two ceremonies apart by their steps', () => {
   };
   assert.notEqual(boardFingerprint(DATA), boardFingerprint(swapped));
   assert.equal(boardFingerprint(DATA), boardFingerprint({ ...DATA }));
+});
+
+test('a medal line follows the medals: teams without a solve get none', () => {
+  // Team 1 solved nothing, so the silver it would get by place goes unawarded.
+  assert.deepEqual(medalLines(TIED, { gold: 1, silver: 1, bronze: 0 }), [
+    { tier: 'gold', places: 1 },
+  ]);
+});
+
+test('a medal line falls below every team tied into the medal', () => {
+  const solvedCell = { attempts: 1, solved: true, time: 5, penalty: 5 };
+  const tied: ResolverResponse = {
+    ...DATA,
+    problem_labels: ['A'],
+    teams: [team(0), team(1), team(2)],
+    initial: [0, 1, 2].map((i) => ({
+      team: i,
+      score: { solved: 1, penalty: 5 },
+      cells: [solvedCell],
+    })),
+    steps: [
+      { kind: 'finalize', team: 2, position: 2, rank: 2 },
+      { kind: 'finalize', team: 1, position: 1, rank: 2 },
+      { kind: 'finalize', team: 0, position: 0, rank: 1 },
+    ],
+  };
+  // Two golds, but rank 2 is shared: all three get gold, and the silver
+  // goes to nobody.
+  assert.deepEqual(medalLines(tied, { gold: 2, silver: 1, bronze: 0 }), [
+    { tier: 'gold', places: 3 },
+  ]);
 });

@@ -55,6 +55,22 @@ test('Enter on a focused control presses only that control', async ({
   await expect(stage.getByText('Carol solves B, up 1 to #2')).toBeVisible();
 });
 
+test('the board marks the medal lines the audience watches', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await page.goto(PAGE);
+  await page.getByRole('spinbutton', { name: 'Gold' }).fill('1');
+  await page.getByRole('spinbutton', { name: 'Silver' }).fill('1');
+  await page.getByRole('spinbutton', { name: 'Bronze' }).fill('0');
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  await expect(stage.getByText('Gold line')).toBeVisible();
+  await expect(stage.getByText('Silver line')).toBeVisible();
+  // No bronze medals: no bronze line.
+  await expect(stage.getByText('Bronze line')).toHaveCount(0);
+});
+
 test('the champion is honoured before the final standings', async ({
   page,
 }) => {

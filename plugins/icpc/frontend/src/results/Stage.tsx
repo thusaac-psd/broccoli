@@ -24,6 +24,8 @@ import {
   displayRanks,
   type Medal,
   medalFor,
+  type MedalLine,
+  medalLines,
   type Medals,
   type ResolverResponse,
   seek,
@@ -57,24 +59,32 @@ const OVERSCAN = 4;
 
 /** Above this many rows, a pan jumps instead of gliding past every row. */
 const MAX_GLIDE_ROWS = 200;
+/** The smallest an award card's team name shrinks to before it wraps. */
+const MIN_NAME_SCALE = 0.6;
 
 export const MEDAL_STYLE: Record<
   Medal,
-  { disc: string; edge: string; glow: string }
+  { disc: string; edge: string; glow: string; line: string; tag: string }
 > = {
   gold: {
     disc: 'linear-gradient(140deg, #FFF1BF 0%, #F2C94C 38%, #C8921E 72%, #FFE08A 100%)',
     edge: 'border-l-[#E5B83B]',
+    line: 'bg-[#E5B83B]/70',
+    tag: 'bg-[#E5B83B]',
     glow: 'rgba(242, 201, 76, 0.55)',
   },
   silver: {
     disc: 'linear-gradient(140deg, #FFFFFF 0%, #D5DBE3 38%, #8F99A6 72%, #EEF2F6 100%)',
     edge: 'border-l-[#C3CAD3]',
+    line: 'bg-[#C3CAD3]/60',
+    tag: 'bg-[#C3CAD3]',
     glow: 'rgba(213, 219, 227, 0.45)',
   },
   bronze: {
     disc: 'linear-gradient(140deg, #FFD9B5 0%, #D9925A 38%, #8E5428 72%, #F0B98A 100%)',
     edge: 'border-l-[#CD8A4E]',
+    line: 'bg-[#CD8A4E]/70',
+    tag: 'bg-[#CD8A4E]',
     glow: 'rgba(217, 146, 90, 0.5)',
   },
 };
@@ -370,6 +380,7 @@ export function StageView({
   // The board follows the beat; seeking to where it already is is free.
   seek(board, data.steps, appliedAt(beats, beat, data.steps.length));
   const ranks = displayRanks(board);
+  const lines = useMemo(() => medalLines(data, medals), [data, medals]);
 
   const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
   const step = current ? data.steps[current.step] : null;
@@ -431,6 +442,12 @@ export function StageView({
           ranks={ranks}
           medals={medals}
           cursor={finished ? null : position}
+          lines={lines}
+          settling={
+            animate && current?.kind === 'finalize' && step?.kind === 'finalize'
+              ? step.team
+              : null
+          }
           armed={
             current?.kind === 'arm' && step?.kind === 'reveal'
               ? { team: step.team, problem: step.problem }
@@ -668,6 +685,9 @@ interface BoardViewProps {
   medals: Medals;
   /** The place being decided, which the cursor band marks; none at the end. */
   cursor: number | null;
+  lines: MedalLine[];
+  /** The team whose place is final on this press: its rank turns into its medal. */
+  settling: number | null;
   armed: { team: number; problem: number } | null;
   resolved: { team: number; problem: number; beat: number } | null;
   movingTeam: number | null;
@@ -677,6 +697,15 @@ interface BoardViewProps {
   climb: { from: number; to: number } | null;
   animate: boolean;
   speed: number;
+}
+
+const COLOUR_FADES =
+  'background-color 500ms ease, box-shadow 500ms ease, border-color 600ms ease';
+
+/** A row's transitions: its move, and its colours' fades on a press. */
+function rowTransitions(move: string, fade: boolean): string {
+  if (move === 'none') return fade ? COLOUR_FADES : 'none';
+  return fade ? `${move}, ${COLOUR_FADES}` : move;
 }
 
 /**
@@ -691,6 +720,8 @@ function BoardView({
   ranks,
   medals,
   cursor,
+  lines,
+  settling,
   armed,
   resolved,
   movingTeam,
@@ -833,6 +864,32 @@ function BoardView({
               aria-hidden="true"
             />
           )}
+          {/* The medal lines: the places the audience watches teams cross. */}
+          {lines.map(({ tier, places }) => {
+            if (places >= count) return null;
+            return (
+              <div
+                key={tier}
+                className={cn(
+                  'pointer-events-none absolute inset-x-0 z-10 h-[2px]',
+                  MEDAL_STYLE[tier].line,
+                )}
+                style={{ top: places * rowHeight - 1, fontSize }}
+                aria-hidden="true"
+              >
+                <span
+                  className={cn(
+                    // In the rank column's margin, clear of the ranks and names above
+                    // and below it.
+                    'absolute left-[0.15em] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full px-[0.6em] py-[0.12em] text-[0.55em] font-bold leading-tight text-[#1a1408] shadow-[0_0.1em_0.4em_rgba(0,0,0,0.5)]',
+                    MEDAL_STYLE[tier].tag,
+                  )}
+                >
+                  {t(`icpc.results.line.${tier}`)}
+                </span>
+              </div>
+            );
+          })}
           {visible.map((team) => {
             const position = board.position[team];
             const finalRank = board.finalRank[team];
@@ -848,6 +905,7 @@ function BoardView({
                     : medalFor(finalRank, board.score[team].solved, medals)
                 }
                 final={finalRank !== null}
+                settling={team === settling}
                 score={board.score[team]}
                 cells={board.cells[team]}
                 columns={columns}
@@ -861,6 +919,7 @@ function BoardView({
                 }
                 resolvedKey={resolved?.team === team ? resolved.beat : null}
                 transition={rowTransition}
+                fade={animate}
               />
             );
           })}
@@ -876,6 +935,7 @@ interface RowProps {
   rank: number;
   medal: Medal | null;
   final: boolean;
+  settling: boolean;
   score: { solved: number; penalty: number };
   cells: (ProblemCell | null)[];
   columns: CSSProperties;
@@ -887,6 +947,8 @@ interface RowProps {
   resolvedProblem: number | null;
   resolvedKey: number | null;
   transition: string;
+  /** Whether colour changes fade, as on a press, or land at once. */
+  fade: boolean;
 }
 
 const Row = memo(function Row({
@@ -895,6 +957,7 @@ const Row = memo(function Row({
   rank,
   medal,
   final,
+  settling,
   score,
   cells,
   columns,
@@ -906,6 +969,7 @@ const Row = memo(function Row({
   resolvedProblem,
   resolvedKey,
   transition,
+  fade,
 }: RowProps) {
   const solved =
     resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
@@ -914,6 +978,7 @@ const Row = memo(function Row({
       className={cn(
         'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
         medal && MEDAL_STYLE[medal].edge,
+        settling && 'icpc-settle',
         lifting &&
           'z-20 bg-[#10283a] shadow-[0_0_0_1px_rgba(56,189,248,0.45),0_0.3em_1.2em_rgba(56,189,248,0.25)]',
       )}
@@ -924,7 +989,7 @@ const Row = memo(function Row({
         transform: `translate3d(0, ${top}px, 0)`,
         // The lift's colours fade in and out instead of snapping, whatever
         // the move's own transition.
-        transition: `${transition === 'none' ? '' : `${transition}, `}background-color 500ms ease, box-shadow 500ms ease`,
+        transition: rowTransitions(transition, fade),
       }}
     >
       {resolvedKey !== null && (
@@ -946,7 +1011,10 @@ const Row = memo(function Row({
       <span className="flex justify-center">
         {medal ? (
           <span
-            className="icpc-medal flex aspect-square h-[1.6em] items-center justify-center rounded-full font-bold text-[#1a1408] shadow-[inset_0_-0.12em_0_rgba(0,0,0,0.25)]"
+            className={cn(
+              'icpc-medal flex aspect-square h-[1.6em] items-center justify-center rounded-full font-bold text-[#1a1408] shadow-[inset_0_-0.12em_0_rgba(0,0,0,0.25)]',
+              settling && 'icpc-medal-in',
+            )}
             style={{ background: MEDAL_STYLE[medal].disc }}
           >
             {rank}
@@ -954,8 +1022,9 @@ const Row = memo(function Row({
         ) : (
           <span
             className={cn(
-              'font-mono tabular-nums',
+              'font-mono tabular-nums transition-colors duration-500',
               final ? 'font-semibold text-white' : 'text-white/55',
+              settling && 'icpc-rank-in',
             )}
           >
             {rank}
@@ -1164,7 +1233,7 @@ function AwardCard({
           />
           {medal ? (
             <span
-              className="icpc-medal relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
+              className="icpc-medal icpc-medal-in relative flex aspect-square h-[13cqh] items-center justify-center rounded-full text-[5.4cqh] font-black text-[#1a1408] shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]"
               style={{ background: MEDAL_STYLE[medal].disc }}
               aria-hidden="true"
             >
@@ -1187,9 +1256,7 @@ function AwardCard({
         >
           {heading}
         </p>
-        <h2 className="relative max-w-full break-words text-[clamp(28px,5cqw,84px)] font-black leading-[1.05]">
-          {data.teams[team].display_name}
-        </h2>
+        <FitName name={data.teams[team].display_name} />
         <p className="relative text-[clamp(14px,1.6cqw,28px)] text-white/70">
           {t('icpc.results.award.summary', {
             rank,
@@ -1204,6 +1271,46 @@ function AwardCard({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * A team's name on its award card: on one line, shrunk to fit if it must, so
+ * a long name never leaves its last word or character alone on a line. A
+ * name too long to read on one line wraps evenly instead.
+ */
+function FitName({ name }: { name: string }) {
+  const box = useRef<HTMLHeadingElement>(null);
+  const text = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    const inner = text.current;
+    if (!el || !inner) return;
+    const fit = () => {
+      el.style.setProperty('--fit', '1');
+      el.style.whiteSpace = 'nowrap';
+      const scale = Math.min(1, el.clientWidth / inner.offsetWidth || 1);
+      const wrap = scale < MIN_NAME_SCALE;
+      el.style.setProperty('--fit', String(wrap ? MIN_NAME_SCALE : scale));
+      el.style.whiteSpace = wrap ? 'normal' : 'nowrap';
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    // A font that loads late changes the name's width but not the box's.
+    document.fonts?.addEventListener('loadingdone', fit);
+    return () => {
+      observer.disconnect();
+      document.fonts?.removeEventListener('loadingdone', fit);
+    };
+  }, [name]);
+  return (
+    <h2
+      ref={box}
+      className="relative w-full text-[calc(clamp(28px,5cqw,84px)*var(--fit,1))] font-black leading-[1.1] [overflow-wrap:anywhere] [text-wrap:balance]"
+    >
+      <span ref={text}>{name}</span>
+    </h2>
   );
 }
 
