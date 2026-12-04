@@ -5,7 +5,8 @@ use crate::common::E2eTestApp;
 const ROUTES: &str = "/api/v1/p/print/api/plugins/print";
 
 /// The staff queue spans every contest, so each job names its contest and the
-/// contest filter offers exactly the contests that have jobs, by title.
+/// contest filter offers exactly the contests that have jobs, by title. Each
+/// job lists the moves staff may make on it now.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_staff_queue_names_each_jobs_contest_and_filters_by_it() {
     let app = E2eTestApp::start(crate::common::stack()).await;
@@ -57,4 +58,10 @@ async fn the_staff_queue_names_each_jobs_contest_and_filters_by_it() {
     assert_eq!(jobs.len(), 1, "{}", res.text);
     assert_eq!(jobs[0]["contest_id"], north);
     assert_eq!(jobs[0]["contest_title"], "North Cup");
+    assert_eq!(
+        jobs[0]["actions"],
+        json!(["cancel", "pin"]),
+        "a queued job offers the moves the lifecycle allows"
+    );
+    assert!(jobs[0].get("lease_expired").is_none(), "{}", res.text);
 }

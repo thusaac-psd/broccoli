@@ -7,6 +7,9 @@ export type PrintStatus =
   | 'failed'
   | 'canceled';
 
+/** A move staff make on a job from the queue. */
+export type StaffMove = 'approve' | 'cancel' | 'reprint' | 'pin';
+
 export interface PrintJob {
   id: number;
   contest_id: number | null;
@@ -26,6 +29,8 @@ export interface PrintJob {
   pages: number | null;
   target_printer: string | null;
   status: PrintStatus;
+  /** The moves staff may make on the job now (staff queue only). */
+  actions?: StaffMove[];
   claimed_by: string | null;
   claimed_printer: string | null;
   error: string | null;

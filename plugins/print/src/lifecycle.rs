@@ -231,15 +231,60 @@ impl Change<'_> {
                 let status = format!("status = {}", p.bind(edge.from.as_str()));
                 match edge.when {
                     When::Always => status,
-                    When::LeaseExpired => format!(
-                        "({status} AND claimed_at <= NOW() - ({}::int * INTERVAL '1 second'))",
-                        p.bind(CLAIM_LEASE_SECS)
-                    ),
+                    When::LeaseExpired => format!("({status} AND {})", lease_expired_sql(p)),
                 }
             })
             .collect::<Vec<_>>()
             .join(" OR ")
     }
+}
+
+/// Whether the job's claim is older than [`CLAIM_LEASE_SECS`], as SQL.
+pub fn lease_expired_sql(p: &mut Params) -> String {
+    format!(
+        "COALESCE(claimed_at <= NOW() - ({}::int * INTERVAL '1 second'), false)",
+        p.bind(CLAIM_LEASE_SECS)
+    )
+}
+
+/// A move staff make on a job from the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StaffMove {
+    Approve,
+    Cancel,
+    Reprint,
+    Pin,
+}
+
+impl StaffMove {
+    const ALL: [StaffMove; 4] = [Self::Approve, Self::Cancel, Self::Reprint, Self::Pin];
+
+    fn change(self) -> Change<'static> {
+        match self {
+            Self::Approve => Change::Approve,
+            Self::Cancel => Change::Cancel,
+            Self::Reprint => Change::Reprint,
+            Self::Pin => Change::Pin { printer: None },
+        }
+    }
+}
+
+/// The staff moves the edge table lets a job in `status` take now, given
+/// whether its claim's lease expired, so the queue offers only those.
+pub fn staff_moves(status: JobStatus, lease_expired: bool) -> Vec<StaffMove> {
+    StaffMove::ALL
+        .into_iter()
+        .filter(|m| {
+            m.change().edge().0.iter().any(|edge| {
+                edge.from == status
+                    && match edge.when {
+                        When::Always => true,
+                        When::LeaseExpired => lease_expired,
+                    }
+            })
+        })
+        .collect()
 }
 
 /// Whether a job may print on one of `printers`, an SQL list of printer
@@ -340,6 +385,19 @@ mod tests {
         assert!(allowed(Change::Reprint, Done));
         assert!(allowed(Change::Reprint, Failed));
         assert!(allowed(pin, Pending));
+    }
+
+    #[test]
+    fn the_queue_offers_exactly_the_moves_the_table_allows() {
+        use StaffMove::*;
+        assert_eq!(staff_moves(PendingApproval, false), vec![Approve, Cancel]);
+        assert_eq!(staff_moves(Pending, false), vec![Cancel, Pin]);
+        assert_eq!(staff_moves(Claimed, true), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, false), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, true), vec![Cancel, Reprint]);
+        assert_eq!(staff_moves(Done, false), vec![Reprint, Pin]);
+        assert_eq!(staff_moves(Failed, false), vec![Cancel, Reprint, Pin]);
+        assert_eq!(staff_moves(Canceled, true), vec![]);
     }
 
     #[test]

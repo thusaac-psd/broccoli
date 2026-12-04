@@ -130,25 +130,29 @@ emoji) print as a missing-glyph box rather than vanishing.
 `pending_approval` → `pending` → `claimed` → `printing` → `done` / `failed`, and
 `canceled` from any state before `done`. The moves are:
 
-| Move     | Who                    | From                                    | To         |
-| -------- | ---------------------- | --------------------------------------- | ---------- |
-| approve  | staff                  | `pending_approval`                      | `pending`  |
-| cancel   | staff                  | any state except `done` / `canceled`    | `canceled` |
-| reprint  | staff                  | `done`, `failed`                        | `pending`  |
-| pin      | staff                  | `pending`, `done`, `failed`             | `pending`  |
-| claim    | any station            | `pending`, or a claim older than 10 min | `claimed`  |
-| printing | the station holding it | `claimed`                               | `printing` |
-| done     | the station holding it | `claimed`, `printing`                   | `done`     |
-| failed   | the station holding it | `claimed`, `printing`                   | `failed`   |
+| Move     | Who                    | From                                                  | To         |
+| -------- | ---------------------- | ----------------------------------------------------- | ---------- |
+| approve  | staff                  | `pending_approval`                                    | `pending`  |
+| cancel   | staff                  | any state except `done` / `canceled`                  | `canceled` |
+| reprint  | staff                  | `done`, `failed`, or `printing` past the 10-min lease | `pending`  |
+| pin      | staff                  | `pending`, `done`, `failed`                           | `pending`  |
+| claim    | any station            | `pending`, or `claimed` past the 10-min lease         | `claimed`  |
+| printing | the station holding it | `claimed`                                             | `printing` |
+| done     | the station holding it | `claimed`, `printing`                                 | `done`     |
+| failed   | the station holding it | `claimed`, `printing`                                 | `failed`   |
 
 A job pinned to a printer prints only on that printer: a station's job listing
 offers only unpinned jobs and jobs pinned to a printer its last heartbeat
 listed, filtered before the listing's limit, and a claim onto any other printer
 answers 409. A move from any other state answers 409 too. Concurrent stations
 are serialized by an atomic SQL claim, so a job is never printed twice. A
-station that crashes while holding a job loses it after the 10-minute claim
-lease: another station may then claim it, after which the first station's
-reports are refused. Until that happens, the holding station may still report
-however late. The client reports `printing` before it prints and does not print
-a job whose `printing` report is refused. Requeueing and claiming clear the
-previous run's claim, page count and error.
+station that crashes after claiming a job but before reporting `printing` loses
+it after the 10-minute claim lease: another station may then claim it, after
+which the first station's reports are refused. Until that happens, the holding
+station may still report however late. A job that reported `printing` has
+reached a printer and is never claimed again: if its station goes quiet, it
+waits for staff to cancel it or, once the lease has passed, send it again. The
+staff queue offers each job only the moves it allows now. The client reports
+`printing` before it prints and does not print a job whose `printing` report is
+refused. Requeueing and claiming clear the previous run's claim, page count and
+error.

@@ -349,13 +349,17 @@ pub fn list_admin_jobs(host: &Host, f: &JobFilters) -> Result<(Vec<JobRow>, i64)
     // `created_at`, and statuses and usernames tie too: the id keeps each
     // page's rows its own.
     let direction = sort_direction(&f.sort_order);
+    let lease_expired = lifecycle::lease_expired_sql(&mut pp);
     let page_sql = format!(
-        "SELECT {JOB_COLS} FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
+        "SELECT {JOB_COLS}, {lease_expired} AS lease_expired FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
         sort_column(&f.sort_by),
     );
-    let rows = host
+    let mut rows = host
         .db
         .query_with_args::<JobRow>(&page_sql, &pp.into_args())?;
+    for row in &mut rows {
+        row.actions = lifecycle::staff_moves(row.status, row.lease_expired);
+    }
     Ok((rows, total))
 }
 
