@@ -418,6 +418,7 @@
 'ranking.exportCsv' = "导出 CSV"
 'ranking.exportFailed' = "排行榜导出失败，请重试。"
 'ranking.find' = "查找选手"
+'ranking.boardMoved' = "翻页期间排名有变化，部分队伍可能出现在其他页。"
 'ranking.noMatch' = "没有与“{query}”匹配的选手。"
 'ranking.yourRow' = "你的排名"
 'ranking.user' = "用户"

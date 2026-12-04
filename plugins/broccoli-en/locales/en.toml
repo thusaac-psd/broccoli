@@ -417,6 +417,7 @@
 'ranking.exportCsv' = "Export CSV"
 'ranking.exportFailed' = "Couldn't export the scoreboard. Try again."
 'ranking.find' = "Find a contestant"
+'ranking.boardMoved' = "The standings changed since the last page, so rows may have moved between pages."
 'ranking.noMatch' = "No contestant matches “{query}”."
 'ranking.yourRow' = "Your row"
 'ranking.user' = "User"

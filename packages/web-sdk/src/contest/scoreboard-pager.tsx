@@ -1,7 +1,8 @@
 import { Search } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 import { useAuth } from '@/auth';
+import { type BoardView, nextBoardView } from '@/contest/board-view';
 import type {
   ScoreboardPageBody,
   ScoreboardPaging,
@@ -59,6 +60,13 @@ export function ScoreboardPager<T>({
   const viewerDescriptionId = useId();
   const isViewer = (row: T) => user != null && userId(row) === user.id;
   const { pagination, pinned } = body;
+  const [view, setView] = useState<BoardView>(() => ({
+    page: pagination.page,
+    version: body.list_version,
+    moved: false,
+  }));
+  const next = nextBoardView(view, pagination.page, body.list_version);
+  if (next !== view) setView(next);
   const searching = paging.query !== '';
   if (!searching && paging.search === '' && pagination.total === 0) {
     return <>{empty}</>;
@@ -85,6 +93,11 @@ export function ScoreboardPager<T>({
       <span id={viewerDescriptionId} hidden>
         {t('ranking.yourRow')}
       </span>
+      {next.moved && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t('ranking.boardMoved')}
+        </p>
+      )}
       {pagination.total === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">
           {t('ranking.noMatch', { query: paging.query })}
