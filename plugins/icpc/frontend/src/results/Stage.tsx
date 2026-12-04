@@ -95,7 +95,7 @@ export const MEDAL_STYLE: Record<
     glow: 'rgba(242, 201, 76, 0.55)',
   },
   silver: {
-    disc: 'linear-gradient(140deg, #FFFFFF 0%, #D5DBE3 38%, #8F99A6 72%, #EEF2F6 100%)',
+    disc: 'linear-gradient(140deg, #F4F6F9 0%, #B9C2CD 38%, #737E8C 72%, #D9DFE6 100%)',
     edge: 'border-l-[#C3CAD3]',
     line: 'bg-[#C3CAD3]/60',
     tag: 'bg-[#C3CAD3]',
@@ -439,6 +439,22 @@ export function StageView({
         }
       : null;
 
+  // The award shown, and the one fading out for a moment after it, so the
+  // board comes back gently rather than in one bright cut.
+  const award =
+    current?.kind === 'award' && step?.kind === 'finalize'
+      ? { beat, team: step.team, rank: step.rank }
+      : null;
+  const [lastAward, setLastAward] = useState(award);
+  if (award && lastAward?.beat !== award.beat) setLastAward(award);
+  const fading = !award && lastAward !== null;
+  useEffect(() => {
+    if (!fading) return;
+    const id = setTimeout(() => setLastAward(null), animate ? 350 : 0);
+    return () => clearTimeout(id);
+  }, [fading, animate]);
+  const card = award ?? (animate ? lastAward : null);
+
   const progress =
     total === 0 ? 1 : Math.max(0, Math.min(1, (beat + 1) / total));
 
@@ -461,7 +477,7 @@ export function StageView({
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-4 pb-1 text-[clamp(9px,1cqw,15px)] text-white/60">
-            <Legend />
+            <Legend finished={finished} />
           </div>
         </header>
 
@@ -525,14 +541,15 @@ export function StageView({
         </div>
       </div>
 
-      {current?.kind === 'award' && step?.kind === 'finalize' && (
+      {card && (
         <AwardCard
-          key={beat}
+          key={card.beat}
           data={data}
           board={board}
-          team={step.team}
-          rank={step.rank}
-          medal={medalFor(step.rank, board.score[step.team].solved, medals)}
+          team={card.team}
+          rank={card.rank}
+          medal={medalFor(card.rank, board.score[card.team].solved, medals)}
+          leaving={card !== award}
         />
       )}
 
@@ -670,11 +687,12 @@ const LEGEND = [
   ['bg-amber-400', 'icpc.results.legend.pending'],
 ] as const;
 
-function Legend() {
+function Legend({ finished }: { finished: boolean }) {
   const { t } = useTranslation();
   return (
     <>
-      {LEGEND.map(([swatch, label]) => (
+      {/* Nothing is pending on the final board. */}
+      {(finished ? LEGEND.slice(0, 3) : LEGEND).map(([swatch, label]) => (
         <span key={label} className="flex items-center gap-1.5">
           <span className={cn('inline-block h-3 w-3 rounded-sm', swatch)} />
           {t(label)}
@@ -865,19 +883,7 @@ function BoardView({
           </span>
         ))}
       </div>
-      <div
-        ref={frame}
-        className="relative min-h-0 flex-1 overflow-hidden"
-        // The rows below the screen fade out at its foot rather than end
-        // in a cut.
-        style={
-          top < maxTop
-            ? {
-                maskImage: `linear-gradient(to bottom, black calc(100% - ${rowHeight}px), transparent)`,
-              }
-            : undefined
-        }
-      >
+      <div ref={frame} className="relative min-h-0 flex-1 overflow-hidden">
         <div
           className="relative will-change-transform"
           style={{
@@ -897,8 +903,11 @@ function BoardView({
               style={{
                 height: rowHeight,
                 transform: `translate3d(0, ${cursor * rowHeight}px, 0)`,
+                // The climbing row carries the highlight while it moves; the
+                // empty place it leaves stays plain until the next team.
+                opacity: climb ? 0 : 1,
                 transition: animate
-                  ? `transform ${moveDuration(1, speed)}ms ${ease}`
+                  ? `transform ${moveDuration(1, speed)}ms ${ease}, opacity 300ms ease`
                   : 'none',
               }}
               aria-hidden="true"
@@ -911,7 +920,9 @@ function BoardView({
               <div
                 key={tier}
                 className={cn(
-                  'pointer-events-none absolute inset-x-0 z-10 h-[2px]',
+                  // Under the rows, so a row sliding past keeps its name
+                  // on top.
+                  'pointer-events-none absolute inset-x-0 h-[2px]',
                   MEDAL_STYLE[tier].line,
                 )}
                 style={{ top: places * rowHeight - 1, fontSize }}
@@ -968,6 +979,18 @@ function BoardView({
             );
           })}
         </div>
+        {/* Soft edges where rows run on past the screen: painted over the
+            board rather than masking it, so moving rows stay cheap. */}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[0.6em] bg-gradient-to-b from-[#0b0d12] to-transparent transition-opacity duration-300"
+          style={{ fontSize, opacity: top > 0 ? 1 : 0 }}
+          aria-hidden="true"
+        />
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-[#0b0d12] to-transparent transition-opacity duration-300"
+          style={{ height: rowHeight, opacity: top < maxTop ? 1 : 0 }}
+          aria-hidden="true"
+        />
       </div>
       <div
         aria-live="polite"
@@ -1049,6 +1072,9 @@ const Row = memo(function Row({
         height,
         fontSize,
         transform: `translate3d(0, ${top}px, 0)`,
+        // Its own layer while it moves, so the sliding rows never repaint
+        // the board under them.
+        willChange: transition === 'none' ? undefined : 'transform',
         // The lift's colours fade in and out instead of snapping, whatever
         // the move's own transition.
         transition: rowTransitions(transition, fade, lifting),
@@ -1094,12 +1120,10 @@ const Row = memo(function Row({
         )}
       </span>
       <span className="flex min-w-0 items-center gap-[0.35em]">
-        <span className="min-w-0 truncate font-semibold" title={username}>
-          {name}
-        </span>
-        {firsts && (
+        <RowName name={name} username={username} fontSize={fontSize} />
+        {firsts && !medal && (
           // A first solve is honoured in the row, as the team's place
-          // settles; the award card is for medals unless asked for.
+          // settles; a medal team's card names its first solves instead.
           <span
             className={cn(
               'flex aspect-square h-[1.15em] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950',
@@ -1129,6 +1153,39 @@ const Row = memo(function Row({
     </div>
   );
 });
+
+/** The smallest a long team name shrinks to in its row before it is cut. */
+const MIN_ROW_NAME_SCALE = 0.72;
+
+/**
+ * A team's name in its row: shrunk to fit when it is long, so two teams of
+ * one school that differ only at the end stay told apart.
+ */
+function RowName({
+  name,
+  username,
+  fontSize,
+}: {
+  name: string;
+  username: string;
+  fontSize: number;
+}) {
+  const box = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.fontSize = '';
+    const scale = el.clientWidth / el.scrollWidth || 1;
+    if (scale < 1) {
+      el.style.fontSize = `${Math.max(MIN_ROW_NAME_SCALE, scale)}em`;
+    }
+  }, [name, fontSize]);
+  return (
+    <span ref={box} className="min-w-0 truncate font-semibold" title={username}>
+      {name}
+    </span>
+  );
+}
 
 /** Where each spark of a solve flies, in ems from the cell's centre. */
 const SPARKS = Array.from({ length: 10 }, (_, i) => {
@@ -1271,12 +1328,15 @@ function AwardCard({
   team,
   rank,
   medal,
+  leaving,
 }: {
   data: ResolverResponse;
   board: Board;
   team: number;
   rank: number;
   medal: Medal | null;
+  /** Fading out, the board already moving on beneath it. */
+  leaving: boolean;
 }) {
   const { t } = useTranslation();
   const { list } = useFormat();
@@ -1294,11 +1354,17 @@ function AwardCard({
   const champion = rank === 1;
   const glow = medal ? MEDAL_STYLE[medal].glow : 'rgba(110, 231, 183, 0.45)';
   return (
-    <div className="absolute inset-0 z-[5] flex items-center justify-center bg-black/60 backdrop-blur-[3px]">
+    <div
+      className={cn(
+        'absolute inset-0 z-[5] flex items-center justify-center bg-black/60 backdrop-blur-[3px]',
+        leaving && 'icpc-award-out',
+      )}
+      aria-hidden={leaving || undefined}
+    >
       {/* Kept for the champion, so the last award is the biggest. */}
       {champion && <Confetti pieces={140} />}
       <div
-        className="icpc-award relative z-[6] flex w-[72cqw] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c]/95 px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
+        className="icpc-award relative z-[6] flex w-[72cqw] flex-col items-center gap-[2.2cqh] overflow-hidden rounded-[2.4cqh] bg-[#0f141c] px-[4cqw] py-[5cqh] text-center ring-1 ring-white/10"
         style={{
           boxShadow: `0 0 0 1px ${glow}, 0 2cqh 10cqh rgba(0,0,0,0.65), 0 0 14cqh ${glow}`,
         }}
@@ -1333,7 +1399,7 @@ function AwardCard({
         </span>
         <p
           className={cn(
-            'relative pl-[0.3em] text-[clamp(14px,1.8cqw,30px)] font-semibold uppercase tracking-[0.3em]',
+            'relative pl-[0.3em] text-[clamp(16px,2.2cqw,38px)] font-bold uppercase tracking-[0.3em]',
             champion
               ? 'icpc-shimmer'
               : medal
@@ -1344,7 +1410,7 @@ function AwardCard({
           {heading}
         </p>
         <FitName name={data.teams[team].display_name} />
-        <p className="relative text-[clamp(14px,1.6cqw,28px)] text-white/70">
+        <p className="relative text-[clamp(15px,1.8cqw,32px)] text-white/85">
           {t('icpc.results.award.summary', {
             rank,
             solved: score.solved,

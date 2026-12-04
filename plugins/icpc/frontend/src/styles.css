@@ -161,18 +161,26 @@
 @keyframes icpc-medal-in {
   0% {
     opacity: 0;
-    transform: scale(0.3) rotateY(180deg);
+    transform: scale(0.4);
   }
-  60% {
+  55% {
     opacity: 1;
-    transform: scale(1.2) rotateY(0deg);
+    transform: scale(1.18);
   }
   100% {
     transform: scale(1);
   }
 }
 .icpc-medal-in {
-  animation: icpc-medal-in 0.75s cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  animation: icpc-medal-in 0.6s cubic-bezier(0.3, 0.9, 0.35, 1) both;
+}
+@keyframes icpc-award-out {
+  to {
+    opacity: 0;
+  }
+}
+.icpc-award-out {
+  animation: icpc-award-out 0.35s ease-in both;
 }
 @keyframes icpc-rank-in {
   0% {
@@ -287,6 +295,7 @@
   .icpc-rank-in,
   .icpc-settle,
   .icpc-badge-in,
+  .icpc-award-out,
   .icpc-first-glow,
   .icpc-shimmer {
     animation: none;
