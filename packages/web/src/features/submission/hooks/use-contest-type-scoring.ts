@@ -9,16 +9,19 @@ import {
 /**
  * How a submission of a contest type is scored ({@link ContestTypeScoring}):
  * `pass_fail` for a type its plugin registered as pass or fail, whose score
- * says nothing its verdict does not, and `unknown` until the registries load
- * and for a type no plugin registers now.
+ * says nothing its verdict does not, `unknown` until the registries load
+ * and for a type no plugin registers now, and `unavailable` when they failed
+ * to load.
  */
 export function useContestTypeScoring(): (
   contestType: string | null,
 ) => ContestTypeScoring {
-  const { data } = useRegistries();
+  const { data, isError } = useRegistries();
   return useCallback(
     (contestType: string | null) =>
-      contestTypeScoring(data?.contest_type_handlers, contestType),
-    [data],
+      !data && isError
+        ? 'unavailable'
+        : contestTypeScoring(data?.contest_type_handlers, contestType),
+    [data, isError],
   );
 }

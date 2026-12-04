@@ -313,6 +313,7 @@
 'submissionDetail.caseChanges' = "与当前版本相比有 {count} 个测试点变化"
 'submissionDetail.caseChangesUnknown' = "{count} 个测试点结果已隐藏，无法确认与当前版本的差异"
 'submissionDetail.changedFromCase' = "原为 {verdict}，{score} 分"
+'submissionDetail.changedFromCaseVerdict' = "原为 {verdict}"
 'submissionDetail.maskedCaseDiff' = "结果已隐藏，无法确认变化"
 'submissionDetail.hiddenValue' = "已隐藏"
 'submissionDetail.newCaseInVersion' = "此版本新增"

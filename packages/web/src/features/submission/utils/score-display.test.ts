@@ -59,6 +59,13 @@ test('a judged submission of a type not known yet shows no score', () => {
   });
 });
 
+test('a judged submission whose type could not be looked up says its score is unavailable', () => {
+  assert.deepEqual(getSubmissionScoreDisplay(judged, 1, t, 'unavailable'), {
+    kind: 'placeholder',
+    label: 'result.scoreUnavailable',
+  });
+});
+
 test('a submission being judged says so, whatever its type scores', () => {
   for (const scoring of ['scores', 'pass_fail', 'unknown'] as const) {
     assert.deepEqual(getSubmissionScoreDisplay(running, null, t, scoring), {

@@ -218,6 +218,14 @@ pub fn plan(set: &ScenarioSet, seed: u64, limits: &Limits) -> anyhow::Result<Vec
             }
         }
     }
+    let kept = total.div_ceil(step);
+    ensure!(
+        covering.len() as u64 <= kept,
+        "a cut of {kept} arrivals cannot submit each of the scenario's {} solutions once; \
+         keep at least {} arrivals",
+        covering.len(),
+        covering.len()
+    );
     let mut covering = covering.into_iter();
     let mut out = Vec::with_capacity((total / step) as usize + 1);
     for index in (0..total).step_by(step as usize) {
@@ -1633,6 +1641,17 @@ mod tests {
         assert!(a.iter().all(|arrival| arrival.case.id != "p-wa"));
         let first_burst = a.iter().filter(|arrival| arrival.at_s < 100.0).count();
         assert_eq!(first_burst, 200, "a tenth of each phase is kept");
+    }
+
+    /// A cut too small to submit every solution once is refused.
+    #[test]
+    fn a_cut_smaller_than_the_solutions_is_refused() {
+        let limits = Limits {
+            max_arrivals: Some(1),
+            ..Limits::default()
+        };
+        let err = plan(&scenario(), 5, &limits).unwrap_err().to_string();
+        assert!(err.contains("cannot submit each"), "{err}");
     }
 
     /// However few arrivals a cut keeps, it submits every solution it does
