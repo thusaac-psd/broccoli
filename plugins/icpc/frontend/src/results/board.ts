@@ -393,6 +393,50 @@ export interface MedalLine {
 }
 
 /**
+ * Where each medal line stands on `board` as the reveal goes, so a line
+ * tells the audience nothing the board has not shown yet. A line moves to
+ * its final place (`final`, from {@link medalLines}) only once the last team
+ * above it is finalized, so its medal is shown; until then it stands at its
+ * configured count of places, drawn no lower than the finalized teams. A
+ * tier nobody wins disappears once every team below the tier above is
+ * finalized without it.
+ */
+export function shownMedalLines(
+  final: MedalLine[],
+  medals: Medals,
+  board: Board,
+): MedalLine[] {
+  const n = board.order.length;
+  // The teams settled from the bottom: everything at or below `open` is
+  // finalized, so a line there gives nothing away.
+  let open = n;
+  while (open > 0 && board.finalRank[board.order[open - 1]] != null) open--;
+  const lines: MedalLine[] = [];
+  let configured = 0;
+  let settledAbove = 0;
+  for (const tier of MEDALS) {
+    configured += medals[tier];
+    const line = final.find((l) => l.tier === tier);
+    if (line) {
+      if (line.places > open) {
+        settledAbove = line.places;
+        lines.push(line);
+        continue;
+      }
+      // This line has not settled, so no tier below can be known to vanish.
+      settledAbove = Infinity;
+    } else if (settledAbove <= n && settledAbove >= open) {
+      continue;
+    }
+    if (medals[tier] === 0) continue;
+    const places = Math.min(configured, open);
+    if (lines[lines.length - 1]?.places === places) continue;
+    lines.push({ tier, places });
+  }
+  return lines;
+}
+
+/**
  * Where each medal line falls on the final board: under the last team that
  * ends with that medal or a better one. Ties share a medal and teams that
  * solved nothing earn none, so a line follows the medals, not the counts.

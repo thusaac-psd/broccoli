@@ -29,6 +29,7 @@ import {
   type Medals,
   type ResolverResponse,
   seek,
+  shownMedalLines,
 } from './board';
 import {
   type Command,
@@ -380,7 +381,10 @@ export function StageView({
   // The board follows the beat; seeking to where it already is is free.
   seek(board, data.steps, appliedAt(beats, beat, data.steps.length));
   const ranks = displayRanks(board);
-  const lines = useMemo(() => medalLines(data, medals), [data, medals]);
+  const finalLines = useMemo(() => medalLines(data, medals), [data, medals]);
+  // Drawn where the board so far puts them, never at a place the reveal has
+  // yet to show.
+  const lines = shownMedalLines(finalLines, medals, board);
 
   const current = !resting && beat >= 0 && beat < total ? beats[beat] : null;
   const step = current ? data.steps[current.step] : null;

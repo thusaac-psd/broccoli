@@ -17,6 +17,7 @@ import {
   type ResolverResponse,
   restingBeat,
   seek,
+  shownMedalLines,
   spotOf,
 } from './board.ts';
 
@@ -304,4 +305,66 @@ test('a medal line falls below every team tied into the medal', () => {
   assert.deepEqual(medalLines(tied, { gold: 2, silver: 1, bronze: 0 }), [
     { tier: 'gold', places: 3 },
   ]);
+});
+
+test('a medal line stands at its count until the reveal shows where it falls', () => {
+  const solvedCell = { attempts: 1, solved: true, time: 5, penalty: 5 };
+  const tied: ResolverResponse = {
+    ...DATA,
+    problem_labels: ['A'],
+    teams: [team(0), team(1), team(2)],
+    initial: [0, 1, 2].map((i) => ({
+      team: i,
+      score: { solved: 1, penalty: 5 },
+      cells: [solvedCell],
+    })),
+    steps: [
+      { kind: 'finalize', team: 2, position: 2, rank: 2 },
+      { kind: 'finalize', team: 1, position: 1, rank: 2 },
+      { kind: 'finalize', team: 0, position: 0, rank: 1 },
+    ],
+  };
+  const medals = { gold: 2, silver: 1, bronze: 0 };
+  const final = medalLines(tied, medals);
+  const board = createBoard(tied);
+  // Nobody knows yet that rank 2 is shared: the lines stand at their counts.
+  assert.deepEqual(shownMedalLines(final, medals, board), [
+    { tier: 'gold', places: 2 },
+    { tier: 'silver', places: 3 },
+  ]);
+  // The third team is finalized with gold: now the line falls below it and
+  // the silver nobody won is gone.
+  seek(board, tied.steps, 1);
+  assert.deepEqual(shownMedalLines(final, medals, board), final);
+  seek(board, tied.steps, tied.steps.length);
+  assert.deepEqual(shownMedalLines(final, medals, board), final);
+});
+
+test('a tier nobody wins goes once the teams that could have won it are shown', () => {
+  const medals = { gold: 1, silver: 1, bronze: 1 };
+  const final = medalLines(DATA, medals);
+  assert.deepEqual(final, [
+    { tier: 'gold', places: 1 },
+    { tier: 'silver', places: 2 },
+  ]);
+  const board = createBoard(DATA);
+  assert.deepEqual(shownMedalLines(final, medals, board), [
+    ...final,
+    { tier: 'bronze', places: 3 },
+  ]);
+  // Team 1 is finalized last, with nothing solved: no bronze line is left,
+  // and none is ever drawn below a finalized team.
+  seek(board, DATA.steps, 3);
+  assert.deepEqual(shownMedalLines(final, medals, board), final);
+  for (let applied = 0; applied <= DATA.steps.length; applied++) {
+    seek(board, DATA.steps, applied);
+    let open = board.order.length;
+    while (open > 0 && board.finalRank[board.order[open - 1]] != null) open--;
+    for (const line of shownMedalLines(final, medals, board)) {
+      const isFinal = final.some(
+        (l) => l.tier === line.tier && l.places === line.places,
+      );
+      assert.ok(isFinal || line.places <= open);
+    }
+  }
 });
