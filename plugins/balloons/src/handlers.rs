@@ -773,7 +773,7 @@ pub fn handle_summary(
 #[derive(Debug, Deserialize)]
 pub struct MoveRequest {
     pub items: Vec<Item>,
-    /// Deliver a balloon another runner holds.
+    /// Deliver, or put back, a balloon another runner holds.
     #[serde(default)]
     pub force: bool,
 }
@@ -840,7 +840,7 @@ pub fn handle_release(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    handle_move(host, req, |_| Move::Release)
+    handle_move(host, req, |body| Move::Release { force: body.force })
 }
 
 pub fn handle_deliver(
