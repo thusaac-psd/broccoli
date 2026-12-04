@@ -75,10 +75,10 @@ export function PluginRow({
             className="h-4 w-4 shrink-0 cursor-pointer rounded border-muted-foreground/40 accent-primary"
           />
         )}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-48 sm:basis-0">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="truncate text-sm font-medium">{name}</span>
-            <span className="shrink-0 font-mono text-xs text-muted-foreground">
+            <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">
               {plugin.id}
               {plugin.version &&
                 ` ${t('common.version', { version: plugin.version })}`}

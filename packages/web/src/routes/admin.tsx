@@ -10,8 +10,10 @@ import { Link } from 'react-router';
 
 import { ListSkeleton } from '@/components/ListSkeleton';
 import { PageLayout } from '@/components/PageLayout';
+import { Unauthorized } from '@/components/Unauthorized';
 import { getContestStatus } from '@/features/contest/utils/status';
 import { SubmissionsTable } from '@/features/submission/components/SubmissionsTable';
+import { canSeeDashboard } from '@/lib/admin-access';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = pageTitle('overview.title');
@@ -20,9 +22,11 @@ export default function OverviewPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const apiClient = useApiClient();
+  const allowed = !!user && canSeeDashboard(user.permissions);
 
   const contestsQuery = useQuery({
     queryKey: ['overview-contests'],
+    enabled: allowed,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
         params: {
@@ -40,6 +44,7 @@ export default function OverviewPage() {
 
   const problemsQuery = useQuery({
     queryKey: ['overview-problems'],
+    enabled: allowed,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/problems', {
         params: {
@@ -57,7 +62,7 @@ export default function OverviewPage() {
 
   const submissionsQuery = useQuery({
     queryKey: submissionViewKeys.list('overview', user?.id),
-    enabled: !!user,
+    enabled: allowed,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/submissions', {
         params: {
@@ -72,6 +77,10 @@ export default function OverviewPage() {
       return data.data;
     },
   });
+
+  // A viewer the sidebar shows no Dashboard to gets the no-access page, not
+  // panels that each fail on their own.
+  if (!allowed) return <Unauthorized />;
 
   return (
     <PageLayout pageId="overview" title={t('overview.title')}>

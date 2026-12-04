@@ -563,9 +563,13 @@ function RankRow({
       <td
         className="py-1.5 px-3 border-b border-border text-[13px] font-medium sticky z-[1] bg-inherit"
         style={{ left: 50 }}
-        title={entry.username}
+        title={`${getUserDisplayName(entry)} (${entry.username})`}
       >
-        {getUserDisplayName(entry)}
+        {/* One line per team: a long name is cut, and the cell's tooltip
+            holds it whole with the username. */}
+        <span className="block max-w-[14rem] truncate sm:max-w-[18rem]">
+          {getUserDisplayName(entry)}
+        </span>
       </td>
       {problemIds.map((pid) => {
         const cell = cells.get(pid);

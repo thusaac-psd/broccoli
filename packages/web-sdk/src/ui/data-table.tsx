@@ -433,7 +433,10 @@ export function DataTable<TData>({
                   className="border-b last:border-0 transition-colors hover:bg-muted/30 aria-selected:bg-primary/5"
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="px-3 py-2">
+                    <td
+                      key={cell.id}
+                      className="px-3 py-2 [&_time]:whitespace-nowrap"
+                    >
                       {flexRender(
                         cell.column.columnDef.cell,
                         cell.getContext(),

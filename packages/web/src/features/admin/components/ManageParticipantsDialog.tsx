@@ -1839,24 +1839,30 @@ export function ManageParticipantsDialog({
               onValueChange={setActiveTab}
               className="flex-1 min-h-0 flex flex-col"
             >
-              <TabsList className="grid w-full shrink-0 grid-cols-4">
-                <TabsTrigger value="enrolled" className="text-xs sm:text-sm">
+              <TabsList className="w-full shrink-0">
+                <TabsTrigger
+                  value="enrolled"
+                  className="flex-1 text-xs sm:text-sm"
+                >
                   <Users className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabEnrolled')}
                 </TabsTrigger>
-                <TabsTrigger value="add" className="text-xs sm:text-sm">
+                <TabsTrigger value="add" className="flex-1 text-xs sm:text-sm">
                   <UserPlus className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabAdd')}
                 </TabsTrigger>
-                <TabsTrigger value="bulk" className="text-xs sm:text-sm">
+                <TabsTrigger value="bulk" className="flex-1 text-xs sm:text-sm">
                   <Upload className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabBulk')}
                 </TabsTrigger>
-                <TabsTrigger value="csv" className="text-xs sm:text-sm">
+                <TabsTrigger value="csv" className="flex-1 text-xs sm:text-sm">
                   <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabCsv')}
                 </TabsTrigger>
-                <TabsTrigger value="seats" className="text-xs sm:text-sm">
+                <TabsTrigger
+                  value="seats"
+                  className="flex-1 text-xs sm:text-sm"
+                >
                   <Armchair className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabSeats')}
                 </TabsTrigger>
