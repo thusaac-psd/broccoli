@@ -1,12 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  AlertTriangle,
-  Gauge,
-  Hourglass,
-  MonitorSmartphone,
-  Server,
-  Timer,
-} from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 
 import type {
   AlertKind,
@@ -32,13 +25,18 @@ const TONE_TEXT: Record<Tone, string> = {
   warning: 'text-amber-700 dark:text-amber-400',
   critical: 'text-destructive',
 };
-const TONE_RING: Record<Tone, string> = {
-  ok: '',
-  warning: 'border-amber-500/60',
-  critical: 'border-destructive/60',
+/** One cell of the strip; the negative margins tuck its border under the
+ * strip's own edge. */
+const CELL = '-mb-px -mr-px px-4 py-3 text-left';
+
+const TONE_DOT: Record<Tone, string> = {
+  ok: 'hidden',
+  warning: 'bg-amber-500',
+  critical: 'bg-destructive',
 };
 
-/** The figures contestants feel, one tile each, the headline number large. */
+/** The figures contestants feel, side by side in one strip: a label, the
+ * number, one line of context. A figure in trouble wears its alert's color. */
 export function PulseTiles({
   data,
   onOpenTab,
@@ -63,7 +61,6 @@ export function PulseTiles({
     label: string;
     value: string;
     detail: string;
-    icon: React.ComponentType<{ className?: string }>;
     tone: Tone;
     tab?: OpsTab;
   }[] = [
@@ -81,7 +78,6 @@ export function PulseTiles({
               minutes,
               median: duration(judging.latency_p50_secs ?? 0),
             }),
-      icon: Timer,
       tone: toneOf(alerts, ['verdicts_slow']),
     },
     {
@@ -101,7 +97,6 @@ export function PulseTiles({
       ]
         .filter(Boolean)
         .join(' · '),
-      icon: Hourglass,
       tone: toneOf(alerts, [
         'oldest_waiting',
         'falling_behind',
@@ -116,7 +111,6 @@ export function PulseTiles({
         submitted: perMinute(judging.submitted),
         minutes,
       }),
-      icon: Gauge,
       tone: toneOf(alerts, ['falling_behind']),
     },
     {
@@ -127,7 +121,6 @@ export function PulseTiles({
         live: data.workers_live,
         offline: data.offline_workers,
       }),
-      icon: Server,
       tone: toneOf(alerts, [
         'no_workers',
         'none_accepting',
@@ -144,7 +137,6 @@ export function PulseTiles({
       detail: t('ops.tile.errorsDetail', {
         minutes: judging.error_window_minutes,
       }),
-      icon: AlertTriangle,
       tone: toneOf(alerts, ['system_errors']),
       tab: 'errors',
     },
@@ -156,31 +148,37 @@ export function PulseTiles({
         minutes: issues.window_minutes,
         reports: issues.open_reports,
       }),
-      icon: MonitorSmartphone,
       tone: toneOf(alerts, ['contestants_disconnected', 'technical_reports']),
       tab: 'issues',
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-      {tiles.map(({ id, label, value, detail, icon: Icon, tone, tab }) => {
+    <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card md:grid-cols-3 xl:grid-cols-6 [&>*]:border-b [&>*]:border-r">
+      {tiles.map(({ id, label, value, detail, tone, tab }) => {
         const body = (
           <>
-            <div className="flex items-start justify-between gap-2">
-              <p className="text-xs font-medium text-muted-foreground">
-                {label}
-              </p>
-              <Icon
-                className={`h-4 w-4 shrink-0 ${tone === 'ok' ? 'text-muted-foreground' : TONE_TEXT[tone]}`}
+            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE_DOT[tone]}`}
+                aria-hidden
               />
-            </div>
+              {label}
+              {tab && (
+                <ChevronRight
+                  className="ml-auto h-3.5 w-3.5 opacity-0 transition-opacity group-hover:opacity-100"
+                  aria-hidden
+                />
+              )}
+            </p>
             <p
-              className={`mt-1 text-2xl font-semibold tabular-nums ${TONE_TEXT[tone]}`}
+              className={`mt-1.5 text-2xl font-semibold tracking-tight tabular-nums ${TONE_TEXT[tone]}`}
             >
               {value}
             </p>
-            <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
+            <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+              {detail}
+            </p>
           </>
         );
         return tab ? (
@@ -188,15 +186,12 @@ export function PulseTiles({
             key={id}
             type="button"
             onClick={() => onOpenTab(tab)}
-            className={`rounded-lg border bg-card p-3 text-left ${TONE_RING[tone]} transition-colors hover:bg-muted/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring`}
+            className={`group ${CELL} transition-colors hover:bg-muted/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}
           >
             {body}
           </button>
         ) : (
-          <div
-            key={id}
-            className={`rounded-lg border bg-card p-3 text-left ${TONE_RING[tone]}`}
-          >
+          <div key={id} className={CELL}>
             {body}
           </div>
         );

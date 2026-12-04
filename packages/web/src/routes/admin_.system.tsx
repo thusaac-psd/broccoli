@@ -46,8 +46,16 @@ import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = pageTitle('ops.title');
 
-const TABS: readonly OpsTab[] = ['issues', 'errors', 'workers', 'infra'];
+type PageTab = 'overview' | OpsTab;
+const TABS: readonly PageTab[] = [
+  'overview',
+  'issues',
+  'errors',
+  'workers',
+  'infra',
+];
 const TAB_LABEL = {
+  overview: 'ops.tab.overview',
   issues: 'ops.tab.issues',
   errors: 'ops.tab.errors',
   workers: 'ops.tab.workers',
@@ -74,19 +82,17 @@ export default function OperationsPage() {
   const [holding, setHolding] = useState(false);
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tab: OpsTab = TABS.includes(requested as OpsTab)
-    ? (requested as OpsTab)
-    : 'issues';
+  const tab: PageTab = TABS.includes(requested as PageTab)
+    ? (requested as PageTab)
+    : 'overview';
 
   if (!canView) return <Unauthorized />;
 
-  const openTab = (next: OpsTab) => {
+  const openTab = (next: PageTab) => {
     const nextParams = new URLSearchParams(params);
-    nextParams.set('tab', next);
+    if (next === 'overview') nextParams.delete('tab');
+    else nextParams.set('tab', next);
     setParams(nextParams, { replace: true, preventScrollReset: true });
-    document
-      .getElementById('ops-drilldown')
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const data =
     state.status === 'data' || state.status === 'empty'
@@ -139,9 +145,7 @@ export default function OperationsPage() {
             )}
           <HoldBanners holds={data.holds} showOpsLink={false} />
           <OpsStatus alerts={data.alerts} onOpenTab={openTab} />
-          <PulseTiles data={data} onOpenTab={openTab} />
-          <TrendCharts trend={data.judging.trend} />
-          <Drilldown data={data} tab={tab} onOpenTab={openTab} />
+          <OpsTabs data={data} tab={tab} onOpenTab={openTab} />
           {canHold && (
             <HoldDialog
               open={holding}
@@ -176,18 +180,23 @@ function RefreshFailed({ at, retry }: { at: number; retry: () => void }) {
   );
 }
 
-function Drilldown({
+/**
+ * The overview (figures and charts) and each list on a tab of its own, so
+ * the figures stay one glance and a long list never pushes them away.
+ */
+function OpsTabs({
   data,
   tab,
   onOpenTab,
 }: {
   data: SystemOverviewResponse;
-  tab: OpsTab;
-  onOpenTab: (tab: OpsTab) => void;
+  tab: PageTab;
+  onOpenTab: (tab: PageTab) => void;
 }) {
   const { t } = useTranslation();
   const errors = data.judging.system_errors.reduce((n, e) => n + e.count, 0);
-  const figure: Record<OpsTab, number> = {
+  const figure: Record<PageTab, number> = {
+    overview: 0,
     issues: data.client_issues.users,
     errors,
     workers: data.offline_workers,
@@ -195,12 +204,7 @@ function Drilldown({
   };
 
   return (
-    <Tabs
-      id="ops-drilldown"
-      value={tab}
-      onValueChange={(v) => onOpenTab(v as OpsTab)}
-      className="scroll-mt-4"
-    >
+    <Tabs value={tab} onValueChange={(v) => onOpenTab(v as PageTab)}>
       <TabsList className="h-auto flex-wrap justify-start">
         {TABS.map((id) => (
           <TabsTrigger key={id} value={id} className="gap-1.5">
@@ -213,6 +217,10 @@ function Drilldown({
           </TabsTrigger>
         ))}
       </TabsList>
+      <TabsContent value="overview" className="mt-4 space-y-6">
+        <PulseTiles data={data} onOpenTab={onOpenTab} />
+        <TrendCharts trend={data.judging.trend} />
+      </TabsContent>
       <TabsContent value="issues" className="mt-4">
         <ContestantIssuesPanel />
       </TabsContent>
