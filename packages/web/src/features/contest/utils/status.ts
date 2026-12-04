@@ -1,4 +1,9 @@
-import type { ContestPhase } from '@broccoli/web-sdk/contest';
+import {
+  type ContestClockInputs,
+  contestCountdown,
+  type ContestPhase,
+  type ContestWindowInputs,
+} from '@broccoli/web-sdk/contest';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import type { BadgeProps } from '@broccoli/web-sdk/ui';
 
@@ -30,6 +35,23 @@ export interface ContestStatusSource {
 export function contestStatus(contest: ContestStatusSource): ContestStatus {
   if (contest.phase !== 'unactivated') return contest.phase;
   return contest.activate_time ? 'scheduled' : 'draft';
+}
+
+/**
+ * The phase as the viewer lives it at `nowMs` (the server's clock), what the
+ * contest page's countdown says: a running contest is still to come before
+ * a late starter's own start (`my_window`), and over once their own end, or
+ * the contest's for everyone who started on time, has passed while later
+ * starters still run.
+ */
+export function viewerPhase(
+  contest: ContestClockInputs & { my_window?: ContestWindowInputs | null },
+  nowMs: number,
+): ContestPhase {
+  if (contest.phase !== 'running') return contest.phase;
+  const { kind } = contestCountdown(contest, nowMs, contest.my_window);
+  if (kind === 'upcoming' || kind === 'ended') return kind;
+  return 'running';
 }
 
 /** Whether the contest has started: running, ended, or deactivated after. */

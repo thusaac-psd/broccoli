@@ -1,3 +1,4 @@
+import { useServerNow } from '@broccoli/web-sdk/api';
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Badge, Input, PaginatedList, Timestamp } from '@broccoli/web-sdk/ui';
@@ -5,7 +6,7 @@ import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { getContestStatus } from '@/features/contest/utils/status';
+import { getContestStatus, viewerPhase } from '@/features/contest/utils/status';
 
 const SEARCH_DELAY_MS = 300;
 
@@ -30,6 +31,8 @@ export function ContestSelector({
   loading: boolean;
 }) {
   const { t } = useTranslation();
+  // The badges follow the clock between fetches, as the contest page does.
+  const now = useServerNow(10_000);
   const [draft, setDraft] = useState(search);
 
   // Searches once typing pauses, not on every key.
@@ -72,7 +75,12 @@ export function ContestSelector({
           {(rows) => (
             <ul className="divide-y rounded-md border">
               {rows.map((contest) => {
-                const { label, variant } = getContestStatus(contest, t);
+                // The badge agrees with the window beside it: the viewer's
+                // own when they start late.
+                const { label, variant } = getContestStatus(
+                  { ...contest, phase: viewerPhase(contest, now) },
+                  t,
+                );
                 return (
                   <li key={contest.id}>
                     <Link
