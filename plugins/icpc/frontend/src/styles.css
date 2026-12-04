@@ -190,9 +190,6 @@
   background-size: 200% 100%;
   animation: icpc-glint 4.5s ease-in-out infinite;
 }
-.icpc-medal {
-  background-size: 200% 200% !important;
-}
 /* A team's place turns final: its rank flips into its medal, and the row
    catches the light once. */
 @keyframes icpc-medal-in {
@@ -315,20 +312,41 @@
 }
 @keyframes icpc-confetti {
   0% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
   }
+  6%,
   85% {
     opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--drift), 110cqh, 0) rotate(var(--spin));
+    transform: translate3d(var(--drift), 110cqh, 0);
   }
 }
 .icpc-confetti-piece {
-  animation: icpc-confetti var(--dur) cubic-bezier(0.3, 0.6, 0.5, 1)
+  animation: icpc-confetti var(--dur) cubic-bezier(0.35, 0.2, 0.6, 1)
     var(--delay) both;
+}
+@keyframes icpc-confetti-sway {
+  from {
+    transform: translateX(calc(var(--sway) * -1)) rotate(-12deg);
+  }
+  to {
+    transform: translateX(var(--sway)) rotate(12deg);
+  }
+}
+.icpc-confetti-sway {
+  animation: icpc-confetti-sway 2s ease-in-out infinite alternate;
+}
+/* A flake turns over as it falls: its face narrows to an edge and back. */
+@keyframes icpc-confetti-flake {
+  to {
+    transform: rotate3d(1, 0.35, 0.1, 360deg);
+  }
+}
+.icpc-confetti-flake {
+  animation: icpc-confetti-flake 1s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .icpc-armed,

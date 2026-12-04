@@ -40,7 +40,7 @@ import {
   saveProgress,
 } from './progress';
 import { AUDIENCE_PARAM, AUDIENCE_VALUE } from './show';
-import { MEDAL_STYLE, Stage } from './Stage';
+import { MEDAL_STYLE, medalDisc, Stage } from './Stage';
 
 /**
  * The results presentation: the awards-ceremony reveal of a frozen ICPC
@@ -385,7 +385,7 @@ function Setup({
                   <span className="flex items-center gap-1.5">
                     <span
                       className="h-2.5 w-2.5 rounded-full"
-                      style={{ background: MEDAL_STYLE[kind].disc }}
+                      style={{ background: MEDAL_STYLE[kind].face }}
                       aria-hidden="true"
                     />
                     {t(`icpc.results.options.${kind}`)}
@@ -642,8 +642,8 @@ function StandingRow({
         <td className="py-1.5 text-center">
           {medal ? (
             <span
-              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-[#0b0d12]"
-              style={{ background: MEDAL_STYLE[medal].disc }}
+              className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold"
+              style={medalDisc(medal)}
             >
               {rank}
             </span>

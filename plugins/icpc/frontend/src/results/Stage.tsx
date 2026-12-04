@@ -130,7 +130,12 @@ const MIN_NAME_SCALE = 0.6;
 export const MEDAL_STYLE: Record<
   Medal,
   {
-    disc: string;
+    /** The medal's face, lit from the top left. */
+    face: string;
+    /** Its milled rim, catching the light around the edge. */
+    rim: string;
+    /** The engraved number's colour. */
+    ink: string;
     edge: string;
     line: string;
     tag: string;
@@ -140,7 +145,9 @@ export const MEDAL_STYLE: Record<
   }
 > = {
   gold: {
-    disc: 'linear-gradient(140deg, #FFF1BF 0%, #F2C94C 38%, #C8921E 72%, #FFE08A 100%)',
+    face: 'radial-gradient(circle at 34% 28%, #FFF8DC 0%, #F7D366 30%, #D9A52C 62%, #9C6D12 100%)',
+    rim: 'conic-gradient(from 210deg, #FFF3C4, #B8860B, #FFE08A, #8A6212, #FFF3C4, #A87A16, #FFF3C4)',
+    ink: '#4A3205',
     edge: 'border-l-[#E5B83B]',
     line: 'bg-[#E5B83B]/70',
     tag: 'bg-[#E5B83B]',
@@ -148,7 +155,9 @@ export const MEDAL_STYLE: Record<
     tint: 'bg-[#E5B83B]/[0.09]',
   },
   silver: {
-    disc: 'linear-gradient(140deg, #F4F6F9 0%, #B9C2CD 38%, #737E8C 72%, #D9DFE6 100%)',
+    face: 'radial-gradient(circle at 34% 28%, #FFFFFF 0%, #E1E6EC 30%, #A9B3BF 62%, #6B7682 100%)',
+    rim: 'conic-gradient(from 210deg, #FFFFFF, #8D97A3, #EEF1F5, #66707C, #FFFFFF, #7F8995, #FFFFFF)',
+    ink: '#2E3640',
     edge: 'border-l-[#C3CAD3]',
     line: 'bg-[#C3CAD3]/60',
     tag: 'bg-[#C3CAD3]',
@@ -156,7 +165,9 @@ export const MEDAL_STYLE: Record<
     tint: 'bg-[#C3CAD3]/[0.07]',
   },
   bronze: {
-    disc: 'linear-gradient(140deg, #FFD9B5 0%, #D9925A 38%, #8E5428 72%, #F0B98A 100%)',
+    face: 'radial-gradient(circle at 34% 28%, #FFE6CF 0%, #E9AC74 30%, #B5713A 62%, #7A4520 100%)',
+    rim: 'conic-gradient(from 210deg, #FFE0C2, #8A4F22, #F2B88A, #6B3A16, #FFE0C2, #9A5A2A, #FFE0C2)',
+    ink: '#3D210B',
     edge: 'border-l-[#CD8A4E]',
     line: 'bg-[#CD8A4E]/70',
     tag: 'bg-[#CD8A4E]',
@@ -164,6 +175,22 @@ export const MEDAL_STYLE: Record<
     tint: 'bg-[#CD8A4E]/[0.09]',
   },
 };
+
+/**
+ * A medal as a struck disc: a milled rim around a domed face, the number
+ * engraved in it. Sized by the element's font size.
+ */
+export function medalDisc(medal: Medal): CSSProperties {
+  const { face, rim, ink } = MEDAL_STYLE[medal];
+  return {
+    background: `${face} padding-box, ${rim} border-box`,
+    border: '0.1em solid transparent',
+    color: ink,
+    textShadow: '0 0.05em 0 rgba(255, 255, 255, 0.55)',
+    boxShadow:
+      'inset 0 0 0 0.035em rgba(0, 0, 0, 0.22), inset 0 0.07em 0.08em rgba(255, 255, 255, 0.55), 0 0.08em 0.25em rgba(0, 0, 0, 0.5)',
+  };
+}
 
 /** Each medal's colour as a plain value, for borders and type. */
 const MEDAL_ACCENT: Record<Medal, string> = {
@@ -542,6 +569,8 @@ export function StageView({
       style={{ containerType: 'size' }}
     >
       <div className="icpc-aurora pointer-events-none absolute inset-[-25%]" />
+      {/* Behind the board, so the final standings stay clear to read. */}
+      {finished && animate && <Confetti key="final" pieces={70} />}
       <div className="absolute inset-0 flex flex-col">
         <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
           <div className="min-w-0">
@@ -634,7 +663,6 @@ export function StageView({
         />
       )}
 
-      {finished && animate && <Confetti key="final" pieces={90} />}
       {state.blackout && (
         <div className="absolute inset-0 z-10 bg-black" aria-hidden="true" />
       )}
@@ -723,9 +751,9 @@ export function Stage({
         <div
           className={cn(
             'absolute inset-x-0 bottom-0 z-[6] flex justify-center pb-4 transition-opacity duration-300',
-            hudHidden || (idle && !show.finished && !show.state.resting)
-              ? 'pointer-events-none opacity-0'
-              : 'opacity-100',
+            // Out of the way whenever the pointer rests, so it never sits
+            // on the board's last row; a move brings it back.
+            hudHidden || idle ? 'pointer-events-none opacity-0' : 'opacity-100',
           )}
         >
           <Hud
@@ -1194,10 +1222,10 @@ const Row = memo(function Row({
         {medal ? (
           <span
             className={cn(
-              'icpc-medal flex aspect-square h-[1.6em] items-center justify-center rounded-full font-bold text-[#1a1408] shadow-[inset_0_-0.12em_0_rgba(0,0,0,0.25)]',
+              'flex aspect-square h-[1.7em] items-center justify-center rounded-full font-extrabold',
               settling && 'icpc-medal-in',
             )}
-            style={{ background: MEDAL_STYLE[medal].disc }}
+            style={medalDisc(medal)}
           >
             <Rolling value={rank} roll={fade} delay={rankDelay} />
           </span>
@@ -1430,41 +1458,68 @@ const scatter = (n: number) => {
   return x - Math.floor(x);
 };
 
-const CONFETTI_COLORS = [
-  '#F2C94C',
-  '#7DD3FC',
-  '#6EE7B7',
-  '#F9A8D4',
-  '#FFFFFF',
-  '#C4B5FD',
+/** Foil, mostly gold: the medals' metals, not a party's colours. */
+const FOILS = [
+  'linear-gradient(135deg, #FFF6D5, #E5B83B 45%, #9C6D12)',
+  'linear-gradient(135deg, #FFF6D5, #F2C94C 50%, #B8860B)',
+  'linear-gradient(135deg, #FFF3C4, #D9A52C 55%, #8A6212)',
+  'linear-gradient(135deg, #FFFFFF, #E9DFC6 50%, #B8A27A)',
+  'linear-gradient(135deg, #FFFFFF, #D5DBE3 50%, #8D97A3)',
 ];
 
-/** Confetti falling once over the stage, for the moments that earn it. */
+/**
+ * Gold foil drifting down once over the stage, for the moments that earn
+ * it: each flake sways as it falls and turns over, catching the light.
+ */
 function Confetti({ pieces }: { pieces: number }) {
   const items = useMemo(
     () =>
-      Array.from({ length: pieces }, (_, i) => ({
-        left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
-        '--delay': `${(scatter(i + 101) * 0.9).toFixed(2)}s`,
-        '--dur': `${(2.6 + scatter(i + 201) * 1.8).toFixed(2)}s`,
-        '--drift': `${((scatter(i + 301) - 0.5) * 18).toFixed(1)}cqw`,
-        '--spin': `${Math.round(360 + scatter(i + 401) * 720)}deg`,
-        background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-        width: `${(0.5 + scatter(i + 501) * 0.6).toFixed(2)}cqw`,
-      })),
+      Array.from({ length: pieces }, (_, i) => {
+        const size = 0.45 + scatter(i + 501) * 0.5;
+        return {
+          fall: {
+            left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
+            '--delay': `${(scatter(i + 101) * 1.4).toFixed(2)}s`,
+            '--dur': `${(3.6 + scatter(i + 201) * 2.6).toFixed(2)}s`,
+            '--drift': `${((scatter(i + 301) - 0.5) * 10).toFixed(1)}cqw`,
+          },
+          sway: {
+            '--sway': `${(0.6 + scatter(i + 601) * 1.6).toFixed(2)}cqw`,
+            animationDuration: `${(1.4 + scatter(i + 701) * 1.4).toFixed(2)}s`,
+            animationDelay: `${(-scatter(i + 801) * 2).toFixed(2)}s`,
+          },
+          flake: {
+            width: `${size.toFixed(2)}cqw`,
+            height: `${(size * (scatter(i + 901) < 0.6 ? 1.7 : 1)).toFixed(2)}cqw`,
+            background: FOILS[Math.floor(scatter(i + 401) * FOILS.length)],
+            animationDuration: `${(0.7 + scatter(i + 1001) * 1.1).toFixed(2)}s`,
+            animationDelay: `${(-scatter(i + 1101) * 1.5).toFixed(2)}s`,
+          },
+        };
+      }),
     [pieces],
   );
   return (
     <div
-      className="icpc-confetti pointer-events-none absolute inset-0 z-[5] overflow-hidden"
+      className="icpc-confetti pointer-events-none absolute inset-0 overflow-hidden"
       aria-hidden="true"
     >
-      {items.map((style, i) => (
+      {items.map(({ fall, sway, flake }, i) => (
         <span
           key={i}
-          className="icpc-confetti-piece absolute top-[-4cqh] aspect-[1/2.2] rounded-[0.1cqw]"
-          style={style as CSSProperties}
-        />
+          className="icpc-confetti-piece absolute top-[-4cqh]"
+          style={fall as CSSProperties}
+        >
+          <span
+            className="icpc-confetti-sway block"
+            style={sway as CSSProperties}
+          >
+            <span
+              className="icpc-confetti-flake block rounded-[0.08cqw] shadow-[0_0_0.4cqw_rgba(255,224,138,0.35)]"
+              style={flake as CSSProperties}
+            />
+          </span>
+        </span>
       ))}
     </div>
   );
@@ -1522,7 +1577,7 @@ function AwardCard({
       }}
     >
       {/* Kept for the champion, so the last award is the biggest. */}
-      {champion && <Confetti pieces={140} />}
+      {champion && <Confetti pieces={110} />}
       <div
         className={cn(
           // The wipe is the entrance only: leaving, the bar fades whole.
@@ -1543,14 +1598,13 @@ function AwardCard({
         />
         <span
           className={cn(
-            'icpc-medal-in flex aspect-square shrink-0 items-center justify-center rounded-full font-black shadow-[inset_0_-0.7cqh_0_rgba(0,0,0,0.22),0_1cqh_4cqh_rgba(0,0,0,0.5)]',
+            'icpc-medal-in relative flex aspect-square shrink-0 items-center justify-center overflow-hidden rounded-full font-black',
             champion ? 'h-[22cqh] text-[8cqh]' : 'h-[16cqh] text-[6.4cqh]',
-            medal ? 'text-[#1a1408]' : 'text-emerald-950',
+            !medal &&
+              'bg-gradient-to-br from-emerald-100 to-emerald-400 text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]',
           )}
           style={{
-            background: medal
-              ? MEDAL_STYLE[medal].disc
-              : 'linear-gradient(140deg, #D1FAE5, #34D399)',
+            ...(medal ? medalDisc(medal) : null),
             animationDelay: '250ms',
           }}
           aria-hidden="true"
