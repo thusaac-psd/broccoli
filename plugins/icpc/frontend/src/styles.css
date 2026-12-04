@@ -316,12 +316,12 @@
   .icpc-badge-in,
   .icpc-award-out,
   .icpc-dim-in,
-  .icpc-roll-out,
   .icpc-roll-in,
   .icpc-first-glow,
   .icpc-shimmer {
     animation: none;
   }
+  .icpc-roll-out,
   .icpc-spark,
   .icpc-confetti {
     display: none;

@@ -68,6 +68,13 @@ export function selectsTeam(
  * pauses for the steps the beat stands for. Null on an award, which waits
  * for the presenter.
  */
+/**
+ * How long a solved cell shows its result before its team starts to climb:
+ * the flip and its burst play out on a still row, so the audience reads the
+ * result before the board moves.
+ */
+export const LAND_MS = 650;
+
 export function holdMs(
   beats: Beat[],
   steps: ResolverResponse['steps'],
@@ -86,7 +93,10 @@ export function holdMs(
       (!step.cell?.solved
         ? DELAY_MS.failed
         : climb > 0
-          ? Math.max(DELAY_MS.solvedMove, moveDuration(climb, 1) + 200)
+          ? Math.max(
+              DELAY_MS.solvedMove,
+              LAND_MS + moveDuration(climb, 1) + 300,
+            )
           : DELAY_MS.solvedStay) + DELAY_MS.deselect;
   } else {
     // A team with nothing pending is still visited, as the resolver does.
@@ -516,7 +526,9 @@ export function StageView({
   const fading = !award && lastAward !== null;
   useEffect(() => {
     if (!fading) return;
-    const id = setTimeout(() => setLastAward(null), animate ? 350 : 0);
+    // The card goes when its fade ends; this only backs that up, for a fade
+    // that never runs (reduced motion) or never reports its end.
+    const id = setTimeout(() => setLastAward(null), animate ? 700 : 0);
     return () => clearTimeout(id);
   }, [fading, animate]);
   const card = award ?? (animate ? lastAward : null);
@@ -618,6 +630,7 @@ export function StageView({
           rank={card.rank}
           medal={medalFor(card.rank, board.score[card.team].solved, medals)}
           leaving={card !== award}
+          onGone={() => setLastAward(null)}
         />
       )}
 
@@ -923,8 +936,10 @@ function BoardView({
   };
   const label: CSSProperties = { fontSize: Math.max(8, fontSize * 0.6) };
   const ease = EASE;
+  // The result lands first, then the team climbs.
+  const landMs = LAND_MS / speed;
   const rowTransition =
-    animate && climb ? `transform ${climbMs}ms ${ease}` : 'none';
+    animate && climb ? `transform ${climbMs}ms ${ease} ${landMs}ms` : 'none';
 
   return (
     // Isolated, so a climbing row never rises above the award card.
@@ -975,7 +990,7 @@ function BoardView({
                 // empty place it leaves stays plain until the next team.
                 opacity: climb ? 0 : 1,
                 transition: animate
-                  ? `transform ${moveDuration(1, speed)}ms ${ease}, opacity 300ms ease`
+                  ? `transform ${moveDuration(1, speed)}ms ${ease}, opacity 300ms ease ${climb ? landMs : 0}ms`
                   : 'none',
               }}
               aria-hidden="true"
@@ -1043,7 +1058,7 @@ function BoardView({
                 resolvedKey={resolved?.team === team ? resolved.beat : null}
                 transition={rowTransition}
                 fade={animate}
-                rankDelay={climb ? climbMs * 0.8 : 0}
+                rankDelay={climb ? landMs + climbMs * 0.8 : 0}
               />
             );
           })}
@@ -1069,7 +1084,10 @@ function BoardView({
         )}
       >
         {caption && (
-          <div className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40">
+          <div
+            style={{ animationDelay: `${landMs + climbMs / 2}ms` }}
+            className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40"
+          >
             {caption}
           </div>
         )}
@@ -1240,18 +1258,30 @@ function Rolling({
   roll: boolean;
   delay?: number;
 }) {
-  const [shown, setShown] = useState({ value, prev: value, key: 0 });
+  const [shown, setShown] = useState<{
+    value: number;
+    prev: number | null;
+    key: number;
+  }>({ value, prev: null, key: 0 });
   if (shown.value !== value) {
     setShown({ value, prev: shown.value, key: shown.key + 1 });
   }
-  if (!roll || shown.key === 0) return <>{value}</>;
+  if (!roll || shown.prev === null) return <>{value}</>;
   const timing: CSSProperties = { animationDelay: `${delay}ms` };
+  // Both values centred in one cell while they roll; once the old one is
+  // gone, the new one takes its own width, so a "6" after an "11" sits as
+  // centred as any other single digit.
   return (
-    <span className="relative inline-grid overflow-hidden">
+    <span className="relative inline-grid justify-items-center overflow-hidden">
       <span
         key={`out-${shown.key}`}
         className="icpc-roll-out col-start-1 row-start-1"
         style={timing}
+        onAnimationEnd={() =>
+          setShown((now) =>
+            now.key === shown.key ? { ...now, prev: null } : now,
+          )
+        }
         aria-hidden="true"
       >
         {shown.prev}
@@ -1442,6 +1472,7 @@ function AwardCard({
   rank,
   medal,
   leaving,
+  onGone,
 }: {
   data: ResolverResponse;
   board: Board;
@@ -1450,6 +1481,8 @@ function AwardCard({
   medal: Medal | null;
   /** Fading out, the board already moving on beneath it. */
   leaving: boolean;
+  /** Its fade out has ended. */
+  onGone: () => void;
 }) {
   const { t } = useTranslation();
   const { list } = useFormat();
@@ -1479,6 +1512,9 @@ function AwardCard({
         leaving ? 'icpc-award-out' : 'icpc-dim-in',
       )}
       aria-hidden={leaving || undefined}
+      onAnimationEnd={(event) => {
+        if (leaving && event.target === event.currentTarget) onGone();
+      }}
     >
       {/* Kept for the champion, so the last award is the biggest. */}
       {champion && <Confetti pieces={140} />}
