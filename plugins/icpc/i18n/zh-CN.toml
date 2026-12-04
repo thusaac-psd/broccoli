@@ -32,11 +32,9 @@
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = '无法加载本场比赛的 ICPC 规则。'
-'icpc.contestInfo.title' = 'ACM-ICPC 赛制'
-'icpc.contestInfo.description' = '按通过题数排名，题数相同按罚时排名。每次错误提交罚时 {penalty_minutes} 分钟。'
-'icpc.contestInfo.ceCount' = '编译错误计入尝试次数。'
-'icpc.contestInfo.ceNoCount' = '编译错误不计入尝试次数。'
-'icpc.contestInfo.penaltyPerAttempt' = '{penalty_minutes} 分钟/次'
+'icpc.contestInfo.ceCount' = '编译错误计罚时'
+'icpc.contestInfo.ceNoCount' = '编译错误不计罚时'
+'icpc.contestInfo.penaltyPerAttempt' = '每次错误罚时 {penalty_minutes} 分钟'
 'icpc.contestInfo.testDetailsVisible' = '测试点详情可见'
 
 # Names the host shows for what this plugin registers

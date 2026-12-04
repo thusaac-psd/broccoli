@@ -73,6 +73,7 @@ import { useContestProblems } from '@/features/contest/hooks/use-contest-problem
 import { activeAlertCount } from '@/features/ops/browser-store';
 import { OPS_PATH } from '@/features/ops/components/OpsWatch';
 import { ReportProblemDialog } from '@/features/ops/components/ReportProblemDialog';
+import { DASHBOARD_PERMISSIONS } from '@/lib/admin-access';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import logo from '../../resources/Logo.png';
@@ -97,12 +98,7 @@ const adminMenuItems: MenuItem[] = [
     icon: Home,
     url: '/admin',
     exact: true,
-    requiredPermissions: [
-      USER_MANAGE,
-      PROBLEM_CREATE,
-      CONTEST_MANAGE,
-      PLUGIN_MANAGE,
-    ],
+    requiredPermissions: [...DASHBOARD_PERMISSIONS],
   },
   {
     key: 'sidebar.users',

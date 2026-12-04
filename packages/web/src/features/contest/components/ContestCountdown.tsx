@@ -88,7 +88,7 @@ export function ContestCountdown() {
           : t('countdown.contestOver');
 
   return (
-    <div className="rounded-lg border p-6 space-y-5">
+    <div className="rounded-lg border p-4 space-y-3">
       {/* Phase label */}
       <div className="flex items-center gap-1.5">
         {active && (

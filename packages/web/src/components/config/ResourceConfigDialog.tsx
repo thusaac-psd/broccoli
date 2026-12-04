@@ -458,7 +458,7 @@ export function ResourceConfigDialog({
                   setActiveNamespace(entry.schemas[0]?.namespace ?? '');
               }}
             >
-              <TabsList>
+              <TabsList className="h-auto flex-wrap">
                 {pluginsWithSchemas.map((entry) => (
                   <TabsTrigger key={entry.pluginId} value={entry.pluginId}>
                     {pluginText(
@@ -634,7 +634,7 @@ function SinglePluginContent({
       {refreshFailed}
       {enabledToggle}
       <Tabs value={activeNs} onValueChange={setActiveNs}>
-        <TabsList>
+        <TabsList className="h-auto flex-wrap">
           {schemas.map((s) => (
             <TabsTrigger key={s.namespace} value={s.namespace}>
               {/* A short title: the description shows below, in full. */}

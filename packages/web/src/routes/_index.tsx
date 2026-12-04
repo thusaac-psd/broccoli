@@ -4,7 +4,6 @@ import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState, QueryLoading } from '@broccoli/web-sdk/ui';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Trophy } from 'lucide-react';
 import { useEffect } from 'react';
 import { Navigate } from 'react-router';
 
@@ -122,14 +121,11 @@ export default function Index() {
 
   if (!contestPage) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center px-4">
-        <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-muted mb-6">
-          <Trophy className="h-8 w-8 text-muted-foreground" />
-        </div>
-        <h1 className="text-2xl font-bold tracking-tight mb-2">
+      <div className="flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
+        <h1 className="text-xl font-semibold tracking-tight">
           {t('homepage.title')}
         </h1>
-        <p className="text-muted-foreground max-w-md">
+        <p className="mt-1 max-w-md text-sm text-muted-foreground">
           {t('homepage.noContests')}
         </p>
       </div>
@@ -140,7 +136,7 @@ export default function Index() {
   // already selected, so this page can be used to switch contests (the
   // sidebar links here for exactly that purpose).
   return (
-    <div className="flex flex-col gap-6 p-6 max-w-2xl mx-auto">
+    <div className="mx-auto w-full min-w-0 max-w-2xl p-4 md:p-6">
       <ContestSelector
         contests={contestPage.data}
         pagination={contestPage.pagination}

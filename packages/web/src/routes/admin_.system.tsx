@@ -21,7 +21,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
-import { AlertCircle, Gauge, Inbox, Network, PauseCircle } from 'lucide-react';
+import { AlertCircle, Inbox, Network, PauseCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
@@ -103,7 +103,6 @@ export default function OperationsPage() {
     <PageLayout
       pageId="admin-system"
       title={t('ops.title')}
-      icon={<Gauge className="h-6 w-6 text-primary" />}
       actions={
         <div className="flex items-center gap-2">
           <NotifyMenu />
@@ -255,7 +254,6 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
             <Inbox className="h-4 w-4" aria-hidden />
             {t('system.queues.title')}
           </CardTitle>
-          <CardDescription>{t('system.queues.description')}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <QueuesTable />

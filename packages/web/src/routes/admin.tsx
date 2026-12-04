@@ -3,24 +3,17 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import { submissionViewKeys } from '@broccoli/web-sdk/submission';
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  QueryView,
-} from '@broccoli/web-sdk/ui';
+import { Badge, QueryView } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, ArrowRight, Clock, Code2, Home, Trophy } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { Link } from 'react-router';
 
 import { ListSkeleton } from '@/components/ListSkeleton';
 import { PageLayout } from '@/components/PageLayout';
+import { Unauthorized } from '@/components/Unauthorized';
 import { getContestStatus } from '@/features/contest/utils/status';
 import { SubmissionsTable } from '@/features/submission/components/SubmissionsTable';
+import { canSeeDashboard } from '@/lib/admin-access';
 import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = pageTitle('overview.title');
@@ -29,9 +22,11 @@ export default function OverviewPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const apiClient = useApiClient();
+  const allowed = !!user && canSeeDashboard(user.permissions);
 
   const contestsQuery = useQuery({
     queryKey: ['overview-contests'],
+    enabled: allowed,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
         params: {
@@ -49,6 +44,7 @@ export default function OverviewPage() {
 
   const problemsQuery = useQuery({
     queryKey: ['overview-problems'],
+    enabled: allowed,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/problems', {
         params: {
@@ -66,7 +62,7 @@ export default function OverviewPage() {
 
   const submissionsQuery = useQuery({
     queryKey: submissionViewKeys.list('overview', user?.id),
-    enabled: !!user,
+    enabled: allowed,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/submissions', {
         params: {
@@ -82,179 +78,154 @@ export default function OverviewPage() {
     },
   });
 
+  // A viewer the sidebar shows no Dashboard to gets the no-access page, not
+  // panels that each fail on their own.
+  if (!allowed) return <Unauthorized />;
+
   return (
-    <PageLayout
-      pageId="overview"
-      title={t('overview.title')}
-      icon={<Home className="h-6 w-6 text-primary" />}
-    >
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2">
-                <Trophy className="h-4 w-4" />
-                {t('overview.contests')}
-              </CardTitle>
-              <Button variant="ghost" size="sm" asChild>
-                <Link to="/contests">
-                  {t('overview.viewAll')}
-                  <ArrowRight className="ml-1 h-3 w-3" />
-                </Link>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <QueryView
-              query={contestsQuery}
-              loading={<ListSkeleton />}
-              isEmpty={(list) => list.length === 0}
-              empty={
-                <p className="text-sm text-muted-foreground">
-                  {t('overview.noContests')}
-                </p>
-              }
-            >
-              {(contests) => (
-                <div className="space-y-3">
-                  {contests.map((contest) => {
-                    const status = getContestStatus(contest, t);
-                    return (
-                      <div
-                        key={contest.id}
-                        className="flex items-center justify-between gap-2"
-                      >
-                        <Link
-                          to={`/contests/${contest.id}`}
-                          className="text-sm font-medium hover:text-primary hover:underline truncate"
-                        >
-                          {contest.title}
-                        </Link>
-                        <Badge variant={status.variant} className="shrink-0">
-                          {status.label}
-                        </Badge>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </QueryView>
-          </CardContent>
-        </Card>
-
-        {/* Problems */}
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2">
-                <Code2 className="h-4 w-4" />
-                {t('overview.problems')}
-              </CardTitle>
-              <Button variant="ghost" size="sm" asChild>
-                <Link to="/problems">
-                  {t('overview.viewAll')}
-                  <ArrowRight className="ml-1 h-3 w-3" />
-                </Link>
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <QueryView
-              query={problemsQuery}
-              loading={<ListSkeleton />}
-              isEmpty={(list) => list.length === 0}
-              empty={
-                <p className="text-sm text-muted-foreground">
-                  {t('overview.noProblems')}
-                </p>
-              }
-            >
-              {(problems) => (
-                <div className="space-y-3">
-                  {problems.map((problem) => (
-                    <div
-                      key={problem.id}
-                      className="flex items-center justify-between gap-2"
+    <PageLayout pageId="overview" title={t('overview.title')}>
+      <div className="grid gap-4 md:grid-cols-2">
+        <OverviewPanel
+          title={t('overview.contests')}
+          viewAll={{ to: '/contests', label: t('overview.viewAll') }}
+        >
+          <QueryView
+            query={contestsQuery}
+            loading={<ListSkeleton />}
+            isEmpty={(list) => list.length === 0}
+            empty={<PanelEmpty>{t('overview.noContests')}</PanelEmpty>}
+          >
+            {(contests) => (
+              <ul className="divide-y">
+                {contests.map((contest) => {
+                  const status = getContestStatus(contest, t);
+                  return (
+                    <li
+                      key={contest.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-xs text-muted-foreground shrink-0">
-                          #{problem.id}
-                        </span>
-                        <Link
-                          to={`/problems/${problem.id}`}
-                          className="text-sm font-medium hover:text-primary hover:underline truncate"
-                        >
-                          {problem.title}
-                        </Link>
-                      </div>
-                      <div className="flex items-center gap-1 text-xs text-muted-foreground shrink-0">
-                        <Clock className="h-3 w-3" />
-                        {t('result.timeValue', { value: problem.time_limit })}
-                      </div>
+                      <Link
+                        to={`/contests/${contest.id}`}
+                        className="truncate text-sm hover:text-primary hover:underline"
+                      >
+                        {contest.title}
+                      </Link>
+                      <Badge variant={status.variant} className="shrink-0">
+                        {status.label}
+                      </Badge>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </QueryView>
+        </OverviewPanel>
+
+        <OverviewPanel
+          title={t('overview.problems')}
+          viewAll={{ to: '/problems', label: t('overview.viewAll') }}
+        >
+          <QueryView
+            query={problemsQuery}
+            loading={<ListSkeleton />}
+            isEmpty={(list) => list.length === 0}
+            empty={<PanelEmpty>{t('overview.noProblems')}</PanelEmpty>}
+          >
+            {(problems) => (
+              <ul className="divide-y">
+                {problems.map((problem) => (
+                  <li
+                    key={problem.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        #{problem.id}
+                      </span>
+                      <Link
+                        to={`/problems/${problem.id}`}
+                        className="truncate text-sm hover:text-primary hover:underline"
+                      >
+                        {problem.title}
+                      </Link>
                     </div>
-                  ))}
-                </div>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {t('result.timeValue', { value: problem.time_limit })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </QueryView>
+        </OverviewPanel>
+
+        {user && (
+          <OverviewPanel
+            className="md:col-span-2"
+            title={t('overview.recentSubmissions')}
+            viewAll={
+              user.permissions.includes(SUBMISSION_VIEW_ALL)
+                ? { to: '/admin/submissions', label: t('overview.viewAll') }
+                : undefined
+            }
+          >
+            <QueryView
+              query={submissionsQuery}
+              loading={<ListSkeleton />}
+              isEmpty={(list) => list.length === 0}
+              empty={<PanelEmpty>{t('overview.noSubmissions')}</PanelEmpty>}
+            >
+              {(submissions) => (
+                <SubmissionsTable
+                  submissions={submissions}
+                  columns={SubmissionsTable.fullColumns}
+                  expandable={false}
+                  linkBuilder={(sub) =>
+                    sub.contest_id
+                      ? `/contests/${sub.contest_id}/submissions/${sub.id}`
+                      : `/submissions/${sub.id}`
+                  }
+                />
               )}
             </QueryView>
-          </CardContent>
-        </Card>
-
-        {/* Recent Submissions (logged-in only) */}
-        {user && (
-          <div className="md:col-span-2">
-            <Card>
-              <CardHeader>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <CardTitle className="flex items-center gap-2">
-                      <Activity className="h-4 w-4" />
-                      {t('overview.recentSubmissions')}
-                    </CardTitle>
-                    <CardDescription className="mt-1.5">
-                      {t('overview.recentSubmissionsDescription')}
-                    </CardDescription>
-                  </div>
-                  {user.permissions.includes(SUBMISSION_VIEW_ALL) && (
-                    <Button variant="ghost" size="sm" asChild>
-                      <Link to="/admin/submissions">
-                        {t('overview.viewAll')}
-                        <ArrowRight className="ml-1 h-3 w-3" />
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-              </CardHeader>
-              <CardContent>
-                <QueryView
-                  query={submissionsQuery}
-                  loading={<ListSkeleton />}
-                  isEmpty={(list) => list.length === 0}
-                  empty={
-                    <p className="text-sm text-muted-foreground">
-                      {t('overview.noSubmissions')}
-                    </p>
-                  }
-                >
-                  {(submissions) => (
-                    <div className="rounded-md border overflow-hidden">
-                      <SubmissionsTable
-                        submissions={submissions}
-                        columns={SubmissionsTable.fullColumns}
-                        expandable={false}
-                        linkBuilder={(sub) =>
-                          sub.contest_id
-                            ? `/contests/${sub.contest_id}/submissions/${sub.id}`
-                            : `/submissions/${sub.id}`
-                        }
-                      />
-                    </div>
-                  )}
-                </QueryView>
-              </CardContent>
-            </Card>
-          </div>
+          </OverviewPanel>
         )}
       </div>
     </PageLayout>
   );
+}
+
+/** A bordered section: a one-line header and its rows, no inner padding. */
+function OverviewPanel({
+  title,
+  viewAll,
+  className,
+  children,
+}: {
+  title: string;
+  viewAll?: { to: string; label: string };
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={`overflow-hidden rounded-lg border ${className ?? ''}`}>
+      <header className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {viewAll && (
+          <Link
+            to={viewAll.to}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            {viewAll.label}
+            <ArrowRight className="size-3" aria-hidden />
+          </Link>
+        )}
+      </header>
+      {children}
+    </section>
+  );
+}
+
+function PanelEmpty({ children }: { children: React.ReactNode }) {
+  return <p className="px-3 py-2 text-sm text-muted-foreground">{children}</p>;
 }

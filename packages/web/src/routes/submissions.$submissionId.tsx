@@ -1,5 +1,4 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { FileText } from 'lucide-react';
 import { Navigate, useParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
@@ -21,7 +20,6 @@ export default function StandaloneSubmissionDetail() {
     <PageLayout
       pageId="submission-detail"
       title={`${t('result.title')} #${sid}`}
-      icon={<FileText className="h-6 w-6 text-primary" />}
     >
       <SubmissionDetailView submissionId={sid} />
     </PageLayout>

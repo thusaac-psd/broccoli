@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge, QueryView } from '@broccoli/web-sdk/ui';
+import { QueryView } from '@broccoli/web-sdk/ui';
 import { useParams } from 'react-router';
 
 import { useIoiContestInfo } from './hooks/useIoiContestInfo';
@@ -40,72 +40,49 @@ export function IoiContestInfo() {
   const { t } = useTranslation();
 
   return (
-    <div className="rounded-lg border border-border bg-card mb-4 p-4 text-left">
-      <QueryView
-        query={query}
-        loading={null}
-        failure={t('ioi.contestInfo.loadFailed')}
-      >
-        {(contestInfo) => <IoiContestCard contestInfo={contestInfo} />}
-      </QueryView>
-    </div>
+    <QueryView
+      query={query}
+      loading={null}
+      failure={t('ioi.contestInfo.loadFailed')}
+    >
+      {(contestInfo) => <IoiContestLine contestInfo={contestInfo} />}
+    </QueryView>
   );
 }
 
-function IoiContestCard({ contestInfo }: { contestInfo: ContestInfoResponse }) {
+/** One line of the contest's rules; the scoring mode's meaning is its tooltip. */
+function IoiContestLine({ contestInfo }: { contestInfo: ContestInfoResponse }) {
   const { t } = useTranslation();
   const modeKeys = SCORING_MODE_KEYS[contestInfo.scoring_mode as ScoringMode];
   const mode = modeKeys
     ? { title: t(modeKeys.title), description: t(modeKeys.description) }
     : { title: contestInfo.scoring_mode, description: '' };
+  const items = [
+    FEEDBACK_KEYS[contestInfo.feedback_level]
+      ? t(FEEDBACK_KEYS[contestInfo.feedback_level])
+      : contestInfo.feedback_level,
+    ...(contestInfo.token_mode === 'none'
+      ? []
+      : [
+          contestInfo.token_mode === 'fixed_budget'
+            ? t('ioi.contestInfo.tokenMode.fixedBudget')
+            : t('ioi.contestInfo.tokenMode.regenerating'),
+        ]),
+  ];
 
   return (
-    <>
-      {/* Title row */}
-      <div className="flex items-center gap-2 mb-2">
-        <Badge
-          variant="default"
-          className="uppercase text-[11px] font-bold tracking-wide"
-        >
-          {FORMAT_NAME}
-        </Badge>
-        <span className="text-sm font-semibold text-foreground">
-          {mode.title}
+    <p className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <span className="font-semibold text-foreground">{FORMAT_NAME}</span>
+      <span aria-hidden>·</span>
+      <span title={mode.description || undefined} className="text-foreground">
+        {mode.title}
+      </span>
+      {items.map((item) => (
+        <span key={item} className="contents">
+          <span aria-hidden>·</span>
+          <span>{item}</span>
         </span>
-      </div>
-
-      {/* Description */}
-      <div className="text-xs text-muted-foreground mb-2.5">
-        {mode.description}
-      </div>
-
-      {/* Metadata row */}
-      <div className="flex flex-wrap gap-4 text-xs text-muted-foreground justify-start">
-        <MetaItem
-          label={
-            FEEDBACK_KEYS[contestInfo.feedback_level]
-              ? t(FEEDBACK_KEYS[contestInfo.feedback_level])
-              : contestInfo.feedback_level
-          }
-        />
-        {contestInfo.token_mode !== 'none' && (
-          <MetaItem
-            label={
-              contestInfo.token_mode === 'fixed_budget'
-                ? t('ioi.contestInfo.tokenMode.fixedBudget')
-                : t('ioi.contestInfo.tokenMode.regenerating')
-            }
-          />
-        )}
-      </div>
-    </>
-  );
-}
-
-function MetaItem({ label }: { label: string }) {
-  return (
-    <span className="inline-flex items-center gap-1 rounded bg-muted text-[11px] font-medium">
-      {label}
-    </span>
+      ))}
+    </p>
   );
 }

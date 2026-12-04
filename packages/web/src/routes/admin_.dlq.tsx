@@ -1,15 +1,8 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { DLQ_MANAGE } from '@broccoli/web-sdk/permissions';
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-  Skeleton,
-  useConfirmDialog,
-} from '@broccoli/web-sdk/ui';
-import { AlertCircle, Inbox } from 'lucide-react';
+import { Skeleton, useConfirmDialog } from '@broccoli/web-sdk/ui';
+import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -34,7 +27,6 @@ import { pageTitle, type RouteHandle } from '@/lib/route-title';
 
 const PER_PAGE = 25;
 
-const STAT_SKELETONS = ['unresolved', 'resolved', 'op', 'stuck'];
 const ROW_SKELETONS = ['s1', 's2', 's3', 's4', 's5'];
 
 export const handle: RouteHandle = pageTitle('dlq.title');
@@ -138,83 +130,66 @@ export default function AdminDlqPage() {
   }
 
   return (
-    <PageLayout
-      pageId="admin-dlq"
-      title={t('dlq.title')}
-      subtitle={t('dlq.subtitle')}
-      icon={<Inbox className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="admin-dlq" title={t('dlq.title')}>
       {stats.error && (
-        <Card className="border-destructive">
-          <CardContent className="pt-6 flex items-start gap-3">
-            <AlertCircle className="h-5 w-5 text-destructive shrink-0" />
-            <p className="text-sm text-destructive">{t('dlq.error.stats')}</p>
-          </CardContent>
-        </Card>
+        <p className="flex items-center gap-2 text-sm text-destructive">
+          <AlertCircle className="size-4 shrink-0" aria-hidden />
+          {t('dlq.error.stats')}
+        </p>
       )}
 
-      {stats.isLoading && !stats.data && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {STAT_SKELETONS.map((k) => (
-            <Skeleton key={k} className="h-24 w-full" />
-          ))}
-        </div>
-      )}
+      {stats.isLoading && !stats.data && <Skeleton className="h-14 w-full" />}
 
       {stats.data && <DlqStatsSummary stats={stats.data} />}
 
-      <Card className="mt-6">
-        <CardHeader className="space-y-3">
-          <CardTitle className="text-base">{t('dlq.list.title')}</CardTitle>
-          <DlqFilterBar
-            value={filterState}
-            errorCodes={Object.keys(
-              stats.data?.unresolved_by_error_code ?? {},
-            ).sort()}
-            onChange={setFilter}
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold">{t('dlq.list.title')}</h2>
+        <DlqFilterBar
+          value={filterState}
+          errorCodes={Object.keys(
+            stats.data?.unresolved_by_error_code ?? {},
+          ).sort()}
+          onChange={setFilter}
+        />
+        {list.error && (
+          <div className="flex items-start gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
+            <p>{t('dlq.error.list')}</p>
+          </div>
+        )}
+
+        {list.isLoading && !list.data && (
+          <div className="space-y-2">
+            {ROW_SKELETONS.map((k) => (
+              <Skeleton key={k} className="h-12 w-full" />
+            ))}
+          </div>
+        )}
+
+        <DlqBulkBar
+          pickedCount={picked.size}
+          allMatching={allMatching}
+          matchingCount={matchingCount}
+          pageFullyPicked={pageFullyPicked}
+          canPickAllMatching={picksAllMatching(filter)}
+          pending={bulk.pending}
+          onPickAllMatching={() => setAllMatching(true)}
+          onClear={clearPicked}
+          onRetry={() => act('retry')}
+          onResolve={() => act('resolve')}
+        />
+
+        {list.data && (
+          <DlqMessageList
+            data={list.data}
+            onSelect={setSelectedId}
+            onPageChange={setPage}
+            picked={picked}
+            onTogglePicked={togglePicked}
+            onTogglePage={togglePage}
           />
-        </CardHeader>
-        <CardContent>
-          {list.error && (
-            <div className="flex items-start gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
-              <AlertCircle className="h-4 w-4 shrink-0 text-destructive" />
-              <p>{t('dlq.error.list')}</p>
-            </div>
-          )}
-
-          {list.isLoading && !list.data && (
-            <div className="space-y-2">
-              {ROW_SKELETONS.map((k) => (
-                <Skeleton key={k} className="h-12 w-full" />
-              ))}
-            </div>
-          )}
-
-          <DlqBulkBar
-            pickedCount={picked.size}
-            allMatching={allMatching}
-            matchingCount={matchingCount}
-            pageFullyPicked={pageFullyPicked}
-            canPickAllMatching={picksAllMatching(filter)}
-            pending={bulk.pending}
-            onPickAllMatching={() => setAllMatching(true)}
-            onClear={clearPicked}
-            onRetry={() => act('retry')}
-            onResolve={() => act('resolve')}
-          />
-
-          {list.data && (
-            <DlqMessageList
-              data={list.data}
-              onSelect={setSelectedId}
-              onPageChange={setPage}
-              picked={picked}
-              onTogglePicked={togglePicked}
-              onTogglePage={togglePage}
-            />
-          )}
-        </CardContent>
-      </Card>
+        )}
+      </section>
 
       {confirmDialog}
 

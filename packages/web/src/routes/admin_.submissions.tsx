@@ -1,7 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
-import { Activity } from 'lucide-react';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
@@ -19,12 +18,7 @@ export default function AdminSubmissionsPage() {
   }
 
   return (
-    <PageLayout
-      pageId="admin-submissions"
-      title={t('adminSubmissions.title')}
-      subtitle={t('adminSubmissions.subtitle')}
-      icon={<Activity className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="admin-submissions" title={t('adminSubmissions.title')}>
       <AllSubmissions />
     </PageLayout>
   );

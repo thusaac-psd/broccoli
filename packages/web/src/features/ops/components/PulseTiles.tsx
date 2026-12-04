@@ -154,7 +154,7 @@ export function PulseTiles({
   ];
 
   return (
-    <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card md:grid-cols-3 xl:grid-cols-6 [&>*]:border-b [&>*]:border-r">
+    <div className="grid grid-cols-2 overflow-hidden rounded-lg border bg-card md:grid-cols-3 2xl:grid-cols-6 [&>*]:border-b [&>*]:border-r">
       {tiles.map(({ id, label, value, detail, tone, tab }) => {
         const body = (
           <>

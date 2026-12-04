@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge, QueryView } from '@broccoli/web-sdk/ui';
+import { QueryView } from '@broccoli/web-sdk/ui';
 import { useParams } from 'react-router';
 
 import { useIcpcContestInfo } from './hooks/useIcpcContestInfo';
@@ -13,51 +13,37 @@ export function IcpcContestInfo() {
   const query = useIcpcContestInfo(cId);
   const { t } = useTranslation();
 
+  // One line of the rules a contestant cannot see elsewhere; the ranking
+  // order itself is what ICPC means and needs no sentence.
   return (
-    <div className="rounded-lg border border-border bg-card mb-4 p-4 text-left">
-      <QueryView
-        query={query}
-        loading={null}
-        failure={t('icpc.contestInfo.loadFailed')}
-      >
-        {(contestInfo) => (
-          <>
-            <div className="flex items-center gap-2 mb-2">
-              <Badge
-                variant="default"
-                className="uppercase text-[11px] font-bold tracking-wide"
-              >
-                {FORMAT_NAME}
-              </Badge>
-              <span className="text-sm font-semibold text-foreground">
-                {t('icpc.contestInfo.title')}
-              </span>
-            </div>
-
-            <div className="text-xs text-muted-foreground mb-2.5">
-              {t('icpc.contestInfo.description', {
-                penalty_minutes: contestInfo.penalty_minutes,
-              })}{' '}
-              {contestInfo.count_compile_error
-                ? t('icpc.contestInfo.ceCount')
-                : t('icpc.contestInfo.ceNoCount')}
-            </div>
-
-            <div className="flex flex-wrap gap-4 text-xs text-muted-foreground justify-start">
-              <span className="inline-flex items-center gap-1 rounded bg-muted text-[11px] font-medium px-1.5 py-0.5">
-                {t('icpc.contestInfo.penaltyPerAttempt', {
-                  penalty_minutes: contestInfo.penalty_minutes,
-                })}
-              </span>
-              {contestInfo.show_test_details && (
-                <span className="inline-flex items-center gap-1 rounded bg-muted text-[11px] font-medium px-1.5 py-0.5">
-                  {t('icpc.contestInfo.testDetailsVisible')}
-                </span>
-              )}
-            </div>
-          </>
-        )}
-      </QueryView>
-    </div>
+    <QueryView
+      query={query}
+      loading={null}
+      failure={t('icpc.contestInfo.loadFailed')}
+    >
+      {(contestInfo) => (
+        <p className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span className="font-semibold text-foreground">{FORMAT_NAME}</span>
+          <span aria-hidden>·</span>
+          <span>
+            {t('icpc.contestInfo.penaltyPerAttempt', {
+              penalty_minutes: contestInfo.penalty_minutes,
+            })}
+          </span>
+          <span aria-hidden>·</span>
+          <span>
+            {contestInfo.count_compile_error
+              ? t('icpc.contestInfo.ceCount')
+              : t('icpc.contestInfo.ceNoCount')}
+          </span>
+          {contestInfo.show_test_details && (
+            <>
+              <span aria-hidden>·</span>
+              <span>{t('icpc.contestInfo.testDetailsVisible')}</span>
+            </>
+          )}
+        </p>
+      )}
+    </QueryView>
   );
 }

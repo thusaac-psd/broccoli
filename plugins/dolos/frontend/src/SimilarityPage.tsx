@@ -10,7 +10,7 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ScanSearch, ShieldCheck } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useMatch, useSearchParams } from 'react-router';
 
@@ -95,17 +95,13 @@ function SimilarityContent({ contestId }: { contestId: number }) {
         <ArrowLeft className="h-3.5 w-3.5" />
         {t('dolos.page.back')}
       </Link>
-      <header className="flex items-start gap-3">
-        <ScanSearch className="mt-1 h-6 w-6 shrink-0 text-primary" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            {t('dolos.page.title')}
-          </h1>
-          <p className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ShieldCheck className="h-3.5 w-3.5" />
-            {t('dolos.page.flagsOnly')}
-          </p>
-        </div>
+      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h1 className="text-xl font-semibold tracking-tight text-foreground md:text-2xl">
+          {t('dolos.page.title')}
+        </h1>
+        <p className="text-xs text-muted-foreground">
+          {t('dolos.page.flagsOnly')}
+        </p>
       </header>
       <QueryView query={query} failure={t('dolos.page.loadFailed')}>
         {(overview) => <Loaded contestId={contestId} overview={overview} />}

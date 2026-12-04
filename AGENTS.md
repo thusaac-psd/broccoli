@@ -557,6 +557,21 @@ problems and thousands of submissions, not for the three rows of a demo.
   everything; when in doubt, ask whether a first-time setter would miss it.
   Longer explanations belong in the docs site. An empty state or an error says
   what happened and what to do in one short line.
+- **No decoration that only says "this is a page".** A page title is plain text
+  through `PageLayout`, with no icon beside it (the sidebar already names the
+  page) and no subtitle that restates the title ("Manage users", "Every
+  submission across the platform"). `PageLayout`'s `leading` slot is for a
+  control, such as a back link. No icon in a tinted circle or square above a
+  heading, no hero blurb, no card whose only job is to hold one line of text,
+  and no card inside a card or dialog.
+- **Dense by default.** A list is rows, not a grid of cards: a bordered `ul`
+  with `divide-y` and `px-3 py-2` rows, or a table with `py-2` cells. A row fits
+  on one line where it can (a name and its username side by side, not stacked).
+  Counters are one strip of compact cells (`text-xs` label, `text-lg` value),
+  not a row of tall cards with icons. Section headings inside a page are
+  `text-sm font-semibold`; spacing between blocks is `gap-4`, never a stacked
+  `mb-4` on top of a parent's gap. A dialog that holds a long table is wide
+  enough (`max-w-5xl`) that its cells do not wrap.
 - **Chinese reads as written by a native speaker, not translated.** Write zh-CN
   for a Chinese competitive-programming audience in natural Simplified Chinese,
   with the terms 洛谷, Codeforces 中文站 and OI use

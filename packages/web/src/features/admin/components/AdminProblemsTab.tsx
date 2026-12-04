@@ -308,7 +308,8 @@ function useProblemColumns({
       cell: ({ row }) => (
         <Link
           to={`/problems/${row.original.id}`}
-          className="font-medium hover:text-primary hover:underline"
+          className="block max-w-56 truncate font-medium hover:text-primary hover:underline lg:max-w-80"
+          title={row.original.title}
         >
           {row.original.title}
         </Link>

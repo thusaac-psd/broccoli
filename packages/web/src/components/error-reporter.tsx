@@ -42,21 +42,21 @@ function t(key: MessageKey): string {
 }
 
 const ErrorFallback = () => (
-  <div className="flex flex-col items-center justify-center min-h-[60vh] px-4 text-center space-y-6">
-    <div className="p-6 rounded-full bg-muted">
-      <ServerCrash className="w-12 h-12 text-muted-foreground" />
+  <div className="flex flex-col items-center justify-center min-h-[50vh] px-4 text-center space-y-3">
+    <div className="text-muted-foreground">
+      <ServerCrash className="size-8" />
     </div>
 
     <div className="space-y-2">
-      <h1 className="text-3xl font-bold tracking-tighter sm:text-4xl">
+      <h1 className="text-xl font-semibold tracking-tight">
         {t('errorReporter.title')}
       </h1>
-      <p className="text-gray-500 md:text-xl/relaxed dark:text-gray-400 max-w-[600px]">
+      <p className="text-sm text-muted-foreground max-w-[600px]">
         {t('errorReporter.description')}
       </p>
     </div>
 
-    <div className="mt-8 flex justify-center gap-4">
+    <div className="mt-2 flex justify-center gap-2">
       <Button onClick={() => window.location.reload()} variant="default">
         <RotateCcw className="mr-2 h-4 w-4" />
         {t('errorReporter.reload')}

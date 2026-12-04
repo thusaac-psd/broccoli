@@ -23,15 +23,15 @@ export function SessionGate({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex min-h-[60vh] flex-col items-center justify-center space-y-6 px-4 text-center">
-      <div className="rounded-full bg-muted p-6">
-        <CloudOff className="h-12 w-12 text-muted-foreground" aria-hidden />
+    <div className="flex min-h-[50vh] flex-col items-center justify-center space-y-3 px-4 text-center">
+      <div className="text-muted-foreground">
+        <CloudOff className="size-8" aria-hidden />
       </div>
       <div role="alert" className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tighter">
+        <h1 className="text-xl font-semibold tracking-tight">
           {t('error.connection.title')}
         </h1>
-        <p className="max-w-[600px] text-muted-foreground md:text-xl/relaxed">
+        <p className="max-w-[600px] text-sm text-muted-foreground">
           {t('error.connection.retrying')}
         </p>
       </div>

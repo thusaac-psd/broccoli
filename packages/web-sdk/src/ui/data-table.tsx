@@ -147,7 +147,7 @@ function PaginationControls({
   const canNext = page < total_pages;
 
   return (
-    <div className="flex items-center justify-between px-4 py-3 border-t">
+    <div className="flex items-center justify-between px-3 py-2 border-t">
       <span className="text-xs text-muted-foreground">
         {t('table.results', { count: total })}
         {isFetching && ` · ${t('table.loading')}`}
@@ -313,7 +313,7 @@ export function DataTable<TData>({
   return (
     <div className="rounded-md border">
       {(searchable || toolbar) && (
-        <div className="flex flex-wrap items-center gap-3 p-4 border-b">
+        <div className="flex flex-wrap items-center gap-2 p-3 border-b">
           {searchable && (
             <div className="relative w-full sm:w-auto sm:flex-1 sm:max-w-sm">
               <Search
@@ -353,7 +353,7 @@ export function DataTable<TData>({
                   return (
                     <th
                       key={header.id}
-                      className={`whitespace-nowrap px-3 py-2.5 text-left font-medium text-foreground/80 ${
+                      className={`whitespace-nowrap px-3 py-2 text-left font-medium text-foreground/80 ${
                         isSortable
                           ? 'cursor-pointer select-none hover:text-foreground transition-colors'
                           : ''
@@ -400,7 +400,7 @@ export function DataTable<TData>({
               Array.from({ length: 5 }).map((_, i) => (
                 <tr key={i} className="border-b">
                   {allColumns.map((_, j) => (
-                    <td key={j} className="px-3 py-2.5">
+                    <td key={j} className="px-3 py-2">
                       <Skeleton className="h-4 w-full" />
                     </td>
                   ))}
@@ -416,7 +416,7 @@ export function DataTable<TData>({
               <tr>
                 <td
                   colSpan={allColumns.length}
-                  className="px-3 py-12 text-center text-muted-foreground"
+                  className="px-3 py-8 text-center text-muted-foreground"
                 >
                   {emptyMessage ?? t('table.noResults')}
                 </td>
@@ -433,7 +433,10 @@ export function DataTable<TData>({
                   className="border-b last:border-0 transition-colors hover:bg-muted/30 aria-selected:bg-primary/5"
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="px-3 py-2.5">
+                    <td
+                      key={cell.id}
+                      className="px-3 py-2 [&_time]:whitespace-nowrap"
+                    >
                       {flexRender(
                         cell.column.columnDef.cell,
                         cell.getContext(),

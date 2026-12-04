@@ -386,7 +386,7 @@ function ConfigFormFields({
           </div>
         )}
 
-        <SheetFooter className="gap-2 sm:gap-0 pt-2">
+        <SheetFooter className="sticky -bottom-5 z-10 -mx-6 gap-2 border-t bg-background px-6 py-3 sm:gap-0">
           <div className="flex gap-2 mr-auto">
             <Button
               type="button"

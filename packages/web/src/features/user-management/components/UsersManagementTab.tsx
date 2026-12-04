@@ -78,7 +78,14 @@ function useUserColumns({
         accessorKey: 'display_name',
         header: t('auth.displayName'),
         sortKey: 'display_name',
-        cell: ({ row }) => row.original.display_name,
+        cell: ({ row }) => (
+          <span
+            className="block max-w-40 truncate sm:max-w-72"
+            title={row.original.display_name ?? undefined}
+          >
+            {row.original.display_name}
+          </span>
+        ),
       },
       {
         accessorKey: 'roles',

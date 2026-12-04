@@ -87,13 +87,13 @@ export function ContestSelector({
                       to={`/contests/${contest.id}`}
                       className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-2 text-sm transition-colors hover:bg-muted/50"
                     >
-                      <span className="min-w-0 flex-1 truncate font-medium">
+                      <span className="min-w-0 flex-1 basis-full truncate font-medium sm:basis-0">
                         {contest.title}
                       </span>
                       {/* The viewer's own window when they take part (a
                           late start, pauses), else the end a pause moved:
                           what the contest page shows. */}
-                      <span className="text-xs text-muted-foreground tabular-nums">
+                      <span className="min-w-0 text-xs text-muted-foreground tabular-nums">
                         <Timestamp
                           value={
                             contest.my_window?.starts_at ?? contest.start_time

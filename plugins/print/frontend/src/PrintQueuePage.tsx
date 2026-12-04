@@ -36,7 +36,6 @@ import {
   CheckCircle2,
   Code2,
   Crosshair,
-  Printer,
   RotateCcw,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -545,17 +544,9 @@ export function PrintQueuePage() {
 
   return (
     <div className="mx-auto w-full max-w-7xl p-4 sm:p-6 space-y-4">
-      <header className="flex items-center gap-3">
-        <Printer className="h-6 w-6 text-primary shrink-0" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">
-            {t('print.queue.title')}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            {t('print.queue.description')}
-          </p>
-        </div>
-      </header>
+      <h1 className="text-xl font-semibold tracking-tight text-foreground md:text-2xl">
+        {t('print.queue.title')}
+      </h1>
 
       <Tabs defaultValue="jobs" className="space-y-3">
         <TabsList>

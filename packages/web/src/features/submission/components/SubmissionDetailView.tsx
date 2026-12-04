@@ -108,7 +108,7 @@ export function SubmissionDetailView({
     : `/problems/${submission.problem_id}`;
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div className="min-w-0 space-y-4">
       <BackLink target={returnTarget} />
       {detail.refreshError != null && (
         <RefreshFailedNotice retry={detail.retry} />
@@ -116,7 +116,7 @@ export function SubmissionDetailView({
 
       {/* Header card */}
       <div className="rounded-lg border bg-card">
-        <div className="px-6 py-5">
+        <div className="px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-xl font-bold tabular-nums">#{submission.id}</h1>
             <Badge variant={verdictVariant} className="text-sm">
@@ -140,7 +140,7 @@ export function SubmissionDetailView({
             )}
           </div>
 
-          <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-y-3 gap-x-6 text-sm">
+          <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-y-2 gap-x-6 text-sm">
             <MetaItem label={t('submissionDetail.problem')}>
               <Link
                 to={problemLink}
@@ -204,7 +204,7 @@ export function SubmissionDetailView({
       </div>
 
       {/* Submission content */}
-      <div className="rounded-lg border bg-card px-6 py-5">
+      <div className="rounded-lg border bg-card px-4 py-3">
         <SubmissionResult submission={submission} />
         {judgedWithConfigIssues && (
           <JudgementConfigIssuesNotice problemId={submission.problem_id} />
@@ -228,9 +228,7 @@ function MetaItem({
 }) {
   return (
     <div className="min-w-0 space-y-0.5">
-      <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className="[overflow-wrap:anywhere]">{children}</div>
     </div>
   );

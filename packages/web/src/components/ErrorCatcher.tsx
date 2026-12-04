@@ -58,20 +58,16 @@ export function ErrorCatcher({ code }: ErrorPageProps) {
   const desc = t(`error.desc.${code}`);
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-[60vh] px-4 text-center space-y-6">
-      <div className="p-6 rounded-full bg-muted">
-        <Icon className="w-12 h-12 text-muted-foreground" />
+    <div className="flex flex-col items-center justify-center min-h-[50vh] px-4 text-center space-y-3">
+      <div className="text-muted-foreground">
+        <Icon className="size-8" />
       </div>
 
       <div className="space-y-2">
-        <h1 className="text-3xl font-bold tracking-tighter sm:text-4xl">
-          {title}
-        </h1>
-        <p className="text-gray-500 md:text-xl/relaxed dark:text-gray-400 max-w-[600px]">
-          {desc}
-        </p>
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <p className="text-sm text-muted-foreground max-w-[600px]">{desc}</p>
       </div>
-      <div className="mt-8 flex justify-center gap-4">
+      <div className="mt-2 flex justify-center gap-2">
         <Button onClick={() => navigate(-1)} variant="default">
           <Home className="mr-2 h-4 w-4" />
           {t('error.action.goBack')}

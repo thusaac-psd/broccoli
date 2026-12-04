@@ -42,25 +42,23 @@ export function AppErrorPage({ chunkLoad, phase }: AppErrorPageProps) {
       : ServerCrash;
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-[60vh] px-4 text-center space-y-6">
-      <div className="p-6 rounded-full bg-muted">
-        <Icon
-          className={`w-12 h-12 text-muted-foreground ${reloading ? 'animate-spin' : ''}`}
-        />
+    <div className="flex flex-col items-center justify-center min-h-[50vh] px-4 text-center space-y-3">
+      <div className="text-muted-foreground">
+        <Icon className={`size-8 ${reloading ? 'animate-spin' : ''}`} />
       </div>
 
       <div
         role={waiting || reloading ? 'status' : 'alert'}
         className="space-y-2"
       >
-        <h1 className="text-3xl font-bold tracking-tighter sm:text-4xl">
+        <h1 className="text-xl font-semibold tracking-tight">
           {waiting
             ? t('error.connection.title')
             : chunkLoad
               ? t('error.chunk.title')
               : t('error.crash.title')}
         </h1>
-        <p className="text-gray-500 md:text-xl/relaxed dark:text-gray-400 max-w-[600px]">
+        <p className="text-sm text-muted-foreground max-w-[600px]">
           {reloading
             ? t('error.chunk.reloading')
             : waiting
@@ -72,7 +70,7 @@ export function AppErrorPage({ chunkLoad, phase }: AppErrorPageProps) {
       </div>
 
       {!waiting && !reloading && (
-        <div className="mt-8 flex justify-center gap-4">
+        <div className="mt-2 flex justify-center gap-2">
           <Button onClick={() => retryPageLoad()} variant="default">
             <RotateCcw className="mr-2 h-4 w-4" />
             {chunkLoad ? t('error.action.retry') : t('error.action.reload')}
