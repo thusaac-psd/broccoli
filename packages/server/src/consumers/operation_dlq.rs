@@ -44,7 +44,7 @@ pub async fn consume_operation_dlq(db: DatabaseConnection, consumer: GroupConsum
     loop {
         let batch = if Instant::now() >= next_reclaim {
             next_reclaim = Instant::now() + mq::REFRESH_INTERVAL;
-            consumer.reclaim(READ_BATCH).await
+            consumer.reclaim(READ_BATCH, &[]).await
         } else {
             reader.read(READ_BATCH).await
         };

@@ -947,7 +947,7 @@ mod tests {
             owner = format!("crashed-{n}");
             d =
                 h.mq.task_consumer(&owner)
-                    .reclaim(1)
+                    .reclaim(1, &[])
                     .await
                     .unwrap()
                     .remove(0);

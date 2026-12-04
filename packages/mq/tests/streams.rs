@@ -162,13 +162,13 @@ async fn a_dead_consumers_tasks_are_redelivered_and_a_live_ones_are_not() {
 
     // Under the default threshold the entry still belongs to its owner.
     let survivor = mq.task_consumer("survivor");
-    assert!(survivor.reclaim(10).await.unwrap().is_empty());
+    assert!(survivor.reclaim(10, &[]).await.unwrap().is_empty());
 
     // Past the threshold it is taken over, with the started delivery counted.
     let mut conn = admin(&url).await;
     age(&mut conn, "dead", &held[0].entry, CLAIM_IDLE * 2).await;
     let eager = survivor;
-    let taken = eager.reclaim(10).await.unwrap();
+    let taken = eager.reclaim(10, &[]).await.unwrap();
     assert_eq!(ids(&taken), BTreeSet::from(["held".into()]));
     assert_eq!(taken[0].deliveries, 2);
 
@@ -178,9 +178,49 @@ async fn a_dead_consumers_tasks_are_redelivered_and_a_live_ones_are_not() {
         1
     );
     assert_eq!(eager.ack(&taken[0].entry).await.unwrap(), Settled::Done);
-    assert!(eager.reclaim(10).await.unwrap().is_empty());
+    assert!(eager.reclaim(10, &[]).await.unwrap().is_empty());
     let depths = mq.depths(&[mq.topology().shared()]).await.unwrap();
     assert_eq!((depths[0].unread, depths[0].pending), (0, 0));
+}
+
+/// An entry a consumer still runs can idle past the threshold when a link
+/// outage keeps its refresh from Redis. Its own reclaim, the first thing it
+/// does once the link is back, leaves the entries it tracks alone, so the
+/// run going on is not started a second time; another consumer still takes
+/// it over, and so does its owner once it no longer tracks it.
+#[tokio::test]
+async fn a_consumer_does_not_take_back_an_entry_it_still_runs() {
+    let (_c, url) = redis().await;
+    let mq = Mq::connect(&url, BASE).await.unwrap();
+    let mut conn = admin(&url).await;
+    let owner = mq.task_consumer("owner");
+    owner.ensure_groups().await.unwrap();
+    mq.publish_task(&task("running"), None).await.unwrap();
+    mq.publish_task(&task("lost"), None).await.unwrap();
+    let held = owner.reader().read(2).await.unwrap();
+    assert_eq!(held.len(), 2);
+    for d in &held {
+        owner.mark_started(&d.entry).await.unwrap();
+        age(&mut conn, "owner", &d.entry, CLAIM_IDLE * 2).await;
+    }
+    let running = held
+        .iter()
+        .find(|d| d.payload.as_ref().unwrap().id == "running")
+        .unwrap();
+
+    let taken = owner
+        .reclaim(10, std::slice::from_ref(&running.entry))
+        .await
+        .unwrap();
+    assert_eq!(ids(&taken), BTreeSet::from(["lost".into()]));
+
+    age(&mut conn, "owner", &running.entry, CLAIM_IDLE * 2).await;
+    let other = mq.task_consumer("other");
+    let theirs = other
+        .reclaim(10, std::slice::from_ref(&running.entry))
+        .await
+        .unwrap();
+    assert_eq!(ids(&theirs), BTreeSet::from(["running".into()]));
 }
 
 /// Make `entry` look idle for `idle` without waiting, keeping its owner.
@@ -214,7 +254,7 @@ async fn a_stale_owner_cannot_settle_an_entry_taken_over() {
     let mine = stale.reader().read(1).await.unwrap().remove(0);
     age(&mut conn, "stale", &mine.entry, CLAIM_IDLE * 2).await;
     let fresh = mq.task_consumer("fresh");
-    let theirs = fresh.reclaim(1).await.unwrap().remove(0);
+    let theirs = fresh.reclaim(1, &[]).await.unwrap().remove(0);
 
     assert_eq!(stale.ack(&mine.entry).await.unwrap(), Settled::HandedOver);
     assert_eq!(
@@ -261,7 +301,11 @@ async fn an_entry_read_ahead_and_lost_unrun_counts_no_attempt() {
         owner = format!("c{n}");
         // Every other consumer takes it back after a restart instead.
         last = if n % 2 == 0 {
-            mq.task_consumer(&owner).reclaim(1).await.unwrap().remove(0)
+            mq.task_consumer(&owner)
+                .reclaim(1, &[])
+                .await
+                .unwrap()
+                .remove(0)
         } else {
             age(&mut conn, &owner, &last.entry, Duration::ZERO).await;
             mq.task_consumer(&owner)
@@ -277,12 +321,17 @@ async fn an_entry_read_ahead_and_lost_unrun_counts_no_attempt() {
     let runner = mq.task_consumer(&owner);
     runner.mark_started(&last.entry).await.unwrap();
     age(&mut conn, &owner, &last.entry, CLAIM_IDLE * 2).await;
-    let next = mq.task_consumer("next").reclaim(1).await.unwrap().remove(0);
+    let next = mq
+        .task_consumer("next")
+        .reclaim(1, &[])
+        .await
+        .unwrap()
+        .remove(0);
     assert_eq!(next.deliveries, 2, "the started delivery counts");
     age(&mut conn, "next", &next.entry, CLAIM_IDLE * 2).await;
     let after = mq
         .task_consumer("after")
-        .reclaim(1)
+        .reclaim(1, &[])
         .await
         .unwrap()
         .remove(0);
@@ -306,12 +355,12 @@ async fn a_start_mark_after_a_takeover_or_settle_is_dropped() {
     let mine = stale.reader().read(1).await.unwrap().remove(0);
     age(&mut conn, "stale", &mine.entry, CLAIM_IDLE * 2).await;
     let fresh = mq.task_consumer("fresh");
-    let theirs = fresh.reclaim(1).await.unwrap().remove(0);
+    let theirs = fresh.reclaim(1, &[]).await.unwrap().remove(0);
     stale.mark_started(&mine.entry).await.unwrap();
     age(&mut conn, "fresh", &theirs.entry, CLAIM_IDLE * 2).await;
     let third = mq
         .task_consumer("third")
-        .reclaim(1)
+        .reclaim(1, &[])
         .await
         .unwrap()
         .remove(0);
@@ -415,7 +464,7 @@ async fn a_dead_letter_consumer_counts_every_delivery() {
         owner = format!("s{n}");
         last = mq
             .dead_letter_consumer(&owner)
-            .reclaim(1)
+            .reclaim(1, &[])
             .await
             .unwrap()
             .remove(0);
@@ -445,7 +494,7 @@ async fn refreshing_an_entry_keeps_it_from_being_reclaimed() {
     );
     let other = mq.task_consumer("other");
     assert!(
-        other.reclaim(10).await.unwrap().is_empty(),
+        other.reclaim(10, &[]).await.unwrap().is_empty(),
         "an entry refreshed just now is not idle"
     );
 }
@@ -473,7 +522,7 @@ async fn poison_and_undecodable_entries_end_in_the_dead_letter_stream() {
         )
         .await;
         owner = mq.task_consumer(&format!("c{n}"));
-        last = owner.reclaim(1).await.unwrap().remove(0);
+        last = owner.reclaim(1, &[]).await.unwrap().remove(0);
     }
     assert_eq!(last.deliveries, MAX_DELIVERIES + 1);
     assert!(last.is_poison());
@@ -1046,7 +1095,7 @@ async fn a_lost_consumer_group_is_recreated() {
 
     let mut reader = w1.reader();
     assert!(reader.read(1).await.unwrap().is_empty());
-    assert!(w1.reclaim(1).await.unwrap().is_empty());
+    assert!(w1.reclaim(1, &[]).await.unwrap().is_empty());
     mq.publish_task(&task("after-flush"), None).await.unwrap();
     assert_eq!(
         ids(&reader.read(1).await.unwrap()),

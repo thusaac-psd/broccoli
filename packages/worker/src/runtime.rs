@@ -508,7 +508,7 @@ pub async fn run_consume_loop(
                     if let Err(e) = mq.drain_unread_private_streams().await {
                         warn!(error = %e, "Draining the private streams nobody reads failed");
                     }
-                    tasks.reclaim(room).await
+                    tasks.reclaim(room, &held.snapshot()).await
                 } else if slot.is_none() {
                     // Every slot is busy: read ahead in brief blocks, behind
                     // idle workers' longer ones.
@@ -926,7 +926,7 @@ mod tests {
             mq::CLAIM_IDLE + Duration::from_secs(1),
         )
         .await;
-        let reclaimed = direct.task_consumer("w2").reclaim(1).await.unwrap();
+        let reclaimed = direct.task_consumer("w2").reclaim(1, &[]).await.unwrap();
         assert_eq!(reclaimed.len(), 1);
 
         // Both scripts loaded first, so neither call below waits on a
@@ -1321,7 +1321,7 @@ mod tests {
             mq::CLAIM_IDLE * 2,
         )
         .await;
-        let reclaimed = mq.task_consumer("w2").reclaim(1).await.unwrap();
+        let reclaimed = mq.task_consumer("w2").reclaim(1, &[]).await.unwrap();
         assert_eq!(reclaimed.len(), 1);
     }
 
@@ -1457,7 +1457,7 @@ mod tests {
         }
         let mut taken: Vec<(String, u32)> = mq
             .task_consumer("w2")
-            .reclaim(10)
+            .reclaim(10, &[])
             .await
             .unwrap()
             .into_iter()
@@ -1641,7 +1641,7 @@ mod tests {
                 mq::CLAIM_IDLE * 2,
             )
             .await;
-            if let Some(d) = other.reclaim(1).await.unwrap().pop() {
+            if let Some(d) = other.reclaim(1, &[]).await.unwrap().pop() {
                 break d;
             }
         };

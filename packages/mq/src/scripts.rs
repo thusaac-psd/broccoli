@@ -147,19 +147,32 @@ end
 "#;
 
 /// Take over entries idle for at least the threshold
-/// ([`CLAIM_COUNTING_STARTS`]).
+/// ([`CLAIM_COUNTING_STARTS`]), except this consumer's own entries listed in
+/// `ARGV[6..]`: those it tracks are still in its hands, held across a link
+/// outage that let them idle past the threshold, and taking one back would
+/// run it a second time beside the run still going.
 ///
 /// KEYS: stream, its started hash. ARGV: group, consumer, min idle ms, count,
-/// whether every delivery counts. Returns `{time, entries}`: Redis `TIME`, and per entry
-/// `{id, deliveries, fields}` where deliveries counts this one.
+/// whether every delivery counts, tracked ids... Returns `{time, entries}`:
+/// Redis `TIME`, and per entry `{id, deliveries, fields}` where deliveries
+/// counts this one.
 pub(crate) static RECLAIM: LazyLock<Script> = LazyLock::new(|| {
     Script::new(&format!(
         r#"{CLAIM_COUNTING_STARTS}
 local now = redis.call('TIME')
+local tracked = {{}}
+for i = 6, #ARGV do
+  tracked[ARGV[i]] = true
+end
 local out = {{}}
-local pending = redis.call('XPENDING', KEYS[1], ARGV[1], 'IDLE', ARGV[3], '-', '+', ARGV[4])
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], 'IDLE', ARGV[3], '-', '+', ARGV[4] + #ARGV - 5)
 for _, p in ipairs(pending) do
-  claim(KEYS[1], KEYS[2], ARGV[1], ARGV[2], ARGV[3], ARGV[5], p, out)
+  if #out >= tonumber(ARGV[4]) then
+    break
+  end
+  if not (p[2] == ARGV[2] and tracked[p[1]]) then
+    claim(KEYS[1], KEYS[2], ARGV[1], ARGV[2], ARGV[3], ARGV[5], p, out)
+  end
 end
 return {{now, out}}
 "#
