@@ -723,26 +723,26 @@ pub(crate) fn subtask_scores_access_decision(
     can_view_all_submissions: bool,
     tokened_feedback: bool,
     feedback_level: FeedbackLevel,
+    peer_may_view: bool,
 ) -> SubtaskScoresAccess {
-    if phase != "after" {
-        match viewer_id {
-            Some(uid) if uid == submission_owner_id => {} // owner -- allowed
-            Some(_) if can_view_all_submissions => {}
-            Some(_) => {
-                return SubtaskScoresAccess::Denied {
-                    status: 403,
-                    code: Refusal::NotYourSubmission,
-                    message: "Cannot view another user's subtask scores",
-                };
-            }
-            None => {
-                return SubtaskScoresAccess::Denied {
-                    status: 403,
-                    code: Refusal::SignInToSeeScores,
-                    message: "Sign in to see subtask scores",
-                };
-            }
-        }
+    // Another person's submission shows only to staff, or, once the contest
+    // has ended, to a viewer the host would show the submission itself
+    // (`peer_may_view`: a participant of a contest whose submissions are
+    // visible). Scores never reach further than the submission does.
+    let owner = viewer_id == Some(submission_owner_id);
+    if !owner && !can_view_all_submissions && !(phase == "after" && peer_may_view) {
+        return match viewer_id {
+            Some(_) => SubtaskScoresAccess::Denied {
+                status: 403,
+                code: Refusal::NotYourSubmission,
+                message: "Cannot view another user's subtask scores",
+            },
+            None => SubtaskScoresAccess::Denied {
+                status: 403,
+                code: Refusal::SignInToSeeScores,
+                message: "Sign in to see subtask scores",
+            },
+        };
     }
 
     let level =
@@ -769,10 +769,12 @@ pub(crate) fn handle_submission_subtask_scores(
     #[derive(Deserialize)]
     struct SubInfo {
         user_id: i32,
+        submissions_visible: bool,
     }
     let mut p = Params::new();
     let sql = format!(
-        "SELECT user_id FROM submission WHERE id = {} AND contest_id = {}",
+        "SELECT s.user_id, c.submissions_visible FROM submission s \
+         JOIN contest c ON c.id = s.contest_id WHERE s.id = {} AND s.contest_id = {}",
         p.bind(submission_id),
         p.bind(contest_id)
     );
@@ -801,6 +803,7 @@ pub(crate) fn handle_submission_subtask_scores(
         can_view_all_submissions,
         tokened_feedback,
         contest_config.feedback_level,
+        info.participant && sub_info.submissions_visible,
     );
 
     let (can_view_subtask_scores, can_view_total) = match access {
@@ -855,6 +858,7 @@ mod subtask_scores_access_tests {
             false,
             false,
             FeedbackLevel::SubtaskScores,
+            false,
         );
         assert_eq!(
             subtask_scores,
@@ -872,6 +876,7 @@ mod subtask_scores_access_tests {
             false,
             false,
             FeedbackLevel::TotalOnly,
+            false,
         );
         assert_eq!(
             total_only,
@@ -885,8 +890,15 @@ mod subtask_scores_access_tests {
 
     #[test]
     fn full_feedback_level_always_shows_subtask_scores() {
-        let decision =
-            subtask_scores_access_decision("during", Some(2), 2, false, false, FeedbackLevel::Full);
+        let decision = subtask_scores_access_decision(
+            "during",
+            Some(2),
+            2,
+            false,
+            false,
+            FeedbackLevel::Full,
+            false,
+        );
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
@@ -898,8 +910,15 @@ mod subtask_scores_access_tests {
 
     #[test]
     fn none_feedback_level_never_shows_subtask_scores_for_the_plain_owner() {
-        let decision =
-            subtask_scores_access_decision("during", Some(2), 2, false, false, FeedbackLevel::None);
+        let decision = subtask_scores_access_decision(
+            "during",
+            Some(2),
+            2,
+            false,
+            false,
+            FeedbackLevel::None,
+            false,
+        );
         assert_eq!(
             decision,
             SubtaskScoresAccess::Allowed {
@@ -921,6 +940,7 @@ mod subtask_scores_access_tests {
             true,
             false,
             FeedbackLevel::TotalOnly,
+            false,
         );
         assert_eq!(
             decision,
@@ -940,6 +960,7 @@ mod subtask_scores_access_tests {
             false,
             true, // tokened_feedback
             FeedbackLevel::TotalOnly,
+            false,
         );
         assert_eq!(
             decision,
@@ -951,9 +972,9 @@ mod subtask_scores_access_tests {
     }
 
     #[test]
-    fn phase_after_shows_subtask_scores_to_anyone_regardless_of_level() {
-        // Once the contest is over, feedback opens up for everyone -- even a
-        // peer who is not the owner and does not hold view-all.
+    fn phase_after_shows_subtask_scores_to_a_peer_who_may_see_the_submission() {
+        // Once the contest is over, feedback opens up for every viewer the
+        // host shows the submission to, whatever the level.
         let decision = subtask_scores_access_decision(
             "after",
             Some(99),
@@ -961,6 +982,48 @@ mod subtask_scores_access_tests {
             false,
             false,
             FeedbackLevel::TotalOnly,
+            true,
+        );
+        assert_eq!(
+            decision,
+            SubtaskScoresAccess::Allowed {
+                can_view_subtask_scores: true,
+                can_view_total: true
+            }
+        );
+    }
+
+    #[test]
+    fn phase_after_denies_a_peer_the_host_hides_the_submission_from() {
+        // A contest that keeps submissions private, or a viewer who did not
+        // take part: the scores stay as hidden as the submission.
+        for viewer in [Some(99), None] {
+            let decision = subtask_scores_access_decision(
+                "after",
+                viewer,
+                2,
+                false,
+                false,
+                FeedbackLevel::Full,
+                false,
+            );
+            assert!(
+                matches!(decision, SubtaskScoresAccess::Denied { status: 403, .. }),
+                "{viewer:?}: {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn phase_after_shows_the_owner_their_own_scores() {
+        let decision = subtask_scores_access_decision(
+            "after",
+            Some(2),
+            2,
+            false,
+            false,
+            FeedbackLevel::None,
+            false,
         );
         assert_eq!(
             decision,
@@ -980,6 +1043,7 @@ mod subtask_scores_access_tests {
             false,
             false,
             FeedbackLevel::Full,
+            false,
         );
         assert_eq!(
             decision,
@@ -993,8 +1057,15 @@ mod subtask_scores_access_tests {
 
     #[test]
     fn an_unauthenticated_viewer_is_denied_before_the_contest_ends() {
-        let decision =
-            subtask_scores_access_decision("during", None, 2, false, false, FeedbackLevel::Full);
+        let decision = subtask_scores_access_decision(
+            "during",
+            None,
+            2,
+            false,
+            false,
+            FeedbackLevel::Full,
+            false,
+        );
         assert_eq!(
             decision,
             SubtaskScoresAccess::Denied {
