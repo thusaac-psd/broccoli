@@ -21,12 +21,13 @@ test('turning to a page of the same board is not a move', () => {
   });
 });
 
-test('a refresh of the same page clears the mark', () => {
+test('a refresh of the same page keeps the mark until a clean turn', () => {
   const moved: BoardView = { page: 2, version: 'b', moved: true };
   assert.deepEqual(nextBoardView(moved, 2, 'c'), {
     page: 2,
     version: 'c',
-    moved: false,
+    moved: true,
   });
   assert.equal(nextBoardView(moved, 2, 'b'), moved);
+  assert.equal(nextBoardView(moved, 3, 'b').moved, false);
 });

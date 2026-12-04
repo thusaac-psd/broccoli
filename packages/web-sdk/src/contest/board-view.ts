@@ -11,8 +11,9 @@ export interface BoardView {
 
 /**
  * The viewer's next view of a paged board. Turning to a page cut from
- * another version of the board than the page they left marks it moved; a
- * refresh of the same page shows that page whole and clears the mark.
+ * another version of the board than the page they left marks it moved, and
+ * turning to one cut from the same version clears the mark. A refresh of the
+ * same page keeps it: the page the viewer left is still the older cut.
  * Returns `last` itself when nothing changed.
  */
 export function nextBoardView(
@@ -24,6 +25,6 @@ export function nextBoardView(
   return {
     page,
     version,
-    moved: last.page !== page && last.version !== version,
+    moved: last.page === page ? last.moved : last.version !== version,
   };
 }
