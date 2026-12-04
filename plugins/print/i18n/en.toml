@@ -25,7 +25,6 @@
 
 # Queue page (staff)
 'print.queue.title' = 'Print Queue'
-'print.queue.description' = 'Manage contest print jobs and monitor print stations.'
 'print.queue.tab.jobs' = 'Jobs'
 'print.queue.tab.stations' = 'Stations'
 'print.queue.col.id' = 'ID'

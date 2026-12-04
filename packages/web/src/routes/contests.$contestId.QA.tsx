@@ -8,7 +8,7 @@ import {
   QueryLoading,
   Skeleton,
 } from '@broccoli/web-sdk/ui';
-import { LogIn, MessageCircle } from 'lucide-react';
+import { LogIn } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 
@@ -75,7 +75,6 @@ export default function ContestQAPage() {
     <PageLayout
       pageId="contest-qa"
       title={t('sidebar.qa')}
-      icon={<MessageCircle className="h-6 w-6 text-primary" />}
       actions={actions}
       contentClassName="flex flex-col gap-6"
     >

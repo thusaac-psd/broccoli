@@ -233,7 +233,7 @@ export default function ContestantActivityPage() {
                 ? t('integrity.compare.title', { a: names[0], b: names[1] })
                 : names[0]
             }
-            icon={
+            leading={
               <Link
                 to={`/contests/${contestId}/integrity`}
                 aria-label={t('integrity.title')}

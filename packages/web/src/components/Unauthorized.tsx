@@ -1,12 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  Card,
-  CardContent,
-  QueryLoading,
-  SignInPrompt,
-} from '@broccoli/web-sdk/ui';
-import { Shield } from 'lucide-react';
+import { QueryLoading, SignInPrompt } from '@broccoli/web-sdk/ui';
 
 /**
  * What a page shows a viewer who may not see it. While the session is being
@@ -19,15 +13,8 @@ export function Unauthorized() {
   if (isLoading) return <QueryLoading className="p-6" />;
   if (!user) return <SignInPrompt />;
   return (
-    <div className="flex items-center justify-center h-full">
-      <Card className="max-w-md">
-        <CardContent className="pt-6 text-center">
-          <Shield className="mx-auto h-12 w-12 text-muted-foreground mb-4" />
-          <p className="text-destructive text-lg font-medium">
-            {t('admin.unauthorized')}
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+    <p role="alert" className="p-6 text-sm text-muted-foreground">
+      {t('admin.unauthorized')}
+    </p>
   );
 }

@@ -4,7 +4,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
 import { Button, QueryView, Skeleton } from '@broccoli/web-sdk/ui';
-import { BarChart3, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { toast } from 'sonner';
@@ -49,7 +49,6 @@ export default function ContestRankingPage() {
   return (
     <PageLayout
       pageId="ranking"
-      icon={<BarChart3 className="h-6 w-6 text-sidebar-primary" />}
       title={t('ranking.title')}
       actions={
         exporter ? (

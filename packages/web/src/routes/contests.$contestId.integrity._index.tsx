@@ -16,7 +16,7 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { ChevronRight, Network, ShieldCheck, Sparkles } from 'lucide-react';
+import { ChevronRight, Network, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -66,12 +66,7 @@ export default function IntegrityReviewPage() {
   if (!allowed) return <Unauthorized />;
 
   return (
-    <PageLayout
-      pageId="contest-integrity"
-      title={t('integrity.title')}
-      subtitle={t('integrity.subtitle')}
-      icon={<ShieldCheck className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="contest-integrity" title={t('integrity.title')}>
       {/* A reviewer arrives with a name (an appeal, a report) or to triage:
           the search comes first, the leads right under it. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

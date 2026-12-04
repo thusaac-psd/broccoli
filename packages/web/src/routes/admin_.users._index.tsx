@@ -1,7 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { ROLE_MANAGE, USER_MANAGE } from '@broccoli/web-sdk/permissions';
-import { Users } from 'lucide-react';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
@@ -22,12 +21,7 @@ export default function UserManagementPage() {
   }
 
   return (
-    <PageLayout
-      pageId="users"
-      title={t('users.title')}
-      subtitle={t('users.subtitle')}
-      icon={<Users className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="users" title={t('users.title')}>
       <UserManagementTabs
         canManageUsers={canManageUsers}
         canManageRoles={canManageRoles}

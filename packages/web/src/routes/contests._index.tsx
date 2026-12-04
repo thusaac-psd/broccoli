@@ -1,7 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
-import { Trophy } from 'lucide-react';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
@@ -19,11 +18,7 @@ export default function ContestListPage() {
   }
 
   return (
-    <PageLayout
-      pageId="contests"
-      title={t('contests.title')}
-      icon={<Trophy className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="contests" title={t('contests.title')}>
       <AdminContestsTab />
     </PageLayout>
   );

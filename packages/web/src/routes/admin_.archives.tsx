@@ -1,7 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_EXPORT } from '@broccoli/web-sdk/permissions';
-import { Archive } from 'lucide-react';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
@@ -20,12 +19,7 @@ export default function AdminArchivesPage() {
   }
 
   return (
-    <PageLayout
-      pageId="admin-archives"
-      title={t('archives.title')}
-      subtitle={t('archives.subtitle')}
-      icon={<Archive className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="admin-archives" title={t('archives.title')}>
       <ArchivesTable />
     </PageLayout>
   );

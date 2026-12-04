@@ -1,7 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { PROBLEM_CREATE, PROBLEM_EDIT } from '@broccoli/web-sdk/permissions';
-import { Code2 } from 'lucide-react';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
@@ -22,11 +21,7 @@ export function AdminProblemListView({ contestId }: { contestId?: number }) {
   }
 
   return (
-    <PageLayout
-      pageId="problems"
-      title={title}
-      icon={<Code2 className="h-6 w-6 text-primary" />}
-    >
+    <PageLayout pageId="problems" title={title}>
       <AdminProblemsTab contestId={contestId} />
     </PageLayout>
   );
