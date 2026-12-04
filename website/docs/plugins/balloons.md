@@ -21,10 +21,10 @@ volunteer sets things up once before the contest, and runners only need the
 
 Runners need the `contest:assist` permission. It lets them work the balloon
 queue and nothing else, so they cannot change the contest or read submissions.
-Admins have it already. For volunteers, open **Users**, then **Roles &
-Permissions**, create a role such as `runner` with `contest:assist`, and give it
-to each runner's account. Whoever sets balloons up needs `contest:manage` as
-well as `contest:assist`.
+Admins have it already. For volunteers, open **Users** and give each runner's
+account the built-in `runner` role, which holds `contest:assist` and nothing
+more. Whoever sets balloons up needs `contest:manage` as well: the built-in
+`judge` role has both.
 
 ### Turn on balloons
 
