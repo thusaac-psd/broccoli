@@ -4486,6 +4486,12 @@ export interface components {
       /** @example true */
       is_public: boolean;
       /**
+       * @description While the contest is paused, the reason its organizers gave, shown
+       *     to everyone who can read the contest. `None` when they gave none.
+       * @example null
+       */
+      pause_reason?: string | null;
+      /**
        * @description Where the contest is now, on the server's clock. Clients render this
        *     rather than comparing the timeline with their own clock.
        */
@@ -5784,7 +5790,8 @@ export interface components {
     /** @description A pause request. */
     PauseContestRequest: {
       /**
-       * @description Why the contest is paused, kept with the pause. Optional.
+       * @description Why the contest is paused, kept with the pause and shown to everyone
+       *     who can read the contest until it resumes. Optional.
        * @example Judging outage
        */
       reason?: string;

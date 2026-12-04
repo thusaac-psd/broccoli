@@ -82,6 +82,11 @@ pub struct ContestResponse {
     /// The contest's clock with its pauses: when it ends and whether it is
     /// paused. Countdowns read this, never `end_time`.
     pub timeline: ContestTimeline,
+    /// While the contest is paused, the reason its organizers gave, shown
+    /// to everyone who can read the contest. `None` when they gave none.
+    #[serde(default)]
+    #[schema(example = json!(null))]
+    pub pause_reason: Option<String>,
     /// Set while the plugin that provides the contest's type cannot serve it:
     /// submissions are refused and its results are unavailable.
     pub plugin_outage: Option<crate::visibility::PluginOutage>,
@@ -151,7 +156,8 @@ pub struct ContestPauseResponse {
 /// A pause request.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PauseContestRequest {
-    /// Why the contest is paused, kept with the pause. Optional.
+    /// Why the contest is paused, kept with the pause and shown to everyone
+    /// who can read the contest until it resumes. Optional.
     #[serde(default)]
     #[schema(example = "Judging outage")]
     pub reason: String,

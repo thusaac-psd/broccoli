@@ -160,6 +160,8 @@ async fn a_pause_blocks_submissions_moves_the_end_and_is_recorded() {
         read.body["timeline"]["paused_since"],
         paused.body["timeline"]["paused_since"]
     );
+    // Contestants read why, as the organizers gave it.
+    assert_eq!(read.body["pause_reason"], "Judging outage", "{}", read.text);
 
     let resumed = app
         .post_with_token(&pause_path(s.contest_id, "resume"), &json!({}), &s.admin)
@@ -170,6 +172,7 @@ async fn a_pause_blocks_submissions_moves_the_end_and_is_recorded() {
         "{}",
         resumed.text
     );
+    assert!(resumed.body["pause_reason"].is_null(), "{}", resumed.text);
     let again = app
         .post_with_token(&pause_path(s.contest_id, "resume"), &json!({}), &s.admin)
         .await;

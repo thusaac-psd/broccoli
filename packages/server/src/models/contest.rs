@@ -337,22 +337,42 @@ impl ContestListRow {
     }
 }
 
-/// The contest's response, with its phase now and what keeps its type from
-/// being served (`crate::plugin_lifecycle::contest_type_outage`).
+/// The contest's response, with its phase now, what keeps its type from
+/// being served (`crate::plugin_lifecycle::contest_type_outage`) and, while it
+/// is paused, the reason its organizers gave.
 pub async fn contest_response(
     state: &crate::state::AppState,
     m: crate::entity::contest::Model,
-) -> ContestResponse {
+) -> Result<ContestResponse, AppError> {
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QuerySelect};
+
+    use crate::entity::contest_pause;
+
     let now = state.clock.now();
     let phase = crate::utils::contest::contest_phase(&m, now);
     let timeline = contest_timeline(&m);
+    // Read only while the contest is paused, so an unpaused contest's read
+    // costs no extra query.
+    let pause_reason = match timeline.paused_since {
+        Some(_) => contest_pause::Entity::find()
+            .select_only()
+            .column(contest_pause::Column::Reason)
+            .filter(contest_pause::Column::ContestId.eq(m.id))
+            .filter(contest_pause::Column::EndedAt.is_null())
+            .into_tuple::<String>()
+            .one(&state.db)
+            .await?
+            .map(|reason| reason.trim().to_owned())
+            .filter(|reason| !reason.is_empty()),
+        None => None,
+    };
     let plugin_outage = match &m.contest_type {
         Some(contest_type) => {
             crate::plugin_lifecycle::contest_type_outage(state, contest_type).await
         }
         None => None,
     };
-    ContestResponse {
+    Ok(ContestResponse {
         id: m.id,
         title: m.title,
         description: m.description,
@@ -369,8 +389,9 @@ pub async fn contest_response(
         updated_at: m.updated_at,
         phase,
         timeline,
+        pause_reason,
         plugin_outage,
-    }
+    })
 }
 
 /// The contest's [`ContestTimeline`]: its end moved by every finished pause,
