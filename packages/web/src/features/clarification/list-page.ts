@@ -3,6 +3,13 @@ export interface ListPageState {
   key: string;
   page: number;
   followed: number | null;
+  /**
+   * The page the followed thread was on when the reader last placed it (by
+   * picking it or turning the page), or -1 before it is listed. A live
+   * update that moves it elsewhere leaves this behind, which is how the
+   * pane knows it moved (`pickedMoved`).
+   */
+  at: number;
 }
 
 /**
@@ -21,7 +28,9 @@ export function nextListPage(
   }: { resetKey: string; pickedId: number | null; pickedPage: number },
 ): ListPageState {
   const base =
-    state.key === resetKey ? state : { key: resetKey, page: 0, followed: null };
+    state.key === resetKey
+      ? state
+      : { key: resetKey, page: 0, followed: null, at: -1 };
   // A thread not listed yet (a deep link that arrives before the list
   // catches up) is followed once it appears.
   if (pickedId === null || pickedPage < 0) {
@@ -31,5 +40,45 @@ export function nextListPage(
       : { ...base, followed };
   }
   if (base.followed === pickedId) return base;
-  return { key: resetKey, page: pickedPage, followed: pickedId };
+  return {
+    key: resetKey,
+    page: pickedPage,
+    followed: pickedId,
+    at: pickedPage,
+  };
+}
+
+/**
+ * Whether the followed thread moved off the shown page by a live update,
+ * not by the reader turning away from it.
+ */
+export function pickedMoved(
+  state: ListPageState,
+  page: number,
+  pickedPage: number,
+): boolean {
+  return (
+    pickedPage >= 0 &&
+    state.at >= 0 &&
+    pickedPage !== state.at &&
+    pickedPage !== page
+  );
+}
+
+/**
+ * The pane's state after the reader turns to page `to`: where the followed
+ * thread now sits becomes its placed page, so paging away is not a move.
+ */
+export function turnListPage(
+  state: ListPageState,
+  resetKey: string,
+  to: number,
+  pickedPage: number,
+): ListPageState {
+  return {
+    key: resetKey,
+    page: to,
+    followed: state.followed,
+    at: pickedPage >= 0 ? pickedPage : state.at,
+  };
 }

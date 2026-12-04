@@ -119,16 +119,13 @@ export function DeskQueue({
   // A contest's "all" view can hold thousands of threads: the list shows a
   // page at a time, and follows J and K onto the next page.
   const pickedAt = items.findIndex((c) => c.id === pickedId);
-  const { page, setPage, start } = useListPage(
+  const { page, setPage, start, pickedPage, moved } = useListPage(
     items.length,
     PAGE,
     listKey,
     pickedId,
     pickedAt,
   );
-  // The list keeps its page when other judges' answers move rows, so the
-  // open question can slide onto another page: say where it went.
-  const pickedPage = pickedAt >= 0 ? Math.floor(pickedAt / PAGE) : page;
   const shown = items.slice(start, start + PAGE);
   const full = checked.size >= ANSWER_MANY_MAX;
   const checkable = items.filter((c) => c.clarification_type === 'question');
@@ -236,7 +233,9 @@ export function DeskQueue({
           ))}
         </ul>
       )}
-      {pickedPage !== page && (
+      {/* The list keeps its page when other judges' answers move rows, so
+          the open question can slide onto another page: say where it went. */}
+      {moved && (
         <button
           type="button"
           className="shrink-0 border-t px-3 py-1.5 text-left text-xs text-primary hover:underline"

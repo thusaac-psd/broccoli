@@ -400,9 +400,10 @@ export function contestantCounts(
 }
 
 /**
- * How long a judge's claim on a question holds without an answer. A judge
+ * How long a judge's claim on a question holds without activity. A judge
  * who closed the desk mid-answer leaves the claim behind, and past this the
- * question shows as free again.
+ * question shows as free again. A judge still drafting renews the claim
+ * (`claimNeedsRenewal`), so it never lapses under them.
  */
 export const CLAIM_LAPSE_MS = 10 * 60_000;
 
@@ -415,4 +416,18 @@ export function liveClaimant(
   if (c.claimed_at == null) return c.claimed_by;
   const at = Date.parse(c.claimed_at);
   return Number.isNaN(at) || nowMs - at < CLAIM_LAPSE_MS ? c.claimed_by : null;
+}
+
+/**
+ * Whether `viewerId`'s own claim on `c` is old enough that drafting should
+ * renew it: past half the lapse, so it is renewed well before it lapses.
+ */
+export function claimNeedsRenewal(
+  c: Pick<Clarification, 'claimed_by' | 'claimed_at'>,
+  viewerId: number,
+  nowMs: number,
+): boolean {
+  if (c.claimed_by !== viewerId || c.claimed_at == null) return false;
+  const at = Date.parse(c.claimed_at);
+  return !Number.isNaN(at) && nowMs - at >= CLAIM_LAPSE_MS / 2;
 }

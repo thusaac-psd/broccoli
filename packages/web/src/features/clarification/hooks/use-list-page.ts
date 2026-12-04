@@ -1,6 +1,11 @@
 import { useState } from 'react';
 
-import { type ListPageState, nextListPage } from '../list-page.ts';
+import {
+  type ListPageState,
+  nextListPage,
+  pickedMoved,
+  turnListPage,
+} from '../list-page.ts';
 
 /**
  * The page of a paged list pane: back to the first whenever `resetKey`
@@ -21,16 +26,24 @@ export function useListPage(
     key: resetKey,
     page: 0,
     followed: null,
+    at: -1,
   });
+  const pickedPage = pickedAt >= 0 ? Math.floor(pickedAt / pageSize) : -1;
   const next = nextListPage(state, {
     resetKey,
     pickedId,
-    pickedPage: pickedAt >= 0 ? Math.floor(pickedAt / pageSize) : -1,
+    pickedPage,
   });
   if (next !== state) setState(next);
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const page = Math.min(next.page, pages - 1);
   const setPage = (to: number) =>
-    setState((s) => ({ key: resetKey, page: to, followed: s.followed }));
-  return { page, setPage, start: page * pageSize };
+    setState((s) => turnListPage(s, resetKey, to, pickedPage));
+  return {
+    page,
+    setPage,
+    start: page * pageSize,
+    pickedPage,
+    moved: pickedMoved(next, page, pickedPage),
+  };
 }
