@@ -475,3 +475,51 @@ async fn the_contest_list_shows_the_end_a_pause_moved() {
         .unwrap();
     assert_eq!(ends_at, at_ms(end_ms) + Duration::minutes(10));
 }
+
+/// A submission whose handler read the contest just before a pause
+/// committed: its write transaction checks the contest row it locks, not the
+/// one it read, so it is refused as paused rather than recorded after the
+/// pause began.
+#[tokio::test]
+async fn a_write_that_read_the_contest_before_a_pause_is_refused() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app, now - 60 * MIN, now + 60 * MIN).await;
+    let before = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    let contestant_id = user::Entity::find()
+        .filter(user::Column::Username.eq("team1"))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let paused = app
+        .post_with_token(&pause_path(s.contest_id, "pause"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(paused.status, 200, "{}", paused.text);
+
+    let contestant = server::extractors::auth::AuthUser {
+        user_id: contestant_id,
+        session_id: 0,
+        username: "team1".into(),
+        roles: vec![],
+        permissions: vec![],
+    };
+    let after_pause = at_ms(app.clock().now_ms().await);
+    // The handler's own check on the row it read passes: it predates the pause.
+    server::utils::contest::require_contest_running(&contestant, &before, after_pause)
+        .expect("the stale row shows no pause");
+    let txn = sea_orm::TransactionTrait::begin(&app.db).await.unwrap();
+    let res =
+        server::utils::contest::lock_participant_window(&txn, &contestant, &before, after_pause)
+            .await;
+    assert!(
+        matches!(res, Err(server::error::AppError::ContestPaused)),
+        "{res:?}"
+    );
+}
