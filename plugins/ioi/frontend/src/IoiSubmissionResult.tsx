@@ -912,23 +912,6 @@ export function IoiSubmissionResult({
           ))
         }
       </PaginatedList>
-
-      {/* Resource usage footer */}
-      {(submission.result.time_used != null ||
-        submission.result.memory_used != null) && (
-        <div className="flex justify-end gap-3 py-1">
-          {submission.result.time_used != null && (
-            <span className="font-mono tabular-nums text-[11px] text-muted-foreground">
-              {formatMs(submission.result.time_used)}
-            </span>
-          )}
-          {submission.result.memory_used != null && (
-            <span className="font-mono tabular-nums text-[11px] text-muted-foreground">
-              {formatKibibytes(submission.result.memory_used)}
-            </span>
-          )}
-        </div>
-      )}
     </div>
   );
 }

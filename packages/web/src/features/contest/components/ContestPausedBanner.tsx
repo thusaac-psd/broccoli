@@ -14,12 +14,12 @@ export function ContestPausedBanner({ contestId }: { contestId: number }) {
   return (
     <div
       role="status"
-      className="flex items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-900 dark:text-amber-200"
+      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-sm text-amber-900 dark:text-amber-200"
     >
       <Pause className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span className="font-medium">{t('contest.paused.banner')}</span>
       {contest.pause_reason && (
-        <span className="min-w-0 truncate">{contest.pause_reason}</span>
+        <span className="min-w-0 break-words">{contest.pause_reason}</span>
       )}
       <span className="shrink-0 text-xs opacity-80">
         <Timestamp value={since} />

@@ -262,6 +262,12 @@ export function useCommandKeys(
 ) {
   useEffect(() => {
     if (!enabled) return;
+    // Enter and Space press a focused control instead (below), so a control
+    // left focused (the setup's "Present" button under the stage, the jump
+    // dialog's trigger) would swallow a clicker's Space: start with none.
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     const listener = (event: KeyboardEvent) => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       // Enter and Space on a focused control press that control.
