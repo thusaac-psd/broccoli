@@ -102,9 +102,7 @@ export function AnswerComposer({
         )}
         <div className="min-w-0 flex-1">
           <Label htmlFor={publishId} className="text-sm font-medium">
-            {draft.publish
-              ? t('clarification.desk.publishOn')
-              : t('clarification.desk.publishOff')}
+            {t('clarification.desk.publishLabel')}
           </Label>
           <p className="text-xs text-muted-foreground">
             {draft.publish ? publishHint : t('clarification.desk.privateHint')}
