@@ -13,8 +13,8 @@ const ADMIN_ROLE: &str = "admin";
 /// The built-in roles. `judge` and `runner` are for the people running a
 /// venue: a judge runs contests (answers questions, rejudges, reads every
 /// submission) without managing users, plugins or the system, and a runner
-/// works the venue queues such as balloons, which `contest:assist` opens and
-/// which show no submission.
+/// works the venue queues that `contest:assist` opens, which show no
+/// submission.
 const DEFAULT_ROLES: &[&str] = &[
     ADMIN_ROLE,
     "problem_setter",
