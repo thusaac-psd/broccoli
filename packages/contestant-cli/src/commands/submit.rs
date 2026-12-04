@@ -137,14 +137,19 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
         ),
     }
 
-    let submission = match contest_id {
-        Some(cid) => client
-            .create_contest_submission(cid, problem_id, submission_files, &language, None)
-            .context("Failed to create submission")?,
-        None => client
-            .create_submission(problem_id, submission_files, &language, None)
-            .context("Failed to create submission")?,
+    let sent = match contest_id {
+        Some(cid) => {
+            client.create_contest_submission(cid, problem_id, submission_files, &language, None)
+        }
+        None => client.create_submission(problem_id, submission_files, &language, None),
     };
+    let submission = sent.map_err(|e| match may_have_been_recorded(&e) {
+        true => anyhow::anyhow!(
+            "{e}\nThe submission may have been recorded. Check `broccoli status` \
+             before you submit again, or it may count twice."
+        ),
+        false => anyhow::Error::new(e).context("Failed to create submission"),
+    })?;
 
     println!(
         "{}  Submitted! ID: {}",
@@ -269,6 +274,20 @@ fn verdict_line(label: &str, accepted: bool, score: Option<f64>, secs: f64) -> S
         ),
         false => format!("{}  {label}{score} ({secs:.1}s)", style("✗").red().bold()),
     }
+}
+
+/// Whether a failed submit may still have created the submission: the server
+/// could not say whether its first send took effect, or it was still running
+/// when the client stopped waiting.
+fn may_have_been_recorded(error: &broccoli_cli_core::client::ClientError) -> bool {
+    matches!(
+        error,
+        broccoli_cli_core::client::ClientError::Api(api)
+            if api.code == "IDEMPOTENCY_OUTCOME_UNKNOWN" || api.code == "IDEMPOTENCY_KEY_IN_PROGRESS"
+    ) || matches!(
+        error,
+        broccoli_cli_core::client::ClientError::Network { .. }
+    )
 }
 
 #[cfg(test)]
