@@ -9,9 +9,9 @@
 use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 
-/// A claim that has not reached `done` or `failed` within this many seconds
-/// belongs to a station that died, and any station may claim the job again.
-/// Until another station does, the original station may still report on it.
+/// A claim that has not reported `printing` within this many seconds belongs
+/// to a station that died, and any station may claim the job again. Until
+/// another station does, the original station may still report on it.
 pub const CLAIM_LEASE_SECS: i64 = 600;
 
 /// One allowed source of a move: the state it leaves and the condition the job
@@ -138,16 +138,18 @@ impl Change<'_> {
                 ],
                 Canceled,
             ),
-            Change::Reprint => (&[always!(Done), always!(Failed)], Pending),
-            Change::Pin { .. } => (&[always!(Pending), always!(Done), always!(Failed)], Pending),
-            Change::Claim { .. } => (
-                &[
-                    always!(Pending),
-                    lease_expired!(Claimed),
-                    lease_expired!(Printing),
-                ],
-                Claimed,
+            // A job stuck in `printing` past its lease (its station died, or
+            // its report was lost) waits for staff to send it again, since it
+            // may well be on paper. One still within its lease is printing.
+            Change::Reprint => (
+                &[always!(Done), always!(Failed), lease_expired!(Printing)],
+                Pending,
             ),
+            Change::Pin { .. } => (&[always!(Pending), always!(Done), always!(Failed)], Pending),
+            // A lapsed claim that never started printing goes back to any
+            // station. One that reported `printing` has reached a printer, so
+            // it is never taken over: a second station would print it again.
+            Change::Claim { .. } => (&[always!(Pending), lease_expired!(Claimed)], Claimed),
             Change::Report { report, .. } => match report {
                 StationReport::Printing => (&[always!(Claimed)], Printing),
                 StationReport::Done => (&[always!(Claimed), always!(Printing)], Done),
@@ -324,10 +326,17 @@ mod tests {
     fn requeueing_moves_never_bypass_approval_or_revive_canceled_or_in_flight_jobs() {
         let pin = Change::Pin { printer: None };
         for change in [Change::Reprint, pin] {
-            for from in [PendingApproval, Canceled, Claimed, Printing] {
+            for from in [PendingApproval, Canceled, Claimed] {
                 assert!(!allowed(change, from), "{change:?} from {from:?}");
             }
         }
+        assert!(!allowed(pin, Printing));
+        let resend = Change::Reprint.edge().0.iter().find(|e| e.from == Printing);
+        assert_eq!(
+            resend.map(|e| e.when),
+            Some(When::LeaseExpired),
+            "a job still printing is never sent again"
+        );
         assert!(allowed(Change::Reprint, Done));
         assert!(allowed(Change::Reprint, Failed));
         assert!(allowed(pin, Pending));
@@ -350,14 +359,22 @@ mod tests {
 
     #[test]
     fn only_a_claim_takes_over_a_held_job_and_only_once_its_lease_expired() {
-        for status in [Claimed, Printing] {
-            let claim = Change::Claim {
-                station: "s",
-                printer: "main",
-            };
-            let edge = claim.edge().0.iter().find(|e| e.from == status);
-            assert_eq!(edge.map(|e| e.when), Some(When::LeaseExpired));
-        }
+        let claim = Change::Claim {
+            station: "s",
+            printer: "main",
+        };
+        let edge = claim.edge().0.iter().find(|e| e.from == Claimed);
+        assert_eq!(edge.map(|e| e.when), Some(When::LeaseExpired));
+    }
+
+    #[test]
+    fn a_job_that_reached_a_printer_is_never_claimed_again_but_staff_can_resend_it() {
+        let claim = Change::Claim {
+            station: "s",
+            printer: "main",
+        };
+        assert!(!claim.edge().0.iter().any(|e| e.from == Printing));
+        assert!(allowed(Change::Reprint, Printing));
     }
 
     #[test]
