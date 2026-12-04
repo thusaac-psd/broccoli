@@ -126,7 +126,7 @@ pub async fn create_contest(
 
     Ok((
         StatusCode::CREATED,
-        Json(contest_response(&state, model).await),
+        Json(contest_response(&state, model).await?),
     ))
 }
 #[utoipa::path(
@@ -329,7 +329,7 @@ pub async fn get_contest(
         return Err(AppError::NotFound("Contest not found".into()));
     }
 
-    Ok(Json(contest_response(&state, model).await))
+    Ok(Json(contest_response(&state, model).await?))
 }
 #[utoipa::path(
     get,
@@ -417,7 +417,7 @@ pub async fn update_contest(
 
     if payload == UpdateContestRequest::default() {
         let existing = find_contest(&state.db, id).await?;
-        return Ok(Json(contest_response(&state, existing).await));
+        return Ok(Json(contest_response(&state, existing).await?));
     }
 
     let txn = state.db.begin().await?;
@@ -488,7 +488,7 @@ pub async fn update_contest(
             .await;
     }
 
-    Ok(Json(contest_response(&state, model).await))
+    Ok(Json(contest_response(&state, model).await?))
 }
 #[utoipa::path(
     delete,

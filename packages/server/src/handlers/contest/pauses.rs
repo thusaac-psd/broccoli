@@ -124,7 +124,7 @@ pub async fn pause_contest(
         reason = %reason,
         "contest paused"
     );
-    Ok(Json(contest_response(&state, contest).await))
+    Ok(Json(contest_response(&state, contest).await?))
 }
 
 #[utoipa::path(
@@ -178,7 +178,7 @@ pub async fn resume_contest(
         %ended_at,
         "contest resumed"
     );
-    Ok(Json(contest_response(&state, contest).await))
+    Ok(Json(contest_response(&state, contest).await?))
 }
 
 #[utoipa::path(
