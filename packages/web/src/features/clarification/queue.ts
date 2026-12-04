@@ -398,3 +398,21 @@ export function contestantCounts(
   }
   return counts;
 }
+
+/**
+ * How long a judge's claim on a question holds without an answer. A judge
+ * who closed the desk mid-answer leaves the claim behind, and past this the
+ * question shows as free again.
+ */
+export const CLAIM_LAPSE_MS = 10 * 60_000;
+
+/** Who holds a live claim on `c` at `nowMs`, or null when none does. */
+export function liveClaimant(
+  c: Pick<Clarification, 'claimed_by' | 'claimed_at'>,
+  nowMs: number,
+): number | null {
+  if (c.claimed_by == null) return null;
+  if (c.claimed_at == null) return c.claimed_by;
+  const at = Date.parse(c.claimed_at);
+  return Number.isNaN(at) || nowMs - at < CLAIM_LAPSE_MS ? c.claimed_by : null;
+}

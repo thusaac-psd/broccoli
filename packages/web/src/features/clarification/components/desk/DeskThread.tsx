@@ -1,3 +1,4 @@
+import { useServerNow } from '@broccoli/web-sdk/api';
 import type {
   Clarification,
   ClarificationReply,
@@ -26,7 +27,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import { foldReplies, isAskerReply, needsAnswer } from '../../queue';
+import {
+  foldReplies,
+  isAskerReply,
+  liveClaimant,
+  needsAnswer,
+} from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import type { AnswerDraft } from './answer-draft';
 import { AnswerComposer } from './AnswerComposer';
@@ -71,8 +77,12 @@ export function DeskThread({
   const isQuestion = c.clarification_type === 'question';
   const isAnnouncement = c.clarification_type === 'announcement';
   const isMessage = c.clarification_type === 'direct_message';
-  const claimedByOther = c.claimed_by != null && c.claimed_by !== viewerId;
-  const claimedByMe = c.claimed_by === viewerId;
+  // A claim left behind by a judge who closed the desk lapses, and the
+  // question is free again.
+  const now = useServerNow(30_000);
+  const claimant = liveClaimant(c, now);
+  const claimedByOther = claimant != null && claimant !== viewerId;
+  const claimedByMe = claimant === viewerId;
 
   // A claim this pane made and the judge left without answering is given
   // back, so the question does not sit claimed by someone who moved on.
@@ -273,8 +283,15 @@ export function DeskThread({
                 : t('clarification.send')
             }
             onFirstInput={() => {
-              if (isQuestion && c.claimed_by == null) claim();
+              if (isQuestion && claimant == null) claim();
             }}
+            blockedReason={
+              isQuestion && claimedByOther
+                ? t('clarification.desk.takeOverToAnswer', {
+                    name: c.claimed_by_name ?? '',
+                  })
+                : undefined
+            }
           />
         </div>
       )}

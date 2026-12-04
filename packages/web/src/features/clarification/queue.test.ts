@@ -4,9 +4,11 @@ import { test } from 'node:test';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 
 import {
+  CLAIM_LAPSE_MS,
   deskList,
   foldReplies,
   isAskerReply,
+  liveClaimant,
   minutesSince,
   needsAnswer,
   nextAfter,
@@ -216,4 +218,12 @@ test('a long thread folds all but its first reply and latest three', () => {
   });
   // Folding one or two away saves nothing; the thread shows whole.
   assert.deepEqual(foldReplies([0, 1, 2, 3, 4]).folded, 0);
+});
+
+test('a claim holds until it lapses unanswered', () => {
+  const at = Date.parse('2026-12-04T12:00:00Z');
+  const c = { claimed_by: 7, claimed_at: '2026-12-04T12:00:00Z' };
+  assert.equal(liveClaimant(c, at + CLAIM_LAPSE_MS - 1), 7);
+  assert.equal(liveClaimant(c, at + CLAIM_LAPSE_MS), null);
+  assert.equal(liveClaimant({ claimed_by: null, claimed_at: null }, at), null);
 });
