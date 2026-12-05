@@ -193,7 +193,13 @@ function CodeEditorContent({
       : undefined;
   const gating = useSubmitGating();
   const isGated = gating?.isBlocked ?? false;
-  const isRunGated = gating?.isRunBlocked ?? false;
+  // A run still on its way or being judged holds Run back: each click would
+  // queue another run on the same workers that judge submissions.
+  const runInFlight =
+    !!latestRun &&
+    (latestRun.status === 'submitting' ||
+      (latestRun.status === 'polling' && !latestRun.codeRun?.result));
+  const isRunGated = (gating?.isRunBlocked ?? false) || runInFlight;
 
   const [draft, setDraft] = useState(() =>
     restoreEditorDraft(
@@ -526,7 +532,7 @@ function CodeEditorContent({
   );
 
   const handleRun = () => {
-    if (!onRun) return;
+    if (!onRun || isRunGated) return;
     if (!showCustomInput) {
       setShowCustomInput(true);
       return;

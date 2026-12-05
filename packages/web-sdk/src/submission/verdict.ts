@@ -8,7 +8,8 @@ import { getStatusLabel, withheldLabel } from './utils.ts';
 
 type BadgeVariant = NonNullable<BadgeProps['variant']>;
 
-function getVerdictLabel(verdict: Verdict, t: I18nContextValue['t']) {
+/** A verdict's name in the viewer's language (a plugin's own verdict by its id). */
+export function getVerdictLabel(verdict: Verdict, t: I18nContextValue['t']) {
   const verdictText = verdictToString(verdict);
   switch (verdictText) {
     case 'Accepted':
