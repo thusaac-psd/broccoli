@@ -410,6 +410,32 @@ jobs:
           cargo test -p server --features bundled-stress-test --locked --test
           integration -- downloads
 
+  # The downloads (stress-test, print client, contestant CLI) ship for
+  # Windows and macOS, and nothing else in CI builds there, so a Unix-only
+  # call would otherwise surface only on a release tag.
+  release-clients:
+    name: Release / clients (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-clients
+
+      - name: Check the client binaries
+        shell: bash
+        run: |
+          cargo check -p stress-test -p broccoli-contestant-cli --all-targets --locked
+          cargo check --manifest-path plugins/print/client/Cargo.toml --all-targets --locked
+
   release-scripts:
     name: Release / installer scripts
     runs-on: ubuntu-latest

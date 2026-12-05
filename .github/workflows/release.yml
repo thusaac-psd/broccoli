@@ -5,6 +5,19 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  # A dry run: every job runs as it does for a tag, but under a throwaway
+  # version (v0.0.0-dryrun.<run>), nothing goes to ACR and no GitHub Release
+  # is created. It runs on any pull request that changes the release
+  # pipeline, and by hand from the Actions tab, so a tag never meets a step
+  # for the first time.
+  pull_request:
+    branches: [master]
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/build-bundle.sh"
+      - "release/install.sh"
+      - ".trivyignore"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,6 +33,10 @@ env:
   CARGO_INCREMENTAL: 0
   ACR_REGISTRY: registry.cn-hangzhou.aliyuncs.com
   ACR_NAMESPACE: broccoli
+  # The version every job builds, names and publishes. A tag is a real
+  # release; anything else is a dry run.
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v0.0.0-dryrun.{0}', github.run_number) }}
+  DRY_RUN: ${{ github.ref_type != 'tag' }}
 
 jobs:
   # The full CI suite on the tagged commit: nothing is published unless it
@@ -336,7 +353,14 @@ jobs:
     name: Build image ${{ matrix.name }}
     needs: [ci, docker-lint, build-stress-test]
     runs-on: ubuntu-latest
-    environment: release
+    # The release environment holds the ACR secrets. A dry run pushes only to
+    # GHCR, under its throwaway version, and needs neither.
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
+    env:
+      # ACR is a mirror for hosts in mainland China. A release without its
+      # secrets still publishes to GHCR and ships every image in the bundle,
+      # so it skips ACR with a warning instead of failing after the build.
+      ACR_ENABLED: ${{ github.ref_type == 'tag' && secrets.ACR_USERNAME != '' && secrets.ACR_PASSWORD != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -368,6 +392,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
       - name: Prepare names
         id: names
         shell: bash
@@ -375,7 +402,7 @@ jobs:
           repo_lc="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
           {
             echo "repo_lc=$repo_lc"
-            echo "tag=${{ github.ref_name }}${{ matrix.suffix }}"
+            echo "tag=${{ env.RELEASE_TAG }}${{ matrix.suffix }}"
             echo "created=$(date -u +%FT%TZ)"
           } >> "$GITHUB_OUTPUT"
 
@@ -412,7 +439,7 @@ jobs:
         if: matrix.name == 'server'
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -450,8 +477,6 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -460,7 +485,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Note a release without ACR
+        if: github.ref_type == 'tag' && env.ACR_ENABLED != 'true'
+        run: echo "::warning::ACR_USERNAME or ACR_PASSWORD is not set in the release environment, so the images go to GHCR and the bundle only."
+
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: env.ACR_ENABLED == 'true'
         with:
           registry: ${{ env.ACR_REGISTRY }}
           username: ${{ secrets.ACR_USERNAME }}
@@ -472,42 +502,42 @@ jobs:
           context: .
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
+          # linux/amd64 only: the Dockerfiles compile Rust in the target
+          # platform's own stage, so an arm64 image builds under QEMU and
+          # takes hours. Every host the contest uses is x86_64. The
+          # stress-test and CLI downloads still cover aarch64.
+          platforms: linux/amd64
           push: true
           provenance: true
           sbom: true
           build-args: |
             CREATED=${{ steps.names.outputs.created }}
             REVISION=${{ github.sha }}
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ env.RELEASE_TAG }}
             SERVER_FEATURES=${{ matrix.server_features }}
           tags: |
             ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
-            ${{ env.ACR_REGISTRY }}/${{ env.ACR_NAMESPACE }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
+            ${{ env.ACR_ENABLED == 'true' && format('{0}/{1}/{2}:{3}', env.ACR_REGISTRY, env.ACR_NAMESPACE, matrix.image, steps.names.outputs.tag) || '' }}
           labels: |
             org.opencontainers.image.title=${{ matrix.name }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ steps.names.outputs.created }}
-          cache-from: type=gha,scope=${{ matrix.name }}
+          # images.yml builds the same stages for linux/amd64 on every push
+          # to master, so its cache saves most of the Rust build here.
+          cache-from: |
+            type=gha,scope=${{ matrix.name }}
+            type=gha,scope=images-${{ matrix.name == 'server' && 'server' || 'worker' }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
 
       - name: Trivy vulnerability scan linux/amd64
+        # A dry run reports what the scan finds without stopping the bundle
+        # and smoke test behind it, so one run shows every problem.
+        continue-on-error: ${{ env.DRY_RUN == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: linux/amd64
-        with:
-          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: table
-
-      - name: Trivy vulnerability scan linux/arm64
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_PLATFORM: linux/arm64
         with:
           image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
           severity: HIGH,CRITICAL
@@ -521,6 +551,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
       - uses: actions/download-artifact@v4
         with:
@@ -554,7 +587,7 @@ jobs:
         shell: bash
         env:
           REPO_LC: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           repo_lc="$(echo "$REPO_LC" | tr '[:upper:]' '[:lower:]')"
           chmod +x stress-artifacts/broccoli-stress-test-linux-x86_64
@@ -566,12 +599,29 @@ jobs:
           STRESS_BIN="$PWD/stress-artifacts/broccoli-stress-test-linux-x86_64" \
           ./scripts/build-bundle.sh "$TAG"
 
+      # GitHub refuses a release asset of 2 GiB or more, and would do so only
+      # in the last job, after the images are public.
+      - name: Check the bundle fits in a release asset
+        shell: bash
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          bundle="dist/broccoli-platform-${TAG}.tar.gz"
+          tar -tvzf "$bundle" | awk '$6 ~ /images\// { printf "%8.1f MiB  %s\n", $3 / 1048576, $6 }'
+          size="$(stat -c %s "$bundle")"
+          awk -v s="$size" 'BEGIN { printf "bundle: %.1f MiB\n", s / 1048576 }'
+          if [ "$size" -ge 2147483648 ]; then
+            echo "::error::$bundle is $size bytes; a GitHub release asset must be under 2 GiB."
+            exit 1
+          fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: platform-bundle
           path: |
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz.sha256
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz.sha256
 
   bundle-smoke-test:
     name: Bundle smoke test
@@ -588,7 +638,7 @@ jobs:
         env:
           BROCCOLI_ADMIN_PASSWORD: test12345
           BROCCOLI_HTTP_BIND: 127.0.0.1:3100
-          BROCCOLI_WORKER_IMAGE: ghcr.io/${{ github.repository }}/broccoli-worker:${{ github.ref_name }}-full
+          BROCCOLI_WORKER_IMAGE: ghcr.io/${{ github.repository }}/broccoli-worker:${{ env.RELEASE_TAG }}-full
         run: |
           set -euo pipefail
           docker run --privileged -d \
@@ -607,7 +657,7 @@ jobs:
 
           docker exec broccoli-bundle-smoke-dind sh -lc \
             'apk add --no-cache bash curl openssl docker-cli-compose'
-          docker cp "dist/broccoli-platform-${{ github.ref_name }}.tar.gz" \
+          docker cp "dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz" \
             broccoli-bundle-smoke-dind:/tmp/broccoli-platform.tar.gz
           docker exec \
             -e BROCCOLI_ADMIN_PASSWORD="$BROCCOLI_ADMIN_PASSWORD" \
@@ -630,11 +680,11 @@ jobs:
 
               repo_lc="$(echo "${{ github.repository }}" | tr "[:upper:]" "[:lower:]")"
               for variant in base icpc full; do
-                docker image inspect "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-${variant}" >/dev/null
+                docker image inspect "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-${variant}" >/dev/null
               done
-              docker run --rm --entrypoint /usr/local/bin/broccoli-worker "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-base" --version
-              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-icpc" g++
-              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-full" kotlinc
+              docker run --rm --entrypoint /usr/local/bin/broccoli-worker "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-base" --version
+              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-icpc" g++
+              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-full" kotlinc
 
               for service in db redis server worker; do
                 cid="$(docker compose --env-file .env.single-host -f docker-compose.single-host.yaml ps -q "$service")"
@@ -666,7 +716,7 @@ jobs:
         bundle-smoke-test,
       ]
     runs-on: ubuntu-latest
-    environment: release
+    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -676,7 +726,7 @@ jobs:
       - name: Build manifest.json
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
@@ -733,14 +783,15 @@ jobs:
           cat dist/manifest.json
 
       - name: Create GitHub Release
+        if: env.DRY_RUN != 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           generate_release_notes: true
           files: |
             dist/broccoli-stress-test-*
             dist/broccoli-print-client-*
             dist/broccoli-cli-*
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz.sha256
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz.sha256
             dist/manifest.json

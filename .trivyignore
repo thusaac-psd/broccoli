@@ -1,0 +1,8 @@
+# Findings the release scan (release.yml) accepts, each with the reason.
+# Remove an entry once the base image ships the fix.
+
+# libssl3 in gcr.io/distroless/cc-debian12. Debian has the fix; distroless has
+# not picked it up yet. The server never loads OpenSSL: it uses rustls, and
+# its dependency tree has no openssl-sys or native-tls (openssl-probe only
+# looks for the CA certificate files).
+CVE-2026-84782
