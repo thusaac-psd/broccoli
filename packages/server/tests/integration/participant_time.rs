@@ -714,6 +714,13 @@ async fn a_contestant_paused_alone_cannot_act_and_keeps_the_contest_running() {
     .expect("record a participant pause");
     let read = app.get_with_token(&read_path, &s.on_time).await;
     assert_eq!(read.body["phase"], "running", "{}", read.text);
+    // The timeline says since when someone held alone keeps it open.
+    assert_eq!(
+        parse(&read.body["timeline"]["held_since"]),
+        at_ms(now - 30 * MIN),
+        "{}",
+        read.text
+    );
     let res = app
         .post_with_token(&submit, &submission_body(), &s.on_time)
         .await;
@@ -738,6 +745,11 @@ async fn a_contestant_paused_alone_cannot_act_and_keeps_the_contest_running() {
     assert_eq!(res.status, 201, "{}", res.text);
     let read = app.get_with_token(&read_path, &s.on_time).await;
     assert_eq!(read.body["phase"], "running", "{}", read.text);
+    assert!(
+        read.body["timeline"]["held_since"].is_null(),
+        "{}",
+        read.text
+    );
 }
 
 #[tokio::test]

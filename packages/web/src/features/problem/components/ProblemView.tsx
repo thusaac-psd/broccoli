@@ -32,7 +32,7 @@ import {
   SubmitGatingProvider,
   useSubmitGate,
 } from '@broccoli/web-sdk/submission';
-import { QueryErrorState } from '@broccoli/web-sdk/ui';
+import { QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -83,8 +83,18 @@ export default function ProblemView({
   // While the contest's plugin is out, what it governs of the problem is
   // unavailable and submissions are refused, so the page says so in place
   // of both.
-  const { contest } = useContestInfo(contestId ?? Number.NaN);
+  const { contest, isLoading: contestLoading } = useContestInfo(
+    contestId ?? Number.NaN,
+  );
   const myWindow = useMyContestWindow(contest);
+  // A contestant who starts late reads no problem before their own start:
+  // the page counts down to it instead, and loads the problem then.
+  const ownStartMs =
+    myWindow && !user?.permissions.includes(CONTEST_MANAGE)
+      ? Date.parse(myWindow.starts_at)
+      : null;
+  const ownStarted = useServerTimeReached(ownStartMs);
+  const awaitingOwnStart = ownStartMs !== null && !ownStarted;
   const allowed =
     presentation.allowedProblemIds === null ||
     presentation.allowedProblemIds.includes(problemId);
@@ -147,7 +157,15 @@ export default function ProblemView({
     : ['problem', problemId, null, viewerKey];
   const problemQuery = useQuery({
     queryKey: problemKey,
-    enabled: authReady && allowed && Number.isFinite(problemId),
+    enabled:
+      authReady &&
+      allowed &&
+      // A contest problem waits for the contest and the viewer's own
+      // window, which say whether their own start has come.
+      !contestLoading &&
+      myWindow !== undefined &&
+      !awaitingOwnStart &&
+      Number.isFinite(problemId),
     queryFn: ({ signal }) =>
       fetchProblem(apiClient, problemId, contestId, signal),
     // While a plugin its submissions need is out, asked whether it is back,
@@ -445,12 +463,8 @@ export default function ProblemView({
     contest && !user?.permissions.includes(CONTEST_MANAGE)
       ? submitClosesAt(contest, myWindow)
       : null;
-  // A contestant who starts late reads no problem before their own start;
-  // a page already open then waits for it to open Submit and Run.
-  const submitOpensAt =
-    myWindow && !user?.permissions.includes(CONTEST_MANAGE)
-      ? Date.parse(myWindow.starts_at)
-      : null;
+  // Submit and Run open at a late starter's own start too.
+  const submitOpensAt = ownStartMs;
   const canEdit = !!user && user.permissions.includes(PROBLEM_EDIT);
 
   // A link to the editor waits for the session before deciding whether the
@@ -473,6 +487,14 @@ export default function ProblemView({
     return (
       <div className="p-6 text-sm text-muted-foreground">
         {t('problem.notAvailableNow')}
+      </div>
+    );
+  }
+
+  if (awaitingOwnStart && myWindow) {
+    return (
+      <div className="p-6 text-sm text-muted-foreground">
+        {t('problem.ownStartPending')} <Timestamp value={myWindow.starts_at} />
       </div>
     );
   }

@@ -1,6 +1,7 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import type { Contest, ContestWindowInputs } from '@broccoli/web-sdk/contest';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { useQuery } from '@tanstack/react-query';
 
@@ -13,11 +14,13 @@ import { useQuery } from '@tanstack/react-query';
  * moves or the contest changes: a time change touches the contest's
  * `updated_at`, and the contest's live event refreshes the contest
  * (`ContestLiveRefresh`), so the viewer's own window, countdown and
- * Submit/Run gate follow a change at once.
+ * Submit/Run gate follow a change at once. `undefined` while it is being
+ * asked for the first time, so a page that reads nothing before the
+ * viewer's own start can wait for it.
  */
 export function useMyContestWindow(
   contest: Contest | undefined,
-): ContestWindowInputs | null {
+): ContestWindowInputs | null | undefined {
   const apiClient = useApiClient();
   const { user } = useAuth();
   const someoneTimedApart =
@@ -26,7 +29,7 @@ export function useMyContestWindow(
     contest.timeline.closes_at !== contest.timeline.ends_at;
   const enabled =
     someoneTimedApart && !!user && !user.permissions.includes(CONTEST_MANAGE);
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: [
       'contest-my-info',
       contest?.id,
@@ -44,6 +47,14 @@ export function useMyContestWindow(
       return data;
     },
   });
+  const state = useQueryState(query);
+  // A failed read leaves the viewer on the contest's own time: the server
+  // still holds them to theirs, and says so if they act outside it.
+  if (state.status === 'loading') return undefined;
+  const data =
+    state.status === 'data' || state.status === 'empty'
+      ? state.data
+      : undefined;
   if (!enabled || !data?.window) return null;
   const extraSeconds = data.extra_seconds ?? 0;
   const timedApart =

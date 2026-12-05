@@ -115,6 +115,11 @@ pub struct ContestTimeline {
     /// `getContestMyInfo`.
     #[schema(example = "2025-10-01T17:20:00Z")]
     pub closes_at: DateTime<Utc>,
+    /// Since when a contestant an organizer paused alone has held the
+    /// contest open, while one is: `closes_at` moves with the pause, so the
+    /// contest runs until they are resumed.
+    #[schema(example = json!(null))]
+    pub held_since: Option<DateTime<Utc>>,
 }
 
 /// [`ContestTimeline`] as it arrives, `closes_at` optional.
@@ -125,6 +130,8 @@ struct ContestTimelineWire {
     paused_since: Option<DateTime<Utc>>,
     #[serde(default)]
     closes_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    held_since: Option<DateTime<Utc>>,
 }
 
 impl From<ContestTimelineWire> for ContestTimeline {
@@ -133,6 +140,7 @@ impl From<ContestTimelineWire> for ContestTimeline {
             ends_at: w.ends_at,
             paused_since: w.paused_since,
             closes_at: w.closes_at.unwrap_or(w.ends_at),
+            held_since: w.held_since,
         }
     }
 }
@@ -242,6 +250,7 @@ impl From<ContestListItemWire> for ContestListItem {
                 ends_at: w.end_time,
                 paused_since: None,
                 closes_at: w.end_time,
+                held_since: None,
             }),
             id: w.id,
             title: w.title,

@@ -41,7 +41,8 @@ export function useContestProblems(contestId: number | null | undefined) {
 
   const query = useQuery({
     queryKey: ['contest-problems', contestId, viewerCacheKey(user)],
-    enabled: authReady && !!contest && !awaitingStart,
+    enabled:
+      authReady && !!contest && ownWindow !== undefined && !awaitingStart,
     queryFn: () => fetchContestProblemList(apiClient, id),
     refetchInterval: pollInterval(() => problemListRefetchInterval(contest)),
   });

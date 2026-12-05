@@ -303,6 +303,7 @@ mod tests {
                 ends_at: at,
                 paused_since: None,
                 closes_at: at,
+                held_since: None,
             },
             my_window: None,
             plugin_outage: None,

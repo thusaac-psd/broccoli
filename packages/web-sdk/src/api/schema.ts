@@ -4594,6 +4594,14 @@ export interface components {
       ends_at: string;
       /**
        * Format: date-time
+       * @description Since when a contestant an organizer paused alone has held the
+       *     contest open, while one is: `closes_at` moves with the pause, so the
+       *     contest runs until they are resumed.
+       * @example null
+       */
+      held_since?: string | null;
+      /**
+       * Format: date-time
        * @description Since when the contest is paused, while it is.
        * @example null
        */

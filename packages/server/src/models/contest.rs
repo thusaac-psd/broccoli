@@ -573,6 +573,7 @@ fn timeline_of(
         ends_at: from_ms(ends_at),
         paused_since: paused_since.map(from_ms),
         closes_at: from_ms(ends_at + overtime.at(now).num_milliseconds()),
+        held_since: overtime.held_since_ms.map(from_ms),
     }
 }
 

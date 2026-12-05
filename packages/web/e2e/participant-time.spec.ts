@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 
-import { mockApi, NOW, pageOf } from './api';
+import { contest, mockApi, NOW, pageOf } from './api';
 
 const at = (offsetMinutes: number) =>
   new Date(NOW + offsetMinutes * 60_000).toISOString();
@@ -165,4 +165,69 @@ test('a paused contestant opens on resume with their time shown', async ({
   await expect
     .poll(() => sent)
     .toEqual([{ user_ids: [4], change: { action: 'resume' }, reason: '' }]);
+});
+
+const timedApart = (heldSince: string | null) => ({
+  ...contest(1, 'Spring Training Contest 2026', -60, 240, 'running'),
+  timeline: {
+    ends_at: at(240),
+    paused_since: null,
+    closes_at: at(300),
+    held_since: heldSince,
+  },
+});
+
+// A contestant who starts an hour late opens a problem early: the page
+// counts down to their own start instead of reading the problem as missing.
+test('a late starter sees their own start on a problem before it', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'contestant');
+  await page.route(/\/api\/v1\/contests\/1$/, (route) =>
+    route.fulfill({ json: timedApart(null) }),
+  );
+  await page.route(/\/api\/v1\/contests\/1\/me$/, (route) =>
+    route.fulfill({
+      json: {
+        contest_id: 1,
+        user_id: 2,
+        is_registered: true,
+        registered_at: at(-24 * 60),
+        start_offset_seconds: 120 * 60,
+        extra_seconds: 0,
+        window: { starts_at: at(60), ends_at: at(360), paused_since: null },
+      },
+    }),
+  );
+  let problemReads = 0;
+  await page.route(/\/api\/v1\/contests\/1\/problems\/\d+$/, (route) => {
+    problemReads += 1;
+    return route.fulfill({
+      status: 404,
+      json: { code: 'NOT_FOUND', message: '' },
+    });
+  });
+
+  await page.goto('/contests/1/problems/1');
+  await expect(page.getByText('Your contest time starts at')).toBeVisible();
+  expect(problemReads).toBe(0);
+});
+
+// A contestant paused alone holds the contest open: every page of it tells
+// its organizers, so a pause left on by mistake is seen.
+test('organizers see that a paused contestant holds the contest open', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin');
+  await page.route(/\/api\/v1\/contests\/1$/, (route) =>
+    route.fulfill({ json: timedApart(at(-10)) }),
+  );
+  await page.goto('/contests/1');
+  await expect(
+    page.getByText(
+      'A contestant is paused. The contest stays open until they are resumed.',
+    ),
+  ).toBeVisible();
 });
