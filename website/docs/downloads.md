@@ -74,8 +74,8 @@ The worker comes in three sizes. The `base` image ships the worker with no
 bundled languages. The `icpc` image adds C and C++. The `full` image adds the
 rest, including Java, Kotlin, and Python.
 
-For networks inside China, the same images mirror to Alibaba Cloud under
-`registry.cn-hangzhou.aliyuncs.com/broccoli/`.
+Hosts that can't reach GHCR, such as those inside mainland China, don't need
+to pull at all: the platform bundle carries every image.
 
 ## Stress test
 
