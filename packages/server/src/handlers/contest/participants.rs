@@ -38,7 +38,9 @@ use tracing::instrument;
 // `hidden_participant_list_denies_non_manager_participant` and
 // `hidden_participant_list_still_readable_by_contest_manager`
 // (tests/integration/contest.rs).
-use crate::entity::{contest_user, user};
+use crate::entity::{
+    contest::Model as ContestModel, contest_time_adjustment as adj, contest_user, user,
+};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
@@ -622,7 +624,7 @@ pub async fn assign_seats(
 fn participant_response(
     cu: contest_user::Model,
     usr: Option<&user::Model>,
-    contest: Option<&crate::entity::contest::Model>,
+    contest: Option<&ContestModel>,
 ) -> ContestParticipantResponse {
     let time = contest.map(|c| {
         let own = cu.time();
@@ -855,7 +857,6 @@ pub async fn list_time_adjustments(
     AppPath(contest_id): AppPath<i32>,
     AppQuery(query): AppQuery<TimeAdjustmentQuery>,
 ) -> Result<Json<TimeAdjustmentListResponse>, AppError> {
-    use crate::entity::contest_time_adjustment as adj;
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
     find_contest(&state.db, contest_id).await?;
     let window = PageWindow::new(query.page, query.per_page)?;
