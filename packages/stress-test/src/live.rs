@@ -584,6 +584,7 @@ fn is_client_side(error: &(dyn std::error::Error + 'static)) -> bool {
 
 /// Raises this process's open-file limit to its hard limit, and returns
 /// the limit it then has, to check against what the run holds open.
+#[cfg(unix)]
 pub fn raise_open_files() -> std::io::Result<u64> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -605,6 +606,13 @@ pub fn raise_open_files() -> std::io::Result<u64> {
         limit = raised;
     }
     Ok(limit.rlim_cur)
+}
+
+/// Windows keeps no per-process open-file limit for sockets, so there is
+/// nothing to raise and no limit a run could run short of.
+#[cfg(not(unix))]
+pub fn raise_open_files() -> std::io::Result<u64> {
+    Ok(u64::MAX)
 }
 
 /// One server-sent event.
@@ -989,6 +997,7 @@ mod tests {
         assert!(!is_client_side(&Wrapped(std::io::Error::other("tls"))));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_open_file_limit_is_raised_to_the_hard_limit() {
         let raised = raise_open_files().expect("the limit is read");
