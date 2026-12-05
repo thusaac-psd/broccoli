@@ -188,7 +188,9 @@ pub(crate) fn contest_state(c: &contest::Model) -> u64 {
         c.start_time,
         c.end_time,
         &c.pauses,
-        c.max_start_offset_seconds,
+        c.latest_lag_ms,
+        c.latest_overtime_ms,
+        c.held_since_ms,
     )
         .hash(&mut h);
     (c.is_public, c.submissions_visible).hash(&mut h);
@@ -813,7 +815,9 @@ mod tests {
             show_participants_list: true,
             contest_type: None,
             pauses: Default::default(),
-            max_start_offset_seconds: 0,
+            latest_lag_ms: 0,
+            latest_overtime_ms: 0,
+            held_since_ms: None,
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -826,6 +830,8 @@ mod tests {
             user_id,
             registered_at: now(),
             start_offset_seconds: 0,
+            extra_seconds: 0,
+            pauses: Default::default(),
             room: None,
             seat: None,
         }

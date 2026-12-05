@@ -139,27 +139,58 @@ pub fn elapsed_ms_sql(contest: &str, at: &str) -> String {
     elapsed_from_sql(contest, &epoch_ms_sql(&format!("{contest}.start_time")), at)
 }
 
-/// [`elapsed_ms_sql`] on a contestant's own clock: counted from their own
-/// start, the contest's start moved by their start offset, with only the
-/// pauses after it taken out, exactly as
-/// [`ContestClock::with_offset`](crate::types::ContestClock::with_offset)
-/// computes it. `start_offset_seconds` is the SQL expression of their offset
-/// (`contest_user.start_offset_seconds`; NULL counts as 0). A view that
-/// places a contestant's submission on the clock (a penalty, a solve time, a
-/// freeze cut, a tie-break) joins the registration once and reads
-/// `{participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at")}`
-/// with `LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND
+/// [`elapsed_ms_sql`] on a contestant's own clock, exactly as
+/// [`ContestClock::for_participant`](crate::types::ContestClock::for_participant)
+/// computes it: counted from their own start (the contest's moved by their
+/// late start), with the contest's pauses after it and their own pauses taken
+/// out, a moment in both counted once. `cu` is the alias of their
+/// registration row (`contest_user`), which may be NULL (a `LEFT JOIN` that
+/// found none counts as on time). A view that places a contestant's
+/// submission on the clock (a penalty, a solve time, a freeze cut, a
+/// tie-break) joins the registration once and reads
+/// `{participant_elapsed_ms_sql("c", "cu", "s.created_at")}` with
+/// `LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND
 /// cu.user_id = s.user_id`.
 ///
-/// A contest where nobody starts late (`contest.max_start_offset_seconds` is
-/// 0) reads no offset: it is [`elapsed_ms_sql`].
-pub fn participant_elapsed_ms_sql(contest: &str, start_offset_seconds: &str, at: &str) -> String {
+/// A contest where nobody starts late or was paused alone
+/// (`contest.latest_lag_ms` is 0 and nobody is paused now) reads no
+/// registration: it is [`elapsed_ms_sql`]. Extra time moves only an end, so
+/// it never changes a contest time.
+pub fn participant_elapsed_ms_sql(contest: &str, cu: &str, at: &str) -> String {
     let start_ms = epoch_ms_sql(&format!("{contest}.start_time"));
-    let offset_ms = format!(
-        "(CASE WHEN {contest}.max_start_offset_seconds = 0 THEN 0 \
-           ELSE COALESCE({start_offset_seconds}, 0)::bigint * 1000 END)"
-    );
-    elapsed_from_sql(contest, &format!("({start_ms} + {offset_ms})"), at)
+    let own_start = format!("({start_ms} + COALESCE({cu}.start_offset_seconds, 0)::bigint * 1000)");
+    let at_ms = epoch_ms_sql(at);
+    let own_pauses = format!("COALESCE({cu}.pauses, '[]'::jsonb)");
+    format!(
+        "(CASE WHEN {contest}.latest_lag_ms = 0 AND {contest}.held_since_ms IS NULL \
+           THEN {plain} \
+           ELSE ({at_ms} - {own_start} - {contest_paused} - {own_paused} + {both_paused})::float8 END)",
+        plain = elapsed_ms_sql(contest, at),
+        contest_paused = overlap_sum_sql(&format!("{contest}.pauses"), &own_start, &at_ms),
+        own_paused = overlap_sum_sql(&own_pauses, &own_start, &at_ms),
+        both_paused = format!(
+            "(CASE WHEN {contest}.pauses = '[]'::jsonb OR {own_pauses} = '[]'::jsonb THEN 0 \
+               ELSE COALESCE((SELECT SUM(GREATEST(0, \
+                 LEAST(COALESCE((p->>'ended_ms')::bigint, {at_ms}), \
+                       COALESCE((q->>'ended_ms')::bigint, {at_ms}), {at_ms}) \
+                 - GREATEST((p->>'started_ms')::bigint, (q->>'started_ms')::bigint, {own_start}))) \
+               FROM jsonb_array_elements({contest}.pauses) p, \
+                    jsonb_array_elements({own_pauses}) q)::bigint, 0) END)"
+        ),
+    )
+}
+
+/// The milliseconds, as a SQL `bigint`, of the pauses in the JSON array
+/// `pauses` that fall in `[from_ms, at_ms)`; a pause still going counts
+/// until `at_ms`.
+fn overlap_sum_sql(pauses: &str, from_ms: &str, at_ms: &str) -> String {
+    format!(
+        "(CASE WHEN {pauses} = '[]'::jsonb THEN 0 \
+           ELSE COALESCE((SELECT SUM(GREATEST(0, \
+             LEAST(COALESCE((p->>'ended_ms')::bigint, {at_ms}), {at_ms}) \
+             - GREATEST((p->>'started_ms')::bigint, {from_ms}))) \
+           FROM jsonb_array_elements({pauses}) p)::bigint, 0) END)"
+    )
 }
 
 /// [`elapsed_ms_sql`] from the start `start_ms`, a SQL `bigint` of epoch
@@ -167,11 +198,31 @@ pub fn participant_elapsed_ms_sql(contest: &str, start_offset_seconds: &str, at:
 fn elapsed_from_sql(contest: &str, start_ms: &str, at: &str) -> String {
     let at_ms = epoch_ms_sql(at);
     format!(
-        "(({at_ms} - {start_ms} - CASE WHEN {contest}.pauses = '[]'::jsonb THEN 0 \
-           ELSE COALESCE((SELECT SUM(GREATEST(0, \
-             LEAST(COALESCE((p->>'ended_ms')::bigint, {at_ms}), {at_ms}) \
-             - GREATEST((p->>'started_ms')::bigint, {start_ms}))) \
-           FROM jsonb_array_elements({contest}.pauses) p)::bigint, 0) END)::float8)"
+        "(({at_ms} - {start_ms} - {})::float8)",
+        overlap_sum_sql(&format!("{contest}.pauses"), start_ms, &at_ms)
+    )
+}
+
+/// The JSON object of [`ParticipantTime`](crate::types::ParticipantTime) of
+/// the registration row aliased `cu` (`contest_user`), as a SQL `jsonb`; a
+/// NULL row (a `LEFT JOIN` that found none) is on time. A board that places
+/// each contestant on their own clock in Rust selects it once per
+/// contestant and maps with
+/// [`ContestClock::for_participant`](crate::types::ContestClock::for_participant).
+pub fn participant_time_sql(cu: &str) -> String {
+    format!(
+        "jsonb_build_object('start_offset_ms', COALESCE({cu}.start_offset_seconds, 0)::bigint * 1000, \
+                            'extra_ms', COALESCE({cu}.extra_seconds, 0)::bigint * 1000, \
+                            'pauses', COALESCE({cu}.pauses, '[]'::jsonb))"
+    )
+}
+
+/// The SQL condition that the registration row aliased `cu` is timed other
+/// than the contest (a late start, extra time or a pause of its own): the
+/// rows a reader of every contestant's own window needs to read one by one.
+pub fn participant_time_differs_sql(cu: &str) -> String {
+    format!(
+        "({cu}.start_offset_seconds <> 0 OR {cu}.extra_seconds <> 0 OR {cu}.pauses <> '[]'::jsonb)"
     )
 }
 
@@ -196,14 +247,29 @@ pub fn end_ms_sql(contest: &str, now: &str) -> String {
 
 /// When the contest whose row is aliased `contest` stops running, in whole
 /// epoch milliseconds (`float8`), as of the SQL instant `now`: [`end_ms_sql`]
-/// moved by its latest contestant's start offset
-/// (`contest.max_start_offset_seconds`), so it runs until every contestant
-/// has had its full length. A plugin that holds something while the contest
-/// runs for anyone compares against this.
+/// moved by the most time any contestant runs past it
+/// (`contest.latest_overtime_ms`: a late start, extra time and their own
+/// pauses), and, while a contestant is paused alone, by how long they have
+/// been, so it runs until every contestant has had their full time. A plugin
+/// that holds something while the contest runs for anyone compares against
+/// this. It is [`ContestTime::closes_at_ms`].
 pub fn closes_ms_sql(contest: &str, now: &str) -> String {
     format!(
-        "({} + {contest}.max_start_offset_seconds::float8 * 1000)",
-        end_ms_sql(contest, now)
+        "({} + {contest}.latest_overtime_ms::float8 + {})",
+        end_ms_sql(contest, now),
+        held_growth_sql(contest, now)
+    )
+}
+
+/// How far a contestant paused alone right now moves the contest's latest
+/// end and lag as of the SQL instant `now`, in milliseconds (`float8`): the
+/// time since the earliest such pause began (`contest.held_since_ms`), 0
+/// while nobody is.
+fn held_growth_sql(contest: &str, now: &str) -> String {
+    format!(
+        "(CASE WHEN {contest}.held_since_ms IS NULL THEN 0 \
+           ELSE GREATEST(0, {} - {contest}.held_since_ms)::float8 END)",
+        epoch_ms_sql(now)
     )
 }
 
@@ -216,32 +282,52 @@ pub struct ContestTime {
     pub clock: crate::types::ContestClock,
     /// The database clock's now, in epoch milliseconds.
     pub now_ms: i64,
-    /// The largest start offset in the contest, in milliseconds: how much
-    /// later than the contest's start its latest contestant started.
-    pub latest_start_offset_ms: i64,
+    /// The most any contestant's own clock trails the contest's, in
+    /// milliseconds, from late starts and finished pauses of their own
+    /// (`contest.latest_lag_ms`).
+    pub latest_lag_ms: i64,
+    /// The most any contestant runs past the contest's end, in milliseconds,
+    /// from late starts, extra time and finished pauses of their own
+    /// (`contest.latest_overtime_ms`).
+    pub latest_overtime_ms: i64,
+    /// When the earliest pause of a contestant alone that is still going
+    /// began, in epoch milliseconds (`contest.held_since_ms`).
+    pub held_since_ms: Option<i64>,
 }
 
 impl ContestTime {
-    /// `clock` as of the database clock's `now_ms`, in a contest whose latest
-    /// contestant started `latest_start_offset_ms` late (0 when everyone
-    /// starts together).
-    pub fn new(
-        clock: crate::types::ContestClock,
-        now_ms: i64,
-        latest_start_offset_ms: i64,
-    ) -> Self {
+    /// `clock` as of the database clock's `now_ms`, in a contest where every
+    /// contestant is timed as the contest.
+    pub fn new(clock: crate::types::ContestClock, now_ms: i64) -> Self {
         ContestTime {
             clock,
             now_ms,
-            latest_start_offset_ms,
+            latest_lag_ms: 0,
+            latest_overtime_ms: 0,
+            held_since_ms: None,
         }
     }
 
-    /// `self` on the clock of a contestant who starts `start_offset_ms` late
-    /// ([`ContestClock::with_offset`](crate::types::ContestClock::with_offset)).
-    pub fn with_offset(&self, start_offset_ms: i64) -> Self {
+    /// `self` with its contestants' bounds: the most any trails the contest
+    /// and runs past its end, and when the earliest pause of one alone that
+    /// is still going began.
+    pub fn with_bounds(
+        mut self,
+        latest_lag_ms: i64,
+        latest_overtime_ms: i64,
+        held_since_ms: Option<i64>,
+    ) -> Self {
+        self.latest_lag_ms = latest_lag_ms;
+        self.latest_overtime_ms = latest_overtime_ms;
+        self.held_since_ms = held_since_ms;
+        self
+    }
+
+    /// `self` on the clock of one contestant
+    /// ([`ContestClock::for_participant`](crate::types::ContestClock::for_participant)).
+    pub fn for_participant(&self, time: &crate::types::ParticipantTime) -> Self {
         ContestTime {
-            clock: self.clock.with_offset(start_offset_ms),
+            clock: self.clock.for_participant(time),
             ..self.clone()
         }
     }
@@ -257,35 +343,91 @@ impl ContestTime {
         self.clock.wall_ms(elapsed_ms, self.now_ms)
     }
 
+    /// How long a contestant paused alone right now has been, at the most.
+    fn held_growth_ms(&self) -> i64 {
+        self.held_since_ms
+            .map_or(0, |since| (self.now_ms - since).max(0))
+    }
+
     /// The contest time every contestant's own clock has passed now, however
-    /// late they started: the contest time now less the largest start offset.
-    /// A result ranked on contest time (a first solve) that no later starter
-    /// can still beat is one at or before it. Read it from `clock` (a `guest`
-    /// feature function), whose clock is the contest's own.
+    /// late they started or long they stood paused alone: the contest time
+    /// now less the most any trails it. A result ranked on contest time (a
+    /// first solve) that no other contestant can still beat is one at or
+    /// before it. Read it from `clock` (a `guest` feature function), whose
+    /// clock is the contest's own.
     pub fn settled_elapsed_ms(&self) -> i64 {
-        self.now_elapsed_ms() - self.latest_start_offset_ms
+        self.now_elapsed_ms() - self.latest_lag_ms - self.held_growth_ms()
+    }
+
+    /// When the contest stops running for its last contestant, in epoch
+    /// milliseconds, as known now: its end moved by its pauses and by the
+    /// most any contestant runs past it. It is [`closes_ms_sql`].
+    pub fn closes_at_ms(&self) -> i64 {
+        self.clock.end_at_ms(self.now_ms) + self.latest_overtime_ms + self.held_growth_ms()
     }
 
     /// Whether now is inside the clock's window: from its start up to its
     /// end as moved by the pauses so far. On `participant_clock`'s answer (a
     /// `guest` feature function) this is the contestant's own window, which
-    /// can close while the contest's phase still runs for a later starter.
+    /// can close while the contest's phase still runs for another contestant.
     pub fn within_window(&self) -> bool {
         self.clock.start_ms <= self.now_ms && self.now_ms < self.clock.end_at_ms(self.now_ms)
     }
 }
 
-/// The SQL that reads [`ContestTime`] of the contest with id `$1` (bound by
-/// the caller): one row, or none for a contest that does not exist.
+/// The columns of [`ContestTime`] of the contest row aliased `c`: its clock,
+/// the database's now and its contestants' bounds.
+fn contest_time_columns(c: &str) -> String {
+    format!(
+        "{start}::bigint AS start_ms, {end}::bigint AS end_ms, \
+         {now}::bigint AS now_ms, {c}.pauses, \
+         {c}.latest_lag_ms, {c}.latest_overtime_ms, {c}.held_since_ms",
+        start = epoch_ms_sql(&format!("{c}.start_time")),
+        end = epoch_ms_sql(&format!("{c}.end_time")),
+        now = epoch_ms_sql("NOW()"),
+    )
+}
+
+/// One row of [`contest_time_sql`] or [`participant_clock_sql`].
+#[derive(serde::Deserialize)]
+pub struct ContestTimeRow {
+    start_ms: i64,
+    end_ms: i64,
+    now_ms: i64,
+    pauses: crate::types::ContestPauses,
+    latest_lag_ms: i64,
+    latest_overtime_ms: i64,
+    held_since_ms: Option<i64>,
+    #[serde(default)]
+    participant_time: Option<crate::types::ParticipantTime>,
+}
+
+impl ContestTimeRow {
+    /// The contest's time: on the contestant's own clock when the row read
+    /// one ([`participant_clock_sql`]).
+    pub fn time(self) -> ContestTime {
+        let time = ContestTime::new(
+            crate::types::ContestClock::new(self.start_ms, self.end_ms, self.pauses.0),
+            self.now_ms,
+        )
+        .with_bounds(
+            self.latest_lag_ms,
+            self.latest_overtime_ms,
+            self.held_since_ms,
+        );
+        match &self.participant_time {
+            Some(own) => time.for_participant(own),
+            None => time,
+        }
+    }
+}
+
+/// The SQL that reads [`ContestTimeRow`] of the contest with id `$1` (bound
+/// by the caller): one row, or none for a contest that does not exist.
 pub fn contest_time_sql(contest_id_placeholder: &str) -> String {
     format!(
-        "SELECT {start}::bigint AS start_ms, {end}::bigint AS end_ms, \
-                {now}::bigint AS now_ms, pauses, \
-                max_start_offset_seconds::bigint AS latest_start_offset_seconds \
-         FROM contest WHERE id = {contest_id_placeholder}",
-        start = epoch_ms_sql("start_time"),
-        end = epoch_ms_sql("end_time"),
-        now = epoch_ms_sql("NOW()"),
+        "SELECT {} FROM contest c WHERE c.id = {contest_id_placeholder}",
+        contest_time_columns("c")
     )
 }
 
@@ -295,79 +437,47 @@ pub fn contest_time_sql(contest_id_placeholder: &str) -> String {
 /// account; a plugin never subtracts `start_time` itself.
 #[cfg(feature = "guest")]
 pub fn clock(host: &crate::sdk::Host, contest_id: i32) -> Result<ContestTime, SdkError> {
-    #[derive(serde::Deserialize)]
-    struct Row {
-        start_ms: i64,
-        end_ms: i64,
-        now_ms: i64,
-        pauses: crate::types::ContestPauses,
-        #[serde(default)]
-        latest_start_offset_seconds: i64,
-    }
     let mut p = crate::db::Params::new();
     let sql = contest_time_sql(&p.bind(contest_id));
-    let row: Row = host
+    let row: ContestTimeRow = host
         .db
         .query_one_with_args(&sql, &p.into_args())?
         .ok_or_else(|| SdkError::Other(format!("contest {contest_id} does not exist")))?;
-    Ok(ContestTime {
-        clock: crate::types::ContestClock::new(row.start_ms, row.end_ms, row.pauses.0),
-        now_ms: row.now_ms,
-        latest_start_offset_ms: row.latest_start_offset_seconds * 1000,
-    })
+    Ok(row.time())
 }
 
-/// The SQL that reads [`ContestTime`] of the contestant with user id `$2` in
-/// the contest with id `$1` (both bound by the caller), with their start
-/// offset in `start_offset_seconds` (0 for anyone not registered).
-pub fn participant_time_sql(contest_id_placeholder: &str, user_id_placeholder: &str) -> String {
+/// The SQL that reads [`ContestTimeRow`] of the contestant with user id `$2`
+/// in the contest with id `$1` (both bound by the caller), with their own
+/// time (on time for anyone not registered).
+pub fn participant_clock_sql(contest_id_placeholder: &str, user_id_placeholder: &str) -> String {
     format!(
-        "SELECT {start}::bigint AS start_ms, {end}::bigint AS end_ms, \
-                {now}::bigint AS now_ms, pauses, \
-                max_start_offset_seconds::bigint AS latest_start_offset_seconds, \
-                COALESCE((SELECT cu.start_offset_seconds FROM contest_user cu \
-                  WHERE cu.contest_id = contest.id AND cu.user_id = {user_id_placeholder}), 0) \
-                  AS start_offset_seconds \
-         FROM contest WHERE id = {contest_id_placeholder}",
-        start = epoch_ms_sql("start_time"),
-        end = epoch_ms_sql("end_time"),
-        now = epoch_ms_sql("NOW()"),
+        "SELECT {}, {} AS participant_time \
+         FROM contest c \
+         LEFT JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = {user_id_placeholder} \
+         WHERE c.id = {contest_id_placeholder}",
+        contest_time_columns("c"),
+        participant_time_sql("cu"),
     )
 }
 
-/// [`clock`] for one contestant: the clock from their own start, moved by
-/// their start offset, with only the pauses after it
-/// ([`ContestClock::with_offset`](crate::types::ContestClock::with_offset)).
+/// [`clock`] for one contestant: the clock from their own start, with their
+/// extra time and their own pauses
+/// ([`ContestClock::for_participant`](crate::types::ContestClock::for_participant)).
 /// A contestant's own contest time (tokens that regenerate, a personal
-/// countdown) comes from it. One statement.
+/// countdown, whether they may act now) comes from it. One statement.
 #[cfg(feature = "guest")]
 pub fn participant_clock(
     host: &crate::sdk::Host,
     contest_id: i32,
     user_id: i32,
 ) -> Result<ContestTime, SdkError> {
-    #[derive(serde::Deserialize)]
-    struct Row {
-        start_ms: i64,
-        end_ms: i64,
-        now_ms: i64,
-        pauses: crate::types::ContestPauses,
-        #[serde(default)]
-        latest_start_offset_seconds: i64,
-        start_offset_seconds: i32,
-    }
     let mut p = crate::db::Params::new();
     let contest = p.bind(contest_id);
     let user = p.bind(user_id);
-    let sql = participant_time_sql(&contest, &user);
-    let row: Row = host
+    let sql = participant_clock_sql(&contest, &user);
+    let row: ContestTimeRow = host
         .db
         .query_one_with_args(&sql, &p.into_args())?
         .ok_or_else(|| SdkError::Other(format!("contest {contest_id} does not exist")))?;
-    Ok(ContestTime {
-        clock: crate::types::ContestClock::new(row.start_ms, row.end_ms, row.pauses.0)
-            .with_offset(i64::from(row.start_offset_seconds) * 1000),
-        now_ms: row.now_ms,
-        latest_start_offset_ms: row.latest_start_offset_seconds * 1000,
-    })
+    Ok(row.time())
 }

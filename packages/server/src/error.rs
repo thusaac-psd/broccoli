@@ -123,8 +123,16 @@ pub enum AppError {
     /// A start offset change for a participant who already submitted or ran
     /// code in the contest.
     StartOffsetAfterActivity,
-    /// A start offset change after the contest ended.
-    StartOffsetAfterEnd,
+    /// A change to a contestant's time after the contest ended for everyone.
+    TimeAdjustmentAfterEnd,
+    /// A contestant paused alone acting before they are resumed.
+    ParticipantPaused,
+    /// A pause asked for a contestant already paused.
+    ParticipantAlreadyPaused,
+    /// A resume asked for a contestant who is not paused.
+    ParticipantNotPaused,
+    /// A pause asked for a contestant whose own time is not running.
+    ParticipantNotRunning,
     NotFound(String),
     /// The record exists, but storage holds none of the content it names
     /// (`StorageError::NotFound`): the data is lost, not the record.
@@ -411,11 +419,39 @@ impl AppError {
                     "This participant has already submitted or run code, so their start cannot change".into(),
                 ),
             ),
-            AppError::StartOffsetAfterEnd => (
+            AppError::TimeAdjustmentAfterEnd => (
                 StatusCode::CONFLICT,
                 simple(
-                    HostCode::StartOffsetAfterEnd,
-                    "The contest has ended, or this start would come after its end, so it cannot be set".into(),
+                    HostCode::TimeAdjustmentAfterEnd,
+                    "The contest has ended for everyone, or this start would come after its end, so this contestant's time cannot change".into(),
+                ),
+            ),
+            AppError::ParticipantPaused => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ParticipantPaused,
+                    "An organizer has paused your contest time".into(),
+                ),
+            ),
+            AppError::ParticipantAlreadyPaused => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ParticipantAlreadyPaused,
+                    "This contestant is already paused".into(),
+                ),
+            ),
+            AppError::ParticipantNotPaused => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ParticipantNotPaused,
+                    "This contestant is not paused".into(),
+                ),
+            ),
+            AppError::ParticipantNotRunning => (
+                StatusCode::CONFLICT,
+                simple(
+                    HostCode::ParticipantNotRunning,
+                    "This contestant's time is not running".into(),
                 ),
             ),
             AppError::ContestNotPaused => (

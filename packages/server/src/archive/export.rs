@@ -1271,6 +1271,41 @@ async fn write_contest(
     )
     .await?;
 
+    let participant_pauses = jsonl(
+        tx,
+        sink,
+        &format!("{dir}participant_pauses.jsonl"),
+        "SELECT (to_jsonb(p) || jsonb_build_object( \
+             'username', u.username, \
+             'paused_by_username', pu.username, \
+             'resumed_by_username', ru.username))::text \
+         FROM contest_participant_pause p \
+         LEFT JOIN \"user\" u ON u.id = p.user_id \
+         LEFT JOIN \"user\" pu ON pu.id = p.paused_by \
+         LEFT JOIN \"user\" ru ON ru.id = p.resumed_by \
+         WHERE p.contest_id = $1 ORDER BY p.started_at, p.id",
+        id,
+        progress,
+        false,
+    )
+    .await?;
+
+    let time_adjustments = jsonl(
+        tx,
+        sink,
+        &format!("{dir}time_adjustments.jsonl"),
+        "SELECT (to_jsonb(a) || jsonb_build_object( \
+             'username', u.username, 'actor_username', au.username))::text \
+         FROM contest_time_adjustment a \
+         LEFT JOIN \"user\" u ON u.id = a.user_id \
+         LEFT JOIN \"user\" au ON au.id = a.actor_id \
+         WHERE a.contest_id = $1 ORDER BY a.id",
+        id,
+        progress,
+        false,
+    )
+    .await?;
+
     let mut record = match &contest.row {
         Value::Object(map) => map.clone(),
         _ => Map::new(),
@@ -1292,6 +1327,8 @@ async fn write_contest(
             "code_runs": code_runs,
             "submission_feedback": feedback,
             "pauses": pauses,
+            "participant_pauses": participant_pauses,
+            "time_adjustments": time_adjustments,
         }),
     );
     sink.file(

@@ -108,9 +108,10 @@ pub struct ContestTimeline {
     #[schema(example = json!(null))]
     pub paused_since: Option<DateTime<Utc>>,
     /// When the contest stops running unless it is paused again: `ends_at`
-    /// moved by the latest contestant's start offset, so the contest runs
-    /// until every contestant has had its full length. Equal to `ends_at`
-    /// when nobody starts late. Each contestant's own window is in
+    /// moved by the most any contestant runs past it (a late start, extra
+    /// time, a pause of their own), so the contest runs until every
+    /// contestant has had their full time. Equal to `ends_at` when everyone
+    /// is timed as the contest. Each contestant's own window is in
     /// `getContestMyInfo`.
     #[schema(example = "2025-10-01T17:20:00Z")]
     pub closes_at: DateTime<Utc>,
@@ -299,10 +300,15 @@ pub struct ContestUserContextResponse {
     /// everyone else.
     #[schema(example = 0)]
     pub start_offset_seconds: i32,
+    /// Extra time this contestant gets at the end, in seconds.
+    #[schema(example = 0)]
+    #[serde(default)]
+    pub extra_seconds: i32,
     /// This contestant's own window, while they are registered: from their
-    /// start (the contest's start moved by their offset) until they have run
-    /// the contest's full length, moved by every finished pause after their
-    /// start. While the contest is paused, the end moves with the pause.
+    /// start (the contest's start moved by their late start) until they have
+    /// run the contest's full length and their extra time, moved by every
+    /// finished pause after their start, the contest's and their own. While
+    /// either is paused, the end moves with the pause.
     pub window: Option<ContestWindow>,
 }
 
@@ -313,6 +319,11 @@ pub struct ContestWindow {
     pub starts_at: DateTime<Utc>,
     #[schema(example = "2025-10-01T17:20:00Z")]
     pub ends_at: DateTime<Utc>,
+    /// Since when an organizer has paused this contestant alone, while they
+    /// are; their time left is `ends_at - paused_since`.
+    #[schema(example = json!(null))]
+    #[serde(default)]
+    pub paused_since: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

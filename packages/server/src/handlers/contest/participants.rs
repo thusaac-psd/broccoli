@@ -15,9 +15,10 @@ use tracing::instrument;
 // and `contestant_cannot_bulk_add_participants`. `register_for_contest`/
 // `unregister_from_contest` are self-service writes on the caller's own
 // membership row (window/is_public checked inline), not a third-party read.
-// `list_roster` and `set_start_offset` require perm::CONTEST_MANAGE at
-// handler entry, pinned by `contestant_cannot_read_the_roster_or_set_an_offset`
-// (tests/integration/contest_start_offset.rs).
+// `list_roster`, `adjust_participant_time` and `list_time_adjustments`
+// require perm::CONTEST_MANAGE at handler entry, pinned by
+// `a_contestant_cannot_read_the_roster_or_change_anyones_time`
+// (tests/integration/participant_time.rs).
 // `list_participants` gates contest reachability through
 // `kernel.decide(Action::Read, Resource::Contest(id)).is_denied()` - the
 // same `Resource::Contest` gate `get_contest`/`list_contest_problems` use
@@ -37,7 +38,7 @@ use tracing::instrument;
 // `hidden_participant_list_denies_non_manager_participant` and
 // `hidden_participant_list_still_readable_by_contest_manager`
 // (tests/integration/contest.rs).
-use crate::entity::{code_run, contest_user, submission, user};
+use crate::entity::{contest_user, user};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
@@ -103,7 +104,7 @@ pub async fn add_participant(
             txn.commit().await?;
             Ok((
                 StatusCode::CREATED,
-                Json(participant_response(model, Some(&target_user))),
+                Json(participant_response(model, Some(&target_user), None)),
             ))
         }
         Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
@@ -161,10 +162,8 @@ pub async fn list_participants(
     let items = rows
         .into_iter()
         .map(|(cu, usr)| {
-            let full = participant_response(cu, usr.as_ref());
+            let full = participant_response(cu, usr.as_ref(), None);
             ContestParticipantResponse {
-                // Start offsets are for organizers only (`list_roster`).
-                start_offset_seconds: None,
                 // Where a contestant sits is for the staff running the venue.
                 room: full.room.filter(|_| manager),
                 seat: full.seat.filter(|_| manager),
@@ -534,7 +533,7 @@ pub async fn set_participant_seat(
     active.seat = Set(seat);
     let cu = active.update(&state.db).await?;
 
-    Ok(Json(participant_response(cu, usr.as_ref())))
+    Ok(Json(participant_response(cu, usr.as_ref(), None)))
 }
 
 #[utoipa::path(
@@ -618,10 +617,27 @@ pub async fn assign_seats(
     }))
 }
 
+/// The participant's response; with `contest`, their own time too (for
+/// organizers).
 fn participant_response(
     cu: contest_user::Model,
     usr: Option<&user::Model>,
+    contest: Option<&crate::entity::contest::Model>,
 ) -> ContestParticipantResponse {
+    let time = contest.map(|c| {
+        let own = cu.time();
+        ParticipantTimeSummary {
+            start_offset_seconds: cu.start_offset_seconds,
+            extra_seconds: cu.extra_seconds,
+            paused_seconds: own
+                .pauses
+                .iter()
+                .filter_map(|p| p.ended_ms.map(|end| end - p.started_ms))
+                .sum::<i64>()
+                / 1000,
+            window: contest_window(c, &own),
+        }
+    });
     ContestParticipantResponse {
         contest_id: cu.contest_id,
         user_id: cu.user_id,
@@ -629,7 +645,7 @@ fn participant_response(
         display_name: usr.map(|u| u.display_name.clone()).unwrap_or_default(),
         is_deleted: usr.is_some_and(|u| u.deleted_at.is_some()),
         registered_at: cu.registered_at,
-        start_offset_seconds: Some(cu.start_offset_seconds),
+        time,
         room: cu.room,
         seat: cu.seat,
     }
@@ -641,7 +657,7 @@ fn participant_response(
     tag = "Contest Participants",
     operation_id = "listContestRoster",
     summary = "List a page of a contest's participants",
-    description = "A page of the contest's participants with their start offsets and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.",
+    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID"), ContestRosterQuery),
     responses(
         (status = 200, description = "A page of participants", body = ContestRosterResponse),
@@ -660,7 +676,7 @@ pub async fn list_roster(
     AppQuery(query): AppQuery<ContestRosterQuery>,
 ) -> Result<Json<ContestRosterResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
-    find_contest(&state.db, contest_id).await?;
+    let contest = find_contest(&state.db, contest_id).await?;
     let window = PageWindow::new(query.page, query.per_page)?;
 
     let mut select = contest_user::Entity::find()
@@ -712,9 +728,11 @@ pub async fn list_roster(
         "registered_at" => select.order_by(contest_user::Column::RegisteredAt, order),
         "username" => select.order_by(user::Column::Username, order),
         "start_offset_seconds" => select.order_by(contest_user::Column::StartOffsetSeconds, order),
+        "extra_seconds" => select.order_by(contest_user::Column::ExtraSeconds, order),
         _ => {
             return Err(AppError::Validation(
-                "sort_by must be one of: registered_at, username, start_offset_seconds".into(),
+                "sort_by must be one of: registered_at, username, start_offset_seconds, extra_seconds"
+                    .into(),
             ));
         }
     };
@@ -729,125 +747,169 @@ pub async fn list_roster(
     Ok(Json(ContestRosterResponse {
         data: rows
             .into_iter()
-            .map(|(cu, usr)| participant_response(cu, usr.as_ref()))
+            .map(|(cu, usr)| participant_response(cu, usr.as_ref(), Some(&contest)))
             .collect(),
         pagination: window.pagination(total),
     }))
 }
 
 #[utoipa::path(
-    put,
-    path = "/{user_id}/start-offset",
+    post,
+    path = "/time",
     tag = "Contest Participants",
-    operation_id = "setParticipantStartOffset",
-    summary = "Set how late a participant starts",
-    description = "Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. An offset changes only before the participant has submitted or run code in the contest, and only until the contest ends for those who started on time (its end moved by its pauses); the new start must also come before that end. Requires `contest:manage`.",
-    params(
-        ("id" = i32, Path, description = "Contest ID"),
-        ("user_id" = i32, Path, description = "User ID"),
-    ),
-    request_body = SetStartOffsetRequest,
+    operation_id = "adjustParticipantTime",
+    summary = "Change contestants' own time",
+    description = "Changes the own time of one or more participants: extra time at the end (`add_extra_time`, `set_extra_time`), a late start (`set_late_start`), or a pause of theirs alone (`pause`, `resume`). Extra time moves only their end. A late start moves their whole window and every contest time of theirs, so it changes only before they have submitted or run code, and its start must come before the contest's end. A pause stops their clock as a contest pause stops everyone's: they cannot submit or run code, and their end and later contest times move by the time they stood paused. The contest runs until its last participant is done. Nothing but a resume changes once the contest has ended for everyone. Every change is logged with who made it and why, and applies to every participant named or to none; with several named, a pause skips those already paused or outside their own time and a resume those not paused. Requires `contest:manage`.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    request_body = AdjustParticipantTimeRequest,
     responses(
-        (status = 200, description = "The participant, with the new offset", body = ContestParticipantResponse),
-        (status = 400, description = "The offset is out of range (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 200, description = "The participants as the change left them", body = AdjustParticipantTimeResponse),
+        (status = 400, description = "An amount out of range, no participant named, or a reason too long (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
-        (status = 404, description = "Contest or participant not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "The participant has already submitted or run code in the contest (START_OFFSET_AFTER_ACTIVITY), or the contest has ended for those who started on time, or the new start is not before that end (START_OFFSET_AFTER_END)", body = ErrorBody),
+        (status = 404, description = "Contest not found, or a user named is not a participant (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "A late start for a participant who has submitted or run code (START_OFFSET_AFTER_ACTIVITY); the contest has ended for everyone, or a late start would begin at or after its end (TIME_ADJUSTMENT_AFTER_END); the one participant named is already paused (PARTICIPANT_ALREADY_PAUSED), not paused (PARTICIPANT_NOT_PAUSED) or outside their own time (PARTICIPANT_NOT_RUNNING)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user, payload), fields(contest_id, user_id))]
-pub async fn set_start_offset(
+#[instrument(skip(state, auth_user, payload), fields(contest_id))]
+pub async fn adjust_participant_time(
     auth_user: AuthUser,
     State(state): State<AppState>,
-    AppPath((contest_id, user_id)): AppPath<(i32, i32)>,
-    AppJson(payload): AppJson<SetStartOffsetRequest>,
-) -> Result<Json<ContestParticipantResponse>, AppError> {
+    AppPath(contest_id): AppPath<i32>,
+    AppJson(payload): AppJson<AdjustParticipantTimeRequest>,
+) -> Result<Json<AdjustParticipantTimeResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
-    let offset = payload.start_offset_seconds;
-    if !(0..=MAX_START_OFFSET_SECONDS).contains(&offset) {
-        return Err(AppError::Validation(format!(
-            "start_offset_seconds must be between 0 and {MAX_START_OFFSET_SECONDS}"
-        )));
-    }
 
-    // The contest row's lock orders offset changes with pauses and edits;
-    // the trigger keeps `contest.max_start_offset_seconds` in this
-    // transaction. Lock order: the contest row, then the participant's row,
-    // on every path that locks both (`lock_participant_window` too).
+    // The contest row's lock orders time changes with pauses, edits and
+    // each other; the triggers keep the contest's bounds in this
+    // transaction. Lock order: the contest row, then the participants' rows
+    // (`services::participant_time`, `lock_participant_window` too).
     let txn = state.db.begin().await?;
     let contest = find_contest_for_update(&txn, contest_id).await?;
-    // The participant's row, locked: a submission or code run in flight
-    // reads it `FOR SHARE` before it writes (`lock_participant_window`), so
-    // either it commits first and the activity check below sees it, or it
-    // waits for this change and checks its window against the new offset.
-    let cu = contest_user::Entity::find_by_id((contest_id, user_id))
-        .lock_exclusive()
-        .one(&txn)
+    let adjusted = crate::services::participant_time::adjust(
+        &txn,
+        &contest,
+        &payload.user_ids,
+        payload.change,
+        &payload.reason,
+        auth_user.user_id,
+        state.clock.now(),
+    )
+    .await?;
+    let contest = find_contest_for_update(&txn, contest_id).await?;
+    let users: std::collections::HashMap<i32, user::Model> = user::Entity::find()
+        .filter(user::Column::Id.is_in(adjusted.rows.iter().map(|r| r.user_id)))
+        .all(&txn)
         .await?
-        .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
-    let usr = user::Entity::find_by_id(user_id).one(&txn).await?;
-    let before = cu.start_offset_seconds;
-    let cu = if before == offset {
-        cu
-    } else {
-        // An offset places every result of the participant on their clock,
-        // so it changes only before they have any: a submission or a code
-        // run made before a new start would count at a negative time, and
-        // one near the end would fall past it. Once the contest has ended
-        // for those who started on time (its end moved by its pauses, while
-        // a later starter may keep its phase running), a new offset would
-        // hand a fresh sitting to someone who could have read the problems
-        // from anyone, so it is refused, as is one whose start falls at or
-        // after that end.
-        let now = state.clock.now();
-        let ends_at = crate::utils::contest::ends_at(&contest, now);
-        if now >= ends_at
-            || contest.start_time + chrono::Duration::seconds(i64::from(offset)) >= ends_at
-            || matches!(
-                crate::utils::contest::contest_phase(&contest, now),
-                ContestPhase::Ended | ContestPhase::Deactivated
-            )
-        {
-            return Err(AppError::StartOffsetAfterEnd);
-        }
-        let submitted = submission::Entity::find()
-            .filter(submission::Column::ContestId.eq(contest_id))
-            .filter(submission::Column::UserId.eq(user_id))
-            .one(&txn)
-            .await?
-            .is_some();
-        let ran = submitted
-            || code_run::Entity::find()
-                .filter(code_run::Column::ContestId.eq(contest_id))
-                .filter(code_run::Column::UserId.eq(user_id))
-                .one(&txn)
-                .await?
-                .is_some();
-        if ran {
-            return Err(AppError::StartOffsetAfterActivity);
-        }
-        let mut active: contest_user::ActiveModel = cu.into();
-        active.start_offset_seconds = Set(offset);
-        let cu = active.update(&txn).await?;
-        // The contest's state digest reads `updated_at`, so every view
-        // cached from the contest turns over with the offset.
-        crate::utils::contest::touch_contest(&txn, contest_id, state.clock.now()).await?;
-        cu
-    };
+        .into_iter()
+        .map(|u| (u.id, u))
+        .collect();
     txn.commit().await?;
-    if before != offset {
-        // Open pages read the contest again: its end may have moved.
+    if adjusted.changed > 0 {
+        // Open pages read the contest again: its close and the contestants'
+        // own windows moved.
         state.live.contest_changed(contest_id);
         tracing::info!(
             contest_id,
-            user_id,
             by = auth_user.user_id,
-            before,
-            after = offset,
-            "start offset set"
+            change = ?payload.change,
+            changed = adjusted.changed,
+            "participant time adjusted"
         );
     }
-    Ok(Json(participant_response(cu, usr.as_ref())))
+    Ok(Json(AdjustParticipantTimeResponse {
+        changed: adjusted.changed,
+        participants: adjusted
+            .rows
+            .into_iter()
+            .map(|cu| {
+                let usr = users.get(&cu.user_id);
+                participant_response(cu, usr, Some(&contest))
+            })
+            .collect(),
+    }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/time-log",
+    tag = "Contest Participants",
+    operation_id = "listTimeAdjustments",
+    summary = "List a contest's time adjustments",
+    description = "A page of every change to participants' own time (late starts, extra time, their own pauses and resumes), newest first, with who made it and why. `user_id` narrows it to one participant. Requires `contest:manage`.",
+    params(("id" = i32, Path, description = "Contest ID"), TimeAdjustmentQuery),
+    responses(
+        (status = 200, description = "A page of adjustments", body = TimeAdjustmentListResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, query), fields(contest_id))]
+pub async fn list_time_adjustments(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    AppQuery(query): AppQuery<TimeAdjustmentQuery>,
+) -> Result<Json<TimeAdjustmentListResponse>, AppError> {
+    use crate::entity::contest_time_adjustment as adj;
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest(&state.db, contest_id).await?;
+    let window = PageWindow::new(query.page, query.per_page)?;
+    let mut select = adj::Entity::find().filter(adj::Column::ContestId.eq(contest_id));
+    if let Some(user_id) = query.user_id {
+        select = select.filter(adj::Column::UserId.eq(user_id));
+    }
+    let total = select.clone().count(&state.db).await?;
+    let rows = select
+        .order_by_desc(adj::Column::Id)
+        .offset(Some(window.offset()))
+        .limit(Some(window.limit()))
+        .all(&state.db)
+        .await?;
+    let names: std::collections::HashMap<i32, user::Model> = user::Entity::find()
+        .filter(
+            user::Column::Id.is_in(
+                rows.iter()
+                    .flat_map(|r| std::iter::once(r.user_id).chain(r.actor_id))
+                    .collect::<std::collections::BTreeSet<i32>>(),
+            ),
+        )
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u))
+        .collect();
+    let mut data = Vec::with_capacity(rows.len());
+    for r in rows {
+        let kind = TimeAdjustmentKind::parse(&r.kind).ok_or_else(|| {
+            AppError::Internal(format!(
+                "time adjustment {} has unknown kind {}",
+                r.id, r.kind
+            ))
+        })?;
+        let who = names.get(&r.user_id);
+        data.push(TimeAdjustmentResponse {
+            id: r.id,
+            user_id: r.user_id,
+            username: who.map(|u| u.username.clone()).unwrap_or_default(),
+            display_name: who.map(|u| u.display_name.clone()).unwrap_or_default(),
+            kind,
+            before_seconds: r.before_seconds,
+            after_seconds: r.after_seconds,
+            reason: r.reason,
+            actor_username: r
+                .actor_id
+                .and_then(|id| names.get(&id))
+                .map(|u| u.username.clone()),
+            created_at: r.created_at,
+        });
+    }
+    Ok(Json(TimeAdjustmentListResponse {
+        data,
+        pagination: window.pagination(total),
+    }))
 }

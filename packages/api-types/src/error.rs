@@ -186,8 +186,20 @@ host_codes! {
     /// A start offset change for a participant who has already submitted or
     /// run code in the contest: their results already count from their start.
     StartOffsetAfterActivity = "START_OFFSET_AFTER_ACTIVITY";
-    /// A start offset change after the contest ended: it would reopen it.
-    StartOffsetAfterEnd = "START_OFFSET_AFTER_END";
+    /// A change to a contestant's time once the contest has ended for
+    /// everyone, or a late start that would begin at or after its end: it
+    /// would reopen the contest.
+    TimeAdjustmentAfterEnd = "TIME_ADJUSTMENT_AFTER_END";
+    /// A contestant paused alone by an organizer acted before they resumed
+    /// them.
+    ParticipantPaused = "PARTICIPANT_PAUSED";
+    /// A pause asked for a contestant who is already paused.
+    ParticipantAlreadyPaused = "PARTICIPANT_ALREADY_PAUSED";
+    /// A resume asked for a contestant who is not paused.
+    ParticipantNotPaused = "PARTICIPANT_NOT_PAUSED";
+    /// A pause asked for a contestant whose own time is not running (before
+    /// their start or after their end).
+    ParticipantNotRunning = "PARTICIPANT_NOT_RUNNING";
     NotFound = "NOT_FOUND", generic;
     /// The record exists, but the content the server keeps for it in
     /// storage (a file's bytes, a test case body) is missing there.
