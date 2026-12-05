@@ -225,7 +225,7 @@ pub async fn remove_participant(
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 201, description = "Registered for contest"),
-        (status = 400, description = "Contest has ended (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Contest has ended (CONTEST_ENDED)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
         (status = 409, description = "Already registered (CONFLICT)", body = ErrorBody),
@@ -274,7 +274,7 @@ pub async fn register_for_contest(
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 204, description = "Unregistered from contest"),
-        (status = 400, description = "Contest has already started (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Contest has already started (CONTEST_ALREADY_STARTED)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Not registered or contest not found (NOT_FOUND)", body = ErrorBody),
     ),
