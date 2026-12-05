@@ -48,6 +48,11 @@ export const ROUTES: MockRoute[] = [
   ],
   [
     'GET',
+    /^\/p\/print\/api\/plugins\/print\/contests\/\d+\/settings$/,
+    () => ({ enabled: true, allow_arbitrary: true }),
+  ],
+  [
+    'GET',
     /^\/p\/print\/api\/plugins\/print\/jobs\/mine$/,
     () => ({ data: [] }),
   ],
