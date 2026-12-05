@@ -12,6 +12,7 @@ import {
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
+  Checkbox,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -20,6 +21,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  PageLayout,
   Select,
   SelectContent,
   SelectItem,
@@ -222,13 +224,14 @@ export function PrintQueuePage() {
             .rows.map((r) => (r.original as PrintJob).id);
           const allChecked =
             pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+          const someChecked = pageIds.some((id) => selected.has(id));
           return (
-            <input
+            <Checkbox
               aria-label={t('print.queue.selectPage')}
-              type="checkbox"
-              className="h-4 w-4 cursor-pointer accent-primary"
-              checked={allChecked}
-              onChange={() => {
+              checked={
+                allChecked ? true : someChecked ? 'indeterminate' : false
+              }
+              onCheckedChange={() => {
                 setSelected((prev) => {
                   const next = new Set(prev);
                   if (allChecked) pageIds.forEach((id) => next.delete(id));
@@ -240,12 +243,12 @@ export function PrintQueuePage() {
           );
         },
         cell: ({ row }) => (
-          <input
+          <Checkbox
             aria-label={t('print.queue.selectJob', { id: row.original.id })}
-            type="checkbox"
-            className="h-4 w-4 cursor-pointer accent-primary"
             checked={selected.has(row.original.id)}
-            onChange={(e) => toggleOne(row.original.id, e.target.checked)}
+            onCheckedChange={(checked) =>
+              toggleOne(row.original.id, checked === true)
+            }
             onClick={(e) => e.stopPropagation()}
           />
         ),
@@ -629,11 +632,7 @@ export function PrintQueuePage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl p-4 sm:p-6 space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight text-foreground md:text-2xl">
-        {t('print.queue.title')}
-      </h1>
-
+    <PageLayout pageId="print-queue" title={t('print.queue.title')}>
       <Tabs defaultValue="jobs" className="space-y-3">
         <TabsList>
           <TabsTrigger value="jobs">{t('print.queue.tab.jobs')}</TabsTrigger>
@@ -832,6 +831,6 @@ export function PrintQueuePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </PageLayout>
   );
 }

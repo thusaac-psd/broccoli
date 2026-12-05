@@ -90,7 +90,7 @@ function Calendar({
         range_end: 'day-range-end',
         range_start: 'day-range-start',
         selected:
-          'bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground',
+          'bg-primary-solid text-primary-solid-foreground hover:bg-primary-solid hover:text-primary-solid-foreground focus:bg-primary-solid focus:text-primary-solid-foreground',
         today: 'bg-accent text-accent-foreground',
         outside:
           'day-outside text-muted-foreground aria-selected:text-muted-foreground',

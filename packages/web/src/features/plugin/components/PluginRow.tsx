@@ -5,7 +5,13 @@ import {
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
-import { Badge, Button, Switch } from '@broccoli/web-sdk/ui';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Switch,
+  WithTooltip,
+} from '@broccoli/web-sdk/ui';
 import {
   Globe,
   Loader2,
@@ -66,13 +72,11 @@ export function PluginRow({
         onClick={() => onClick?.(plugin)}
       >
         {onSelectedChange && (
-          <input
-            type="checkbox"
+          <Checkbox
             aria-label={t('table.selectRow', { name })}
             checked={selected ?? false}
             onClick={(e) => e.stopPropagation()}
-            onChange={(e) => onSelectedChange(e.currentTarget.checked)}
-            className="h-4 w-4 shrink-0 cursor-pointer rounded border-muted-foreground/40 accent-primary"
+            onCheckedChange={(checked) => onSelectedChange(checked === true)}
           />
         )}
         <div className="min-w-0 flex-1 basis-48 sm:basis-0">
@@ -108,16 +112,20 @@ export function PluginRow({
           <PluginFleetBadge fleet={plugin.fleet} />
           <PluginSourceBadge kind={plugin.source.kind} />
           {plugin.has_server && (
-            <Badge variant="outline" className="gap-1 text-xs">
-              <Server className="h-3 w-3" />
-              {t('plugins.component.server')}
-            </Badge>
+            <WithTooltip content={t('plugins.component.serverHint')}>
+              <Badge variant="outline" className="gap-1 text-xs font-normal">
+                <Server className="h-3 w-3" />
+                {t('plugins.component.server')}
+              </Badge>
+            </WithTooltip>
           )}
           {plugin.has_web && (
-            <Badge variant="outline" className="gap-1 text-xs">
-              <Globe className="h-3 w-3" />
-              {t('plugins.component.web')}
-            </Badge>
+            <WithTooltip content={t('plugins.component.webHint')}>
+              <Badge variant="outline" className="gap-1 text-xs font-normal">
+                <Globe className="h-3 w-3" />
+                {t('plugins.component.web')}
+              </Badge>
+            </WithTooltip>
           )}
         </div>
         <div
@@ -125,33 +133,37 @@ export function PluginRow({
           onClick={(e) => e.stopPropagation()}
         >
           {configurable && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => setConfigOpen(true)}
-              aria-label={t('plugins.configure')}
-              title={t('plugins.configure')}
-            >
-              <Settings className="h-4 w-4" />
-            </Button>
+            <WithTooltip content={t('plugins.configure')}>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => setConfigOpen(true)}
+                aria-label={t('plugins.configure')}
+              >
+                <Settings className="h-4 w-4" />
+              </Button>
+            </WithTooltip>
           )}
           {isEnabled && onReload && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => onReload(plugin)}
-              disabled={reloading || toggling}
-              aria-label={failed ? t('plugins.retry') : t('plugins.reload')}
-              title={failed ? t('plugins.retry') : t('plugins.reload')}
+            <WithTooltip
+              content={failed ? t('plugins.retry') : t('plugins.reload')}
             >
-              {reloading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <RefreshCw className="h-4 w-4" />
-              )}
-            </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => onReload(plugin)}
+                disabled={reloading || toggling}
+                aria-label={failed ? t('plugins.retry') : t('plugins.reload')}
+              >
+                {reloading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4" />
+                )}
+              </Button>
+            </WithTooltip>
           )}
           {toggling && (
             <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
@@ -171,7 +183,7 @@ export function PluginRow({
       {configurable && (
         <ResourceConfigDialog
           scope={{ scope: 'plugin', pluginId: plugin.id }}
-          resourceLabel={plugin.name}
+          resourceLabel={name}
           open={configOpen}
           onOpenChange={setConfigOpen}
         />
@@ -189,9 +201,11 @@ export function PluginSourceBadge({
   const { t } = useTranslation();
   const Icon = kind === 'upload' ? Upload : Package;
   return (
-    <Badge variant="outline" className="gap-1 text-xs">
-      <Icon className="h-3 w-3" />
-      {t(`plugins.source.${kind}`)}
-    </Badge>
+    <WithTooltip content={t(`plugins.source.${kind}Hint`)}>
+      <Badge variant="outline" className="gap-1 text-xs font-normal">
+        <Icon className="h-3 w-3" />
+        {t(`plugins.source.${kind}`)}
+      </Badge>
+    </WithTooltip>
   );
 }

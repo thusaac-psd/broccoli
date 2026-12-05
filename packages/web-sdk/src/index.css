@@ -9,6 +9,8 @@
   --color-popover-foreground: hsl(var(--popover-foreground));
   --color-primary: hsl(var(--primary));
   --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-primary-solid: hsl(var(--primary-solid));
+  --color-primary-solid-foreground: hsl(var(--primary-solid-foreground));
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
   --color-muted: hsl(var(--muted));
@@ -48,6 +50,9 @@
   --popover-foreground: 240 10% 3.9%;
   --primary: 217.2 91.2% 50%;
   --primary-foreground: 0 0% 100%;
+  /* A filled control (a button, a checked box): white on blue. */
+  --primary-solid: 217.2 91.2% 50%;
+  --primary-solid-foreground: 0 0% 100%;
   --secondary: 240 4.8% 95.9%;
   --secondary-foreground: 240 5.9% 10%;
   --muted: 240 4.8% 95.9%;
@@ -84,9 +89,13 @@
   --card-foreground: 210 20% 95%;
   --popover: 220 13% 12%;
   --popover-foreground: 210 20% 95%;
+  /* Light enough to read as text and rings on every dark surface. */
   --primary: 217.2 91.2% 62%;
-  /* Dark text: white on this light blue is 3.4:1, this is 5.3:1. */
   --primary-foreground: 222 47% 11%;
+  /* A filled control is a deeper blue under white text (4.8:1), not dark
+     text on the light text blue. */
+  --primary-solid: 217.2 91.2% 52%;
+  --primary-solid-foreground: 0 0% 100%;
   --secondary: 220 10% 18%;
   --secondary-foreground: 210 20% 95%;
   --muted: 220 10% 18%;
@@ -102,8 +111,8 @@
   --ring: 217.2 91.2% 62%;
   --sidebar-background: 220 13% 8%;
   --sidebar-foreground: 210 20% 90%;
-  --sidebar-primary: 217.2 91.2% 62%;
-  --sidebar-primary-foreground: 222 47% 11%;
+  --sidebar-primary: 217.2 91.2% 52%;
+  --sidebar-primary-foreground: 0 0% 100%;
   --sidebar-accent: 220 10% 16%;
   --sidebar-accent-foreground: 210 20% 90%;
   --sidebar-border: 220 10% 18%;

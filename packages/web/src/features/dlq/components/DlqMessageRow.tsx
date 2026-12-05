@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge, Timestamp } from '@broccoli/web-sdk/ui';
+import { Badge, Checkbox, Timestamp } from '@broccoli/web-sdk/ui';
 
 import type { DlqMessage } from '@/features/dlq/types';
 import { messageTypeMeta } from '@/features/dlq/utils/messageType';
@@ -22,12 +22,11 @@ export function DlqMessageRow({ message, onClick, selected, onToggle }: Props) {
       className="cursor-pointer border-b transition-colors hover:bg-muted/40"
     >
       <td className="w-10 p-3 align-top" onClick={(e) => e.stopPropagation()}>
-        <input
-          type="checkbox"
+        <Checkbox
           aria-label={t('dlq.bulk.selectMessage', { id: message.message_id })}
           checked={selected}
-          onChange={() => onToggle(message.id)}
-          className="h-4 w-4 rounded border-muted"
+          onCheckedChange={() => onToggle(message.id)}
+          className="mt-0.5"
         />
       </td>
       <td className="p-3 align-top">

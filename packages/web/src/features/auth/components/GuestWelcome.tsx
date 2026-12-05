@@ -9,15 +9,15 @@ export function GuestWelcome() {
   const registrationOpen = useRegistrationOpen();
 
   return (
-    <div className="flex min-h-[50vh] flex-col items-center justify-center px-4 text-center">
-      <h1 className="text-xl font-semibold tracking-tight">
+    <div className="flex min-h-[70vh] flex-col items-center justify-center gap-2 px-4 text-center">
+      <h1 className="text-2xl font-semibold tracking-tight">
         {t('homepage.welcome')}
       </h1>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="text-sm text-muted-foreground">
         {t('homepage.welcomeDesc')}
       </p>
-      <div className="mt-4 flex gap-2">
-        <Button asChild>
+      <div className="mt-4 flex justify-center gap-2">
+        <Button asChild className="min-w-24">
           <Link to="/login">{t('nav.signIn')}</Link>
         </Button>
         {registrationOpen && (

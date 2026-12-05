@@ -1,7 +1,7 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input } from '@broccoli/web-sdk/ui';
+import { Button, Checkbox, Input, WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import {
   CheckCircle2,
@@ -303,21 +303,26 @@ function QueueRow({
       )}
       <div className="pt-0.5">
         {isQuestion ? (
-          <input
-            type="checkbox"
-            aria-label={t('clarification.desk.selectOne', {
-              name: c.author_name ?? t('clarification.contestant.askedByOther'),
-            })}
-            className="h-4 w-4 accent-primary"
-            checked={checked}
-            disabled={checkDisabled}
-            title={
+          <WithTooltip
+            content={
               checkDisabled
                 ? t('clarification.desk.selectedMax', { max: ANSWER_MANY_MAX })
                 : undefined
             }
-            onChange={onToggleCheck}
-          />
+          >
+            <span className="inline-flex">
+              <Checkbox
+                aria-label={t('clarification.desk.selectOne', {
+                  name:
+                    c.author_name ?? t('clarification.contestant.askedByOther'),
+                })}
+                checked={checked}
+                disabled={checkDisabled}
+                onClick={(e) => e.stopPropagation()}
+                onCheckedChange={onToggleCheck}
+              />
+            </span>
+          </WithTooltip>
         ) : c.clarification_type === 'announcement' ? (
           <Megaphone className="h-4 w-4 text-blue-600" />
         ) : (

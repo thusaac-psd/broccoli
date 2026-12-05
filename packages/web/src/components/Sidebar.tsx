@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { parseApiError, useApiClient } from '@broccoli/web-sdk/api';
 import {
   signInPath,
   useAuth,
@@ -197,7 +197,7 @@ function MenuGroupItems({
                 className={
                   badgeTone === 'alert'
                     ? 'bg-destructive text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground'
-                    : 'bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground'
+                    : 'bg-primary-solid text-primary-solid-foreground peer-hover/menu-button:text-primary-solid-foreground peer-data-[active=true]/menu-button:text-primary-solid-foreground'
                 }
                 role="status"
                 aria-label={
@@ -233,7 +233,7 @@ function ContestProblemsGroup() {
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const unseenNotices = useUnseenNoticeCount(contestId);
 
-  const { data: contestData } = useQuery({
+  const { data: contestData, error: contestError } = useQuery({
     queryKey: ['contest', contestId],
     enabled: authReady && !!contestId && !contestTitle,
     queryFn: async () => {
@@ -252,7 +252,11 @@ function ContestProblemsGroup() {
   const problemsQuery = useContestProblems(contestId);
   const problems = problemsQuery.data;
 
-  if (!contestId) return <></>;
+  // A contest that does not exist (an old link to a deleted one) has no
+  // pages to list: the page itself says so.
+  if (!contestId || parseApiError(contestError)?.code === 'NOT_FOUND') {
+    return <></>;
+  }
 
   return (
     <SidebarGroup>
