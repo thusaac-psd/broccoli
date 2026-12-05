@@ -2293,7 +2293,7 @@ mod contest_submissions {
             .await;
 
         assert_eq!(res.status, 400);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.body["code"], "CONTEST_NOT_STARTED");
         assert!(
             res.body["message"]
                 .as_str()
@@ -2344,7 +2344,7 @@ mod contest_submissions {
             .await;
 
         assert_eq!(res.status, 400);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.body["code"], "CONTEST_ENDED");
         assert!(res.body["message"].as_str().unwrap().contains("ended"));
     }
 }

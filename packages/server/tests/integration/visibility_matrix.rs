@@ -511,19 +511,19 @@ mod contest_problem_list_matrix {
     // require_contest_started, layered on top of check_contest_access_decision ---
 
     /// NOTE: activated-but-not-yet-started is a DIFFERENT denial than the
-    /// window gate: it is a 400 VALIDATION_ERROR ("Contest has not started
+    /// window gate: it is a 400 CONTEST_NOT_STARTED ("Contest has not started
     /// yet"), not a 404. A participant can tell the difference between "this
     /// contest does not exist / isn't active yet" (404) and "this contest
     /// exists, is active, but hasn't started" (400) - the latter leaks
     /// existence by design (list_contests already shows it).
     #[tokio::test]
-    async fn participant_activated_but_not_started_is_400_validation_error() {
+    async fn participant_activated_but_not_started_is_400_contest_not_started() {
         let (app, _, _, participant, contest_id) = setup(ACTIVATED_BUT_NOT_STARTED).await;
         let res = app
             .get_with_token(&routes::contest_problems(contest_id), &participant)
             .await;
         assert_eq!(res.status, 400);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.body["code"], "CONTEST_NOT_STARTED");
     }
 
     #[tokio::test]

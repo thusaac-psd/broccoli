@@ -528,9 +528,7 @@ async fn grant_one_role(
         // Already held: nothing changed, so existing sessions stay valid.
         return Ok(false);
     }
-    // A grant takes nothing away, so the user stays signed in: stamping the
-    // change makes their next request refresh its access token, which then
-    // carries the new role. Only a revoke or a password change ends sessions.
+    refresh_token::Entity::revoke_all_for_user(&txn, id).await?;
     user::Entity::touch_credentials_changed(&txn, id).await?;
     txn.commit().await?;
 
@@ -581,7 +579,7 @@ async fn revoke_one_role(
     require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(role_name)).await?;
 
     // Revoke the user's refresh tokens in the same transaction as the role
-    // delete. Removing a role is a de-authorization, so
+    // delete, mirroring `assign_role`. Removing a role is a de-authorization, so
     // existing sessions must be forced to re-authenticate and re-read the reduced
     // role set rather than lingering on a stale cached permission.
     let txn = state.db.begin().await?;

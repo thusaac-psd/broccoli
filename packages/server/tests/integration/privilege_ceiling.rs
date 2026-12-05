@@ -447,50 +447,6 @@ mod user_role_assignment {
         assert_permission_denied(&res, "adding contestant to an admin");
     }
 
-    /// A grant takes nothing away, so the user stays signed in: their
-    /// session still refreshes, and the refreshed token carries the role.
-    #[tokio::test]
-    async fn a_role_grant_keeps_the_user_signed_in() {
-        let app = TestApp::spawn().await;
-        let admin_token = app
-            .create_user_with_role("granter2", PASSWORD, "admin")
-            .await;
-        app.create_user_with_permissions("helper", PASSWORD, &["problem:create"])
-            .await;
-        app.create_authenticated_user("kept", PASSWORD).await;
-        // Signed in last, so the test client holds this user's session.
-        let login = app
-            .post_without_token(
-                routes::LOGIN,
-                &json!({"username": "kept", "password": PASSWORD}),
-            )
-            .await;
-        assert_eq!(login.status, 200, "{}", login.text);
-        let kept_token = login.body["token"].as_str().expect("token").to_string();
-        let kept = app.get_with_token(routes::ME, &kept_token).await.id();
-
-        let res = app
-            .post_with_token(
-                &routes::user_roles(kept),
-                &json!({"role": "helper_role"}),
-                &admin_token,
-            )
-            .await;
-        assert_eq!(res.status, 201, "{}", res.text);
-
-        let refreshed = app.post_without_token(routes::REFRESH, &json!({})).await;
-        assert_eq!(
-            refreshed.status, 200,
-            "the session survives a grant: {}",
-            refreshed.text
-        );
-        let perms = refreshed.body["permissions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        assert!(perms.contains(&json!("problem:create")), "{perms:?}");
-    }
-
     /// Revoking even a low role is refused when the target user is above the
     /// caller, consistent with update and delete.
     #[tokio::test]
