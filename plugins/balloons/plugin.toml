@@ -127,9 +127,9 @@ path = "/balloons"
 component = "VenuesPage"
 title = "balloons.venues.title"
 
-# The contest's Balloons page, in the contest's own sidebar menu, for runners.
+# A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
-name = "sidebar.contest.menu"
+name = "sidebar.contest.staff"
 position = "append"
 component = "BalloonsNavItem"
 permission = "contest:assist"

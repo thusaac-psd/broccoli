@@ -2,11 +2,7 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
-import {
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from '@broccoli/web-sdk/ui';
+import { SidebarNavItem } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Balloon } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
@@ -54,20 +50,14 @@ export function BalloonsNavItem({ contestId }: Props) {
   const active = pathname === path;
   const waiting = data === null ? 0 : data.waiting;
   return (
-    <SidebarMenuItem>
-      <SidebarMenuButton asChild isActive={active} tooltip={t('balloons.nav')}>
-        <Link to={path}>
-          <Balloon className={active ? 'text-sidebar-primary' : undefined} />
-          <span>{t('balloons.nav')}</span>
-        </Link>
-      </SidebarMenuButton>
-      {enabled && waiting > 0 && (
-        <SidebarMenuBadge
-          aria-label={t('balloons.navWaiting', { count: waiting })}
-        >
-          {waiting}
-        </SidebarMenuBadge>
-      )}
-    </SidebarMenuItem>
+    <SidebarNavItem
+      label={t('balloons.nav')}
+      icon={Balloon}
+      isActive={active}
+      badge={enabled ? waiting : 0}
+      badgeLabel={t('balloons.navWaiting', { count: waiting })}
+    >
+      <Link to={path} />
+    </SidebarNavItem>
   );
 }
