@@ -183,12 +183,30 @@ export function restoreEditorDraft(
   };
 }
 
+/**
+ * Saves `draft` to `storage`. Returns `false` when the browser refuses the
+ * write (storage full, blocked, or a private window's quota): the draft is
+ * then unsaved, but typing goes on; it never throws into the editor.
+ */
 export function saveEditorDraft(
   storage: Pick<Storage, 'setItem'>,
   draft: EditorDraft,
+): boolean {
+  if (!draft.storageKey) return true;
+  try {
+    writeEditorDraft(storage, draft, draft.storageKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeEditorDraft(
+  storage: Pick<Storage, 'setItem'>,
+  draft: EditorDraft,
+  storageKey: string,
 ) {
-  if (!draft.storageKey) return;
-  const keys = getLanguageStorageKeys(draft.storageKey, draft.language.id);
+  const keys = getLanguageStorageKeys(storageKey, draft.language.id);
   for (const file of draft.files) {
     storage.setItem(keys.fileContent(file.filename), file.content);
   }
@@ -199,7 +217,7 @@ export function saveEditorDraft(
     ),
   );
   storage.setItem(keys.activeFile, draft.activeFilename);
-  storage.setItem(selectedLanguageKey(draft.storageKey), draft.language.id);
+  storage.setItem(selectedLanguageKey(storageKey), draft.language.id);
 }
 
 /**

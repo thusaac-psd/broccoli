@@ -247,6 +247,8 @@ function CodeEditorContent({
 
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Warn once per editor, not on every keystroke, when drafts cannot be saved.
+  const draftUnsavedWarned = useRef(false);
   const uploadState = useRef({ generation: 0 });
   const vimStatusRef = useRef<HTMLDivElement | null>(null);
   const [editorInstance, setEditorInstance] =
@@ -277,11 +279,15 @@ function CodeEditorContent({
     ) {
       return;
     }
-    saveEditorDraft(localStorage, {
+    const saved = saveEditorDraft(localStorage, {
       ...draft,
       files,
       activeFilename: activeFile.filename,
     });
+    if (!saved && !draftUnsavedWarned.current) {
+      draftUnsavedWarned.current = true;
+      toast.warning(t('editor.draftNotSaved'));
+    }
   }, [
     storageKey,
     draft,
@@ -289,6 +295,7 @@ function CodeEditorContent({
     activeFile.filename,
     availableLanguages,
     selectedLanguage.id,
+    t,
   ]);
 
   const handleLanguageChange = useCallback(
