@@ -3242,6 +3242,69 @@ mod backpressure {
         assert_eq!(res.body["code"], "QUEUE_OVERLOADED");
     }
 
+    /// A rejudge an administrator queued waits behind live work, so it never
+    /// counts against a contestant's submission: a bulk rejudge mid-contest
+    /// must not refuse every contestant with `QUEUE_OVERLOADED`.
+    #[tokio::test]
+    async fn a_queued_rejudge_does_not_refuse_a_contestant_submission() {
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            max_queued_submissions: Some(1),
+            disable_claim_fiber: true,
+            ..Default::default()
+        })
+        .await;
+        let admin_token = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin_token, "Test Problem").await;
+        let user_token = app.create_authenticated_user("user1", "pass1234").await;
+        let user_id = fetch_user_id(&app, "user1").await;
+        let target = submission::ActiveModel {
+            files: Set(serde_json::json!([
+                {"filename": "main.cpp", "content": "int main(){}"}
+            ])),
+            language: Set("cpp".into()),
+            status: Set(common::SubmissionStatus::Judged),
+            user_id: Set(user_id),
+            problem_id: Set(problem_id),
+            contest_id: Set(None),
+            contest_type: Set("standard".into()),
+            created_at: Set(Utc::now()),
+            ..Default::default()
+        }
+        .insert(&app.db)
+        .await
+        .expect("insert target");
+
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/submissions/{}/rejudge", target.id),
+                &serde_json::json!({ "apply_immediately": false }),
+                &admin_token,
+            )
+            .await;
+        assert!(res.status < 300, "rejudge queued: {}", res.text);
+
+        // The rejudge fills the cap for staff...
+        let again = app
+            .post_with_token(
+                &format!("/api/v1/submissions/{}/rejudge", target.id),
+                &serde_json::json!({ "apply_immediately": false }),
+                &admin_token,
+            )
+            .await;
+        assert_eq!(again.status, 503, "{}", again.text);
+        // ...but a contestant's submission is still admitted.
+        let res = app
+            .post_with_token(
+                &routes::problem_submissions(problem_id),
+                &valid_submission_body("cpp"),
+                &user_token,
+            )
+            .await;
+        assert!(res.status < 300, "contestant admitted: {}", res.text);
+    }
+
     /// **Test 4**: covers `rejudge_submission` - confirms that
     /// non-ingress write paths that also insert a `Queued` row are
     /// gated by the same cap. Picks the deferred-rejudge branch
