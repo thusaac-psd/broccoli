@@ -149,7 +149,7 @@ export function TeamRow({
           className={cn(
             'flex h-5 w-5 shrink-0 items-center justify-center rounded border-2',
             selected
-              ? 'border-primary bg-primary text-primary-foreground'
+              ? 'border-primary bg-primary-solid text-primary-solid-foreground'
               : 'border-muted-foreground/40',
           )}
         >

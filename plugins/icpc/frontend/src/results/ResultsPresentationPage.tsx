@@ -6,6 +6,7 @@ import {
   Button,
   Input,
   Label,
+  NumberInput,
   PaginatedList,
   Skeleton,
   Switch,
@@ -390,12 +391,12 @@ function Setup({
                     />
                     {t(`icpc.results.options.${kind}`)}
                   </span>
-                  <Input
-                    type="number"
+                  <NumberInput
+                    integer
                     min={0}
                     max={teams}
                     value={options.medals[kind]}
-                    onChange={(e) => setMedal(kind, e.target.value)}
+                    onChange={(v) => setMedal(kind, String(v ?? 0))}
                     className="h-8"
                   />
                 </Label>
@@ -408,21 +409,18 @@ function Setup({
               {t('icpc.results.options.startAt')}
             </Label>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Input
+              <NumberInput
                 id="icpc-start-at"
-                type="number"
+                integer
                 min={1}
                 max={teams}
                 value={options.startAt}
-                onChange={(e) =>
+                onChange={(v) =>
                   update({
-                    startAt: Math.max(
-                      1,
-                      Math.min(teams, Math.floor(Number(e.target.value) || 1)),
-                    ),
+                    startAt: Math.max(1, Math.min(teams, v ?? 1)),
                   })
                 }
-                className="h-8 w-20"
+                className="h-8 w-24"
               />
               {t('icpc.results.options.ofTeams', { teams })}
             </div>

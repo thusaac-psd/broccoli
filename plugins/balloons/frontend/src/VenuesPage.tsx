@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { QueryView } from '@broccoli/web-sdk/ui';
+import { PageLayout, QueryView } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Balloon, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
@@ -17,18 +17,22 @@ export function VenuesPage() {
   const api = useVenuesApi();
   const query = useQuery({ queryKey: venueKeys.all, queryFn: api.list });
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-3 py-3 md:px-6 md:py-5">
-      <h1 className="text-xl font-semibold tracking-tight">
-        {t('balloons.venues.title')}
-      </h1>
+    <PageLayout
+      pageId="balloons-venues"
+      title={t('balloons.venues.title')}
+      contentClassName="mx-auto flex w-full max-w-4xl flex-col gap-3"
+    >
       <QueryView
         query={query}
         failure={t('balloons.venues.loadFailed')}
         isEmpty={(r) => r.data.length === 0}
         empty={
-          <p className="text-sm text-muted-foreground">
-            {t('balloons.venues.empty')}
-          </p>
+          <div className="rounded-lg border border-dashed px-6 py-10 text-center">
+            <p className="text-sm font-medium">{t('balloons.venues.empty')}</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {t('balloons.venues.emptyHint')}
+            </p>
+          </div>
         }
       >
         {(r) => (
@@ -48,6 +52,6 @@ export function VenuesPage() {
           </ul>
         )}
       </QueryView>
-    </div>
+    </PageLayout>
   );
 }

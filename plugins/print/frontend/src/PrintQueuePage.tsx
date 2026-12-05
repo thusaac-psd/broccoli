@@ -12,6 +12,7 @@ import {
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
+  Checkbox,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -222,13 +223,14 @@ export function PrintQueuePage() {
             .rows.map((r) => (r.original as PrintJob).id);
           const allChecked =
             pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+          const someChecked = pageIds.some((id) => selected.has(id));
           return (
-            <input
+            <Checkbox
               aria-label={t('print.queue.selectPage')}
-              type="checkbox"
-              className="h-4 w-4 cursor-pointer accent-primary"
-              checked={allChecked}
-              onChange={() => {
+              checked={
+                allChecked ? true : someChecked ? 'indeterminate' : false
+              }
+              onCheckedChange={() => {
                 setSelected((prev) => {
                   const next = new Set(prev);
                   if (allChecked) pageIds.forEach((id) => next.delete(id));
@@ -240,12 +242,12 @@ export function PrintQueuePage() {
           );
         },
         cell: ({ row }) => (
-          <input
+          <Checkbox
             aria-label={t('print.queue.selectJob', { id: row.original.id })}
-            type="checkbox"
-            className="h-4 w-4 cursor-pointer accent-primary"
             checked={selected.has(row.original.id)}
-            onChange={(e) => toggleOne(row.original.id, e.target.checked)}
+            onCheckedChange={(checked) =>
+              toggleOne(row.original.id, checked === true)
+            }
             onClick={(e) => e.stopPropagation()}
           />
         ),

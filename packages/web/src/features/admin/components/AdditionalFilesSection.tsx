@@ -6,6 +6,11 @@ import {
   FileDropZone,
   Input,
   QueryErrorState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatBytes } from '@broccoli/web-sdk/utils';
@@ -311,25 +316,30 @@ export function AdditionalFilesSection({
                 </span>
 
                 {/* Language */}
-                <select
-                  aria-label={t('admin.additionalFiles.language')}
-                  value={item.language}
-                  onChange={(e) => {
-                    updateStagedField(item.id, 'language', e.target.value);
-                    defaultLanguageRef.current = e.target.value;
+                <Select
+                  value={item.language || undefined}
+                  onValueChange={(v) => {
+                    updateStagedField(item.id, 'language', v);
+                    defaultLanguageRef.current = v;
                   }}
                   disabled={uploading}
-                  className="h-7 w-28 shrink-0 rounded border border-input bg-transparent px-1.5 text-xs focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
                 >
-                  <option value="">
-                    {t('admin.additionalFiles.language')}
-                  </option>
-                  {languages.map((lang) => (
-                    <option key={lang.id} value={lang.id}>
-                      {lang.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    aria-label={t('admin.additionalFiles.language')}
+                    className="h-8 w-32 shrink-0 text-xs"
+                  >
+                    <SelectValue
+                      placeholder={t('admin.additionalFiles.language')}
+                    />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {languages.map((lang) => (
+                      <SelectItem key={lang.id} value={lang.id}>
+                        {lang.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
 
                 {/* Virtual path */}
                 <Input
@@ -340,7 +350,7 @@ export function AdditionalFilesSection({
                   }
                   placeholder={item.file.name}
                   disabled={uploading}
-                  className="h-7 text-xs flex-1 min-w-0"
+                  className="h-8 text-xs flex-1 min-w-0"
                 />
 
                 {/* Size */}
@@ -354,7 +364,7 @@ export function AdditionalFilesSection({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="h-7 w-7 shrink-0 text-primary hover:text-primary"
+                  className="h-8 w-8 shrink-0 text-primary hover:text-primary"
                   onClick={() => handleUploadSingle(item)}
                   disabled={uploading}
                   title={t('admin.additionalFiles.upload')}

@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
+  Checkbox,
   DataTable,
   type DataTableColumn,
   FilterDropdown,
@@ -107,13 +108,12 @@ export function PairsTable({
             .getRowModel()
             .rows.map((r) => (r.original as Pair).id);
           const all = ids.length > 0 && ids.every((id) => selected.has(id));
+          const some = ids.some((id) => selected.has(id));
           return (
-            <input
+            <Checkbox
               aria-label={t('dolos.pairs.selectPage')}
-              type="checkbox"
-              className="h-4 w-4 cursor-pointer accent-primary"
-              checked={all}
-              onChange={() =>
+              checked={all ? true : some ? 'indeterminate' : false}
+              onCheckedChange={() =>
                 setSelected((prev) => {
                   const next = new Set(prev);
                   for (const id of ids) {
@@ -127,7 +127,7 @@ export function PairsTable({
           );
         },
         cell: ({ row }) => (
-          <input
+          <Checkbox
             aria-label={t('dolos.pairs.selectPair', {
               left: personName(
                 row.original.left_username,
@@ -138,10 +138,10 @@ export function PairsTable({
                 row.original.right_display_name,
               ),
             })}
-            type="checkbox"
-            className="h-4 w-4 cursor-pointer accent-primary"
             checked={selected.has(row.original.id)}
-            onChange={(e) => toggle(row.original.id, e.target.checked)}
+            onCheckedChange={(checked) =>
+              toggle(row.original.id, checked === true)
+            }
           />
         ),
       },

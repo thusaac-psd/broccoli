@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
+import { Button, Checkbox, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { Loader2, RotateCcw } from 'lucide-react';
 
 import type { BulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
@@ -65,13 +65,11 @@ export function BulkRejudgeBar({ bulk }: { bulk: BulkRejudge }) {
         })}
       </span>
       <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={bulk.applyImmediately}
-          onChange={(event) =>
-            bulk.setApplyImmediately(event.currentTarget.checked)
+          onCheckedChange={(checked) =>
+            bulk.setApplyImmediately(checked === true)
           }
-          className="h-4 w-4 rounded border-muted"
         />
         {t('submissions.bulkRejudge.applyImmediately')}
       </label>

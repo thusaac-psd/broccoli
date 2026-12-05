@@ -14,6 +14,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
   Input,
+  NumberInput,
   Select,
   SelectContent,
   SelectItem,
@@ -1757,19 +1758,18 @@ export function SubtaskEditor({
                   <div className="text-[9px] font-bold uppercase tracking-widest opacity-40 block mb-1">
                     {t('ioi.subtask.fieldPoints')}
                   </div>
-                  <Input
+                  <NumberInput
                     aria-label={t('ioi.subtask.fieldPoints')}
-                    type="number"
                     min={0}
                     max={10000}
                     step={1}
                     value={subtask.max_score}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       updateSubtask(idx, {
-                        max_score: parseFloat(e.target.value) || 0,
+                        max_score: v ?? 0,
                       })
                     }
-                    className={cn(monoClass, 'w-20')}
+                    className={cn(monoClass, 'w-24')}
                   />
                 </div>
                 <Button

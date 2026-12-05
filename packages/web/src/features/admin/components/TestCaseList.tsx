@@ -5,6 +5,7 @@ import {
   Badge,
   BulkActionBar,
   Button,
+  Checkbox,
   Input,
   PaginatedList,
   QueryView,
@@ -218,22 +219,22 @@ export function TestCaseList({ problemId }: { problemId: number }) {
                       <thead>
                         <tr className="border-b bg-muted/40">
                           <th className="w-10 px-3 py-2">
-                            <input
-                              type="checkbox"
+                            <Checkbox
                               aria-label={t('admin.testCases.selectAll')}
-                              checked={allPicked}
-                              ref={(el) => {
-                                if (el)
-                                  el.indeterminate =
-                                    pickedHere.length > 0 && !allPicked;
-                              }}
-                              onChange={(e) =>
+                              checked={
+                                allPicked
+                                  ? true
+                                  : pickedHere.length > 0
+                                    ? 'indeterminate'
+                                    : false
+                              }
+                              onCheckedChange={(checked) =>
                                 togglePicked(
                                   testCases.map((tc) => tc.id),
-                                  e.currentTarget.checked,
+                                  checked === true,
                                 )
                               }
-                              className="h-4 w-4 cursor-pointer rounded accent-primary"
+                              className="align-middle"
                             />
                           </th>
                           <th className="px-3 py-2 text-left font-medium text-foreground/80 w-12">
@@ -267,16 +268,15 @@ export function TestCaseList({ problemId }: { problemId: number }) {
                             }`}
                           >
                             <td className="px-3 py-2">
-                              <input
-                                type="checkbox"
+                              <Checkbox
                                 aria-label={t('table.selectRow', {
                                   name: tc.label || `#${tc.id}`,
                                 })}
                                 checked={picked.has(tc.id)}
-                                onChange={(e) =>
-                                  togglePicked([tc.id], e.currentTarget.checked)
+                                onCheckedChange={(checked) =>
+                                  togglePicked([tc.id], checked === true)
                                 }
-                                className="h-4 w-4 cursor-pointer rounded accent-primary"
+                                className="align-middle"
                               />
                             </td>
                             <td className="px-3 py-2 text-muted-foreground">

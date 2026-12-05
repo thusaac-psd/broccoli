@@ -227,7 +227,6 @@ function StartOffsetCell({
       <Input
         autoFocus
         aria-label={label}
-        type="number"
         inputMode="numeric"
         min={0}
         max={1440}
