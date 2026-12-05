@@ -107,8 +107,10 @@ pub(crate) fn handle_use_token(
     // contestant's own window decides (`participant_clock`).
     // Tokens regenerate on the same clock: a pause holds them back, and a
     // late start counts from the contestant's start.
+    // Nobody spends one while their clock stands: a contest pause or one of
+    // theirs alone, as the host refuses a submission then.
     let time = contest::participant_clock(host, contest_id, user_id)?;
-    if info.phase != ContestPhase::Running || !time.within_window() {
+    if info.phase != ContestPhase::Running || !time.may_act() {
         return Ok(PluginHttpResponse::refuse(
             403,
             Refusal::ContestNotRunning,
@@ -357,14 +359,13 @@ pub(crate) fn handle_token_status(
     // offered only in the contestant's own window, as `handle_use_token`
     // spends them.
     let time = contest::participant_clock(host, contest_id, user_id)?;
-    let usable_submissions = if info.phase == ContestPhase::Running
-        && time.within_window()
-        && tokens_enabled(&contest_config)
-    {
-        load_usable_submissions(host, contest_id, user_id, &token_state)?
-    } else {
-        Vec::new()
-    };
+    let usable_submissions =
+        if info.phase == ContestPhase::Running && time.may_act() && tokens_enabled(&contest_config)
+        {
+            load_usable_submissions(host, contest_id, user_id, &token_state)?
+        } else {
+            Vec::new()
+        };
 
     // Query elapsed minutes for regenerating mode
     let elapsed_min = (time.now_elapsed_ms().max(0) / 60_000) as u64;

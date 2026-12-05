@@ -24,6 +24,23 @@ pub struct Model {
     /// How late this contestant starts, in seconds (m0040): they get the
     /// contest's full length from their own start.
     pub start_offset_seconds: i32,
+    /// Extra time this contestant gets at the end, in seconds (m0041).
+    pub extra_seconds: i32,
+    /// This contestant's own pauses, oldest first: the row's copy of
+    /// `contest_participant_pause`, rewritten by its trigger (m0041).
+    #[sea_orm(column_type = "JsonBinary")]
+    pub pauses: broccoli_server_sdk::types::ContestPauses,
+}
+
+impl Model {
+    /// This contestant's own time on top of the contest's clock.
+    pub fn time(&self) -> broccoli_server_sdk::types::ParticipantTime {
+        broccoli_server_sdk::types::ParticipantTime {
+            start_offset_ms: i64::from(self.start_offset_seconds) * 1000,
+            extra_ms: i64::from(self.extra_seconds) * 1000,
+            pauses: self.pauses.0.clone(),
+        }
+    }
 }
 
 impl ActiveModelBehavior for ActiveModel {}

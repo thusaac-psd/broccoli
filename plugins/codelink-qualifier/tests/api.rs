@@ -9,10 +9,11 @@ fn request() -> PluginHttpRequest {
 }
 
 /// The contest's clock, as `contest::clock` reads it: an hour from epoch 0,
-/// never paused.
+/// never paused, nobody started late or given extra time.
 fn queue_clock(host: &Host) {
     host.db.queue_query_result(json!([
-        {"start_ms": 0, "end_ms": 3_600_000, "now_ms": 0, "pauses": []}
+        {"start_ms": 0, "end_ms": 3_600_000, "now_ms": 0, "pauses": [],
+         "latest_lag_ms": 0, "latest_overtime_ms": 0, "held_since_ms": null}
     ]));
 }
 

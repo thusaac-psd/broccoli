@@ -584,9 +584,9 @@ letters. A statement that touches many rows (a scan, the lease refresh) takes
 them in id order with `SKIP LOCKED`, so it never waits on a busy row and never
 deadlocks with a rejudge or a plugin write.
 
-A contest's rows come before its participants' rows. Changing a start offset
-or removing a participant locks the contest row `FOR UPDATE`, then the
-participant's row. A contestant's submission or code run locks the contest
+A contest's rows come before its participants' rows. Changing contestants'
+own time (`services::participant_time`) or removing a participant locks the
+contest row `FOR UPDATE`, then the participants' rows in user id order. A contestant's submission or code run locks the contest
 row `FOR KEY SHARE`, then reads the participant's row `FOR SHARE` to check
 their window again before it writes (`lock_participant_window`). The write's
 foreign key would take the contest row anyway, so taking it first keeps the

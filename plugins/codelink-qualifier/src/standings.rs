@@ -36,20 +36,21 @@ pub struct SubmissionRow {
     pub user_id: i32,
     pub problem_id: i32,
     pub created_ms: i64,
-    /// The contestant's start offset, in seconds.
+    /// The contestant's own time (a late start, extra time, their own
+    /// pauses).
     #[serde(default)]
-    pub start_offset_seconds: i64,
+    pub participant_time: broccoli_server_sdk::types::ParticipantTime,
     pub status: SubmissionLifecycle,
     pub verdict: Option<Verdict>,
 }
 
 impl SubmissionRow {
-    /// The submission on its contestant's clock (the contest's `clock` moved
-    /// by their start offset), or `None` for one made outside the contest's
-    /// length in that time: before their start, or after their end however
-    /// far a pause moved it.
+    /// The submission on its contestant's own clock (the contest's `clock`
+    /// with their own time), or `None` for one made outside their length in
+    /// that time (the contest's and their extra time): before their start, or
+    /// after their end however far a pause moved it.
     pub fn on_clock(self, clock: &broccoli_server_sdk::types::ContestClock) -> Option<Submission> {
-        let clock = clock.with_offset(self.start_offset_seconds * 1000);
+        let clock = clock.for_participant(&self.participant_time);
         let elapsed_ms = clock.elapsed_ms(self.created_ms);
         (0..=clock.duration_ms())
             .contains(&elapsed_ms)
@@ -497,7 +498,7 @@ mod clock_tests {
             user_id: 2,
             problem_id: 3,
             created_ms,
-            start_offset_seconds: 0,
+            participant_time: Default::default(),
             status: SubmissionLifecycle::Judged,
             verdict: Some(Verdict::Accepted),
         }
@@ -541,7 +542,10 @@ mod clock_tests {
         // 30 minutes late: the pause from minute 10 to 30 came before their
         // start, so it moves nothing for them.
         let late = |created_ms| SubmissionRow {
-            start_offset_seconds: 30 * 60,
+            participant_time: broccoli_server_sdk::types::ParticipantTime {
+                start_offset_ms: 30 * 60 * 1000,
+                ..Default::default()
+            },
             ..row(created_ms)
         };
         let clock = paused_clock();

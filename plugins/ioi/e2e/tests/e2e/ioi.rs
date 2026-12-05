@@ -67,9 +67,12 @@ async fn an_on_time_contestant_cannot_spend_a_token_after_their_own_end() {
         .expect("contestant exists")
         .id;
     let res = app
-        .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/participants/{late_id}/start-offset"),
-            &json!({ "start_offset_seconds": 30 * 60 }),
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/time"),
+            &json!({
+                "user_ids": [late_id],
+                "change": { "action": "set_late_start", "seconds": 30 * 60 },
+            }),
             &admin,
         )
         .await;

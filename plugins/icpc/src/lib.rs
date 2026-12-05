@@ -80,9 +80,10 @@ pub(crate) fn standings_restriction(
 /// are read too: they are no try yet, but a board counts them as pending
 /// and a first solve waits for them
 /// (`StandingsSubmission::awaits_result`). Each submission's instant is read
-/// raw, in epoch ms, with its contestant's start offset, and placed on that
-/// contestant's clock in Rust (`ContestClock::with_offset`), so the query
-/// costs the same however often the contest paused.
+/// raw, in epoch ms, and placed on its contestant's own clock in Rust
+/// (`ContestClock::for_participant`, with the contestants timed apart read
+/// once by `contest::participant_times`), so the query costs the same however
+/// often the contest or a contestant paused.
 ///
 /// Only a participant's submissions count: staff may submit to a contest they
 /// manage without being registered (`require_participant_window`), and a
@@ -93,8 +94,7 @@ fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> Str
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                {created} AS created_ms, \
-                cu.start_offset_seconds \
+                {created} AS created_ms \
          FROM submission s \
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
@@ -942,21 +942,21 @@ struct SubmissionFreezeRow {
 #[cfg(any(target_arch = "wasm32", test))]
 fn submission_freeze_columns() -> String {
     use broccoli_server_sdk::contest::{elapsed_ms_sql, participant_elapsed_ms_sql};
+    // The host's batch query joins no registration, so the offset is read
+    // per row; the batch is one page of submissions.
+    let submission_elapsed = format!(
+        "COALESCE((SELECT {} FROM contest_user cu \
+           WHERE cu.contest_id = c.id AND cu.user_id = s.user_id), {})",
+        participant_elapsed_ms_sql("c", "cu", "s.created_at"),
+        elapsed_ms_sql("c", "s.created_at"),
+    );
     format!(
         // raw-contest-time: the freeze window's fixed key in the reveal record, which a pause must not move; the cut itself reads the clock.
         "EXTRACT(EPOCH FROM c.start_time) * 1000 AS start_epoch_ms, \
          EXTRACT(EPOCH FROM (c.end_time - c.start_time)) * 1000 AS duration_ms, \
          {} AS now_elapsed_ms, \
-         {} AS submission_elapsed_ms",
+         {submission_elapsed} AS submission_elapsed_ms",
         elapsed_ms_sql("c", "NOW()"),
-        // The host's batch query joins no registration, so the offset is
-        // read per row; the batch is one page of submissions.
-        participant_elapsed_ms_sql(
-            "c",
-            "(SELECT cu.start_offset_seconds FROM contest_user cu \
-              WHERE cu.contest_id = c.id AND cu.user_id = s.user_id)",
-            "s.created_at"
-        ),
     )
 }
 
@@ -1398,8 +1398,8 @@ fn load_participants(
 
 /// Every contest submission, or only `only_user`'s, including those still
 /// being judged (`board_submissions_sql`), each placed on its contestant's
-/// own clock: `clock`, the contest's clock read once by the caller, moved by
-/// the contestant's start offset.
+/// own clock: `clock`, the contest's clock read once by the caller, with the
+/// contestant's own time.
 #[cfg(target_arch = "wasm32")]
 fn load_submissions(
     host: &Host,
@@ -1415,7 +1415,6 @@ fn load_submissions(
         status: SubmissionLifecycle,
         verdict: Option<Verdict>,
         created_ms: i64,
-        start_offset_seconds: i64,
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
@@ -1426,6 +1425,12 @@ fn load_submissions(
     };
     let sql = board_submissions_sql(&contest_id_placeholder, &submission_user_filter);
     let rows: Vec<CurrentSubmission> = host.db.query_with_args(&sql, &p.into_args())?;
+    let own_times = broccoli_server_sdk::contest::participant_times(host, contest_id)?;
+    let own_clocks: std::collections::HashMap<i32, broccoli_server_sdk::types::ContestClock> =
+        own_times
+            .iter()
+            .map(|(user_id, time)| (*user_id, clock.for_participant(time)))
+            .collect();
     Ok(rows
         .into_iter()
         .map(|row| StandingsSubmission {
@@ -1434,8 +1439,9 @@ fn load_submissions(
             problem_id: row.problem_id,
             verdict: row.verdict,
             status: row.status.as_str().to_owned(),
-            elapsed_ms: clock
-                .with_offset(row.start_offset_seconds * 1000)
+            elapsed_ms: own_clocks
+                .get(&row.user_id)
+                .unwrap_or(clock)
                 .elapsed_ms(row.created_ms)
                 .max(0),
         })

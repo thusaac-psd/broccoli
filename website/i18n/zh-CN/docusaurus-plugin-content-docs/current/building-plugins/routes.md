@@ -111,7 +111,7 @@ fn handle_submission_status(
 
 `RouteContest` 包含 `id`、`contest_type`、`is_public`、`participant`（调用者是否已报名）和 `phase`。`phase` 是服务器的 `ContestPhase`：`Unactivated`、`Upcoming`、`Running`、`Ended` 或 `Deactivated`。直接与其比较，或使用 `has_started()`、`has_ended()` 以及供排行榜使用的 `stage()`（`"before"`、`"during"`、`"after"`）。不要在自己的 SQL 中根据 `start_time` 和 `end_time` 计算阶段。
 
-`phase` 是整场比赛的阶段。它会保持 `Running`，直到最晚开始的选手结束，因此按时开始的选手可能已过了自己的结束时间，而阶段仍在进行中。选手为自己执行的操作（使用令牌、领取某样东西）还要按他自己的时间窗口把关：`contest::participant_clock(host, contest_id, user_id)?.within_window()`。
+`phase` 是整场比赛的阶段。它会保持 `Running`，直到最后一位选手结束（延后开始、延长了时间或被单独暂停的选手），因此按时开始的选手可能已过了自己的结束时间，而阶段仍在进行中。选手为自己执行的操作（使用令牌、领取某样东西）还要像宿主检查提交那样按他自己的计时把关：`contest::participant_clock(host, contest_id, user_id)?.may_act()` 在他自己的时间窗口内、且比赛和他本人都未暂停时为真。
 
 在未声明 `contest` 的路由上调用 `req.contest()` 属于插件缺陷，请求会以内部错误失败。
 
@@ -232,32 +232,32 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 - `contest::clock(host, contest_id)` 用一条语句读取比赛时钟和数据库时钟的当前时间。其 `now_elapsed_ms()` 是当前的比赛时间，`clock.elapsed_ms(t)` 是时刻 `t` 的比赛时间，`clock.duration_ms()` 是比赛时长，`wall_ms(t)` 是比赛时间到达 `t` 的时刻（即封榜在挂钟上的开始时刻），`clock.end_at_ms(now)` 是比赛的结束时刻。
 - `contest::instant_ms_sql("s.created_at")` 是某个时刻的纪元毫秒数，取整方式与时钟相同。
 - `contest::elapsed_ms_sql("c", "s.created_at")` 是提交的比赛时间（毫秒）的 SQL 表达式，已扣除此前的暂停。
-- `contest::participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at")` 是同一时间在选手自己计时上的值：组织者可以让选手延后开始，其时间从他自己的开始时间算起，只扣除他开始之后的暂停。
+- `contest::participant_elapsed_ms_sql("c", "cu", "s.created_at")` 是同一时间在选手自己计时上的值，读取他的报名记录 `cu`（`LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id`）：组织者可以给选手延后开始、延长时间或单独暂停，其时间从他自己的开始时间算起，扣除他开始之后的暂停（整场的和他自己的）。延长时间只推迟结束时间，不改变比赛时间。
 - `contest::end_ms_sql("c", "NOW()")` 是比赛结束时刻（纪元毫秒）的 SQL 表达式，已顺延至今为止的每次暂停。凡是在比赛结束时关闭的东西，都与它比较。
-- `contest::participant_clock(host, contest_id, user_id)` 是某位选手从自己开始时间起的时钟；`clock.with_offset(ms)` 把比赛时钟换成延后 `ms` 毫秒开始的选手的时钟。
-- `time.settled_elapsed_ms()` 是此刻所有选手自己的计时都已经过的比赛时间，即当前比赛时间减去最大的延后开始时间。按比赛时间排名、而更晚开始的选手仍可能超过的结果（首杀），要等到它不晚于这个时间才显示。
-- `contest::closes_ms_sql("c", "NOW()")` 是比赛对最晚开始的选手结束的时刻，即 `end_ms_sql` 再加上最大的延后开始时间。凡是在还有人比赛时保持开放的东西，都与它比较。
+- `contest::participant_clock(host, contest_id, user_id)` 是某位选手从自己的开始到自己的结束的时钟。`contest::participant_times(host, contest_id)` 读取所有单独调整过时间的选手各自的时间（`ParticipantTime`），`clock.for_participant(&time)` 把比赛时钟换成其中一位的时钟。
+- `time.settled_elapsed_ms()` 是此刻所有选手自己的计时都已经过的比赛时间。按比赛时间排名、而单独调整过时间的选手仍可能超过的结果（一血），要等到它不晚于这个时间才显示。
+- `contest::closes_ms_sql("c", "NOW()")` 和 `time.closes_at_ms()` 是比赛对最后一位选手结束的时刻：`end_ms_sql` 再加上选手超出它的最长时间，以及仍在进行的单独暂停。凡是在还有人比赛时保持开放的东西，都与它比较。
 
-凡是放在选手时间上的东西（罚时、解题时间、比较先后、封榜划分），都放在选手自己的时钟上。延后开始的选手从自己的开始时间算起，只扣除他开始之后的暂停。
+凡是放在选手时间上的东西（罚时、解题时间、比较先后、封榜划分），都放在选手自己的时钟上。
 
-排行榜会读取比赛的全部提交。在排行榜上，用 `instant_ms_sql` 选取时刻，用 `LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id` 选取选手的延后开始时间，只读取一次时钟，再在 Rust 中用 `clock.with_offset(offset_seconds * 1000)` 换算每一行。`elapsed_ms_sql` 在每一行上都要读取比赛的暂停记录，暂停之后排行榜的开销会成倍增加。比赛时间不会倒退，所以在同一名选手的提交之内，对时刻做聚合得到的结果相同：取 `MIN(created_ms)` 再换算，并按时刻排序。跨选手比较时，要按各自的已用时间排序，而不是按时刻：延后开始的选手可能在挂钟上更晚、在自己的时钟上却更早地通过，所以一血和同分时的先后都按已用时间判定。只涉及少量行的查询仍可使用这些 SQL 表达式。
+排行榜会读取比赛的全部提交。在排行榜上，用 `instant_ms_sql` 选取时刻，只读取一次时钟和 `participant_times`，再在 Rust 中把每一行放到其选手的时钟上换算。`elapsed_ms_sql` 在每一行上都要读取比赛的暂停记录，暂停之后排行榜的开销会成倍增加。比赛时间不会倒退，所以在同一名选手的提交之内，对时刻做聚合得到的结果相同：取 `MIN(created_ms)` 再换算，并按时刻排序。跨选手比较时，要按各自的已用时间排序，而不是按时刻：延后开始的选手可能在挂钟上更晚、在自己的时钟上却更早地通过，所以一血和同分时的先后都按已用时间判定。只涉及少量行的查询仍可使用这些 SQL 表达式。
 
 它们都遵循同一条规则 `broccoli_server_sdk::types::ContestClock`，宿主自己的提交窗口也使用它，因此插件与宿主的结果精确到毫秒一致。插件若自己读取比赛原始的 `start_time` 或 `end_time`，仓库检查 `contest_clock` 会报错。
 
 ```rust
 let sql = format!(
-    "SELECT s.user_id, {at} AS created_ms, \
-            COALESCE(cu.start_offset_seconds, 0) AS offset_seconds \
-     FROM submission s LEFT JOIN contest_user cu \
-       ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
+    "SELECT s.user_id, {at} AS created_ms FROM submission s \
      WHERE s.contest_id = {id} ORDER BY s.created_at, s.id",
     at = contest::instant_ms_sql("s.created_at"),
     id = p.bind(contest_id),
 );
 let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
 let time = contest::clock(host, contest_id)?;
+let own_times = contest::participant_times(host, contest_id)?;
 for row in &rows {
-    let own = time.clock.with_offset(row.offset_seconds * 1000);
+    let own = own_times
+        .get(&row.user_id)
+        .map_or(time.clock.clone(), |t| time.clock.for_participant(t));
     let elapsed_ms = own.elapsed_ms(row.created_ms);
     // 按 elapsed_ms 排名
 }

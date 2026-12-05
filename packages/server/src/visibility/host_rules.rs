@@ -188,7 +188,9 @@ pub(crate) fn contest_state(c: &contest::Model) -> u64 {
         c.start_time,
         c.end_time,
         &c.pauses,
-        c.max_start_offset_seconds,
+        c.latest_lag_ms,
+        c.latest_overtime_ms,
+        c.held_since_ms,
     )
         .hash(&mut h);
     (c.is_public, c.submissions_visible).hash(&mut h);
@@ -410,19 +412,35 @@ pub(crate) async fn host_decide<C: sea_orm::ConnectionTrait>(
     // only for contests where `check_contest_access_decision` needs it - see the
     // module docs' "Batching" section for why narrowing this to rule 4's
     // needs alone would be wrong for rule 6.
-    let member_of: HashSet<i32> = match subject.user_id {
-        Some(uid) if !contests.is_empty() => contest_user::Entity::find()
-            .filter(contest_user::Column::UserId.eq(uid))
-            .filter(
-                contest_user::Column::ContestId.is_in(contests.keys().copied().collect::<Vec<_>>()),
-            )
-            .all(db)
-            .await?
-            .into_iter()
-            .map(|cu| cu.contest_id)
-            .collect(),
-        _ => HashSet::new(),
+    let registrations: Vec<contest_user::Model> = match subject.user_id {
+        Some(uid) if !contests.is_empty() => {
+            contest_user::Entity::find()
+                .filter(contest_user::Column::UserId.eq(uid))
+                .filter(
+                    contest_user::Column::ContestId
+                        .is_in(contests.keys().copied().collect::<Vec<_>>()),
+                )
+                .all(db)
+                .await?
+        }
+        _ => Vec::new(),
     };
+    let member_of: HashSet<i32> = registrations.iter().map(|cu| cu.contest_id).collect();
+    // A contestant who starts late reads none of the contest's problems
+    // before their own start: they get the full length from it, and no
+    // reading time before it that others did not get.
+    let own_start_ms: HashMap<i32, i64> = registrations
+        .iter()
+        .filter(|cu| cu.start_offset_seconds != 0)
+        .filter_map(|cu| {
+            contests.get(&cu.contest_id).map(|c| {
+                (
+                    cu.contest_id,
+                    c.start_time.timestamp_millis() + i64::from(cu.start_offset_seconds) * 1000,
+                )
+            })
+        })
+        .collect();
     if subject.user_id.is_some() {
         scopes
             .participation
@@ -462,6 +480,7 @@ pub(crate) async fn host_decide<C: sea_orm::ConnectionTrait>(
         now,
         contests,
         member_of,
+        own_start_ms,
         problem_in_contest,
         submissions,
         problems,
@@ -480,6 +499,9 @@ struct BatchFacts<'a> {
     contests: HashMap<i32, contest::Model>,
     /// The contests among `contests` the subject is registered in.
     member_of: HashSet<i32>,
+    /// The subject's own start, epoch ms, in each contest where they start
+    /// late.
+    own_start_ms: HashMap<i32, i64>,
     /// `(contest_id, problem_id)` links among the batch's scoped problems.
     problem_in_contest: HashSet<(i32, i32)>,
     submissions: HashMap<i32, submission::Model>,
@@ -547,6 +569,17 @@ impl BatchFacts<'_> {
         }
     }
 
+    /// Whether the subject starts `contest` late and their own start has not
+    /// come: its problems stay closed to them until it does, as they do to
+    /// everyone before the contest starts. `contest:manage` never waits.
+    fn before_own_start(&self, contest: &contest::Model) -> bool {
+        !self.subject.has_permission(perm::CONTEST_MANAGE)
+            && self
+                .own_start_ms
+                .get(&contest.id)
+                .is_some_and(|start| self.now.timestamp_millis() < *start)
+    }
+
     /// Mirrors `get_contest`'s gate (`find_contest` + `check_contest_access_decision`
     /// only - no `require_contest_started`).
     fn decide_contest(&self, id: i32) -> Decision {
@@ -583,6 +616,11 @@ impl BatchFacts<'_> {
             return Decision::Deny;
         }
         if self.require_contest_started_window_decision(c).is_denied() {
+            return Decision::Deny;
+        }
+        // A submission before the contestant's own start is refused by the
+        // participant window check, with its own error.
+        if action != Action::Submit && self.before_own_start(c) {
             return Decision::Deny;
         }
         if self.problem_in_contest.contains(&(cid, problem_id)) {
@@ -645,7 +683,7 @@ impl BatchFacts<'_> {
         let started: Vec<&contest::Model> = candidate_contest_ids
             .iter()
             .filter_map(|cid| self.contests.get(cid))
-            .filter(|c| contest_phase(c, self.now).has_started())
+            .filter(|c| contest_phase(c, self.now).has_started() && !self.before_own_start(c))
             .collect();
         if started.iter().any(|c| c.is_public) {
             return Decision::Allow;
@@ -813,7 +851,9 @@ mod tests {
             show_participants_list: true,
             contest_type: None,
             pauses: Default::default(),
-            max_start_offset_seconds: 0,
+            latest_lag_ms: 0,
+            latest_overtime_ms: 0,
+            held_since_ms: None,
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -826,6 +866,8 @@ mod tests {
             user_id,
             registered_at: now(),
             start_offset_seconds: 0,
+            extra_seconds: 0,
+            pauses: Default::default(),
             room: None,
             seat: None,
         }
