@@ -17,8 +17,8 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
+  BulkActionBar,
   Button,
-  type ConfirmOptions,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -48,6 +48,7 @@ import {
 import {
   Armchair,
   Check,
+  Clock,
   Download,
   FileSpreadsheet,
   Search,
@@ -60,6 +61,12 @@ import {
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import {
+  AdjustTimeDialog,
+  type ParticipantTime,
+  ParticipantTimeCell,
+  TimeLogTab,
+} from '@/features/admin/components/ParticipantTime';
 import {
   BulkUsersError,
   bulkUsersProblem,
@@ -148,7 +155,7 @@ async function fetchUsersNamed(apiClient: ApiClient, usernames: string[]) {
 
 // -- Enrolled Participants Tab --
 
-type RosterItem = ParticipantItem & { start_offset_seconds?: number | null };
+type RosterItem = ParticipantItem & { time?: ParticipantTime | null };
 
 async function fetchRoster(
   apiClient: ApiClient,
@@ -169,101 +176,6 @@ async function fetchRoster(
   return data;
 }
 
-/**
- * A participant's start offset, edited in place: the minutes they start
- * late, set on Enter or when the field loses focus after a confirmation,
- * dropped on Escape. The server refuses a change once the participant has
- * submitted or run code, or once the contest has ended.
- */
-function StartOffsetCell({
-  contestId,
-  participant,
-  confirm,
-  onSaved,
-}: {
-  contestId: number;
-  participant: RosterItem;
-  confirm: (options: ConfirmOptions) => void;
-  onSaved: () => void;
-}) {
-  const { t } = useTranslation();
-  const apiClient = useApiClient();
-  const minutes = Math.round((participant.start_offset_seconds ?? 0) / 60);
-  const [draft, setDraft] = useState<string | null>(null);
-
-  function save(value: string) {
-    setDraft(null);
-    const next = Math.round(Number(value));
-    if (!Number.isFinite(next) || next < 0 || next === minutes) {
-      return;
-    }
-    confirm({
-      title: t('admin.participants.startOffsetConfirm', {
-        username: participant.username,
-        minutes: String(next),
-      }),
-      description: t('admin.participants.startOffsetConfirmHint'),
-      confirmLabel: t('admin.participants.startOffsetSave'),
-      failureMessage: t('toast.participant.startOffsetError'),
-      onConfirm: async () => {
-        const { error } = await apiClient.PUT(
-          '/contests/{id}/participants/{user_id}/start-offset',
-          {
-            params: { path: { id: contestId, user_id: participant.user_id } },
-            body: { start_offset_seconds: next * 60 },
-          },
-        );
-        if (error) throw error;
-        onSaved();
-      },
-    });
-  }
-
-  const label = t('admin.participants.startOffsetEdit', {
-    username: participant.username,
-  });
-  if (draft !== null) {
-    return (
-      <Input
-        autoFocus
-        aria-label={label}
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={1440}
-        step={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => save(draft)}
-        onKeyDown={(e) => {
-          // The confirmation takes focus as it opens: without
-          // preventDefault the same Enter would press its first button.
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            save(draft);
-          }
-          if (e.key === 'Escape') setDraft(null);
-        }}
-        className="h-7 w-20 text-sm tabular-nums"
-      />
-    );
-  }
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={() => setDraft(String(minutes))}
-      className="rounded px-1.5 py-0.5 tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-    >
-      {minutes > 0
-        ? t('admin.participants.startOffsetMinutes', {
-            minutes: String(minutes),
-          })
-        : '—'}
-    </button>
-  );
-}
-
 function EnrolledTab({ contest }: { contest: ContestSummary }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
@@ -272,11 +184,26 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
   // Under the contest's participants, so whatever changes them (a seat, a
   // seat plan, an enrollment) refreshes the roster.
   const rosterKey = ['contest-participants', contest.id, 'roster'] as const;
+  // Rows picked for a change to many contestants' time, kept across pages.
+  const [selected, setSelected] = useState<Map<number, RosterItem>>(
+    () => new Map(),
+  );
+  const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
 
   const refresh = () => {
     void queryClient.invalidateQueries({
       queryKey: ['contest-participants', contest.id],
     });
+  };
+
+  /** The roster rows on the pages already fetched, by user id. */
+  const rosterRows = () => {
+    const rows = new Map<number, RosterItem>();
+    for (const [, page] of queryClient.getQueriesData<{ data: RosterItem[] }>({
+      queryKey: rosterKey,
+    }))
+      for (const row of page?.data ?? []) rows.set(row.user_id, row);
+    return rows;
   };
 
   function handleRemove(userId: number, username: string) {
@@ -329,15 +256,13 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
       ),
     },
     {
-      accessorKey: 'start_offset_seconds',
-      header: t('admin.participants.startOffset'),
-      sortKey: 'start_offset_seconds',
+      id: 'time',
+      header: t('admin.participants.time.column'),
+      sortKey: 'extra_seconds',
       cell: ({ row }) => (
-        <StartOffsetCell
-          contestId={contest.id}
+        <ParticipantTimeCell
           participant={row.original}
-          confirm={confirm}
-          onSaved={refresh}
+          onAdjust={() => setAdjusting([row.original])}
         />
       ),
     },
@@ -376,13 +301,69 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
       <DataTable
         columns={columns}
         queryKey={rosterKey}
-        fetchFn={(api, params) => fetchRoster(api, contest.id, params)}
+        fetchFn={async (api, params) => {
+          const page = await fetchRoster(api, contest.id, params);
+          // A picked row keeps the time it was picked with up to date.
+          setSelected((prev) => {
+            if (prev.size === 0) return prev;
+            const next = new Map(prev);
+            for (const row of page.data)
+              if (next.has(row.user_id)) next.set(row.user_id, row);
+            return next;
+          });
+          return page;
+        }}
+        selection={{
+          getRowId: (row) => row.user_id,
+          selected: new Set(selected.keys()),
+          onSelectedChange: (ids) => {
+            setSelected((prev) => {
+              const next = new Map<number, RosterItem>();
+              for (const id of ids) {
+                const row =
+                  prev.get(Number(id)) ?? rosterRows().get(Number(id));
+                if (row) next.set(Number(id), row);
+              }
+              return next;
+            });
+          },
+        }}
+        rowLabel={(row) => row.username}
+        bulkBar={
+          selected.size > 0 ? (
+            <BulkActionBar
+              selectedCount={selected.size}
+              onClear={() => setSelected(new Map())}
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAdjusting([...selected.values()])}
+              >
+                <Clock className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.participants.time.adjustSelected')}
+              </Button>
+            </BulkActionBar>
+          ) : null
+        }
         searchable
         searchPlaceholder={t('admin.participants.searchEnrolled')}
         defaultPerPage={20}
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
         emptyMessage={t('admin.participants.empty')}
+      />
+      <AdjustTimeDialog
+        contestId={contest.id}
+        participants={adjusting ?? []}
+        open={adjusting !== null}
+        onOpenChange={(open) => {
+          if (!open) setAdjusting(null);
+        }}
+        onDone={() => {
+          setSelected(new Map());
+          refresh();
+        }}
       />
       {confirmDialog}
     </>
@@ -1791,7 +1772,13 @@ function SeatsTab({
 
 // -- Main Dialog --
 
-export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
+export type ParticipantsTab =
+  | 'enrolled'
+  | 'add'
+  | 'bulk'
+  | 'csv'
+  | 'seats'
+  | 'time';
 
 export function ManageParticipantsDialog({
   contest,
@@ -1866,6 +1853,10 @@ export function ManageParticipantsDialog({
                   <Armchair className="h-3.5 w-3.5 mr-1.5" />
                   {t('admin.participants.tabSeats')}
                 </TabsTrigger>
+                <TabsTrigger value="time" className="flex-1 text-xs sm:text-sm">
+                  <Clock className="h-3.5 w-3.5 mr-1.5" />
+                  {t('admin.participants.tabTime')}
+                </TabsTrigger>
               </TabsList>
 
               <TabsContent
@@ -1898,6 +1889,13 @@ export function ManageParticipantsDialog({
                 className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
               >
                 <SeatsTab contest={contest} participants={participants} />
+              </TabsContent>
+
+              <TabsContent
+                value="time"
+                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
+              >
+                <TimeLogTab contestId={contest.id} />
               </TabsContent>
             </Tabs>
           )}

@@ -397,6 +397,7 @@ test('a refusal for a pause or a plugin outage asks for the contest to be read a
     'CONTEST_PAUSED',
     'CONTEST_TYPE_DISABLED',
     'CONTEST_TYPE_UNAVAILABLE',
+    'PARTICIPANT_PAUSED',
     'PLUGIN_DISABLED',
     'PLUGIN_NOT_LOADED',
     'PLUGIN_NOT_LOADED_HERE',

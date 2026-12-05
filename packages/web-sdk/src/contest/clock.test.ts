@@ -121,3 +121,40 @@ test('an on-time contestant past their own end reads ended while a later starter
     progress: 290 / 300,
   });
 });
+
+test('extra time moves only the contestant end, and their progress runs over their own length', () => {
+  const window = { starts_at: at(0), ends_at: at(330), extra_ms: 30 * MIN };
+  assert.deepEqual(
+    contestCountdown(contest('running', 0), start + 165 * MIN, window),
+    { kind: 'running', remainingMs: 165 * MIN, progress: 0.5 },
+  );
+  assert.equal(
+    submitClosesAt(contest('running', 0), window),
+    start + 330 * MIN,
+  );
+});
+
+test('a pause of their own stops their countdown and leaves Submit to the server', () => {
+  const window = {
+    starts_at: at(0),
+    ends_at: at(300),
+    paused_since: at(100),
+  };
+  assert.deepEqual(
+    contestCountdown(contest('running', 0), start + 140 * MIN, window),
+    { kind: 'paused', remainingMs: 200 * MIN, progress: 1 / 3 },
+  );
+  assert.equal(submitClosesAt(contest('running', 0), window), null);
+});
+
+test('their own pause and the contest pause stop the clock at the earlier of the two', () => {
+  const window = {
+    starts_at: at(0),
+    ends_at: at(300),
+    paused_since: at(120),
+  };
+  assert.deepEqual(
+    contestCountdown(contest('running', 0, 100), start + 140 * MIN, window),
+    { kind: 'paused', remainingMs: 200 * MIN, progress: 1 / 3 },
+  );
+});

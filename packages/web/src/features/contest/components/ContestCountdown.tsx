@@ -50,8 +50,9 @@ function useCountdownData(contestId: number) {
   if (!contest) return null;
 
   // The server's phase, and its timeline with every pause; `useContestInfo`
-  // asks again once the phase is due to change. A contestant who starts
-  // late counts down their own window.
+  // asks again once the phase is due to change. A contestant timed apart
+  // from the contest (a late start, extra time, a pause of their own) counts
+  // down their own window.
   const countdown = contestCountdown(contest, now, ownWindow);
   const phase = countdown.kind;
   const tl = getTimeLeft(
@@ -104,6 +105,12 @@ export function ContestCountdown() {
           {phaseLabel}
         </span>
       </div>
+
+      {active && ownWindow?.paused_since && (
+        <p className="text-sm text-destructive">
+          {t('countdown.pausedForYou')}
+        </p>
+      )}
 
       {!active ? (
         <p className="text-sm text-muted-foreground">
@@ -174,6 +181,13 @@ export function ContestCountdown() {
           </span>
           <Timestamp value={ownWindow?.ends_at ?? contest.timeline.ends_at} />
         </div>
+        {!!ownWindow?.extra_ms && (
+          <div>
+            {t('countdown.extraTime', {
+              minutes: String(Math.round(ownWindow.extra_ms / 60_000)),
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

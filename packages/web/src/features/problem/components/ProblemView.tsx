@@ -439,15 +439,14 @@ export default function ProblemView({
   const latestSubmission = latestEntry?.submission ?? null;
   const isSubmitting = submissions.isAnySubmitting;
   // The server refuses a contest submission or test run after the
-  // contest's end, or the viewer's own when they start late, unless they
-  // manage the contest.
+  // contest's end, or the viewer's own when an organizer timed them apart
+  // from it, unless they manage the contest.
   const submitEndsAt =
     contest && !user?.permissions.includes(CONTEST_MANAGE)
       ? submitClosesAt(contest, myWindow)
       : null;
-  // A contestant who starts late sees the problems from the contest's
-  // start, but the server refuses their submissions and test runs until
-  // their own.
+  // A contestant who starts late reads no problem before their own start;
+  // a page already open then waits for it to open Submit and Run.
   const submitOpensAt =
     myWindow && !user?.permissions.includes(CONTEST_MANAGE)
       ? Date.parse(myWindow.starts_at)

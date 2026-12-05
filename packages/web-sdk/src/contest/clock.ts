@@ -13,13 +13,34 @@ export interface ContestClockInputs {
 }
 
 /**
- * A contestant's own window, when they start late
- * (`ContestUserContextResponse.window`): their start, and their end with
- * every finished pause after it.
+ * A contestant's own window, when they are timed apart from the contest
+ * (`ContestUserContextResponse.window`): a late start, extra time, or a
+ * pause of their own. Their start, their end with their extra time and every
+ * finished pause after their start, and since when an organizer has paused
+ * them alone while they are.
  */
 export interface ContestWindowInputs {
   starts_at: string;
   ends_at: string;
+  paused_since?: string | null;
+  /** Their extra time, in milliseconds (`extra_seconds` of the same response). */
+  extra_ms?: number;
+}
+
+/**
+ * When the contestant's clock stopped, in epoch milliseconds, while it is
+ * stopped: the earlier of the contest's pause and their own, never before
+ * their start. `null` while it runs.
+ */
+function stoppedAt(
+  contest: ContestClockInputs,
+  window: ContestWindowInputs,
+): number | null {
+  const starts = [contest.timeline.paused_since, window.paused_since]
+    .filter((at): at is string => !!at)
+    .map((at) => Date.parse(at));
+  if (starts.length === 0) return null;
+  return Math.max(Math.min(...starts), Date.parse(window.starts_at));
 }
 
 /**
@@ -75,10 +96,10 @@ export function contestCountdown(
 }
 
 /**
- * The countdown of a contestant who starts late: to their own start, then
- * to their own end, which a pause stops as it stops everyone's. The
- * contest's phase still bounds it: nothing runs before the contest starts or
- * after it closes.
+ * The countdown of a contestant timed apart from the contest: to their own
+ * start, then to their own end, which the contest's pause and a pause of
+ * their own both stop. The contest's phase still bounds it: nothing runs
+ * before the contest starts or after it closes.
  */
 function ownCountdown(
   contest: ContestClockInputs,
@@ -91,25 +112,27 @@ function ownCountdown(
     return { kind: 'upcoming', remainingMs: startMs - nowMs };
   const durationMs =
     Date.parse(contest.end_time) - Date.parse(contest.start_time);
-  const pausedSince = contest.timeline.paused_since;
+  // Their own length: the contest's and their extra time.
+  const ownDurationMs = durationMs + (window.extra_ms ?? 0);
+  const stopped = stoppedAt(contest, window);
   const remainingMs = Math.max(
     0,
-    Date.parse(window.ends_at) -
-      (pausedSince ? Math.max(Date.parse(pausedSince), startMs) : nowMs),
+    Date.parse(window.ends_at) - (stopped ?? nowMs),
   );
-  if (remainingMs === 0 && !pausedSince) return { kind: 'ended' };
+  if (remainingMs === 0 && stopped === null) return { kind: 'ended' };
   const progress =
-    durationMs > 0
-      ? Math.min(1, Math.max(0, (durationMs - remainingMs) / durationMs))
+    ownDurationMs > 0
+      ? Math.min(1, Math.max(0, (ownDurationMs - remainingMs) / ownDurationMs))
       : 1;
-  return pausedSince
+  return stopped !== null
     ? { kind: 'paused', remainingMs, progress }
     : { kind: 'running', remainingMs, progress };
 }
 
 /**
  * When a contestant's Submit closes, in epoch milliseconds: the contest's
- * end with every pause so far, or their own when they start late. `null` while it is paused, since the pause
+ * end with every pause so far, or their own when they are timed apart from
+ * it. `null` while the contest or they alone are paused, since the pause
  * moves the end with it; Submit stays open and the server's refusal during
  * the pause says why, so a resume reopens it without waiting for the page
  * to hear of it.
@@ -118,6 +141,6 @@ export function submitClosesAt(
   contest: ContestClockInputs,
   window?: ContestWindowInputs | null,
 ): number | null {
-  if (contest.timeline.paused_since) return null;
+  if (contest.timeline.paused_since || window?.paused_since) return null;
   return Date.parse((window ?? contest.timeline).ends_at);
 }
