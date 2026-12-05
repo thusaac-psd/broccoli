@@ -531,7 +531,25 @@ jobs:
             type=gha,scope=images-${{ matrix.name == 'server' && 'server' || 'worker' }}
           cache-to: type=gha,scope=${{ matrix.name }},mode=max
 
+      # Trivy downloads every layer again, and a dropped connection fails the
+      # scan with no finding. The second attempt runs only after a failed
+      # first, so a real finding still fails both.
       - name: Trivy vulnerability scan linux/amd64
+        id: trivy
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+          format: table
+
+      - name: Trivy vulnerability scan linux/amd64 (second attempt)
+        if: steps.trivy.outcome == 'failure'
         # A dry run reports what the scan finds without stopping the bundle
         # and smoke test behind it, so one run shows every problem.
         continue-on-error: ${{ env.DRY_RUN == 'true' }}
@@ -542,6 +560,7 @@ jobs:
           image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore
           exit-code: "1"
           format: table
 

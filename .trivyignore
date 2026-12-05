@@ -6,3 +6,9 @@
 # its dependency tree has no openssl-sys or native-tls (openssl-probe only
 # looks for the CA certificate files).
 CVE-2026-84782
+
+# lopdf 0.31 (stack overflow parsing deeply nested PDF objects), pulled in by
+# printpdf 0.7 in plugins/print/client. The print client only writes PDFs
+# (printpdf::PdfDocument::new) and never parses one, and the server image
+# carries only its Cargo.lock. Fixed by moving to a printpdf on lopdf >= 0.42.
+GHSA-6fj4-rcr3-r7rr
