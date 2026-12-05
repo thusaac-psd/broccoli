@@ -20,7 +20,7 @@ export function VenuesPage() {
     <PageLayout
       pageId="balloons-venues"
       title={t('balloons.venues.title')}
-      contentClassName="mx-auto flex w-full max-w-4xl flex-col gap-3"
+      contentClassName="flex flex-col gap-3"
     >
       <QueryView
         query={query}

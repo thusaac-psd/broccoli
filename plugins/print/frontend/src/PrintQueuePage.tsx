@@ -21,6 +21,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  PageLayout,
   Select,
   SelectContent,
   SelectItem,
@@ -631,11 +632,7 @@ export function PrintQueuePage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-7xl p-4 sm:p-6 space-y-4">
-      <h1 className="text-xl font-semibold tracking-tight text-foreground md:text-2xl">
-        {t('print.queue.title')}
-      </h1>
-
+    <PageLayout pageId="print-queue" title={t('print.queue.title')}>
       <Tabs defaultValue="jobs" className="space-y-3">
         <TabsList>
           <TabsTrigger value="jobs">{t('print.queue.tab.jobs')}</TabsTrigger>
@@ -834,6 +831,6 @@ export function PrintQueuePage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </PageLayout>
   );
 }

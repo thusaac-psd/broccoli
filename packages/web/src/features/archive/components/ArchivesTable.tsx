@@ -18,7 +18,7 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { formatBytes } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { Download, Trash2, TriangleAlert } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -28,7 +28,6 @@ import {
   downloadArchive,
   fetchArchives,
 } from '@/features/archive/api/archives';
-import { NewArchiveDialog } from '@/features/archive/components/NewArchiveDialog';
 
 /** How many contest titles a row names before "+N more". */
 const SHOWN_CONTESTS = 2;
@@ -178,7 +177,6 @@ export function ArchivesTable() {
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirmDialog();
-  const [creating, setCreating] = useState(false);
   // Poll only while an export is queued or running.
   const [active, setActive] = useState(false);
   const fetchPage = useCallback(
@@ -240,18 +238,7 @@ export function ArchivesTable() {
         defaultPerPage={20}
         emptyMessage={t('archives.empty')}
         pollEveryMs={active ? 3000 : undefined}
-        toolbar={
-          <Button
-            size="sm"
-            className="ml-auto"
-            onClick={() => setCreating(true)}
-          >
-            <Plus className="h-4 w-4 mr-1" />
-            {t('archives.new')}
-          </Button>
-        }
       />
-      <NewArchiveDialog open={creating} onOpenChange={setCreating} />
       {confirmDialog}
     </>
   );
