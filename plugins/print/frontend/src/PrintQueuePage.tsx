@@ -10,6 +10,7 @@ import {
   useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   DataTable,
@@ -43,6 +44,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router';
 
 import { StationsPanel } from './components/StationsPanel';
 import { StatusPill } from './components/StatusPill';
@@ -58,9 +60,12 @@ export function PrintQueuePage() {
   const format = useFormat();
   const { user } = useAuth();
   const api = usePrintApi();
+  const contestId = Number(useParams().contestId);
+  // Runners work the queue; approving a job and reading its source are the
+  // organizers'.
+  const canManage = user?.permissions.includes(CONTEST_MANAGE) ?? false;
 
   const [statusFilter, setStatusFilter] = useState('');
-  const [contestFilter, setContestFilter] = useState('');
   const [stationFilter, setStationFilter] = useState('');
   const [printerFilter, setPrinterFilter] = useState('');
   const [search, setSearch] = useState('');
@@ -68,7 +73,6 @@ export function PrintQueuePage() {
   // change, so a batch action never reaches a job the queue no longer shows.
   const [selected, setSelected] = useSelection<number>([
     statusFilter,
-    contestFilter,
     stationFilter,
     printerFilter,
     search,
@@ -98,13 +102,6 @@ export function PrintQueuePage() {
       stations.flatMap((s) => (Array.isArray(s.printers) ? s.printers : [])),
     ),
   ];
-
-  // The contests that have jobs, for the contest filter.
-  const { data: contestsResp, isSuccess: contestsLoaded } = useQuery({
-    queryKey: ['print', 'jobs', 'contests'],
-    queryFn: () => api.listJobContests(),
-  });
-  const contests = contestsLoaded ? contestsResp.data : [];
 
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
@@ -199,17 +196,20 @@ export function PrintQueuePage() {
         .adminListJobs({
           ...params,
           status: statusFilter || undefined,
-          contest_id: contestFilter || undefined,
+          contest_id: String(contestId),
           station: stationFilter || undefined,
           printer: printerFilter || undefined,
         })
         .then((resp) => {
           for (const job of resp.data) {
-            movesOf.current.set(job.id, job.actions ?? []);
+            movesOf.current.set(
+              job.id,
+              (job.actions ?? []).filter((m) => canManage || m !== 'approve'),
+            );
           }
           return resp;
         }),
-    [api, statusFilter, contestFilter, stationFilter, printerFilter],
+    [api, contestId, canManage, statusFilter, stationFilter, printerFilter],
   );
 
   const columns = useMemo<DataTableColumn<PrintJob>[]>(
@@ -283,15 +283,6 @@ export function PrintQueuePage() {
             </div>
           );
         },
-      },
-      {
-        id: 'contest',
-        header: t('print.queue.col.contest'),
-        cell: ({ row }) => (
-          <span className="block max-w-40 truncate text-xs text-muted-foreground">
-            {row.original.contest_title ?? '—'}
-          </span>
-        ),
       },
       {
         id: 'problem',
@@ -373,17 +364,19 @@ export function PrintQueuePage() {
           const job = row.original;
           return (
             <div className="flex items-center justify-end gap-1">
-              <Button
-                aria-label={t('print.queue.action.viewCode')}
-                variant="ghost"
-                size="sm"
-                className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                onClick={() => handleViewCode(job)}
-                title={t('print.queue.action.viewCode')}
-              >
-                <Code2 className="h-4 w-4" />
-              </Button>
-              {job.actions?.includes('approve') && (
+              {canManage && (
+                <Button
+                  aria-label={t('print.queue.action.viewCode')}
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 gap-1 text-muted-foreground hover:text-foreground"
+                  onClick={() => handleViewCode(job)}
+                  title={t('print.queue.action.viewCode')}
+                >
+                  <Code2 className="h-4 w-4" />
+                </Button>
+              )}
+              {canManage && job.actions?.includes('approve') && (
                 <Button
                   aria-label={t('print.queue.action.approve')}
                   variant="ghost"
@@ -473,7 +466,17 @@ export function PrintQueuePage() {
         },
       },
     ],
-    [t, format, api, act, selected, toggleOne, handleViewCode, printerNames],
+    [
+      t,
+      format,
+      api,
+      act,
+      selected,
+      toggleOne,
+      handleViewCode,
+      printerNames,
+      canManage,
+    ],
   );
 
   const filterSelect = (
@@ -515,13 +518,6 @@ export function PrintQueuePage() {
         setStatusFilter,
         ALL_STATUSES.map((s) => ({ value: s, label: t(`print.status.${s}`) })),
       )}
-      {contests.length > 0 &&
-        filterSelect(
-          t('print.queue.col.contest'),
-          contestFilter,
-          setContestFilter,
-          contests.map((c) => ({ value: String(c.id), label: c.title })),
-        )}
       {stationNames.length > 0 &&
         filterSelect(
           t('print.queue.col.station'),
@@ -618,7 +614,7 @@ export function PrintQueuePage() {
     </div>
   );
 
-  if (!user?.permissions.includes('contest:manage')) {
+  if (!user?.permissions.includes(CONTEST_ASSIST)) {
     return (
       <div className="flex h-[60vh] items-center justify-center p-6">
         <p className="text-sm text-muted-foreground">
@@ -648,8 +644,8 @@ export function PrintQueuePage() {
             queryKey={[
               'print',
               'jobs',
+              contestId,
               statusFilter || 'all',
-              contestFilter,
               stationFilter,
               printerFilter,
             ]}

@@ -1,44 +1,26 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-} from '@broccoli/web-sdk/ui';
+import { SidebarNavItem } from '@broccoli/web-sdk/ui';
 import { Printer } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 
-const ROUTE = '/print-queue';
+import { printQueuePath } from './lib/links';
 
-// The slot's `contest:manage` permission gates this for staff only.
-export function PrintNavLink() {
+/**
+ * The contest's print queue in its sidebar's Staff section. The slot's
+ * `contest:assist` permission shows it to the people working the venue.
+ */
+export function PrintNavItem({ contestId }: { contestId?: number }) {
   const { t } = useTranslation();
   const { pathname } = useLocation();
-  const isActive = pathname.startsWith(ROUTE);
-
+  if (contestId === undefined) return null;
+  const path = printQueuePath(contestId);
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>{t('print.nav.groupLabel')}</SidebarGroupLabel>
-      <SidebarGroupContent>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              asChild
-              isActive={isActive}
-              tooltip={t('print.queue.nav')}
-            >
-              <Link to={ROUTE}>
-                <Printer
-                  className={isActive ? 'text-sidebar-primary' : undefined}
-                />
-                <span>{t('print.queue.nav')}</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroupContent>
-    </SidebarGroup>
+    <SidebarNavItem
+      label={t('print.queue.nav')}
+      icon={Printer}
+      isActive={pathname === path}
+    >
+      <Link to={path} />
+    </SidebarNavItem>
   );
 }

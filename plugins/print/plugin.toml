@@ -32,12 +32,15 @@ method = "GET"
 path = "/api/plugins/print/jobs/mine"
 handler = "api_my_jobs"
 
-# -- Staff endpoints (server-enforced `contest:manage` permission) --
+# -- Staff endpoints --
+# Working the queue (seeing jobs, reprinting, pinning, canceling) is a venue
+# job, so `contest:assist` opens it, as it opens balloons. Approving a job
+# and reading its source stay with the organizers (`contest:manage`).
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/print/admin/jobs"
 handler = "api_admin_list_jobs"
-permission = "contest:manage"
+permission = "contest:assist"
 
 [[server.routes]]
 method = "POST"
@@ -49,13 +52,13 @@ permission = "contest:manage"
 method = "POST"
 path = "/api/plugins/print/admin/jobs/{id}/reprint"
 handler = "api_admin_reprint"
-permission = "contest:manage"
+permission = "contest:assist"
 
 [[server.routes]]
 method = "POST"
 path = "/api/plugins/print/admin/jobs/{id}/cancel"
 handler = "api_admin_cancel"
-permission = "contest:manage"
+permission = "contest:assist"
 
 [[server.routes]]
 method = "GET"
@@ -67,19 +70,13 @@ permission = "contest:manage"
 method = "POST"
 path = "/api/plugins/print/admin/jobs/{id}/pin"
 handler = "api_admin_pin"
-permission = "contest:manage"
+permission = "contest:assist"
 
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/print/admin/stations"
 handler = "api_admin_stations"
-permission = "contest:manage"
-
-[[server.routes]]
-method = "GET"
-path = "/api/plugins/print/admin/contests"
-handler = "api_admin_contests"
-permission = "contest:manage"
+permission = "contest:assist"
 
 # -- Station endpoints (PUBLIC routes; handler validates PrintStation token) --
 [[server.routes]]
@@ -191,7 +188,7 @@ css = ["styles.css"]
 PrintSubmissionButton = "PrintSubmissionButton"
 PrintToolbarButton = "PrintToolbarButton"
 PrintQueuePage = "PrintQueuePage"
-PrintNavLink = "PrintNavLink"
+PrintNavItem = "PrintNavItem"
 MyPrintsPanel = "MyPrintsPanel"
 
 # "Print" action on a submission result (slotProps include `submission`).
@@ -206,12 +203,12 @@ name = "problem-detail.editor.toolbar"
 position = "append"
 component = "PrintToolbarButton"
 
-# Staff navigation entry to the print queue.
+# The contest's print queue, in its sidebar's Staff section.
 [[web.slots]]
-name = "sidebar.groups"
-position = "after"
-component = "PrintNavLink"
-permission = "contest:manage"
+name = "sidebar.contest.staff"
+position = "append"
+component = "PrintNavItem"
+permission = "contest:assist"
 
 # Contestant's own print jobs on the problem-detail sidebar.
 [[web.slots]]
@@ -219,8 +216,8 @@ name = "problem-detail.sidebar"
 position = "append"
 component = "MyPrintsPanel"
 
-# Full-page staff dashboard (rendered inside the app shell by the catch-all route).
+# The contest's print queue (rendered inside the app shell by the catch-all route).
 [[web.routes]]
-path = "/print-queue"
+path = "/contests/:contestId/print"
 component = "PrintQueuePage"
 title = "print.queue.title"

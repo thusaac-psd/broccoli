@@ -90,9 +90,3 @@ export interface AdminJobsQuery {
   station?: string;
   printer?: string;
 }
-
-/** A contest that has print jobs, as the staff queue's filter lists it. */
-export interface JobContest {
-  id: number;
-  title: string;
-}
