@@ -44,8 +44,12 @@ fn telemetry_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::telemetry::report_error))
         .routes(routes!(handlers::telemetry::report_vitals))
-        .routes(routes!(handlers::telemetry::report_client_issue))
         .body_limit(handlers::telemetry::telemetry_body_limit())
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(handlers::telemetry::report_client_issue))
+                .body_limit(handlers::telemetry::ISSUE_BODY_LIMIT_BYTES),
+        )
 }
 
 fn auth_routes() -> OpenApiRouter<AppState> {
@@ -140,6 +144,7 @@ fn system_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::system::list_system_errors))
         .routes(routes!(handlers::system::list_client_issues))
         .routes(routes!(handlers::system::resolve_client_issue))
+        .routes(routes!(handlers::system::get_client_issue_screenshot))
 }
 
 fn plugin_global_config_routes() -> OpenApiRouter<AppState> {
