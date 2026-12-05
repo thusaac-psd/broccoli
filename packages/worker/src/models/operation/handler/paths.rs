@@ -271,10 +271,21 @@ pub(super) async fn resolve_step_output_src(
             real.display()
         ));
     }
+    // The producer can also leave a FIFO (or a directory, a device) at the name.
+    // Copying a FIFO opens it for reading, which blocks forever with no writer and
+    // wedges the worker. `real` is canonical, so this metadata follows no link.
+    let meta = tokio::fs::metadata(&real)
+        .await
+        .with_context(|| format!("inspecting step output '{file}' from '{from_step}'"))?;
+    if !meta.file_type().is_file() {
+        return Err(anyhow!(
+            "step output '{file}' from '{from_step}' is not a regular file - rejected"
+        ));
+    }
     Ok(real)
 }
 
-/// Copy a resolved [`resolve_step_output_src`] file into the consuming step's box
+/// Copy a resolved [`resolve_step_output_src`] file (always a regular file) into the consuming step's box
 /// working dir at `inside_path` (a box-relative path; `safe_join` keeps it inside
 /// the box). See [`resolve_step_output_src`] for why the handoff is a copy rather
 /// than an isolate bind mount. The copy is read by the consumer from its own cwd.
@@ -454,6 +465,24 @@ mod mount_tests {
                 .await
                 .is_err(),
             "a symlink escaping the producer box must be rejected"
+        );
+    }
+
+    /// The producer box is where the contestant's program ran, so it can leave a
+    /// FIFO at the output name. Copying it would block forever with no writer
+    /// and wedge the worker; it is rejected before any copy.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn step_output_src_rejects_a_fifo_left_by_the_producer() {
+        let producer = tempfile::tempdir().unwrap();
+        create_fifo(&producer.path().join("out.txt")).unwrap();
+
+        let dirs = dirs_with("producer", producer.path().to_str().unwrap());
+        let deps = ["producer".to_string()];
+        let resolved = resolve_step_output_src("producer", "out.txt", &dirs, &deps).await;
+        assert!(
+            resolved.is_err(),
+            "a FIFO must be rejected, got {resolved:?}"
         );
     }
 
