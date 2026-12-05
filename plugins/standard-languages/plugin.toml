@@ -119,7 +119,7 @@ default = "/usr/bin/rustc"
 [config.compilation.properties.rust.properties.flags]
 type = "array"
 title = "Compile Flags"
-default = ["-O"]
+default = ["-O", "--edition=2021"]
 items = { type = "string" }
 
 [config.compilation.properties.go]
