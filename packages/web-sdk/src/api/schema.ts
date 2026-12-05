@@ -369,6 +369,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/system/client-issues/{id}/screenshot': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The picture of the page a user attached to a report
+     * @description The image a user attached to a technical problem they reported, as they saw the page, served with the type read from its bytes (JPEG, PNG or WebP). Requires `system:view` permission.
+     */
+    get: operations['getClientIssueScreenshot'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/system/fleet': {
     parameters: {
       query?: never;
@@ -2968,7 +2988,7 @@ export interface paths {
     put?: never;
     /**
      * Report what the browser ran into, or a user's technical problem
-     * @description The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). Requires a signed-in user.
+     * @description The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). A report may attach the steps that led up to it and a picture of the page (`screenshot`, a base64 JPEG, PNG or WebP of at most 1 MiB); any other kind with a screenshot is refused. Requires a signed-in user.
      */
     post: operations['reportClientIssue'];
     delete?: never;
@@ -3901,8 +3921,6 @@ export interface components {
        * @example /contests/3/problems/12
        */
       page?: string | null;
-      /** @description What the browser ran into shortly before a report, latest first. */
-      recent?: components['schemas']['RecentClientEvent'][];
       /**
        * @description The failing request (`request_failed`).
        * @example POST /contests/:id/submissions
@@ -3915,6 +3933,12 @@ export interface components {
        * @description The status the server answered with; absent when it never answered.
        */
       status?: number | null;
+      /**
+       * @description What the user did and what the browser ran into before a report,
+       *     oldest first: the pages they opened, what they clicked, the requests
+       *     that failed. Never what they typed.
+       */
+      steps?: components['schemas']['ClientStep'][];
       /** @description The browser's user agent, as the server received it. */
       user_agent?: string | null;
     };
@@ -3926,6 +3950,11 @@ export interface components {
       detail: components['schemas']['ClientIssueDetail'];
       /** Format: date-time */
       first_at: string;
+      /**
+       * @description Whether the user attached a picture of the page, served by
+       *     `GET /admin/system/client-issues/{id}/screenshot`.
+       */
+      has_screenshot: boolean;
       /** Format: int64 */
       id: number;
       kind: components['schemas']['ClientIssueKind'];
@@ -4005,6 +4034,43 @@ export interface components {
        */
       window_minutes: number;
     };
+    /** @description One step of what led up to a report. */
+    ClientStep: {
+      kind: components['schemas']['ClientStepKind'];
+      /**
+       * @description The page's path (`navigate`), the clicked control's name (`click`),
+       *     the field's name (`field`), the request (`request_failed`), the
+       *     error's message (`crash`); the browser's own word.
+       * @example Submit
+       */
+      label: string;
+      /**
+       * Format: int32
+       * @description Seconds before the report.
+       */
+      secs_ago: number;
+      /**
+       * Format: int32
+       * @description The status the server answered a failed request with; absent when it
+       *     never answered.
+       */
+      status?: number | null;
+      /**
+       * Format: int32
+       * @description How many times it happened in a row, when more than once.
+       */
+      times?: number | null;
+    };
+    /** @enum {string} */
+    ClientStepKind:
+      | 'navigate'
+      | 'click'
+      | 'field'
+      | 'editor'
+      | 'request_failed'
+      | 'crash'
+      | 'connection_lost'
+      | 'outdated';
     /**
      * @description The plugin that keeps new work of a resource from running, and why
      *     (`reason`): every plugin that provides what the work needs (`provides`)
@@ -6355,15 +6421,6 @@ export interface components {
           /** @enum {string} */
           code: 'no_problems';
         };
-    RecentClientEvent: {
-      kind: components['schemas']['ClientIssueKind'];
-      /**
-       * Format: int32
-       * @description Seconds before the report.
-       */
-      secs_ago: number;
-      summary: string;
-    };
     RegisterRequest: {
       /** @description Defaults to the initial username when omitted or blank. */
       display_name?: string | null;
@@ -6512,6 +6569,11 @@ export interface components {
       contest_id?: number | null;
       detail?: components['schemas']['ClientIssueDetail'];
       kind: components['schemas']['ClientIssueKind'];
+      /**
+       * @description A picture of the page as the user saw it, base64: a JPEG, PNG or WebP
+       *     image of at most 1 MiB. Only a report carries one.
+       */
+      screenshot?: string | null;
       /**
        * @description One line: the error's message, the failing request, or the user's own
        *     words for a report.
@@ -9158,6 +9220,56 @@ export interface operations {
         };
       };
       /** @description No such issue (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getClientIssueScreenshot: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Issue id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The image */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/*': unknown;
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such issue, or it has no screenshot (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

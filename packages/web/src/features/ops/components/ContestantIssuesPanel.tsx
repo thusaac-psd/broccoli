@@ -27,11 +27,12 @@ import {
   ChevronDown,
   CloudOff,
   History,
+  ImageIcon,
   type LucideIcon,
   MessageSquareWarning,
   ServerCrash,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
@@ -45,6 +46,7 @@ import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
 import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
+import { StepList } from './StepList';
 
 const KINDS: readonly ClientIssueKind[] = [
   'report',
@@ -197,6 +199,64 @@ function useClientIssues(filter: {
       return data;
     },
   });
+}
+
+/** The picture of the page the user attached, loaded once its details
+ * open, and opened full size in a new tab. */
+function IssueScreenshot({ issueId }: { issueId: number }) {
+  const { t } = useTranslation();
+  const apiClient = useApiClient();
+  const query = useQuery({
+    queryKey: ['ops', 'client-issue-screenshot', issueId],
+    // The picture never changes; it is read once per page.
+    staleTime: Infinity,
+    queryFn: async () => {
+      const { data, error } = await apiClient.GET(
+        '/admin/system/client-issues/{id}/screenshot',
+        { params: { path: { id: issueId } }, parseAs: 'blob' },
+      );
+      if (error) throw error;
+      return data as Blob;
+    },
+  });
+  const state = useQueryState(query);
+  const blob = loadedData(state);
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    if (!blob) return;
+    const next = URL.createObjectURL(blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [blob]);
+  return (
+    <div>
+      <p className="flex items-center gap-1.5 font-medium text-muted-foreground">
+        <ImageIcon className="h-3.5 w-3.5" aria-hidden />
+        {t('ops.issues.detail.screenshot')}
+      </p>
+      {state.status === 'error' ? (
+        <p className="mt-1 text-destructive">
+          {t('ops.issues.detail.screenshotFailed')}
+        </p>
+      ) : url ? (
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="mt-1 block w-fit"
+          aria-label={t('ops.issues.detail.screenshotOpen')}
+        >
+          <img
+            src={url}
+            alt={t('ops.issues.detail.screenshot')}
+            className="max-h-72 max-w-full rounded-md border bg-background object-contain"
+          />
+        </a>
+      ) : (
+        <div className="mt-1 h-40 w-64 max-w-full animate-pulse rounded-md border bg-muted" />
+      )}
+    </div>
+  );
 }
 
 function IssueRow({ issue }: { issue: ClientIssueEntry }) {
@@ -371,29 +431,15 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
               </div>
             ))}
           </dl>
-          {detail.recent && detail.recent.length > 0 && (
+          {detail.steps && detail.steps.length > 0 && (
             <div>
               <p className="font-medium text-muted-foreground">
-                {t('ops.issues.detail.recent')}
+                {t('ops.issues.detail.steps')}
               </p>
-              <ul className="mt-1 space-y-0.5">
-                {detail.recent.map((r, i) => (
-                  // The same event can repeat; its place in the list is its identity.
-                  // eslint-disable-next-line react-x/no-array-index-key
-                  <li key={i} className="flex gap-2">
-                    <span className="shrink-0 tabular-nums text-muted-foreground">
-                      {t('ops.issues.detail.recentAgo', {
-                        duration: duration(r.secs_ago),
-                      })}
-                    </span>
-                    <span className="min-w-0 break-words">
-                      {t(KIND_LABEL[r.kind])}: {r.summary}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <StepList steps={detail.steps} className="mt-1" />
             </div>
           )}
+          {issue.has_screenshot && <IssueScreenshot issueId={issue.id} />}
           {detail.stack && (
             <div>
               <p className="font-medium text-muted-foreground">

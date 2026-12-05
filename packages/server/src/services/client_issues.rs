@@ -80,12 +80,43 @@ pub struct NewIssue<'a> {
     pub summary: &'a str,
     pub detail: serde_json::Value,
     pub client_addr: Option<String>,
+    /// The picture of the page the user attached to a report; ignored for
+    /// any other kind.
+    pub screenshot: Option<Screenshot>,
+}
+
+/// A picture of the page, as a report attaches it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Screenshot {
+    /// The image's type, read from its bytes (`image/jpeg`, `image/png`,
+    /// `image/webp`).
+    pub content_type: &'static str,
+    pub data: Vec<u8>,
+}
+
+impl Screenshot {
+    /// `data` as a screenshot, when it is a JPEG, PNG or WebP image; the
+    /// type comes from the bytes, never from the client's word, so what is
+    /// served back is only ever an image.
+    pub fn sniff(data: Vec<u8>) -> Option<Self> {
+        let content_type = if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            "image/jpeg"
+        } else if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
+            "image/webp"
+        } else {
+            return None;
+        };
+        Some(Self { content_type, data })
+    }
 }
 
 /// Records `issue`: folded into its open row when it repeats, otherwise a
 /// new row within the user's quota (a report is always a new row, outside
-/// the quota). A contest that does not exist is left out. `false` when the
-/// quota dropped it.
+/// the quota). A contest that does not exist is left out. A report's
+/// screenshot is stored with its row, in the same statement. `false` when
+/// the quota dropped it.
 ///
 /// The user's issues are recorded one at a time, under a transaction-scoped
 /// advisory lock on the user, so parallel requests neither pass the quota
@@ -123,7 +154,10 @@ pub async fn record(db: &DatabaseConnection, issue: NewIssue<'_>) -> Result<bool
                                             WHERE user_id = $1 AND kind <> 'report' \
                                               AND first_at > NOW() - interval '{GROUP_MINUTES} minutes') \
                                            < {USER_QUOTA}) \
-                                 RETURNING id) \
+                                 RETURNING id), \
+                      shot AS (INSERT INTO client_issue_screenshot (issue_id, content_type, data) \
+                               SELECT id, $8::varchar, $9::bytea FROM opened \
+                               WHERE $3 = 'report' AND $9::bytea IS NOT NULL) \
                  SELECT (SELECT COUNT(*) FROM bumped) + (SELECT COUNT(*) FROM opened) AS kept"
             ),
             [
@@ -134,6 +168,8 @@ pub async fn record(db: &DatabaseConnection, issue: NewIssue<'_>) -> Result<bool
                 issue.summary.into(),
                 issue.detail.into(),
                 issue.client_addr.into(),
+                issue.screenshot.as_ref().map(|s| s.content_type).into(),
+                issue.screenshot.map(|s| s.data).into(),
             ],
         ))
         .await?;
@@ -241,6 +277,8 @@ pub struct Listed {
     pub display_name: String,
     pub contest_id: Option<i32>,
     pub contest_title: Option<String>,
+    /// Whether the user attached a screenshot ([`screenshot`]).
+    pub has_screenshot: bool,
     /// The user's latest submission (in the issue's contest when it has
     /// one), so an operator sees whether they can still submit.
     pub last_submission_id: Option<i32>,
@@ -344,6 +382,8 @@ pub async fn list<C: ConnectionTrait>(
                         c.first_at, c.last_at, c.resolved_at, r.display_name AS resolved_by, \
                         c.user_id, u.username, u.display_name, c.contest_id, \
                         ct.title AS contest_title, \
+                        EXISTS (SELECT 1 FROM client_issue_screenshot cs \
+                                WHERE cs.issue_id = c.id) AS has_screenshot, \
                         ls.id AS last_submission_id, ls.status AS last_submission_status, \
                         ls.created_at AS last_submission_at \
                  FROM client_issue c \
@@ -364,6 +404,22 @@ pub async fn list<C: ConnectionTrait>(
     rows.iter()
         .map(|row| Listed::from_query_result(row, ""))
         .collect()
+}
+
+/// The screenshot attached to issue `id`, if it has one.
+pub async fn screenshot<C: ConnectionTrait>(
+    db: &C,
+    id: i64,
+) -> Result<Option<(String, Vec<u8>)>, DbErr> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT content_type, data FROM client_issue_screenshot WHERE issue_id = $1",
+            [id.into()],
+        ))
+        .await?;
+    row.map(|row| Ok((row.try_get("", "content_type")?, row.try_get("", "data")?)))
+        .transpose()
 }
 
 /// Marks issue `id` resolved by `by`. `false` when there is no such issue.

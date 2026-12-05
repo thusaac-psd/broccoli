@@ -4,6 +4,10 @@
 // without walking to the room, and whether it is many contestants at once
 // (the network, the platform) or one machine.
 //
+// It also keeps the steps that led up to now (the pages opened, the controls
+// clicked, the requests that failed), which a user's own report attaches so
+// staff can retrace what happened. What the user typed is never a step.
+//
 // The tracker is plain state with no I/O: the watcher component feeds it
 // what happens and sends what it decides to report. Time is passed in
 // (`performance.now()` milliseconds), so the rules are tested without a
@@ -22,13 +26,35 @@ export interface IssueDetail {
   status?: number | null;
   offline_secs?: number;
   stack?: string;
-  recent?: RecentEvent[];
+  steps?: Step[];
 }
 
-export interface RecentEvent {
-  kind: ClientIssueKind;
-  summary: string;
+export type StepKind =
+  | 'navigate'
+  | 'click'
+  | 'field'
+  | 'editor'
+  | 'request_failed'
+  | 'crash'
+  | 'connection_lost'
+  | 'outdated';
+
+/** One step of what led up to a report, as it attaches them. */
+export interface Step {
+  kind: StepKind;
+  /** The page's path, the control's name, the request, the error. */
+  label: string;
+  /** A failed request's status; null when the server never answered. */
+  status?: number | null;
+  /** How many times it happened in a row, when more than once. */
+  times?: number | null;
   secs_ago: number;
+}
+
+/** What a click was on, as a step names it. */
+export interface ClickTarget {
+  kind: 'click' | 'field' | 'editor';
+  label: string;
 }
 
 export interface IssueToSend {
@@ -41,15 +67,17 @@ export interface IssueToSend {
 export const RESEND_AFTER_MS = 60_000;
 /** A stretch without the server this long is reported once it is back. */
 export const OFFLINE_REPORT_MS = 5_000;
-/** Events a report attaches, and how far back. */
-export const RECENT_EVENTS = 10;
-export const RECENT_WINDOW_MS = 10 * 60_000;
+/** Steps a report attaches, and how far back. */
+export const STEPS = 30;
+export const STEPS_WINDOW_MS = 10 * 60_000;
 /** Pending reports kept while they cannot be sent. */
 export const PENDING_LIMIT = 20;
 
 interface Noted {
-  kind: ClientIssueKind;
-  summary: string;
+  kind: StepKind;
+  label: string;
+  status?: number | null;
+  times: number;
   at: number;
 }
 
@@ -85,22 +113,42 @@ export function contestOfPage(pathname: string): number | undefined {
 }
 
 export class ClientIssueTracker {
-  private recent: Noted[] = [];
+  private trail: Noted[] = [];
   private lastSent = new Map<string, number>();
   private offlineSince: number | null = null;
   private pending: IssueToSend[] = [];
 
-  /** What the browser ran into, the latest first, as a report attaches it. */
-  recentEvents(now: number): RecentEvent[] {
-    return this.recent
-      .filter((e) => now - e.at <= RECENT_WINDOW_MS)
-      .slice(-RECENT_EVENTS)
-      .reverse()
+  /** The steps that led up to `now`, oldest first, as a report attaches
+   * them. */
+  steps(now: number): Step[] {
+    return this.trail
+      .filter((e) => now - e.at <= STEPS_WINDOW_MS)
+      .slice(-STEPS)
       .map((e) => ({
         kind: e.kind,
-        summary: e.summary,
+        label: e.label,
+        ...(e.kind === 'request_failed' && { status: e.status ?? null }),
+        ...(e.times > 1 && { times: e.times }),
         secs_ago: Math.max(0, Math.round((now - e.at) / 1000)),
       }));
+  }
+
+  /** The user opened a page: its path, never its query, which may carry
+   * what they typed. */
+  navigated(pathname: string, now: number): void {
+    const last = this.trail.at(-1);
+    if (last?.kind === 'navigate' && last.label === pathname) return;
+    this.step('navigate', pathname, now);
+  }
+
+  /** Forgets the steps, so one user's never reach the next user's report. */
+  forgetSteps(): void {
+    this.trail = [];
+  }
+
+  /** The user clicked a control or into a field ([`describeClick`]). */
+  clicked(target: ClickTarget, now: number): void {
+    this.step(target.kind, target.label, now);
   }
 
   /** Reports waiting to be sent, taken out of the tracker. */
@@ -124,9 +172,11 @@ export class ClientIssueTracker {
     page: string,
     now: number,
   ): void {
+    if (status === null || status >= 400) {
+      this.step('request_failed', request, now, status);
+    }
     if (status === null) {
       this.offlineSince ??= now;
-      this.note('request_failed', request, now);
       return;
     }
     if (this.offlineSince !== null) {
@@ -157,6 +207,7 @@ export class ClientIssueTracker {
   /** The browser itself says it went offline or came back. */
   browserOffline(now: number): void {
     this.offlineSince ??= now;
+    this.step('connection_lost', '', now);
   }
 
   /** An error the app did not handle. */
@@ -166,27 +217,47 @@ export class ClientIssueTracker {
     page: string,
     now: number,
   ) {
+    this.step('crash', message, now);
     this.queue('crash', message, message, { page, stack }, now);
   }
 
   /** The app's code no longer matches what the server serves. */
   outdated(page: string, now: number) {
+    this.step('outdated', '', now);
     this.queue('outdated', 'outdated', 'outdated', { page }, now);
   }
 
-  /** The user's own report, with what the browser ran into before it. */
-  report(message: string, page: string, now: number): IssueToSend {
+  /** The user's own report, with the steps that led up to it (taken when
+   * they opened the report, so the report itself is not one). */
+  report(message: string, page: string, steps: Step[]): IssueToSend {
     return {
       kind: 'report',
       summary: message,
-      detail: { page, recent: this.recentEvents(now) },
+      detail: { page, steps },
     };
   }
 
-  private note(kind: ClientIssueKind, summary: string, now: number) {
-    this.recent.push({ kind, summary, at: now });
-    if (this.recent.length > RECENT_EVENTS * 2) {
-      this.recent.splice(0, this.recent.length - RECENT_EVENTS * 2);
+  /** Notes a step; one that repeats the last counts it instead. */
+  private step(
+    kind: StepKind,
+    label: string,
+    now: number,
+    status?: number | null,
+  ) {
+    const last = this.trail.at(-1);
+    if (
+      last &&
+      last.kind === kind &&
+      last.label === label &&
+      last.status === status
+    ) {
+      last.times += 1;
+      last.at = now;
+      return;
+    }
+    this.trail.push({ kind, label, status, times: 1, at: now });
+    if (this.trail.length > STEPS * 2) {
+      this.trail.splice(0, this.trail.length - STEPS * 2);
     }
   }
 
@@ -197,7 +268,6 @@ export class ClientIssueTracker {
     detail: IssueDetail,
     now: number,
   ) {
-    this.note(kind, summary, now);
     const key = `${kind} ${fingerprint}`;
     const last = this.lastSent.get(key);
     if (last !== undefined && now - last < RESEND_AFTER_MS) return;

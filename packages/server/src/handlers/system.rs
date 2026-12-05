@@ -744,6 +744,7 @@ pub async fn list_client_issues(
                 },
                 contest_id: r.contest_id,
                 contest_title: r.contest_title,
+                has_screenshot: r.has_screenshot,
                 last_submission,
             })
         })
@@ -753,6 +754,63 @@ pub async fn list_client_issues(
         pagination: window.pagination(total),
         kinds,
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/client-issues/{id}/screenshot",
+    tag = "System",
+    operation_id = "getClientIssueScreenshot",
+    summary = "The picture of the page a user attached to a report",
+    description = "The image a user attached to a technical problem they reported, as they saw the page, served with the type read from its bytes (JPEG, PNG or WebP). Requires `system:view` permission.",
+    params(("id" = i64, Path, description = "Issue id")),
+    responses(
+        (status = 200, description = "The image", content_type = "image/*"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "No such issue, or it has no screenshot (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+pub async fn get_client_issue_screenshot(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(id): AppPath<i64>,
+) -> Result<axum::response::Response, AppError> {
+    use axum::http::{HeaderValue, header};
+    use axum::response::IntoResponse;
+    auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    let Some((content_type, data)) =
+        crate::services::client_issues::screenshot(&state.db, id).await?
+    else {
+        return Err(AppError::NotFound(format!(
+            "client issue {id} has no screenshot"
+        )));
+    };
+    let content_type = HeaderValue::from_str(&content_type)
+        .map_err(|e| AppError::Internal(format!("client issue {id} screenshot type: {e}")))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            // A user's screen: kept out of shared caches, and never read as
+            // anything but the image it is.
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            ),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static("default-src 'none'; sandbox"),
+            ),
+        ],
+        data,
+    )
+        .into_response())
 }
 
 #[utoipa::path(
