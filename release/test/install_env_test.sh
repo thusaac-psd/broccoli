@@ -31,6 +31,10 @@ for f in .env.infra connection.env server-secrets.env; do
   ! grep -q 'MAX_CONNECTIONS\|RATE_LIMIT\|LOG_FORMAT\|SECURE_COOKIES' "$f" || fail "$f restates a default"
 done
 grep -qx "COMPOSE_PROJECT_NAME='broccoli-infra'" .env.infra || fail "infra has no project name"
+# The database password stays off worker machines: with object storage the
+# database URL is in server-secrets.env, not the connection.env workers get.
+! grep -q '^BROCCOLI__DATABASE__URL=' connection.env || fail "connection.env carries the database URL to workers"
+grep -q '^BROCCOLI__DATABASE__URL=' server-secrets.env || fail "server-secrets.env has no database URL"
 
 BROCCOLI_PLUGINS="codelink-bracket" run server || fail "server dry run"
 grep -qx "COMPOSE_PROJECT_NAME='broccoli-server'" .env.server || fail "server has no project name"
@@ -40,7 +44,7 @@ grep -qx "BROCCOLI__STORAGE__OBJECT_STORAGE__REGION='ap-shanghai'" .env.server |
 
 # Re-running a role after infra moved (rehearsal -> venue) keeps the env file
 # but takes the infra node's new connection settings.
-env_set connection.env BROCCOLI__DATABASE__URL 'postgres://postgres:pw@10.9.9.9:5432/broccoli'
+env_set server-secrets.env BROCCOLI__DATABASE__URL 'postgres://postgres:pw@10.9.9.9:5432/broccoli'
 env_set server-secrets.env BROCCOLI__AUTH__JWT_SECRET 'rotated-jwt-secret-rotated-jwt-secret'
 server_id="$(env_get .env.server BROCCOLI__SERVER__ID)"
 run server || fail "server re-run"
@@ -84,6 +88,13 @@ BROCCOLI_UPSTREAMS='127.0.0.1:3000' BROCCOLI_DRY_RUN=1 \
 grep -q 'runs on this machine' "$T/gateway.log" || fail "no warning about a server on the gateway host"
 
 rm -f .env.worker
+run worker || fail "worker dry run"
+! grep -q '^BROCCOLI__DATABASE__URL=' .env.worker || fail "an object-storage worker was given the database URL"
+# An older connection.env still carrying the database URL hands it on no more.
+env_set connection.env BROCCOLI__DATABASE__URL 'postgres://postgres:pw@10.9.9.9:5432/broccoli'
+run worker || fail "worker re-run with an older connection.env"
+! grep -q '^BROCCOLI__DATABASE__URL=' .env.worker || fail "a worker re-run took the database URL from an older connection.env"
+rm -f .env.worker
 if BROCCOLI_PLUGINS="no-such-plugin" run worker; then
   fail "an unknown plugin in BROCCOLI_PLUGINS was accepted"
 fi
@@ -96,14 +107,14 @@ POSTGRES_PASSWORD='p@ss #1/$x?' BROCCOLI_DB_PASSWORD='a@pp #2/$y?' REDIS_PASSWOR
 [ "$(env_get .env.infra POSTGRES_PASSWORD)" = 'p@ss #1/$x?' ] || fail "POSTGRES_PASSWORD not kept verbatim"
 [ "$(env_get .env.infra BROCCOLI_DB_PASSWORD)" = 'a@pp #2/$y?' ] || fail "BROCCOLI_DB_PASSWORD not kept verbatim"
 [ "$(env_get server-secrets.env BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD)" = 'Adm$n #1' ] || fail "admin password not kept verbatim"
-[ "$(env_get connection.env BROCCOLI__DATABASE__URL)" = 'postgres://broccoli:a%40pp%20%232%2F%24y%3F@10.0.0.10:5432/broccoli' ] \
+[ "$(env_get server-secrets.env BROCCOLI__DATABASE__URL)" = 'postgres://broccoli:a%40pp%20%232%2F%24y%3F@10.0.0.10:5432/broccoli' ] \
   || fail "database URL password not percent-encoded"
 [ "$(env_get connection.env BROCCOLI__MQ__URL)" = 'redis://:r%25d@10.0.0.10:6379' ] || fail "redis URL password not percent-encoded"
 # Re-running infra with a new address (rehearsal to venue) hands out the new
 # address with the same credentials.
 BROCCOLI_INFRA_HOST=10.0.0.20 run infra || fail "infra re-run with a new address"
-[ "$(env_get connection.env BROCCOLI__DATABASE__URL)" = 'postgres://broccoli:a%40pp%20%232%2F%24y%3F@10.0.0.20:5432/broccoli' ] \
-  || fail "infra re-run kept the old database address: $(env_get connection.env BROCCOLI__DATABASE__URL)"
+[ "$(env_get server-secrets.env BROCCOLI__DATABASE__URL)" = 'postgres://broccoli:a%40pp%20%232%2F%24y%3F@10.0.0.20:5432/broccoli' ] \
+  || fail "infra re-run kept the old database address: $(env_get server-secrets.env BROCCOLI__DATABASE__URL)"
 [ "$(env_get connection.env BROCCOLI__MQ__URL)" = 'redis://:r%25d@10.0.0.20:6379' ] || fail "infra re-run kept the old MQ address"
 [ "$(env_get connection.env BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT)" = 'http://10.0.0.20:8333' ] \
   || fail "infra re-run kept the old S3 address"
