@@ -786,6 +786,10 @@ impl IntoResponse for AppError {
         };
 
         let plugin_caused = matches!(self, AppError::PluginFailed(_));
+        // Queue backpressure is checked before anything is written
+        // (`enforce_queue_depth_admission`), so the answer proves the request
+        // committed nothing.
+        let nothing_committed = matches!(self, AppError::Overloaded { .. });
         let (status, body) = self.status_and_body();
         let code = HostCode::of(&body.code);
         let designed = code.is_some_and(HostCode::is_retryable);
@@ -802,6 +806,9 @@ impl IntoResponse for AppError {
         if designed {
             response.extensions_mut().insert(DesignedState);
         }
+        if nothing_committed {
+            response.extensions_mut().insert(NothingCommitted);
+        }
         if let Some(code) = infrastructure {
             response.extensions_mut().insert(InfrastructureDown(code));
         }
@@ -815,6 +822,12 @@ impl IntoResponse for AppError {
 /// failing.
 #[derive(Debug, Clone, Copy)]
 pub struct DesignedState;
+
+/// Marks a server error raised before the request wrote anything, so a retry
+/// with the same idempotency key may run it again: the key is released, not
+/// settled as an unknown outcome.
+#[derive(Debug, Clone, Copy)]
+pub struct NothingCommitted;
 
 /// Marks a response a plugin's failure caused ([`AppError::PluginFailed`]),
 /// which its own line about the plugin already logged.
