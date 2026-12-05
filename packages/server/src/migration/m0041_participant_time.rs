@@ -20,14 +20,16 @@ use sea_orm_migration::prelude::*;
 /// stands only once every contestant's clock has passed it, so the contest
 /// row carries its contestants' bounds in place of
 /// `max_start_offset_seconds`: `latest_lag_ms`, the most a contestant's own
-/// clock trails the contest's (a late start and finished pauses of theirs),
+/// clock trails the contest's (a late start and the finished pauses of
+/// theirs the contest was not paused for too),
 /// `latest_overtime_ms`, the most a contestant runs past the contest's end
 /// (those and extra time), and `held_since_ms`, when the earliest pause of
 /// a contestant alone still going began. The statement triggers
 /// `contest_user_time_bounds_*` rewrite them from the rows timed other than
 /// the contest (`contest_user_time_differs`, a partial index) for every
 /// contest a statement touched, so a bulk change costs one pass, and leave
-/// a row that did not change unwritten.
+/// a row that did not change unwritten; `contest_pauses_time_bounds` does
+/// the same when the contest's own pauses change.
 ///
 /// Not additive: it drops `contest.max_start_offset_seconds`, which the
 /// previous release reads.
@@ -131,25 +133,67 @@ CREATE FUNCTION public.contest_time_bounds(contests integer[]) RETURNS void
          held_since_ms = b.held_since_ms
     FROM (
       SELECT t.id,
-             COALESCE(MAX(cu.start_offset_seconds::bigint * 1000 + p.closed_ms), 0) AS lag_ms,
-             COALESCE(MAX(cu.start_offset_seconds::bigint * 1000
-                          + cu.extra_seconds::bigint * 1000 + p.closed_ms), 0) AS overtime_ms,
-             MIN(p.open_since_ms) AS held_since_ms
+             COALESCE(MAX(lag.ms), 0) AS lag_ms,
+             COALESCE(MAX(lag.ms + cu.extra_seconds::bigint * 1000), 0) AS overtime_ms,
+             MIN(own.open_since_ms) AS held_since_ms
         FROM unnest(contests) AS t(id)
+        JOIN public.contest k ON k.id = t.id
         LEFT JOIN public.contest_user cu ON cu.contest_id = t.id
          AND (cu.start_offset_seconds <> 0 OR cu.extra_seconds <> 0 OR cu.pauses <> '[]'::jsonb)
         LEFT JOIN LATERAL (
-          SELECT COALESCE(SUM((e->>'ended_ms')::bigint - (e->>'started_ms')::bigint)
-                            FILTER (WHERE e->>'ended_ms' IS NOT NULL), 0) AS closed_ms,
-                 MIN((e->>'started_ms')::bigint) FILTER (WHERE e->>'ended_ms' IS NULL) AS open_since_ms
+          SELECT (date_part('epoch', k.start_time) * 1000000)::bigint / 1000
+                 + cu.start_offset_seconds::bigint * 1000 AS ms
+        ) start ON true
+        -- Their own finished pauses after their start, less what the
+        -- contest's pauses already stopped: time on both counts once.
+        LEFT JOIN LATERAL (
+          SELECT COALESCE(SUM(
+                   GREATEST(0, (e->>'ended_ms')::bigint
+                               - GREATEST((e->>'started_ms')::bigint, start.ms))
+                   - COALESCE((
+                       SELECT SUM(GREATEST(0,
+                                LEAST(COALESCE((q->>'ended_ms')::bigint, (e->>'ended_ms')::bigint),
+                                      (e->>'ended_ms')::bigint)
+                                - GREATEST((q->>'started_ms')::bigint,
+                                           (e->>'started_ms')::bigint, start.ms)))
+                         FROM jsonb_array_elements(k.pauses) q), 0))
+                   FILTER (WHERE e->>'ended_ms' IS NOT NULL), 0) AS closed_ms,
+                 MIN((e->>'started_ms')::bigint) FILTER (WHERE e->>'ended_ms' IS NULL)
+                   AS open_since_ms
             FROM jsonb_array_elements(cu.pauses) e
-        ) p ON true
+        ) own ON true
+        -- A contest pause before a late start moves the contest's end but
+        -- not theirs; it is left in, so a late starter's bounds run late by
+        -- it and never early, and a bound of 0 still means everyone runs on
+        -- the contest's clock (the fast paths read it so).
+        LEFT JOIN LATERAL (
+          SELECT cu.start_offset_seconds::bigint * 1000 + own.closed_ms AS ms
+        ) lag ON cu.user_id IS NOT NULL
        GROUP BY t.id
     ) b
    WHERE c.id = b.id
      AND (c.latest_lag_ms, c.latest_overtime_ms, c.held_since_ms)
          IS DISTINCT FROM (b.lag_ms, b.overtime_ms, b.held_since_ms);
 $$;
+
+-- A contest's own pauses move every bound above, so a pause or resume of
+-- the whole contest recomputes them.
+CREATE FUNCTION public.contest_pauses_time_bounds() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.latest_lag_ms <> 0 OR NEW.latest_overtime_ms <> 0 OR NEW.held_since_ms IS NOT NULL
+     OR EXISTS (SELECT 1 FROM public.contest_user cu WHERE cu.contest_id = NEW.id
+                  AND (cu.start_offset_seconds <> 0 OR cu.extra_seconds <> 0
+                       OR cu.pauses <> '[]'::jsonb)) THEN
+    PERFORM public.contest_time_bounds(ARRAY[NEW.id]);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE TRIGGER contest_pauses_time_bounds AFTER UPDATE OF pauses ON public.contest
+    FOR EACH ROW WHEN (OLD.pauses IS DISTINCT FROM NEW.pauses)
+    EXECUTE FUNCTION public.contest_pauses_time_bounds();
 
 CREATE FUNCTION public.contest_user_time_bounds_inserted() RETURNS trigger
     LANGUAGE plpgsql
@@ -195,6 +239,8 @@ CREATE TRIGGER contest_user_time_bounds_delete AFTER DELETE ON public.contest_us
 "#;
 
 const DOWN: &str = r#"
+DROP TRIGGER contest_pauses_time_bounds ON public.contest;
+DROP FUNCTION public.contest_pauses_time_bounds();
 DROP TRIGGER contest_user_time_bounds_delete ON public.contest_user;
 DROP TRIGGER contest_user_time_bounds_update ON public.contest_user;
 DROP TRIGGER contest_user_time_bounds_insert ON public.contest_user;

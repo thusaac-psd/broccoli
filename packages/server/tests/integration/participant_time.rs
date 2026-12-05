@@ -782,11 +782,12 @@ async fn a_pause_of_their_own_moves_their_end_once_with_the_contests() {
         parse(&me.body["window"]["ends_at"]),
         at_ms(end_ms + 10 * MIN)
     );
-    // The contest's close counts their 15 minutes alone in full, at most.
+    // The contest closes with them: the five minutes both were paused count
+    // once there too.
     let read = app.get_with_token(&read_path, &s.on_time).await;
     assert_eq!(
         parse(&read.body["timeline"]["closes_at"]),
-        at_ms(end_ms + 25 * MIN),
+        at_ms(end_ms + 20 * MIN),
         "{}",
         read.text
     );
@@ -802,6 +803,47 @@ async fn a_pause_of_their_own_moves_their_end_once_with_the_contests() {
         roster.text
     );
     assert_eq!(roster.body["data"][0]["time"]["paused_seconds"], 15 * 60);
+}
+
+/// The contest's close follows a contest pause recorded after a
+/// contestant's own: time both were paused counts once either way round.
+#[tokio::test]
+async fn a_contest_pause_after_a_pause_of_their_own_moves_the_close_once() {
+    let app = TestApp::spawn().await;
+    let now = app.clock().now_ms().await;
+    let s = setup(&app).await;
+    let end_ms = now;
+    schedule(&app, s.contest_id, now - 60 * MIN, end_ms).await;
+    server::entity::contest_participant_pause::ActiveModel {
+        contest_id: Set(s.contest_id),
+        user_id: Set(s.late_id),
+        started_at: Set(at_ms(now - 35 * MIN)),
+        ended_at: Set(Some(at_ms(now - 20 * MIN))),
+        paused_by: Set(None),
+        resumed_by: Set(None),
+        reason: Set(String::new()),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await
+    .expect("record a participant pause");
+    let read_path = format!("{}/{}", routes::CONTESTS, s.contest_id);
+    let read = app.get_with_token(&read_path, &s.on_time).await;
+    assert_eq!(
+        parse(&read.body["timeline"]["closes_at"]),
+        at_ms(end_ms + 15 * MIN),
+        "{}",
+        read.text
+    );
+
+    record_pause(&app, s.contest_id, now - 40 * MIN, Some(now - 30 * MIN)).await;
+    let read = app.get_with_token(&read_path, &s.on_time).await;
+    assert_eq!(
+        parse(&read.body["timeline"]["closes_at"]),
+        at_ms(end_ms + 20 * MIN),
+        "{}",
+        read.text
+    );
 }
 
 #[tokio::test]
