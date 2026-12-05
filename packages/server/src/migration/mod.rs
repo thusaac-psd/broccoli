@@ -72,7 +72,6 @@ mod m0037_live_updates_switch;
 mod m0038_contest_pause;
 mod m0039_live_updates_on_by_default;
 mod m0040_contest_start_offset;
-mod m0041_rejudges_after_live_work;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -286,7 +285,6 @@ impl MigratorTrait for Migrator {
             Box::new(m0038_contest_pause::Migration),
             Box::new(m0039_live_updates_on_by_default::Migration),
             Box::new(m0040_contest_start_offset::Migration),
-            Box::new(m0041_rejudges_after_live_work::Migration),
         ]
     }
 }

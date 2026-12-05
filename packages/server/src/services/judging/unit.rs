@@ -595,15 +595,10 @@ pub(crate) fn claim_statement(
         None => ("NULL".to_string(), rows),
     };
     let order = match unit {
-        // Live submissions and replacements of a submission's result go
-        // before deferred rejudges. Within each, the platform's own
-        // judgements go before rejudges an administrator started, so a bulk
-        // rejudge never puts new submissions behind it; then arrival order.
-        // The claim index (`idx_submission_judgement_claim`) is on this order.
-        Unit::Judgement => {
-            "(u.is_current OR u.apply_when_final) DESC, \
-             (u.triggered_by_user_id IS NULL) DESC, u.created_at"
-        }
+        // Live submissions and replacements of a submission's result, in
+        // arrival order, go before deferred rejudges. The claim index
+        // (`idx_submission_judgement_claim`) is on this order.
+        Unit::Judgement => "(u.is_current OR u.apply_when_final) DESC, u.created_at",
         Unit::CodeRun => "u.created_at",
     };
     let (columns, joins) = match unit {
