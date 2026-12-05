@@ -282,4 +282,13 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
     rm /tmp/kotlin.zip && \
     ln -s /usr/local/lib/kotlinc/bin/kotlinc /usr/local/bin/kotlinc && \
     ln -s /usr/local/lib/kotlinc/bin/kotlin  /usr/local/bin/kotlin && \
+    rm /usr/local/lib/kotlinc/lib/kotlin-main-kts.jar && \
     kotlinc -version 2>&1 | grep -Fq "${KOTLIN_VERSION}" || { echo "kotlin != ${KOTLIN_VERSION}"; kotlinc -version; exit 1; }
+
+# kotlin-main-kts.jar runs *.main.kts scripts, which judging never does, and
+# it bundles old guava, commons-io and plexus-utils that the release scan
+# flags. Compiling a program after removing it shows kotlinc does not need it.
+RUN printf 'fun main() { println("ok") }\n' > /tmp/check.kt && \
+    kotlinc /tmp/check.kt -include-runtime -d /tmp/check.jar && \
+    test "$(java -jar /tmp/check.jar)" = ok && \
+    rm -f /tmp/check.kt /tmp/check.jar
