@@ -120,6 +120,12 @@ pub enum AppError {
     ContestClockUnsupported,
     /// A late starter acting before their own start.
     ContestTimeNotStarted,
+    /// A contestant reading or acting in a contest before it starts.
+    ContestNotStarted,
+    /// A contestant acting after the contest, or their own window, ended.
+    ContestEnded,
+    /// A contestant leaving a contest that has started.
+    ContestAlreadyStarted,
     /// A start offset change for a participant who already submitted or ran
     /// code in the contest.
     StartOffsetAfterActivity,
@@ -402,6 +408,24 @@ impl AppError {
                 simple(
                     HostCode::ContestTimeNotStarted,
                     "Your contest time has not started yet".into(),
+                ),
+            ),
+            AppError::ContestNotStarted => (
+                StatusCode::BAD_REQUEST,
+                simple(
+                    HostCode::ContestNotStarted,
+                    "Contest has not started yet".into(),
+                ),
+            ),
+            AppError::ContestEnded => (
+                StatusCode::BAD_REQUEST,
+                simple(HostCode::ContestEnded, "Contest has already ended".into()),
+            ),
+            AppError::ContestAlreadyStarted => (
+                StatusCode::BAD_REQUEST,
+                simple(
+                    HostCode::ContestAlreadyStarted,
+                    "Contest has already started".into(),
                 ),
             ),
             AppError::StartOffsetAfterActivity => (
