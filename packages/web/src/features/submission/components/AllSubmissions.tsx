@@ -1,7 +1,9 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
+import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   getStatusLabel,
+  listPollPace,
   SUBMISSION_STATUS_FILTER_OPTIONS,
   type SubmissionStatusFilterValue,
   submissionViewKeys,
@@ -31,6 +33,7 @@ import {
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
 import {
   fetchSubmissions,
+  type SubmissionListPage,
   type SubmissionPageParams,
 } from '@/features/submission/api/fetch-submissions';
 import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
@@ -168,6 +171,11 @@ export function AllSubmissions() {
         sort_by: 'created_at',
         sort_order: 'desc',
       }),
+    // Rows still being judged move on their own: re-read the page until
+    // every row it shows is settled.
+    refetchInterval: pollInterval<SubmissionListPage>((page) =>
+      listPollPace(page?.data),
+    ),
   });
 
   const bulk = useBulkRejudge({
