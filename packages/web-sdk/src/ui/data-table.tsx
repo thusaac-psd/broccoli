@@ -25,12 +25,13 @@ import type {
 import { useServerTable } from '@/hooks/use-server-table';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/ui/button';
+import { Checkbox } from '@/ui/checkbox';
 import { Input } from '@/ui/input';
 import { QueryErrorState, RefreshFailedNotice } from '@/ui/query-view';
 import { Skeleton } from '@/ui/skeleton';
 
 /** A checkbox with its own accessible name, for picking table rows. */
-function Checkbox({
+function RowCheckbox({
   'aria-label': label,
   checked,
   indeterminate = false,
@@ -44,16 +45,11 @@ function Checkbox({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <input
-      type="checkbox"
+    <Checkbox
       aria-label={label}
-      checked={checked}
+      checked={indeterminate ? 'indeterminate' : checked}
       disabled={disabled}
-      ref={(element) => {
-        if (element) element.indeterminate = indeterminate;
-      }}
-      onChange={(event) => onChange(event.currentTarget.checked)}
-      className="h-4 w-4 cursor-pointer rounded border-muted-foreground/40 accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+      onCheckedChange={(next) => onChange(next === true)}
     />
   );
 }
@@ -261,7 +257,7 @@ export function DataTable<TData>({
         const ids = rows.map(selection.getRowId);
         const picked = ids.filter((id) => selection.selected.has(id)).length;
         return (
-          <Checkbox
+          <RowCheckbox
             aria-label={t('table.selectPage')}
             checked={ids.length > 0 && picked === ids.length}
             indeterminate={picked > 0 && picked < ids.length}
@@ -280,7 +276,7 @@ export function DataTable<TData>({
       cell: ({ row }) => {
         const id = selection.getRowId(row.original);
         return (
-          <Checkbox
+          <RowCheckbox
             aria-label={
               rowLabel
                 ? t('table.selectRow', { name: rowLabel(row.original) })
