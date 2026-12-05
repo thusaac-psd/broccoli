@@ -519,13 +519,18 @@ async fn grant_one_role(
     // USER_MANAGE governs accounts, not privilege definitions: without the
     // ceiling its holder could assign itself the `admin` role.
     require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(&role_model.name)).await?;
+    // Like update, delete and revoke: a caller may not change a user above
+    // its ceiling, even by adding a role it could hand out.
+    require_within_ceiling(&state.db, auth_user, CeilingTarget::User(id)).await?;
 
     let txn = state.db.begin().await?;
     if !user_role::Entity::grant(&txn, id, &role_model.name).await? {
         // Already held: nothing changed, so existing sessions stay valid.
         return Ok(false);
     }
-    refresh_token::Entity::revoke_all_for_user(&txn, id).await?;
+    // A grant takes nothing away, so the user stays signed in: stamping the
+    // change makes their next request refresh its access token, which then
+    // carries the new role. Only a revoke or a password change ends sessions.
     user::Entity::touch_credentials_changed(&txn, id).await?;
     txn.commit().await?;
 
@@ -576,7 +581,7 @@ async fn revoke_one_role(
     require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(role_name)).await?;
 
     // Revoke the user's refresh tokens in the same transaction as the role
-    // delete, mirroring `assign_role`. Removing a role is a de-authorization, so
+    // delete. Removing a role is a de-authorization, so
     // existing sessions must be forced to re-authenticate and re-read the reduced
     // role set rather than lingering on a stale cached permission.
     let txn = state.db.begin().await?;
