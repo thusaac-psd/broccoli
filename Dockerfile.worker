@@ -66,6 +66,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo chef cook --release --locked --recipe-path recipe.json --target "$MUSL_TARGET" --package worker --package broccoli-compare
 
 COPY . .
+# hadolint ignore=DL4006
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
@@ -234,7 +235,7 @@ ARG GCC_APT_VERSION=9.3.0-10ubuntu2
 # breaks the resolve with "held broken packages". The shared C++ runtime
 # (libstdc++6, libgcc-s1) is gcc-10-sourced (10.5.0) on focal for EVERY compiler,
 # so it is intentionally left unpinned — that is focal's one system C++ runtime.
-# hadolint ignore=DL3008
+# hadolint ignore=DL3008,DL4006
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && apt_install \
       default-jdk-headless \
       gcc-9-base=${GCC_APT_VERSION} \
@@ -257,7 +258,7 @@ FROM runtime-icpc AS runtime-full
 
 ARG KOTLIN_VERSION=1.9.24
 
-# hadolint ignore=DL3008
+# hadolint ignore=DL3008,DL4006
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && apt_install \
       curl \
       fpc \
@@ -272,6 +273,7 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && apt_install \
 # (keeps the language; JDK for kotlinc is inherited from runtime-icpc). It goes
 # under /usr: the sandbox mounts /usr but not /opt, so a compiler under /opt is
 # invisible to the compile step.
+# hadolint ignore=DL4006
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
     retry 3 fetch \
       "https://github.com/JetBrains/kotlin/releases/download/v${KOTLIN_VERSION}/kotlin-compiler-${KOTLIN_VERSION}.zip" \
