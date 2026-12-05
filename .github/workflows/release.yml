@@ -657,17 +657,19 @@ jobs:
 
           docker exec broccoli-bundle-smoke-dind sh -lc \
             'apk add --no-cache bash curl openssl docker-cli-compose'
+          # Not /tmp: the dind entrypoint mounts a tmpfs there, which hides
+          # anything docker cp writes underneath it.
           docker cp "dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz" \
-            broccoli-bundle-smoke-dind:/tmp/broccoli-platform.tar.gz
+            broccoli-bundle-smoke-dind:/srv/broccoli-platform.tar.gz
           docker exec \
             -e BROCCOLI_ADMIN_PASSWORD="$BROCCOLI_ADMIN_PASSWORD" \
             -e BROCCOLI_HTTP_BIND="$BROCCOLI_HTTP_BIND" \
             -e BROCCOLI_WORKER_IMAGE="$(echo "$BROCCOLI_WORKER_IMAGE" | tr '[:upper:]' '[:lower:]')" \
             broccoli-bundle-smoke-dind bash -lc '
               set -euo pipefail
-              mkdir -p /tmp/broccoli-smoke
-              tar -xzf /tmp/broccoli-platform.tar.gz -C /tmp/broccoli-smoke --strip-components=1
-              cd /tmp/broccoli-smoke
+              mkdir -p /srv/broccoli-smoke
+              tar -xzf /srv/broccoli-platform.tar.gz -C /srv/broccoli-smoke --strip-components=1
+              cd /srv/broccoli-smoke
               trap "docker compose --env-file .env.single-host -f docker-compose.single-host.yaml logs --tail=200 || true; docker compose --env-file .env.single-host -f docker-compose.single-host.yaml down -v || true" EXIT
 
               docker compose --env-file .env.example -f docker-compose.single-host.yaml.template config >/dev/null
