@@ -15,7 +15,10 @@ permissions:
 # A fixed prefix, not `github.workflow`: when release.yml calls this workflow,
 # `github.workflow` names the caller, and sharing its group would deadlock.
 concurrency:
-  group: ci-${{ github.ref }}
+  # release.yml calls this workflow too, where github.workflow is "Release".
+  # Keying on it keeps a pull request's own CI and the CI inside its release
+  # dry run from cancelling each other.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 env:
