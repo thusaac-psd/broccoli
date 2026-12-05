@@ -119,7 +119,7 @@ version = "1"
 features = ["v4"]
 
 [dependencies.wasmtime]
-version = "49"
+version = "51.0.1"
 features = [
     "anyhow",
     "cache",
@@ -135,7 +135,7 @@ features = [
 default-features = false
 
 [dependencies.wasmtime-wasi]
-version = "49"
+version = "51.0.1"
 features = ["p1"]
 default-features = false
 
