@@ -434,3 +434,37 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+
+  # The release builds the stress test, contestant CLI and print client for
+  # Windows too, and no other job compiles anything there. Checking them
+  # here catches a Unix-only API before a tag does.
+  release-windows:
+    name: Release / Windows client builds
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-windows
+          workspaces: |
+            .
+            plugins/print/client
+
+      - name: Check the workspace clients
+        shell: bash
+        run:
+          cargo check --locked --target x86_64-pc-windows-msvc -p stress-test
+          -p broccoli-contestant-cli
+
+      - name: Check the print client
+        shell: bash
+        run:
+          cargo check --locked --target x86_64-pc-windows-msvc --manifest-path
+          plugins/print/client/Cargo.toml

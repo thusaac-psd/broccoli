@@ -1,0 +1,8 @@
+# Findings the release image scan (release.yml, Trivy) may skip. Each entry
+# says why it does not apply and expires, so the scan raises it again later.
+
+# libssl3 in the gcr.io/distroless/cc-debian12 server base. Debian has the fix,
+# but distroless has not rebuilt with it yet. broccoli-server does not link
+# OpenSSL: its TLS is rustls, and `cargo tree -p server -i openssl-sys` on
+# linux is empty. Drop this once the distroless digest picks up 3.0.22.
+CVE-2026-84782 exp:2027-03-01

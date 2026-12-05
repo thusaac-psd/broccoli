@@ -5,6 +5,11 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  # A dry run: every job of a real release on the chosen branch, images
+  # pushed to ghcr.io under a throwaway v0.0.0-dryrun.<run> tag, and no
+  # GitHub Release published. Run it on master before tagging, so a break
+  # in a release-only stage shows up here instead of on the tag.
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -16,6 +21,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # The version every job builds and names its outputs by: the pushed tag,
+  # or a throwaway semver-shaped one for a dry run.
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-dryrun.{0}', github.run_number) || github.ref_name }}
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   ACR_REGISTRY: registry.cn-hangzhou.aliyuncs.com
@@ -337,6 +345,10 @@ jobs:
     needs: [ci, docker-lint, build-stress-test]
     runs-on: ubuntu-latest
     environment: release
+    env:
+      # The Aliyun mirror is pushed to only when its credentials exist, and
+      # never by a dry run; ghcr.io is always pushed to.
+      ACR_ENABLED: ${{ github.event_name == 'push' && secrets.ACR_USERNAME != '' && secrets.ACR_PASSWORD != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -375,7 +387,7 @@ jobs:
           repo_lc="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
           {
             echo "repo_lc=$repo_lc"
-            echo "tag=${{ github.ref_name }}${{ matrix.suffix }}"
+            echo "tag=${{ env.RELEASE_TAG }}${{ matrix.suffix }}"
             echo "created=$(date -u +%FT%TZ)"
           } >> "$GITHUB_OUTPUT"
 
@@ -412,7 +424,7 @@ jobs:
         if: matrix.name == 'server'
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -461,6 +473,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: env.ACR_ENABLED == 'true'
         with:
           registry: ${{ env.ACR_REGISTRY }}
           username: ${{ secrets.ACR_USERNAME }}
@@ -479,15 +492,15 @@ jobs:
           build-args: |
             CREATED=${{ steps.names.outputs.created }}
             REVISION=${{ github.sha }}
-            VERSION=${{ github.ref_name }}
+            VERSION=${{ env.RELEASE_TAG }}
             SERVER_FEATURES=${{ matrix.server_features }}
           tags: |
             ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
-            ${{ env.ACR_REGISTRY }}/${{ env.ACR_NAMESPACE }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
+            ${{ env.ACR_ENABLED == 'true' && format('{0}/{1}/{2}:{3}', env.ACR_REGISTRY, env.ACR_NAMESPACE, matrix.image, steps.names.outputs.tag) || '' }}
           labels: |
             org.opencontainers.image.title=${{ matrix.name }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.created=${{ steps.names.outputs.created }}
           cache-from: type=gha,scope=${{ matrix.name }}
@@ -501,6 +514,7 @@ jobs:
           image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore
           exit-code: "1"
           format: table
 
@@ -512,6 +526,7 @@ jobs:
           image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
+          trivyignores: .trivyignore
           exit-code: "1"
           format: table
 
@@ -554,7 +569,7 @@ jobs:
         shell: bash
         env:
           REPO_LC: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
         run: |
           repo_lc="$(echo "$REPO_LC" | tr '[:upper:]' '[:lower:]')"
           chmod +x stress-artifacts/broccoli-stress-test-linux-x86_64
@@ -570,8 +585,8 @@ jobs:
         with:
           name: platform-bundle
           path: |
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz.sha256
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz.sha256
 
   bundle-smoke-test:
     name: Bundle smoke test
@@ -588,7 +603,7 @@ jobs:
         env:
           BROCCOLI_ADMIN_PASSWORD: test12345
           BROCCOLI_HTTP_BIND: 127.0.0.1:3100
-          BROCCOLI_WORKER_IMAGE: ghcr.io/${{ github.repository }}/broccoli-worker:${{ github.ref_name }}-full
+          BROCCOLI_WORKER_IMAGE: ghcr.io/${{ github.repository }}/broccoli-worker:${{ env.RELEASE_TAG }}-full
         run: |
           set -euo pipefail
           docker run --privileged -d \
@@ -607,7 +622,7 @@ jobs:
 
           docker exec broccoli-bundle-smoke-dind sh -lc \
             'apk add --no-cache bash curl openssl docker-cli-compose'
-          docker cp "dist/broccoli-platform-${{ github.ref_name }}.tar.gz" \
+          docker cp "dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz" \
             broccoli-bundle-smoke-dind:/tmp/broccoli-platform.tar.gz
           docker exec \
             -e BROCCOLI_ADMIN_PASSWORD="$BROCCOLI_ADMIN_PASSWORD" \
@@ -630,11 +645,11 @@ jobs:
 
               repo_lc="$(echo "${{ github.repository }}" | tr "[:upper:]" "[:lower:]")"
               for variant in base icpc full; do
-                docker image inspect "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-${variant}" >/dev/null
+                docker image inspect "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-${variant}" >/dev/null
               done
-              docker run --rm --entrypoint /usr/local/bin/broccoli-worker "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-base" --version
-              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-icpc" g++
-              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ github.ref_name }}-full" kotlinc
+              docker run --rm --entrypoint /usr/local/bin/broccoli-worker "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-base" --version
+              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-icpc" g++
+              docker run --rm --entrypoint which "ghcr.io/${repo_lc}/broccoli-worker:${{ env.RELEASE_TAG }}-full" kotlinc
 
               for service in db redis server worker; do
                 cid="$(docker compose --env-file .env.single-host -f docker-compose.single-host.yaml ps -q "$service")"
@@ -655,6 +670,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
+    if: github.event_name == 'push'
     needs:
       [
         ci,
@@ -676,7 +692,7 @@ jobs:
       - name: Build manifest.json
         shell: bash
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.sha }}
         run: |
@@ -735,12 +751,12 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
           generate_release_notes: true
           files: |
             dist/broccoli-stress-test-*
             dist/broccoli-print-client-*
             dist/broccoli-cli-*
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz
-            dist/broccoli-platform-${{ github.ref_name }}.tar.gz.sha256
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz
+            dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz.sha256
             dist/manifest.json
