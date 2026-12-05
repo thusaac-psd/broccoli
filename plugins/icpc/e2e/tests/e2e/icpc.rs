@@ -1855,14 +1855,21 @@ async fn icpc_penalty_counts_from_a_late_contestants_own_start() {
     let start = whole_second_now() - Duration::minutes(100);
     schedule_with_pauses(&app, contest_id, start, 300, &[(10, Some(40))]).await;
     let res = app
-        .put_with_token(
-            &format!("/api/v1/contests/{contest_id}/participants/{late_id}/start-offset"),
-            &json!({ "start_offset_seconds": 30 * 60 }),
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/time"),
+            &json!({
+                "user_ids": [late_id],
+                "change": { "action": "set_late_start", "seconds": 30 * 60 },
+            }),
             &admin,
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["start_offset_seconds"], 1800, "{}", res.text);
+    assert_eq!(
+        res.body["participants"][0]["time"]["start_offset_seconds"], 1800,
+        "{}",
+        res.text
+    );
 
     let at = |m: i64| start + Duration::minutes(m);
     // Both solve at wall minute 70. On time: 70 - 30 = 40. Late: a wrong

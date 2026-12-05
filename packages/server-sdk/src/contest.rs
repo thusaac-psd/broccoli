@@ -161,22 +161,23 @@ pub fn participant_elapsed_ms_sql(contest: &str, cu: &str, at: &str) -> String {
     let own_start = format!("({start_ms} + COALESCE({cu}.start_offset_seconds, 0)::bigint * 1000)");
     let at_ms = epoch_ms_sql(at);
     let own_pauses = format!("COALESCE({cu}.pauses, '[]'::jsonb)");
+    let contest_pauses = format!("{contest}.pauses");
+    let both_paused = format!(
+        "(CASE WHEN {contest}.pauses = '[]'::jsonb OR {own_pauses} = '[]'::jsonb THEN 0 \
+           ELSE COALESCE((SELECT SUM(GREATEST(0, \
+             LEAST(COALESCE((p->>'ended_ms')::bigint, {at_ms}), \
+                   COALESCE((q->>'ended_ms')::bigint, {at_ms}), {at_ms}) \
+             - GREATEST((p->>'started_ms')::bigint, (q->>'started_ms')::bigint, {own_start}))) \
+           FROM jsonb_array_elements({contest}.pauses) p, \
+                jsonb_array_elements({own_pauses}) q)::bigint, 0) END)"
+    );
     format!(
         "(CASE WHEN {contest}.latest_lag_ms = 0 AND {contest}.held_since_ms IS NULL \
            THEN {plain} \
            ELSE ({at_ms} - {own_start} - {contest_paused} - {own_paused} + {both_paused})::float8 END)",
         plain = elapsed_ms_sql(contest, at),
-        contest_paused = overlap_sum_sql(&format!("{contest}.pauses"), &own_start, &at_ms),
+        contest_paused = overlap_sum_sql(&contest_pauses, &own_start, &at_ms),
         own_paused = overlap_sum_sql(&own_pauses, &own_start, &at_ms),
-        both_paused = format!(
-            "(CASE WHEN {contest}.pauses = '[]'::jsonb OR {own_pauses} = '[]'::jsonb THEN 0 \
-               ELSE COALESCE((SELECT SUM(GREATEST(0, \
-                 LEAST(COALESCE((p->>'ended_ms')::bigint, {at_ms}), \
-                       COALESCE((q->>'ended_ms')::bigint, {at_ms}), {at_ms}) \
-                 - GREATEST((p->>'started_ms')::bigint, (q->>'started_ms')::bigint, {own_start}))) \
-               FROM jsonb_array_elements({contest}.pauses) p, \
-                    jsonb_array_elements({own_pauses}) q)::bigint, 0) END)"
-        ),
     )
 }
 
@@ -215,6 +216,42 @@ pub fn participant_time_sql(cu: &str) -> String {
                             'extra_ms', COALESCE({cu}.extra_seconds, 0)::bigint * 1000, \
                             'pauses', COALESCE({cu}.pauses, '[]'::jsonb))"
     )
+}
+
+/// The SQL that reads every contestant of contest `$1` (bound by the
+/// caller) timed other than the contest, one row each: `user_id` and
+/// `participant_time` ([`participant_time_sql`]). A board reads it once and
+/// places each contestant on their own clock; everyone it leaves out is on
+/// the contest's (`ParticipantTime::default()`). It reads only the partial
+/// index of such rows, so it costs nothing while everyone is on time.
+pub fn participant_times_sql(contest_id_placeholder: &str) -> String {
+    format!(
+        "SELECT cu.user_id, {} AS participant_time FROM contest_user cu \
+         WHERE cu.contest_id = {contest_id_placeholder} AND {}",
+        participant_time_sql("cu"),
+        participant_time_differs_sql("cu"),
+    )
+}
+
+/// Every contestant of `contest_id` timed other than the contest
+/// ([`participant_times_sql`]), by user id: one statement.
+#[cfg(feature = "guest")]
+pub fn participant_times(
+    host: &crate::sdk::Host,
+    contest_id: i32,
+) -> Result<std::collections::HashMap<i32, crate::types::ParticipantTime>, SdkError> {
+    #[derive(serde::Deserialize)]
+    struct Row {
+        user_id: i32,
+        participant_time: crate::types::ParticipantTime,
+    }
+    let mut p = crate::db::Params::new();
+    let sql = participant_times_sql(&p.bind(contest_id));
+    let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.user_id, r.participant_time))
+        .collect())
 }
 
 /// The SQL condition that the registration row aliased `cu` is timed other
@@ -372,6 +409,13 @@ impl ContestTime {
     /// can close while the contest's phase still runs for another contestant.
     pub fn within_window(&self) -> bool {
         self.clock.start_ms <= self.now_ms && self.now_ms < self.clock.end_at_ms(self.now_ms)
+    }
+
+    /// Whether the clock's contestant may act now: inside their window and
+    /// their clock not standing (a contest pause, or one of theirs alone on
+    /// `participant_clock`'s answer), the rule the host submits by.
+    pub fn may_act(&self) -> bool {
+        self.within_window() && !self.clock.paused_at(self.now_ms)
     }
 }
 

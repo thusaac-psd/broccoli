@@ -408,6 +408,30 @@ pub fn require_contest_started(
     }
 }
 
+/// [`require_contest_started`] for the contestant's own start: a contestant
+/// who starts late reads none of the contest's problems before it
+/// (`ContestTimeNotStarted`), as the visibility kernel decides for each
+/// problem. Reads the registration only in a contest where someone trails
+/// the contest's clock. `contest:manage` always may.
+pub async fn require_own_start<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    auth_user: &AuthUser,
+    contest: &contest::Model,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    if auth_user.has_permission(perm::CONTEST_MANAGE) || contest.latest_lag_ms == 0 {
+        return Ok(());
+    }
+    let offset = contest_user::Entity::find_by_id((contest.id, auth_user.user_id))
+        .one(db)
+        .await?
+        .map_or(0, |r| r.start_offset_seconds);
+    if now < contest.start_time + Duration::seconds(i64::from(offset)) {
+        return Err(AppError::ContestTimeNotStarted);
+    }
+    Ok(())
+}
+
 /// The submit window: a contestant acts in a contest (submits, runs code)
 /// only while it runs and is not paused. `contest:manage` always may.
 pub fn require_contest_running(

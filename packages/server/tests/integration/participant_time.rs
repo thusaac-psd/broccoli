@@ -886,6 +886,37 @@ async fn a_change_to_many_applies_to_all_and_every_change_is_logged() {
     );
 }
 
+/// A late starter reads none of the contest's problems before their own
+/// start, in the contest's list or one by one.
+#[tokio::test]
+async fn a_late_starter_reads_no_problem_before_their_own_start() {
+    let app = TestApp::spawn().await;
+    let s = setup(&app).await;
+    // The contest started an hour ago; 90 minutes late starts in 30.
+    let res = set_offset(&app, &s, 90 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let list = format!("{}/{}/problems", routes::CONTESTS, s.contest_id);
+    let res = app.get_with_token(&list, &s.late).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_TIME_NOT_STARTED", "{}", res.text);
+    let res = app.get_with_token(&list, &s.on_time).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body.as_array().map(Vec::len), Some(1), "{}", res.text);
+    let problem = format!("{list}/{}", s.problem_id);
+    let res = app.get_with_token(&problem, &s.late).await;
+    assert!(res.status == 403 || res.status == 404, "{}", res.text);
+    let res = app.get_with_token(&problem, &s.on_time).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // From their start on, they read them.
+    let res = set_offset(&app, &s, 30 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&list, &s.late).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&problem, &s.late).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
 mod time_vs_submission {
     use super::*;
     use sea_orm::{
