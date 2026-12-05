@@ -125,6 +125,9 @@ function NumberInput({
       <input
         id={id}
         type="text"
+        // A typed field stepped with the arrow keys is a spinbutton, which
+        // also lets the value range be announced.
+        role="spinbutton"
         inputMode={integer ? 'numeric' : 'decimal'}
         value={text}
         disabled={disabled}
@@ -132,6 +135,7 @@ function NumberInput({
         aria-describedby={describedBy}
         aria-valuemin={min}
         aria-valuemax={max}
+        aria-valuenow={value}
         placeholder={placeholder}
         onChange={(e) => {
           if (accepts(e.target.value)) setText(e.target.value);
