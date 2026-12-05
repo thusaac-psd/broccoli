@@ -743,10 +743,31 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
     steps:
+      # By name, not everything: docker/build-push-action uploads a
+      # .dockerbuild build record per image, and download-artifact fails to
+      # extract those.
       - uses: actions/download-artifact@v4
         with:
+          pattern: stress-test-*
           path: dist
           merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: print-client-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: contestant-cli-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: platform-bundle
+          path: dist
 
       - name: Build manifest.json
         shell: bash
