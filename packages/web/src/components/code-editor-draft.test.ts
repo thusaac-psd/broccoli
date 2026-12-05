@@ -502,3 +502,14 @@ test('storage that refuses the last language loses only the convenience', () => 
     rememberLastLanguage(full, 'u42:contest-1-problem-1', 'cpp'),
   );
 });
+
+test('a browser that refuses the write leaves the draft unsaved, never throws', () => {
+  const full = {
+    setItem: () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    },
+  };
+  const draft = draftOf([{ filename: 'solution.cpp', content: 'int x;' }]);
+  assert.equal(saveEditorDraft(full, draft), false);
+  assert.equal(saveEditorDraft(memoryStorage(), draft), true);
+});

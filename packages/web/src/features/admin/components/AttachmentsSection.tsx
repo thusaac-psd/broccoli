@@ -35,6 +35,7 @@ import {
   isImageType,
 } from '@/features/problem/api/attachments';
 import { useAttachmentUpload } from '@/features/problem/hooks/useAttachmentUpload';
+import { copyText } from '@/lib/clipboard';
 
 const NO_ATTACHMENTS: Attachment[] = [];
 
@@ -128,7 +129,11 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
         toast.success(t('admin.attachments.uploaded'), {
           action: {
             label: t('admin.attachments.copyMarkdown'),
-            onClick: () => navigator.clipboard.writeText(md),
+            onClick: () => {
+              void copyText(md).then((copied) => {
+                if (!copied) toast.error(t('common.copyFailed'));
+              });
+            },
           },
         });
       }
@@ -175,10 +180,15 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
         url,
         isImageType(file.content_type),
       );
-      navigator.clipboard.writeText(md);
-      setCopiedId(file.id);
-      toast.success(t('admin.attachments.markdownCopied'));
-      setTimeout(() => setCopiedId(null), 2000);
+      void copyText(md).then((copied) => {
+        if (!copied) {
+          toast.error(t('common.copyFailed'));
+          return;
+        }
+        setCopiedId(file.id);
+        toast.success(t('admin.attachments.markdownCopied'));
+        setTimeout(() => setCopiedId(null), 2000);
+      });
     },
     [apiBasePath, problemId, t],
   );

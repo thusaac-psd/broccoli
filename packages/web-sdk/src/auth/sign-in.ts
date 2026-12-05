@@ -3,10 +3,15 @@ import { createContext, use, useCallback } from 'react';
 /**
  * `next` if it is a same-origin path, else `/`. A return target is only ever
  * a path on this site, so a crafted `?next=https://evil.example` cannot turn
- * signing in into an open redirect.
+ * signing in into an open redirect. Browsers read `\` as `/` and drop tabs and
+ * newlines in a URL, so `/\evil.example` and `/\t/evil.example` are refused
+ * along with `//evil.example`.
  */
 export function safeReturnPath(next: string | null | undefined): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  if (!next || !next.startsWith('/')) return '/';
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(next)) return '/';
+  return next.startsWith('//') ? '/' : next;
 }
 
 function withReturn(page: string, returnTo: string): string {

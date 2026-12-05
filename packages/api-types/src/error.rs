@@ -183,6 +183,14 @@ host_codes! {
     ContestClockUnsupported = "CONTEST_CLOCK_UNSUPPORTED";
     /// A contestant who starts late acted before their own start.
     ContestTimeNotStarted = "CONTEST_TIME_NOT_STARTED";
+    /// A contestant read or acted in a contest before it started.
+    ContestNotStarted = "CONTEST_NOT_STARTED";
+    /// A contestant acted (submitted, ran code, registered) after the
+    /// contest, or their own window in it, ended.
+    ContestEnded = "CONTEST_ENDED";
+    /// A contestant tried to leave a contest that has started: their
+    /// results already count.
+    ContestAlreadyStarted = "CONTEST_ALREADY_STARTED";
     /// A start offset change for a participant who has already submitted or
     /// run code in the contest: their results already count from their start.
     StartOffsetAfterActivity = "START_OFFSET_AFTER_ACTIVITY";

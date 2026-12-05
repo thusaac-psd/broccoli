@@ -339,6 +339,39 @@ struct Offender {
     line: String,
 }
 
+/// A `problem` or `contest` row is never locked `FOR UPDATE`: submissions and
+/// code runs reference both by foreign key, and the key check's `FOR KEY
+/// SHARE` waits behind `FOR UPDATE`, so every submit to that problem or
+/// contest, on every replica, would wait for the lock holder (some hold it
+/// across a plugin call). `FOR NO KEY UPDATE` serialises the edits the same
+/// way and never blocks a key check.
+#[test]
+fn problem_and_contest_rows_are_never_locked_for_update() {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    collect_rs_files(&src, &mut files);
+    let mut hits = Vec::new();
+    for file in files {
+        let text = fs::read_to_string(&file).expect("read source");
+        let lines: Vec<&str> = text.lines().collect();
+        for (i, line) in lines.iter().enumerate() {
+            if line_is_comment(line) || !line.contains("LockType::Update") {
+                continue;
+            }
+            let from = i.saturating_sub(4);
+            let window = lines[from..=i].join("\n");
+            if window.contains("problem::Entity") || window.contains("contest::Entity") {
+                hits.push(format!("{}:{}", file.display(), i + 1));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "lock problem and contest rows with LockType::NoKeyUpdate, not LockType::Update:\n{}",
+        hits.join("\n")
+    );
+}
+
 /// Scans `packages/server/src/host_funcs/` for the literal
 /// `block_in_place(` token outside identifier and comment context, and
 /// fails with every offending file and line.

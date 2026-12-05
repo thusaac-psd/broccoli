@@ -60,16 +60,36 @@ where
     Ok(code_runs + judgements)
 }
 
+/// Which queued work a POST is admitted against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    /// A contestant's submission or code run: everything but the rejudges an
+    /// administrator started, which wait behind live work.
+    Live,
+    /// A rejudge or a dead-letter retry: everything queued, so staff cannot
+    /// pile work past the cap.
+    Any,
+}
+
 /// Counts the queued dispatch units an administrator does not hold
 /// ([`crate::services::judging_holds`]): what the queue cap bounds. Held work
 /// waits on purpose and is claimed once the hold lifts, so a hold never shuts
 /// the door on submissions. The hold on every problem is an uncorrelated test
 /// the planner runs once; a per-problem hold reads each queued judgement's
 /// submission by primary key, over the partial index of `Queued` rows.
-pub async fn count_admitted_rows<C>(db: &C) -> Result<u64, AppError>
+///
+/// Under [`Admission::Live`] a rejudge an administrator started is not
+/// counted: it is claimed after live work (see the claim order in
+/// `services::judging`), so a bulk rejudge never refuses contestants'
+/// submissions and runs.
+pub async fn count_admitted_rows<C>(db: &C, admission: Admission) -> Result<u64, AppError>
 where
     C: ConnectionTrait,
 {
+    let rejudges = match admission {
+        Admission::Live => " AND j.triggered_by_user_id IS NULL",
+        Admission::Any => "",
+    };
     let row = db
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
@@ -77,7 +97,7 @@ where
                 "SELECT (SELECT COUNT(*) FROM code_run WHERE {queued} AND NOT {held_run}) \
                       + (SELECT COUNT(*) FROM submission_judgement j \
                          JOIN submission s ON s.id = j.submission_id \
-                         WHERE j.{queued} AND NOT {held_judgement}) AS depth",
+                         WHERE j.{queued} AND NOT {held_judgement}{rejudges}) AS depth",
                 queued = super::QUEUED_PREDICATE,
                 held_run = crate::services::judging_holds::held_code_run(),
                 held_judgement = crate::services::judging_holds::held_judgement("s"),
@@ -114,7 +134,10 @@ where
 /// trip the cap if the fleet is already saturated by other traffic.
 /// `AppError::Overloaded` (status 503, code `QUEUE_OVERLOADED`)
 /// carries the `Retry-After` hint the same way `RateLimited` does.
-pub async fn enforce_queue_depth_admission(state: &AppState) -> Result<(), AppError> {
+pub async fn enforce_queue_depth_admission(
+    state: &AppState,
+    admission: Admission,
+) -> Result<(), AppError> {
     let cap = state
         .config
         .server
@@ -123,7 +146,7 @@ pub async fn enforce_queue_depth_admission(state: &AppState) -> Result<(), AppEr
     if cap == 0 {
         return Ok(());
     }
-    let depth = count_admitted_rows(&state.db).await?;
+    let depth = count_admitted_rows(&state.db, admission).await?;
     if depth >= cap as u64 {
         tracing::warn!(
             queue_depth = depth,

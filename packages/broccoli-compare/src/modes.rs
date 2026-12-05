@@ -147,9 +147,14 @@ impl Unit {
 /// Pulls [`Unit`]s out of a byte `Read` one at a time, buffering only the few
 /// bytes needed to complete a multi-byte code point. A byte sequence that is
 /// not UTF-8 (including one cut off at the end of the stream) yields its
-/// bytes as [`Unit::Byte`].
+/// bytes as [`Unit::Byte`]. A byte order mark that opens the stream is not
+/// content (an editor on Windows writes one at the start of a saved answer
+/// file), so it is skipped: U+FEFF is not whitespace, and kept it would glue
+/// itself to the first token and fail every submission.
 struct UnitStream<R: Read> {
     reader: R,
+    /// Whether the first unit has been yielded (or skipped as a BOM).
+    started: bool,
     /// Bytes read but not yet decoded.
     pending: Vec<u8>,
     /// Decoded-but-not-yet-yielded units.
@@ -161,6 +166,7 @@ impl<R: Read> UnitStream<R> {
     fn new(reader: R) -> Self {
         Self {
             reader,
+            started: false,
             pending: Vec::new(),
             units: std::collections::VecDeque::new(),
             eof: false,
@@ -170,6 +176,9 @@ impl<R: Read> UnitStream<R> {
     fn next_unit(&mut self) -> std::io::Result<Option<Unit>> {
         loop {
             if let Some(unit) = self.units.pop_front() {
+                if !std::mem::replace(&mut self.started, true) && unit == Unit::Char('\u{FEFF}') {
+                    continue;
+                }
                 return Ok(Some(unit));
             }
             if self.eof {
@@ -1152,6 +1161,43 @@ mod tests {
         assert_eq!(
             compare_tokens(&mut out, "café".as_bytes(), TokenMode::CaseInsensitive).unwrap(),
             Verdict::Accepted
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_opening_either_file_is_not_content() {
+        let bom_answer = "\u{FEFF}42 7\n";
+        for mode in [
+            TokenMode::Exact,
+            TokenMode::CaseInsensitive,
+            TokenMode::Float {
+                abs_tol: 1e-6,
+                rel_tol: 1e-6,
+            },
+        ] {
+            let mut out = b"42 7\n".as_slice();
+            assert_eq!(
+                compare_tokens(&mut out, bom_answer.as_bytes(), mode).unwrap(),
+                Verdict::Accepted,
+                "{mode:?}"
+            );
+            let mut out = "\u{FEFF}42 7\n".as_bytes();
+            assert_eq!(
+                compare_tokens(&mut out, b"42 7".as_slice(), mode).unwrap(),
+                Verdict::Accepted,
+                "{mode:?}"
+            );
+        }
+        let mut out = b"42 7\n".as_slice();
+        assert_eq!(
+            compare_lines(&mut out, bom_answer.as_bytes()).unwrap(),
+            Verdict::Accepted
+        );
+        // Only a mark that opens the stream is skipped.
+        let mut out = b"42 7\n".as_slice();
+        assert_eq!(
+            compare_tokens(&mut out, "42 \u{FEFF}7".as_bytes(), TokenMode::Exact).unwrap(),
+            Verdict::WrongAnswer
         );
     }
 }

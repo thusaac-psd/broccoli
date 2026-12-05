@@ -273,7 +273,8 @@ impl ClaimPass {
     }
 }
 
-/// One claim pass: judgements within the in-flight cap, then code runs.
+/// One claim pass within the in-flight cap: a share of code runs, then
+/// judgements, then code runs in any room left.
 /// Nothing is claimed while the message queue is unreachable, or unless some
 /// live worker takes work (see
 /// [`crate::dispatcher::fanout::WorkerSlots::takes_work`]): the work stays
@@ -310,15 +311,48 @@ pub async fn claim_once(
     let local = crate::providers::Loaded::here(&state.registries).await;
     let in_flight_cap = (max_in_flight > 0).then_some(max_in_flight);
 
-    // Judgements and code runs share the in-flight cap; judgements go first.
-    // The judgement claim applies the cap, counting what is in flight in the
-    // same statement, and says what room the cap left.
-    let slots = reserve_slots(state, batch_size);
-    let mut held_back = (slots.len() as u32) < batch_size;
+    // Judgements and code runs share the in-flight cap. Code runs claim a
+    // small share of each pass first ([`code_run_share`]): with judgements
+    // first, a judging backlog that fills every pass would leave a
+    // contestant's "Run" queued until the whole backlog drained. Judgements
+    // then take the rest of the batch, and code runs any room they leave.
+    // Each capped claim counts what is in flight in the same statement, so
+    // the share is inside the cap.
+    let share = code_run_share(batch_size);
+    let slots = reserve_slots(state, share);
+    let mut held_back = (slots.len() as u32) < share;
+    let first_runs = judging::claim_code_runs(
+        &state.db,
+        server_id,
+        judging::ClaimLimit {
+            rows: slots.len() as u32,
+            in_flight_cap,
+        },
+        &local,
+    )
+    .await?;
+    let first_run_room = first_runs
+        .cap_room
+        .map_or(slots.len() as u32, |room| room.min(slots.len() as u32));
+    held_back |= first_run_room < share;
+    let first_run_count = first_runs.units.len() as u32;
+    start_claimed(
+        state,
+        server_id,
+        "dispatch_code_run",
+        first_runs,
+        &local,
+        slots,
+        crate::services::code_run_dispatch::dispatch_code_run_to_plugin,
+    );
+
+    let rest = batch_size.saturating_sub(first_run_count);
+    let slots = reserve_slots(state, rest);
+    held_back |= (slots.len() as u32) < rest;
     if slots.is_empty() {
         return Ok(ClaimPass {
             judgements: (0, 0),
-            code_runs: (0, 0),
+            code_runs: (first_run_count, first_run_room),
             held_back,
         });
     }
@@ -332,11 +366,9 @@ pub async fn claim_once(
         &local,
     )
     .await?;
-    // The room the cap left for this whole pass.
-    let budget = claimed
-        .cap_room
-        .map_or(batch_size, |room| room.min(batch_size));
-    held_back |= budget < batch_size;
+    // The room the cap left for the rest of this pass.
+    let budget = claimed.cap_room.map_or(rest, |room| room.min(rest));
+    held_back |= budget < rest;
     let judgement_room = budget.min(slots.len() as u32);
     let claimed_judgements = claimed.units.len() as u32;
     start_claimed(
@@ -352,7 +384,7 @@ pub async fn claim_once(
     // Without a cap each kind has a batch of its own.
     let code_run_budget = match in_flight_cap {
         Some(_) => budget.saturating_sub(claimed_judgements),
-        None => batch_size,
+        None => batch_size.saturating_sub(first_run_count),
     };
     let slots = reserve_slots(state, code_run_budget);
     held_back |= (slots.len() as u32) < code_run_budget;
@@ -368,7 +400,8 @@ pub async fn claim_once(
         &local,
     )
     .await?;
-    let claimed_code_runs = claimed.units.len() as u32;
+    let claimed_code_runs = first_run_count + claimed.units.len() as u32;
+    let code_run_room = first_run_room + code_run_room;
     start_claimed(
         state,
         server_id,
@@ -439,6 +472,13 @@ fn start_claimed<T, F, Fut>(
             .needing(claim.needs(&state.plugin_lifecycle));
         slot.spawn(label, dispatch(state.clone(), claim.unit, live));
     }
+}
+
+/// The code runs one claim pass takes before judgements: an eighth of the
+/// batch, at least one. Small, so judging keeps nearly all of each pass,
+/// but never none, so a judging backlog cannot starve "Run".
+fn code_run_share(batch_size: u32) -> u32 {
+    (batch_size / 8).max(1).min(batch_size)
 }
 
 /// Up to `n` dispatcher admission slots; fewer when the dispatcher queue is
