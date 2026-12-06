@@ -4273,6 +4273,13 @@ export interface components {
        */
       effective: components['schemas']['ConfigCascadeView'];
       /**
+       * @description Whether the plugin's switch (`effective.is_enabled`) decides whether it
+       *     runs here: it declares resource-scoped hooks, which run only where a
+       *     scope switches it on. A plugin without any, such as a checker or a
+       *     language, runs wherever a problem uses it whatever the switch says.
+       */
+      has_resource_hooks: boolean;
+      /**
        * @description The same without this target's own row: what it inherits, and from
        *     which scope each field comes (`fields`).
        */

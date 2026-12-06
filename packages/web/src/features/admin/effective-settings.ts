@@ -24,8 +24,17 @@ export interface EffectiveNamespace {
   namespace: string;
   description?: string;
   schema?: JsonSchema;
-  /** Whether the plugin runs for this problem. */
+  /**
+   * Whether the plugin's switch is on for this problem. It decides whether
+   * the plugin runs only when `switched`.
+   */
   enabled: boolean;
+  /**
+   * Whether the switch decides whether the plugin runs: it has hooks that run
+   * only where a scope switches it on. A plugin without any, such as a
+   * checker or a language, runs wherever a problem uses it.
+   */
+  switched: boolean;
   /** The code the namespace's routes answer when this server does not serve it. */
   unavailable?: string;
   /** The cascade names no config for it, so what it reads is unknown. */
@@ -60,6 +69,7 @@ export function effectiveSettings(
       settings.push({
         ...base,
         enabled: false,
+        switched: item?.has_resource_hooks ?? true,
         unavailable,
         unresolved: false,
         fields: [],
@@ -73,6 +83,7 @@ export function effectiveSettings(
         ...base,
         schema,
         enabled: false,
+        switched: true,
         unresolved: true,
         fields: [],
       });
@@ -84,6 +95,7 @@ export function effectiveSettings(
       ...base,
       schema,
       enabled: is_enabled,
+      switched: item.has_resource_hooks,
       unresolved: false,
       fields: Object.entries(schema.properties ?? {}).map(([key, prop]) => ({
         key,

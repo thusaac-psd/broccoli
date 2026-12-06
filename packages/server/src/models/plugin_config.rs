@@ -49,6 +49,11 @@ pub struct ConfigCascadeResponse {
     /// `None` while the plugin is served here.
     #[schema(example = "PLUGIN_NOT_LOADED_HERE")]
     pub unavailable: Option<String>,
+    /// Whether the plugin's switch (`effective.is_enabled`) decides whether it
+    /// runs here: it declares resource-scoped hooks, which run only where a
+    /// scope switches it on. A plugin without any, such as a checker or a
+    /// language, runs wherever a problem uses it whatever the switch says.
+    pub has_resource_hooks: bool,
     /// The config a problem reads that stores nothing narrower than this
     /// target, this target's own row included.
     pub effective: ConfigCascadeView,

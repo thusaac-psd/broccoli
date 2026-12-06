@@ -208,6 +208,7 @@ function NamespaceSettings({
         <div className="flex items-center gap-2">
           {!settings.unavailable &&
             !settings.unresolved &&
+            settings.switched &&
             !settings.enabled && (
               <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>
             )}
