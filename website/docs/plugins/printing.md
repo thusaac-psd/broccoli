@@ -213,18 +213,22 @@ required, their request shows as awaiting approval until a volunteer releases it
 
 ## Running the queue
 
-Volunteers get a **Print Queue** dashboard. It lists every job with the
+Each contest has its own **Print Queue**, under **Staff** in the contest's
+sidebar. Runners (anyone with `contest:assist`, which the built-in runner, judge
+and admin roles have) work it, as they work balloons. It lists the contest's jobs with the
 contestant and their seat, problem, file, page count, and live status, and it
 updates on its own as jobs move. The search box also finds jobs by seat or room. From here a volunteer can do the following.
 
-- **Approve** a job that is awaiting approval.
+- **Approve** a job that is awaiting approval (organizers with `contest:manage`
+  only).
 - **Reprint** a job that came out wrong, which sends it back into the queue.
 - **Cancel** a job that should not print.
 - **Pin** a job, or several, to a specific printer. Only that printer prints
   it, and other stations never see it, so work keeps flowing while the
   printer's station is offline. Pinning is how a room's prints reach the printer
   in that room.
-- **View** the code that will be printed before releasing it.
+- **View** the code that will be printed before releasing it (organizers with
+  `contest:manage` only).
 
 A separate panel shows your print stations and whether each one is online, so you
 can spot a station that has dropped off before contestants start asking where

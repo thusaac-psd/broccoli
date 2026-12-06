@@ -57,16 +57,13 @@ import {
   Check,
   Eye,
   EyeOff,
-  List,
   MoreHorizontal,
-  Pencil,
   Plus,
   Search,
   Settings,
   Trash2,
-  Users,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
@@ -75,10 +72,13 @@ import { Markdown } from '@/components/Markdown';
 import { MarkdownEditor } from '@/components/MarkdownEditor';
 import { RecordLoader } from '@/components/RecordLoader';
 import { keptLine, keptRecords } from '@/features/admin/bulk-outcome';
-import { ManageParticipantsDialog } from '@/features/admin/components/ManageParticipantsDialog';
 import { ContestReadinessPanel } from '@/features/admin/components/ReadinessPanel';
 import { SwitchField } from '@/features/admin/components/SwitchField';
 import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
+import {
+  type ContestAction,
+  useContestActions,
+} from '@/features/contest/components/contest-actions';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
@@ -944,17 +944,9 @@ export function ContestProblemsDialog({
 // -- Column hook --
 
 function useContestColumns({
-  onEdit,
-  onDelete,
-  onManageProblems,
-  onBulkParticipants,
-  onConfigure,
+  actionsFor,
 }: {
-  onEdit: (contest: ContestSummary) => void;
-  onDelete: (contest: ContestSummary) => void;
-  onManageProblems: (contest: ContestSummary) => void;
-  onBulkParticipants: (contest: ContestSummary) => void;
-  onConfigure: (contest: ContestSummary) => void;
+  actionsFor: (contest: ContestSummary) => ContestAction[];
 }): DataTableColumn<ContestSummary>[] {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
@@ -1047,33 +1039,31 @@ function useContestColumns({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={() => onManageProblems(row.original)}>
-              <List className="h-4 w-4" />
-              {t('admin.contestProblems')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onBulkParticipants(row.original)}>
-              <Users className="h-4 w-4" />
-              {t('admin.bulkParticipantsAction')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => onConfigure(row.original)}>
-              <Settings className="h-4 w-4" />
-              {t('admin.configure')}
-            </DropdownMenuItem>
-            <ContestSlotProvider contestId={row.original.id}>
-              <Slot name="contest.admin.menu" slotProps={{ variant: 'menu' }} />
-            </ContestSlotProvider>
-            <DropdownMenuItem onClick={() => onEdit(row.original)}>
-              <Pencil className="h-4 w-4" />
-              {t('admin.edit')}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className="text-destructive focus:text-destructive"
-              onClick={() => onDelete(row.original)}
-            >
-              <Trash2 className="h-4 w-4" />
-              {t('admin.delete')}
-            </DropdownMenuItem>
+            {actionsFor(row.original).map((action) => (
+              <Fragment key={action.id}>
+                {action.destructive && <DropdownMenuSeparator />}
+                <DropdownMenuItem
+                  className={
+                    action.destructive
+                      ? 'text-destructive focus:text-destructive'
+                      : undefined
+                  }
+                  onClick={action.run}
+                >
+                  <action.icon className="h-4 w-4" />
+                  {action.label}
+                </DropdownMenuItem>
+                {action.id === 'settings' && (
+                  // Pages a plugin adds for running the contest.
+                  <ContestSlotProvider contestId={row.original.id}>
+                    <Slot
+                      name="contest.admin.menu"
+                      slotProps={{ variant: 'menu' }}
+                    />
+                  </ContestSlotProvider>
+                )}
+              </Fragment>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       ),
@@ -1205,53 +1195,16 @@ function BulkDeleteContests({
 export function AdminContestsTab() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const [confirmDelete, deleteDialog] = useDeleteContestConfirm();
   const table = useTableSearchParams({
     defaultSortBy: 'created_at',
     defaultSortOrder: 'desc',
   });
 
-  const [contestDialogOpen, setContestDialogOpen] = useState(false);
-  const [editingContest, setEditingContest] = useState<
-    ContestSummary | undefined
-  >();
-  const [contestProblemsDialogOpen, setContestProblemsDialogOpen] =
-    useState(false);
-  const [managingContest, setManagingContest] = useState<
-    ContestSummary | undefined
-  >();
-  const [participantsDialogOpen, setParticipantsDialogOpen] = useState(false);
-  const [participantsContest, setParticipantsContest] = useState<
-    ContestSummary | undefined
-  >();
-  const [configDialogOpen, setConfigDialogOpen] = useState(false);
-  const [configContest, setConfigContest] = useState<
-    ContestSummary | undefined
-  >();
+  const [createOpen, setCreateOpen] = useState(false);
+  const actions = useContestActions();
 
   function handleCreateContest() {
-    setEditingContest(undefined);
-    setContestDialogOpen(true);
-  }
-
-  function handleEditContest(contest: ContestSummary) {
-    setEditingContest(contest);
-    setContestDialogOpen(true);
-  }
-
-  function handleManageProblems(contest: ContestSummary) {
-    setManagingContest(contest);
-    setContestProblemsDialogOpen(true);
-  }
-
-  function handleBulkParticipants(contest: ContestSummary) {
-    setParticipantsContest(contest);
-    setParticipantsDialogOpen(true);
-  }
-
-  function handleConfigure(contest: ContestSummary) {
-    setConfigContest(contest);
-    setConfigDialogOpen(true);
+    setCreateOpen(true);
   }
 
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1278,13 +1231,7 @@ export function AdminContestsTab() {
     return `#${id}`;
   };
 
-  const columns = useContestColumns({
-    onEdit: handleEditContest,
-    onDelete: (contest) => confirmDelete(contest),
-    onManageProblems: handleManageProblems,
-    onBulkParticipants: handleBulkParticipants,
-    onConfigure: handleConfigure,
-  });
+  const columns = useContestColumns({ actionsFor: actions.actionsFor });
 
   return (
     <>
@@ -1352,39 +1299,8 @@ export function AdminContestsTab() {
           ) : null
         }
       />
-      <ContestFormDialog
-        contest={editingContest}
-        open={contestDialogOpen}
-        onOpenChange={setContestDialogOpen}
-      />
-      {managingContest && (
-        <ContestProblemsDialog
-          contest={managingContest}
-          open={contestProblemsDialogOpen}
-          onOpenChange={setContestProblemsDialogOpen}
-        />
-      )}
-      {participantsContest && (
-        <ManageParticipantsDialog
-          contest={participantsContest}
-          open={participantsDialogOpen}
-          onOpenChange={setParticipantsDialogOpen}
-        />
-      )}
-      {configContest && (
-        <ResourceConfigDialog
-          scope={{ scope: 'contest', contestId: configContest.id }}
-          resourceLabel={configContest.title}
-          open={configDialogOpen}
-          onOpenChange={(next) => {
-            setConfigDialogOpen(next);
-            if (!next) {
-              invalidateReadiness(queryClient);
-            }
-          }}
-        />
-      )}
-      {deleteDialog}
+      <ContestFormDialog open={createOpen} onOpenChange={setCreateOpen} />
+      {actions.dialogs}
     </>
   );
 }
