@@ -112,9 +112,9 @@ SimilarityPage = "SimilarityPage"
 SimilarityIntegritySection = "SimilarityIntegritySection"
 SimilarityContestantPanel = "SimilarityContestantPanel"
 
-# "Similarity check" in a contest's admin actions and its row menu.
+# A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
-name = "contest.admin.actions"
+name = "sidebar.contest.staff"
 position = "append"
 component = "SimilarityAction"
 permission = "contest:manage"

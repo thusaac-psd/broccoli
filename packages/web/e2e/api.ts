@@ -121,6 +121,7 @@ type RepoPlugin = ReturnType<typeof repoPlugin>;
 export type Viewer = 'guest' | 'admin' | 'contestant';
 
 const ADMIN_PERMISSIONS = [
+  'contest:assist',
   'contest:create',
   'contest:delete',
   'contest:manage',

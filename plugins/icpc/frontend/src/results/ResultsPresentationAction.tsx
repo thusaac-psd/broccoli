@@ -1,8 +1,8 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
-import { Button, DropdownMenuItem } from '@broccoli/web-sdk/ui';
-import { Link } from 'react-router';
+import { Button, DropdownMenuItem, SidebarNavItem } from '@broccoli/web-sdk/ui';
+import { Link, useLocation } from 'react-router';
 
 import { useIcpcContestInfo } from '../hooks/useIcpcContestInfo';
 import { presentationPath } from './links';
@@ -17,27 +17,30 @@ export function ResultsPresentationAction({
   variant = 'panel',
 }: {
   contestId?: number;
-  variant?: 'panel' | 'menu';
+  /** `sidebar` is the contest's Staff section. */
+  variant?: 'panel' | 'menu' | 'sidebar';
 }) {
   const { user } = useAuth();
   const { t } = useTranslation();
+  const { pathname } = useLocation();
   const canManage = user?.permissions.includes(CONTEST_MANAGE) ?? false;
   const info = useIcpcContestInfo(canManage ? contestId : undefined);
   if (!contestId || !canManage || !info.data?.freeze_minutes) return null;
+  if (variant === 'sidebar') {
+    const to = presentationPath(contestId);
+    return (
+      <SidebarNavItem
+        label={t('icpc.results.action')}
+        icon={PresentationIcon}
+        isActive={pathname.startsWith(to)}
+      >
+        <Link to={to} />
+      </SidebarNavItem>
+    );
+  }
   const link = (
     <Link to={presentationPath(contestId)}>
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-3.5 w-3.5"
-        aria-hidden="true"
-      >
-        <path d="M2 3h20M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3M7 21l5-5 5 5" />
-      </svg>
+      <PresentationIcon className="h-3.5 w-3.5" />
       {t('icpc.results.action')}
     </Link>
   );
@@ -52,5 +55,23 @@ export function ResultsPresentationAction({
     >
       {link}
     </Button>
+  );
+}
+
+/** A screen on a stand: the results presentation. */
+function PresentationIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M2 3h20M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3M7 21l5-5 5 5" />
+    </svg>
   );
 }

@@ -63,7 +63,6 @@ mod entry {
     http_entry!(api_admin_cancel => handlers::handle_admin_cancel);
     http_entry!(api_admin_pin => handlers::handle_admin_pin);
     http_entry!(api_admin_stations => handlers::handle_admin_stations);
-    http_entry!(api_admin_contests => handlers::handle_admin_contests);
 
     // Station endpoints, token validated in-handler.
     http_entry!(api_station_heartbeat => handlers::handle_station_heartbeat);

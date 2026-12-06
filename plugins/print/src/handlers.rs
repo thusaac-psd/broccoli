@@ -501,14 +501,6 @@ pub fn handle_admin_stations(
     ok(serde_json::json!({ "data": stations }))
 }
 
-pub fn handle_admin_contests(
-    host: &Host,
-    _req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let contests = jobs::list_job_contests(host)?;
-    ok(serde_json::json!({ "data": contests }))
-}
-
 pub fn handle_station_heartbeat(
     host: &Host,
     req: &PluginHttpRequest,

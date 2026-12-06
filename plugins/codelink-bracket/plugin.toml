@@ -101,8 +101,9 @@ path = "/contests/:contestId/bracket-management"
 component = "BracketManagementPage"
 title = "codelink-bracket.manage.title"
 
+# A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
-name = "contest.admin.actions"
+name = "sidebar.contest.staff"
 position = "append"
 component = "BracketManageAction"
 permission = "contest:manage"

@@ -38,8 +38,8 @@
 'ioi.scoreboard.phaseChange.ended' = 'Contest has ended. Final results are now visible.'
 'ioi.scoreboard.phaseChange.started' = 'Contest has started!'
 'ioi.scoreboard.phaseChange.dismiss' = 'Dismiss'
-'ioi.scoreboard.empty.before' = 'The contest has not started yet. Rankings will appear once the contest begins.'
-'ioi.scoreboard.empty.during' = 'No submissions yet. Rankings will appear after the first submission is judged.'
+'ioi.scoreboard.empty.before' = 'The contest has not started yet. The scoreboard fills in once the contest begins.'
+'ioi.scoreboard.empty.during' = 'No submissions yet. The scoreboard fills in after the first submission is judged.'
 'ioi.scoreboard.empty.after' = 'No submissions were made during this contest.'
 
 # IoiSubmissionResult
@@ -237,7 +237,7 @@
 'identifier.contestType.ioi' = 'IOI'
 'plugin.ioi.name' = 'IOI'
 'plugin.ioi.description' = 'IOI-style contests: subtask scoring, submission modes and tokens.'
-'ioi.scoreboard.table' = 'Standings'
+'ioi.scoreboard.table' = 'Scoreboard'
 
 # Task config refusals (validate)
 'ioi.config.task.nameTaken' = 'Another subtask is already named “{name}”.'
