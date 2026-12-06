@@ -26,7 +26,7 @@ const VIEW = {
   withheld: [],
 };
 
-async function mockSettings(page: Page, { enabled = true } = {}) {
+async function mockSettings(page: Page, { enabled = true, hooks = true } = {}) {
   await page.route('**/api/v1/problems/1/config', (route) =>
     route.fulfill({
       json: [
@@ -59,6 +59,7 @@ async function mockSettings(page: Page, { enabled = true } = {}) {
           plugin_id: 'compiler',
           namespace: 'limits',
           unavailable: null,
+          has_resource_hooks: hooks,
           effective: {
             ...VIEW,
             config: { stack_mb: 256, mode: 'safe' },
@@ -210,6 +211,19 @@ test('a plugin switched off for the problem says so', async ({ page }) => {
   ).toBeVisible();
 });
 
+// A plugin without hooks the switch gates, such as a checker or a language,
+// runs wherever a problem uses it, so an unset switch says nothing.
+test('a plugin the switch does not gate never reads as off', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await mockSettings(page, { enabled: false, hooks: false });
+  await page.goto('/problems/1?tab=edit');
+  const limits = page.getByRole('region', { name: 'compiler › Limits' });
+  await expect(limits.getByRole('row').nth(1)).toBeVisible();
+  await expect(limits.getByText('Not running for this problem')).toHaveCount(0);
+});
+
 // Whether a plugin runs for the problem is one switch of its own, apart from
 // its settings: picking it takes effect at once, for all of them, and the
 // editor reads it back.
@@ -337,6 +351,7 @@ test("a plugin's file input lists its files and takes new ones", async ({
           plugin_id: 'theta-checks',
           namespace: 'checker_source',
           unavailable: null,
+          has_resource_hooks: false,
           effective: {
             ...VIEW,
             config: { files: stored },
@@ -491,6 +506,7 @@ test('many settings stay short and findable', async ({ page }) => {
         plugin_id: ns.plugin_id,
         namespace: ns.namespace,
         unavailable: null,
+        has_resource_hooks: false,
         effective: {
           ...VIEW,
           config: {},

@@ -164,6 +164,26 @@ pub(crate) fn declared(
         .cloned()
 }
 
+/// Whether `plugin_id`'s switch at a scope decides anything it does: it
+/// declares resource-scoped hooks, which run only where a scope switches it
+/// on. A plugin without any (a checker, a language, an evaluator) runs
+/// wherever a problem uses it whatever its switch says; switching it off
+/// at a scope only drops that scope's overrides. A plugin this replica does
+/// not know counts as switched, the cautious reading.
+pub(crate) fn has_resource_hooks(registry: &PluginRegistry, plugin_id: &str) -> bool {
+    let Ok(registry) = registry.read() else {
+        return true;
+    };
+    registry.get(plugin_id).is_none_or(|entry| {
+        entry.manifest.server.as_ref().is_some_and(|server| {
+            server
+                .hooks
+                .iter()
+                .any(|hook| hook.scope == plugin_core::hook::HookScope::Resource)
+        })
+    })
+}
+
 /// Why this replica serves none of a plugin's configs
 /// ([`SchemaSource::served_here`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1644,6 +1664,51 @@ mod tests {
         std::sync::Arc::new(std::sync::RwLock::new(
             [("p".to_string(), entry)].into_iter().collect(),
         ))
+    }
+
+    /// The switch decides whether a plugin runs only through its
+    /// resource-scoped hooks: a plugin with none (a checker or a language,
+    /// which runs wherever a problem uses it) or only global ones is not
+    /// switched by it, and a plugin this replica does not know counts as
+    /// switched.
+    #[test]
+    fn only_resource_hooks_make_a_plugin_follow_its_switch() {
+        let entry = |id: &str, server: &str| {
+            let manifest = plugin_core::manifest::parse_manifest(&format!(
+                "name = \"{id}\"\nversion = \"1.0.0\"\n{server}"
+            ))
+            .expect("manifest");
+            let mut entry = plugin_core::registry::PluginEntry::new(
+                id.into(),
+                std::path::PathBuf::from("/tmp/does-not-need-to-exist"),
+                manifest,
+            )
+            .expect("entry");
+            entry.status = plugin_core::registry::PluginStatus::Loaded;
+            (id.to_string(), entry)
+        };
+        let server = |scope: &str| {
+            format!(
+                "[server]\nentry = \"p.wasm\"\n[[server.hooks]]\ntopic = \"before_submission\"\nfunction = \"f\"\n{scope}"
+            )
+        };
+        let registry: PluginRegistry = std::sync::Arc::new(std::sync::RwLock::new(
+            [
+                entry("hooked", &server("")),
+                entry("scoped", &server("scope = \"resource\"")),
+                entry("global", &server("scope = \"global\"")),
+                entry("provider", "[server]\nentry = \"p.wasm\""),
+                entry("web-only", ""),
+            ]
+            .into_iter()
+            .collect(),
+        ));
+        assert!(has_resource_hooks(&registry, "hooked"));
+        assert!(has_resource_hooks(&registry, "scoped"));
+        assert!(!has_resource_hooks(&registry, "global"));
+        assert!(!has_resource_hooks(&registry, "provider"));
+        assert!(!has_resource_hooks(&registry, "web-only"));
+        assert!(has_resource_hooks(&registry, "unknown"));
     }
 
     #[test]

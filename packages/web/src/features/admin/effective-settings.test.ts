@@ -37,6 +37,7 @@ function cascade(
   plugin_id: string,
   namespace: string,
   effective: Partial<Cascade['effective']>,
+  has_resource_hooks = true,
 ): Cascade {
   const view = {
     config: {},
@@ -47,7 +48,13 @@ function cascade(
     levels: NO_LEVELS,
     ...effective,
   };
-  return { plugin_id, namespace, effective: view, inherited: view };
+  return {
+    plugin_id,
+    namespace,
+    has_resource_hooks,
+    effective: view,
+    inherited: view,
+  };
 }
 
 const LIMITS = {
@@ -114,6 +121,15 @@ test('a plugin switched off here says so', () => {
     [cascade('compiler', 'limits', { is_enabled: false })],
   );
   assert.equal(limits.enabled, false);
+  assert.equal(limits.switched, true);
+});
+
+test('a plugin without hooks the switch gates is not switched by it', () => {
+  const [limits] = effectiveSettings(
+    [entry('compiler', 'limits', LIMITS)],
+    [cascade('compiler', 'limits', { is_enabled: false }, false)],
+  );
+  assert.equal(limits.switched, false);
 });
 
 test('a plugin this server does not serve keeps its place with the code it answers', () => {

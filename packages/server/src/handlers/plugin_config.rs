@@ -29,7 +29,8 @@ use crate::services::config_issues::ConfigChecker;
 use crate::services::config_issues::{Subject, config_issues};
 use crate::services::plugin_config::{
     ConfigScope, ConfigTarget, IncompatibleConfig, Readable, Reads, SchemaSource, cascade_view,
-    config_cascade, declared, delete_config, get_config, secret_refs, shown, write_config,
+    config_cascade, declared, delete_config, get_config, has_resource_hooks, secret_refs, shown,
+    write_config,
 };
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, find_contest_problem};
@@ -231,6 +232,7 @@ async fn cascade_inner<C: ConnectionTrait>(
                     .map(|not_served| not_served.code().as_str().to_string());
                 ConfigCascadeResponse {
                     unavailable,
+                    has_resource_hooks: has_resource_hooks(plugins.get_registry(), &c.plugin_id),
                     effective: cascade_view(c.effective, readable, ns.as_ref()),
                     inherited: cascade_view(c.inherited, readable, ns.as_ref()),
                     plugin_id: c.plugin_id,
