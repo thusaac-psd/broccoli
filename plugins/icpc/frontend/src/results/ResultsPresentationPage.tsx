@@ -6,12 +6,15 @@ import {
   Button,
   Input,
   Label,
+  NumberInput,
+  PageLayout,
   PaginatedList,
   Skeleton,
   Switch,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
+import { ArrowLeft } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useMatch, useSearchParams } from 'react-router';
 
@@ -197,30 +200,34 @@ function Presentation({
 
   const revealed = resolver.data?.revealed ?? true;
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6">
-      {publishDialog}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0 space-y-1.5">
-          <Link
-            to={scoreboardPath(contestId)}
-            className="text-sm text-muted-foreground hover:text-foreground"
-          >
-            {t('icpc.results.backToScoreboard')}
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight">
-            {t('icpc.results.title')}
-          </h1>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">{title}</span>
-            {meta}
-          </div>
+    <PageLayout
+      pageId="icpc-results"
+      leading={
+        <Link
+          to={scoreboardPath(contestId)}
+          aria-label={t('icpc.results.backToScoreboard')}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+      }
+      title={t('icpc.results.title')}
+      subtitle={
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-foreground">{title}</span>
+          {meta}
         </div>
-        {resolver.isSuccess && !revealed && (
+      }
+      actions={
+        resolver.isSuccess &&
+        !revealed && (
           <Button variant="outline" size="sm" onClick={publish}>
             {t('icpc.scoreboard.reveal')}
           </Button>
-        )}
-      </div>
+        )
+      }
+    >
+      {publishDialog}
       {body}
       {presenting !== null && resolver.data && (
         <PresentationStage
@@ -237,7 +244,7 @@ function Presentation({
           onPublish={publish}
         />
       )}
-    </div>
+    </PageLayout>
   );
 }
 
@@ -390,12 +397,12 @@ function Setup({
                     />
                     {t(`icpc.results.options.${kind}`)}
                   </span>
-                  <Input
-                    type="number"
+                  <NumberInput
+                    integer
                     min={0}
                     max={teams}
                     value={options.medals[kind]}
-                    onChange={(e) => setMedal(kind, e.target.value)}
+                    onChange={(v) => setMedal(kind, String(v ?? 0))}
                     className="h-8"
                   />
                 </Label>
@@ -408,21 +415,18 @@ function Setup({
               {t('icpc.results.options.startAt')}
             </Label>
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Input
+              <NumberInput
                 id="icpc-start-at"
-                type="number"
+                integer
                 min={1}
                 max={teams}
                 value={options.startAt}
-                onChange={(e) =>
+                onChange={(v) =>
                   update({
-                    startAt: Math.max(
-                      1,
-                      Math.min(teams, Math.floor(Number(e.target.value) || 1)),
-                    ),
+                    startAt: Math.max(1, Math.min(teams, v ?? 1)),
                   })
                 }
-                className="h-8 w-20"
+                className="h-8 w-24"
               />
               {t('icpc.results.options.ofTeams', { teams })}
             </div>

@@ -43,7 +43,8 @@ In the contest's admin config, open **Printing**:
 
 - **Enable printing**: master switch.
 - **Require staff approval**: when on, jobs wait as _Awaiting approval_ until a
-  staff member approves them on the **Print Queue** page (`/print-queue`).
+  staff member approves them on the contest's **Print Queue** page
+  (`/contests/:id/print`).
 - **Max pages per job**: jobs whose estimated page count exceeds this are
   rejected at submit time.
 - **Header banner**: optional text shown on every printout (e.g. the contest

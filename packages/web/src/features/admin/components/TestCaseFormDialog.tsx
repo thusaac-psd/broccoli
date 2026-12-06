@@ -20,6 +20,7 @@ import {
   DialogTitle,
   Input,
   Label,
+  NumberInput,
   Separator,
   Textarea,
 } from '@broccoli/web-sdk/ui';
@@ -277,14 +278,12 @@ function TestCaseForm({
           </div>
           <div className="space-y-2">
             <Label htmlFor="tc-score">{t('admin.testCases.field.score')}</Label>
-            <Input
+            <NumberInput
               id="tc-score"
-              type="number"
               min={0}
               max={10000}
               value={values.score}
-              onChange={(e) => set('score')(Number(e.target.value))}
-              required
+              onChange={(v) => set('score')(v ?? 0)}
             />
           </div>
           <div className="space-y-2">

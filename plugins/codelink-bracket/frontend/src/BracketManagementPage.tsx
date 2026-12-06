@@ -2,9 +2,9 @@ import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
-import { Button, Skeleton } from '@broccoli/web-sdk/ui';
+import { PageLayout, Skeleton } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 import { Link, useMatch, useNavigate } from 'react-router';
 
 import { useBracket } from './hooks/useBracket';
@@ -43,13 +43,13 @@ export function BracketManagementPage() {
   });
   if (!authReady)
     return (
-      <div className="p-6">
+      <div className="p-4 md:p-6">
         <Skeleton className="h-64" />
       </div>
     );
   if (!canManage)
     return (
-      <p role="alert" className="p-6 text-sm text-muted-foreground">
+      <p role="alert" className="p-4 text-sm text-muted-foreground md:p-6">
         {t('codelink-bracket.manage.forbidden')}
       </p>
     );
@@ -59,36 +59,32 @@ export function BracketManagementPage() {
     (contest.data && contest.data.contest_type !== 'codelink-bracket')
   )
     return (
-      <p role="alert" className="p-6">
+      <p role="alert" className="p-4 text-sm text-muted-foreground md:p-6">
         {t('codelink-bracket.manage.notFound')}
       </p>
     );
   if (!contest.data)
     return (
-      <div className="p-6">
+      <div className="p-4 md:p-6">
         <Skeleton className="h-64" />
       </div>
     );
   const home = `/contests/${contestId}`;
   return (
-    <div className="p-6 space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <h1 className="flex items-center gap-3 text-2xl font-bold tracking-tight">
-            <CalendarDays className="h-6 w-6 text-sidebar-primary" />
-            {t('codelink-bracket.manage.title')}
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {contest.data.title}
-          </p>
-        </div>
-        <Button asChild variant="outline" size="sm">
-          <Link to={home}>
-            <ArrowLeft className="mr-1.5 h-4 w-4" />
-            {t('codelink-bracket.manage.back')}
-          </Link>
-        </Button>
-      </header>
+    <PageLayout
+      pageId="codelink-bracket-manage"
+      leading={
+        <Link
+          to={home}
+          aria-label={t('codelink-bracket.manage.back')}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+      }
+      title={t('codelink-bracket.manage.title')}
+      subtitle={contest.data.title}
+    >
       {bracket.data?.stages && (
         <StageSchedule
           stages={bracket.data.stages}
@@ -96,6 +92,6 @@ export function BracketManagementPage() {
         />
       )}
       <SetupPanel contestId={contestId} onClose={() => navigate(home)} />
-    </div>
+    </PageLayout>
   );
 }

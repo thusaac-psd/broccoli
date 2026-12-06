@@ -100,9 +100,11 @@ test('a contest whose type this server does not offer shows it as unavailable', 
     route.fulfill({ json: { ...registries, contest_types: ['beta-rules'] } }),
   );
   await page.goto('/contests/1');
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  const select = page.getByRole('dialog').getByLabel('Contest type');
-  await expect(select.locator('option:checked')).toHaveText(/\(unavailable\)/);
+  await page.getByRole('button', { name: 'Edit details', exact: true }).click();
+  const select = page
+    .getByRole('dialog')
+    .getByRole('combobox', { name: 'Contest type' });
+  await expect(select).toHaveText(/\(unavailable\)/);
 });
 
 test('the worker picker whose workers cannot load says so', async ({

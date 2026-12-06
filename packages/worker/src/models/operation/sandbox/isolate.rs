@@ -1,4 +1,6 @@
-use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_preview_from_bytes};
+use super::capture::{
+    INLINE_OUTPUT_PREVIEW_BYTES, Redirect, read_redirect, text_preview_from_bytes,
+};
 use super::error::SandboxError;
 use super::{
     DirectoryOptions, DirectoryRule, EnvRule, ExecutionResult, ResourceLimits, RunOptions,
@@ -171,27 +173,43 @@ async fn join_pipe_capture(
         })
 }
 
-/// Read a declared, non-FIFO redirect file back after a run.
+/// Read a declared redirect file back after a run, through
+/// [`read_redirect`], which never follows a link or opens a special file the
+/// program planted.
 ///
-/// isolate creates a `--stdout`/`--stderr` redirect file before exec, so after a
-/// clean (exit 0/1) run the file MUST exist. The two outcomes the caller treats
-/// differently:
-/// - `Ok(text)` - file present (possibly empty: a legitimate empty program
-///   output, which must stay a normal verdict, never a retry).
-/// - `Err(())` - file absent/unreadable: the box was clobbered or torn down
-///   under us (a concurrency/infra fault), which the caller surfaces as an
-///   internal sandbox error (-> retryable SystemError), NOT as empty output.
+/// - `Ok(text)` - the program's output: the file's text, or empty when the
+///   program deleted the file or left something other than a regular file in
+///   the box in its place (both are the program's own doing, scored as its
+///   output, never retried).
+/// - `Err(())` - the box itself could not be inspected (torn down under us, an
+///   I/O fault): the caller surfaces it as an internal sandbox error
+///   (-> retryable SystemError), NOT as empty output.
 ///
-/// FIFO redirects are handled by the caller (streamed; nothing to read back).
-async fn read_declared_redirect(resolved: &Path, stream: &str) -> Result<String, ()> {
-    match read_text_preview(resolved).await {
-        Ok(s) => Ok(s),
+/// FIFO redirects the step declared are handled by the caller (streamed;
+/// nothing to read back).
+async fn read_declared_redirect(
+    box_dir: &Path,
+    resolved: &Path,
+    stream: &str,
+) -> Result<String, ()> {
+    match read_redirect(box_dir, resolved).await {
+        Ok(Redirect::Text(s)) => Ok(s),
+        Ok(other) => {
+            tracing::warn!(
+                path = %resolved.display(),
+                stream,
+                found = ?other,
+                "Declared output file is missing or not a regular file after execution; \
+                 scoring it as empty output"
+            );
+            Ok(String::new())
+        }
         Err(e) => {
             tracing::warn!(
                 path = %resolved.display(),
                 error = %e,
                 stream,
-                "Declared output file missing after execution; treating as sandbox internal error"
+                "Declared output file could not be read after execution; treating as sandbox internal error"
             );
             Err(())
         }
@@ -1282,7 +1300,7 @@ impl IsolateSandboxManager {
                     if is_fifo(&resolved) || !is_box_local_redirect(&box_dir, stdout_path) {
                         String::new()
                     } else {
-                        read_declared_redirect(&resolved, "stdout")
+                        read_declared_redirect(&box_dir, &resolved, "stdout")
                             .await
                             .unwrap_or_else(|()| {
                                 infra_failure = true;
@@ -1297,7 +1315,7 @@ impl IsolateSandboxManager {
                     if is_fifo(&resolved) || !is_box_local_redirect(&box_dir, stderr_path) {
                         String::new()
                     } else {
-                        read_declared_redirect(&resolved, "stderr")
+                        read_declared_redirect(&box_dir, &resolved, "stderr")
                             .await
                             .unwrap_or_else(|()| {
                                 infra_failure = true;
@@ -1309,8 +1327,8 @@ impl IsolateSandboxManager {
                 };
 
                 if infra_failure {
-                    // A declared redirect vanished after a clean exit: the box was
-                    // clobbered or torn down concurrently. Tag it as an internal
+                    // A declared redirect could not be read after a clean exit:
+                    // the box was torn down or failed under us. Tag it as an internal
                     // sandbox error so the evaluator maps it to a retryable
                     // SystemError (which self-heals) instead of scoring the missing
                     // output as a terminal WrongAnswer/TLE that never recovers.
@@ -1318,7 +1336,7 @@ impl IsolateSandboxManager {
                     result.status = "XX".to_string();
                     if result.message.is_empty() {
                         result.message =
-                            "sandbox output file missing after execution (internal error)"
+                            "sandbox output file unreadable after execution (internal error)"
                                 .to_string();
                     }
                 }

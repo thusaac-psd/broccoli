@@ -53,6 +53,7 @@ mod entry {
     http_entry!(api_print_submission => handlers::handle_print_submission);
     http_entry!(api_print_arbitrary => handlers::handle_print_arbitrary);
     http_entry!(api_my_jobs => handlers::handle_my_jobs);
+    http_entry!(api_contest_settings => handlers::handle_contest_settings);
 
     // Staff endpoints, permission-gated by the server before dispatch.
     http_entry!(api_admin_list_jobs => handlers::handle_admin_list_jobs);
@@ -62,7 +63,6 @@ mod entry {
     http_entry!(api_admin_cancel => handlers::handle_admin_cancel);
     http_entry!(api_admin_pin => handlers::handle_admin_pin);
     http_entry!(api_admin_stations => handlers::handle_admin_stations);
-    http_entry!(api_admin_contests => handlers::handle_admin_contests);
 
     // Station endpoints, token validated in-handler.
     http_entry!(api_station_heartbeat => handlers::handle_station_heartbeat);

@@ -7,7 +7,7 @@ use sea_orm::sea_query::LockType;
 use sea_orm::{EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait};
 use tracing::{info, instrument};
 
-use crate::dispatcher::queue_depth::enforce_queue_depth_admission;
+use crate::dispatcher::queue_depth::{Admission, enforce_queue_depth_admission};
 use crate::dlq::{DlqService, ResolveResult, dlq_service};
 // visibility-bypass-audited: every handler in this module requires
 // perm::DLQ_MANAGE, pinned by tests/integration/dlq.rs's
@@ -319,7 +319,7 @@ pub async fn retry_dlq_message(
     // Backpressure on POST: DLQ retry flips the submission back
     // into `Queued` (see `retry_stuck_submission`). Treat it as a
     // fresh durable-accept and apply the same cap.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Any).await?;
 
     match retry_stuck_submission(&state.db, id, auth_user.user_id).await? {
         StuckRetryOutcome::Requeued { submission_id } => {
@@ -420,7 +420,7 @@ pub async fn bulk_retry_dlq(
     // a retry storm in exchange for keeping bulk retry a single
     // logical operation. Mirrors `bulk_rejudge_submissions`
     // (`submission.rs`) by design.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Any).await?;
 
     let message_ids: Vec<i32> = dead_letter_message::Entity::find()
         .filter(selection)

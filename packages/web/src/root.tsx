@@ -32,6 +32,8 @@ import { embeddedCatalogs } from '@/lib/i18n/packs.gen';
 import { preloadRouteModules } from '@/lib/preload-routes';
 import { reportError, reportVitals } from '@/lib/telemetry';
 
+import favicon from '../resources/favicon.svg';
+
 export function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.style.opacity = '';
@@ -102,6 +104,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             }}
           />
         )}
+        <link rel="icon" type="image/svg+xml" href={favicon} />
         <Meta />
         <Links />
         <script

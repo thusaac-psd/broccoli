@@ -609,8 +609,10 @@ pub(super) async fn find_contest_for_update(
     id: i32,
 ) -> Result<contest::Model, AppError> {
     use sea_orm::sea_query::LockType;
+    // `FOR NO KEY UPDATE`: serialises edits of the contest, but never blocks
+    // the foreign-key check of a submission or code run inserted under it.
     contest::Entity::find_active_by_id(id)
-        .lock(LockType::Update)
+        .lock(LockType::NoKeyUpdate)
         .one(txn)
         .await?
         .ok_or_else(|| AppError::NotFound("Contest not found".into()))

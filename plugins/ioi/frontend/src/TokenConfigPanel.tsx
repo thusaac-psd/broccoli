@@ -6,7 +6,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
 import { InheritedBadge } from '@broccoli/web-sdk/slot';
-import { Input, Label } from '@broccoli/web-sdk/ui';
+import { Label, NumberInput } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 
 import { getConfiguredScoringMode } from './config-rules';
@@ -158,16 +158,13 @@ export function TokenConfigPanel({
             <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
               {t('ioi.tokenConfig.initialTokens')}
             </Label>
-            <Input
+            <NumberInput
               aria-label={t('ioi.tokenConfig.initialTokens')}
-              type="number"
+              integer
               min={0}
               max={100}
               value={initial}
-              onChange={(e) =>
-                update({ initial: parseInt(e.target.value) || 0 })
-              }
-              className="tabular-nums"
+              onChange={(v) => update({ initial: v ?? 0 })}
             />
             <div className="text-[10px] opacity-40 mt-0.5">
               {t('ioi.tokenConfig.fixedDuration')}
@@ -199,16 +196,13 @@ export function TokenConfigPanel({
               <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
                 {t('ioi.tokenConfig.initial')}
               </Label>
-              <Input
+              <NumberInput
                 aria-label={t('ioi.tokenConfig.initial')}
-                type="number"
+                integer
                 min={0}
                 max={100}
                 value={initial}
-                onChange={(e) =>
-                  update({ initial: parseInt(e.target.value) || 0 })
-                }
-                className="tabular-nums"
+                onChange={(v) => update({ initial: v ?? 0 })}
               />
               <div className="text-[10px] opacity-40 mt-0.5">
                 {t('ioi.tokenConfig.startingTokens')}
@@ -218,14 +212,13 @@ export function TokenConfigPanel({
               <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
                 {t('ioi.tokenConfig.maximum')}
               </Label>
-              <Input
+              <NumberInput
                 aria-label={t('ioi.tokenConfig.maximum')}
-                type="number"
+                integer
                 min={0}
                 max={100}
                 value={max}
-                onChange={(e) => update({ max: parseInt(e.target.value) || 0 })}
-                className="tabular-nums"
+                onChange={(v) => update({ max: v ?? 0 })}
               />
               <div className="text-[10px] opacity-40 mt-0.5">
                 {t('ioi.tokenConfig.cap')}
@@ -235,16 +228,13 @@ export function TokenConfigPanel({
               <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
                 {t('ioi.tokenConfig.interval')}
               </Label>
-              <Input
+              <NumberInput
                 aria-label={t('ioi.tokenConfig.interval')}
-                type="number"
+                integer
                 min={1}
                 max={1440}
                 value={val.regen_interval_min ?? 30}
-                onChange={(e) =>
-                  update({ regen_interval_min: parseInt(e.target.value) || 1 })
-                }
-                className="tabular-nums"
+                onChange={(v) => update({ regen_interval_min: v ?? 1 })}
               />
               <div className="text-[10px] opacity-40 mt-0.5">
                 {t('ioi.tokenConfig.minutesPerToken')}

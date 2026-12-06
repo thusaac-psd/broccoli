@@ -6,7 +6,7 @@ import { useTranslation } from '@/i18n';
 /** Badge showing the source scope of an inherited value (e.g., "Contest"). */
 export function InheritedBadge({ source }: { source: string }) {
   return (
-    <span className="inline-flex items-center rounded-full border border-dashed border-primary/30 bg-primary/5 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-primary">
+    <span className="inline-flex shrink-0 items-center rounded-full bg-primary/10 px-2 py-px text-xs font-normal leading-5 text-primary">
       {source}
     </span>
   );
@@ -29,13 +29,13 @@ export function InheritedAnnotation({
   const { t } = useTranslation();
   if (isOverride) {
     return (
-      <p className="mt-0.5 text-[10px] text-muted-foreground">
+      <p className="mt-1 text-xs text-muted-foreground">
         {t('plugins.config.overridesAnnotation', { value, source })}
       </p>
     );
   }
   return (
-    <p className="mt-0.5 text-[10px] text-primary">
+    <p className="mt-1 text-xs text-primary">
       {t('plugins.config.inheritedFromAnnotation', { source })}
     </p>
   );

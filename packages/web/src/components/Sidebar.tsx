@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { parseApiError, useApiClient } from '@broccoli/web-sdk/api';
 import {
   signInPath,
   useAuth,
@@ -8,6 +8,7 @@ import {
 import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { type I18nContextValue, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  CONTEST_ASSIST,
   CONTEST_EXPORT,
   CONTEST_MANAGE,
   CONTEST_REVIEW_ACTIVITY,
@@ -35,9 +36,9 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarNavItem,
   SidebarRail,
   Skeleton,
   useSidebar,
@@ -49,6 +50,7 @@ import {
   BarChart3,
   ChevronUp,
   Code2,
+  Flag,
   Gauge,
   Home,
   Inbox,
@@ -56,9 +58,9 @@ import {
   LifeBuoy,
   LogOut,
   MessageCircle,
-  Presentation,
   Puzzle,
   RotateCcw,
+  Settings,
   ShieldCheck,
   Trophy,
   User,
@@ -68,16 +70,18 @@ import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { useUnseenNoticeCount } from '@/features/clarification/notice-store';
+import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { useContest } from '@/features/contest/contexts/contest-context';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
+import { contestSettingsPath } from '@/features/contest/utils/manage-link';
 import { activeAlertCount } from '@/features/ops/browser-store';
 import { OPS_PATH } from '@/features/ops/components/OpsWatch';
 import { ReportProblemDialog } from '@/features/ops/components/ReportProblemDialog';
 import { DASHBOARD_PERMISSIONS } from '@/lib/admin-access';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
-import logo from '../../resources/Logo.png';
 import { LocaleSelector } from './LocaleSelector';
+import { Logo } from './Logo';
 import { ThemeToggle } from './ThemeSwitcher';
 
 interface MenuItem {
@@ -89,7 +93,7 @@ interface MenuItem {
   /** A count of new things behind the item, shown as a badge when not 0. */
   badge?: number;
   /** The badge counts alerts, not news. */
-  badgeTone?: 'alert';
+  badgeTone?: 'news' | 'alert';
 }
 
 const adminMenuItems: MenuItem[] = [
@@ -179,44 +183,23 @@ function MenuGroupItems({
 }) {
   return (
     <>
-      {items.map(({ key, icon: Icon, url, exact, badge, badgeTone }) => {
-        const title = t(key);
-        const active = exact ? pathname === url : pathname.startsWith(url);
-        return (
-          <SidebarMenuItem key={key}>
-            <SidebarMenuButton asChild isActive={active} tooltip={title}>
-              <Link to={url}>
-                <Icon className={active ? 'text-sidebar-primary' : undefined} />
-                <span>{title}</span>
-              </Link>
-            </SidebarMenuButton>
-            {!!badge && (
-              <SidebarMenuBadge
-                // The base badge darkens its text on a hovered or active row,
-                // which reads black on this colour, so the foreground is pinned.
-                className={
-                  badgeTone === 'alert'
-                    ? 'bg-destructive text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground'
-                    : 'bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground'
-                }
-                role="status"
-                aria-label={
-                  badgeTone === 'alert'
-                    ? t('sidebar.alertCount', { count: badge })
-                    : t('sidebar.newCount', { count: badge })
-                }
-              >
-                {badge}
-              </SidebarMenuBadge>
-            )}
-          </SidebarMenuItem>
-        );
-      })}
+      {items.map(({ key, icon, url, exact, badge, badgeTone }) => (
+        <SidebarNavItem
+          key={key}
+          label={t(key)}
+          icon={icon}
+          isActive={exact ? pathname === url : pathname.startsWith(url)}
+          badge={badge}
+          badgeTone={badgeTone}
+        >
+          <Link to={url} />
+        </SidebarNavItem>
+      ))}
     </>
   );
 }
 
-function ContestProblemsGroup() {
+function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { contestId: ctxContestId, contestTitle } = useContest();
@@ -233,7 +216,7 @@ function ContestProblemsGroup() {
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const unseenNotices = useUnseenNoticeCount(contestId);
 
-  const { data: contestData } = useQuery({
+  const { data: contestData, error: contestError } = useQuery({
     queryKey: ['contest', contestId],
     enabled: authReady && !!contestId && !contestTitle,
     queryFn: async () => {
@@ -252,111 +235,183 @@ function ContestProblemsGroup() {
   const problemsQuery = useContestProblems(contestId);
   const problems = problemsQuery.data;
 
-  if (!contestId) return <></>;
+  // A contest that does not exist (an old link to a deleted one) has no
+  // pages to list: the page itself says so.
+  if (!contestId || parseApiError(contestError)?.code === 'NOT_FOUND') {
+    return <></>;
+  }
 
   return (
+    <>
+      <SidebarGroup>
+        <SidebarGroupLabel>
+          {resolvedTitle ?? t('contests.problems')}
+        </SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            <MenuGroupItems
+              items={[
+                {
+                  key: 'sidebar.contestshomepage',
+                  icon: Flag,
+                  url: `/contests/${contestId}`,
+                  exact: true,
+                },
+                {
+                  key: 'sidebar.qa',
+                  icon: MessageCircle,
+                  url: `/contests/${contestId}/qa`,
+                  exact: false,
+                  badge: unseenNotices,
+                },
+                {
+                  key: 'sidebar.submissions',
+                  icon: Code2,
+                  url: `/contests/${contestId}/submissions`,
+                  exact: false,
+                },
+                {
+                  key: 'sidebar.rankings',
+                  icon: BarChart3,
+                  url: `/contests/${contestId}/rankings`,
+                  exact: false,
+                },
+              ]}
+              pathname={pathname}
+              t={t}
+            />
+            {/* Help sits with the contest, where a contestant looks: the
+              dialog takes a technical problem and points a question about a
+              problem to Q&A. */}
+            {user && !user.permissions.includes(CONTEST_MANAGE) && (
+              <SidebarMenuItem>
+                <SidebarMenuButton onClick={onHelp} tooltip={t('sidebar.help')}>
+                  <LifeBuoy />
+                  <span>{t('sidebar.help')}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            {/* Contestant pages a plugin adds; staff pages go in the Staff
+              section's slot. */}
+            <Slot
+              name="sidebar.contest.menu"
+              as={null}
+              slotProps={{ contestId }}
+            />
+            {problemsQuery.isError && !problems && (
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  onClick={() => void problemsQuery.refetch()}
+                  disabled={problemsQuery.isFetching}
+                  tooltip={t('sidebar.problemsRetry')}
+                >
+                  <RotateCcw />
+                  <span>{t('sidebar.problemsRetry')}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )}
+            {problems?.map((p) => {
+              const isActive =
+                pathname === `/contests/${contestId}/problems/${p.problem_id}`;
+              return (
+                <SidebarMenuItem key={p.problem_id}>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={isActive}
+                    tooltip={
+                      hideLabels
+                        ? contestProblemTitle(p, t)
+                        : `${p.label}. ${contestProblemTitle(p, t)}`
+                    }
+                  >
+                    <Link
+                      to={`/contests/${contestId}/problems/${p.problem_id}`}
+                    >
+                      {!hideLabels && (
+                        <span className="relative flex size-4 shrink-0 items-center justify-center">
+                          <span
+                            className={`absolute flex size-5 items-center justify-center rounded text-[11px] font-bold leading-none ${
+                              isActive
+                                ? 'bg-sidebar-primary text-sidebar-primary-foreground'
+                                : 'bg-sidebar-foreground/10 text-sidebar-foreground/60'
+                            }`}
+                          >
+                            {p.label}
+                          </span>
+                        </span>
+                      )}
+                      <span>{contestProblemTitle(p, t)}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroupContent>
+      </SidebarGroup>
+      <ContestStaffGroup contestId={contestId} />
+    </>
+  );
+}
+
+/** Whoever holds one of these sees a contest's Staff section. */
+const CONTEST_STAFF_PERMISSIONS = [
+  CONTEST_MANAGE,
+  CONTEST_ASSIST,
+  CONTEST_REVIEW_ACTIVITY,
+];
+
+/**
+ * The pages for the people running a contest, under its contestant pages:
+ * the host's own and every page a plugin adds through the
+ * `sidebar.contest.staff` slot, each shown to whoever its permission names.
+ */
+function ContestStaffGroup({ contestId }: { contestId: number }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const permissions = user?.permissions ?? [];
+  if (!CONTEST_STAFF_PERMISSIONS.some((p) => permissions.includes(p))) {
+    return null;
+  }
+  return (
     <SidebarGroup>
-      <SidebarGroupLabel>
-        {resolvedTitle ?? t('contests.problems')}
-      </SidebarGroupLabel>
+      <SidebarGroupLabel>{t('sidebar.staff')}</SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu>
           <MenuGroupItems
-            items={[
-              {
-                key: 'sidebar.contestshomepage',
-                icon: Presentation,
-                url: `/contests/${contestId}`,
-                exact: true,
-              },
-              {
-                key: 'sidebar.qa',
-                icon: MessageCircle,
-                url: `/contests/${contestId}/qa`,
-                exact: false,
-                badge: unseenNotices,
-              },
-              {
-                key: 'sidebar.submissions',
-                icon: Code2,
-                url: `/contests/${contestId}/submissions`,
-                exact: false,
-              },
-              {
-                key: 'sidebar.rankings',
-                icon: BarChart3,
-                url: `/contests/${contestId}/rankings`,
-                exact: false,
-              },
-              ...filterByPermissions(
-                [
-                  {
-                    key: 'sidebar.integrity',
-                    icon: ShieldCheck,
-                    url: `/contests/${contestId}/integrity`,
-                    exact: false,
-                    requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
-                  },
-                ],
-                user?.permissions ?? [],
-              ),
-            ]}
+            items={filterByPermissions(
+              [
+                {
+                  key: 'sidebar.integrity',
+                  icon: ShieldCheck,
+                  url: `/contests/${contestId}/integrity`,
+                  exact: false,
+                  requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
+                },
+              ],
+              permissions,
+            )}
             pathname={pathname}
             t={t}
           />
-          {/* Contest pages a plugin adds, each a SidebarMenuItem; a slot's
-              permission decides who sees it. */}
-          <Slot
-            name="sidebar.contest.menu"
-            as={null}
-            slotProps={{ contestId }}
-          />
-          {problemsQuery.isError && !problems && (
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                onClick={() => void problemsQuery.refetch()}
-                disabled={problemsQuery.isFetching}
-                tooltip={t('sidebar.problemsRetry')}
-              >
-                <RotateCcw />
-                <span>{t('sidebar.problemsRetry')}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
+          {/* The contest's type picks which plugins' pages apply. */}
+          <ContestSlotProvider contestId={contestId}>
+            <Slot
+              name="sidebar.contest.staff"
+              as={null}
+              slotProps={{ contestId, variant: 'sidebar' }}
+            />
+          </ContestSlotProvider>
+          {permissions.includes(CONTEST_MANAGE) && (
+            <SidebarNavItem
+              label={t('sidebar.contestSettings')}
+              icon={Settings}
+              isActive={false}
+            >
+              <Link to={contestSettingsPath(contestId)} />
+            </SidebarNavItem>
           )}
-          {problems?.map((p) => {
-            const isActive =
-              pathname === `/contests/${contestId}/problems/${p.problem_id}`;
-            return (
-              <SidebarMenuItem key={p.problem_id}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={isActive}
-                  tooltip={
-                    hideLabels
-                      ? contestProblemTitle(p, t)
-                      : `${p.label}. ${contestProblemTitle(p, t)}`
-                  }
-                >
-                  <Link to={`/contests/${contestId}/problems/${p.problem_id}`}>
-                    {!hideLabels && (
-                      <span className="relative flex size-4 shrink-0 items-center justify-center">
-                        <span
-                          className={`absolute flex size-5 items-center justify-center rounded text-[11px] font-bold leading-none ${
-                            isActive
-                              ? 'bg-sidebar-primary text-sidebar-primary-foreground'
-                              : 'bg-sidebar-foreground/10 text-sidebar-foreground/60'
-                          }`}
-                        >
-                          {p.label}
-                        </span>
-                      </span>
-                    )}
-                    <span>{contestProblemTitle(p, t)}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            );
-          })}
         </SidebarMenu>
       </SidebarGroupContent>
     </SidebarGroup>
@@ -449,13 +504,9 @@ export function Sidebar() {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild className="h-auto p-0">
-              <Link to="/">
-                <img
-                  src={logo}
-                  alt={t('app.name')}
-                  className="flex items-center justify-center w-full"
-                />
+            <SidebarMenuButton size="lg" asChild>
+              <Link to="/" aria-label={t('app.name')}>
+                <Logo wordmarkClassName="group-data-[collapsible=icon]:hidden" />
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -467,7 +518,7 @@ export function Sidebar() {
         <Slot name="sidebar.content.before" as="div" />
         <PlatformGroup />
 
-        <ContestProblemsGroup />
+        <ContestProblemsGroup onHelp={() => setReportOpen(true)} />
 
         <Slot name="sidebar.groups" as="div" />
 

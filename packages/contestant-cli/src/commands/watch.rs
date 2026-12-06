@@ -17,7 +17,7 @@ use ratatui::prelude::*;
 use ratatui::widgets::*;
 
 use broccoli_cli_core::api::clarification::{ClarificationListResponse, ClarificationResponse};
-use broccoli_cli_core::api::contest::ContestProblemResponse;
+use broccoli_cli_core::api::contest::{ContestProblemResponse, ContestResponse};
 use broccoli_cli_core::api::submission::SubmissionListResponse;
 use broccoli_cli_core::backoff;
 use broccoli_cli_core::client::{Client, ClientError, ClientResult};
@@ -281,6 +281,9 @@ impl AppData {
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// Longest wait between polls while the server keeps failing.
 const MAX_POLL_INTERVAL: Duration = Duration::from_secs(30);
+/// How often the contest itself (its times, a pause, an extension) and its
+/// problem list are read again.
+const CONTEST_INTERVAL: Duration = Duration::from_secs(30);
 
 enum PollUpdate {
     /// The contest's problems, polled until it has started and lists them.
@@ -291,6 +294,9 @@ enum PollUpdate {
     Cycle(PollOutcome),
     /// A new login replaced a rejected session with a different user's.
     UserChanged,
+    /// The contest re-read: its end moves on a pause, a resume or an
+    /// extension, and its start on a reschedule.
+    Contest(ContestResponse),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -447,6 +453,7 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
     let poller = thread::spawn(move || {
         let mut last = PollOutcome::Ok;
         let mut failures = 0u32;
+        let mut contest_read = Instant::now();
         'outer: while poller_running.load(Ordering::Relaxed) {
             // A rejected session resumes only through a new login, which may
             // be another user's: re-read who we are before scoping the polls.
@@ -465,6 +472,22 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
             {
                 problems_listed = true;
                 if tx.send(PollUpdate::Problems(problems)).is_err() {
+                    break 'outer;
+                }
+            }
+            if contest_read.elapsed() >= CONTEST_INTERVAL {
+                contest_read = Instant::now();
+                if let Ok(contest) = poll_client.get_contest(cid)
+                    && tx.send(PollUpdate::Contest(contest)).is_err()
+                {
+                    break 'outer;
+                }
+                // A problem added or relabelled after the start shows too.
+                if problems_listed
+                    && let Ok(problems) = poll_client.list_contest_problems(cid)
+                    && !problems.is_empty()
+                    && tx.send(PollUpdate::Problems(problems)).is_err()
+                {
                     break 'outer;
                 }
             }
@@ -548,7 +571,9 @@ fn run_event_loop(
             match update {
                 PollUpdate::Problems(problems) => {
                     set_problems(app, &problems);
+                    app.clamp_selections();
                 }
+                PollUpdate::Contest(contest) => apply_contest(app, contest),
                 PollUpdate::Submissions(d) => {
                     // Snapshot already-Accepted ids to spot a fresh AC after the update.
                     let was_accepted: HashSet<String> = app
@@ -1208,16 +1233,33 @@ fn update_submissions(app: &mut AppData, data: &SubmissionListResponse) {
 /// Replace the problem list with `problems`, marking those the polled
 /// submissions solved.
 fn set_problems(app: &mut AppData, problems: &[ContestProblemResponse]) {
+    // Solved is monotonic, so a re-read keeps the ✓ already shown.
+    let solved: HashSet<ProblemId> = app
+        .problems
+        .iter()
+        .filter(|p| p.solved)
+        .map(|p| p.problem_id)
+        .collect();
     app.problems = problems
         .iter()
-        .map(|p| ProblemRow {
-            label: p.label.clone(),
-            title: broccoli_cli_core::model::problem_title(p).to_string(),
-            problem_id: ProblemId::from_server(p.problem_id),
-            solved: false,
+        .map(|p| {
+            let problem_id = ProblemId::from_server(p.problem_id);
+            ProblemRow {
+                label: p.label.clone(),
+                title: broccoli_cli_core::model::problem_title(p).to_string(),
+                problem_id,
+                solved: solved.contains(&problem_id),
+            }
         })
         .collect();
     mark_solved(app);
+}
+
+fn apply_contest(app: &mut AppData, contest: ContestResponse) {
+    app.contest_title = contest.title;
+    app.start_time = contest.start_time;
+    app.end_time = contest.timeline.ends_at;
+    app.paused_since = contest.timeline.paused_since;
 }
 
 fn mark_solved(app: &mut AppData) {
@@ -1801,6 +1843,23 @@ mod tests {
 
     fn clarifications(items: Vec<ClarificationResponse>) -> ClarificationListResponse {
         ClarificationListResponse { data: items }
+    }
+
+    #[test]
+    fn a_reread_problem_list_keeps_the_solved_marks() {
+        let mut app = sample_app();
+        app.my_submissions.clear();
+        let row = |id: i32, label: &str| ContestProblemResponse {
+            contest_id: 1,
+            problem_id: id,
+            label: label.into(),
+            position: id - 1,
+            problem_title: Some(format!("P{id}")),
+            withheld: None,
+        };
+        set_problems(&mut app, &[row(1, "A"), row(2, "B"), row(3, "C")]);
+        let solved: Vec<bool> = app.problems.iter().map(|p| p.solved).collect();
+        assert_eq!(solved, vec![true, false, false]);
     }
 
     fn sample_app() -> AppData {

@@ -5,14 +5,10 @@ such as `vX.Y.Z-rc.1`.
 
 ## Required GitHub Settings
 
-Create a `release` environment with reviewer approval. Add these environment
-secrets:
-
-- `ACR_USERNAME`
-- `ACR_PASSWORD`
-
-`GITHUB_TOKEN` is provided by GitHub Actions and is used for GHCR and GitHub
-Release publishing.
+The release needs no secrets of its own. `GITHUB_TOKEN`, which GitHub Actions
+provides, publishes the images to GHCR and creates the GitHub Release. The
+publish job runs in a `release` environment, so you can add reviewer approval
+there to gate it.
 
 ## Release Checklist
 
@@ -26,7 +22,8 @@ git tag v0.3.0-rc.1
 git push origin v0.3.0-rc.1
 ```
 
-5. Approve the `release` environment before image publishing begins.
+5. If the `release` environment requires approval, approve it before the GitHub
+   Release is published.
 6. Rehearse the role topology below before marking the GitHub Release as
    non-prerelease.
 

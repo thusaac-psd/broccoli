@@ -5,10 +5,10 @@ import { buildAdminJobsQueryParams } from '../lib/adminJobsQuery';
 import type {
   AdminJobsQuery,
   ArbitraryJobInput,
-  JobContest,
   ListResponse,
   PagedResponse,
   PrintJob,
+  PrintSettings,
   PrintStation,
   SubmitResult,
 } from '../types';
@@ -29,6 +29,9 @@ export function usePrintApi() {
       printArbitrary: ({ contest_id, ...input }: ArbitraryJobInput) =>
         api.post<SubmitResult>(`${ROUTES}/contests/${contest_id}/jobs`, input),
 
+      contestSettings: (contestId: number) =>
+        api.get<PrintSettings>(`${ROUTES}/contests/${contestId}/settings`),
+
       myJobs: (contestId?: number) =>
         api.get<ListResponse<PrintJob>>(
           `${ROUTES}/jobs/mine${contestId ? `?contest_id=${contestId}` : ''}`,
@@ -45,9 +48,6 @@ export function usePrintApi() {
       reprintJob: (id: number) =>
         api.post(`${ROUTES}/admin/jobs/${id}/reprint`),
       cancelJob: (id: number) => api.post(`${ROUTES}/admin/jobs/${id}/cancel`),
-
-      listJobContests: () =>
-        api.get<ListResponse<JobContest>>(`${ROUTES}/admin/contests`),
 
       listStations: () =>
         api.get<ListResponse<PrintStation>>(`${ROUTES}/admin/stations`),

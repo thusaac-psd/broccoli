@@ -27,15 +27,15 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
   Label,
   PaginatedList,
   QueryErrorState,
   QueryView,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
   Textarea,
   Timestamp,
   useConfirmDialog,
@@ -47,14 +47,15 @@ import {
 } from '@tanstack/react-query';
 import {
   Armchair,
+  ArrowLeft,
   Check,
+  ChevronDown,
   Download,
   FileSpreadsheet,
   Search,
   Upload,
   UserMinus,
   UserPlus,
-  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -227,7 +228,6 @@ function StartOffsetCell({
       <Input
         autoFocus
         aria-label={label}
-        type="number"
         inputMode="numeric"
         min={0}
         max={1440}
@@ -264,7 +264,13 @@ function StartOffsetCell({
   );
 }
 
-function EnrolledTab({ contest }: { contest: ContestSummary }) {
+function EnrolledTab({
+  contest,
+  toolbar,
+}: {
+  contest: ContestSummary;
+  toolbar: React.ReactNode;
+}) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -383,6 +389,7 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
         emptyMessage={t('admin.participants.empty')}
+        toolbar={toolbar}
       />
       {confirmDialog}
     </>
@@ -735,9 +742,12 @@ function PreviewUserTable({
 function BulkImportTab({
   contest,
   participants,
+  onUnsavedCredentials,
 }: {
   contest: ContestSummary;
   participants: ParticipantItem[];
+  /** Told whether created accounts' passwords are shown but not downloaded. */
+  onUnsavedCredentials: (unsaved: boolean) => void;
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -760,6 +770,18 @@ function BulkImportTab({
     | 'already-done'
     | null
   >(null);
+  // Passwords are shown only here: until they are downloaded, closing the
+  // dialog asks first.
+  const [downloadedFor, setDownloadedFor] = useState<typeof result>(null);
+  const downloaded = downloadedFor !== null && downloadedFor === result;
+  const unsaved =
+    typeof result === 'object' &&
+    result !== null &&
+    result.created.length > 0 &&
+    !downloaded;
+  useEffect(() => {
+    onUnsavedCredentials(unsaved);
+  }, [unsaved, onUnsavedCredentials]);
   const [preview, setPreview] = useState<{
     willCreate: ParsedBulkUser[];
     willAdd: UserPreviewItem[];
@@ -1118,12 +1140,13 @@ function BulkImportTab({
               <div className="p-2">
                 <Button
                   variant="outline"
-                  onClick={() =>
+                  onClick={() => {
                     downloadUserCredentials(
                       result.created,
                       `contest-${contest.id}-user-credentials.csv`,
-                    )
-                  }
+                    );
+                    setDownloadedFor(result);
+                  }}
                 >
                   <Download className="mr-2 h-4 w-4" />
                   {t('users.create.download')}
@@ -1791,7 +1814,84 @@ function SeatsTab({
 
 // -- Main Dialog --
 
+/**
+ * What the dialog opens on: the participant list, or one of the ways to
+ * change it. The list is the only view; adding, importing and seating are
+ * actions taken from it, each opened in place with a way back.
+ */
 export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
+type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled'>;
+
+const actionOf = (tab: ParticipantsTab): ParticipantsAction | null =>
+  tab === 'enrolled' ? null : tab;
+
+const ADD_ACTIONS = [
+  {
+    action: 'add',
+    icon: Search,
+    label: 'admin.participants.action.add',
+    hint: 'admin.participants.action.addHint',
+  },
+  {
+    action: 'bulk',
+    icon: Upload,
+    label: 'admin.participants.action.bulk',
+    hint: 'admin.participants.action.bulkHint',
+  },
+  {
+    action: 'csv',
+    icon: FileSpreadsheet,
+    label: 'admin.participants.action.csv',
+    hint: 'admin.participants.action.csvHint',
+  },
+] as const;
+
+const ACTION_TITLE = {
+  add: 'admin.participants.action.add',
+  bulk: 'admin.participants.action.bulk',
+  csv: 'admin.participants.action.csv',
+  seats: 'admin.participants.action.seats',
+} as const satisfies Record<ParticipantsAction, string>;
+
+function ParticipantActions({
+  onPick,
+}: {
+  onPick: (action: ParticipantsAction) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={() => onPick('seats')}>
+        <Armchair className="mr-1.5 h-4 w-4" />
+        {t('admin.participants.action.seats')}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm">
+            <UserPlus className="mr-1.5 h-4 w-4" />
+            {t('admin.participants.action.addMenu')}
+            <ChevronDown className="ml-1 h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-72">
+          {ADD_ACTIONS.map(({ action, icon: Icon, label, hint }) => (
+            <DropdownMenuItem
+              key={action}
+              className="items-start gap-3 py-2"
+              onSelect={() => onPick(action)}
+            >
+              <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">{t(label)}</span>
+                <span className="text-xs text-muted-foreground">{t(hint)}</span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
 
 export function ManageParticipantsDialog({
   contest,
@@ -1802,12 +1902,32 @@ export function ManageParticipantsDialog({
   contest: ContestSummary;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The tab the dialog opens on. */
+  /** What the dialog opens on. */
   initialTab?: ParticipantsTab;
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [action, setAction] = useState<ParticipantsAction | null>(() =>
+    actionOf(initialTab),
+  );
+  const [unsavedCredentials, setUnsavedCredentials] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const requestOpenChange = (next: boolean) => {
+    if (next || !unsavedCredentials) {
+      onOpenChange(next);
+      return;
+    }
+    confirm({
+      title: t('users.create.closeUnsavedTitle'),
+      description: t('users.create.closeUnsavedDesc'),
+      confirmLabel: t('users.create.closeUnsaved'),
+      destructive: true,
+      onConfirm: () => {
+        setUnsavedCredentials(false);
+        onOpenChange(false);
+      },
+    });
+  };
 
   const participantsQuery = useQuery({
     queryKey: ['contest-participants', contest.id],
@@ -1817,15 +1937,30 @@ export function ManageParticipantsDialog({
 
   useEffect(() => {
     if (open) {
-      setActiveTab(initialTab);
+      setAction(actionOf(initialTab));
     }
   }, [open, initialTab]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col">
         <DialogHeader>
-          <DialogTitle>{t('admin.participants.title')}</DialogTitle>
+          <div className="flex items-center gap-2">
+            {action && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-ml-2 h-8 w-8"
+                aria-label={t('admin.participants.backToList')}
+                onClick={() => setAction(null)}
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+            )}
+            <DialogTitle>
+              {action ? t(ACTION_TITLE[action]) : t('admin.participants.title')}
+            </DialogTitle>
+          </div>
           <DialogDescription>{contest.title}</DialogDescription>
         </DialogHeader>
 
@@ -1834,75 +1969,35 @@ export function ManageParticipantsDialog({
           failure={t('admin.participants.loadFailed')}
         >
           {(participants) => (
-            <Tabs
-              value={activeTab}
-              onValueChange={setActiveTab}
-              className="flex-1 min-h-0 flex flex-col"
-            >
-              <TabsList className="w-full shrink-0">
-                <TabsTrigger
-                  value="enrolled"
-                  className="flex-1 text-xs sm:text-sm"
-                >
-                  <Users className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabEnrolled')}
-                </TabsTrigger>
-                <TabsTrigger value="add" className="flex-1 text-xs sm:text-sm">
-                  <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabAdd')}
-                </TabsTrigger>
-                <TabsTrigger value="bulk" className="flex-1 text-xs sm:text-sm">
-                  <Upload className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabBulk')}
-                </TabsTrigger>
-                <TabsTrigger value="csv" className="flex-1 text-xs sm:text-sm">
-                  <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabCsv')}
-                </TabsTrigger>
-                <TabsTrigger
-                  value="seats"
-                  className="flex-1 text-xs sm:text-sm"
-                >
-                  <Armchair className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabSeats')}
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent
-                value="enrolled"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
-              >
-                <EnrolledTab contest={contest} />
-              </TabsContent>
-
-              <TabsContent value="add" className="flex-1 min-h-0 mt-4">
-                <AddParticipantsTab contest={contest} />
-              </TabsContent>
-
-              <TabsContent
-                value="bulk"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
-              >
-                <BulkImportTab contest={contest} participants={participants} />
-              </TabsContent>
-
-              <TabsContent
-                value="csv"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
-              >
+            <div className="flex-1 min-h-0 overflow-y-auto px-0.5">
+              {action === null && (
+                <EnrolledTab
+                  contest={contest}
+                  toolbar={<ParticipantActions onPick={setAction} />}
+                />
+              )}
+              {action === 'add' && <AddParticipantsTab contest={contest} />}
+              {/* The imports stay mounted while the list or another action
+                  shows, so an import's result (with created passwords) and
+                  its pasted input survive going back to the list. */}
+              <div hidden={action !== 'bulk'}>
+                <BulkImportTab
+                  contest={contest}
+                  participants={participants}
+                  onUnsavedCredentials={setUnsavedCredentials}
+                />
+              </div>
+              <div hidden={action !== 'csv'}>
                 <CsvEnrollTab contest={contest} participants={participants} />
-              </TabsContent>
-
-              <TabsContent
-                value="seats"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
-              >
+              </div>
+              {action === 'seats' && (
                 <SeatsTab contest={contest} participants={participants} />
-              </TabsContent>
-            </Tabs>
+              )}
+            </div>
           )}
         </QueryView>
       </DialogContent>
+      {confirmDialog}
     </Dialog>
   );
 }

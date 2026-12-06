@@ -1,13 +1,13 @@
 # IcpcScoreboard
-'icpc.scoreboard.loading' = '正在加载榜单…'
-'icpc.scoreboard.loadError' = '榜单加载失败'
+'icpc.scoreboard.loading' = '正在加载排行榜…'
+'icpc.scoreboard.loadError' = '排行榜加载失败'
 'icpc.scoreboard.phase.before' = '未开始'
 'icpc.scoreboard.phase.during' = '进行中'
 'icpc.scoreboard.phase.after' = '已结束'
-'icpc.scoreboard.liveOverFreeze' = '实时榜单，请勿向选手展示。选手端自 {since} 起已封榜。'
+'icpc.scoreboard.liveOverFreeze' = '实时排行榜，请勿向选手展示。选手端自 {since} 起已封榜。'
 'icpc.scoreboard.frozen' = '已封榜'
 'icpc.scoreboard.frozenHint' = '已封榜，自己的评测结果请在提交记录中查看。'
-'icpc.scoreboard.reveal' = '公布最终榜单'
+'icpc.scoreboard.reveal' = '公布最终排行榜'
 'icpc.scoreboard.revealConfirm' = '确定向所有人公布最终排名吗？此操作无法撤销。'
 'icpc.scoreboard.revealFailed' = '公布失败，请重试'
 'icpc.scoreboard.autoRefresh' = '自动刷新'
@@ -16,12 +16,12 @@
 'icpc.scoreboard.hidden' = '你暂时无法查看排行榜。'
 'icpc.scoreboard.empty.before' = '比赛尚未开始'
 'icpc.scoreboard.empty.during' = '暂无提交'
-'icpc.scoreboard.empty.after' = '暂无参赛者'
+'icpc.scoreboard.empty.after' = '暂无选手'
 'icpc.scoreboard.header.rank' = '#'
 'icpc.scoreboard.header.team' = '队伍'
 'icpc.scoreboard.header.solved' = '='
 'icpc.scoreboard.header.penalty' = '罚时'
-'icpc.export.live' = '导出实时榜单 CSV'
+'icpc.export.live' = '导出实时排行榜 CSV'
 'icpc.export.rank' = '排名'
 'icpc.export.username' = '用户名'
 'icpc.export.displayName' = '显示名称'
@@ -62,12 +62,12 @@
 'config.icpc.contest.public_standings.title' = '公开实时排行榜'
 'config.icpc.contest.public_standings.description' = '比赛期间向选手显示完整排行榜（默认：比赛结束前每位选手只能看到自己的那一行）'
 'config.icpc.contest.freeze_minutes.title' = '封榜（分钟）'
-'config.icpc.contest.freeze_minutes.description' = '比赛最后 N 分钟封榜：封榜后的提交在榜单上一律显示为待定（包括自己的），选手可在提交记录中查看自己的结果。0 表示不封榜。组织者始终看到实时榜单。'
+'config.icpc.contest.freeze_minutes.description' = '比赛最后 N 分钟封榜：封榜后的提交在排行榜上一律显示为待定（包括自己的），选手可在提交记录中查看自己的结果。0 表示不封榜。组织者始终看到实时排行榜。'
 
 # Results presentation (the awards-ceremony reveal of a frozen board)
 'icpc.results.title' = "滚榜"
 'icpc.results.action' = "滚榜"
-'icpc.results.backToScoreboard' = "← 返回榜单"
+'icpc.results.backToScoreboard' = "返回排行榜"
 'icpc.results.forbidden' = "仅比赛管理员可以滚榜。"
 'icpc.results.notFound' = "比赛不存在。"
 'icpc.results.loadFailed' = "加载失败。"

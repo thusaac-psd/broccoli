@@ -172,7 +172,13 @@ export function ContestCountdown() {
           <span className="text-muted-foreground mr-1.5">
             {t('contest.countdown.end')}
           </span>
-          <Timestamp value={ownWindow?.ends_at ?? contest.timeline.ends_at} />
+          {/* A pause moves the end later every second it lasts, so no fixed
+              time is right until the contest resumes. */}
+          {phase === 'paused' ? (
+            <span>{t('contest.countdown.endMovesWhilePaused')}</span>
+          ) : (
+            <Timestamp value={ownWindow?.ends_at ?? contest.timeline.ends_at} />
+          )}
         </div>
       </div>
     </div>

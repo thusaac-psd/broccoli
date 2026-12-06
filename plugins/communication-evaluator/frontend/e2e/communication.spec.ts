@@ -97,10 +97,8 @@ test('an admin sets a communication problem to judge with a testlib interactor',
   await expect(dialog.getByText('Manager Protocol')).toBeVisible();
 
   const protocol = dialog.getByRole('combobox', { name: 'Manager Protocol' });
-  await expect(
-    protocol.getByRole('option', { name: 'testlib interactor' }),
-  ).toHaveCount(1);
-  await protocol.selectOption('testlib');
+  await protocol.click();
+  await page.getByRole('option', { name: 'testlib interactor' }).click();
   await dialog.getByRole('button', { name: 'Save' }).click();
 
   await expect.poll(() => saved.length).toBe(1);

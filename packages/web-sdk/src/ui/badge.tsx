@@ -23,7 +23,7 @@ const badgeVariants = cva(
         runtimeerror:
           'border-transparent bg-purple-700 text-white shadow-sm hover:bg-purple-700/90',
         default:
-          'border-transparent bg-primary text-primary-foreground shadow-sm hover:bg-primary/80',
+          'border-transparent bg-primary-solid text-primary-solid-foreground shadow-sm hover:bg-primary-solid/80',
         secondary:
           'border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80',
         destructive:

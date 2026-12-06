@@ -74,8 +74,9 @@ The worker comes in three sizes. The `base` image ships the worker with no
 bundled languages. The `icpc` image adds C and C++. The `full` image adds the
 rest, including Java, Kotlin, and Python.
 
-For networks inside China, the same images mirror to Alibaba Cloud under
-`registry.cn-hangzhou.aliyuncs.com/broccoli/`.
+Hosts inside mainland China usually can't reach GHCR or GitHub downloads. For
+those, the `Mirror images to China` workflow copies a release's images to a
+registry there, such as Tencent Container Registry.
 
 ## Stress test
 

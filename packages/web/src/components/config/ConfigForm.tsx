@@ -5,9 +5,16 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
-import { Button, SheetFooter, ShowMoreList } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  SheetFooter,
+  ShowMoreList,
+  toast,
+  useConfirmDialog,
+  WithTooltip,
+} from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { RotateCcw, Trash2 } from 'lucide-react';
+import { Info, RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 
 import { RecordLoader } from '@/components/RecordLoader';
@@ -95,6 +102,7 @@ function ConfigFormFields({
 }: ConfigFormProps & { initialStored: Record<string, unknown> }) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const problemText = useFieldProblemText();
   const pluginText = usePluginText();
   const jsonSchema = schema.json_schema as JsonSchema;
@@ -159,6 +167,9 @@ function ConfigFormFields({
     (path: string[]) => hasOwnDescendantValue(storedValues, path),
     [storedValues],
   );
+
+  // Nothing to save until a field changes or the defaults are picked.
+  const dirty = edits.size > 0 || fromDefaults;
 
   const isDirty = useCallback(
     (path: string[]) => edits.has(path.join('.')),
@@ -255,7 +266,7 @@ function ConfigFormFields({
       );
       setFromDefaults(false);
       setEdits(new Map());
-      setMessage({ type: 'success', text: t('plugins.config.saveSuccess') });
+      toast.success(t('plugins.config.saveSuccess'));
       if (invalidateQueryKeys) {
         for (const key of invalidateQueryKeys) {
           queryClient.invalidateQueries({ queryKey: key });
@@ -271,7 +282,18 @@ function ConfigFormFields({
     setMessage(null);
   }
 
-  async function handleDelete() {
+  // Deleting drops every stored value at this scope at once, so it asks first.
+  function handleDelete() {
+    confirm({
+      title: t('plugins.config.deleteConfirm'),
+      description: t('plugins.config.deleteHint'),
+      confirmLabel: t('plugins.config.delete'),
+      destructive: true,
+      onConfirm: deleteStored,
+    });
+  }
+
+  async function deleteStored() {
     setLoading(true);
     setMessage(null);
 
@@ -285,10 +307,7 @@ function ConfigFormFields({
       setFromDefaults(false);
       setEdits(new Map());
       setErrors({});
-      setMessage({
-        type: 'success',
-        text: t('plugins.config.deleteSuccess'),
-      });
+      toast.success(t('plugins.config.deleteSuccess'));
       if (invalidateQueryKeys) {
         for (const key of invalidateQueryKeys) {
           queryClient.invalidateQueries({ queryKey: key });
@@ -299,7 +318,7 @@ function ConfigFormFields({
 
   return (
     <StoredValues value={storedValues}>
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit} className="grid gap-4">
         {schema.description && (
           <p className="text-sm text-muted-foreground leading-relaxed">
             {pluginId
@@ -331,12 +350,13 @@ function ConfigFormFields({
         )}
 
         {isUsingDefaultsOnly && (
-          <div className="rounded-lg border border-dashed bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Info className="h-3.5 w-3.5 shrink-0" aria-hidden />
             {t('plugins.config.unsetNotice')}
-          </div>
+          </p>
         )}
 
-        <div className="space-y-5">
+        <div>
           <SchemaFields
             schema={jsonSchema}
             values={values}
@@ -386,36 +406,45 @@ function ConfigFormFields({
           </div>
         )}
 
-        <SheetFooter className="sticky -bottom-5 z-10 -mx-6 gap-2 border-t bg-background px-6 py-3 sm:gap-0">
-          <div className="flex gap-2 mr-auto">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleReset}
-              disabled={loading}
-            >
-              <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
-              {t('plugins.config.defaults')}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={handleDelete}
-              disabled={loading}
-              className="text-destructive hover:text-destructive"
-              title={t('plugins.config.deleteHint')}
-            >
-              <Trash2 className="h-3.5 w-3.5 mr-1.5" />
-              {t('plugins.config.delete')}
-            </Button>
+        <SheetFooter className="sticky -bottom-5 z-10 -mx-6 mt-2 flex-row items-center gap-2 border-t bg-background/95 px-6 py-3 backdrop-blur sm:gap-2">
+          <div className="mr-auto flex gap-2">
+            <WithTooltip content={t('plugins.config.defaultsHint')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleReset}
+                disabled={loading}
+              >
+                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                {t('plugins.config.defaults')}
+              </Button>
+            </WithTooltip>
+            <WithTooltip content={t('plugins.config.deleteHint')}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleDelete}
+                disabled={loading || isUsingDefaultsOnly}
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                {t('plugins.config.delete')}
+              </Button>
+            </WithTooltip>
           </div>
-          <Button type="submit" disabled={loading}>
+          {dirty && (
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              {t('plugins.config.unsaved')}
+            </span>
+          )}
+          <Button type="submit" size="sm" disabled={loading}>
             {loading ? t('plugins.config.saving') : t('plugins.config.save')}
           </Button>
         </SheetFooter>
       </form>
+      {confirmDialog}
     </StoredValues>
   );
 }

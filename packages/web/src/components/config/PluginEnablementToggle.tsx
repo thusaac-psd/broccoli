@@ -1,7 +1,15 @@
 import type { ApiClient } from '@broccoli/web-sdk/api';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Label } from '@broccoli/web-sdk/ui';
+import {
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId } from 'react';
 
@@ -37,6 +45,7 @@ export function PluginEnablementToggle({
   const { t } = useTranslation();
   const labelId = useId();
   const hintId = useId();
+  const controlId = useId();
   const queryClient = useQueryClient();
   const key = enablementQueryKey(scope, pluginId);
   const state = useQueryState(
@@ -88,67 +97,73 @@ export function PluginEnablementToggle({
             ? t('plugins.config.enabledHint')
             : t('plugins.config.disabledHint');
 
-  return (
-    <div className="rounded-lg border p-3 space-y-2">
-      <Label id={labelId} className="text-sm font-medium">
-        {pluginWide
-          ? t('plugins.config.pluginWideStatus')
-          : t('plugins.config.pluginStatus')}
-      </Label>
-      <div
-        role="radiogroup"
-        aria-labelledby={labelId}
-        aria-describedby={hintId}
-        aria-busy={change.isPending || state.status === 'loading'}
-        className={`grid ${pluginWide ? 'grid-cols-2' : 'grid-cols-3'} rounded-lg border border-border overflow-hidden bg-muted text-center divide-x divide-border`}
+  const status =
+    state.status === 'error' ? (
+      <p id={hintId} role="alert" className="text-xs text-destructive">
+        {t('plugins.config.statusLoadFailed')}
+      </p>
+    ) : change.isError ? (
+      <p id={hintId} role="alert" className="text-xs text-destructive">
+        {t('plugins.config.statusSaveFailed')}
+      </p>
+    ) : (
+      <p
+        id={hintId}
+        className="text-xs text-muted-foreground"
+        aria-live="polite"
       >
-        {options.map((option) => {
-          const checked = shown === option.value;
-          return (
-            <button
-              key={String(option.value)}
-              type="button"
-              role="radio"
-              aria-checked={checked}
-              disabled={current === undefined || change.isPending}
-              onClick={() => {
-                if (option.value !== shown) change.mutate(option.value);
-              }}
-              className={`py-2 px-2 text-xs border-none transition-all duration-150 cursor-pointer disabled:cursor-default ${
-                checked
-                  ? 'bg-card font-semibold opacity-100'
-                  : 'bg-transparent opacity-60 hover:opacity-80'
-              }`}
-            >
-              {option.label}
-            </button>
-          );
-        })}
+        {change.isPending ? t('plugins.config.statusSaving') : hint}
+      </p>
+    );
+  const disabled = current === undefined || change.isPending;
+
+  return (
+    <div className="flex items-start justify-between gap-4 border-b pb-4">
+      <div className="grid min-w-0 gap-1">
+        <Label id={labelId} htmlFor={controlId} className="leading-5">
+          {pluginWide
+            ? t('plugins.config.pluginWideStatus')
+            : t('plugins.config.pluginStatus')}
+        </Label>
+        {status}
       </div>
-      {state.status === 'error' ? (
-        <p
-          id={hintId}
-          role="alert"
-          className="text-[11px] text-destructive m-0"
-        >
-          {t('plugins.config.statusLoadFailed')}
-        </p>
-      ) : change.isError ? (
-        <p
-          id={hintId}
-          role="alert"
-          className="text-[11px] text-destructive m-0"
-        >
-          {t('plugins.config.statusSaveFailed')}
-        </p>
+      {pluginWide ? (
+        <div className="flex h-5 shrink-0 items-center">
+          <Switch
+            id={controlId}
+            aria-describedby={hintId}
+            checked={shown === true}
+            disabled={disabled}
+            onCheckedChange={(on) => change.mutate(on ? true : null)}
+          />
+        </div>
       ) : (
-        <p
-          id={hintId}
-          className="text-[11px] text-muted-foreground m-0"
-          aria-live="polite"
+        <Select
+          value={shown === undefined ? undefined : String(shown)}
+          disabled={disabled}
+          onValueChange={(v) => {
+            const next = options.find((o) => String(o.value) === v)?.value;
+            if (next !== undefined && next !== shown) change.mutate(next);
+          }}
         >
-          {change.isPending ? t('plugins.config.statusSaving') : hint}
-        </p>
+          <SelectTrigger
+            id={controlId}
+            aria-describedby={hintId}
+            className="w-40 shrink-0"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {options.map((option) => (
+              <SelectItem
+                key={String(option.value)}
+                value={String(option.value)}
+              >
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </div>
   );

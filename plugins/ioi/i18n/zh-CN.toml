@@ -220,14 +220,14 @@
 # ScoreboardVisibilitySelector
 'ioi.scoreboardVisibility.description' = '设置在比赛结束前谁可以查看完整的计分板'
 'ioi.scoreboardVisibility.adminsOnly.label' = '仅管理员'
-'ioi.scoreboardVisibility.adminsOnly.description' = '参赛者在比赛结束前仅能看到自己的排名信息。'
+'ioi.scoreboardVisibility.adminsOnly.description' = '选手在比赛结束前仅能看到自己的排名信息。'
 'ioi.scoreboardVisibility.allContestViewers.label' = '所有可访问比赛的用户'
 'ioi.scoreboardVisibility.allContestViewers.description' = '任何有权访问比赛的用户均可查看完整的实时排名。'
 
 # ScoreboardTiebreakerSelector
 'ioi.scoreboardTiebreaker.description' = '设置总分相同时如何决定排名'
 'ioi.scoreboardTiebreaker.equalRank.label' = '并列排名'
-'ioi.scoreboardTiebreaker.equalRank.description' = '总分相同的参赛者使用相同名次。'
+'ioi.scoreboardTiebreaker.equalRank.description' = '总分相同的选手使用相同名次。'
 'ioi.scoreboardTiebreaker.sumScoreTime.label' = '得分时间求和'
 'ioi.scoreboardTiebreaker.sumScoreTime.description' = '按各题达到当前得分所用时间之和打破同分。'
 'ioi.scoreboardTiebreaker.maxScoreTime.label' = '最晚得分时间'

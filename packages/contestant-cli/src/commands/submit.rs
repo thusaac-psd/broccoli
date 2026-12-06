@@ -61,13 +61,37 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
         let contest_ref = contest_ref.as_str();
         Some(resolve::contest_id(&client, contest_ref)?)
     };
+    let from_context = args.problem.is_none();
     let problem_id: ProblemId = match contest_id {
         Some(cid) => {
             let problem = resolve::problem(&client, cid, problem_ref)?;
+            if from_context && let [file] = args.files.as_slice() {
+                // `.broccoli` keeps the last problem submitted from this
+                // folder. A file named for another of the contest's problems
+                // (`b.cpp` after `a.cpp`) is almost surely not meant for it,
+                // and a wrong-problem submit can cost a penalty.
+                let labels: Vec<String> = client
+                    .list_contest_problems(cid)
+                    .map(|ps| ps.into_iter().map(|p| p.label).collect())
+                    .unwrap_or_default();
+                if let Some(other) = file_names_another_label(file, &labels, &problem.label) {
+                    anyhow::bail!(
+                        "{file} looks like problem {other}, but this folder's .broccoli \
+                         file points at problem {}. Pass -p {other} (or -p {}) to choose.",
+                        problem.label,
+                        problem.label
+                    );
+                }
+            }
             println!(
-                "{}  Problem {}",
+                "{}  Problem {}{}",
                 style("→").blue().bold(),
-                style(&problem).cyan()
+                style(&problem).cyan(),
+                if from_context {
+                    " (from .broccoli)"
+                } else {
+                    ""
+                }
             );
             problem.id
         }
@@ -176,6 +200,19 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// The label of another problem in `labels` that `path`'s file stem names
+/// (`b.cpp` or `B.py` names `B`), when it is not `chosen`.
+fn file_names_another_label<'a>(path: &str, labels: &'a [String], chosen: &str) -> Option<&'a str> {
+    let stem = std::path::Path::new(path).file_stem()?.to_str()?.trim();
+    if stem.eq_ignore_ascii_case(chosen.trim()) {
+        return None;
+    }
+    labels
+        .iter()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty() && l.eq_ignore_ascii_case(stem))
 }
 
 /// The one filename `submission_format` requires for `language`, if it
@@ -292,6 +329,17 @@ fn may_have_been_recorded(error: &broccoli_cli_core::client::ClientError) -> boo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_named_for_another_problem_is_caught() {
+        let labels: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        let other = |f| super::file_names_another_label(f, &labels, "A");
+        assert_eq!(other("b.cpp"), Some("B"));
+        assert_eq!(other("dir/C.py"), Some("C"));
+        assert_eq!(other("a.cpp"), None);
+        assert_eq!(other("sol.cpp"), None);
+        assert_eq!(other("D.cpp"), None);
+    }
+
     #[test]
     fn a_hidden_result_reads_as_neither_accepted_nor_rejected() {
         let line = super::hidden_line(7, 2.0);

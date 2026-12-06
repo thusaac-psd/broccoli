@@ -15,6 +15,7 @@ import { AlertCircle, FileText, Loader2, Printer } from 'lucide-react';
 
 import { useAnnouncePrinted } from './hooks/useAnnouncePrinted';
 import { usePrintApi } from './hooks/usePrintApi';
+import { usePrintSettings } from './hooks/usePrintSettings';
 import { printFailure } from './lib/send';
 
 interface Props {
@@ -29,9 +30,16 @@ export function PrintSubmissionButton({ submission }: Props) {
   const printed = useAnnouncePrinted();
 
   const files = submission?.files ?? [];
+  const settings = usePrintSettings(submission?.contest_id ?? undefined);
 
-  // Only a contest submission with source can be printed.
-  if (!submission || submission.contest_id == null || files.length === 0) {
+  // Only a contest submission with source can be printed, and only where
+  // the contest has printing on.
+  if (
+    !submission ||
+    submission.contest_id == null ||
+    files.length === 0 ||
+    !settings.enabled
+  ) {
     return null;
   }
   const contestId = submission.contest_id;

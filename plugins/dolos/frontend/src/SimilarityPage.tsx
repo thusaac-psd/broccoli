@@ -3,6 +3,7 @@ import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
+  PageLayout,
   QueryView,
   Tabs,
   TabsContent,
@@ -87,26 +88,24 @@ function SimilarityContent({ contestId }: { contestId: number }) {
   }, [contestId, pending, queryClient]);
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-4 p-6 max-sm:p-4">
-      <Link
-        to={`/contests/${contestId}`}
-        className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        {t('dolos.page.back')}
-      </Link>
-      <header className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground md:text-2xl">
-          {t('dolos.page.title')}
-        </h1>
-        <p className="text-xs text-muted-foreground">
-          {t('dolos.page.flagsOnly')}
-        </p>
-      </header>
+    <PageLayout
+      pageId="dolos-similarity"
+      leading={
+        <Link
+          to={`/contests/${contestId}`}
+          aria-label={t('dolos.page.back')}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+      }
+      title={t('dolos.page.title')}
+      subtitle={t('dolos.page.flagsOnly')}
+    >
       <QueryView query={query} failure={t('dolos.page.loadFailed')}>
         {(overview) => <Loaded contestId={contestId} overview={overview} />}
       </QueryView>
-    </div>
+    </PageLayout>
   );
 }
 

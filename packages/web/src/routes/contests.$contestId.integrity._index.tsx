@@ -357,7 +357,7 @@ function FilterChip({
       className={cn(
         'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors',
         active
-          ? 'border-primary bg-primary text-primary-foreground'
+          ? 'border-primary bg-primary-solid text-primary-solid-foreground'
           : 'hover:bg-accent',
       )}
     >

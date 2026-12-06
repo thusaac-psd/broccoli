@@ -1,7 +1,6 @@
 export type { ConfigFormProps } from './ConfigForm';
 export { ConfigForm } from './ConfigForm';
 export { FieldError } from './FieldError';
-export { NumericInput } from './NumericInput';
 export type { CascadeEntry, ConfigEntry } from './queries';
 export {
   cascadeQueryKey,

@@ -138,14 +138,19 @@ test('config tabs and array items read as names, not ids', async ({ page }) => {
     0,
   );
   await expect(dialog.getByText('示例插件设置')).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: 'desk' })).toBeVisible();
-  await expect(dialog.getByRole('heading', { name: '第 2 项' })).toBeVisible();
+  // Each item is named by its key field, or its number while that is empty.
+  await expect(
+    dialog.getByRole('button', { name: '删除 desk', exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole('button', { name: '删除 第 2 项', exact: true }),
+  ).toBeVisible();
   await expect(dialog.getByText('工作站', { exact: true })).toHaveCount(1);
 });
 
-// A boolean left at its default reads in the user's language, never as a
-// raw true or false.
-test('an unset boolean reads its default in words', async ({ page }) => {
+// A boolean left at its default shows that default on its switch, never as
+// a raw true or false.
+test('an unset boolean shows its default on its switch', async ({ page }) => {
   await mockApi(page, 'admin');
   await page.addInitScript(() =>
     localStorage.setItem('broccoli-locale', 'zh-CN'),
@@ -182,8 +187,10 @@ test('an unset boolean reads its default in words', async ({ page }) => {
   await page.goto('/admin/plugins');
   await page.getByRole('button', { name: '配置' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('(否)')).toBeVisible();
-  await expect(dialog.getByText('(false)')).toHaveCount(0);
+  await expect(
+    dialog.getByRole('switch', { name: 'Require approval' }),
+  ).not.toBeChecked();
+  await expect(dialog.getByText('false')).toHaveCount(0);
 });
 
 // An enum's options, and its default, read as their titles, never as their
@@ -227,14 +234,14 @@ test('enum options read as their titles', async ({ page }) => {
   await page.goto('/admin/plugins');
   await page.getByRole('button', { name: 'Configure' }).click();
   const select = page.getByRole('dialog').locator('#cfg-mode');
-  await expect(select.locator('option')).toHaveText([
-    'Standard input and output',
+  // Unset, it shows its default by title.
+  await expect(select).toHaveText('Standard input and output');
+  await select.click();
+  await expect(page.getByRole('option')).toHaveText([
     'Standard input and output',
     'FIFO paths as arguments',
   ]);
-  await expect(select.locator('option', { hasText: 'redirect' })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole('option', { name: 'redirect' })).toHaveCount(0);
 });
 
 // A plugin this server does not serve keeps its place in a resource's
@@ -263,7 +270,7 @@ test('a plugin this server does not serve says why in place of its settings', as
     .getByRole('row', { name: /Spring Training Contest 2026/ })
     .getByRole('button', { name: 'Actions' })
     .click();
-  await page.getByRole('menuitem', { name: 'Configure' }).click();
+  await page.getByRole('menuitem', { name: 'Contest settings' }).click();
   const notice = page.getByRole('dialog').getByRole('status');
   await expect(notice).toContainText('sample-plugin');
   await expect(notice).not.toContainText('PLUGIN_NOT_LOADED_HERE');
@@ -298,22 +305,21 @@ test('a plugin is switched on everywhere from its settings', async ({
   await page.getByRole('button', { name: 'Configure' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('No settings at this level.')).toBeVisible();
-  const status = dialog.getByRole('radiogroup', {
+  const status = dialog.getByRole('switch', {
     name: 'Default for problems and contests',
   });
   // An off record reads as off, like no record.
-  await expect(status.getByRole('radio', { checked: true })).toHaveText(
-    'Disabled',
-  );
+  await expect(status).not.toBeChecked();
   await expect(status).toHaveAccessibleDescription(
     'Off unless a problem or contest turns it on',
   );
-  await status.getByRole('radio', { name: 'Enabled' }).click();
+  await status.click();
   await expect.poll(() => switches).toEqual([{ enabled: true }]);
+  await expect(status).toBeChecked();
   await expect(status).toHaveAccessibleDescription(
     'On everywhere unless a problem or contest turns it off',
   );
-  await status.getByRole('radio', { name: 'Disabled' }).click();
+  await status.click();
   await expect
     .poll(() => switches)
     .toEqual([{ enabled: true }, { enabled: null }]);

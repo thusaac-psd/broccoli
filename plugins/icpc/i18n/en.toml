@@ -16,7 +16,7 @@
 'icpc.scoreboard.hidden' = 'The standings are not visible to you yet.'
 'icpc.scoreboard.empty.before' = 'Contest has not started yet'
 'icpc.scoreboard.empty.during' = 'No submissions yet'
-'icpc.scoreboard.empty.after' = 'No participants'
+'icpc.scoreboard.empty.after' = 'No contestants'
 'icpc.scoreboard.header.rank' = '#'
 'icpc.scoreboard.header.team' = 'Team'
 'icpc.scoreboard.header.solved' = '='
@@ -41,7 +41,7 @@
 'identifier.contestType.icpc' = 'ICPC'
 'plugin.icpc.name' = 'ICPC'
 'plugin.icpc.description' = 'ICPC-style contests: pass/fail judging with time penalties.'
-'icpc.scoreboard.table' = 'Standings'
+'icpc.scoreboard.table' = 'Scoreboard'
 
 # Judge error codes (a judgement records them as `icpc.<CODE>`)
 'icpc.apiError.NO_TEST_CASES' = 'This problem has no test cases yet. Ask the contest staff.'
@@ -53,7 +53,7 @@
 # Results presentation (the awards-ceremony reveal of a frozen board)
 'icpc.results.title' = "Present results"
 'icpc.results.action' = "Present results"
-'icpc.results.backToScoreboard' = "← Scoreboard"
+'icpc.results.backToScoreboard' = "Back to scoreboard"
 'icpc.results.forbidden' = "Only organizers can present results."
 'icpc.results.notFound' = "Contest not found."
 'icpc.results.loadFailed' = "Could not load results."

@@ -940,7 +940,7 @@ async fn lock_problems<C: ConnectionTrait>(db: &C, which: Condition) -> Result<(
         .column(problem::Column::Id)
         .filter(which)
         .order_by_asc(problem::Column::Id)
-        .lock(LockType::Update)
+        .lock(LockType::NoKeyUpdate)
         .into_tuple::<i32>()
         .all(db)
         .await?;

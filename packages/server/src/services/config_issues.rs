@@ -874,9 +874,9 @@ async fn try_recheck(
 ) -> Result<(), AppError> {
     let txn = db.begin().await?;
     let lock = match claim {
-        Claim::Change(_) => problem::Entity::find_by_id(problem_id).lock(LockType::Update),
+        Claim::Change(_) => problem::Entity::find_by_id(problem_id).lock(LockType::NoKeyUpdate),
         Claim::Mark => problem::Entity::find_by_id(problem_id).lock_with_behavior(
-            LockType::Update,
+            LockType::NoKeyUpdate,
             sea_orm::sea_query::LockBehavior::SkipLocked,
         ),
     };

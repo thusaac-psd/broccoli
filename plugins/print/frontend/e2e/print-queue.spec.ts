@@ -9,10 +9,10 @@ import { checkPage } from '../../../../packages/web/e2e/page-check';
 
 // The print queue page, checked as every page is.
 for (const theme of ['light', 'dark']) {
-  test(`admin /print-queue (${theme})`, async ({ page }, info) => {
+  test(`admin /contests/:id/print (${theme})`, async ({ page }, info) => {
     await checkPage(page, info, {
       viewer: 'admin',
-      path: '/print-queue',
+      path: '/contests/1/print',
       theme,
       served: { plugins: ['print'] },
     });
@@ -34,9 +34,9 @@ test('the print queue with its backend down says it could not load the jobs', as
   await page.route('**/api/v1/p/print/**', (route) =>
     route.fulfill(UNAVAILABLE),
   );
-  await page.goto('/print-queue');
+  await page.goto('/contests/1/print');
   await expect(
-    page.getByRole('heading', { name: 'Print Queue' }),
+    page.getByRole('heading', { name: 'Print queue' }),
   ).toBeVisible();
 
   // A busy server is waited out: six retries, at most 16 s apart.
