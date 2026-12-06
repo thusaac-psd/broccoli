@@ -12,6 +12,7 @@ import {
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
+  Checkbox,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -59,13 +60,12 @@ function Check({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <input
-      type="checkbox"
+    <Checkbox
       aria-label={label}
       checked={checked}
       disabled={disabled}
-      onChange={(event) => onChange(event.currentTarget.checked)}
-      className="h-4 w-4 rounded border-muted align-middle"
+      onCheckedChange={(next) => onChange(next === true)}
+      className="align-middle"
     />
   );
 }

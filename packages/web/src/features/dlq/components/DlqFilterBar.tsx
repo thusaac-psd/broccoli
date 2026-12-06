@@ -1,5 +1,10 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { FilterBar, FilterDropdown, Input, Label } from '@broccoli/web-sdk/ui';
+import {
+  DateTimePicker,
+  FilterBar,
+  FilterDropdown,
+  Label,
+} from '@broccoli/web-sdk/ui';
 import { AlertOctagon, ListFilter } from 'lucide-react';
 
 import { ContestPicker, ProblemPicker } from '@/components/RecordPickers';
@@ -16,6 +21,20 @@ const MESSAGE_TYPES = [
   'hook_event',
 ];
 const ALL = 'all';
+
+/** A filter's local date and time (`YYYY-MM-DDTHH:mm`) as a date. */
+function fromLocal(text: string): Date | undefined {
+  if (!text) return undefined;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/** A date as the filter keeps it: local `YYYY-MM-DDTHH:mm`, or empty. */
+function toLocal(date: Date | undefined): string {
+  if (!date) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 function idOf(text: string): number | null {
   return /^\d+$/.test(text) ? Number(text) : null;
@@ -123,29 +142,25 @@ export function DlqFilterBar({
           className="w-full sm:w-60"
         />
       </FilterBar>
-      <div className="grid max-w-xl gap-2 sm:grid-cols-2">
-        <div className="space-y-1">
-          <Label htmlFor="dlq-since" className="text-xs">
+      <div className="grid max-w-xl gap-3 sm:grid-cols-2">
+        <div className="grid gap-1.5">
+          <Label htmlFor="dlq-since" className="text-xs text-muted-foreground">
             {t('dlq.filter.since')}
           </Label>
-          <Input
+          <DateTimePicker
             id="dlq-since"
-            type="datetime-local"
-            className="h-9"
-            value={value.since}
-            onChange={(e) => set({ since: e.target.value })}
+            value={fromLocal(value.since)}
+            onChange={(d) => set({ since: toLocal(d) })}
           />
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="dlq-until" className="text-xs">
+        <div className="grid gap-1.5">
+          <Label htmlFor="dlq-until" className="text-xs text-muted-foreground">
             {t('dlq.filter.until')}
           </Label>
-          <Input
+          <DateTimePicker
             id="dlq-until"
-            type="datetime-local"
-            className="h-9"
-            value={value.until}
-            onChange={(e) => set({ until: e.target.value })}
+            value={fromLocal(value.until)}
+            onChange={(d) => set({ until: toLocal(d) })}
           />
         </div>
       </div>

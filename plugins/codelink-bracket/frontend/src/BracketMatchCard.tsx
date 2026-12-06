@@ -13,7 +13,7 @@ const PIP: Record<Pip, string> = {
   won: 'bg-emerald-500',
   lost: 'bg-red-500/70',
   void: 'border border-muted-foreground/40',
-  live: 'bg-primary',
+  live: 'bg-primary-solid',
   upcoming: 'border border-dashed border-muted-foreground/30',
 };
 
@@ -173,7 +173,7 @@ export function BracketMatchCard({
           />
         )}
         {isMine && (
-          <span className="rounded bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+          <span className="rounded bg-primary-solid px-1 text-[10px] font-semibold text-primary-solid-foreground">
             {t('codelink-bracket.card.you')}
           </span>
         )}

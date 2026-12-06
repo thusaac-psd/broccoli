@@ -36,7 +36,7 @@ test('the print queue with its backend down says it could not load the jobs', as
   );
   await page.goto('/contests/1/print');
   await expect(
-    page.getByRole('heading', { name: 'Print Queue' }),
+    page.getByRole('heading', { name: 'Print queue' }),
   ).toBeVisible();
 
   // A busy server is waited out: six retries, at most 16 s apart.

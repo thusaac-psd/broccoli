@@ -146,3 +146,4 @@
 'config.balloons.balloons.hold_last_minutes.title' = 'Hold balloons in the last'
 'config.balloons.balloons.hold_last_minutes.description' = 'Balloons for later solves wait until the contest ends. Match the scoreboard freeze.'
 'config.balloons.balloons.hold_last_minutes.unit' = 'minutes'
+'balloons.venues.emptyHint' = 'Only active contests with balloons switched on are listed. To switch them on, open the contest, choose Balloons in its sidebar and turn them on under Setup.'

@@ -683,7 +683,7 @@ function ScopeToggle({
           className={cn(
             'rounded-sm px-2.5 py-1 text-xs font-medium transition-colors',
             scope === option.value
-              ? 'bg-primary text-primary-foreground'
+              ? 'bg-primary-solid text-primary-solid-foreground'
               : 'text-muted-foreground hover:text-foreground',
           )}
         >

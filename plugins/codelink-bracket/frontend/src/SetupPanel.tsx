@@ -1,7 +1,18 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { unsettledMessageKey } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input, Label, Switch } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  DateTimePicker,
+  Label,
+  NumberInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Switch,
+} from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Shuffle, Sparkles, X } from 'lucide-react';
@@ -24,6 +35,9 @@ import {
 import { ConfirmButton } from './parts';
 import { SortableList } from './SortableList';
 import type { SetupResponse } from './types';
+
+/** A slot with no problem picked, as a select's value. */
+const NONE = '__none';
 
 /** The same editor handles initial setup and future-stage corrections. */
 export function SetupPanel({
@@ -227,35 +241,40 @@ function SetupForm({
         </p>
       </div>
 
-      <Label htmlFor="bracket-player-count">
-        {t('codelink-bracket.setup.size')}
-      </Label>
-      <select
-        id="bracket-player-count"
-        disabled={structureLocked}
-        value={playerCount}
-        className="ml-3 rounded border border-input bg-background p-2"
-        onChange={(e) => {
-          const count = Number(e.target.value);
-          setPlayerCount(count);
-          if (count < 4) setThirdPlace(null);
-          setSeeds(
-            [...seedList, ...bench.map((p) => p.user_id)].slice(0, count),
-          );
-          setRounds(
-            Array.from(
-              { length: Math.log2(count) },
-              (_, i) => roundList[i] ?? emptyRound(i),
-            ),
-          );
-        }}
-      >
-        {[2, 4, 8, 16, 32, 64, 128].map((count) => (
-          <option key={count} value={count}>
-            {count}
-          </option>
-        ))}
-      </select>
+      <div className="flex items-center gap-3">
+        <Label htmlFor="bracket-player-count">
+          {t('codelink-bracket.setup.size')}
+        </Label>
+        <Select
+          disabled={structureLocked}
+          value={String(playerCount)}
+          onValueChange={(v) => {
+            const count = Number(v);
+            setPlayerCount(count);
+            if (count < 4) setThirdPlace(null);
+            setSeeds(
+              [...seedList, ...bench.map((p) => p.user_id)].slice(0, count),
+            );
+            setRounds(
+              Array.from(
+                { length: Math.log2(count) },
+                (_, i) => roundList[i] ?? emptyRound(i),
+              ),
+            );
+          }}
+        >
+          <SelectTrigger id="bracket-player-count" className="w-24">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {[2, 4, 8, 16, 32, 64, 128].map((count) => (
+              <SelectItem key={count} value={String(count)}>
+                {count}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       {structureLocked && (
         <p className="text-sm text-muted-foreground">
           {t('codelink-bracket.setup.locked')}
@@ -394,13 +413,14 @@ function SetupForm({
                     >
                       {t('codelink-bracket.setup.stageStart')}
                     </Label>
-                    <Input
+                    <DateTimePicker
                       id={`bracket-stage-start-${i}`}
-                      type="datetime-local"
-                      step="any"
-                      value={r.startAt}
-                      onChange={(event) =>
-                        setRound(i, { ...r, startAt: event.target.value })
+                      value={r.startAt ? new Date(r.startAt) : undefined}
+                      onChange={(date) =>
+                        setRound(i, {
+                          ...r,
+                          startAt: date ? localDateTime(date.getTime()) : '',
+                        })
                       }
                     />
                     <p className="text-xs text-muted-foreground">
@@ -564,13 +584,11 @@ function SetupForm({
                 disabled={opened >= stageCount}
                 className="mt-3 space-y-3 disabled:opacity-60"
               >
-                <select
-                  aria-label={t('codelink-bracket.setup.thirdPlaceMode')}
-                  className="w-full rounded border border-input bg-background p-2 text-sm"
+                <Select
                   value={thirdPlace.mode}
-                  onChange={(event) =>
+                  onValueChange={(v) =>
                     setThirdPlace(
-                      event.target.value === 'shared'
+                      v === 'shared'
                         ? { mode: 'shared' }
                         : {
                             mode: 'custom',
@@ -587,13 +605,20 @@ function SetupForm({
                     )
                   }
                 >
-                  <option value="shared">
-                    {t('codelink-bracket.setup.thirdPlaceShared')}
-                  </option>
-                  <option value="custom">
-                    {t('codelink-bracket.setup.thirdPlaceCustom')}
-                  </option>
-                </select>
+                  <SelectTrigger
+                    aria-label={t('codelink-bracket.setup.thirdPlaceMode')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="shared">
+                      {t('codelink-bracket.setup.thirdPlaceShared')}
+                    </SelectItem>
+                    <SelectItem value="custom">
+                      {t('codelink-bracket.setup.thirdPlaceCustom')}
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
                 <p className="text-xs text-muted-foreground">
                   {t('codelink-bracket.setup.thirdPlaceHint')}
                 </p>
@@ -792,36 +817,40 @@ function SlotRow({
       <span className="text-xs text-muted-foreground">{label}</span>
       <div className="flex flex-wrap items-center gap-1.5">
         {slots.map((value, i) => (
-          <select
-            aria-label={t('codelink-bracket.setup.slotN', {
-              label,
-              index: i + 1,
-            })}
+          <Select
             key={i}
-            value={value ?? ''}
-            onChange={(e) =>
+            value={value === null ? NONE : String(value)}
+            onValueChange={(v) =>
               onChange(
                 slots.map((s, j) =>
-                  j === i
-                    ? e.target.value === ''
-                      ? null
-                      : Number(e.target.value)
-                    : s,
+                  j === i ? (v === NONE ? null : Number(v)) : s,
                 ),
               )
             }
-            className={cn(
-              'h-8 rounded-md border border-input bg-background px-2 font-mono text-xs',
-              value === null && 'border-dashed text-muted-foreground',
-            )}
           >
-            <option value="">{t('codelink-bracket.setup.pick')}</option>
-            {problems.map((p) => (
-              <option key={p.problem_id} value={p.problem_id}>
-                {p.label} · {p.problem_title}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label={t('codelink-bracket.setup.slotN', {
+                label,
+                index: i + 1,
+              })}
+              className={cn(
+                'h-8 w-auto min-w-28 gap-2 font-mono text-xs',
+                value === null && 'border-dashed text-muted-foreground',
+              )}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE}>
+                {t('codelink-bracket.setup.pick')}
+              </SelectItem>
+              {problems.map((p) => (
+                <SelectItem key={p.problem_id} value={String(p.problem_id)}>
+                  {p.label} · {p.problem_title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         ))}
         {onAdd && (
           <button
@@ -858,13 +887,13 @@ function NumberField({
       <Label htmlFor={id} className="text-xs">
         {label}
       </Label>
-      <Input
+      <NumberInput
         id={id}
-        type="number"
+        integer
         min={min}
         max={max}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(v) => onChange(v ?? min)}
       />
     </div>
   );

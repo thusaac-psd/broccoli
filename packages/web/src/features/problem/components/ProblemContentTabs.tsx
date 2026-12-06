@@ -40,7 +40,7 @@ export function ProblemContentTabs({
                   onClick={onEdit}
                   size="sm"
                   variant="default"
-                  className="h-8 gap-1.5 bg-primary px-4 font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+                  className="h-8 gap-1.5 bg-primary-solid px-4 font-semibold text-primary-solid-foreground shadow-sm hover:bg-primary-solid/90"
                 >
                   <Edit className="h-3.5 w-3.5" />
                   {t('problem.edit')}
@@ -51,7 +51,7 @@ export function ProblemContentTabs({
                   onClick={() => onTabChange('coding')}
                   size="sm"
                   variant="default"
-                  className="h-8 gap-1.5 bg-primary px-4 font-semibold text-primary-foreground shadow-sm hover:bg-primary/90"
+                  className="h-8 gap-1.5 bg-primary-solid px-4 font-semibold text-primary-solid-foreground shadow-sm hover:bg-primary-solid/90"
                 >
                   <Code2 className="h-3.5 w-3.5" />
                   {t('editor.submit')}

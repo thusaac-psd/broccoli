@@ -125,7 +125,6 @@ function SettingsSection({ board }: Props) {
         <div className="flex items-center gap-2">
           <Input
             id="balloons-hold"
-            type="number"
             inputMode="numeric"
             min={0}
             max={600}

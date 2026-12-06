@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, Checkbox } from '@broccoli/web-sdk/ui';
 
 import { DlqMessageRow } from '@/features/dlq/components/DlqMessageRow';
 import type { DlqListResponse } from '@/features/dlq/types';
@@ -41,12 +41,17 @@ export function DlqMessageList({
           <thead>
             <tr className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
               <th className="w-10 p-3">
-                <input
-                  type="checkbox"
+                <Checkbox
                   aria-label={t('dlq.bulk.selectPage')}
-                  checked={messages.every((m) => picked.has(m.id))}
-                  onChange={onTogglePage}
-                  className="h-4 w-4 rounded border-muted"
+                  checked={
+                    messages.every((m) => picked.has(m.id))
+                      ? true
+                      : messages.some((m) => picked.has(m.id))
+                        ? 'indeterminate'
+                        : false
+                  }
+                  onCheckedChange={onTogglePage}
+                  className="align-middle"
                 />
               </th>
               <th className="p-3 font-medium">{t('dlq.col.messageId')}</th>

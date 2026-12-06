@@ -67,7 +67,7 @@
 # Results presentation (the awards-ceremony reveal of a frozen board)
 'icpc.results.title' = "滚榜"
 'icpc.results.action' = "滚榜"
-'icpc.results.backToScoreboard' = "← 返回排行榜"
+'icpc.results.backToScoreboard' = "返回排行榜"
 'icpc.results.forbidden' = "仅比赛管理员可以滚榜。"
 'icpc.results.notFound' = "比赛不存在。"
 'icpc.results.loadFailed' = "加载失败。"

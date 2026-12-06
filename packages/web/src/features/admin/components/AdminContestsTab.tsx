@@ -46,6 +46,11 @@ import {
   Input,
   Label,
   QueryErrorState,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Separator,
   Timestamp,
   useConfirmDialog,
@@ -451,48 +456,64 @@ function ContestForm({
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label>{t('admin.field.activateTime')}</Label>
+        <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
+          <div className="grid content-start gap-2">
+            <div className="flex h-5 items-center justify-between gap-2">
+              <Label htmlFor="contest-activate">
+                {t('admin.field.activateTime')}
+              </Label>
               <Button
                 type="button"
                 variant="link"
                 size="sm"
-                className="h-auto p-0"
+                className="h-5 p-0 text-xs"
                 onClick={() => set('activateTime')(new Date(serverNow()))}
               >
                 {t('admin.contest.activateNow')}
               </Button>
             </div>
             <DateTimePicker
+              id="contest-activate"
               value={values.activateTime}
               onChange={set('activateTime')}
               placeholder={t('admin.contest.notActivated')}
             />
-            <p className="text-xs text-muted-foreground">
-              {t('admin.contest.activateTimeHelp')}
-            </p>
           </div>
-          <div className="space-y-2">
-            <Label>{t('admin.field.deactivateTime')}</Label>
+          <div className="grid content-start gap-2">
+            <div className="flex h-5 items-center">
+              <Label htmlFor="contest-deactivate">
+                {t('admin.field.deactivateTime')}
+              </Label>
+            </div>
             <DateTimePicker
+              id="contest-deactivate"
               value={values.deactivateTime}
               onChange={set('deactivateTime')}
-              placeholder={t('admin.field.deactivateTime')}
+              placeholder={t('admin.contest.neverDeactivates')}
             />
           </div>
-          <div className="space-y-2">
-            <Label>{t('admin.field.startTime')}</Label>
+          <p className="-mt-2 text-xs text-muted-foreground sm:col-span-2">
+            {t('admin.contest.activateTimeHelp')}
+          </p>
+          <div className="grid content-start gap-2">
+            <div className="flex h-5 items-center">
+              <Label htmlFor="contest-start">
+                {t('admin.field.startTime')}
+              </Label>
+            </div>
             <DateTimePicker
+              id="contest-start"
               value={values.startTime}
               onChange={set('startTime')}
               placeholder={t('admin.field.startTime')}
             />
           </div>
-          <div className="space-y-2">
-            <Label>{t('admin.field.endTime')}</Label>
+          <div className="grid content-start gap-2">
+            <div className="flex h-5 items-center">
+              <Label htmlFor="contest-end">{t('admin.field.endTime')}</Label>
+            </div>
             <DateTimePicker
+              id="contest-end"
               value={values.endTime}
               onChange={set('endTime')}
               placeholder={t('admin.field.endTime')}
@@ -502,31 +523,33 @@ function ContestForm({
 
         <div className="space-y-2">
           <Label htmlFor="contest-type">{t('admin.field.contestType')}</Label>
-          <select
-            id="contest-type"
-            value={values.contestType}
-            onChange={(e) => set('contestType')(e.target.value)}
+          <Select
+            value={values.contestType || undefined}
+            onValueChange={set('contestType')}
             disabled={contestTypeReadOnly}
-            aria-describedby={
-              contestTypeLocked ? 'contest-type-locked' : undefined
-            }
-            className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-ring"
           >
-            <option value="" disabled>
-              {t('admin.field.selectPlaceholder')}
-            </option>
-            {registryChoices(registeredTypes, values.contestType).map(
-              (choice) => (
-                <option key={choice.value} value={choice.value}>
-                  {registryChoiceLabel(
-                    choice,
-                    label('contestType', choice.value),
-                    t,
-                  )}
-                </option>
-              ),
-            )}
-          </select>
+            <SelectTrigger
+              id="contest-type"
+              aria-describedby={
+                contestTypeLocked ? 'contest-type-locked' : undefined
+              }
+            >
+              <SelectValue placeholder={t('admin.field.selectPlaceholder')} />
+            </SelectTrigger>
+            <SelectContent>
+              {registryChoices(registeredTypes, values.contestType).map(
+                (choice) => (
+                  <SelectItem key={choice.value} value={choice.value}>
+                    {registryChoiceLabel(
+                      choice,
+                      label('contestType', choice.value),
+                      t,
+                    )}
+                  </SelectItem>
+                ),
+              )}
+            </SelectContent>
+          </Select>
           {registries.status === 'error' && (
             <QueryErrorState state={registries} className="py-4" />
           )}

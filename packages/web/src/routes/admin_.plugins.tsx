@@ -18,6 +18,7 @@ import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import {
   BulkActionBar,
   Button,
+  Checkbox,
   FilterBar,
   FilterDropdown,
   Input,
@@ -621,6 +622,13 @@ export default function PluginsPage() {
       {plugins &&
         filterPlugins(plugins, search, status, shownName).length > 0 && (
           <ul className="divide-y overflow-hidden rounded-lg border">
+            <SelectAllRow
+              ids={filterPlugins(plugins, search, status, shownName).map(
+                (p) => p.id,
+              )}
+              selected={selected}
+              onChange={setSelected}
+            />
             {filterPlugins(plugins, search, status, shownName).map((plugin) => (
               <PluginRow
                 key={plugin.id}
@@ -663,5 +671,44 @@ export default function PluginsPage() {
       />
       {confirmDialog}
     </PageLayout>
+  );
+}
+
+/**
+ * The list's header row: one box that picks every plugin the filters show,
+ * or clears them, and how many there are.
+ */
+function SelectAllRow({
+  ids,
+  selected,
+  onChange,
+}: {
+  ids: string[];
+  selected: ReadonlySet<string>;
+  onChange: (next: ReadonlySet<string>) => void;
+}) {
+  const { t } = useTranslation();
+  const picked = ids.filter((id) => selected.has(id)).length;
+  const all = ids.length > 0 && picked === ids.length;
+  return (
+    <li className="flex items-center gap-3 bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      <Checkbox
+        aria-label={t('table.selectPage')}
+        checked={all ? true : picked > 0 ? 'indeterminate' : false}
+        onCheckedChange={() => {
+          const next = new Set(selected);
+          for (const id of ids) {
+            if (all) next.delete(id);
+            else next.add(id);
+          }
+          onChange(next);
+        }}
+      />
+      <span>
+        {picked > 0
+          ? t('plugins.list.selected', { count: picked, total: ids.length })
+          : t('plugins.list.count', { count: ids.length })}
+      </span>
+    </li>
   );
 }
