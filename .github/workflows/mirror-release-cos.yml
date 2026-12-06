@@ -1,43 +1,49 @@
 name: Mirror release to COS
 
 # Hosts in mainland China cannot download GitHub release assets or pull from
-# ghcr.io in reasonable time. Every published release's platform bundle, which
-# carries every image, is copied to a public-read Tencent COS bucket kept only
-# for releases, through COS global acceleration. Any host in China downloads it
-# from there with plain HTTPS, over Tencent's internal network inside the
-# bucket's region.
+# ghcr.io in reasonable time. Every published release's files (the platform
+# bundle, which carries every image, the CLI, stress-test and print-client
+# downloads, manifest.json and the checksums) are copied byte for byte to a
+# public-read Tencent COS bucket kept only for releases, through COS global
+# acceleration. Any host in China downloads them from there with plain HTTPS,
+# over Tencent's internal network inside the bucket's region.
 #
 # Repository variables: COS_RELEASE_BUCKET (e.g. broccoli-releases-<APPID>) and
 # COS_RELEASE_REGION (e.g. ap-beijing).
 # Repository secrets: COS_SECRET_ID and COS_SECRET_KEY, a CAM key allowed only
 # PutObject and the multipart-upload actions on that bucket.
+#
+# release.yml calls this as its last job, after the GitHub Release is
+# published; run it by hand to mirror an earlier release again. (A release
+# that GITHUB_TOKEN publishes starts no workflow by itself, so it is a job of
+# the release, not a `release: published` trigger.)
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to upload, e.g. v0.3.0-rc.3
-        required: true
-      endpoint:
-        description: Upload endpoint (cos.accelerate.myqcloud.com for global acceleration)
-        default: cos.accelerate.myqcloud.com
+        description: Release tag to mirror, e.g. v0.3.0-rc.3
         required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: mirror-release-cos-${{ github.event.release.tag_name || inputs.tag }}
+  group: mirror-release-cos-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
   upload:
-    name: Upload ${{ github.event.release.tag_name || inputs.tag }}
+    name: Mirror ${{ inputs.tag }} to COS
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      ENDPOINT: ${{ inputs.endpoint || 'cos.accelerate.myqcloud.com' }}
+      TAG: ${{ inputs.tag }}
+      # Global acceleration: the runner is outside China.
+      ENDPOINT: cos.accelerate.myqcloud.com
       BUCKET: ${{ vars.COS_RELEASE_BUCKET }}
       REGION: ${{ vars.COS_RELEASE_REGION }}
       AWS_ACCESS_KEY_ID: ${{ secrets.COS_SECRET_ID }}
@@ -58,15 +64,13 @@ jobs:
             exit 1
           fi
 
-      - name: Download the bundle from the release
+      - name: Download the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir dist
-          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist \
-            -p "broccoli-platform-${TAG}.tar.gz" -p "broccoli-platform-${TAG}.tar.gz.sha256"
-          (cd dist && sha256sum -c "broccoli-platform-${TAG}.tar.gz.sha256")
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
+          (cd dist && for c in *.sha256; do sha256sum -c "$c"; done)
 
       - name: Upload
         run: |
@@ -76,10 +80,12 @@ jobs:
           aws configure set default.s3.multipart_chunksize 64MB
           aws configure set default.retry_mode adaptive
           aws configure set default.max_attempts 10
-          for f in "broccoli-platform-${TAG}.tar.gz" "broccoli-platform-${TAG}.tar.gz.sha256"; do
-            aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" \
-              "dist/$f" "s3://${BUCKET}/releases/${TAG}/$f"
-          done
+          # The bundle's checksum goes last, so a host that finds it finds
+          # every file it lists already in place.
+          aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" --recursive \
+            --exclude "broccoli-platform-${TAG}.tar.gz.sha256" dist/ "s3://${BUCKET}/releases/${TAG}/"
+          aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" \
+            "dist/broccoli-platform-${TAG}.tar.gz.sha256" "s3://${BUCKET}/releases/${TAG}/"
 
       - name: Print the download commands
         run: |

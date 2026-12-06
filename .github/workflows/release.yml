@@ -818,3 +818,15 @@ jobs:
             dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz
             dist/broccoli-platform-${{ env.RELEASE_TAG }}.tar.gz.sha256
             dist/manifest.json
+
+  # The China mirror: a byte-for-byte copy of the GitHub Release in COS, for
+  # hosts that cannot reach GitHub or ghcr.io. A dry run publishes nothing, so
+  # it mirrors nothing.
+  mirror-cos:
+    name: Mirror to COS
+    needs: release
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/mirror-release-cos.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit

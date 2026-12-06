@@ -74,9 +74,18 @@ The worker comes in three sizes. The `base` image ships the worker with no
 bundled languages. The `icpc` image adds C and C++. The `full` image adds the
 rest, including Java, Kotlin, and Python.
 
-Hosts inside mainland China usually can't reach GHCR or GitHub downloads. For
-those, the `Mirror images to China` workflow copies a release's images to a
-registry there, such as Tencent Container Registry.
+Hosts inside mainland China usually can't reach GHCR or GitHub downloads. Every
+release is mirrored byte for byte to Tencent COS, so download the platform
+bundle from there instead and install from it; it carries every image:
+
+```bash
+VERSION=v0.1.0
+BASE="https://broccoli-releases-1256691515.cos.ap-beijing.myqcloud.com/releases/$VERSION"
+curl -fLO "$BASE/broccoli-platform-$VERSION.tar.gz" -fLO "$BASE/broccoli-platform-$VERSION.tar.gz.sha256"
+sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
+```
+
+The mirror holds every file of the GitHub release under the same name.
 
 ## Stress test
 
