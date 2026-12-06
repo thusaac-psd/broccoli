@@ -42,6 +42,10 @@ jobs:
       REGION: ${{ vars.COS_RELEASE_REGION }}
       AWS_ACCESS_KEY_ID: ${{ secrets.COS_SECRET_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.COS_SECRET_KEY }}
+      # COS rejects the default CRC checksums newer AWS CLIs send
+      # (MissingContentLength); send one only where the API requires it.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     steps:
       - name: Check the settings
         run: |
