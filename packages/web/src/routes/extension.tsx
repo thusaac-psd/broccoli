@@ -4,6 +4,7 @@ import { Skeleton } from '@broccoli/web-sdk/ui';
 import { matchPath, useLocation } from 'react-router';
 
 import { ErrorCatcher } from '@/components/ErrorCatcher';
+import { ContestFrame } from '@/features/contest/components/ContestFrame';
 import type { RouteHandle } from '@/lib/route-title';
 
 /** The registered plugin route the current URL matches, if any. */
@@ -13,6 +14,19 @@ function useMatchedPluginRoute() {
   return routes.find((route) =>
     matchPath({ path: route.path, caseSensitive: false, end: true }, pathname),
   );
+}
+
+/**
+ * The contest a plugin page sits under: its route's `:contestId`, the same
+ * parameter the host's contest pages take.
+ */
+function useRouteContestId(path: string | undefined): number | null {
+  const { pathname } = useLocation();
+  if (!path) return null;
+  const raw = matchPath({ path, caseSensitive: false, end: true }, pathname)
+    ?.params.contestId;
+  const id = Number(raw);
+  return raw !== undefined && Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
 /**
@@ -35,6 +49,7 @@ export default function ExtensionPage() {
   const { t } = useTranslation();
   const { components, isLoading } = usePluginRegistry();
   const matchedRoute = useMatchedPluginRoute();
+  const contestId = useRouteContestId(matchedRoute?.path);
 
   // Show loading state while plugins are still being loaded
   if (isLoading) {
@@ -65,5 +80,14 @@ export default function ExtensionPage() {
     );
   }
 
+  // A page under a contest gets what every contest page gets: its banners,
+  // and the not-found page when the contest is gone.
+  if (contestId !== null) {
+    return (
+      <ContestFrame contestId={contestId}>
+        <Component />
+      </ContestFrame>
+    );
+  }
   return <Component />;
 }
