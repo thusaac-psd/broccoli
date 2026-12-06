@@ -5,7 +5,12 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import type { PluginDetail } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
-import { Button, SheetFooter, ShowMoreList } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  SheetFooter,
+  ShowMoreList,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
@@ -95,6 +100,7 @@ function ConfigFormFields({
 }: ConfigFormProps & { initialStored: Record<string, unknown> }) {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const problemText = useFieldProblemText();
   const pluginText = usePluginText();
   const jsonSchema = schema.json_schema as JsonSchema;
@@ -271,7 +277,18 @@ function ConfigFormFields({
     setMessage(null);
   }
 
-  async function handleDelete() {
+  // Deleting drops every stored value at this scope at once, so it asks first.
+  function handleDelete() {
+    confirm({
+      title: t('plugins.config.deleteConfirm'),
+      description: t('plugins.config.deleteHint'),
+      confirmLabel: t('plugins.config.delete'),
+      destructive: true,
+      onConfirm: deleteStored,
+    });
+  }
+
+  async function deleteStored() {
     setLoading(true);
     setMessage(null);
 
@@ -416,6 +433,7 @@ function ConfigFormFields({
           </Button>
         </SheetFooter>
       </form>
+      {confirmDialog}
     </StoredValues>
   );
 }

@@ -151,7 +151,7 @@ Broccoli 会识别语言，完成提交，并打印一个提交编号。需要�
 broccoli submit sol.cpp -c "Spring Round" -p A -w
 ```
 
-在某个目录中首次提交之后，Broccoli 会把比赛、题目和语言记录在一个小小的 `.broccoli` 文件里，于是你只用文件名就能重复提交。
+在某个目录中首次提交之后，Broccoli 会把比赛、题目和语言记录在一个小小的 `.broccoli` 文件里，于是你只用文件名就能重复提交。如果文件名对应比赛中的另一道题，例如 `.broccoli` 文件指向 A 时提交 `b.cpp`，Broccoli 会停下来请你加上 `-p`，而不是把它提交到错误的题目。
 
 ```bash
 broccoli submit sol.cpp

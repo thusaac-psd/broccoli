@@ -4,6 +4,8 @@ import { describe, it } from 'node:test';
 import { PLUGIN_OUTAGE_POLL_MS } from '../hooks/poll.ts';
 import {
   JUDGING_POLL_MS,
+  LIST_POLL_MS,
+  listPollPace,
   submissionPhase,
   submissionPollPace,
 } from './progress.ts';
@@ -79,5 +81,27 @@ describe('how often a submission is asked for', () => {
       false,
     );
     assert.equal(submissionPollPace({ status: 'Judged' }), false);
+  });
+});
+
+describe('how often a list of submissions is asked for', () => {
+  it('polls while any row can change, at the list pace, and stops once all are settled', () => {
+    assert.equal(listPollPace(undefined), false);
+    assert.equal(listPollPace([]), false);
+    assert.equal(
+      listPollPace([
+        { status: 'Judged' },
+        { status: null, withheld: { reason: 'hidden' } },
+      ]),
+      false,
+    );
+    assert.equal(
+      listPollPace([{ status: 'Judged' }, { status: 'Running' }]),
+      LIST_POLL_MS,
+    );
+    assert.equal(
+      listPollPace([{ status: 'Queued', parked_by: PARKED }]),
+      PLUGIN_OUTAGE_POLL_MS,
+    );
   });
 });

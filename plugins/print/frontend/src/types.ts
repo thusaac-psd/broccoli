@@ -96,3 +96,9 @@ export interface JobContest {
   id: number;
   title: string;
 }
+
+/** What a contest's print settings let a contestant do. */
+export interface PrintSettings {
+  enabled: boolean;
+  allow_arbitrary: boolean;
+}

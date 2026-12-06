@@ -427,6 +427,26 @@ mod user_role_assignment {
         assert_eq!(res.status, 204, "{}", res.text);
     }
 
+    /// Adding even a low role is refused when the target user is above the
+    /// caller, as update, delete and revoke are.
+    #[tokio::test]
+    async fn user_manager_cannot_add_a_low_role_to_a_user_above_ceiling() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_permissions("addmgr", PASSWORD, &["user:manage", "submission:submit"])
+            .await;
+        let boss_token = app.create_user_with_role("boss2", PASSWORD, "admin").await;
+        let boss = app.get_with_token(routes::ME, &boss_token).await.id();
+        let res = app
+            .post_with_token(
+                &routes::user_roles(boss),
+                &json!({"role": "contestant"}),
+                &token,
+            )
+            .await;
+        assert_permission_denied(&res, "adding contestant to an admin");
+    }
+
     /// Revoking even a low role is refused when the target user is above the
     /// caller, consistent with update and delete.
     #[tokio::test]

@@ -193,7 +193,13 @@ function CodeEditorContent({
       : undefined;
   const gating = useSubmitGating();
   const isGated = gating?.isBlocked ?? false;
-  const isRunGated = gating?.isRunBlocked ?? false;
+  // A run still on its way or being judged holds Run back: each click would
+  // queue another run on the same workers that judge submissions.
+  const runInFlight =
+    !!latestRun &&
+    (latestRun.status === 'submitting' ||
+      (latestRun.status === 'polling' && !latestRun.codeRun?.result));
+  const isRunGated = (gating?.isRunBlocked ?? false) || runInFlight;
 
   const [draft, setDraft] = useState(() =>
     restoreEditorDraft(
@@ -247,6 +253,8 @@ function CodeEditorContent({
 
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // Warn once per editor, not on every keystroke, when drafts cannot be saved.
+  const draftUnsavedWarned = useRef(false);
   const uploadState = useRef({ generation: 0 });
   const vimStatusRef = useRef<HTMLDivElement | null>(null);
   const [editorInstance, setEditorInstance] =
@@ -277,11 +285,15 @@ function CodeEditorContent({
     ) {
       return;
     }
-    saveEditorDraft(localStorage, {
+    const saved = saveEditorDraft(localStorage, {
       ...draft,
       files,
       activeFilename: activeFile.filename,
     });
+    if (!saved && !draftUnsavedWarned.current) {
+      draftUnsavedWarned.current = true;
+      toast.warning(t('editor.draftNotSaved'));
+    }
   }, [
     storageKey,
     draft,
@@ -289,6 +301,7 @@ function CodeEditorContent({
     activeFile.filename,
     availableLanguages,
     selectedLanguage.id,
+    t,
   ]);
 
   const handleLanguageChange = useCallback(
@@ -519,7 +532,7 @@ function CodeEditorContent({
   );
 
   const handleRun = () => {
-    if (!onRun) return;
+    if (!onRun || isRunGated) return;
     if (!showCustomInput) {
       setShowCustomInput(true);
       return;

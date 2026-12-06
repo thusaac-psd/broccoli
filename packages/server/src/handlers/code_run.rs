@@ -8,7 +8,7 @@ use common::db::DatabaseConnection;
 use sea_orm::*;
 use tracing::instrument;
 
-use crate::dispatcher::queue_depth::enforce_queue_depth_admission;
+use crate::dispatcher::queue_depth::{Admission, enforce_queue_depth_admission};
 // visibility-bypass-audited: `run_code`/`run_contest_code` require
 // perm::SUBMISSION_SUBMIT and only ever create a run owned by the caller.
 // `get_code_run`, the one read, gates on `cr.user_id == auth_user.user_id ||
@@ -178,7 +178,7 @@ pub async fn run_code(
     // durable-accept lifecycle as submissions (see
     // `submission::create_submission`) and are counted toward the
     // same cap.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Live).await?;
 
     // No wrapping transaction: independent read validations followed by a
     // single-row INSERT (atomic on its own). Holding a pooled txn connection
@@ -297,7 +297,7 @@ pub async fn run_contest_code(
     )
     .await?;
     // Backpressure on POST: same rationale as `run_code`.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Live).await?;
 
     let contest_id = id;
     // No wrapping transaction: independent read validations + a single-row

@@ -248,7 +248,7 @@ pub async fn get_problem(
     ),
     responses(
         (status = 200, description = "Problem details", body = ProblemResponse),
-        (status = 400, description = "Contest has not started yet (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Contest has not started yet (CONTEST_NOT_STARTED)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
         (status = 503, description = "The plugin that decides who may read the problem is disabled (PLUGIN_DISABLED, carries Retry-After) or cannot answer right now (PLUGIN_UNAVAILABLE, carries Retry-After)", body = ErrorBody),
@@ -614,8 +614,11 @@ pub(super) async fn find_problem_for_update(
     id: i32,
 ) -> Result<problem::Model, AppError> {
     use sea_orm::sea_query::LockType;
+    // `FOR NO KEY UPDATE`: serialises edits of the problem (test data,
+    // config writes and the config-issue recheck take the same lock), but
+    // never blocks the foreign-key check of a submission or code run.
     problem::Entity::find_active_by_id(id)
-        .lock(LockType::Update)
+        .lock(LockType::NoKeyUpdate)
         .one(txn)
         .await?
         .ok_or_else(|| AppError::NotFound("Problem not found".into()))

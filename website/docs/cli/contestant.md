@@ -215,6 +215,9 @@ broccoli submit sol.cpp -c "Spring Round" -p A -w
 
 After your first submit in a folder, Broccoli remembers the contest, problem, and
 language in a small `.broccoli` file, so you can repeat with just the file name.
+If the file is named for another problem in the contest, such as `b.cpp` when
+the `.broccoli` file points at A, Broccoli stops and asks you to pass `-p`
+rather than submit it to the wrong problem.
 
 ```bash
 broccoli submit sol.cpp

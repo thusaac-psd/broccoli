@@ -390,7 +390,10 @@ pending tasks.
 The worker connects to the server's Postgres/Redis/SeaweedFS over the LAN
 (published on the server at ports 5432/6379/8333, password-gated). No image is
 pulled; the worker image is loaded from the bundle and Compose runs
-`--pull never`.
+`--pull never`. Contestants share that LAN, so firewall those three ports on the
+server to the worker and server hosts; only 443 needs to reach contestant
+machines. With no other hosts, set `POSTGRES_BIND`, `REDIS_BIND` and
+`SEAWEEDFS_S3_BIND` to `127.0.0.1:<port>` in `.env.infra` instead.
 
 ## Multi-server topology
 
@@ -509,12 +512,18 @@ independent `manifest.sha256` check at the point the media reaches the
 contestant machine, since the trust boundary crosses again here. It then trusts
 `ca/root.crt` via the appropriate per-OS `trust-ca/` helper (`linux.sh` installs
 it with `update-ca-certificates` on Debian/Ubuntu/SUSE or `update-ca-trust` on
-RHEL/Rocky/Fedora/Arch, as root or through `sudo`; `macos.sh` adds it to the
-System keychain via `security add-trusted-cert`). Finally, if `cli/broccoli` is
-present in the bundle, it installs the musl-static CLI to
-`/usr/local/bin/broccoli`. The CLI trusts the OS certificate store by default
-(alongside its bundled public roots), so `broccoli login` and `broccoli submit`
-to `https://<host-or-ip>` work with no `BROCCOLI_TLS` setting.
+RHEL/Rocky/Fedora/Arch, as root or through `sudo`, then adds it to every login
+account's Chrome/Chromium and Firefox certificate databases with `certutil`,
+creating the Chrome one where no browser has run yet, and to Firefox's
+enterprise policy in `/etc/firefox/policies` for profiles made later. Linux
+browsers do not read the system store, so install `certutil` first:
+`libnss3-tools` on Debian/Ubuntu, `nss-tools` on RHEL/Fedora. Run it again after
+adding an account. `macos.sh` adds it to the System keychain via
+`security add-trusted-cert`). Finally, if `cli/broccoli` is present in the
+bundle, it installs the musl-static CLI to `/usr/local/bin/broccoli`. The CLI
+trusts the OS certificate store by default (alongside its bundled public roots),
+so `broccoli login` and `broccoli submit` to `https://<host-or-ip>` work with no
+`BROCCOLI_TLS` setting.
 
 ### Windows
 

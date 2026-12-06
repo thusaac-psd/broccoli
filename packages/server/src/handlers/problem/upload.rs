@@ -428,9 +428,50 @@ fn parse_zip_test_cases(
         return Err(AppError::Validation(parts.join("; ")));
     }
 
-    entries.sort_by(|a, b| a.sort_key.cmp(&b.sort_key));
+    entries.sort_by(|a, b| {
+        a.sort_key
+            .0
+            .cmp(&b.sort_key.0)
+            .then_with(|| natural_cmp(&a.sort_key.1, &b.sort_key.1))
+    });
 
     Ok(entries)
+}
+
+/// Orders labels the way a person numbers tests: `2` before `10`.
+/// Runs of digits compare by value (by length once leading zeros are
+/// dropped, so any length works), everything else byte by byte; a tie
+/// falls back to the plain string so the order stays total.
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
+    while i < ab.len() && j < bb.len() {
+        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
+            let si = i;
+            while i < ab.len() && ab[i].is_ascii_digit() {
+                i += 1;
+            }
+            let sj = j;
+            while j < bb.len() && bb[j].is_ascii_digit() {
+                j += 1;
+            }
+            let na = a[si..i].trim_start_matches('0');
+            let nb = b[sj..j].trim_start_matches('0');
+            let ord = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        } else {
+            let ord = ab[i].cmp(&bb[j]);
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    (ab.len() - i).cmp(&(bb.len() - j)).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]
@@ -453,6 +494,16 @@ mod tests {
             Some(ZipEntryRole::Input("01"))
         );
         assert_eq!(classify_zip_entry("x.txt", "*.in", "*.ans").unwrap(), None);
+    }
+
+    #[test]
+    fn labels_sort_in_natural_order() {
+        let mut labels = vec!["10", "2", "1", "20", "11", "sub2-10", "sub2-9", "01"];
+        labels.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            labels,
+            vec!["01", "1", "2", "10", "11", "20", "sub2-9", "sub2-10"]
+        );
     }
 
     #[test]

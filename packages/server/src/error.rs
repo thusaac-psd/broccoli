@@ -120,6 +120,12 @@ pub enum AppError {
     ContestClockUnsupported,
     /// A late starter acting before their own start.
     ContestTimeNotStarted,
+    /// A contestant reading or acting in a contest before it starts.
+    ContestNotStarted,
+    /// A contestant acting after the contest, or their own window, ended.
+    ContestEnded,
+    /// A contestant leaving a contest that has started.
+    ContestAlreadyStarted,
     /// A start offset change for a participant who already submitted or ran
     /// code in the contest.
     StartOffsetAfterActivity,
@@ -402,6 +408,24 @@ impl AppError {
                 simple(
                     HostCode::ContestTimeNotStarted,
                     "Your contest time has not started yet".into(),
+                ),
+            ),
+            AppError::ContestNotStarted => (
+                StatusCode::BAD_REQUEST,
+                simple(
+                    HostCode::ContestNotStarted,
+                    "Contest has not started yet".into(),
+                ),
+            ),
+            AppError::ContestEnded => (
+                StatusCode::BAD_REQUEST,
+                simple(HostCode::ContestEnded, "Contest has already ended".into()),
+            ),
+            AppError::ContestAlreadyStarted => (
+                StatusCode::BAD_REQUEST,
+                simple(
+                    HostCode::ContestAlreadyStarted,
+                    "Contest has already started".into(),
                 ),
             ),
             AppError::StartOffsetAfterActivity => (
@@ -786,6 +810,10 @@ impl IntoResponse for AppError {
         };
 
         let plugin_caused = matches!(self, AppError::PluginFailed(_));
+        // Queue backpressure is checked before anything is written
+        // (`enforce_queue_depth_admission`), so the answer proves the request
+        // committed nothing.
+        let nothing_committed = matches!(self, AppError::Overloaded { .. });
         let (status, body) = self.status_and_body();
         let code = HostCode::of(&body.code);
         let designed = code.is_some_and(HostCode::is_retryable);
@@ -802,6 +830,9 @@ impl IntoResponse for AppError {
         if designed {
             response.extensions_mut().insert(DesignedState);
         }
+        if nothing_committed {
+            response.extensions_mut().insert(NothingCommitted);
+        }
         if let Some(code) = infrastructure {
             response.extensions_mut().insert(InfrastructureDown(code));
         }
@@ -815,6 +846,12 @@ impl IntoResponse for AppError {
 /// failing.
 #[derive(Debug, Clone, Copy)]
 pub struct DesignedState;
+
+/// Marks a server error raised before the request wrote anything, so a retry
+/// with the same idempotency key may run it again: the key is released, not
+/// settled as an unknown outcome.
+#[derive(Debug, Clone, Copy)]
+pub struct NothingCommitted;
 
 /// Marks a response a plugin's failure caused ([`AppError::PluginFailed`]),
 /// which its own line about the plugin already logged.

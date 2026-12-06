@@ -157,7 +157,14 @@ pub(crate) fn decide_visibility_decisions(
                 if tokened {
                     return WireDecision::Allow {};
                 }
-                return mask_for_level(config.feedback_level);
+                // After the contest every result is shown in full, as the
+                // ranking and the plugin's own routes show it
+                // (`FeedbackLevel::for_scores`).
+                let level = match submission.resource.contest_phase {
+                    Some(phase) => config.feedback_level.for_scores(false, phase.stage()),
+                    None => config.feedback_level,
+                };
+                return mask_for_level(level);
             }
 
             // Peer: scoreboard-integrity gate. When the full scoreboard is
@@ -179,7 +186,7 @@ pub(crate) fn decide_visibility_decisions(
             ) {
                 return mask_for_level(FeedbackLevel::None);
             }
-            mask_for_level(config.feedback_level)
+            mask_for_level(config.feedback_level.for_scores(false, phase.stage()))
         },
     )
 }
@@ -490,6 +497,34 @@ mod visibility_tests {
                 assert_eq!(got, want);
             }
             other => panic!("expected Redact, got {other:?}"),
+        }
+    }
+
+    /// After the contest the ranking and the plugin's own routes show every
+    /// result in full, so the submission pages do too, for the owner and for
+    /// a peer, whatever the live feedback level was.
+    #[test]
+    fn decide_visibility_shows_full_results_once_the_contest_has_ended() {
+        for viewer in [2, 99] {
+            let host = Host::mock();
+            seed_ioi_config(&host, 10, serde_json::json!({ "feedback_level": "none" }));
+            seed_row(&host, 7, 2, "ioi");
+            let mut resource = submission_resource(7, 10);
+            resource.contest_phase = Some(ContestPhase::Ended);
+            let req = VisibilityQueryInput {
+                subject: subject(Some(viewer)),
+                action: "view".to_string(),
+                context: QueryContext {
+                    contest_id: Some(10),
+                },
+                resources: vec![resource],
+            };
+            let decisions = decide_visibility_decisions(&host, &req).unwrap();
+            assert!(
+                matches!(decisions[0], WireDecision::Allow {}),
+                "viewer {viewer}: {:?}",
+                decisions[0]
+            );
         }
     }
 
