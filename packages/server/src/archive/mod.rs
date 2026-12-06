@@ -164,6 +164,10 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
         "client_issue",
         "browser errors per user with addresses; operational, not contest data",
     ),
+    (
+        "client_issue_screenshot",
+        "pictures of a user's screen attached to their reports; operational, not contest data",
+    ),
     ("contest_archive", "the archives themselves"),
     ("dead_letter_message", "the judging queue's failures"),
     ("device_authorization", "sign-in codes"),

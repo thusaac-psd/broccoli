@@ -471,6 +471,9 @@ pub struct ClientIssueEntry {
     pub user: OpsUser,
     pub contest_id: Option<i32>,
     pub contest_title: Option<String>,
+    /// Whether the user attached a picture of the page, served by
+    /// `GET /admin/system/client-issues/{id}/screenshot`.
+    pub has_screenshot: bool,
     pub last_submission: Option<LastSubmission>,
 }
 
@@ -569,17 +572,50 @@ pub struct ClientIssueDetail {
     pub stack: Option<String>,
     /// The browser's user agent, as the server received it.
     pub user_agent: Option<String>,
-    /// What the browser ran into shortly before a report, latest first.
+    /// What the user did and what the browser ran into before a report,
+    /// oldest first: the pages they opened, what they clicked, the requests
+    /// that failed. Never what they typed.
     #[serde(default)]
-    pub recent: Vec<RecentClientEvent>,
+    pub steps: Vec<ClientStep>,
 }
 
+/// One step of what led up to a report.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
-pub struct RecentClientEvent {
-    pub kind: crate::services::client_issues::ClientIssueKind,
-    pub summary: String,
+pub struct ClientStep {
+    pub kind: ClientStepKind,
+    /// The page's path (`navigate`), the clicked control's name (`click`),
+    /// the field's name (`field`), the request (`request_failed`), the
+    /// error's message (`crash`); the browser's own word.
+    #[schema(example = "Submit")]
+    pub label: String,
+    /// The status the server answered a failed request with; absent when it
+    /// never answered.
+    pub status: Option<u16>,
+    /// How many times it happened in a row, when more than once.
+    pub times: Option<u32>,
     /// Seconds before the report.
     pub secs_ago: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClientStepKind {
+    /// The user opened a page.
+    Navigate,
+    /// The user clicked a button, link, tab or other control.
+    Click,
+    /// The user clicked into a text field; what they typed is never kept.
+    Field,
+    /// The user clicked into the code editor; its code is never kept.
+    Editor,
+    /// A request failed: the server refused it, failed it or never answered.
+    RequestFailed,
+    /// The page crashed.
+    Crash,
+    /// The browser could not reach the server for a while.
+    ConnectionLost,
+    /// The browser ran an older copy of the app than the server serves.
+    Outdated,
 }
 
 /// `POST /telemetry/issues`.
@@ -593,4 +629,7 @@ pub struct ReportClientIssueRequest {
     pub summary: String,
     #[serde(default)]
     pub detail: ClientIssueDetail,
+    /// A picture of the page as the user saw it, base64: a JPEG, PNG or WebP
+    /// image of at most 1 MiB. Only a report carries one.
+    pub screenshot: Option<String>,
 }
