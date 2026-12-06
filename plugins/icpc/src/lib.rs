@@ -60,10 +60,12 @@ pub(crate) fn standings_restriction(
     public_standings: bool,
     viewer_id: Option<i32>,
 ) -> StandingsRestriction {
-    // Restrict a contestant to their own row during the contest UNLESS the
-    // organizer opted into a public live scoreboard. Organizers always see all.
+    // Restrict a contestant to their own row before and during the contest,
+    // and during it UNLESS the organizer opted into a public live scoreboard.
+    // Before the start (for a contestant who starts late, their own start)
+    // the board shows nobody else's results. Organizers always see all.
     let is_restricted =
-        (phase == "before" || phase == "during") && !can_view_all && !public_standings;
+        !can_view_all && (phase == "before" || (phase == "during" && !public_standings));
     if !is_restricted {
         return StandingsRestriction::Unrestricted;
     }
@@ -223,6 +225,14 @@ mod filter_tests {
         assert_eq!(
             standings_restriction("during", false, true, Some(42)),
             StandingsRestriction::Unrestricted
+        );
+    }
+
+    #[test]
+    fn standings_before_the_start_stay_restricted_with_public_standings() {
+        assert_eq!(
+            standings_restriction("before", false, true, Some(42)),
+            StandingsRestriction::RestrictedTo(42)
         );
     }
 

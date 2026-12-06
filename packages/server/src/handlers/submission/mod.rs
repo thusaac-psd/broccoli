@@ -959,10 +959,16 @@ pub async fn list_contest_submissions(
         // conditions are required), so there is nothing to query for here.
         false
     } else {
+        // A contestant who starts late sees only their own rows before their
+        // own start, as `decide_submission` decides.
         contest_user::Entity::find_by_id((contest_id, auth_user.user_id))
             .one(&state.db)
             .await?
-            .is_some()
+            .is_some_and(|cu| {
+                let start = contest_model.start_time
+                    + chrono::Duration::seconds(i64::from(cu.start_offset_seconds));
+                state.clock.now() >= start
+            })
     };
 
     let per_page = PageWindow::page_size(query.per_page);

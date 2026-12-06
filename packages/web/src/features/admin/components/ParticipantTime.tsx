@@ -1,5 +1,6 @@
 import {
   type ApiClient,
+  serverNow,
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
@@ -24,6 +25,7 @@ import {
   SelectValue,
   Textarea,
   Timestamp,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pause } from 'lucide-react';
@@ -33,6 +35,7 @@ import { toast } from 'sonner';
 import {
   MAX_MINUTES,
   QUICK_MINUTES,
+  reopensEndedTime,
   takesMinutes,
   TIME_ACTIONS,
   type TimeAction,
@@ -141,6 +144,7 @@ export function AdjustTimeDialog({
   const [minutes, setMinutes] = useState('');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const single = participants.length === 1 ? participants[0] : null;
   const paused = !!single?.time?.window.paused_since;
 
@@ -154,34 +158,58 @@ export function AdjustTimeDialog({
 
   const change = timeChange(action, minutes);
 
+  /** Applies the change; rejects when the server refuses it. */
+  async function send() {
+    if (!change) return;
+    const { data, error } = await apiClient.POST(
+      '/contests/{id}/participants/time',
+      {
+        params: { path: { id: contestId } },
+        body: {
+          user_ids: participants.map((p) => p.user_id),
+          change,
+          reason: reason.trim(),
+        },
+      },
+    );
+    if (error) throw error;
+    if (data.changed === 0) {
+      toast.info(t('toast.participant.timeUnchanged'));
+    } else {
+      toast.success(
+        t('toast.participant.timeChanged', { count: data.changed }),
+      );
+    }
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-time-log', contestId],
+    });
+    onDone();
+    onOpenChange(false);
+  }
+
   async function submit() {
     if (!change) return;
+    // Time given back to a contestant whose time has run out lets them
+    // submit again, which an organizer confirms first.
+    const now = serverNow();
+    const reopened = participants.filter(
+      (p) => p.time && reopensEndedTime(p.time, change, now),
+    ).length;
+    if (reopened > 0) {
+      confirm({
+        title: t('admin.participants.time.reopenTitle', { count: reopened }),
+        description: t('admin.participants.time.reopenDesc', {
+          count: reopened,
+        }),
+        confirmLabel: t('admin.participants.time.reopenAction'),
+        failureMessage: t('toast.participant.timeError'),
+        onConfirm: send,
+      });
+      return;
+    }
     setSaving(true);
     try {
-      const { data, error } = await apiClient.POST(
-        '/contests/{id}/participants/time',
-        {
-          params: { path: { id: contestId } },
-          body: {
-            user_ids: participants.map((p) => p.user_id),
-            change,
-            reason: reason.trim(),
-          },
-        },
-      );
-      if (error) throw error;
-      if (data.changed === 0) {
-        toast.info(t('toast.participant.timeUnchanged'));
-      } else {
-        toast.success(
-          t('toast.participant.timeChanged', { count: data.changed }),
-        );
-      }
-      void queryClient.invalidateQueries({
-        queryKey: ['contest-time-log', contestId],
-      });
-      onDone();
-      onOpenChange(false);
+      await send();
     } catch (err) {
       toast.error(errorMessage(err, t('toast.participant.timeError')));
     } finally {
@@ -192,106 +220,109 @@ export function AdjustTimeDialog({
   const minutesId = 'participant-time-minutes';
   const reasonId = 'participant-time-reason';
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t('admin.participants.time.title')}</DialogTitle>
-          <DialogDescription>
-            {single
-              ? single.display_name || single.username
-              : t('admin.participants.time.forMany', {
-                  count: participants.length,
-                })}
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('admin.participants.time.title')}</DialogTitle>
+            <DialogDescription>
+              {single
+                ? single.display_name || single.username
+                : t('admin.participants.time.forMany', {
+                    count: participants.length,
+                  })}
+            </DialogDescription>
+          </DialogHeader>
 
-        {single?.time && <CurrentTime time={single.time} />}
+          {single?.time && <CurrentTime time={single.time} />}
 
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <Label>{t('admin.participants.time.change')}</Label>
-            <Select
-              value={action}
-              onValueChange={(value) => setAction(value as TimeAction)}
-            >
-              <SelectTrigger aria-label={t('admin.participants.time.change')}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {TIME_ACTIONS.map((a) => (
-                  <SelectItem key={a} value={a}>
-                    {t(`admin.participants.time.action.${a}`)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              {t(`admin.participants.time.hint.${action}`)}
-            </p>
-          </div>
-
-          {takesMinutes(action) && (
+          <div className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor={minutesId}>
-                {t('admin.participants.time.minutes')}
-              </Label>
-              <Input
-                id={minutesId}
-                type="number"
-                inputMode="numeric"
-                step={1}
-                min={action === 'add_extra_time' ? -MAX_MINUTES : 0}
-                max={MAX_MINUTES}
-                value={minutes}
-                onChange={(e) => setMinutes(e.target.value)}
-                className="tabular-nums"
-              />
-              {action === 'add_extra_time' && (
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_MINUTES.map((m) => (
-                    <Button
-                      key={m}
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 tabular-nums"
-                      onClick={() => setMinutes(String(m))}
-                    >
-                      {t('admin.participants.time.extraBadge', {
-                        minutes: String(m),
-                      })}
-                    </Button>
+              <Label>{t('admin.participants.time.change')}</Label>
+              <Select
+                value={action}
+                onValueChange={(value) => setAction(value as TimeAction)}
+              >
+                <SelectTrigger aria-label={t('admin.participants.time.change')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TIME_ACTIONS.map((a) => (
+                    <SelectItem key={a} value={a}>
+                      {t(`admin.participants.time.action.${a}`)}
+                    </SelectItem>
                   ))}
-                </div>
-              )}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {t(`admin.participants.time.hint.${action}`)}
+              </p>
             </div>
-          )}
 
-          <div className="space-y-1.5">
-            <Label htmlFor={reasonId}>
-              {t('admin.participants.time.reason')}
-            </Label>
-            <Textarea
-              id={reasonId}
-              rows={2}
-              maxLength={500}
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder={t('admin.participants.time.reasonPlaceholder')}
-            />
+            {takesMinutes(action) && (
+              <div className="space-y-1.5">
+                <Label htmlFor={minutesId}>
+                  {t('admin.participants.time.minutes')}
+                </Label>
+                <Input
+                  id={minutesId}
+                  type="number"
+                  inputMode="numeric"
+                  step={1}
+                  min={action === 'add_extra_time' ? -MAX_MINUTES : 0}
+                  max={MAX_MINUTES}
+                  value={minutes}
+                  onChange={(e) => setMinutes(e.target.value)}
+                  className="tabular-nums"
+                />
+                {action === 'add_extra_time' && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_MINUTES.map((m) => (
+                      <Button
+                        key={m}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 tabular-nums"
+                        onClick={() => setMinutes(String(m))}
+                      >
+                        {t('admin.participants.time.extraBadge', {
+                          minutes: String(m),
+                        })}
+                      </Button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor={reasonId}>
+                {t('admin.participants.time.reason')}
+              </Label>
+              <Textarea
+                id={reasonId}
+                rows={2}
+                maxLength={500}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={t('admin.participants.time.reasonPlaceholder')}
+              />
+            </div>
           </div>
-        </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t('common.cancel')}
-          </Button>
-          <Button disabled={!change || saving} onClick={() => void submit()}>
-            {t(`admin.participants.time.apply.${action}`)}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => onOpenChange(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button disabled={!change || saving} onClick={() => void submit()}>
+              {t(`admin.participants.time.apply.${action}`)}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 

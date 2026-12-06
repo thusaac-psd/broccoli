@@ -121,7 +121,13 @@ pub fn handle_standings(
     );
     let participants: Vec<Participant> = host.db.query_with_args(&sql, &p.into_args())?;
 
-    let rows: Vec<SubmissionRow> = host.db.query_with_args(&submissions_sql(), &[contest_id])?;
+    // Before the start (for a contestant who starts late, their own start)
+    // the standings show nobody's results to anyone but staff.
+    let rows: Vec<SubmissionRow> = if info.phase.has_started() || req.is_staff() {
+        host.db.query_with_args(&submissions_sql(), &[contest_id])?
+    } else {
+        Vec::new()
+    };
     // One read of the contest's clock places every submission on it.
     let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
     let submissions: Vec<Submission> = rows

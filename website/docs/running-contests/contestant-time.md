@@ -34,6 +34,9 @@ their own start:
 - their countdown and schedule show their own start and end
 - their submission times, their ICPC penalty and their IOI token
   regeneration count from their own start
+- until their own start they see the contest as not started yet: no
+  problems, nobody's results on the scoreboard or submissions list, and no
+  clarifications or announcements, and they cannot ask a question
 
 Set a late start before the contestant submits or runs code. Once they have,
 the server refuses to change it, since their results already count from their
@@ -49,6 +52,10 @@ Extra time moves only the contestant's end. Add it in minutes (the quick
 buttons add 5, 10, 15 or 30), take some back with a negative amount, or set
 it outright; 0 removes it. Extra time is at most a day. You can add it before
 the contest, for an allowance known in advance, or during it.
+
+Extra time for a contestant whose time has already run out lets them submit
+and run code again. The page asks you to confirm before it sends such a
+change.
 
 ## Pause and resume
 

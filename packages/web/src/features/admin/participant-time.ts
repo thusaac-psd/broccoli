@@ -55,3 +55,28 @@ export function timeChange(
     seconds: value * 60,
   };
 }
+
+/**
+ * Whether `change` gives time back to a contestant whose time has already
+ * run out at `nowMs`: their end has passed, and the change moves it past
+ * now. A paused contestant's time has not run out.
+ */
+export function reopensEndedTime(
+  time: {
+    extra_seconds: number;
+    window: { ends_at: string; paused_since?: string | null };
+  },
+  change: ReturnType<typeof timeChange>,
+  nowMs: number,
+): boolean {
+  if (!change || time.window.paused_since) return false;
+  const endMs = Date.parse(time.window.ends_at);
+  if (endMs > nowMs) return false;
+  const movedBySeconds =
+    change.action === 'add_extra_time'
+      ? change.seconds
+      : change.action === 'set_extra_time'
+        ? change.seconds - time.extra_seconds
+        : 0;
+  return endMs + movedBySeconds * 1000 > nowMs;
+}

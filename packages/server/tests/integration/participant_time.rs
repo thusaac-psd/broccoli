@@ -971,6 +971,92 @@ async fn a_late_starter_reads_no_problem_before_their_own_start() {
     assert_eq!(res.status, 200, "{}", res.text);
 }
 
+#[tokio::test]
+async fn a_late_starter_reads_no_clarification_or_other_submission_before_their_own_start() {
+    let app = TestApp::spawn().await;
+    let s = setup(&app).await;
+    let res = app
+        .patch_with_token(
+            &format!("{}/{}", routes::CONTESTS, s.contest_id),
+            &json!({ "submissions_visible": true }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(
+            &routes::contest_clarifications(s.contest_id),
+            &json!({ "content": "Problem A is fixed", "clarification_type": "announcement" }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let res = app
+        .post_with_token(
+            &routes::contest_problem_submissions(s.contest_id, s.problem_id),
+            &submission_body(),
+            &s.on_time,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+
+    // The contest started an hour ago; 90 minutes late starts in 30.
+    let res = set_offset(&app, &s, 90 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let clarifications = routes::contest_clarifications(s.contest_id);
+    let res = app.get_with_token(&clarifications, &s.late).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["data"].as_array().map(Vec::len),
+        Some(0),
+        "{}",
+        res.text
+    );
+    let res = app.get_with_token(&clarifications, &s.on_time).await;
+    assert_eq!(
+        res.body["data"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        res.text
+    );
+    let res = app
+        .post_with_token(
+            &clarifications,
+            &json!({ "content": "When do I start?", "clarification_type": "question" }),
+            &s.late,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "CONTEST_TIME_NOT_STARTED", "{}", res.text);
+    let submissions = routes::contest_submissions(s.contest_id);
+    let res = app.get_with_token(&submissions, &s.late).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["data"].as_array().map(Vec::len),
+        Some(0),
+        "{}",
+        res.text
+    );
+
+    // From their start on, they read them.
+    let res = set_offset(&app, &s, 30 * 60).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&clarifications, &s.late).await;
+    assert_eq!(
+        res.body["data"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        res.text
+    );
+    let res = app.get_with_token(&submissions, &s.late).await;
+    assert_eq!(
+        res.body["data"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        res.text
+    );
+}
+
 mod time_vs_submission {
     use super::*;
     use sea_orm::{

@@ -720,7 +720,9 @@ impl BatchFacts<'_> {
             return Decision::Deny;
         }
         let is_participant = self.member_of.contains(&cid);
-        if !is_participant || !c.submissions_visible {
+        // A contestant who starts late sees nobody else's submission before
+        // their own start, as they see no problem or result of the contest.
+        if !is_participant || !c.submissions_visible || self.before_own_start(c) {
             Decision::Deny
         } else {
             Decision::Allow

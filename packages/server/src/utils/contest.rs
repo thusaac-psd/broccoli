@@ -408,25 +408,37 @@ pub fn require_contest_started(
     }
 }
 
+/// Whether the caller is a contestant whose own start has not come: one who
+/// starts late, before their start. Reads the registration only in a
+/// contest where someone trails the contest's clock. `contest:manage` never
+/// waits.
+pub async fn own_start_pending<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    auth_user: &AuthUser,
+    contest: &contest::Model,
+    now: DateTime<Utc>,
+) -> Result<bool, AppError> {
+    if auth_user.has_permission(perm::CONTEST_MANAGE) || contest.latest_lag_ms == 0 {
+        return Ok(false);
+    }
+    let offset = contest_user::Entity::find_by_id((contest.id, auth_user.user_id))
+        .one(db)
+        .await?
+        .map_or(0, |r| r.start_offset_seconds);
+    Ok(now < contest.start_time + Duration::seconds(i64::from(offset)))
+}
+
 /// [`require_contest_started`] for the contestant's own start: a contestant
-/// who starts late reads none of the contest's problems before it
-/// (`ContestTimeNotStarted`), as the visibility kernel decides for each
-/// problem. Reads the registration only in a contest where someone trails
-/// the contest's clock. `contest:manage` always may.
+/// who starts late reads none of the contest's problems, its scoreboard or
+/// its clarifications before it (`ContestTimeNotStarted`), as the
+/// visibility kernel decides for each problem.
 pub async fn require_own_start<C: sea_orm::ConnectionTrait>(
     db: &C,
     auth_user: &AuthUser,
     contest: &contest::Model,
     now: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    if auth_user.has_permission(perm::CONTEST_MANAGE) || contest.latest_lag_ms == 0 {
-        return Ok(());
-    }
-    let offset = contest_user::Entity::find_by_id((contest.id, auth_user.user_id))
-        .one(db)
-        .await?
-        .map_or(0, |r| r.start_offset_seconds);
-    if now < contest.start_time + Duration::seconds(i64::from(offset)) {
+    if own_start_pending(db, auth_user, contest, now).await? {
         return Err(AppError::ContestTimeNotStarted);
     }
     Ok(())

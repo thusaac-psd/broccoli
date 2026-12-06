@@ -199,12 +199,15 @@ fn final_advancement_is_available_only_after_the_contest_and_all_judging_finish(
             {"user_id": 1, "username": "one"}, {"user_id": 2, "username": "two"},
             {"user_id": 3, "username": "three"}, {"user_id": 4, "username": "four"}
         ]));
-        host.db.queue_query_result(json!([
+        // Before the start a contestant's board reads nobody's submissions.
+        if phase != "upcoming" {
+            host.db.queue_query_result(json!([
             {"submission_id": 1, "user_id": 1, "problem_id": 1, "created_ms": 1000, "status": "Judged", "verdict": "Accepted"},
             {"submission_id": 2, "user_id": 1, "problem_id": 2, "created_ms": 2000, "status": "Judged", "verdict": "Accepted"},
             {"submission_id": 3, "user_id": 2, "problem_id": 2, "created_ms": 3000, "status": "Judged", "verdict": "Accepted"},
             {"submission_id": 4, "user_id": 3, "problem_id": 1, "created_ms": 4000, "status": (if pending { "Running" } else { "Judged" }), "verdict": (if pending { None } else { Some("Accepted") })}
         ]));
+        }
         queue_clock(&host);
         let body = handle_standings(&host, &request_at(phase))
             .unwrap()

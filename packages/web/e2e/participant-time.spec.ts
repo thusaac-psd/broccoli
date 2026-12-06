@@ -79,14 +79,14 @@ async function openParticipants(page: Page) {
   await page.getByRole('menuitem', { name: 'Manage Participants' }).click();
 }
 
-async function mockRoster(page: Page) {
+async function mockRoster(page: Page, roster = ROSTER) {
   await page.route(/\/api\/v1\/contests\/\d+\/participants$/, (route) =>
-    route.fulfill({ json: ROSTER }),
+    route.fulfill({ json: roster }),
   );
   await page.route(
     /\/api\/v1\/contests\/\d+\/participants\/roster(\?.*)?$/,
     (route) =>
-      route.fulfill({ json: pageOf(ROSTER, new URL(route.request().url())) }),
+      route.fulfill({ json: pageOf(roster, new URL(route.request().url())) }),
   );
   await page.route(
     /\/api\/v1\/contests\/\d+\/participants\/time-log(\?.*)?$/,
@@ -230,4 +230,44 @@ test('organizers see that a paused contestant holds the contest open', async ({
       'A contestant is paused. The contest stays open until they are resumed.',
     ),
   ).toBeVisible();
+});
+
+// Extra time for a contestant whose time already ran out lets them submit
+// again, so the organizer confirms it before it is sent.
+test('extra time that reopens an ended contestant asks first', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin');
+  const ended = {
+    ...ROSTER[0],
+    time: { ...ROSTER[0].time, window: window(-5) },
+  };
+  await mockRoster(page, [ended, ...ROSTER.slice(1)]);
+  const sent: unknown[] = [];
+  await page.route(/\/api\/v1\/contests\/\d+\/participants\/time$/, (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ json: { changed: 1, participants: [] } });
+  });
+
+  await openParticipants(page);
+  await page.getByRole('button', { name: "Change alice's time" }).click();
+  const dialog = page.getByRole('dialog', { name: 'Change contest time' });
+  await dialog.getByRole('button', { name: '+10 min' }).click();
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  const confirm = page.getByRole('dialog', {
+    name: 'Reopen a contestant whose time ran out?',
+  });
+  await expect(confirm).toBeVisible();
+  expect(sent).toEqual([]);
+  await confirm.getByRole('button', { name: 'Reopen' }).click();
+
+  await expect(page.getByText("Changed 1 contestant's time.")).toBeVisible();
+  expect(sent).toEqual([
+    {
+      user_ids: [2],
+      change: { action: 'add_extra_time', seconds: 600 },
+      reason: '',
+    },
+  ]);
 });
