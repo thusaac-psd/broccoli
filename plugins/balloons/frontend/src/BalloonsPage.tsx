@@ -5,6 +5,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
+  PageLayout,
   QueryView,
   Select,
   SelectContent,
@@ -74,7 +75,11 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
   }, [rooms, room, setRoom]);
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-3 px-3 py-3 md:px-6 md:py-5">
+    <PageLayout
+      pageId="balloons"
+      title={t('balloons.page.title')}
+      contentClassName="mx-auto flex w-full max-w-4xl flex-col gap-3"
+    >
       <QueryView query={query} failure={t('balloons.page.loadFailed')}>
         {(board) => (
           <BoardView
@@ -84,7 +89,7 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
           />
         )}
       </QueryView>
-    </div>
+    </PageLayout>
   );
 }
 
@@ -165,11 +170,8 @@ function BoardView({
 
   return (
     <>
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="truncate text-xl font-semibold tracking-tight">
-          {t('balloons.page.title')}
-        </h1>
-        {(board.rooms.length > 1 || room !== '') && (
+      {(board.rooms.length > 1 || room !== '') && (
+        <div className="flex justify-end">
           <Select
             value={room === '' ? ALL_ROOMS : room}
             onValueChange={(v) => setRoom(v === ALL_ROOMS ? '' : v)}
@@ -191,8 +193,8 @@ function BoardView({
               ))}
             </SelectContent>
           </Select>
-        )}
-      </header>
+        </div>
+      )}
 
       {!board.settings.enabled && (
         <p

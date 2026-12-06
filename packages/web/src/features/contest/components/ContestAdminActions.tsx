@@ -7,7 +7,7 @@ import { Slot } from '@broccoli/web-sdk/slot';
 import { Button, QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { useContestReadiness } from '@/features/admin/hooks/use-readiness';
@@ -47,8 +47,17 @@ export function ContestAdminActions() {
     onDeleted: () => navigate('/contests'),
   });
   const { open } = actions;
+  // The link is acted on once: `open` changes on every render, and the URL
+  // drops `manage` only when the router's transition commits, so without
+  // this each render would open the dialog again and loop.
+  const handled = useRef<string | null>(null);
   useEffect(() => {
-    if (!linked || !contest) return;
+    if (!linked) {
+      handled.current = null;
+      return;
+    }
+    if (!contest || handled.current === linked) return;
+    handled.current = linked;
     if (linked === 'settings') open('settings', contest);
     else
       open('participants', contest, linked === 'seats' ? 'seats' : 'enrolled');

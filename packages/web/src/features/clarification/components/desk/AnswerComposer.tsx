@@ -1,5 +1,11 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Label, Switch, Textarea } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Checkbox,
+  Label,
+  Switch,
+  Textarea,
+} from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { Globe, Lock, Send } from 'lucide-react';
 import { type RefObject, useId } from 'react';
@@ -128,13 +134,11 @@ export function AnswerComposer({
             htmlFor={resolveId}
             className="flex cursor-pointer items-center gap-2 text-sm"
           >
-            <input
+            <Checkbox
               id={resolveId}
-              type="checkbox"
-              className="h-4 w-4 accent-primary"
               checked={draft.resolve}
-              onChange={(e) =>
-                onChange({ ...draft, resolve: e.target.checked })
+              onCheckedChange={(checked) =>
+                onChange({ ...draft, resolve: checked === true })
               }
             />
             {t('clarification.desk.markAnswered')}

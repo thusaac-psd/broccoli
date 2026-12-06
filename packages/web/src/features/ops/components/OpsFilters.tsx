@@ -98,7 +98,7 @@ export function Chip({
       onClick={onClick}
       className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
         pressed
-          ? 'border-primary bg-primary text-primary-foreground'
+          ? 'border-primary bg-primary-solid text-primary-solid-foreground'
           : 'bg-card hover:bg-muted'
       }`}
     >

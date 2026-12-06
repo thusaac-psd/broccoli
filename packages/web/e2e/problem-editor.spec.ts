@@ -240,22 +240,20 @@ test("a plugin's status is switched on its own, at once", async ({ page }) => {
 
   const status = page
     .getByRole('dialog')
-    .getByRole('radiogroup', { name: 'Plugin status' });
-  await expect(status.getByRole('radio', { checked: true })).toHaveText(
-    'Inherit',
-  );
+    .getByRole('combobox', { name: 'Plugin status' });
+  await expect(status).toHaveText('Inherit');
   const before = cascadeReads;
-  await status.getByRole('radio', { name: 'Disabled' }).click();
+  await status.click();
+  await page.getByRole('option', { name: 'Disabled' }).click();
   await expect.poll(() => switches).toEqual([{ enabled: false }]);
-  await expect(status.getByRole('radio', { checked: true })).toHaveText(
-    'Disabled',
-  );
+  await expect(status).toHaveText('Disabled');
   await expect(status).toHaveAccessibleDescription(
     'Off here; its settings are kept',
   );
   await expect.poll(() => cascadeReads).toBeGreaterThan(before);
 
-  await status.getByRole('radio', { name: 'Inherit' }).click();
+  await status.click();
+  await page.getByRole('option', { name: 'Inherit' }).click();
   await expect
     .poll(() => switches)
     .toEqual([{ enabled: false }, { enabled: null }]);

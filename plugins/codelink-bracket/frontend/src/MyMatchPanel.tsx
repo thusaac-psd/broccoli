@@ -122,7 +122,7 @@ function Stepper({ steps }: { steps: Step[] }) {
               'flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium',
               s.status === 'done' && 'text-primary',
               s.status === 'current' &&
-                'bg-primary text-primary-foreground shadow-sm',
+                'bg-primary-solid text-primary-solid-foreground shadow-sm',
               s.status === 'upcoming' && 'text-muted-foreground',
             )}
           >

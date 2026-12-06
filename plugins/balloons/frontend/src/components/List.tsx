@@ -136,7 +136,7 @@ export function Count({
       className={cn(
         'rounded-full px-1.5 text-xs font-semibold tabular-nums',
         tone === 'muted' && 'bg-foreground/10',
-        tone === 'primary' && 'bg-primary text-primary-foreground',
+        tone === 'primary' && 'bg-primary-solid text-primary-solid-foreground',
         tone === 'danger' && 'bg-red-600 text-white',
       )}
     >
