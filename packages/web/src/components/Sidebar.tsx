@@ -235,10 +235,13 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   const problemsQuery = useContestProblems(contestId);
   const problems = problemsQuery.data;
 
+  if (!contestId) return <></>;
   // A contest that does not exist (an old link to a deleted one) has no
-  // pages to list: the page itself says so.
-  if (!contestId || parseApiError(contestError)?.code === 'NOT_FOUND') {
-    return <></>;
+  // pages to list: the page itself says so. Its staff links stay, since a
+  // runner who may assist a private contest is answered not-found for the
+  // contest itself but still works its staff pages.
+  if (parseApiError(contestError)?.code === 'NOT_FOUND') {
+    return <ContestStaffGroup contestId={contestId} />;
   }
 
   return (
