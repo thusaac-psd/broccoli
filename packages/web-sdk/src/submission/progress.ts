@@ -59,3 +59,28 @@ export function submissionPollPace(outcome: SubmissionOutcome): number | false {
       return phase satisfies never;
   }
 }
+
+/**
+ * How often a list of submissions is asked for again. A list costs more than
+ * one submission and thousands of contestants may hold one open, so a row
+ * being judged is re-read at this pace, not `JUDGING_POLL_MS`.
+ */
+export const LIST_POLL_MS = 5_000;
+
+/**
+ * The pace a list of submissions polls at: the soonest any of its rows can
+ * change, never faster than `LIST_POLL_MS`, and `false` once every row is
+ * settled (final or hidden), so a list the viewer leaves open costs nothing.
+ */
+export function listPollPace(
+  rows: readonly SubmissionOutcome[] | undefined,
+): number | false {
+  let soonest: number | false = false;
+  for (const row of rows ?? []) {
+    const pace = submissionPollPace(row);
+    if (pace === false) continue;
+    const listed = Math.max(pace, LIST_POLL_MS);
+    soonest = soonest === false ? listed : Math.min(soonest, listed);
+  }
+  return soonest;
+}

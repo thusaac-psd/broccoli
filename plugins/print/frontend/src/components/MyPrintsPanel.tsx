@@ -6,6 +6,7 @@ import { Printer } from 'lucide-react';
 
 import { MY_JOBS_KEY } from '../hooks/useAnnouncePrinted';
 import { usePrintApi } from '../hooks/usePrintApi';
+import { usePrintSettings } from '../hooks/usePrintSettings';
 import type { PrintJob } from '../types';
 import { StatusPill } from './StatusPill';
 
@@ -25,6 +26,11 @@ export function MyPrintsPanel({ contestId }: Props) {
   });
 
   const jobs: PrintJob[] = query.data?.data ?? [];
+  const settings = usePrintSettings(contestId);
+
+  // Where printing is off there is nothing to send, so the panel shows only
+  // to list jobs sent before it was turned off.
+  if (!settings.enabled && jobs.length === 0) return null;
 
   return (
     <div className="rounded-lg border border-border bg-card">

@@ -53,6 +53,7 @@ mod entry {
     http_entry!(api_print_submission => handlers::handle_print_submission);
     http_entry!(api_print_arbitrary => handlers::handle_print_arbitrary);
     http_entry!(api_my_jobs => handlers::handle_my_jobs);
+    http_entry!(api_contest_settings => handlers::handle_contest_settings);
 
     // Staff endpoints, permission-gated by the server before dispatch.
     http_entry!(api_admin_list_jobs => handlers::handle_admin_list_jobs);

@@ -10,7 +10,7 @@ use sea_orm::*;
 use serde::Deserialize;
 use tracing::{info, instrument};
 
-use crate::dispatcher::queue_depth::enforce_queue_depth_admission;
+use crate::dispatcher::queue_depth::{Admission, enforce_queue_depth_admission};
 // visibility-bypass-audited: every handler in this module requires
 // perm::SUBMISSION_REJUDGE at entry (the `target_worker_id` override further
 // requires perm::SYSTEM_ADMIN), pinned by `contestant_cannot_rejudge` and
@@ -221,7 +221,7 @@ pub async fn rejudge_submission(
     };
     // Backpressure on POST: both branches queue a judgement, which
     // `count_queued_rows()` counts, so the cap applies uniformly.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Any).await?;
 
     let requested_target = payload
         .target_worker_id
@@ -339,7 +339,7 @@ pub async fn bulk_rejudge_submissions(
     // duration; the next caller will be rejected, restoring
     // equilibrium. Sampling per-row would serialize bulk-rejudge into
     // hundreds of count round-trips and defeat the bulk endpoint.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Any).await?;
 
     // `target_worker_id=Some("")` is a sentinel for "clear pin"; any explicit
     // routing change requires admin. `None` means leave existing pins alone.
@@ -453,7 +453,7 @@ pub async fn admin_fan_out_submission(
     // tradeoff applies as `bulk_rejudge_submissions`. A successful
     // fan-out may temporarily exceed the cap; subsequent callers
     // observe the bumped depth and back off.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Any).await?;
 
     let accepting = crate::handlers::system::accepting_worker_ids(&state).await;
     let mut offline: Vec<&str> = payload

@@ -367,6 +367,21 @@ fn queue_jobs(
     Ok(())
 }
 
+/// What the contest's print settings let a contestant do: whether printing
+/// is on, and whether pasted code may be printed too.
+pub fn handle_contest_settings(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    require_login(req)?;
+    let contest_id = req.contest()?.id;
+    let cfg = config::load_contest_config(host, contest_id)?;
+    ok(serde_json::json!({
+        "enabled": cfg.enabled,
+        "allow_arbitrary": cfg.enabled && cfg.allow_arbitrary,
+    }))
+}
+
 pub fn handle_my_jobs(
     host: &Host,
     req: &PluginHttpRequest,
@@ -627,6 +642,27 @@ mod tests {
 
     fn scratch() -> serde_json::Value {
         json!({ "filename": "scratch.py", "language": "python3", "source": "print(1)\n" })
+    }
+
+    #[test]
+    fn contest_settings_say_whether_printing_is_on() {
+        let host = Host::mock();
+        let req = arbitrary_request(10, true, json!({}));
+        let read = |host: &Host| handle_contest_settings(host, &req).unwrap().body.unwrap();
+        assert_eq!(
+            read(&host),
+            json!({ "enabled": false, "allow_arbitrary": false })
+        );
+        host.config.seed(
+            "contest",
+            "5",
+            config::NAMESPACE,
+            json!({ "enabled": true, "allow_arbitrary": true }),
+        );
+        assert_eq!(
+            read(&host),
+            json!({ "enabled": true, "allow_arbitrary": true })
+        );
     }
 
     #[test]

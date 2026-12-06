@@ -144,7 +144,9 @@ env_role_settings() {
         BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY
       ;;
     server | worker)
-      echo BROCCOLI__DATABASE__URL BROCCOLI__MQ__URL
+      # A worker needs the database only for the database blob backend.
+      [ "$role" = worker ] && [ "$s3" = 1 ] || echo BROCCOLI__DATABASE__URL
+      echo BROCCOLI__MQ__URL
       [ "$role" != server ] || echo BROCCOLI__AUTH__JWT_SECRET BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD
       [ "$s3" != 1 ] || echo BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT \
         BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY

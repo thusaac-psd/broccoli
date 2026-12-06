@@ -519,6 +519,9 @@ async fn grant_one_role(
     // USER_MANAGE governs accounts, not privilege definitions: without the
     // ceiling its holder could assign itself the `admin` role.
     require_within_ceiling(&state.db, auth_user, CeilingTarget::Role(&role_model.name)).await?;
+    // Like update, delete and revoke: a caller may not change a user above
+    // its ceiling, even by adding a role it could hand out.
+    require_within_ceiling(&state.db, auth_user, CeilingTarget::User(id)).await?;
 
     let txn = state.db.begin().await?;
     if !user_role::Entity::grant(&txn, id, &role_model.name).await? {

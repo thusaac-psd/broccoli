@@ -27,6 +27,14 @@ path = "/api/plugins/print/contests/{contest_id}/jobs"
 contest = "{contest_id}"
 handler = "api_print_arbitrary"
 
+# What the contest's print settings let a contestant do, so the buttons
+# show only where printing is on.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/print/contests/{contest_id}/settings"
+contest = "{contest_id}"
+handler = "api_contest_settings"
+
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/print/jobs/mine"

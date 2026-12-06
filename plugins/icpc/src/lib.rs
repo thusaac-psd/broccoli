@@ -1238,6 +1238,11 @@ fn handle_contest_info(
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = req.contest()?.id;
     let config = ContestConfig::load(host, contest_id)?;
+    // The freeze the board applies, not the raw setting: a short round that
+    // never saved one has no freeze ([`ContestConfig::freeze_minutes_for`]),
+    // and the organizer's menu offers a results presentation only when there
+    // is a freeze to reveal.
+    let times = query_contest_times(host, contest_id)?;
 
     Ok(PluginHttpResponse {
         status: 200,
@@ -1245,7 +1250,7 @@ fn handle_contest_info(
             "penalty_minutes": config.penalty_minutes,
             "count_compile_error": config.count_compile_error,
             "show_test_details": config.show_test_details,
-            "freeze_minutes": config.freeze_minutes,
+            "freeze_minutes": config.freeze_minutes_for(times.duration_ms),
         })),
         per_viewer: false,
     })

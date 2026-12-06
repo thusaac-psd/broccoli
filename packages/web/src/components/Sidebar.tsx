@@ -80,8 +80,8 @@ import { ReportProblemDialog } from '@/features/ops/components/ReportProblemDial
 import { DASHBOARD_PERMISSIONS } from '@/lib/admin-access';
 import type { MessageKey } from '@/lib/i18n/catalog';
 
-import logo from '../../resources/Logo.png';
 import { LocaleSelector } from './LocaleSelector';
+import { Logo } from './Logo';
 import { ThemeToggle } from './ThemeSwitcher';
 
 interface MenuItem {
@@ -500,13 +500,9 @@ export function Sidebar() {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild className="h-auto p-0">
-              <Link to="/">
-                <img
-                  src={logo}
-                  alt={t('app.name')}
-                  className="flex items-center justify-center w-full"
-                />
+            <SidebarMenuButton size="lg" asChild>
+              <Link to="/" aria-label={t('app.name')}>
+                <Logo wordmarkClassName="group-data-[collapsible=icon]:hidden" />
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
