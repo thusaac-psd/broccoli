@@ -14,6 +14,15 @@ report to the caller, let the embedder take a guest's log lines and report how
 much linear memory a plugin holds. They are in `src/plugin.rs`, apart from the
 log sink in `src/pdk.rs` and the memory count in `src/current_plugin.rs`.
 
+## wasmtime 51
+
+`Cargo.toml` asks for wasmtime and wasmtime-wasi 51.0.1 where the published
+crate asks for 49. wasmtime 49 left support with 14 security advisories
+(RUSTSEC-2026-0633 to -0643 and -0646 to -0648) and no patched 49.x release; the
+crate builds against 51 unchanged. Move it to whatever patched wasmtime the root
+`Cargo.toml` names, and drop this section once a released extism asks for that
+version or later.
+
 ## The deadline is armed before the call registers
 
 `Plugin::raw_call` arms the store's epoch deadline (`epoch_deadline_trap` and
