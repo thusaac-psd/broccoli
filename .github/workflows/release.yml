@@ -6,8 +6,7 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-*'
   # A dry run: every job runs as it does for a tag, but under a throwaway
-  # version (v0.0.0-dryrun.<run>), nothing goes to ACR and no GitHub Release
-  # is created. It runs on any pull request that changes the release
+  # version (v0.0.0-dryrun.<run>) and no GitHub Release is created. It runs on any pull request that changes the release
   # pipeline, and by hand from the Actions tab, so a tag never meets a step
   # for the first time.
   pull_request:
@@ -31,8 +30,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  ACR_REGISTRY: registry.cn-hangzhou.aliyuncs.com
-  ACR_NAMESPACE: broccoli
   # The version every job builds, names and publishes. A tag is a real
   # release; anything else is a dry run.
   RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v0.0.0-dryrun.{0}', github.run_number) }}
@@ -353,14 +350,6 @@ jobs:
     name: Build image ${{ matrix.name }}
     needs: [ci, docker-lint, build-stress-test]
     runs-on: ubuntu-latest
-    # The release environment holds the ACR secrets. A dry run pushes only to
-    # GHCR, under its throwaway version, and needs neither.
-    environment: ${{ github.ref_type == 'tag' && 'release' || '' }}
-    env:
-      # ACR is a mirror for hosts in mainland China. A release without its
-      # secrets still publishes to GHCR and ships every image in the bundle,
-      # so it skips ACR with a warning instead of failing after the build.
-      ACR_ENABLED: ${{ github.ref_type == 'tag' && secrets.ACR_USERNAME != '' && secrets.ACR_PASSWORD != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -485,17 +474,6 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Note a release without ACR
-        if: github.ref_type == 'tag' && env.ACR_ENABLED != 'true'
-        run: echo "::warning::ACR_USERNAME or ACR_PASSWORD is not set in the release environment, so the images go to GHCR and the bundle only."
-
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        if: env.ACR_ENABLED == 'true'
-        with:
-          registry: ${{ env.ACR_REGISTRY }}
-          username: ${{ secrets.ACR_USERNAME }}
-          password: ${{ secrets.ACR_PASSWORD }}
-
       - name: Build and push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -517,7 +495,6 @@ jobs:
             SERVER_FEATURES=${{ matrix.server_features }}
           tags: |
             ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
-            ${{ env.ACR_ENABLED == 'true' && format('{0}/{1}/{2}:{3}', env.ACR_REGISTRY, env.ACR_NAMESPACE, matrix.image, steps.names.outputs.tag) || '' }}
           labels: |
             org.opencontainers.image.title=${{ matrix.name }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
