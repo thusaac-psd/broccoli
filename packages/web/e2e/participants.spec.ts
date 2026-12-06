@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test('the participant list is the one view, and adding or seating opens from it with a way back', async ({
+test('the list and the time log are the views, and adding or seating opens from the list with a way back', async ({
   page,
 }) => {
   await page.goto('/contests/1?manage=participants');
@@ -31,7 +31,7 @@ test('the participant list is the one view, and adding or seating opens from it 
   await expect(
     dialog.getByRole('heading', { name: 'Manage contestants' }),
   ).toBeVisible();
-  await expect(dialog.getByRole('tab')).toHaveCount(0);
+  await expect(dialog.getByRole('tab')).toHaveText(['Contestants', 'Time log']);
   await expect(dialog.getByText('team_0')).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Add contestants' }).click();
@@ -41,6 +41,8 @@ test('the participant list is the one view, and adding or seating opens from it 
   await expect(
     dialog.getByRole('heading', { name: 'Enroll from a CSV roster' }),
   ).toBeVisible();
+  // An open action leaves the views behind.
+  await expect(dialog.getByRole('tab')).toHaveCount(0);
 
   await dialog.getByRole('button', { name: 'Back to contestants' }).click();
   await expect(dialog.getByText('team_0')).toBeVisible();

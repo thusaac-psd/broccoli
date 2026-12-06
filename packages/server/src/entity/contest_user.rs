@@ -24,10 +24,10 @@ pub struct Model {
     /// How late this contestant starts, in seconds (m0040): they get the
     /// contest's full length from their own start.
     pub start_offset_seconds: i32,
-    /// Extra time this contestant gets at the end, in seconds (m0041).
+    /// Extra time this contestant gets at the end, in seconds (m0042).
     pub extra_seconds: i32,
     /// This contestant's own pauses, oldest first: the row's copy of
-    /// `contest_participant_pause`, rewritten by its trigger (m0041).
+    /// `contest_participant_pause`, rewritten by its trigger (m0042).
     #[sea_orm(column_type = "JsonBinary")]
     pub pauses: broccoli_server_sdk::types::ContestPauses,
 }

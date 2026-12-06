@@ -1,7 +1,7 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// One pause of one contestant alone (migration m0041): from `started_at`
+/// One pause of one contestant alone (migration m0042): from `started_at`
 /// until `ended_at`, still going while `ended_at` is `None`, with the users
 /// who paused and resumed it and the reason given. The registration row
 /// carries the intervals as `contest_user.pauses`, rewritten from this table

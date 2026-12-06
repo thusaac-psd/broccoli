@@ -540,6 +540,7 @@ mod grants {
         "clarification_template",
         "blob_data",
         "client_issue",
+        "client_issue_screenshot",
         "contest_archive",
         // Pauses with who paused and why: plugins read the contest's own
         // copy of the intervals (`contest.pauses`), not the audit record.

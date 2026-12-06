@@ -112,11 +112,49 @@ pub fn telemetry_body_limit() -> usize {
 }
 
 /// Characters kept of a client issue's summary, page, request and app
-/// version, and of a crash's stack; events kept of what a report attaches.
+/// version, of a crash's stack and of a step's label; steps kept of what a
+/// report attaches.
 const ISSUE_SUMMARY_CHARS: usize = 500;
 const ISSUE_FIELD_CHARS: usize = 512;
 const ISSUE_STACK_CHARS: usize = 4000;
-const ISSUE_RECENT_EVENTS: usize = 20;
+const ISSUE_STEP_CHARS: usize = 200;
+const ISSUE_STEPS: usize = 40;
+
+/// The largest screenshot a report attaches, decoded.
+pub const SCREENSHOT_MAX_BYTES: usize = 1024 * 1024;
+
+/// The most bytes `POST /telemetry/issues` reads: a report with its
+/// screenshot in base64 (four characters per three bytes) and the rest of
+/// the body.
+pub const ISSUE_BODY_LIMIT_BYTES: usize = SCREENSHOT_MAX_BYTES / 3 * 4 + 64 * 1024;
+
+/// A report's screenshot, decoded and checked to be an image of at most
+/// [`SCREENSHOT_MAX_BYTES`].
+fn screenshot(
+    kind: crate::services::client_issues::ClientIssueKind,
+    encoded: Option<String>,
+) -> Result<Option<crate::services::client_issues::Screenshot>, AppError> {
+    use base64::Engine as _;
+    let Some(encoded) = encoded else {
+        return Ok(None);
+    };
+    if kind != crate::services::client_issues::ClientIssueKind::Report {
+        return Err(AppError::Validation(
+            "only a report carries a screenshot".into(),
+        ));
+    }
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| AppError::Validation("screenshot must be base64".into()))?;
+    if data.len() > SCREENSHOT_MAX_BYTES {
+        return Err(AppError::Validation(format!(
+            "screenshot must be at most {SCREENSHOT_MAX_BYTES} bytes"
+        )));
+    }
+    crate::services::client_issues::Screenshot::sniff(data)
+        .map(Some)
+        .ok_or_else(|| AppError::Validation("screenshot must be a JPEG, PNG or WebP image".into()))
+}
 
 fn clip(s: &str, chars: usize) -> String {
     s.trim().chars().take(chars).collect()
@@ -156,7 +194,7 @@ fn fingerprint(
     tag = "Telemetry",
     operation_id = "reportClientIssue",
     summary = "Report what the browser ran into, or a user's technical problem",
-    description = "The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). Requires a signed-in user.",
+    description = "The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). A report may attach the steps that led up to it and a picture of the page (`screenshot`, a base64 JPEG, PNG or WebP of at most 1 MiB); any other kind with a screenshot is refused. Requires a signed-in user.",
     request_body = crate::models::system::ReportClientIssueRequest,
     responses(
         (status = 204, description = "Recorded, folded or dropped by the quota"),
@@ -179,6 +217,7 @@ pub async fn report_client_issue(
     if summary.is_empty() {
         return Err(AppError::Validation("summary must not be empty".into()));
     }
+    let screenshot = screenshot(payload.kind, payload.screenshot)?;
     crate::utils::rate_limit::admit_client_issue(
         &state.mq,
         auth_user.user_id,
@@ -197,13 +236,15 @@ pub async fn report_client_issue(
             .get(axum::http::header::USER_AGENT)
             .and_then(|v| v.to_str().ok())
             .map(|v| clip(v, ISSUE_FIELD_CHARS)),
-        recent: raw
-            .recent
+        steps: raw
+            .steps
             .into_iter()
-            .take(ISSUE_RECENT_EVENTS)
-            .map(|e| crate::models::system::RecentClientEvent {
-                summary: clip(&e.summary, ISSUE_SUMMARY_CHARS),
-                ..e
+            .rev()
+            .take(ISSUE_STEPS)
+            .rev()
+            .map(|s| crate::models::system::ClientStep {
+                label: clip(&s.label, ISSUE_STEP_CHARS),
+                ..s
             })
             .collect(),
     };
@@ -219,6 +260,7 @@ pub async fn report_client_issue(
             summary: &summary,
             detail,
             client_addr: client_ip.map(|ip| ip.to_string()),
+            screenshot,
         },
     )
     .await?;

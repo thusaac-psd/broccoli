@@ -1,7 +1,7 @@
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-/// One change to a contestant's own time (migration m0041): a late start or
+/// One change to a contestant's own time (migration m0042): a late start or
 /// extra time set from `before_seconds` to `after_seconds`, or a pause or
 /// resume of theirs, with who made it, when and why. The log of every
 /// adjustment; written only by `services::participant_time`, in the

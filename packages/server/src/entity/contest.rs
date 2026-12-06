@@ -41,7 +41,7 @@ pub struct Model {
 
     /// The most any contestant's own clock trails the contest's, in
     /// milliseconds (a late start and finished pauses of their own), kept by
-    /// the `contest_user_time_bounds_*` triggers (migration m0041).
+    /// the `contest_user_time_bounds_*` triggers (migration m0042).
     pub latest_lag_ms: i64,
     /// The most any contestant runs past the contest's end, in milliseconds
     /// (a late start, extra time and finished pauses of their own), kept by
