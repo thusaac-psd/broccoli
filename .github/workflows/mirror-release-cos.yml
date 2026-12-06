@@ -70,7 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
-          (cd dist && for c in *.sha256; do sha256sum -c "$c"; done)
+          (cd dist && sha256sum -c "broccoli-platform-${TAG}.tar.gz.sha256")
 
       - name: Upload
         run: |
