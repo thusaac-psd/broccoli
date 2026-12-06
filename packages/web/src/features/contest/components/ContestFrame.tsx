@@ -1,4 +1,3 @@
-import { parseApiError } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import type { ReactNode } from 'react';
@@ -11,7 +10,7 @@ import {
   ContestPausedBanner,
 } from '@/features/contest/components/ContestPausedBanner';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
-import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
+import { useContestMissing } from '@/features/contest/hooks/use-contest-info';
 
 /**
  * Every page under `/contests/:contestId`, the host's and any a plugin adds:
@@ -28,8 +27,8 @@ export function ContestFrame({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { error } = useContestInfo(contestId);
-  if (parseApiError(error)?.code === 'NOT_FOUND') {
+  const missing = useContestMissing(contestId);
+  if (missing) {
     return (
       <NotFoundState
         title={t('contests.notFound.title')}

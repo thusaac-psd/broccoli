@@ -1,9 +1,10 @@
-import { serverNow, useApiClient } from '@broccoli/web-sdk/api';
+import { parseApiError, serverNow, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuthReady } from '@broccoli/web-sdk/auth';
 import { type Contest, contestPollPace } from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useLiveState } from '@broccoli/web-sdk/live';
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 
 /** The query key of the contest `contestId`, for refetching it from elsewhere. */
 export const contestQueryKey = (contestId: number) => ['contest', contestId];
@@ -47,4 +48,22 @@ export function useContestInfo(contestId: number) {
     error: query.error,
     query,
   };
+}
+
+/**
+ * Whether the contest `contestId` does not exist for this viewer (deleted,
+ * never created, or hidden), from its first not-found answer until it loads.
+ * A refetch of a contest that never loaded clears its error while it runs,
+ * so a view that switched on the error alone would remount its panels on
+ * every refetch, and their mounting would refetch again.
+ */
+export function useContestMissing(contestId: number): boolean {
+  const { contest, error } = useContestInfo(contestId);
+  const notFound = parseApiError(error)?.code === 'NOT_FOUND';
+  const [missing, setMissing] = useState<number | null>(null);
+  useEffect(() => {
+    if (notFound) setMissing(contestId);
+    else if (contest) setMissing(null);
+  }, [notFound, contest, contestId]);
+  return notFound || (missing === contestId && !contest);
 }
