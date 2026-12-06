@@ -41,7 +41,7 @@ use sha2::{Digest, Sha256};
 use tracing::{error, warn};
 
 use crate::entity::idempotency_key;
-use crate::error::AppError;
+use crate::error::{AppError, NothingCommitted};
 use crate::state::AppState;
 use crate::upload_limits::{MIB, source_request_limit_bytes};
 
@@ -375,10 +375,13 @@ fn replay_existing(existing: idempotency_key::Model, key: &str) -> Response {
     }
 }
 
-/// How a claimed key is settled once the handler has produced `status`.
-fn settlement_for(status: StatusCode) -> Settlement {
+/// How a claimed key is settled once the handler has produced `response`.
+fn settlement_for(response: &Response) -> Settlement {
+    let status = response.status();
     if status.is_success() {
         Settlement::Store
+    } else if response.extensions().get::<NothingCommitted>().is_some() {
+        Settlement::Release
     } else if status == StatusCode::REQUEST_TIMEOUT || status.is_server_error() {
         Settlement::Unknown
     } else {
@@ -416,7 +419,7 @@ impl PendingClaim {
     /// Settle the key for the handler's response and hand the response back.
     async fn complete(mut self, response: Response) -> Response {
         let status = response.status();
-        let response = match settlement_for(status) {
+        let response = match settlement_for(&response) {
             Settlement::Release => {
                 if let Err(e) = self.release().await {
                     warn!(error = %e, "Failed to delete idempotency key after error response");
@@ -618,17 +621,41 @@ mod tests {
 
     #[test]
     fn only_outcomes_that_prove_nothing_committed_release_the_key() {
-        assert_eq!(settlement_for(StatusCode::CREATED), Settlement::Store);
-        assert_eq!(settlement_for(StatusCode::BAD_REQUEST), Settlement::Release);
-        assert_eq!(settlement_for(StatusCode::CONFLICT), Settlement::Release);
         assert_eq!(
-            settlement_for(StatusCode::REQUEST_TIMEOUT),
+            settlement_for(&StatusCode::CREATED.into_response()),
+            Settlement::Store
+        );
+        assert_eq!(
+            settlement_for(&StatusCode::BAD_REQUEST.into_response()),
+            Settlement::Release
+        );
+        assert_eq!(
+            settlement_for(&StatusCode::CONFLICT.into_response()),
+            Settlement::Release
+        );
+        assert_eq!(
+            settlement_for(&StatusCode::REQUEST_TIMEOUT.into_response()),
             Settlement::Unknown
         );
         assert_eq!(
-            settlement_for(StatusCode::INTERNAL_SERVER_ERROR),
+            settlement_for(&StatusCode::INTERNAL_SERVER_ERROR.into_response()),
             Settlement::Unknown
         );
-        assert_eq!(settlement_for(StatusCode::BAD_GATEWAY), Settlement::Unknown);
+        assert_eq!(
+            settlement_for(&StatusCode::BAD_GATEWAY.into_response()),
+            Settlement::Unknown
+        );
+    }
+
+    /// Queue backpressure refuses before anything is written, so a contestant
+    /// pressing Submit again with the same key gets a submission, not
+    /// `IDEMPOTENCY_OUTCOME_UNKNOWN`.
+    #[test]
+    fn a_refusal_before_any_write_releases_the_key() {
+        let overloaded = AppError::Overloaded { retry_after: 3 }.into_response();
+        assert_eq!(overloaded.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(settlement_for(&overloaded), Settlement::Release);
+        let unavailable = AppError::DatabaseUnavailable.into_response();
+        assert_eq!(settlement_for(&unavailable), Settlement::Unknown);
     }
 }

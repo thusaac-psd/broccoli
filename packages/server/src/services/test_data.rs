@@ -61,7 +61,7 @@ impl TestDataEdit {
     pub(crate) async fn begin(db: &DatabaseConnection, problem_id: i32) -> Result<Self, AppError> {
         let txn = db.begin().await?;
         let problem = problem::Entity::find_active_by_id(problem_id)
-            .lock(LockType::Update)
+            .lock(LockType::NoKeyUpdate)
             .one(&txn)
             .await?
             .ok_or_else(|| AppError::NotFound("Problem not found".into()))?;

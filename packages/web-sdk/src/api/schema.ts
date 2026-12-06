@@ -13650,7 +13650,7 @@ export interface operations {
           'application/json': components['schemas']['ProblemResponse'];
         };
       };
-      /** @description Contest has not started yet (VALIDATION_ERROR) */
+      /** @description Contest has not started yet (CONTEST_NOT_STARTED) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -13835,7 +13835,7 @@ export interface operations {
           'application/json': components['schemas']['AttachmentListResponse'];
         };
       };
-      /** @description Contest has not started yet (VALIDATION_ERROR) */
+      /** @description Contest has not started yet (CONTEST_NOT_STARTED) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -13903,7 +13903,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Contest has not started yet, or invalid attachment ID (VALIDATION_ERROR) */
+      /** @description Contest has not started yet (CONTEST_NOT_STARTED), or invalid attachment ID (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -14541,7 +14541,7 @@ export interface operations {
           'application/json': components['schemas']['TestCaseResponse'];
         };
       };
-      /** @description Contest has not started yet (VALIDATION_ERROR) */
+      /** @description Contest has not started yet (CONTEST_NOT_STARTED) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -14749,7 +14749,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Contest has ended (VALIDATION_ERROR) */
+      /** @description Contest has ended (CONTEST_ENDED) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -14806,7 +14806,7 @@ export interface operations {
         };
         content?: never;
       };
-      /** @description Contest has already started (VALIDATION_ERROR) */
+      /** @description Contest has already started (CONTEST_ALREADY_STARTED) */
       400: {
         headers: {
           [name: string]: unknown;

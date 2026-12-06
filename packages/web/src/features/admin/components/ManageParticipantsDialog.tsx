@@ -716,9 +716,12 @@ function PreviewUserTable({
 function BulkImportTab({
   contest,
   participants,
+  onUnsavedCredentials,
 }: {
   contest: ContestSummary;
   participants: ParticipantItem[];
+  /** Told whether created accounts' passwords are shown but not downloaded. */
+  onUnsavedCredentials: (unsaved: boolean) => void;
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -741,6 +744,18 @@ function BulkImportTab({
     | 'already-done'
     | null
   >(null);
+  // Passwords are shown only here: until they are downloaded, closing the
+  // dialog asks first.
+  const [downloadedFor, setDownloadedFor] = useState<typeof result>(null);
+  const downloaded = downloadedFor !== null && downloadedFor === result;
+  const unsaved =
+    typeof result === 'object' &&
+    result !== null &&
+    result.created.length > 0 &&
+    !downloaded;
+  useEffect(() => {
+    onUnsavedCredentials(unsaved);
+  }, [unsaved, onUnsavedCredentials]);
   const [preview, setPreview] = useState<{
     willCreate: ParsedBulkUser[];
     willAdd: UserPreviewItem[];
@@ -1099,12 +1114,13 @@ function BulkImportTab({
               <div className="p-2">
                 <Button
                   variant="outline"
-                  onClick={() =>
+                  onClick={() => {
                     downloadUserCredentials(
                       result.created,
                       `contest-${contest.id}-user-credentials.csv`,
-                    )
-                  }
+                    );
+                    setDownloadedFor(result);
+                  }}
                 >
                   <Download className="mr-2 h-4 w-4" />
                   {t('users.create.download')}
@@ -1795,6 +1811,24 @@ export function ManageParticipantsDialog({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [unsavedCredentials, setUnsavedCredentials] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const requestOpenChange = (next: boolean) => {
+    if (next || !unsavedCredentials) {
+      onOpenChange(next);
+      return;
+    }
+    confirm({
+      title: t('users.create.closeUnsavedTitle'),
+      description: t('users.create.closeUnsavedDesc'),
+      confirmLabel: t('users.create.closeUnsaved'),
+      destructive: true,
+      onConfirm: () => {
+        setUnsavedCredentials(false);
+        onOpenChange(false);
+      },
+    });
+  };
 
   const participantsQuery = useQuery({
     queryKey: ['contest-participants', contest.id],
@@ -1809,7 +1843,7 @@ export function ManageParticipantsDialog({
   }, [open, initialTab]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle>{t('admin.participants.title')}</DialogTitle>
@@ -1870,16 +1904,25 @@ export function ManageParticipantsDialog({
                 <AddParticipantsTab contest={contest} />
               </TabsContent>
 
+              {/* Kept mounted while another tab shows, so an import's result
+                  (with created passwords) and its pasted input survive a
+                  look at another tab. */}
               <TabsContent
                 value="bulk"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
+                forceMount
+                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5 data-[state=inactive]:hidden"
               >
-                <BulkImportTab contest={contest} participants={participants} />
+                <BulkImportTab
+                  contest={contest}
+                  participants={participants}
+                  onUnsavedCredentials={setUnsavedCredentials}
+                />
               </TabsContent>
 
               <TabsContent
                 value="csv"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
+                forceMount
+                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5 data-[state=inactive]:hidden"
               >
                 <CsvEnrollTab contest={contest} participants={participants} />
               </TabsContent>
@@ -1901,6 +1944,7 @@ export function ManageParticipantsDialog({
           )}
         </QueryView>
       </DialogContent>
+      {confirmDialog}
     </Dialog>
   );
 }

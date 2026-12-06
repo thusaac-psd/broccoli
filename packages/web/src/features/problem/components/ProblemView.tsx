@@ -28,6 +28,7 @@ import {
 } from '@broccoli/web-sdk/problem';
 import type { SubmissionSummary } from '@broccoli/web-sdk/submission';
 import {
+  listPollPace,
   submissionViewKeys,
   SubmitGatingProvider,
   useSubmitGate,
@@ -49,6 +50,7 @@ import { useProblemLanguages } from '@/features/problem/hooks/use-supported-lang
 import { submitInFlight } from '@/features/submission/hooks/submission-entries';
 import { useRestoreSubmissionScroll } from '@/features/submission/hooks/use-submission-navigation';
 import { useSubmissions } from '@/features/submission/hooks/use-submissions';
+import { copyText } from '@/lib/clipboard';
 
 import { fetchProblem, fetchSampleCase } from '../api/problem-scope';
 import type { SampleContentMap } from '../utils/sample-contents';
@@ -253,6 +255,10 @@ export default function ProblemView({
       if (error) throw error;
       return data.data;
     },
+    // A submission made before the viewer left this page and came back is
+    // polled by no entry of this mount: re-read the history until every row
+    // it shows is settled.
+    refetchInterval: pollInterval<SubmissionSummary[]>(listPollPace),
   });
   const submissionHistory = historyQuery.data ?? [];
   const historyState = useQueryState(historyQuery);
@@ -372,9 +378,8 @@ export default function ProblemView({
         return;
       }
 
-      try {
-        await navigator.clipboard.writeText(content);
-      } catch {
+      if (!(await copyText(content))) {
+        toast.error(t('common.copyFailed'));
         return;
       }
 

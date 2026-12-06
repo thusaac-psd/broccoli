@@ -403,7 +403,7 @@ pub fn require_contest_started(
         ContestPhase::Unactivated | ContestPhase::Deactivated => {
             Err(AppError::NotFound("Contest not found".into()))
         }
-        ContestPhase::Upcoming => Err(AppError::Validation("Contest has not started yet".into())),
+        ContestPhase::Upcoming => Err(AppError::ContestNotStarted),
         ContestPhase::Running | ContestPhase::Ended => Ok(()),
     }
 }
@@ -458,12 +458,12 @@ pub fn require_contest_running(
         ContestPhase::Unactivated | ContestPhase::Deactivated => {
             Err(AppError::NotFound("Contest not found".into()))
         }
-        ContestPhase::Upcoming => Err(AppError::Validation("Contest has not started yet".into())),
+        ContestPhase::Upcoming => Err(AppError::ContestNotStarted),
         ContestPhase::Running if clock(contest).paused_at(now.timestamp_millis()) => {
             Err(AppError::ContestPaused)
         }
         ContestPhase::Running => Ok(()),
-        ContestPhase::Ended => Err(AppError::Validation("Contest has already ended".into())),
+        ContestPhase::Ended => Err(AppError::ContestEnded),
     }
 }
 
@@ -598,7 +598,7 @@ pub fn participant_window(
     if now_ms < clock.start_ms {
         Err(AppError::ContestTimeNotStarted)
     } else if now_ms >= clock.end_at_ms(now_ms) {
-        Err(AppError::Validation("Contest has already ended".into()))
+        Err(AppError::ContestEnded)
     } else if time
         .pauses
         .iter()

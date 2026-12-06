@@ -19,6 +19,9 @@ test('the sign-in page never returns to itself', () => {
 test('only same-origin paths are return targets', () => {
   assert.equal(safeReturnPath('https://evil.example'), '/');
   assert.equal(safeReturnPath('//evil.example/x'), '/');
+  assert.equal(safeReturnPath('/\\evil.example'), '/');
+  assert.equal(safeReturnPath('/\t/evil.example'), '/');
+  assert.equal(safeReturnPath('/\n/evil.example'), '/');
   assert.equal(safeReturnPath(null), '/');
   assert.equal(safeReturnPath('/problems/1'), '/problems/1');
   assert.equal(signInPath('//evil.example'), '/login');

@@ -8,7 +8,7 @@ use broccoli_server_sdk::types::BeforeSubmissionEvent;
 use sea_orm::*;
 use tracing::instrument;
 
-use crate::dispatcher::queue_depth::enforce_queue_depth_admission;
+use crate::dispatcher::queue_depth::{Admission, enforce_queue_depth_admission};
 // visibility-bypass-audited: every read handler in this module already
 // routes through `VisibilityKernel` (`get_submission`/`list_submission_judgements`
 // via `Resource::Submission`, `list_submissions`/`list_contest_submissions`
@@ -114,7 +114,7 @@ pub async fn create_submission(
     .await?;
     // Backpressure on POST: shed load before touching the DB so
     // the rejected request never holds a connection or a row lock.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Live).await?;
 
     // No wrapping transaction. These are independent read validations followed
     // by a single-row INSERT (atomic on its own), so a txn buys no real
@@ -689,7 +689,7 @@ pub async fn create_contest_submission(
     )
     .await?;
     // Backpressure on POST: same rationale as `create_submission`.
-    enforce_queue_depth_admission(&state).await?;
+    enforce_queue_depth_admission(&state, Admission::Live).await?;
 
     let contest_id = id;
     // No wrapping transaction: see `create_submission` for the full rationale.

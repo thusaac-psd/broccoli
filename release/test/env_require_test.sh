@@ -23,7 +23,13 @@ for k in BROCCOLI__DATABASE__URL BROCCOLI__MQ__URL BROCCOLI__AUTH__JWT_SECRET \
   grep -q "$k still holds a change-me placeholder" <<<"$out" || fail "server example: $k not refused: $out"
 done
 out="$(problems "$rel/.env.worker.example" worker)"
-grep -q "BROCCOLI__DATABASE__URL still holds a change-me" <<<"$out" || fail "worker example accepted: $out"
+grep -q "BROCCOLI__MQ__URL still holds a change-me" <<<"$out" || fail "worker example accepted: $out"
+# With object storage a worker never reaches Postgres, so it needs no database
+# URL; the database blob backend still does.
+! grep -q "BROCCOLI__DATABASE__URL" <<<"$out" || fail "object-storage worker asked for a database URL: $out"
+out="$( ( set -a; . "$rel/.env.worker.example"; BROCCOLI__STORAGE__BACKEND=database; set +a
+          env_require_role worker 2>&1 ) || true)"
+grep -q "BROCCOLI__DATABASE__URL is not set" <<<"$out" || fail "database-backend worker did not ask for a database URL: $out"
 out="$(problems "$rel/.env.infra.example" infra)"
 grep -q "POSTGRES_PASSWORD still holds a change-me" <<<"$out" || fail "infra example accepted: $out"
 

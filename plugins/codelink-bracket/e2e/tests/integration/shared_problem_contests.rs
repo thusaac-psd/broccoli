@@ -256,7 +256,7 @@ async fn a_contest_that_has_not_started_does_not_reveal_which_problems_it_holds(
         ] {
             let res = fx.app.get_with_token(&path, token).await;
             assert_eq!(res.status, 400, "{path}: {}", res.text);
-            assert_eq!(res.body["code"], "VALIDATION_ERROR", "{path}");
+            assert_eq!(res.body["code"], "CONTEST_NOT_STARTED", "{path}");
         }
         let res = fx
             .app
