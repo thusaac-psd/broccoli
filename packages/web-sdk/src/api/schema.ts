@@ -4297,6 +4297,13 @@ export interface components {
        * @example PLUGIN_NOT_LOADED_HERE
        */
       unavailable?: string | null;
+      /**
+       * @description Whether the problem never reads these settings: the plugin provides
+       *     only problem types and checker formats, and the problem judges with
+       *     none of them, such as an interactive evaluator's settings on a batch
+       *     problem. Always `false` at a contest, which has no single type.
+       */
+      unused_by_problem: boolean;
     };
     /**
      * @description An effective config as a caller may see it. A scope's row is shown only to
