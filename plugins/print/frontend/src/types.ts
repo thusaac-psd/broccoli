@@ -91,12 +91,6 @@ export interface AdminJobsQuery {
   printer?: string;
 }
 
-/** A contest that has print jobs, as the staff queue's filter lists it. */
-export interface JobContest {
-  id: number;
-  title: string;
-}
-
 /** What a contest's print settings let a contestant do. */
 export interface PrintSettings {
   enabled: boolean;

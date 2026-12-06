@@ -29,12 +29,12 @@ test('the participant list is the one view, and adding or seating opens from it 
   await page.goto('/contests/1?manage=participants');
   const dialog = page.getByRole('dialog');
   await expect(
-    dialog.getByRole('heading', { name: 'Manage participants' }),
+    dialog.getByRole('heading', { name: 'Manage contestants' }),
   ).toBeVisible();
   await expect(dialog.getByRole('tab')).toHaveCount(0);
   await expect(dialog.getByText('team_0')).toBeVisible();
 
-  await dialog.getByRole('button', { name: 'Add participants' }).click();
+  await dialog.getByRole('button', { name: 'Add contestants' }).click();
   const items = page.getByRole('menuitem');
   await expect(items).toHaveCount(3);
   await items.filter({ hasText: 'Enroll from a CSV roster' }).click();
@@ -42,7 +42,7 @@ test('the participant list is the one view, and adding or seating opens from it 
     dialog.getByRole('heading', { name: 'Enroll from a CSV roster' }),
   ).toBeVisible();
 
-  await dialog.getByRole('button', { name: 'Back to participants' }).click();
+  await dialog.getByRole('button', { name: 'Back to contestants' }).click();
   await expect(dialog.getByText('team_0')).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Import seat plan' }).click();

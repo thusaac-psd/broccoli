@@ -22,7 +22,7 @@ test('a reload while the server is unreachable says so and recovers', async ({
 
   await page.unroute(REFRESH);
   await page.getByRole('button', { name: 'Try again' }).click();
-  await expect(page.getByRole('heading', { name: 'Q & A' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Q&A' })).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Connection lost' }),
   ).toHaveCount(0);

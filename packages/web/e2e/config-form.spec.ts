@@ -270,7 +270,7 @@ test('a plugin this server does not serve says why in place of its settings', as
     .getByRole('row', { name: /Spring Training Contest 2026/ })
     .getByRole('button', { name: 'Actions' })
     .click();
-  await page.getByRole('menuitem', { name: 'Configure' }).click();
+  await page.getByRole('menuitem', { name: 'Contest settings' }).click();
   const notice = page.getByRole('dialog').getByRole('status');
   await expect(notice).toContainText('sample-plugin');
   await expect(notice).not.toContainText('PLUGIN_NOT_LOADED_HERE');

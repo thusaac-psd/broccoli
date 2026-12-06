@@ -144,8 +144,9 @@ component = "IcpcContestInfo"
 contest_type = "icpc"
 
 # Organizer-facing slots
+# A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
-name = "contest.admin.actions"
+name = "sidebar.contest.staff"
 position = "append"
 component = "ResultsPresentationAction"
 permission = "contest:manage"
