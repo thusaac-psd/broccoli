@@ -7,7 +7,7 @@
 //! (fresh) token, 403 for a missing permission, 404 for a contest or problem
 //! the caller cannot read (the visibility kernel decides), 400 for a path
 //! parameter that is not an id or for a problem of a contest that has not
-//! started.
+//! started, for everyone or for a late starter.
 
 use std::collections::HashMap;
 
@@ -18,7 +18,8 @@ use crate::error::AppError;
 use crate::extractors::auth::AuthUser;
 use crate::state::AppState;
 use crate::utils::contest::{
-    contest_phase, find_contest, is_contest_participant, participant_gate, require_contest_started,
+    ContestPhase, contest_phase, find_contest, is_contest_participant, own_start_pending,
+    participant_gate, require_contest_started, require_own_start,
 };
 use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKernel};
 
@@ -103,6 +104,7 @@ async fn resolve_contest(
     // the contest, so it neither serves nor reveals one early.
     if problem_id.is_some() {
         require_contest_started(user, &contest, state.clock.now())?;
+        require_own_start(&state.db, user, &contest, state.clock.now()).await?;
     }
     if decisions.get(1).is_some_and(|d| d.is_denied()) {
         return Err(AppError::NotFound("Contest problem not found".into()));
@@ -120,7 +122,16 @@ async fn resolve_contest(
     if target.participant {
         participant_gate(user, &contest, participant)?;
     }
-    let phase = contest_phase(&contest, state.clock.now());
+    // A contestant who starts late sees the contest as not started until
+    // their own start, so a route shows them what it shows before the start
+    // (a scoreboard with nobody's results), never the contest so far.
+    let now = state.clock.now();
+    let phase = match contest_phase(&contest, now) {
+        ContestPhase::Running if own_start_pending(&state.db, user, &contest, now).await? => {
+            ContestPhase::Upcoming
+        }
+        phase => phase,
+    };
     Ok(Resolved {
         contest: Some(RouteContest {
             id: contest.id,

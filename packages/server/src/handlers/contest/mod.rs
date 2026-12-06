@@ -276,20 +276,18 @@ pub async fn list_contests(
     let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
     let resources: Vec<Resource> = data.iter().map(|c| Resource::Contest(c.id)).collect();
     let decisions = kernel.decide_batch(Action::Read, &resources).await?;
-    // The viewer's own start offset in each contest of the page they take
-    // part in, one query for the page, so a late starter's row shows their
-    // own window.
-    let offsets: std::collections::HashMap<i32, i32> = contest_user::Entity::find()
-        .select_only()
-        .column(contest_user::Column::ContestId)
-        .column(contest_user::Column::StartOffsetSeconds)
-        .filter(contest_user::Column::UserId.eq(auth_user.user_id))
-        .filter(contest_user::Column::ContestId.is_in(data.iter().map(|c| c.id)))
-        .into_tuple::<(i32, i32)>()
-        .all(&state.db)
-        .await?
-        .into_iter()
-        .collect();
+    // The viewer's own time in each contest of the page they take part in,
+    // one query for the page, so a contestant timed apart from the contest
+    // sees their own window.
+    let times: std::collections::HashMap<i32, broccoli_server_sdk::types::ParticipantTime> =
+        contest_user::Entity::find()
+            .filter(contest_user::Column::UserId.eq(auth_user.user_id))
+            .filter(contest_user::Column::ContestId.is_in(data.iter().map(|c| c.id)))
+            .all(&state.db)
+            .await?
+            .into_iter()
+            .map(|cu| (cu.contest_id, cu.time()))
+            .collect();
     let mut items = Vec::with_capacity(data.len());
     for (row, decision) in data.into_iter().zip(decisions) {
         if decision.is_denied() {
@@ -301,8 +299,8 @@ pub async fn list_contests(
             }
             None => None,
         };
-        let offset = offsets.get(&row.id).copied();
-        items.push(row.into_item(now, outage, offset));
+        let time = times.get(&row.id);
+        items.push(row.into_item(now, outage, time));
     }
     let data: Vec<ContestListItem> = items;
 
@@ -385,17 +383,16 @@ pub async fn get_contest_my_info(
     let registration = contest_user::Entity::find_by_id((id, auth_user.user_id))
         .one(&state.db)
         .await?;
-    let start_offset_seconds = registration.as_ref().map_or(0, |r| r.start_offset_seconds);
-
     Ok(Json(ContestUserContextResponse {
         contest_id: id,
         user_id: auth_user.user_id,
         is_registered: registration.is_some(),
         window: registration
             .as_ref()
-            .map(|_| contest_window(&contest, start_offset_seconds)),
-        registered_at: registration.map(|m| m.registered_at),
-        start_offset_seconds,
+            .map(|r| contest_window(&contest, &r.time())),
+        registered_at: registration.as_ref().map(|m| m.registered_at),
+        start_offset_seconds: registration.as_ref().map_or(0, |r| r.start_offset_seconds),
+        extra_seconds: registration.as_ref().map_or(0, |r| r.extra_seconds),
     }))
 }
 #[utoipa::path(

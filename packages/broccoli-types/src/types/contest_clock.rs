@@ -68,15 +68,16 @@ impl ContestClock {
         }
     }
 
-    /// The clock of a contestant who starts `offset_ms` late: the same
-    /// length and pauses from a start and an end moved later by the offset,
-    /// so they get the full length, and only the pauses after their own
-    /// start move their end.
-    pub fn with_offset(&self, offset_ms: i64) -> Self {
+    /// The clock of one contestant: their own start, the contest's moved
+    /// later by their late start, the full length from it plus their extra
+    /// time, and the contest's pauses together with their own. Only the
+    /// pauses after their start move their end, and a moment both the
+    /// contest and they stood paused counts once.
+    pub fn for_participant(&self, time: &ParticipantTime) -> Self {
         Self {
-            start_ms: self.start_ms + offset_ms,
-            end_ms: self.end_ms + offset_ms,
-            pauses: self.pauses.clone(),
+            start_ms: self.start_ms + time.start_offset_ms,
+            end_ms: self.end_ms + time.start_offset_ms + time.extra_ms,
+            pauses: merge_pauses(&self.pauses, &time.pauses),
         }
     }
 
@@ -140,6 +141,63 @@ impl ContestClock {
         }
         at
     }
+}
+
+/// One contestant's own time in a contest, on top of the contest's clock:
+/// how late they start, how much extra time they get at the end, and the
+/// pauses an organizer gave them alone (a machine that failed, a power cut at
+/// their desk). Everything that times a contestant (their submit window,
+/// their countdown, their penalty and freeze times) reads it through
+/// [`ContestClock::for_participant`].
+///
+/// A late start moves their whole window and every contest time of theirs;
+/// extra time moves only their end; a pause of theirs stops their clock as a
+/// contest pause stops everyone's. The host keeps these on the contestant's
+/// registration (`contest_user`) and hands them to plugins as this JSON
+/// object.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "sea-orm", derive(sea_orm::FromJsonQueryResult))]
+pub struct ParticipantTime {
+    #[serde(default)]
+    pub start_offset_ms: i64,
+    #[serde(default)]
+    pub extra_ms: i64,
+    /// Their own pauses, oldest first; they never overlap each other, but
+    /// may overlap the contest's.
+    #[serde(default)]
+    pub pauses: Vec<ContestPause>,
+}
+
+impl ParticipantTime {
+    /// Whether this contestant is timed exactly as the contest.
+    pub fn is_plain(&self) -> bool {
+        self.start_offset_ms == 0 && self.extra_ms == 0 && self.pauses.is_empty()
+    }
+}
+
+/// The union of two sets of pauses, oldest first: overlapping or touching
+/// pauses become one, so no moment counts twice. A pause still going absorbs
+/// every one that starts after it.
+fn merge_pauses(a: &[ContestPause], b: &[ContestPause]) -> Vec<ContestPause> {
+    if b.is_empty() {
+        return a.to_vec();
+    }
+    let mut all: Vec<ContestPause> = a.iter().chain(b).copied().collect();
+    all.sort_by_key(|p| p.started_ms);
+    let mut merged: Vec<ContestPause> = Vec::with_capacity(all.len());
+    for p in all {
+        match merged.last_mut() {
+            Some(last) if last.ended_ms.is_none_or(|end| p.started_ms <= end) => {
+                last.ended_ms = match (last.ended_ms, p.ended_ms) {
+                    (Some(x), Some(y)) => Some(x.max(y)),
+                    _ => None,
+                };
+            }
+            _ => merged.push(p),
+        }
+    }
+    merged
 }
 
 #[cfg(test)]
@@ -254,7 +312,10 @@ mod tests {
         // Starts 20 minutes late. A pause at minute 10 to 15 came before
         // their start; one at minute 100 to 130 stops their clock too.
         let c = clock(vec![pause(10, Some(15)), pause(100, Some(130))]);
-        let late = c.with_offset(20 * MIN);
+        let late = c.for_participant(&ParticipantTime {
+            start_offset_ms: 20 * MIN,
+            ..Default::default()
+        });
         assert_eq!(late.duration_ms(), 300 * MIN);
         assert_eq!(late.elapsed_ms(at(20)), 0);
         assert_eq!(late.elapsed_ms(at(10)), -10 * MIN);
@@ -264,7 +325,67 @@ mod tests {
         assert_eq!(late.elapsed_ms(at(350)), 300 * MIN);
         // The contest's own end moves by both pauses.
         assert_eq!(c.end_at_ms(at(200)), at(335));
-        assert_eq!(c.with_offset(0), c);
+        assert_eq!(c.for_participant(&ParticipantTime::default()), c);
+    }
+
+    #[test]
+    fn extra_time_moves_only_the_end() {
+        let c = clock(vec![pause(100, Some(130))]);
+        let extra = c.for_participant(&ParticipantTime {
+            extra_ms: 5 * MIN,
+            ..Default::default()
+        });
+        assert_eq!(extra.elapsed_ms(at(200)), c.elapsed_ms(at(200)));
+        assert_eq!(extra.end_at_ms(at(200)), at(335));
+        assert_eq!(extra.duration_ms(), 305 * MIN);
+    }
+
+    #[test]
+    fn a_contestant_pause_stops_their_clock_and_counts_once_with_the_contest() {
+        // The contest paused 100 to 130; this contestant's machine failed
+        // from 120 to 150, so their clock stood from 100 to 150.
+        let c = clock(vec![pause(100, Some(130))]);
+        let own = c.for_participant(&ParticipantTime {
+            pauses: vec![pause(120, Some(150))],
+            ..Default::default()
+        });
+        assert_eq!(own.pauses, vec![pause(100, Some(150))]);
+        assert_eq!(own.elapsed_ms(at(160)), 110 * MIN);
+        assert_eq!(own.end_at_ms(at(200)), at(350));
+        assert!(own.paused_at(at(140)));
+        assert!(!c.paused_at(at(140)));
+        // One of theirs still going holds their clock alone.
+        let held = c.for_participant(&ParticipantTime {
+            pauses: vec![pause(200, None)],
+            ..Default::default()
+        });
+        assert_eq!(held.elapsed_ms(at(250)), 170 * MIN);
+        assert_eq!(held.end_at_ms(at(250)), at(380));
+        assert!(held.open_pause().is_some());
+    }
+
+    #[test]
+    fn merging_keeps_disjoint_pauses_and_joins_touching_ones() {
+        let a = [pause(10, Some(20)), pause(50, None)];
+        let b = [
+            pause(20, Some(30)),
+            pause(40, Some(45)),
+            pause(60, Some(70)),
+        ];
+        assert_eq!(
+            merge_pauses(&a, &b),
+            vec![pause(10, Some(30)), pause(40, Some(45)), pause(50, None)]
+        );
+        assert_eq!(merge_pauses(&a, &[]), a.to_vec());
+    }
+
+    #[test]
+    fn participant_time_reads_a_partial_object() {
+        let t: ParticipantTime =
+            serde_json::from_value(serde_json::json!({"extra_ms": 300000})).unwrap();
+        assert_eq!(t.extra_ms, 300_000);
+        assert!(t.pauses.is_empty());
+        assert!(ParticipantTime::default().is_plain());
     }
 
     #[test]

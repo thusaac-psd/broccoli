@@ -39,11 +39,17 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub pauses: broccoli_server_sdk::types::ContestPauses,
 
-    /// The largest start offset of any contestant, in seconds: the contest
-    /// row's copy of `MAX(contest_user.start_offset_seconds)`, rewritten by
-    /// its triggers (migration m0040). The contest runs until its latest
-    /// contestant is done.
-    pub max_start_offset_seconds: i32,
+    /// The most any contestant's own clock trails the contest's, in
+    /// milliseconds (a late start and finished pauses of their own), kept by
+    /// the `contest_user_time_bounds_*` triggers (migration m0042).
+    pub latest_lag_ms: i64,
+    /// The most any contestant runs past the contest's end, in milliseconds
+    /// (a late start, extra time and finished pauses of their own), kept by
+    /// the same triggers. The contest runs until its last contestant is done.
+    pub latest_overtime_ms: i64,
+    /// When the earliest pause of a contestant alone that is still going
+    /// began, epoch milliseconds, kept by the same triggers.
+    pub held_since_ms: Option<i64>,
 
     #[sea_orm(has_many)]
     pub contest_pauses: HasMany<super::contest_pause::Entity>,

@@ -121,7 +121,13 @@ pub fn handle_standings(
     );
     let participants: Vec<Participant> = host.db.query_with_args(&sql, &p.into_args())?;
 
-    let rows: Vec<SubmissionRow> = host.db.query_with_args(&submissions_sql(), &[contest_id])?;
+    // Before the start (for a contestant who starts late, their own start)
+    // the standings show nobody's results to anyone but staff.
+    let rows: Vec<SubmissionRow> = if info.phase.has_started() || req.is_staff() {
+        host.db.query_with_args(&submissions_sql(), &[contest_id])?
+    } else {
+        Vec::new()
+    };
     // One read of the contest's clock places every submission on it.
     let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
     let submissions: Vec<Submission> = rows
@@ -146,20 +152,21 @@ pub fn handle_standings(
 /// Each contest submission as the host shows it, for the contest bound as
 /// `$1`. The submission row projects its current judgement, so its status and
 /// verdict are the result to read (see `SubmissionRow`), whatever judgements
-/// it has. Its instant is read raw, with its contestant's start offset, and
+/// it has. Its instant is read raw, with its contestant's own time, and
 /// placed on that contestant's clock in Rust (`SubmissionRow::on_clock`): a
 /// pause leaves it out, a late start counts from the contestant's start, and
-/// a submission counts while its time is within the contest's length, however
-/// far a pause moved the end.
+/// a submission counts while its time is within their length (the contest's
+/// and their extra time), however far a pause moved the end.
 fn submissions_sql() -> String {
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
-                {created} AS created_ms, cu.start_offset_seconds, s.status, s.verdict \
+                {created} AS created_ms, {own} AS participant_time, s.status, s.verdict \
          FROM submission s \
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = $1 AND s.contest_type = 'codelink-qualifier' \
          ORDER BY s.created_at, s.id",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
+        own = broccoli_server_sdk::contest::participant_time_sql("cu"),
     )
 }

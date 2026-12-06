@@ -545,6 +545,11 @@ mod grants {
         // Pauses with who paused and why: plugins read the contest's own
         // copy of the intervals (`contest.pauses`), not the audit record.
         "contest_pause",
+        // A contestant's own pauses and the log of time changes, with who
+        // made them and why: plugins read the registration's copy of the
+        // intervals (`contest_user.pauses`), not the audit record.
+        "contest_participant_pause",
+        "contest_time_adjustment",
         "dead_letter_message",
         "device_authorization",
         "hook_event",
