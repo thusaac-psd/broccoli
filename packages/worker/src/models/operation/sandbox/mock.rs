@@ -15,7 +15,9 @@
 //! limit, so what needs those is judged on isolate (the corpus rows marked
 //! `isolate = true`).
 
-use super::capture::{INLINE_OUTPUT_PREVIEW_BYTES, read_text_preview, text_preview_from_bytes};
+use super::capture::{
+    INLINE_OUTPUT_PREVIEW_BYTES, Redirect, read_redirect, text_preview_from_bytes,
+};
 use super::error::SandboxError;
 use super::{
     DirectoryRule, EnvRule, ExecutionResult, RunOptions, SandboxManager, SandboxStatus, Stop,
@@ -812,9 +814,10 @@ impl SandboxManager for MockSandboxManager {
             if Self::is_fifo(&resolved) {
                 String::new()
             } else {
-                read_text_preview(&resolved)
-                    .await
-                    .unwrap_or_else(|_| String::new())
+                match read_redirect(&sandbox_path, &resolved).await {
+                    Ok(Redirect::Text(text)) => text,
+                    _ => String::new(),
+                }
             }
         } else {
             text_preview_from_bytes(piped_stdout_bytes, false)
@@ -825,9 +828,10 @@ impl SandboxManager for MockSandboxManager {
             if Self::is_fifo(&resolved) {
                 String::new()
             } else {
-                read_text_preview(&resolved)
-                    .await
-                    .unwrap_or_else(|_| String::new())
+                match read_redirect(&sandbox_path, &resolved).await {
+                    Ok(Redirect::Text(text)) => text,
+                    _ => String::new(),
+                }
             }
         } else {
             text_preview_from_bytes(piped_stderr_bytes, false)

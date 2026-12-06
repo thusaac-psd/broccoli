@@ -6,6 +6,8 @@
  */
 import type * as monacoNs from 'monaco-editor';
 
+import { copyText } from './clipboard';
+
 interface EmacsState {
   disposables: monacoNs.IDisposable[];
   markPosition: monacoNs.IPosition | null;
@@ -72,7 +74,7 @@ export function activateEmacsMode(
   function killText(text: string) {
     state.killRing.push(text);
     if (state.killRing.length > 60) state.killRing.shift();
-    navigator.clipboard.writeText(text).catch(() => {});
+    void copyText(text);
   }
 
   // Ctrl+F: Forward char

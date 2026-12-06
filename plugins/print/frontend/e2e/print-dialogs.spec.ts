@@ -94,3 +94,18 @@ test('a print the plugin refuses says what the plugin said, not a generic retry 
   ).toBeVisible();
   await expect(dialog.getByText('Too many requests')).toHaveCount(0);
 });
+
+test('no Print button shows where the contest has printing off', async ({
+  page,
+}) => {
+  await openPrinting(page);
+  let asked = false;
+  await page.route('**/api/plugins/print/contests/1/settings', (route) => {
+    asked = true;
+    return route.fulfill({ json: { enabled: false, allow_arbitrary: false } });
+  });
+  await page.goto('/contests/1/problems/1?tab=coding');
+  await expect.poll(() => asked).toBe(true);
+  await page.clock.runFor(100);
+  await expect(page.getByRole('button', { name: 'Print code' })).toHaveCount(0);
+});

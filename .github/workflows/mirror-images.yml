@@ -1,0 +1,75 @@
+name: Mirror images to China
+
+# Hosts in mainland China cannot pull from ghcr.io, and a multi-GB bundle
+# does not download there either. This copies a release's images (linux/amd64)
+# from GHCR to a registry inside China: Tencent Container Registry by default.
+#
+# Secrets: TCR_USERNAME (the Tencent Cloud account ID) and TCR_PASSWORD (the
+# registry password set under 容器镜像服务 > 个人版).
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to mirror, e.g. v0.3.0-rc.3
+        required: true
+      namespace:
+        description: Namespace in the target registry
+        required: true
+      registry:
+        description: Target registry host
+        default: ccr.ccs.tencentyun.com
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  mirror:
+    name: Mirror ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - broccoli-server:TAG
+          - broccoli-worker:TAG-base
+          - broccoli-worker:TAG-icpc
+          - broccoli-worker:TAG-full
+    steps:
+      - name: Copy
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          NAMESPACE: ${{ inputs.namespace }}
+          REGISTRY: ${{ inputs.registry }}
+          IMAGE: ${{ matrix.image }}
+          REPO: ${{ github.repository }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TCR_USERNAME: ${{ secrets.TCR_USERNAME }}
+          TCR_PASSWORD: ${{ secrets.TCR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TCR_USERNAME" ] || [ -z "$TCR_PASSWORD" ]; then
+            echo "::error::Set the TCR_USERNAME and TCR_PASSWORD repository secrets."
+            exit 1
+          fi
+          repo_lc="$(echo "$REPO" | tr '[:upper:]' '[:lower:]')"
+          ref="${IMAGE//TAG/$TAG}"
+          src="docker://ghcr.io/${repo_lc}/${ref}"
+          dst="docker://${REGISTRY}/${NAMESPACE}/${ref}"
+          echo "$src -> $dst"
+          # Only linux/amd64, without the attestation manifests, which some
+          # registries refuse.
+          for attempt in 1 2 3; do
+            if skopeo copy --retry-times 3 \
+                --override-os linux --override-arch amd64 \
+                --src-creds "$GHCR_USER:$GHCR_TOKEN" \
+                --dest-creds "$TCR_USERNAME:$TCR_PASSWORD" \
+                "$src" "$dst"; then
+              exit 0
+            fi
+            echo "attempt $attempt failed"; sleep 15
+          done
+          exit 1

@@ -491,13 +491,23 @@ fn kotlin_builds_a_self_contained_jar_and_runs_it_on_the_jvm() {
 }
 
 // Rust
+/// rustc defaults to the 2015 edition whatever its version, where common
+/// contest code (`try_into` from the 2021 prelude, `dyn`, `crate::` paths)
+/// fails to compile, so the default names the edition.
 #[test]
 fn rust_compiles_the_crate_root_only() {
     let result = resolve_default("rust", vec!["solution.rs", "graph.rs"]);
     let compile = result.compile.unwrap();
     assert_eq!(
         compile.command,
-        vec!["/usr/bin/rustc", "-O", "./solution.rs", "-o", "solution"]
+        vec![
+            "/usr/bin/rustc",
+            "-O",
+            "--edition=2021",
+            "./solution.rs",
+            "-o",
+            "solution"
+        ]
     );
     assert_eq!(compile.cache_inputs, vec!["solution.rs", "graph.rs"]);
     assert_eq!(result.run.command, vec!["./solution"]);

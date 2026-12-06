@@ -9,6 +9,7 @@ import type {
   ListResponse,
   PagedResponse,
   PrintJob,
+  PrintSettings,
   PrintStation,
   SubmitResult,
 } from '../types';
@@ -28,6 +29,9 @@ export function usePrintApi() {
 
       printArbitrary: ({ contest_id, ...input }: ArbitraryJobInput) =>
         api.post<SubmitResult>(`${ROUTES}/contests/${contest_id}/jobs`, input),
+
+      contestSettings: (contestId: number) =>
+        api.get<PrintSettings>(`${ROUTES}/contests/${contestId}/settings`),
 
       myJobs: (contestId?: number) =>
         api.get<ListResponse<PrintJob>>(

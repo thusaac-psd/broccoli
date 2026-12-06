@@ -225,7 +225,7 @@ pub async fn remove_participant(
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 201, description = "Registered for contest"),
-        (status = 400, description = "Contest has ended (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Contest has ended (CONTEST_ENDED)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
         (status = 409, description = "Already registered (CONFLICT)", body = ErrorBody),
@@ -242,7 +242,7 @@ pub async fn register_for_contest(
     let txn = state.db.begin().await?;
     let contest_model = find_contest_for_update(&txn, contest_id).await?;
     if ensure_self_service_contest(&contest_model, now)? == ContestPhase::Ended {
-        return Err(AppError::Validation("Contest has ended".into()));
+        return Err(AppError::ContestEnded);
     }
     let new_cu = contest_user::ActiveModel {
         contest_id: Set(contest_id),
@@ -274,7 +274,7 @@ pub async fn register_for_contest(
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 204, description = "Unregistered from contest"),
-        (status = 400, description = "Contest has already started (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 400, description = "Contest has already started (CONTEST_ALREADY_STARTED)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 404, description = "Not registered or contest not found (NOT_FOUND)", body = ErrorBody),
     ),
@@ -293,7 +293,7 @@ pub async fn unregister_from_contest(
     // started would erase the participant's results. `delete_user` keeps
     // registrations in started contests for the same reason.
     if ensure_self_service_contest(&contest_model, now)?.has_started() {
-        return Err(AppError::Validation("Contest has already started".into()));
+        return Err(AppError::ContestAlreadyStarted);
     }
 
     let cu = contest_user::Entity::find_by_id((contest_id, auth_user.user_id))

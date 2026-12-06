@@ -563,6 +563,46 @@ async fn icpc_contest_info_returns_metadata() {
     );
 }
 
+/// `/info` reports the freeze the board applies: a round shorter than twice
+/// the default freeze that never saved one has none, so the organizer's menu
+/// offers no results presentation for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn icpc_contest_info_reports_the_freeze_the_board_applies() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_admin_short", "password", "admin")
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC short round", "icpc", true, true)
+        .await;
+    let info_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/info");
+
+    let res = app.get_with_token(&info_path, &admin).await;
+    assert_eq!(
+        res.body["freeze_minutes"].as_i64(),
+        Some(60),
+        "{}",
+        res.text
+    );
+
+    let now = Utc::now();
+    let mut short: contest::ActiveModel = contest::Entity::find_by_id(contest_id)
+        .one(&app.db)
+        .await
+        .expect("query contest")
+        .expect("contest should exist")
+        .into();
+    short.start_time = Set(now - Duration::minutes(10));
+    short.end_time = Set(now + Duration::minutes(80));
+    short
+        .update(&app.db)
+        .await
+        .expect("make it a 90-minute round");
+
+    let res = app.get_with_token(&info_path, &admin).await;
+    assert_eq!(res.body["freeze_minutes"].as_i64(), Some(0), "{}", res.text);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn icpc_config_penalty_minutes() {
     let app = E2eTestApp::start(crate::common::stack()).await;

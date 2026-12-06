@@ -1712,7 +1712,7 @@ mod contest_problems {
             .get_with_token(&routes::contest_problems(contest_id), &user)
             .await;
         assert_eq!(res.status, 400);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.body["code"], "CONTEST_NOT_STARTED");
     }
 
     #[tokio::test]
@@ -2209,7 +2209,7 @@ mod contest_registration {
             .post_with_token(&routes::contest_register(id), &json!({}), &user)
             .await;
         assert_eq!(res.status, 400);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.body["code"], "CONTEST_ENDED");
     }
 
     #[tokio::test]
@@ -2295,7 +2295,7 @@ mod contest_registration {
             .delete_with_token(&routes::contest_register(id), &user)
             .await;
         assert_eq!(res.status, 400, "{}", res.text);
-        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        assert_eq!(res.body["code"], "CONTEST_ALREADY_STARTED");
     }
 
     #[tokio::test]

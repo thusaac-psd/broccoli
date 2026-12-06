@@ -17,6 +17,7 @@ import {
   TabsList,
   TabsTrigger,
   Textarea,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Download, Loader2, RotateCcw } from 'lucide-react';
@@ -55,6 +56,10 @@ export function CreateUsersDialog({
   const queryClient = useQueryClient();
   const sendIdempotent = useIdempotentRequest();
   const formId = useId();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  // Whether the shown credentials were downloaded: passwords are shown only
+  // here, so closing before then asks first.
+  const [downloaded, setDownloaded] = useState(false);
   const [tab, setTab] = useState('single');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -79,6 +84,20 @@ export function CreateUsersDialog({
   // The credentials on screen: the single user's, or every user the bulk
   // import created so far.
   const credentials = created ?? (batches ? createdUsers(batches) : null);
+  function close() {
+    if (busy) return;
+    if (!credentials?.length || downloaded) {
+      onOpenChange(false);
+      return;
+    }
+    confirm({
+      title: t('users.create.closeUnsavedTitle'),
+      description: t('users.create.closeUnsavedDesc'),
+      confirmLabel: t('users.create.closeUnsaved'),
+      destructive: true,
+      onConfirm: () => onOpenChange(false),
+    });
+  }
   const succeeded =
     created !== null || (batches !== null && importSucceeded(batches));
 
@@ -217,7 +236,8 @@ export function CreateUsersDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!busy) onOpenChange(open);
+        if (open) onOpenChange(true);
+        else close();
       }}
     >
       <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
@@ -321,13 +341,16 @@ export function CreateUsersDialog({
                 <Button
                   variant="outline"
                   disabled={busy}
-                  onClick={() => downloadUserCredentials(credentials)}
+                  onClick={() => {
+                    downloadUserCredentials(credentials);
+                    setDownloaded(true);
+                  }}
                 >
                   <Download className="h-4 w-4 mr-2" />
                   {t('users.create.download')}
                 </Button>
               )}
-              <Button disabled={busy} onClick={() => onOpenChange(false)}>
+              <Button disabled={busy} onClick={close}>
                 {t('users.create.done')}
               </Button>
             </DialogFooter>
@@ -525,6 +548,7 @@ export function CreateUsersDialog({
           </p>
         )}
       </DialogContent>
+      {confirmDialog}
     </Dialog>
   );
 }

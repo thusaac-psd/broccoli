@@ -24,6 +24,7 @@ import { useParams } from 'react-router';
 
 import { useAnnouncePrinted } from './hooks/useAnnouncePrinted';
 import { usePrintApi } from './hooks/usePrintApi';
+import { usePrintSettings } from './hooks/usePrintSettings';
 import { printFailure } from './lib/send';
 
 /** Languages a print job can be highlighted as, by their proper names. */
@@ -59,6 +60,7 @@ export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
   const contestId = params.contestId ? Number(params.contestId) : undefined;
   const problemId = params.problemId ? Number(params.problemId) : undefined;
 
+  const settings = usePrintSettings(contestId);
   const dialog = useAsyncDialog();
   const printed = useAnnouncePrinted();
   const [filename, setFilename] = useState('print.txt');
@@ -88,8 +90,8 @@ export function PrintToolbarButton({ file, language: editorLanguage }: Props) {
     });
   };
 
-  // Pasted code prints only within a contest.
-  if (contestId === undefined) return null;
+  // Pasted code prints only within a contest that allows it.
+  if (contestId === undefined || !settings.allowArbitrary) return null;
 
   return (
     <>
