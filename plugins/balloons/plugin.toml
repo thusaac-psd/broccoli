@@ -14,13 +14,8 @@ permissions = ["logger", "sql", "config:read"]
 # `contest:assist`, which shows who solved what but no submission; colors are
 # the organizers' (`contest:manage`). The routes read the contest themselves
 # instead of declaring `contest`, since a runner is not contest staff and the
-# contest may be private.
-[[server.routes]]
-method = "GET"
-path = "/api/plugins/balloons/contests"
-handler = "api_venues"
-permission = "contest:assist"
-
+# contest may be private. Runners find a contest in the host's contest list,
+# which shows `contest:assist` every open contest.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/balloons/contests/{contest_id}/board"
@@ -111,21 +106,6 @@ css = ["styles.css"]
 [web.components]
 BalloonsPage = "BalloonsPage"
 BalloonsNavItem = "BalloonsNavItem"
-VenuesPage = "VenuesPage"
-VenuesNavItem = "VenuesNavItem"
-
-# The contests that use balloons, for runners, who are not registered in a
-# private contest and so never find it in the contest list.
-[[web.slots]]
-name = "sidebar.platform.menu"
-position = "append"
-component = "VenuesNavItem"
-permission = "contest:assist"
-
-[[web.routes]]
-path = "/balloons"
-component = "VenuesPage"
-title = "balloons.venues.title"
 
 # A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]

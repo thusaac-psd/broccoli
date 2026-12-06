@@ -19,8 +19,10 @@ volunteer sets things up once before the contest, and runners only need the
 
 ### Give runners access
 
-Runners need the `contest:assist` permission. It lets them work the balloon
-queue and nothing else, so they cannot change the contest or read submissions.
+Runners need the `contest:assist` permission. It lets them find every open
+contest in the contest list, open its overview, and work its balloon and print
+queues under **Staff** in the contest sidebar. They cannot change the contest,
+read its problems or submissions, or ask questions in it.
 Admins have it already. For volunteers, open **Users** and give each runner's
 account the built-in `runner` role, which holds `contest:assist` and nothing
 more. Whoever sets balloons up needs `contest:manage` as well: the built-in
