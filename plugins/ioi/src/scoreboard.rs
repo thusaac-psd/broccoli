@@ -1,7 +1,9 @@
-// Only used by the wasm32-gated cell loaders below; this file has no
-// #[cfg(test)] use of HashMap, the SDK prelude, or serde's Deserialize.
+// HashMap is used by the per-contestant clocks, which tests build too; the
+// rest only by the wasm32-gated cell loaders below.
 #[cfg(target_arch = "wasm32")]
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+#[cfg(any(target_arch = "wasm32", test))]
+use std::collections::HashMap;
 
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
@@ -127,17 +129,47 @@ pub(crate) fn competition_ranks(
     ranks
 }
 
+/// Every contestant's own clock in a contest: the contest's, and that of
+/// each contestant timed apart from it (a late start, a pause of their own).
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct OwnClocks {
+    contest: broccoli_server_sdk::types::ContestClock,
+    by_user: HashMap<i32, broccoli_server_sdk::types::ContestClock>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl OwnClocks {
+    pub(crate) fn new(
+        contest: broccoli_server_sdk::types::ContestClock,
+        times: &HashMap<i32, broccoli_server_sdk::types::ParticipantTime>,
+    ) -> Self {
+        let by_user = times
+            .iter()
+            .map(|(user_id, time)| (*user_id, contest.for_participant(time)))
+            .collect();
+        OwnClocks { contest, by_user }
+    }
+
+    /// The contest's clock and its contestants' own, in two statements.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn read(host: &Host, contest_id: i32) -> Result<Self, SdkError> {
+        let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
+        let times = broccoli_server_sdk::contest::participant_times(host, contest_id)?;
+        Ok(OwnClocks::new(clock, &times))
+    }
+
+    fn of(&self, user_id: i32) -> &broccoli_server_sdk::types::ContestClock {
+        self.by_user.get(&user_id).unwrap_or(&self.contest)
+    }
+}
+
 /// The time, in whole seconds and never negative, of a submission made at
-/// `created_ms` (epoch ms) on the clock of a contestant who started
-/// `start_offset_seconds` late: the elapsed milliseconds rounded half to
+/// `created_ms` (epoch ms) on the clock of contestant `user_id` with
+/// their own time: the elapsed milliseconds rounded half to
 /// even, as a `float8` to `bigint` cast in SQL rounds them.
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) fn elapsed_seconds(
-    clock: &broccoli_server_sdk::types::ContestClock,
-    start_offset_seconds: i64,
-    created_ms: i64,
-) -> i64 {
-    let clock = clock.with_offset(start_offset_seconds * 1000);
+pub(crate) fn elapsed_seconds(clocks: &OwnClocks, user_id: i32, created_ms: i64) -> i64 {
+    let clock = clocks.of(user_id);
     ((clock.elapsed_ms(created_ms) as f64 / 1000.0).round_ties_even() as i64).max(0)
 }
 
@@ -150,7 +182,6 @@ struct MaxSubmissionScoreboardRow {
     problem_id: i32,
     score: f64,
     score_created_ms: Option<i64>,
-    start_offset_seconds: i64,
     max_score: Option<f64>,
 }
 
@@ -176,7 +207,6 @@ struct ScoreboardSubmissionRow {
     problem_id: i32,
     score: f64,
     created_ms: i64,
-    start_offset_seconds: i64,
     max_score: Option<f64>,
 }
 
@@ -189,7 +219,6 @@ struct ScoreboardRatiosRow {
     problem_id: i32,
     ratios: CaseRatios,
     created_ms: i64,
-    start_offset_seconds: i64,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -212,10 +241,8 @@ fn load_max_submission_scoreboard_cells(
         "WITH scored AS ( \
              SELECT s.user_id, s.problem_id, sj.score as score, \
                     {created} as created_ms, \
-                    COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds, \
                     {JUDGED_MAX_SCORE} as max_score, s.id \
              FROM submission s \
-             LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -232,7 +259,6 @@ fn load_max_submission_scoreboard_cells(
              GROUP BY user_id, problem_id \
          ) \
          SELECT m.user_id, m.problem_id, m.score, \
-                MIN(s.start_offset_seconds) as start_offset_seconds, \
                 MIN(s.created_ms) FILTER \
                     (WHERE m.score > 0.0 AND s.score >= m.score - {eps}) \
                     as score_created_ms, \
@@ -249,7 +275,7 @@ fn load_max_submission_scoreboard_cells(
         created = instant_ms_sql("s.created_at"),
     );
     let rows: Vec<MaxSubmissionScoreboardRow> = host.db.query_with_args(&sql, &p.into_args())?;
-    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
+    let clock = OwnClocks::read(host, contest_id)?;
     Ok(rows
         .into_iter()
         .map(|r| {
@@ -259,7 +285,7 @@ fn load_max_submission_scoreboard_cells(
                     score: r.score,
                     score_time_seconds: r
                         .score_created_ms
-                        .map_or(0, |ms| elapsed_seconds(&clock, r.start_offset_seconds, ms)),
+                        .map_or(0, |ms| elapsed_seconds(&clock, r.user_id, ms)),
                     judged_max_score: r.max_score,
                 },
             )
@@ -311,10 +337,8 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 s.user_id, s.problem_id, \
                 COALESCE(sj.score, 0.0) as score, \
                 {created} as created_ms, \
-                    COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds, \
                 {JUDGED_MAX_SCORE} as max_score \
          FROM submission s \
-         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN submission_judgement sj \
            ON sj.submission_id = s.id \
           AND sj.is_current = TRUE \
@@ -350,10 +374,8 @@ fn load_best_tokened_or_last_scoreboard_cells(
             "SELECT s.user_id, s.problem_id, \
                     COALESCE(sj.score, 0.0) as score, \
                     {created} as created_ms, \
-                    COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds, \
                     {JUDGED_MAX_SCORE} as max_score \
              FROM submission s \
-             LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
              JOIN submission_judgement sj \
                ON sj.submission_id = s.id \
               AND sj.is_current = TRUE \
@@ -375,7 +397,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
             .query_with_args::<ScoreboardSubmissionRow>(&sql, &p.into_args())?
     };
 
-    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
+    let clock = OwnClocks::read(host, contest_id)?;
     let mut last_by_cell: HashMap<(i32, i32), ScoreboardSubmissionRow> = HashMap::new();
     for row in last_rows {
         last_by_cell.insert((row.user_id, row.problem_id), row);
@@ -413,7 +435,7 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 ScoreboardCell {
                     score,
                     score_time_seconds: holder.filter(|_| score > 0.0).map_or(0, |row| {
-                        elapsed_seconds(&clock, row.start_offset_seconds, row.created_ms)
+                        elapsed_seconds(&clock, row.user_id, row.created_ms)
                     }),
                     judged_max_score: holder.and_then(|row| row.max_score),
                 },
@@ -455,10 +477,8 @@ fn load_sum_best_subtask_scoreboard_cells(
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
     let sql = format!(
         "SELECT s.user_id, s.problem_id, cr.ratios, \
-                {created} as created_ms, \
-                COALESCE(cu.start_offset_seconds, 0) as start_offset_seconds \
+                {created} as created_ms \
          FROM submission s \
-         LEFT JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN submission_judgement sj ON sj.submission_id = s.id \
          {JOIN_JUDGED_RATIOS} \
          WHERE s.contest_id = {} \
@@ -473,7 +493,7 @@ fn load_sum_best_subtask_scoreboard_cells(
         created = instant_ms_sql("s.created_at"),
     );
     let rows: Vec<ScoreboardRatiosRow> = host.db.query_with_args(&sql, &p.into_args())?;
-    let clock = broccoli_server_sdk::contest::clock(host, contest_id)?.clock;
+    let clock = OwnClocks::read(host, contest_id)?;
 
     let mut submissions_by_cell: HashMap<(i32, i32), Vec<SubmissionScores>> = HashMap::new();
     for row in rows {
@@ -481,7 +501,7 @@ fn load_sum_best_subtask_scoreboard_cells(
             .entry((row.user_id, row.problem_id))
             .or_default()
             .push((
-                elapsed_seconds(&clock, row.start_offset_seconds, row.created_ms),
+                elapsed_seconds(&clock, row.user_id, row.created_ms),
                 row.ratios,
             ));
     }
@@ -611,18 +631,43 @@ mod tests {
                 ended_ms: Some(start + 1_800_000),
             }],
         );
+        // Contestant 2 starts thirty minutes late; contestant 3 stood
+        // paused alone for five minutes from forty minutes in.
+        let times = HashMap::from([
+            (
+                2,
+                broccoli_server_sdk::types::ParticipantTime {
+                    start_offset_ms: 1_800_000,
+                    ..Default::default()
+                },
+            ),
+            (
+                3,
+                broccoli_server_sdk::types::ParticipantTime {
+                    pauses: vec![ContestPause {
+                        started_ms: start + 2_400_000,
+                        ended_ms: Some(start + 2_700_000),
+                    }],
+                    ..Default::default()
+                },
+            ),
+        ]);
+        let clocks = OwnClocks::new(clock, &times);
         // Twenty minutes after the start, ten of them paused.
-        assert_eq!(elapsed_seconds(&clock, 0, start + 1_200_000), 600);
+        assert_eq!(elapsed_seconds(&clocks, 1, start + 1_200_000), 600);
         // 1.5 s and 2.5 s round to 2 s, as a float8 to bigint cast does.
-        assert_eq!(elapsed_seconds(&clock, 0, start + 1_500), 2);
-        assert_eq!(elapsed_seconds(&clock, 0, start + 2_500), 2);
-        assert_eq!(elapsed_seconds(&clock, 0, start + 2_501), 3);
+        assert_eq!(elapsed_seconds(&clocks, 1, start + 1_500), 2);
+        assert_eq!(elapsed_seconds(&clocks, 1, start + 2_500), 2);
+        assert_eq!(elapsed_seconds(&clocks, 1, start + 2_501), 3);
         // Before the start, never negative.
-        assert_eq!(elapsed_seconds(&clock, 0, start - 5_000), 0);
+        assert_eq!(elapsed_seconds(&clocks, 1, start - 5_000), 0);
         // Thirty minutes late, so the pause before their start moves nothing:
         // forty minutes after the contest's start is ten of theirs.
-        assert_eq!(elapsed_seconds(&clock, 1_800, start + 2_400_000), 600);
-        assert_eq!(elapsed_seconds(&clock, 1_800, start + 1_000_000), 0);
+        assert_eq!(elapsed_seconds(&clocks, 2, start + 2_400_000), 600);
+        assert_eq!(elapsed_seconds(&clocks, 2, start + 1_000_000), 0);
+        // Their own pause stops only their clock.
+        assert_eq!(elapsed_seconds(&clocks, 3, start + 3_000_000), 1_500);
+        assert_eq!(elapsed_seconds(&clocks, 1, start + 3_000_000), 1_800);
     }
 
     #[test]

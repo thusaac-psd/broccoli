@@ -24,7 +24,7 @@
 'print.submission.files' = '{count} file(s), ~{pages} page(s)'
 
 # Queue page (staff)
-'print.queue.title' = 'Print Queue'
+'print.queue.title' = 'Print queue'
 'print.queue.tab.jobs' = 'Jobs'
 'print.queue.tab.stations' = 'Stations'
 'print.queue.col.id' = 'ID'
@@ -57,7 +57,7 @@
 'print.queue.action.clearPin' = 'Clear pin'
 'print.queue.action.confirmPinBatch' = 'Pin {count} print job(s) to the selected printer?'
 'print.queue.codeTitle' = '{filename} — {who}'
-'print.queue.nav' = 'Print Queue'
+'print.queue.nav' = 'Print queue'
 'print.queue.staffOnly' = '403 — staff access only'
 'print.nav.groupLabel' = 'Print'
 

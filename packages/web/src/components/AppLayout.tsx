@@ -44,7 +44,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                 <span
                   role="status"
                   aria-label={t('sidebar.newCount', { count: unseenNotices })}
-                  className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-medium tabular-nums text-primary-foreground"
+                  className="pointer-events-none absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary-solid px-1 text-[10px] font-medium tabular-nums text-primary-solid-foreground"
                 >
                   {unseenNotices}
                 </span>

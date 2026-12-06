@@ -71,6 +71,9 @@ This release is one of them. Its migrations that are not additive:
 - `m0036_plugin_enablement`: moves whether a plugin runs at a problem or contest
   off its config rows onto a record of its own, and drops the config column the
   previous release reads and writes.
+- `m0042_participant_time`: replaces the contest's largest start offset with its
+  contestants' time bounds (late starts, extra time, pauses of one contestant),
+  dropping the column the previous release reads.
 
 Stop every server before the first one of this release starts.
 

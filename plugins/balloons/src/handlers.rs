@@ -605,8 +605,12 @@ pub fn assemble(
             title: contest.title.clone(),
             now: contest.now(),
         },
-        hold_from: board::hold_opens_ms(&contest.time, settings.hold_last_minutes)
-            .map(|ms| ms as f64 / 1000.0),
+        hold_from: board::hold_opens_ms(
+            &contest.time,
+            contest.time.clock.duration_ms(),
+            settings.hold_last_minutes,
+        )
+        .map(|ms| ms as f64 / 1000.0),
         settings,
         problems,
         rooms,
@@ -940,7 +944,8 @@ pub fn handle_set_colors(
 mod tests {
     use super::*;
     use broccoli_server_sdk::contest::ContestTime;
-    use broccoli_server_sdk::types::{ContestClock, ContestPause};
+    use broccoli_server_sdk::types::{ContestClock, ContestPause, ParticipantTime};
+    use std::collections::HashMap;
 
     fn row(user_id: i32, problem_id: i32) -> BalloonRow {
         BalloonRow {
@@ -971,8 +976,8 @@ mod tests {
         ContestRow {
             id: 1,
             title: "Regional".into(),
-            time: ContestTime::new(ContestClock::new(0, 1_000_000, Vec::new()), 500_000, 0),
-            start_offsets: vec![0],
+            time: ContestTime::new(ContestClock::new(0, 1_000_000, Vec::new()), 500_000),
+            own_times: HashMap::new(),
         }
     }
 
@@ -1369,24 +1374,27 @@ mod tests {
             "the last five minutes of contest time"
         );
 
-        let w = board::Window::of(&paused.time, 0, 5);
+        let w = board::Window::of(&paused.time, &on_time(), 5);
         assert_eq!(w.from_ms, 0);
         assert_eq!(w.until_ms, 1_100_000);
         assert_eq!(w.hold_from_ms, Some(800_000));
 
         paused.time.now_ms = 1_050_000;
         assert_eq!(
-            board::Window::of(&paused.time, 0, 5).hold_from_ms,
+            board::Window::of(&paused.time, &on_time(), 5).hold_from_ms,
             Some(800_000),
             "past the scheduled end, the paused contest still runs"
         );
         paused.time.now_ms = 1_100_000;
         assert_eq!(
-            board::Window::of(&paused.time, 0, 5).hold_from_ms,
+            board::Window::of(&paused.time, &on_time(), 5).hold_from_ms,
             None,
             "nothing is held once it ends"
         );
-        assert_eq!(board::Window::of(&paused.time, 0, 0).hold_from_ms, None);
+        assert_eq!(
+            board::Window::of(&paused.time, &on_time(), 0).hold_from_ms,
+            None
+        );
     }
 
     #[test]
@@ -1401,7 +1409,7 @@ mod tests {
             }],
         );
         paused.time.now_ms = 1_200_000;
-        let w = board::Window::of(&paused.time, 0, 5);
+        let w = board::Window::of(&paused.time, &on_time(), 5);
         assert_eq!(
             w.until_ms, 1_300_000,
             "the open pause counts until now, past the scheduled end"
@@ -1409,27 +1417,39 @@ mod tests {
         assert_eq!(w.hold_from_ms, Some(700_000), "and still holds");
     }
 
+    fn on_time() -> ParticipantTime {
+        ParticipantTime::default()
+    }
+
     #[test]
     fn a_late_starter_has_their_own_window_and_holds_wait_for_the_last() {
         let mut late = contest();
-        late.time.latest_start_offset_ms = 120_000;
-        late.start_offsets = vec![0, 120];
+        let own = ParticipantTime {
+            start_offset_ms: 120_000,
+            ..Default::default()
+        };
+        late.time = late.time.clone().with_bounds(120_000, 120_000, None);
+        late.own_times = HashMap::from([(7, own.clone())]);
         late.time.now_ms = 1_050_000;
-        let on_time = board::Window::of(&late.time, 0, 5);
-        assert_eq!(on_time.until_ms, 1_000_000);
+        let everyone = board::Window::of(&late.time, &on_time(), 5);
+        assert_eq!(everyone.until_ms, 1_000_000);
         assert_eq!(
-            on_time.hold_from_ms,
+            everyone.hold_from_ms,
             Some(700_000),
             "held until the latest starter is done"
         );
-        let own = board::Window::of(&late.time, 120, 5);
-        assert_eq!(own.from_ms, 120_000);
-        assert_eq!(own.until_ms, 1_120_000);
-        assert_eq!(own.hold_from_ms, Some(820_000));
+        let theirs = board::Window::of(&late.time, &own, 5);
+        assert_eq!(theirs.from_ms, 120_000);
+        assert_eq!(theirs.until_ms, 1_120_000);
+        assert_eq!(theirs.hold_from_ms, Some(820_000));
         late.time.now_ms = 1_120_000;
-        assert_eq!(board::Window::of(&late.time, 0, 5).hold_from_ms, None);
+        assert_eq!(
+            board::Window::of(&late.time, &on_time(), 5).hold_from_ms,
+            None
+        );
         let json = late.windows(5).json();
-        assert_eq!(json["windows"]["120"]["until_ms"], 1_120_000);
+        assert_eq!(json["windows"]["7"]["until_ms"], 1_120_000);
+        assert_eq!(json["default"]["until_ms"], 1_000_000);
         assert_eq!(
             json["settled_ms"], 1_000_000,
             "every clock has passed the contest time now less the latest start"
@@ -1439,6 +1459,56 @@ mod tests {
             late.windows(5).json()["settled_ms"],
             380_000,
             "a first solve after it could still be beaten by the late starter"
+        );
+    }
+
+    #[test]
+    fn extra_time_counts_and_is_held_with_the_rest_of_the_last_minutes() {
+        let mut c = contest();
+        let extra = ParticipantTime {
+            extra_ms: 100_000,
+            ..Default::default()
+        };
+        c.time = c.time.clone().with_bounds(0, 100_000, None);
+        c.time.now_ms = 1_050_000;
+        let theirs = board::Window::of(&c.time, &extra, 5);
+        assert_eq!(theirs.from_ms, 0);
+        assert_eq!(theirs.until_ms, 1_100_000);
+        assert_eq!(
+            theirs.hold_from_ms,
+            Some(700_000),
+            "the hold starts at the same contest time as everyone's"
+        );
+        // A first solve is not settled by extra time: their clock keeps
+        // pace with the contest's.
+        assert_eq!(c.windows(5).json()["settled_ms"], 1_050_000);
+    }
+
+    #[test]
+    fn a_contestant_paused_alone_holds_firsts_and_the_close() {
+        let mut c = contest();
+        let held = ParticipantTime {
+            pauses: vec![ContestPause {
+                started_ms: 400_000,
+                ended_ms: None,
+            }],
+            ..Default::default()
+        };
+        c.time = c.time.clone().with_bounds(0, 0, Some(400_000));
+        c.own_times = HashMap::from([(3, held.clone())]);
+        c.time.now_ms = 1_200_000;
+        let theirs = board::Window::of(&c.time, &held, 5);
+        assert_eq!(theirs.until_ms, 1_800_000);
+        assert_eq!(
+            c.windows(5).json()["settled_ms"],
+            400_000,
+            "nothing after their pause is settled while they are held"
+        );
+        assert!(
+            board::Window::of(&c.time, &on_time(), 5)
+                .hold_from_ms
+                .is_some(),
+            "the contest is still running for them"
         );
     }
 

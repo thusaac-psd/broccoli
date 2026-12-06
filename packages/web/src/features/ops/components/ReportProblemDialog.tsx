@@ -10,17 +10,61 @@ import {
   DialogHeader,
   DialogTitle,
   Label,
+  Switch,
   Textarea,
 } from '@broccoli/web-sdk/ui';
-import { MessageCircleQuestion, Paperclip } from 'lucide-react';
-import { useState } from 'react';
+import { ImageOff, MessageCircleQuestion, Paperclip } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { clientIssues } from '../client-issue-store';
-import { contestOfPage } from '../client-issues';
+import { contestOfPage, type Step } from '../client-issues';
+import { capturePage, toBase64 } from '../page-screenshot';
+import { StepList } from './StepList';
 
 const MESSAGE_MAX = 500;
+
+type Shot =
+  | { state: 'taking' }
+  | { state: 'taken'; blob: Blob; url: string }
+  | { state: 'failed' };
+
+/**
+ * The picture of the page and the steps that led to it, taken as the
+ * dialog opens, before the user does anything in it. The picture leaves
+ * the dialog out.
+ */
+function useAttachments(open: boolean) {
+  const [shot, setShot] = useState<Shot>({ state: 'taking' });
+  const [steps, setSteps] = useState<Step[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    setSteps(clientIssues.steps(performance.now()));
+    setShot({ state: 'taking' });
+    let url: string | undefined;
+    let cancelled = false;
+    capturePage().then(
+      (blob) => {
+        if (cancelled) return;
+        if (!blob) {
+          setShot({ state: 'failed' });
+          return;
+        }
+        url = URL.createObjectURL(blob);
+        setShot({ state: 'taken', blob, url });
+      },
+      () => {
+        if (!cancelled) setShot({ state: 'failed' });
+      },
+    );
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [open]);
+  return { shot, steps };
+}
 
 /**
  * A contestant tells the platform staff about a technical problem (a page
@@ -43,22 +87,20 @@ export function ReportProblemDialog({
   const pathname =
     typeof window === 'undefined' ? '/' : window.location.pathname;
   const contestId = contestOfPage(pathname);
-  const recentCount = open
-    ? clientIssues.recentEvents(performance.now()).length
-    : 0;
+  const { shot, steps } = useAttachments(open);
+  const [attachShot, setAttachShot] = useState(true);
 
   async function send() {
-    const report = clientIssues.report(
-      message.trim(),
-      pathname,
-      performance.now(),
-    );
+    const report = clientIssues.report(message.trim(), pathname, steps);
+    const screenshot =
+      attachShot && shot.state === 'taken' ? await toBase64(shot.blob) : null;
     const { error } = await apiClient.POST('/telemetry/issues', {
       body: {
         kind: report.kind,
         summary: report.summary,
         contest_id: contestId ?? null,
-        detail: { ...report.detail, recent: report.detail.recent ?? [] },
+        detail: { ...report.detail, steps: report.detail.steps ?? [] },
+        screenshot,
       },
     });
     if (error) {
@@ -71,6 +113,7 @@ export function ReportProblemDialog({
     }
     toast.success(t('report.sent'));
     setMessage('');
+    setAttachShot(true);
   }
 
   return (
@@ -99,10 +142,59 @@ export function ReportProblemDialog({
               onChange={(e) => setMessage(e.target.value)}
             />
           </fieldset>
-          <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <Paperclip className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            {t('report.attached', { count: recentCount })}
-          </p>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="report-screenshot" className="text-sm">
+                {t('report.screenshot.label')}
+              </Label>
+              <Switch
+                id="report-screenshot"
+                checked={attachShot && shot.state === 'taken'}
+                disabled={shot.state !== 'taken' || dialog.submitting}
+                onCheckedChange={setAttachShot}
+              />
+            </div>
+            {shot.state === 'taking' && (
+              <div
+                className="flex aspect-video max-h-40 w-full animate-pulse items-center justify-center rounded-md border bg-muted text-xs text-muted-foreground"
+                aria-live="polite"
+              >
+                {t('report.screenshot.taking')}
+              </div>
+            )}
+            {shot.state === 'taken' && attachShot && (
+              <img
+                src={shot.url}
+                alt={t('report.screenshot.alt')}
+                className="max-h-40 w-full rounded-md border object-contain object-top"
+              />
+            )}
+            {shot.state === 'failed' && (
+              <p className="flex items-center gap-2 text-xs text-muted-foreground">
+                <ImageOff className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {t('report.screenshot.failed')}
+              </p>
+            )}
+          </div>
+          <details className="group text-xs text-muted-foreground">
+            <summary className="flex cursor-pointer list-none items-start gap-2 [&::-webkit-details-marker]:hidden">
+              <Paperclip className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+              <span>
+                {t('report.attached', { count: steps.length })}{' '}
+                {steps.length > 0 && (
+                  <span className="text-primary underline-offset-2 group-open:hidden hover:underline">
+                    {t('report.steps.show')}
+                  </span>
+                )}
+              </span>
+            </summary>
+            {steps.length > 0 && (
+              <StepList
+                steps={steps}
+                className="mt-2 max-h-40 overflow-auto rounded-md bg-muted px-3 py-2 text-foreground"
+              />
+            )}
+          </details>
           {contestId !== undefined && (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
               <MessageCircleQuestion className="h-3.5 w-3.5" aria-hidden />

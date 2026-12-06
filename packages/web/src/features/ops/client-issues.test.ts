@@ -8,6 +8,8 @@ import {
   OFFLINE_REPORT_MS,
   PENDING_LIMIT,
   RESEND_AFTER_MS,
+  STEPS,
+  STEPS_WINDOW_MS,
 } from './client-issues.ts';
 
 test('a request reads as its method and path, numbers made ids, base and query dropped', () => {
@@ -68,16 +70,47 @@ test('a blip shorter than the threshold is not a lost connection', () => {
   assert.equal(t.takePending().length, 0);
 });
 
-test('a report attaches what the browser ran into, the latest first', () => {
+test('a report attaches the steps that led up to it, oldest first', () => {
   const t = new ClientIssueTracker();
-  t.requestSettled('GET /a', null, '/p', 0);
-  t.crashed('boom', undefined, '/p', 3000);
-  const report = t.report('it froze', '/p', 10_000);
+  t.navigated('/problems/1', 0);
+  t.navigated('/problems/1', 500);
+  t.clicked({ kind: 'field', label: 'Message' }, 1000);
+  t.clicked({ kind: 'click', label: 'Submit' }, 2000);
+  t.requestSettled('POST /a', 422, '/p', 2100);
+  t.requestSettled('GET /b', 200, '/p', 2200);
+  t.requestSettled('GET /a', null, '/p', 3000);
+  t.requestSettled('GET /a', null, '/p', 4000);
+  t.crashed('boom', undefined, '/p', 5000);
+  const report = t.report('it froze', '/p', t.steps(10_000));
   assert.equal(report.kind, 'report');
-  assert.deepEqual(report.detail.recent, [
-    { kind: 'crash', summary: 'boom', secs_ago: 7 },
-    { kind: 'request_failed', summary: 'GET /a', secs_ago: 10 },
+  assert.deepEqual(report.detail.steps, [
+    { kind: 'navigate', label: '/problems/1', secs_ago: 10 },
+    { kind: 'field', label: 'Message', secs_ago: 9 },
+    { kind: 'click', label: 'Submit', secs_ago: 8 },
+    { kind: 'request_failed', label: 'POST /a', status: 422, secs_ago: 8 },
+    {
+      kind: 'request_failed',
+      label: 'GET /a',
+      status: null,
+      times: 2,
+      secs_ago: 6,
+    },
+    { kind: 'crash', label: 'boom', secs_ago: 5 },
   ]);
+});
+
+test('steps are kept only so long, so many, and never past the user', () => {
+  const t = new ClientIssueTracker();
+  t.navigated('/old', 0);
+  for (let i = 0; i < STEPS + 5; i++) {
+    t.clicked({ kind: 'click', label: `b${i}` }, STEPS_WINDOW_MS + i);
+  }
+  const steps = t.steps(STEPS_WINDOW_MS + 100);
+  assert.equal(steps.length, STEPS);
+  assert.equal(steps.at(-1)?.label, `b${STEPS + 4}`);
+  assert.ok(steps.every((s) => s.label !== '/old'));
+  t.forgetSteps();
+  assert.deepEqual(t.steps(STEPS_WINDOW_MS + 100), []);
 });
 
 test('issues the server did not take are given back, ahead of newer ones and within the limit', () => {

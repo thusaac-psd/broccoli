@@ -15,17 +15,21 @@ use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use std::collections::HashMap;
+
 use broccoli_server_sdk::contest::{
-    ContestTime, contest_time_sql, instant_ms_sql, participant_elapsed_ms_sql, standing_result,
+    ContestTime, ContestTimeRow, contest_time_sql, instant_ms_sql, participant_elapsed_ms_sql,
+    participant_times, standing_result,
 };
-use broccoli_server_sdk::types::{ContestClock, ContestPauses};
+use broccoli_server_sdk::types::ParticipantTime;
 
 /// When a solve earns a balloon and when it is held, on a contestant's own
 /// clock as of the database's now: solves from their start until their end
-/// (moved by every pause after their start) count, and ones from
-/// `hold_from_ms` on are held until the contest closes for its latest
-/// starter. [`solves`] reads one per start offset ([`Windows`]) as `$2`, so a
-/// pause moves the queue with the contest.
+/// (their extra time included, moved by every pause after their start, the
+/// contest's and their own) count, and ones from `hold_from_ms` on are held
+/// until the contest closes for its last contestant. [`solves`] reads one per
+/// contestant timed apart and one for everyone else ([`Windows`]) as `$2`, so
+/// a pause moves the queue with the contest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Window {
     pub from_ms: i64,
@@ -35,68 +39,81 @@ pub struct Window {
 }
 
 impl Window {
-    /// The window at `time` of a contestant who starts
-    /// `start_offset_seconds` late, holding the last `hold_minutes` minutes
-    /// of their own contest time.
-    pub fn of(time: &ContestTime, start_offset_seconds: i32, hold_minutes: i32) -> Self {
-        let own = time.with_offset(i64::from(start_offset_seconds) * 1000);
-        let closes_ms = time.clock.end_at_ms(time.now_ms) + time.latest_start_offset_ms;
+    /// The window at `time` of a contestant with their own time `own`,
+    /// holding solves from the last `hold_minutes` minutes of the contest's
+    /// length on their clock: extra time is held too.
+    pub fn of(time: &ContestTime, own: &ParticipantTime, hold_minutes: i32) -> Self {
+        let theirs = time.for_participant(own);
         Window {
-            from_ms: own.clock.start_ms,
-            until_ms: own.clock.end_at_ms(time.now_ms),
-            hold_from_ms: hold_opens_ms(&own, hold_minutes).filter(|_| time.now_ms < closes_ms),
+            from_ms: theirs.clock.start_ms,
+            until_ms: theirs.clock.end_at_ms(time.now_ms),
+            hold_from_ms: hold_opens_ms(&theirs, time.clock.duration_ms(), hold_minutes)
+                .filter(|_| time.now_ms < time.closes_at_ms()),
         }
     }
 }
 
-/// The [`Window`] of every start offset in a contest, and the contest time
-/// every contestant's own clock has passed (`ContestTime::settled_elapsed_ms`),
-/// as the JSON object [`solves`] reads: `{"settled_ms": .., "windows": {..}}`,
-/// the windows keyed by the offset in seconds.
+/// The [`Window`] of everyone on the contest's clock and of each contestant
+/// timed apart from it, and the contest time every contestant's own clock has
+/// passed (`ContestTime::settled_elapsed_ms`), as the JSON object [`solves`]
+/// reads: `{"settled_ms": .., "default": {..}, "windows": {..}}`, the
+/// windows keyed by user id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Windows {
     settled_ms: i64,
-    by_offset: Vec<(i32, Window)>,
+    default: Window,
+    by_user: Vec<(i32, Window)>,
 }
 
 impl Windows {
-    pub fn of(time: &ContestTime, start_offsets: &[i32], hold_minutes: i32) -> Self {
+    pub fn of(
+        time: &ContestTime,
+        own_times: &HashMap<i32, ParticipantTime>,
+        hold_minutes: i32,
+    ) -> Self {
+        let mut by_user: Vec<(i32, Window)> = own_times
+            .iter()
+            .map(|(user_id, own)| (*user_id, Window::of(time, own, hold_minutes)))
+            .collect();
+        by_user.sort_by_key(|(user_id, _)| *user_id);
         Windows {
             settled_ms: time.settled_elapsed_ms(),
-            by_offset: start_offsets
-                .iter()
-                .map(|&offset| (offset, Window::of(time, offset, hold_minutes)))
-                .collect(),
+            default: Window::of(time, &ParticipantTime::default(), hold_minutes),
+            by_user,
         }
     }
 
     pub(crate) fn json(&self) -> Value {
         let windows: serde_json::Map<String, Value> = self
-            .by_offset
+            .by_user
             .iter()
-            .map(|(offset, w)| {
+            .map(|(user_id, w)| {
                 (
-                    offset.to_string(),
+                    user_id.to_string(),
                     serde_json::to_value(w).unwrap_or(Value::Null),
                 )
             })
             .collect();
-        serde_json::json!({ "settled_ms": self.settled_ms, "windows": windows })
+        serde_json::json!({
+            "settled_ms": self.settled_ms,
+            "default": serde_json::to_value(self.default).unwrap_or(Value::Null),
+            "windows": windows,
+        })
     }
 }
 
-/// The wall instant, epoch milliseconds, the last `hold_minutes` minutes of
-/// contest time begin, as known at `time`; `None` without a hold window.
-pub fn hold_opens_ms(time: &ContestTime, hold_minutes: i32) -> Option<i64> {
-    (hold_minutes > 0)
-        .then(|| time.wall_ms(time.clock.duration_ms() - i64::from(hold_minutes) * 60_000))
+/// The wall instant, epoch milliseconds, at which the clock of `time` reaches
+/// the last `hold_minutes` minutes of a contest `duration_ms` long, as known
+/// at `time`; `None` without a hold window.
+pub fn hold_opens_ms(time: &ContestTime, duration_ms: i64, hold_minutes: i32) -> Option<i64> {
+    (hold_minutes > 0).then(|| time.wall_ms(duration_ms - i64::from(hold_minutes) * 60_000))
 }
 
 /// The solves of contest `$1` that earn a balloon, as relation `eligible`
 /// (`user_id`, `problem_id`, `submission_id`, `solved_at`, `held`), and the
 /// first solve of each problem as `firsts`, behind relation `c` (the contest).
-/// `$2` is the contest's [`Windows`] as JSON, read by each contestant's start
-/// offset.
+/// `$2` is the contest's [`Windows`] as JSON, read by each contestant's user
+/// id, or its default for everyone timed as the contest.
 ///
 /// A solve counts when the contestant is enrolled, their account is active,
 /// the problem is still in the contest, and the submission was made between
@@ -113,7 +130,7 @@ pub fn solves() -> String {
     let standing = standing_result("s");
     let made = instant_ms_sql("s.created_at");
     let solved = instant_ms_sql("so.solved_at");
-    let elapsed = participant_elapsed_ms_sql("c", "cu.start_offset_seconds", "s.created_at");
+    let elapsed = participant_elapsed_ms_sql("c", "cu", "s.created_at");
     format!(
         "\
 c AS (SELECT * FROM contest WHERE id = $1), \
@@ -124,7 +141,8 @@ solves AS ( \
   FROM submission s \
   CROSS JOIN c \
   JOIN contest_user cu ON cu.contest_id = c.id AND cu.user_id = s.user_id \
-  CROSS JOIN LATERAL (SELECT $2::jsonb -> 'windows' -> cu.start_offset_seconds::text AS win) w \
+  CROSS JOIN LATERAL (SELECT COALESCE($2::jsonb -> 'windows' -> cu.user_id::text, \
+                                      $2::jsonb -> 'default') AS win) w \
   WHERE s.contest_id = c.id AND s.verdict = 'Accepted' AND {standing} \
     AND {made} >= (w.win->>'from_ms')::bigint \
     AND {made} < (w.win->>'until_ms')::bigint \
@@ -169,9 +187,9 @@ pub struct ContestRow {
     pub id: i32,
     pub title: String,
     pub time: ContestTime,
-    /// Every start offset in the contest, in seconds: `[0]` when everyone
-    /// starts together.
-    pub start_offsets: Vec<i32>,
+    /// The own time of every contestant timed apart from the contest, by
+    /// user id: empty while everyone is on its clock.
+    pub own_times: HashMap<i32, ParticipantTime>,
 }
 
 impl ContestRow {
@@ -182,45 +200,36 @@ impl ContestRow {
 
     /// The contest's [`Windows`] holding the last `hold_minutes` minutes.
     pub fn windows(&self, hold_minutes: i32) -> Windows {
-        Windows::of(&self.time, &self.start_offsets, hold_minutes)
+        Windows::of(&self.time, &self.own_times, hold_minutes)
     }
 }
 
-/// The contest `contest_id` and its clock, in one statement.
+/// The contest `contest_id`, its clock and its contestants' own times, in two
+/// statements (the second reads only contestants timed apart).
 pub fn contest(host: &Host, contest_id: i32) -> Result<Option<ContestRow>, SdkError> {
     #[derive(Deserialize)]
     struct Row {
         id: i32,
         title: String,
-        start_ms: i64,
-        end_ms: i64,
-        now_ms: i64,
-        pauses: ContestPauses,
-        latest_start_offset_seconds: i64,
-        start_offsets: Vec<i32>,
+        #[serde(flatten)]
+        time: ContestTimeRow,
     }
     let mut p = Params::new();
     let id = p.bind(contest_id);
     let sql = format!(
-        "SELECT c.id, c.title, t.start_ms, t.end_ms, t.now_ms, t.pauses, \
-                t.latest_start_offset_seconds, \
-                CASE WHEN c.max_start_offset_seconds = 0 THEN '[0]'::jsonb \
-                     ELSE (SELECT COALESCE(jsonb_agg(DISTINCT cu.start_offset_seconds), '[0]'::jsonb) \
-                           FROM contest_user cu WHERE cu.contest_id = c.id) END AS start_offsets \
-         FROM contest c, ({}) t \
+        "SELECT c.id, c.title, t.* FROM contest c, ({}) t \
          WHERE c.id = {id} AND c.deleted_at IS NULL",
         contest_time_sql(&id)
     );
     let row: Option<Row> = host.db.query_one_with_args(&sql, &p.into_args())?;
-    Ok(row.map(|r| ContestRow {
+    let Some(r) = row else {
+        return Ok(None);
+    };
+    Ok(Some(ContestRow {
         id: r.id,
         title: r.title,
-        time: ContestTime::new(
-            ContestClock::new(r.start_ms, r.end_ms, r.pauses.0),
-            r.now_ms,
-            r.latest_start_offset_seconds * 1000,
-        ),
-        start_offsets: r.start_offsets,
+        time: r.time.time(),
+        own_times: participant_times(host, contest_id)?,
     }))
 }
 

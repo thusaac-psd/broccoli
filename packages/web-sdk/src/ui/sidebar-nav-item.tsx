@@ -28,7 +28,7 @@ export interface SidebarNavItemProps {
 const BADGE_TONE = {
   // The base badge darkens its text on a hovered or active row, which reads
   // black on these colours, so the foreground is pinned.
-  news: 'bg-primary text-primary-foreground peer-hover/menu-button:text-primary-foreground peer-data-[active=true]/menu-button:text-primary-foreground',
+  news: 'bg-primary-solid text-primary-solid-foreground peer-hover/menu-button:text-primary-solid-foreground peer-data-[active=true]/menu-button:text-primary-solid-foreground',
   alert:
     'bg-destructive text-destructive-foreground peer-hover/menu-button:text-destructive-foreground peer-data-[active=true]/menu-button:text-destructive-foreground',
 } as const;

@@ -213,14 +213,15 @@ export function pollTarget(entry: SubmissionEntry): PollTarget | null {
  * The codes of a refusal that says the page's view of what is open is stale.
  * A plugin the work needs is out (its contest type's, its evaluator, its
  * checker, its language's): disabled, loaded on no server or not on this
- * one, or not answering. Or the contest is paused. Whatever the page shows
- * of what is open (the contest's pause or outage, the problem's closed
- * languages, the registries) is read again.
+ * one, or not answering. Or the contest, or the contestant alone, is
+ * paused. Whatever the page shows of what is open (a pause or outage, the
+ * problem's closed languages, the registries) is read again.
  */
 const STALE_VIEW_REFUSALS: ReadonlySet<string> = new Set([
   'CONTEST_PAUSED',
   'CONTEST_TYPE_DISABLED',
   'CONTEST_TYPE_UNAVAILABLE',
+  'PARTICIPANT_PAUSED',
   'PLUGIN_DISABLED',
   'PLUGIN_NOT_LOADED',
   'PLUGIN_NOT_LOADED_HERE',

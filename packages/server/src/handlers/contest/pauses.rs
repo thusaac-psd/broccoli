@@ -17,19 +17,13 @@ use crate::extractors::path::AppPath;
 use crate::models::contest::*;
 use crate::state::AppState;
 use crate::utils::contest::{
-    ContestPhase, clock, contest_phase, find_contest, follows_contest_clock,
+    ContestPhase, clock, contest_phase, find_contest, follows_contest_clock, to_ms,
 };
 
 use super::find_contest_for_update;
 
 /// The longest reason a pause keeps, in characters.
 const MAX_REASON_CHARS: usize = 500;
-
-/// `at`, to the millisecond: the precision the contest row's copy of its
-/// pauses keeps (migration m0038), so the row and the table agree exactly.
-fn to_ms(at: DateTime<Utc>) -> DateTime<Utc> {
-    at - chrono::Duration::nanoseconds(i64::from(at.timestamp_subsec_nanos() % 1_000_000))
-}
 
 fn pause_response(m: contest_pause::Model) -> ContestPauseResponse {
     ContestPauseResponse {

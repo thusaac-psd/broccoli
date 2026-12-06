@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
   Input,
   Label,
+  NumberInput,
   QueryErrorState,
   Select,
   SelectContent,
@@ -236,26 +237,28 @@ export function ProblemForm({
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="space-y-2">
           <Label htmlFor="problem-time">{t('admin.field.timeLimit')}</Label>
-          <Input
+          <NumberInput
             id="problem-time"
-            type="number"
+            integer
             min={1}
             max={30000}
+            step={100}
+            unit={t('admin.unit.ms')}
             value={data.timeLimit}
-            onChange={(e) => handleTimeLimitChange(Number(e.target.value))}
-            required
+            onChange={(v) => handleTimeLimitChange(v ?? 1)}
           />
         </div>
         <div className="space-y-2">
           <Label htmlFor="problem-memory">{t('admin.field.memoryLimit')}</Label>
-          <Input
+          <NumberInput
             id="problem-memory"
-            type="number"
+            integer
             min={1}
             max={1048576}
+            step={1024}
+            unit={t('admin.unit.kb')}
             value={data.memoryLimit}
-            onChange={(e) => handleMemoryLimitChange(Number(e.target.value))}
-            required
+            onChange={(v) => handleMemoryLimitChange(v ?? 1)}
           />
         </div>
       </div>

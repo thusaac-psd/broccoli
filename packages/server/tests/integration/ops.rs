@@ -406,7 +406,11 @@ mod client_issues {
             "kind": "report",
             "summary": "My screen froze",
             "contest_id": 424_242,
-            "detail": {"recent": [{"kind": "request_failed", "summary": "Submitting failed", "secs_ago": 4}]},
+            "detail": {"steps": [
+                {"kind": "navigate", "label": "/problems/1", "secs_ago": 9},
+                {"kind": "click", "label": "Submit", "secs_ago": 5},
+                {"kind": "request_failed", "label": "POST /problems/:id/submissions", "status": 502, "times": 2, "secs_ago": 4},
+            ]},
         });
         let res = app
             .post_with_token(routes::TELEMETRY_ISSUES, &report, &contestant)
@@ -432,7 +436,12 @@ mod client_issues {
         assert_eq!(report["summary"], "My screen froze");
         assert_eq!(report["user"]["username"], "ops_ci_c");
         assert_eq!(report["contest_id"], serde_json::Value::Null);
-        assert_eq!(report["detail"]["recent"][0]["secs_ago"], 4);
+        let steps = &report["detail"]["steps"];
+        assert_eq!(steps[0]["kind"], "navigate");
+        assert_eq!(steps[1]["label"], "Submit");
+        assert_eq!(steps[2]["status"], 502);
+        assert_eq!(steps[2]["times"], 2);
+        assert_eq!(report["has_screenshot"], false);
         let failed = issues
             .iter()
             .find(|i| i["kind"] == "request_failed")
@@ -467,6 +476,111 @@ mod client_issues {
             .await;
         let open = res.body["issues"].as_array().unwrap();
         assert!(open.iter().all(|i| i["kind"] != "report"), "{open:?}");
+    }
+
+    /// The bytes of a PNG as far as the server reads them: its signature.
+    fn png() -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend((0..200u8).collect::<Vec<_>>());
+        png
+    }
+
+    fn base64(bytes: &[u8]) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
+    fn screenshot_url(id: i64) -> String {
+        format!("{}/{id}/screenshot", routes::SYSTEM_CLIENT_ISSUES)
+    }
+
+    #[tokio::test]
+    async fn a_report_carries_a_screenshot_only_staff_see() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("ops_shot_a", "pass1234", "admin")
+            .await;
+        let contestant = app
+            .create_user_with_role("ops_shot_c", "pass1234", "contestant")
+            .await;
+        for (summary, screenshot) in [
+            ("With a picture", json!(base64(&png()))),
+            ("Without one", json!(null)),
+        ] {
+            let res = app
+                .post_with_token(
+                    routes::TELEMETRY_ISSUES,
+                    &json!({"kind": "report", "summary": summary, "screenshot": screenshot}),
+                    &contestant,
+                )
+                .await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+        let res = app
+            .get_with_token(routes::SYSTEM_CLIENT_ISSUES, &admin)
+            .await;
+        let issues = res.body["issues"].as_array().unwrap();
+        let id_of = |summary: &str| {
+            let issue = issues.iter().find(|i| i["summary"] == summary).unwrap();
+            (
+                issue["id"].as_i64().unwrap(),
+                issue["has_screenshot"].clone(),
+            )
+        };
+        let (with, has) = id_of("With a picture");
+        assert_eq!(has, true);
+        let (without, has) = id_of("Without one");
+        assert_eq!(has, false);
+
+        let res = app
+            .client
+            .get(app.url(&screenshot_url(with)))
+            .header("Authorization", format!("Bearer {admin}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.headers()["content-type"], "image/png");
+        assert_eq!(res.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(res.bytes().await.unwrap().as_ref(), png().as_slice());
+
+        let res = app.get_with_token(&screenshot_url(without), &admin).await;
+        assert_eq!(res.status, 404, "{}", res.text);
+        let res = app.get_with_token(&screenshot_url(with), &contestant).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+    }
+
+    #[tokio::test]
+    async fn only_a_report_attaches_a_screenshot_and_only_a_small_image() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_shot_x", "pass1234", "contestant")
+            .await;
+        let mut too_big = png();
+        too_big.resize(1024 * 1024 + 1, 0);
+        for (why, body) in [
+            (
+                "not base64",
+                json!({"kind": "report", "summary": "x", "screenshot": "not base64!"}),
+            ),
+            (
+                "not an image",
+                json!({"kind": "report", "summary": "x", "screenshot": base64(b"<svg onload=alert(1)>")}),
+            ),
+            (
+                "over 1 MiB",
+                json!({"kind": "report", "summary": "x", "screenshot": base64(&too_big)}),
+            ),
+            (
+                "not a report",
+                json!({"kind": "crash", "summary": "x", "screenshot": base64(&png())}),
+            ),
+        ] {
+            let res = app
+                .post_with_token(routes::TELEMETRY_ISSUES, &body, &contestant)
+                .await;
+            assert_eq!(res.status, 400, "{why}: {}", res.text);
+        }
     }
 
     #[tokio::test]

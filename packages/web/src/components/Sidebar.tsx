@@ -1,4 +1,4 @@
-import { useApiClient } from '@broccoli/web-sdk/api';
+import { parseApiError, useApiClient } from '@broccoli/web-sdk/api';
 import {
   signInPath,
   useAuth,
@@ -216,7 +216,7 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const unseenNotices = useUnseenNoticeCount(contestId);
 
-  const { data: contestData } = useQuery({
+  const { data: contestData, error: contestError } = useQuery({
     queryKey: ['contest', contestId],
     enabled: authReady && !!contestId && !contestTitle,
     queryFn: async () => {
@@ -235,7 +235,11 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   const problemsQuery = useContestProblems(contestId);
   const problems = problemsQuery.data;
 
-  if (!contestId) return <></>;
+  // A contest that does not exist (an old link to a deleted one) has no
+  // pages to list: the page itself says so.
+  if (!contestId || parseApiError(contestError)?.code === 'NOT_FOUND') {
+    return <></>;
+  }
 
   return (
     <>

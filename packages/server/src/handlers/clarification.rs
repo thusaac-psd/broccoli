@@ -51,7 +51,10 @@ use crate::extractors::path::AppPath;
 use crate::models::clarification::*;
 use crate::services::shared_reads::{self, Kept, Unserved};
 use crate::state::AppState;
-use crate::utils::contest::{find_contest, require_contest_participant, require_contest_started};
+use crate::utils::contest::{
+    find_contest, own_start_pending, require_contest_participant, require_contest_started,
+    require_own_start,
+};
 use crate::utils::rate_limit;
 use crate::utils::soft_delete::{SoftDeletable, find_active_child};
 use crate::visibility::{Action, Resource, ResourceScope, Subject, VisibilityKernel};
@@ -304,6 +307,7 @@ pub async fn list_clarifications(
     // the same 404 as an unreachable one.
     let contest = find_contest(&state.db, contest_id).await?;
     let scope = ResourceScope::ContestType(contest.contest_type.clone());
+    let pending = own_start_pending(&state.db, &auth_user, &contest, state.clock.now()).await?;
     kernel.know_contest(contest);
     if kernel
         .decide(Action::Read, Resource::Contest(contest_id))
@@ -311,6 +315,13 @@ pub async fn list_clarifications(
         .is_denied()
     {
         return Err(AppError::NotFound("Contest not found".into()));
+    }
+    // A contestant who starts late reads none of the contest's
+    // clarifications or announcements before their own start, and cannot
+    // ask one, so they have none of their own yet.
+    if pending {
+        let etag = list_etag(auth_user.user_id, |_| {});
+        return Ok(tagged_list(&etag, if_none_match, std::iter::empty()));
     }
 
     // Every participant polls this list. Where no plugin may narrow what a
@@ -658,6 +669,9 @@ pub async fn create_clarification(
     if !is_admin {
         let contest = find_contest(&state.db, contest_id).await?;
         require_contest_participant(&state.db, &auth_user, &contest).await?;
+        // A contestant who starts late asks nothing before their own start,
+        // as they read nothing of the contest before it.
+        require_own_start(&state.db, &auth_user, &contest, state.clock.now()).await?;
         // Before the start nobody but staff names a problem: which ids the
         // contest holds is as hidden as the problems themselves, and a
         // found-or-not answer would reveal it.

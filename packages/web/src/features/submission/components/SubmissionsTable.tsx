@@ -518,7 +518,7 @@ function SelectionCheckbox({
       aria-label={ariaLabel}
       className={`h-5 w-5 p-0 ${
         showChecked || showMixed
-          ? 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground'
+          ? 'border-primary bg-primary-solid text-primary-solid-foreground hover:bg-primary-solid/90 hover:text-primary-solid-foreground'
           : 'border-input bg-background'
       }`}
       onClick={(e) => {

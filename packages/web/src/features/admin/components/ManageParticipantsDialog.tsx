@@ -17,8 +17,8 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
+  BulkActionBar,
   Button,
-  type ConfirmOptions,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -27,6 +27,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   Input,
   Label,
   PaginatedList,
@@ -47,7 +51,10 @@ import {
 } from '@tanstack/react-query';
 import {
   Armchair,
+  ArrowLeft,
   Check,
+  ChevronDown,
+  Clock,
   Download,
   FileSpreadsheet,
   Search,
@@ -60,6 +67,12 @@ import {
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import {
+  AdjustTimeDialog,
+  type ParticipantTime,
+  ParticipantTimeCell,
+  TimeLogTab,
+} from '@/features/admin/components/ParticipantTime';
 import {
   BulkUsersError,
   bulkUsersProblem,
@@ -148,7 +161,7 @@ async function fetchUsersNamed(apiClient: ApiClient, usernames: string[]) {
 
 // -- Enrolled Participants Tab --
 
-type RosterItem = ParticipantItem & { start_offset_seconds?: number | null };
+type RosterItem = ParticipantItem & { time?: ParticipantTime | null };
 
 async function fetchRoster(
   apiClient: ApiClient,
@@ -169,102 +182,13 @@ async function fetchRoster(
   return data;
 }
 
-/**
- * A participant's start offset, edited in place: the minutes they start
- * late, set on Enter or when the field loses focus after a confirmation,
- * dropped on Escape. The server refuses a change once the participant has
- * submitted or run code, or once the contest has ended.
- */
-function StartOffsetCell({
-  contestId,
-  participant,
-  confirm,
-  onSaved,
+function EnrolledTab({
+  contest,
+  toolbar,
 }: {
-  contestId: number;
-  participant: RosterItem;
-  confirm: (options: ConfirmOptions) => void;
-  onSaved: () => void;
+  contest: ContestSummary;
+  toolbar: React.ReactNode;
 }) {
-  const { t } = useTranslation();
-  const apiClient = useApiClient();
-  const minutes = Math.round((participant.start_offset_seconds ?? 0) / 60);
-  const [draft, setDraft] = useState<string | null>(null);
-
-  function save(value: string) {
-    setDraft(null);
-    const next = Math.round(Number(value));
-    if (!Number.isFinite(next) || next < 0 || next === minutes) {
-      return;
-    }
-    confirm({
-      title: t('admin.participants.startOffsetConfirm', {
-        username: participant.username,
-        minutes: String(next),
-      }),
-      description: t('admin.participants.startOffsetConfirmHint'),
-      confirmLabel: t('admin.participants.startOffsetSave'),
-      failureMessage: t('toast.participant.startOffsetError'),
-      onConfirm: async () => {
-        const { error } = await apiClient.PUT(
-          '/contests/{id}/participants/{user_id}/start-offset',
-          {
-            params: { path: { id: contestId, user_id: participant.user_id } },
-            body: { start_offset_seconds: next * 60 },
-          },
-        );
-        if (error) throw error;
-        onSaved();
-      },
-    });
-  }
-
-  const label = t('admin.participants.startOffsetEdit', {
-    username: participant.username,
-  });
-  if (draft !== null) {
-    return (
-      <Input
-        autoFocus
-        aria-label={label}
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={1440}
-        step={1}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => save(draft)}
-        onKeyDown={(e) => {
-          // The confirmation takes focus as it opens: without
-          // preventDefault the same Enter would press its first button.
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            save(draft);
-          }
-          if (e.key === 'Escape') setDraft(null);
-        }}
-        className="h-7 w-20 text-sm tabular-nums"
-      />
-    );
-  }
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={() => setDraft(String(minutes))}
-      className="rounded px-1.5 py-0.5 tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-    >
-      {minutes > 0
-        ? t('admin.participants.startOffsetMinutes', {
-            minutes: String(minutes),
-          })
-        : '—'}
-    </button>
-  );
-}
-
-function EnrolledTab({ contest }: { contest: ContestSummary }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -272,11 +196,26 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
   // Under the contest's participants, so whatever changes them (a seat, a
   // seat plan, an enrollment) refreshes the roster.
   const rosterKey = ['contest-participants', contest.id, 'roster'] as const;
+  // Rows picked for a change to many contestants' time, kept across pages.
+  const [selected, setSelected] = useState<Map<number, RosterItem>>(
+    () => new Map(),
+  );
+  const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
 
   const refresh = () => {
     void queryClient.invalidateQueries({
       queryKey: ['contest-participants', contest.id],
     });
+  };
+
+  /** The roster rows on the pages already fetched, by user id. */
+  const rosterRows = () => {
+    const rows = new Map<number, RosterItem>();
+    for (const [, page] of queryClient.getQueriesData<{ data: RosterItem[] }>({
+      queryKey: rosterKey,
+    }))
+      for (const row of page?.data ?? []) rows.set(row.user_id, row);
+    return rows;
   };
 
   function handleRemove(userId: number, username: string) {
@@ -329,15 +268,13 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
       ),
     },
     {
-      accessorKey: 'start_offset_seconds',
-      header: t('admin.participants.startOffset'),
-      sortKey: 'start_offset_seconds',
+      id: 'time',
+      header: t('admin.participants.time.column'),
+      sortKey: 'extra_seconds',
       cell: ({ row }) => (
-        <StartOffsetCell
-          contestId={contest.id}
+        <ParticipantTimeCell
           participant={row.original}
-          confirm={confirm}
-          onSaved={refresh}
+          onAdjust={() => setAdjusting([row.original])}
         />
       ),
     },
@@ -376,13 +313,70 @@ function EnrolledTab({ contest }: { contest: ContestSummary }) {
       <DataTable
         columns={columns}
         queryKey={rosterKey}
-        fetchFn={(api, params) => fetchRoster(api, contest.id, params)}
+        fetchFn={async (api, params) => {
+          const page = await fetchRoster(api, contest.id, params);
+          // A picked row keeps the time it was picked with up to date.
+          setSelected((prev) => {
+            if (prev.size === 0) return prev;
+            const next = new Map(prev);
+            for (const row of page.data)
+              if (next.has(row.user_id)) next.set(row.user_id, row);
+            return next;
+          });
+          return page;
+        }}
+        selection={{
+          getRowId: (row) => row.user_id,
+          selected: new Set(selected.keys()),
+          onSelectedChange: (ids) => {
+            setSelected((prev) => {
+              const next = new Map<number, RosterItem>();
+              for (const id of ids) {
+                const row =
+                  prev.get(Number(id)) ?? rosterRows().get(Number(id));
+                if (row) next.set(Number(id), row);
+              }
+              return next;
+            });
+          },
+        }}
+        rowLabel={(row) => row.username}
+        bulkBar={
+          selected.size > 0 ? (
+            <BulkActionBar
+              selectedCount={selected.size}
+              onClear={() => setSelected(new Map())}
+            >
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAdjusting([...selected.values()])}
+              >
+                <Clock className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.participants.time.adjustSelected')}
+              </Button>
+            </BulkActionBar>
+          ) : null
+        }
         searchable
         searchPlaceholder={t('admin.participants.searchEnrolled')}
         defaultPerPage={20}
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
         emptyMessage={t('admin.participants.empty')}
+        toolbar={toolbar}
+      />
+      <AdjustTimeDialog
+        contestId={contest.id}
+        participants={adjusting ?? []}
+        open={adjusting !== null}
+        onOpenChange={(open) => {
+          if (!open) setAdjusting(null);
+        }}
+        onDone={() => {
+          setSelected(new Map());
+          refresh();
+        }}
       />
       {confirmDialog}
     </>
@@ -1807,7 +1801,85 @@ function SeatsTab({
 
 // -- Main Dialog --
 
+/**
+ * What the dialog opens on: the participant list, or one of the ways to
+ * change it. The list is the only view; adding, importing and seating are
+ * actions taken from it, each opened in place with a way back.
+ */
 export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
+type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled'>;
+type ParticipantsView = 'participants' | 'time';
+
+const actionOf = (tab: ParticipantsTab): ParticipantsAction | null =>
+  tab === 'enrolled' ? null : tab;
+
+const ADD_ACTIONS = [
+  {
+    action: 'add',
+    icon: Search,
+    label: 'admin.participants.action.add',
+    hint: 'admin.participants.action.addHint',
+  },
+  {
+    action: 'bulk',
+    icon: Upload,
+    label: 'admin.participants.action.bulk',
+    hint: 'admin.participants.action.bulkHint',
+  },
+  {
+    action: 'csv',
+    icon: FileSpreadsheet,
+    label: 'admin.participants.action.csv',
+    hint: 'admin.participants.action.csvHint',
+  },
+] as const;
+
+const ACTION_TITLE = {
+  add: 'admin.participants.action.add',
+  bulk: 'admin.participants.action.bulk',
+  csv: 'admin.participants.action.csv',
+  seats: 'admin.participants.action.seats',
+} as const satisfies Record<ParticipantsAction, string>;
+
+function ParticipantActions({
+  onPick,
+}: {
+  onPick: (action: ParticipantsAction) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={() => onPick('seats')}>
+        <Armchair className="mr-1.5 h-4 w-4" />
+        {t('admin.participants.action.seats')}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="sm">
+            <UserPlus className="mr-1.5 h-4 w-4" />
+            {t('admin.participants.action.addMenu')}
+            <ChevronDown className="ml-1 h-4 w-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-72">
+          {ADD_ACTIONS.map(({ action, icon: Icon, label, hint }) => (
+            <DropdownMenuItem
+              key={action}
+              className="items-start gap-3 py-2"
+              onSelect={() => onPick(action)}
+            >
+              <Icon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="flex flex-col gap-0.5">
+                <span className="font-medium">{t(label)}</span>
+                <span className="text-xs text-muted-foreground">{t(hint)}</span>
+              </span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  );
+}
 
 export function ManageParticipantsDialog({
   contest,
@@ -1818,12 +1890,15 @@ export function ManageParticipantsDialog({
   contest: ContestSummary;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The tab the dialog opens on. */
+  /** What the dialog opens on. */
   initialTab?: ParticipantsTab;
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
-  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [action, setAction] = useState<ParticipantsAction | null>(() =>
+    actionOf(initialTab),
+  );
+  const [view, setView] = useState<ParticipantsView>('participants');
   const [unsavedCredentials, setUnsavedCredentials] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   const requestOpenChange = (next: boolean) => {
@@ -1851,7 +1926,8 @@ export function ManageParticipantsDialog({
 
   useEffect(() => {
     if (open) {
-      setActiveTab(initialTab);
+      setAction(actionOf(initialTab));
+      setView('participants');
     }
   }, [open, initialTab]);
 
@@ -1859,7 +1935,22 @@ export function ManageParticipantsDialog({
     <Dialog open={open} onOpenChange={requestOpenChange}>
       <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col">
         <DialogHeader>
-          <DialogTitle>{t('admin.participants.title')}</DialogTitle>
+          <div className="flex items-center gap-2">
+            {action && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="-ml-2 h-8 w-8"
+                aria-label={t('admin.participants.backToList')}
+                onClick={() => setAction(null)}
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Button>
+            )}
+            <DialogTitle>
+              {action ? t(ACTION_TITLE[action]) : t('admin.participants.title')}
+            </DialogTitle>
+          </div>
           <DialogDescription>{contest.title}</DialogDescription>
         </DialogHeader>
 
@@ -1868,81 +1959,56 @@ export function ManageParticipantsDialog({
           failure={t('admin.participants.loadFailed')}
         >
           {(participants) => (
-            <Tabs
-              value={activeTab}
-              onValueChange={setActiveTab}
-              className="flex-1 min-h-0 flex flex-col"
-            >
-              <TabsList className="w-full shrink-0">
-                <TabsTrigger
-                  value="enrolled"
-                  className="flex-1 text-xs sm:text-sm"
+            <div className="flex-1 min-h-0 overflow-y-auto px-0.5">
+              {/* Two views of the contestants, left behind while an action
+                  is open: the list, and the log of changes to their time. */}
+              {action === null && (
+                <Tabs
+                  value={view}
+                  onValueChange={(next) => setView(next as ParticipantsView)}
                 >
-                  <Users className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabEnrolled')}
-                </TabsTrigger>
-                <TabsTrigger value="add" className="flex-1 text-xs sm:text-sm">
-                  <UserPlus className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabAdd')}
-                </TabsTrigger>
-                <TabsTrigger value="bulk" className="flex-1 text-xs sm:text-sm">
-                  <Upload className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabBulk')}
-                </TabsTrigger>
-                <TabsTrigger value="csv" className="flex-1 text-xs sm:text-sm">
-                  <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabCsv')}
-                </TabsTrigger>
-                <TabsTrigger
-                  value="seats"
-                  className="flex-1 text-xs sm:text-sm"
-                >
-                  <Armchair className="h-3.5 w-3.5 mr-1.5" />
-                  {t('admin.participants.tabSeats')}
-                </TabsTrigger>
-              </TabsList>
-
-              <TabsContent
-                value="enrolled"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
-              >
-                <EnrolledTab contest={contest} />
-              </TabsContent>
-
-              <TabsContent value="add" className="flex-1 min-h-0 mt-4">
-                <AddParticipantsTab contest={contest} />
-              </TabsContent>
-
-              {/* Kept mounted while another tab shows, so an import's result
-                  (with created passwords) and its pasted input survive a
-                  look at another tab. */}
-              <TabsContent
-                value="bulk"
-                forceMount
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5 data-[state=inactive]:hidden"
-              >
+                  <TabsList className="shrink-0">
+                    <TabsTrigger
+                      value="participants"
+                      className="text-xs sm:text-sm"
+                    >
+                      <Users className="mr-1.5 h-3.5 w-3.5" />
+                      {t('admin.participants.view.list')}
+                    </TabsTrigger>
+                    <TabsTrigger value="time" className="text-xs sm:text-sm">
+                      <Clock className="mr-1.5 h-3.5 w-3.5" />
+                      {t('admin.participants.view.timeLog')}
+                    </TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="participants" className="mt-4">
+                    <EnrolledTab
+                      contest={contest}
+                      toolbar={<ParticipantActions onPick={setAction} />}
+                    />
+                  </TabsContent>
+                  <TabsContent value="time" className="mt-4">
+                    <TimeLogTab contestId={contest.id} />
+                  </TabsContent>
+                </Tabs>
+              )}
+              {action === 'add' && <AddParticipantsTab contest={contest} />}
+              {/* The imports stay mounted while the list or another action
+                  shows, so an import's result (with created passwords) and
+                  its pasted input survive going back to the list. */}
+              <div hidden={action !== 'bulk'}>
                 <BulkImportTab
                   contest={contest}
                   participants={participants}
                   onUnsavedCredentials={setUnsavedCredentials}
                 />
-              </TabsContent>
-
-              <TabsContent
-                value="csv"
-                forceMount
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5 data-[state=inactive]:hidden"
-              >
+              </div>
+              <div hidden={action !== 'csv'}>
                 <CsvEnrollTab contest={contest} participants={participants} />
-              </TabsContent>
-
-              <TabsContent
-                value="seats"
-                className="flex-1 min-h-0 mt-4 overflow-y-auto px-0.5"
-              >
+              </div>
+              {action === 'seats' && (
                 <SeatsTab contest={contest} participants={participants} />
-              </TabsContent>
-            </Tabs>
+              )}
+            </div>
           )}
         </QueryView>
       </DialogContent>

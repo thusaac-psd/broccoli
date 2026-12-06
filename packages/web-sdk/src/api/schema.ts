@@ -369,6 +369,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/system/client-issues/{id}/screenshot': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The picture of the page a user attached to a report
+     * @description The image a user attached to a technical problem they reported, as they saw the page, served with the type read from its bytes (JPEG, PNG or WebP). Requires `system:view` permission.
+     */
+    get: operations['getClientIssueScreenshot'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/system/fleet': {
     parameters: {
       query?: never;
@@ -1463,7 +1483,7 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their start offsets and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username` or `start_offset_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
     put?: never;
@@ -1487,6 +1507,46 @@ export interface paths {
      * @description Sets the room and seat of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
      */
     put: operations['assignSeats'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/time': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Change contestants' own time
+     * @description Changes the own time of one or more participants: extra time at the end (`add_extra_time`, `set_extra_time`), a late start (`set_late_start`), or a pause of theirs alone (`pause`, `resume`). Extra time moves only their end. A late start moves their whole window and every contest time of theirs, so it changes only before they have submitted or run code, and its start must come before the contest's end. A pause stops their clock as a contest pause stops everyone's: they cannot submit or run code, and their end and later contest times move by the time they stood paused. The contest runs until its last participant is done. Nothing but a resume changes once the contest has ended for everyone. Every change is logged with who made it and why, and applies to every participant named or to none; with several named, a pause skips those already paused or outside their own time and a resume those not paused. Requires `contest:manage`.
+     */
+    post: operations['adjustParticipantTime'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/time-log': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's time adjustments
+     * @description A page of every change to participants' own time (late starts, extra time, their own pauses and resumes), newest first, with who made it and why. `user_id` narrows it to one participant. Requires `contest:manage`.
+     */
+    get: operations['listTimeAdjustments'];
+    put?: never;
     post?: never;
     delete?: never;
     options?: never;
@@ -1527,26 +1587,6 @@ export interface paths {
      * @description Sets an enrolled participant's room and seat at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.
      */
     put: operations['setParticipantSeat'];
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/contests/{id}/participants/{user_id}/start-offset': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    /**
-     * Set how late a participant starts
-     * @description Sets the participant's start offset, in seconds from 0 to 86400. A participant who starts late gets the contest's full length from their own start: their submit window, their contest times and their penalty count from it, and only the pauses after their start move their end. The contest runs until its latest participant is done. An offset changes only before the participant has submitted or run code in the contest, and only until the contest ends for those who started on time (its end moved by its pauses); the new start must also come before that end. Requires `contest:manage`.
-     */
-    put: operations['setParticipantStartOffset'];
     post?: never;
     delete?: never;
     options?: never;
@@ -2968,7 +3008,7 @@ export interface paths {
     put?: never;
     /**
      * Report what the browser ran into, or a user's technical problem
-     * @description The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). Requires a signed-in user.
+     * @description The web app reports a page crash, a request the server failed or never answered, a lost connection (once it is back) or an outdated copy of the app, and a technical problem the user describes themselves (`report`), for the operations view. Repeats fold into one entry, and a user's browser opens at most 30 entries per 10 minutes; past that, issues are dropped with 204. A user reports their own problems apart from that: every report is kept. A user sends at most 60 issues and 5 reports a minute (429 `RATE_LIMITED` past that). A report may attach the steps that led up to it and a picture of the page (`screenshot`, a base64 JPEG, PNG or WebP of at most 1 MiB); any other kind with a screenshot is refused. Requires a signed-in user.
      */
     post: operations['reportClientIssue'];
     delete?: never;
@@ -3307,6 +3347,32 @@ export interface components {
     AddressPeoplePage: {
       data: components['schemas']['ActivityUser'][];
       pagination: components['schemas']['Pagination'];
+    };
+    AdjustParticipantTimeRequest: {
+      change: components['schemas']['TimeChange'];
+      /**
+       * @description Why, kept in the log; at most 500 characters.
+       * @example Machine failure at B12
+       */
+      reason?: string;
+      /**
+       * @description The contestants to change, at most a whole roster. With several, a
+       *     pause skips those already paused and a resume those who are not.
+       * @example [
+       *       7,
+       *       9
+       *     ]
+       */
+      user_ids: number[];
+    };
+    AdjustParticipantTimeResponse: {
+      /**
+       * @description How many contestants the change moved.
+       * @example 2
+       */
+      changed: number;
+      /** @description Every contestant named, as they are now. */
+      participants: components['schemas']['ContestParticipantResponse'][];
     };
     AdminFanOutSubmissionRequest: {
       /**
@@ -3901,8 +3967,6 @@ export interface components {
        * @example /contests/3/problems/12
        */
       page?: string | null;
-      /** @description What the browser ran into shortly before a report, latest first. */
-      recent?: components['schemas']['RecentClientEvent'][];
       /**
        * @description The failing request (`request_failed`).
        * @example POST /contests/:id/submissions
@@ -3915,6 +3979,12 @@ export interface components {
        * @description The status the server answered with; absent when it never answered.
        */
       status?: number | null;
+      /**
+       * @description What the user did and what the browser ran into before a report,
+       *     oldest first: the pages they opened, what they clicked, the requests
+       *     that failed. Never what they typed.
+       */
+      steps?: components['schemas']['ClientStep'][];
       /** @description The browser's user agent, as the server received it. */
       user_agent?: string | null;
     };
@@ -3926,6 +3996,11 @@ export interface components {
       detail: components['schemas']['ClientIssueDetail'];
       /** Format: date-time */
       first_at: string;
+      /**
+       * @description Whether the user attached a picture of the page, served by
+       *     `GET /admin/system/client-issues/{id}/screenshot`.
+       */
+      has_screenshot: boolean;
       /** Format: int64 */
       id: number;
       kind: components['schemas']['ClientIssueKind'];
@@ -4005,6 +4080,43 @@ export interface components {
        */
       window_minutes: number;
     };
+    /** @description One step of what led up to a report. */
+    ClientStep: {
+      kind: components['schemas']['ClientStepKind'];
+      /**
+       * @description The page's path (`navigate`), the clicked control's name (`click`),
+       *     the field's name (`field`), the request (`request_failed`), the
+       *     error's message (`crash`); the browser's own word.
+       * @example Submit
+       */
+      label: string;
+      /**
+       * Format: int32
+       * @description Seconds before the report.
+       */
+      secs_ago: number;
+      /**
+       * Format: int32
+       * @description The status the server answered a failed request with; absent when it
+       *     never answered.
+       */
+      status?: number | null;
+      /**
+       * Format: int32
+       * @description How many times it happened in a row, when more than once.
+       */
+      times?: number | null;
+    };
+    /** @enum {string} */
+    ClientStepKind:
+      | 'navigate'
+      | 'click'
+      | 'field'
+      | 'editor'
+      | 'request_failed'
+      | 'crash'
+      | 'connection_lost'
+      | 'outdated';
     /**
      * @description The plugin that keeps new work of a resource from running, and why
      *     (`reason`): every plugin that provides what the work needs (`provides`)
@@ -4354,13 +4466,7 @@ export interface components {
        * @example B12
        */
       seat?: string | null;
-      /**
-       * Format: int32
-       * @description How late this contestant starts, in seconds. Only organizers
-       *     (`contest:manage`) read it.
-       * @example 0
-       */
-      start_offset_seconds?: number | null;
+      time?: components['schemas']['ParticipantTimeSummary'] | null;
       /**
        * Format: int32
        * @example 7
@@ -4536,9 +4642,10 @@ export interface components {
       /**
        * Format: date-time
        * @description When the contest stops running unless it is paused again: `ends_at`
-       *     moved by the latest contestant's start offset, so the contest runs
-       *     until every contestant has had its full length. Equal to `ends_at`
-       *     when nobody starts late. Each contestant's own window is in
+       *     moved by the most any contestant runs past it (a late start, extra
+       *     time, a pause of their own), so the contest runs until every
+       *     contestant has had their full time. Equal to `ends_at` when everyone
+       *     is timed as the contest. Each contestant's own window is in
        *     `getContestMyInfo`.
        * @example 2025-10-01T17:20:00Z
        */
@@ -4551,6 +4658,14 @@ export interface components {
        * @example 2025-10-01T17:20:00Z
        */
       ends_at: string;
+      /**
+       * Format: date-time
+       * @description Since when a contestant an organizer paused alone has held the
+       *     contest open, while one is: `closes_at` moves with the pause, so the
+       *     contest runs until they are resumed.
+       * @example null
+       */
+      held_since?: string | null;
       /**
        * Format: date-time
        * @description Since when the contest is paused, while it is.
@@ -4595,6 +4710,12 @@ export interface components {
        * @example 1
        */
       contest_id: number;
+      /**
+       * Format: int32
+       * @description Extra time this contestant gets at the end, in seconds.
+       * @example 0
+       */
+      extra_seconds?: number;
       /** @example false */
       is_registered: boolean;
       /**
@@ -4623,6 +4744,13 @@ export interface components {
        * @example 2025-10-01T17:20:00Z
        */
       ends_at: string;
+      /**
+       * Format: date-time
+       * @description Since when an organizer has paused this contestant alone, while they
+       *     are; their time left is `ends_at - paused_since`.
+       * @example null
+       */
+      paused_since?: string | null;
       /**
        * Format: date-time
        * @example 2025-10-01T12:20:00Z
@@ -5787,6 +5915,38 @@ export interface components {
        */
       total_pages: number;
     };
+    /**
+     * @description One contestant's own time on top of the contest's clock
+     *     (`broccoli_types::ParticipantTime`), with the window it gives them.
+     */
+    ParticipantTimeSummary: {
+      /**
+       * Format: int32
+       * @description Extra time at the end, in seconds.
+       * @example 300
+       */
+      extra_seconds: number;
+      /**
+       * Format: int64
+       * @description How long they have stood paused alone, in seconds, finished pauses
+       *     only.
+       * @example 0
+       */
+      paused_seconds: number;
+      /**
+       * Format: int32
+       * @description How late they start, in seconds: their whole window and every
+       *     contest time of theirs move with it.
+       * @example 0
+       */
+      start_offset_seconds: number;
+      /**
+       * @description Their own window: from their start until their end, moved by the
+       *     finished pauses (the contest's and their own); `paused_since` is set
+       *     while they are paused alone.
+       */
+      window: components['schemas']['ContestWindow'];
+    };
     /** @description A pause request. */
     PauseContestRequest: {
       /**
@@ -6355,15 +6515,6 @@ export interface components {
           /** @enum {string} */
           code: 'no_problems';
         };
-    RecentClientEvent: {
-      kind: components['schemas']['ClientIssueKind'];
-      /**
-       * Format: int32
-       * @description Seconds before the report.
-       */
-      secs_ago: number;
-      summary: string;
-    };
     RegisterRequest: {
       /** @description Defaults to the initial username when omitted or blank. */
       display_name?: string | null;
@@ -6512,6 +6663,11 @@ export interface components {
       contest_id?: number | null;
       detail?: components['schemas']['ClientIssueDetail'];
       kind: components['schemas']['ClientIssueKind'];
+      /**
+       * @description A picture of the page as the user saw it, base64: a JPEG, PNG or WebP
+       *     image of at most 1 MiB. Only a report carries one.
+       */
+      screenshot?: string | null;
       /**
        * @description One line: the error's message, the failing request, or the user's own
        *     words for a report.
@@ -6710,15 +6866,6 @@ export interface components {
     SetReplyPublicRequest: {
       /** @example true */
       is_public: boolean;
-    };
-    SetStartOffsetRequest: {
-      /**
-       * Format: int32
-       * @description How late the contestant starts, in seconds, from 0 to 86400. They get
-       *     the contest's full length from their own start.
-       * @example 900
-       */
-      start_offset_seconds: number;
     };
     /** @description An address more than one participant used during the window. */
     SharedAddress: {
@@ -7392,6 +7539,90 @@ export interface components {
        */
       verdict?: string | null;
     };
+    /**
+     * @description What one time adjustment did.
+     * @enum {string}
+     */
+    TimeAdjustmentKind: 'late_start' | 'extra_time' | 'pause' | 'resume';
+    TimeAdjustmentListResponse: {
+      data: components['schemas']['TimeAdjustmentResponse'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /** @description One entry of a contest's time adjustment log. */
+    TimeAdjustmentResponse: {
+      /** @description Who made it; `None` once their account is gone. */
+      actor_username?: string | null;
+      /**
+       * Format: int32
+       * @description The late start or extra time after, in seconds.
+       * @example 300
+       */
+      after_seconds?: number | null;
+      /**
+       * Format: int32
+       * @description The late start or extra time before, in seconds; `None` for a pause
+       *     or resume.
+       * @example 0
+       */
+      before_seconds?: number | null;
+      /**
+       * Format: date-time
+       * @example 2025-10-01T13:05:00Z
+       */
+      created_at: string;
+      display_name: string;
+      /**
+       * Format: int64
+       * @example 1
+       */
+      id: number;
+      kind: components['schemas']['TimeAdjustmentKind'];
+      reason: string;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      user_id: number;
+      /** @example alice_wonder */
+      username: string;
+    };
+    /** @description A change to contestants' own time. */
+    TimeChange:
+      | {
+          /** @enum {string} */
+          action: 'add_extra_time';
+          /**
+           * Format: int32
+           * @example 300
+           */
+          seconds: number;
+        }
+      | {
+          /** @enum {string} */
+          action: 'set_extra_time';
+          /**
+           * Format: int32
+           * @example 300
+           */
+          seconds: number;
+        }
+      | {
+          /** @enum {string} */
+          action: 'set_late_start';
+          /**
+           * Format: int32
+           * @example 900
+           */
+          seconds: number;
+        }
+      | {
+          /** @enum {string} */
+          action: 'pause';
+        }
+      | {
+          /** @enum {string} */
+          action: 'resume';
+        };
     /**
      * @description One thing a timeline shows: an account event, a submission or a question,
      *     of the contestant `user_id`.
@@ -9158,6 +9389,56 @@ export interface operations {
         };
       };
       /** @description No such issue (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getClientIssueScreenshot: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Issue id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The image */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/*': unknown;
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such issue, or it has no screenshot (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -12539,7 +12820,8 @@ export interface operations {
          */
         search?: string;
         /**
-         * @description `registered_at` (the default), `username` or `start_offset_seconds`.
+         * @description `registered_at` (the default), `username`, `start_offset_seconds` or
+         *     `extra_seconds`.
          * @example registered_at
          */
         sort_by?: string;
@@ -12625,6 +12907,147 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['AssignSeatsResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  adjustParticipantTime: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AdjustParticipantTimeRequest'];
+      };
+    };
+    responses: {
+      /** @description The participants as the change left them */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AdjustParticipantTimeResponse'];
+        };
+      };
+      /** @description An amount out of range, no participant named, or a reason too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or a user named is not a participant (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A late start for a participant who has submitted or run code (START_OFFSET_AFTER_ACTIVITY); the contest has ended for everyone, or a late start would begin at or after its end (TIME_ADJUSTMENT_AFTER_END); the one participant named is already paused (PARTICIPANT_ALREADY_PAUSED), not paused (PARTICIPANT_NOT_PAUSED) or outside their own time (PARTICIPANT_NOT_RUNNING) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listTimeAdjustments: {
+    parameters: {
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /**
+         * @description Only this contestant's adjustments.
+         * @example 7
+         */
+        user_id?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of adjustments */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TimeAdjustmentListResponse'];
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */
@@ -12771,80 +13194,6 @@ export interface operations {
       };
       /** @description Participant not found (NOT_FOUND) */
       404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-    };
-  };
-  setParticipantStartOffset: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Contest ID */
-        id: number;
-        /** @description User ID */
-        user_id: number;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['SetStartOffsetRequest'];
-      };
-    };
-    responses: {
-      /** @description The participant, with the new offset */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ContestParticipantResponse'];
-        };
-      };
-      /** @description The offset is out of range (VALIDATION_ERROR) */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Forbidden (PERMISSION_DENIED) */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Contest or participant not found (NOT_FOUND) */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description The participant has already submitted or run code in the contest (START_OFFSET_AFTER_ACTIVITY), or the contest has ended for those who started on time, or the new start is not before that end (START_OFFSET_AFTER_END) */
-      409: {
         headers: {
           [name: string]: unknown;
         };
