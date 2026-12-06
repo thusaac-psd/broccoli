@@ -754,7 +754,7 @@ impl BatchFacts<'_> {
 
 /// Rule 11: `perm::CONTEST_ASSIST` reads a contest inside its activation
 /// window, public or not, without a registration: the people working a venue
-/// (balloons, printing) find it in the contest list and open its overview.
+/// find it in the contest list and open its overview.
 /// It reads the contest only: its problems, submissions and clarifications
 /// keep their own rules, and it never asks a question (`Action::Clarify`).
 fn assists_in(

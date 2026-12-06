@@ -780,7 +780,7 @@ mod contest_retrieval {
         let res = app
             .post_with_token(
                 &routes::contest_clarifications(id),
-                &json!({ "content": "Where is my balloon?", "clarification_type": "question" }),
+                &json!({ "content": "Where is my seat?", "clarification_type": "question" }),
                 &runner,
             )
             .await;
