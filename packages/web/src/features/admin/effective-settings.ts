@@ -35,6 +35,11 @@ export interface EffectiveNamespace {
    * checker or a language, runs wherever a problem uses it.
    */
   switched: boolean;
+  /**
+   * The problem never reads these settings: the plugin serves only problem
+   * types and checkers this problem does not judge with.
+   */
+  unusedByProblem: boolean;
   /** The code the namespace's routes answer when this server does not serve it. */
   unavailable?: string;
   /** The cascade names no config for it, so what it reads is unknown. */
@@ -70,6 +75,7 @@ export function effectiveSettings(
         ...base,
         enabled: false,
         switched: item?.has_resource_hooks ?? true,
+        unusedByProblem: item?.unused_by_problem ?? false,
         unavailable,
         unresolved: false,
         fields: [],
@@ -84,6 +90,7 @@ export function effectiveSettings(
         schema,
         enabled: false,
         switched: true,
+        unusedByProblem: false,
         unresolved: true,
         fields: [],
       });
@@ -96,6 +103,7 @@ export function effectiveSettings(
       schema,
       enabled: is_enabled,
       switched: item.has_resource_hooks,
+      unusedByProblem: item.unused_by_problem,
       unresolved: false,
       fields: Object.entries(schema.properties ?? {}).map(([key, prop]) => ({
         key,

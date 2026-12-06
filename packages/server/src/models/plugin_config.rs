@@ -54,6 +54,11 @@ pub struct ConfigCascadeResponse {
     /// scope switches it on. A plugin without any, such as a checker or a
     /// language, runs wherever a problem uses it whatever the switch says.
     pub has_resource_hooks: bool,
+    /// Whether the problem never reads these settings: the plugin provides
+    /// only problem types and checker formats, and the problem judges with
+    /// none of them, such as an interactive evaluator's settings on a batch
+    /// problem. Always `false` at a contest, which has no single type.
+    pub unused_by_problem: bool,
     /// The config a problem reads that stores nothing narrower than this
     /// target, this target's own row included.
     pub effective: ConfigCascadeView,

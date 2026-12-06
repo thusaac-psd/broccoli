@@ -144,12 +144,18 @@ function FilteredSettings({
   onEdit: (settings: EffectiveNamespace) => void;
 }) {
   const { t } = useTranslation();
+  const [showUnused, setShowUnused] = useState(false);
   const needle = filter.trim().toLowerCase();
-  const shown = needle
+  const matching = needle
     ? settings.filter((namespace) =>
         titleOf(namespace).toLowerCase().includes(needle),
       )
     : settings;
+  // Settings the problem never reads (another problem type's evaluator)
+  // come last, and only on demand or when a filter names them.
+  const unused = matching.filter((namespace) => namespace.unusedByProblem);
+  const used = matching.filter((namespace) => !namespace.unusedByProblem);
+  const shown = showUnused || needle ? [...used, ...unused] : used;
   return (
     <>
       {settings.length >= FILTER_FROM && (
@@ -165,11 +171,11 @@ function FilteredSettings({
           />
         </div>
       )}
-      {shown.length === 0 ? (
+      {matching.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           {t('admin.editor.noSettingsMatch', { query: filter.trim() })}
         </p>
-      ) : (
+      ) : shown.length === 0 ? null : (
         // One list of every config, grouped by config; a long one shows its
         // first configs and the rest on demand.
         <ShowMoreList items={shown} limit={5} resetKey={needle}>
@@ -186,6 +192,20 @@ function FilteredSettings({
             </div>
           )}
         </ShowMoreList>
+      )}
+      {!needle && unused.length > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 px-3 text-xs text-muted-foreground"
+          aria-expanded={showUnused}
+          onClick={() => setShowUnused(!showUnused)}
+        >
+          {showUnused
+            ? t('admin.editor.hideOtherTypes')
+            : t('admin.editor.showOtherTypes', { count: unused.length })}
+        </Button>
       )}
     </>
   );
@@ -206,8 +226,12 @@ function NamespaceSettings({
       <header className="flex items-center justify-between gap-2 bg-muted/40 px-4 py-2">
         <h3 className="text-sm font-medium">{title}</h3>
         <div className="flex items-center gap-2">
+          {settings.unusedByProblem && (
+            <Badge variant="outline">{t('admin.editor.otherTypes')}</Badge>
+          )}
           {!settings.unavailable &&
             !settings.unresolved &&
+            !settings.unusedByProblem &&
             settings.switched &&
             !settings.enabled && (
               <Badge variant="outline">{t('admin.editor.pluginOff')}</Badge>

@@ -38,6 +38,7 @@ function cascade(
   namespace: string,
   effective: Partial<Cascade['effective']>,
   has_resource_hooks = true,
+  unused_by_problem = false,
 ): Cascade {
   const view = {
     config: {},
@@ -52,6 +53,7 @@ function cascade(
     plugin_id,
     namespace,
     has_resource_hooks,
+    unused_by_problem,
     effective: view,
     inherited: view,
   };
@@ -122,6 +124,18 @@ test('a plugin switched off here says so', () => {
   );
   assert.equal(limits.enabled, false);
   assert.equal(limits.switched, true);
+});
+
+test('settings the problem never reads say so', () => {
+  const [used, unused] = effectiveSettings(
+    [entry('compiler', 'limits', LIMITS), entry('duplex', 'limits', LIMITS)],
+    [
+      cascade('compiler', 'limits', {}),
+      cascade('duplex', 'limits', {}, false, true),
+    ],
+  );
+  assert.equal(used.unusedByProblem, false);
+  assert.equal(unused.unusedByProblem, true);
 });
 
 test('a plugin without hooks the switch gates is not switched by it', () => {

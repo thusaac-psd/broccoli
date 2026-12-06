@@ -28,9 +28,9 @@ use crate::models::plugin_config::{
 use crate::services::config_issues::ConfigChecker;
 use crate::services::config_issues::{Subject, config_issues};
 use crate::services::plugin_config::{
-    ConfigScope, ConfigTarget, IncompatibleConfig, Readable, Reads, SchemaSource, cascade_view,
-    config_cascade, declared, delete_config, get_config, has_resource_hooks, secret_refs, shown,
-    write_config,
+    ConfigScope, ConfigTarget, IncompatibleConfig, ProblemUses, Readable, Reads, SchemaSource,
+    cascade_view, config_cascade, declared, delete_config, get_config, has_resource_hooks,
+    secret_refs, shown, write_config,
 };
 use crate::state::AppState;
 use crate::utils::contest::{find_contest, find_contest_problem};
@@ -199,6 +199,7 @@ async fn cascade_inner<C: ConnectionTrait>(
     schemas: SchemaSource<'_>,
     target: &ConfigTarget,
     readable: Readable,
+    uses: Option<ProblemUses<'_>>,
 ) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
     let mut namespaces: Vec<(String, String)> = collect_schemas_for_scope(plugins, target.scope())
         .into_iter()
@@ -233,6 +234,8 @@ async fn cascade_inner<C: ConnectionTrait>(
                 ConfigCascadeResponse {
                     unavailable,
                     has_resource_hooks: has_resource_hooks(plugins.get_registry(), &c.plugin_id),
+                    unused_by_problem: uses
+                        .is_some_and(|uses| schemas.unused_by_problem(&c.plugin_id, uses)),
                     effective: cascade_view(c.effective, readable, ns.as_ref()),
                     inherited: cascade_view(c.inherited, readable, ns.as_ref()),
                     plugin_id: c.plugin_id,
@@ -503,13 +506,17 @@ pub async fn list_problem_config_cascade(
     AppPath(problem_id): AppPath<i32>,
 ) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
     auth_user.require_permission(perm::PROBLEM_EDIT)?;
-    find_problem(&state.db, problem_id).await?;
+    let problem = find_problem(&state.db, problem_id).await?;
     cascade_inner(
         &state.db,
         state.plugins.as_ref(),
         SchemaSource::of(&state),
         &ConfigTarget::problem(problem_id),
         Readable::of(&auth_user),
+        Some(ProblemUses {
+            problem_type: &problem.problem_type,
+            checker_format: &problem.checker_format,
+        }),
     )
     .await
 }
@@ -716,12 +723,17 @@ pub async fn list_contest_problem_config_cascade(
 ) -> Result<Json<Vec<ConfigCascadeResponse>>, AppError> {
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
     find_contest_problem(&state.db, contest_id, problem_id).await?;
+    let problem = find_problem(&state.db, problem_id).await?;
     cascade_inner(
         &state.db,
         state.plugins.as_ref(),
         SchemaSource::of(&state),
         &ConfigTarget::contest_problem(contest_id, problem_id),
         Readable::of(&auth_user),
+        Some(ProblemUses {
+            problem_type: &problem.problem_type,
+            checker_format: &problem.checker_format,
+        }),
     )
     .await
 }
@@ -975,6 +987,7 @@ pub async fn list_contest_config_cascade(
         SchemaSource::of(&state),
         &ConfigTarget::contest(contest_id),
         Readable::of(&auth_user),
+        None,
     )
     .await
 }

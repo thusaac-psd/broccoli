@@ -26,7 +26,10 @@ const VIEW = {
   withheld: [],
 };
 
-async function mockSettings(page: Page, { enabled = true, hooks = true } = {}) {
+async function mockSettings(
+  page: Page,
+  { enabled = true, hooks = true, unused = false } = {},
+) {
   await page.route('**/api/v1/problems/1/config', (route) =>
     route.fulfill({
       json: [
@@ -60,6 +63,7 @@ async function mockSettings(page: Page, { enabled = true, hooks = true } = {}) {
           namespace: 'limits',
           unavailable: null,
           has_resource_hooks: hooks,
+          unused_by_problem: unused,
           effective: {
             ...VIEW,
             config: { stack_mb: 256, mode: 'safe' },
@@ -224,6 +228,32 @@ test('a plugin the switch does not gate never reads as off', async ({
   await expect(limits.getByText('Not running for this problem')).toHaveCount(0);
 });
 
+// Settings of a plugin for another problem type (an interactive evaluator on
+// a batch problem) are never read, so they wait behind a button.
+test('settings the problem never reads wait behind a button', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await mockSettings(page, { enabled: false, hooks: false, unused: true });
+  await page.goto('/problems/1?tab=edit');
+  const limits = page.getByRole('region', { name: 'compiler › Limits' });
+  await expect(
+    page.getByRole('region', { name: 'zeta-tools › archive' }),
+  ).toBeVisible();
+  await expect(limits).toHaveCount(0);
+
+  const toggle = page.getByRole('button', {
+    name: 'Show 1 setting for other problem types',
+  });
+  await toggle.click();
+  await expect(limits.getByText('Not used by this problem')).toBeVisible();
+  await expect(limits.getByText('Not running for this problem')).toHaveCount(0);
+  await page
+    .getByRole('button', { name: 'Hide settings for other problem types' })
+    .click();
+  await expect(limits).toHaveCount(0);
+});
+
 // Whether a plugin runs for the problem is one switch of its own, apart from
 // its settings: picking it takes effect at once, for all of them, and the
 // editor reads it back.
@@ -352,6 +382,7 @@ test("a plugin's file input lists its files and takes new ones", async ({
           namespace: 'checker_source',
           unavailable: null,
           has_resource_hooks: false,
+          unused_by_problem: false,
           effective: {
             ...VIEW,
             config: { files: stored },
@@ -507,6 +538,7 @@ test('many settings stay short and findable', async ({ page }) => {
         namespace: ns.namespace,
         unavailable: null,
         has_resource_hooks: false,
+        unused_by_problem: false,
         effective: {
           ...VIEW,
           config: {},

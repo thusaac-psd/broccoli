@@ -184,6 +184,54 @@ pub(crate) fn has_resource_hooks(registry: &PluginRegistry, plugin_id: &str) -> 
     })
 }
 
+/// What a problem judges with that only the plugin providing it reads: its
+/// problem type and its checker format.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProblemUses<'a> {
+    pub(crate) problem_type: &'a str,
+    pub(crate) checker_format: &'a str,
+}
+
+/// Whether nothing a plugin does reaches a problem judged with `uses`, so its
+/// settings there are never read: it provides problem types or checker
+/// formats and nothing a problem of any type uses (no language, no contest
+/// type, no resource-scoped hook), and it is the fleet-wide provider
+/// (`provider`) of neither the problem's type nor its checker format. An
+/// interactive evaluator's settings on a batch problem are so. A plugin no
+/// replica has recorded (`governs` is `None`) is never unused, the cautious
+/// reading.
+pub(crate) fn unused_by_problem(
+    plugin_id: &str,
+    governs: Option<&crate::plugin_lifecycle::Governs>,
+    uses: ProblemUses<'_>,
+    provider: impl Fn(crate::providers::Provided, &str) -> crate::providers::FleetProvider,
+) -> bool {
+    use crate::providers::{FleetProvider, Provided};
+    let Some(governs) = governs else {
+        return false;
+    };
+    let provides = &governs.provides;
+    let per_problem = !provides.problem_types.is_empty() || !provides.checker_formats.is_empty();
+    let reaches_any_problem = !provides.languages.is_empty()
+        || !provides.contest_types.is_empty()
+        || governs
+            .hooks
+            .iter()
+            .any(|hook| hook.scope == plugin_core::hook::HookScope::Resource);
+    if !per_problem || reaches_any_problem {
+        return false;
+    }
+    let serves = |kind: Provided, key: &str| {
+        provides.provides(kind, key)
+            && match provider(kind, key) {
+                FleetProvider::Plugin(id) => id == plugin_id,
+                FleetProvider::Closed | FleetProvider::Unknown => true,
+            }
+    };
+    !serves(Provided::ProblemType, uses.problem_type)
+        && !serves(Provided::CheckerFormat, uses.checker_format)
+}
+
 /// Why this replica serves none of a plugin's configs
 /// ([`SchemaSource::served_here`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +283,17 @@ pub(crate) struct SchemaSource<'a> {
 }
 
 impl<'a> SchemaSource<'a> {
+    /// Whether `plugin_id`'s settings at a problem judged with `uses` are
+    /// never read ([`unused_by_problem`]), by what the fleet recorded of it.
+    pub(crate) fn unused_by_problem(&self, plugin_id: &str, uses: ProblemUses<'_>) -> bool {
+        unused_by_problem(
+            plugin_id,
+            self.lifecycle.governs(plugin_id).as_ref(),
+            uses,
+            |kind, key| self.lifecycle.provider(kind, key),
+        )
+    }
+
     /// The schemas a request on this server reads and writes by.
     pub(crate) fn of(state: &'a crate::state::AppState) -> Self {
         Self::serving(state.plugins.get_registry(), &state.plugin_lifecycle)
@@ -1709,6 +1768,65 @@ mod tests {
         assert!(!has_resource_hooks(&registry, "provider"));
         assert!(!has_resource_hooks(&registry, "web-only"));
         assert!(has_resource_hooks(&registry, "unknown"));
+    }
+
+    /// A problem never reads the settings of a plugin that provides only
+    /// problem types and checker formats it does not judge with; a plugin
+    /// that reaches every problem (a language, a contest type, a resource
+    /// hook), one that serves the problem's type or checker format, or one
+    /// no replica has recorded, is read.
+    #[test]
+    fn a_plugin_for_other_problem_types_is_unused_by_a_problem() {
+        use crate::plugin_lifecycle::{Governs, HookTopic};
+        use crate::providers::{FleetProvider, Provided, Provides};
+        let uses = ProblemUses {
+            problem_type: "batch",
+            checker_format: "exact",
+        };
+        let governs = |provides: Provides| Governs {
+            provides,
+            ..Governs::default()
+        };
+        let types = |keys: &[&str]| keys.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+        let interactive = governs(Provides {
+            problem_types: types(&["communication"]),
+            ..Provides::default()
+        });
+        let checkers = governs(Provides {
+            checker_formats: types(&["exact", "tolerance"]),
+            ..Provides::default()
+        });
+        let languages = governs(Provides {
+            languages: types(&["cpp"]),
+            ..Provides::default()
+        });
+        let mut hooked = interactive.clone();
+        hooked.hooks = vec![HookTopic {
+            topic: "before_submission".into(),
+            scope: plugin_core::hook::HookScope::Resource,
+        }];
+        let mine = |id: &'static str| move |_: Provided, _: &str| FleetProvider::Plugin(id.into());
+
+        assert!(unused_by_problem(
+            "ia",
+            Some(&interactive),
+            uses,
+            mine("ia")
+        ));
+        assert!(!unused_by_problem("ck", Some(&checkers), uses, mine("ck")));
+        assert!(
+            unused_by_problem("ck", Some(&checkers), uses, mine("other")),
+            "another plugin serves the problem's checker format"
+        );
+        assert!(!unused_by_problem("ln", Some(&languages), uses, mine("ln")));
+        assert!(!unused_by_problem("ia", Some(&hooked), uses, mine("ia")));
+        assert!(!unused_by_problem(
+            "cfg",
+            Some(&Governs::default()),
+            uses,
+            mine("cfg")
+        ));
+        assert!(!unused_by_problem("new", None, uses, mine("new")));
     }
 
     #[test]
