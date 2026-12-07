@@ -1,11 +1,25 @@
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use crate::entity::{additional_file, problem_attachment};
+use crate::entity::{additional_file, contest_attachment, problem_attachment};
 pub use broccoli_api_types::attachment::{AttachmentListResponse, AttachmentResponse};
 
 impl From<problem_attachment::Model> for AttachmentResponse {
     fn from(model: problem_attachment::Model) -> Self {
+        Self {
+            id: model.id.to_string(),
+            path: model.path,
+            filename: model.filename,
+            content_type: model.content_type,
+            size: model.size,
+            content_hash: model.content_hash,
+            created_at: model.created_at,
+        }
+    }
+}
+
+impl From<contest_attachment::Model> for AttachmentResponse {
+    fn from(model: contest_attachment::Model) -> Self {
         Self {
             id: model.id.to_string(),
             path: model.path,

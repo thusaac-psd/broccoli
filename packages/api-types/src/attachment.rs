@@ -1,4 +1,4 @@
-//! Problem attachment responses.
+//! Attachment responses, for problem and contest attachments alike.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

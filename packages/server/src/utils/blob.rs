@@ -6,7 +6,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 use uuid::Uuid;
 
-use crate::entity::{additional_file, problem_attachment};
+use crate::entity::{additional_file, contest_attachment, problem_attachment};
 use crate::error::AppError;
 use crate::utils::filename::{validate_flat_filename, validate_virtual_path};
 
@@ -19,6 +19,17 @@ pub struct BlobMetadata {
 
 impl From<&problem_attachment::Model> for BlobMetadata {
     fn from(m: &problem_attachment::Model) -> Self {
+        Self {
+            content_hash: m.content_hash.clone(),
+            filename: m.filename.clone(),
+            content_type: m.content_type.clone(),
+            size: m.size,
+        }
+    }
+}
+
+impl From<&contest_attachment::Model> for BlobMetadata {
+    fn from(m: &contest_attachment::Model) -> Self {
         Self {
             content_hash: m.content_hash.clone(),
             filename: m.filename.clone(),

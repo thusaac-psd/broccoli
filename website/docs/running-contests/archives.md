@@ -34,7 +34,7 @@ started are not in it, so export once judging has finished.
 ```text
 README.txt
 contests/<id>-<title>/
-    contest.json              settings, plugins switched on or off, plugin settings and the problem list
+    contest.json              settings, plugins switched on or off, plugin settings, the problem list and attachments
     participants.csv          the roster, with each account's roles
     problems.csv              label, title and folder of each problem
     submissions.csv           one line per submission, as it was judged last
@@ -50,6 +50,7 @@ contests/<id>-<title>/
     data/clarification_templates.jsonl
     sources/<user>/<submission>-<problem>/<file>
     plugins/<plugin>/         what each plugin keeps for the contest
+    attachments/              files attached to the contest as a whole
 problems/<id>-<title>/
     problem.json              settings, plugins switched on or off, plugin settings, tests and attachments
     statement.md

@@ -74,6 +74,7 @@ mod m0039_live_updates_on_by_default;
 mod m0040_contest_start_offset;
 mod m0041_client_issue_screenshot;
 mod m0042_participant_time;
+mod m0043_contest_attachment;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -289,6 +290,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0040_contest_start_offset::Migration),
             Box::new(m0041_client_issue_screenshot::Migration),
             Box::new(m0042_participant_time::Migration),
+            Box::new(m0043_contest_attachment::Migration),
         ]
     }
 }

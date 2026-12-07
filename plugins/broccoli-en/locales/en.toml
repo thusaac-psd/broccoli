@@ -389,6 +389,20 @@
 'contests.loadProblemsError' = "Failed to load contest problems."
 'contests.problemsAvailableAfterStart' = "Problems will be available after the contest starts."
 
+# Contest attachments
+'contests.attachments.title' = "Attachments"
+'contests.attachments.empty' = "No attachments yet."
+'contests.attachments.loadFailed' = "Could not load the attachments."
+'contests.attachments.dropzone' = "Drop files here or click to attach them to the contest"
+'contests.attachments.upload' = "Upload contest attachments"
+'contests.attachments.uploading' = "Uploading {filename}..."
+'contests.attachments.uploadError' = "Failed to upload file."
+'contests.attachments.downloadError' = "Failed to download file."
+'contests.attachments.delete' = "Delete {filename}"
+'contests.attachments.deleteConfirm' = "Delete this attachment?"
+'contests.attachments.deleteError' = "Failed to delete file."
+'contests.attachments.organizerHint' = "Contestants can download these once the contest starts."
+
 # Contest countdown
 'countdown.startsIn' = "Starts In"
 'countdown.endsIn' = "Ends In"

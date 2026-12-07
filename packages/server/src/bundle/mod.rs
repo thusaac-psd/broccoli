@@ -357,6 +357,14 @@ const TABLES: &[Table] = &[
         },
     },
     Table {
+        name: "contest_attachment",
+        rows: |s| s.contest.map(|c| format!("contest_id = {c}")),
+        restore: Restore::Merge {
+            key: &["contest_id", "path"],
+            update: true,
+        },
+    },
+    Table {
         name: "contest_problem",
         rows: |s| {
             s.contest
@@ -674,7 +682,7 @@ fn append<W: Write>(
 }
 
 /// Every blob the bundle's table rows reference: test case bodies,
-/// attachments and additional files. The hashes plugin config holds come
+/// problem and contest attachments and additional files. The hashes plugin config holds come
 /// from the configs as the bundle writes them ([`withhold_secrets`]), so a
 /// withheld secret is never read as one.
 async fn referenced_blobs(
@@ -682,12 +690,17 @@ async fn referenced_blobs(
     scope: &Scope,
 ) -> anyhow::Result<BTreeSet<String>> {
     let p = &scope.problems;
-    let sql = format!(
+    let mut sql = format!(
         "SELECT input_blob_hash FROM test_case WHERE problem_id IN ({p}) \
          UNION SELECT expected_output_blob_hash FROM test_case WHERE problem_id IN ({p}) \
          UNION SELECT content_hash FROM problem_attachment WHERE problem_id IN ({p}) \
          UNION SELECT content_hash FROM additional_file WHERE problem_id IN ({p})"
     );
+    if let Some(c) = scope.contest {
+        sql.push_str(&format!(
+            " UNION SELECT content_hash FROM contest_attachment WHERE contest_id = {c}"
+        ));
+    }
     let hashes: Vec<Option<String>> = sqlx::query_scalar(AssertSqlSafe(sql))
         .fetch_all(&mut **tx)
         .await?;
@@ -1296,7 +1309,7 @@ async fn prepare_problem_tables(
 /// Clear the target's contest that has the bundle's contest id. A contest
 /// bundle restores the contest as it was exported, so a target contest
 /// holding that id is replaced, never merged with: refused unless asked to
-/// replace it. Then its roster, problem links and contest-scope configs and enablements go,
+/// replace it. Then its roster, problem links, attachments and contest-scope configs and enablements go,
 /// and so does every other row that references it (its clarifications,
 /// submissions, code runs), which is refused unless asked to delete that
 /// too. The contest row itself is overwritten by the bundle's.
@@ -1319,7 +1332,7 @@ async fn prepare_contest(
          the bundle's"
     );
     // What the bundle restores for the contest; anything else is a dependent.
-    const RESTORED: [&str; 2] = ["contest_problem", "contest_user"];
+    const RESTORED: [&str; 3] = ["contest_attachment", "contest_problem", "contest_user"];
     let mut counts = Vec::new();
     for (table, column, _) in foreign_keys_to(tx, "contest").await? {
         if RESTORED.contains(&table.as_str()) {

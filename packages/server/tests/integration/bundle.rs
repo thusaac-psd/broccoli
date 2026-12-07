@@ -58,9 +58,9 @@ async fn import(app: &TestApp, archive: &[u8], options: ImportOptions) -> anyhow
 }
 
 /// A source server holding one contest: a problem with an inline and a
-/// blob-backed test case, an attachment, an additional file, problem and
-/// contest plugin config, and a roster of two accounts, one with a custom
-/// role. Returns the contest id and the blob's hash.
+/// blob-backed test case, an attachment, an additional file, a contest
+/// attachment, problem and contest plugin config, and a roster of two
+/// accounts, one with a custom role. Returns the contest id and the blob's hash.
 async fn seed_contest(app: &TestApp) -> (i32, String) {
     let admin = app
         .create_user_with_role("bundle_admin", "pass1234", "admin")
@@ -101,6 +101,10 @@ async fn seed_contest(app: &TestApp) -> (i32, String) {
 
     let contest = app.create_contest(&admin, "Bundle Cup", true, false).await;
     app.add_problem_to_contest(contest, problem, &admin).await;
+    let statements = app
+        .upload_contest_attachment(contest, "statements.pdf", b"%PDF".to_vec(), &admin)
+        .await;
+    assert_eq!(statements.status, 201, "{}", statements.text);
     exec(
         app,
         &format!(
@@ -172,6 +176,7 @@ async fn a_contest_bundle_restores_every_row_and_blob_onto_another_server() {
         ("problem_attachment", "id"),
         ("additional_file", "id"),
         ("contest", "id"),
+        ("contest_attachment", "id"),
         ("contest_problem", "contest_id, problem_id"),
         ("plugin_config", "scope, ref_id, namespace"),
     ] {

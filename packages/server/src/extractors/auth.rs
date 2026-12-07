@@ -216,6 +216,13 @@ impl RequiredPermission for ProblemEdit {
     const NAME: &'static str = perm::PROBLEM_EDIT;
 }
 
+/// Marker for [`perm::CONTEST_MANAGE`].
+pub struct ContestManage;
+
+impl RequiredPermission for ContestManage {
+    const NAME: &'static str = perm::CONTEST_MANAGE;
+}
+
 /// Marker for [`perm::CONTEST_EXPORT`].
 pub struct ContestExport;
 

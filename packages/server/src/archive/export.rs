@@ -178,23 +178,40 @@ pub async fn export(
         pending
             .push(read_problem(&mut tx, &mut sink, &schemas, &mut notes, problem, progress).await?);
     }
+    let mut contest_blobs = Vec::new();
     for contest in &contests {
-        write_contest(
-            &mut tx,
-            &mut sink,
-            &schemas,
-            &mut notes,
-            contest,
-            &problem_dirs,
-            progress,
-        )
-        .await?;
+        contest_blobs.extend(
+            write_contest(
+                &mut tx,
+                &mut sink,
+                &schemas,
+                &mut notes,
+                contest,
+                &problem_dirs,
+                progress,
+            )
+            .await?,
+        );
     }
     tx.commit().await?;
     drop(conn);
 
     for problem in pending {
         write_problem(state, &mut sink, &mut notes, problem, progress).await?;
+    }
+    // A contest attachment missing from storage stays listed in
+    // `contest.json` (written above) and is noted as a warning.
+    for pending in contest_blobs {
+        progress.check()?;
+        blob(
+            state,
+            &mut sink,
+            &mut notes,
+            &pending.path,
+            &pending.hash,
+            pending.size,
+        )
+        .await?;
     }
     let (archivers, unserved) = plugins::archivers(state)?;
     for plugin in unserved {
@@ -356,6 +373,7 @@ contests/<contest>/
                           submission feedback, clarification templates
   sources/<user>/<id>-<problem>/   each submission's files
   plugins/<plugin>/       what each plugin keeps (standings, ...)
+  attachments/            files attached to the contest as a whole
 problems/<problem>/
   problem.json, statement.md, tests/, checker/, attachments/,
   additional-files/, config-files/
@@ -367,7 +385,7 @@ Passwords and secret plugin settings are not included.
 
 contests/<比赛>/ 下是比赛设置、选手名单、提交记录（submissions.csv）、提问与公告、
 完整评测数据（data/，含重测记录与每个测试点的结果）、选手源代码（sources/）
-以及各插件的数据（plugins/，如排行榜）。problems/<题目>/ 下是题面、测试数据、
+以及各插件的数据（plugins/，如排行榜）和比赛附件（attachments/）。problems/<题目>/ 下是题面、测试数据、
 检查器和附件。manifest.json 与 SHA256SUMS 记录每个文件的 SHA-256，可用
 sha256sum -c SHA256SUMS 校验。时间均为 UTC。归档不含密码和插件的密钥设置。
 "#;
@@ -915,10 +933,42 @@ async fn write_contest(
     contest: &Contest,
     problem_dirs: &HashMap<i32, String>,
     progress: &Progress,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<PendingBlob>> {
     progress.check()?;
     let dir = &contest.dir;
     let id = contest.id;
+
+    // Attachments of the contest as a whole: listed here, their bytes
+    // returned for the caller to copy once the snapshot is closed.
+    let mut blobs = Vec::new();
+    let mut attachments = Vec::new();
+    let mut attachment_names = Names::default();
+    let rows = sqlx::query(
+        "SELECT path, filename, content_hash, content_type, size FROM contest_attachment \
+         WHERE contest_id = $1 ORDER BY path",
+    )
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (i, row) in rows.iter().enumerate() {
+        let stored: String = row.try_get("path")?;
+        let name = attachment_names.take(safe_path(&stored));
+        let path = format!("attachments/{name}");
+        let size: i64 = row.try_get("size")?;
+        blobs.push(PendingBlob {
+            path: format!("{dir}{path}"),
+            hash: row.try_get("content_hash")?,
+            size: Some(size.max(0) as u64),
+            pointer: format!("/attachments/{i}/file"),
+        });
+        attachments.push(json!({
+            "path": stored,
+            "filename": row.try_get::<String, _>("filename")?,
+            "content_type": row.try_get::<Option<String>, _>("content_type")?,
+            "size": size,
+            "file": path,
+        }));
+    }
 
     // Problems, by label.
     let rows = sqlx::query(
@@ -1315,6 +1365,7 @@ async fn write_contest(
     record.insert("plugins".into(), Value::Object(contest_plugins));
     record.insert("problem_plugins".into(), json!(problem_plugins));
     record.insert("problems".into(), Value::Array(problem_list));
+    record.insert("attachments".into(), Value::Array(attachments));
     record.insert(
         "counts".into(),
         json!({
@@ -1335,7 +1386,8 @@ async fn write_contest(
         &format!("{dir}contest.json"),
         serde_json::to_vec_pretty(&record)?,
     )
-    .await
+    .await?;
+    Ok(blobs)
 }
 
 #[cfg(test)]

@@ -153,6 +153,10 @@ async fn seed(app: &TestApp) -> (String, i64) {
         .upload_attachment(a, "notes.txt", b"read me".to_vec(), None, &admin)
         .await;
     assert_eq!(attachment.status, 201, "{}", attachment.text);
+    let statements = app
+        .upload_contest_attachment(contest, "statements.pdf", b"%PDF all".to_vec(), &admin)
+        .await;
+    assert_eq!(statements.status, 201, "{}", statements.text);
 
     // Tests: one inline, one whose input is in blob storage.
     let t1 = app.create_test_case(a, &admin).await;
@@ -463,6 +467,15 @@ async fn an_archive_holds_every_record_of_its_contests_with_checksums() {
     assert_eq!(record["counts"]["submissions"], 3);
     assert_eq!(record["counts"]["participants"], 2);
     assert_eq!(record["problems"].as_array().unwrap().len(), 2);
+    assert_eq!(record["attachments"][0]["filename"], "statements.pdf");
+    assert_eq!(
+        record["attachments"][0]["file"],
+        "attachments/statements.pdf"
+    );
+    assert_eq!(
+        text(&files, &format!("{dir}attachments/statements.pdf")),
+        "%PDF all"
+    );
     let at = |v: &Value| chrono::DateTime::parse_from_rfc3339(v.as_str().unwrap()).unwrap();
     assert_eq!(
         at(&record["ends_at"]) - at(&record["end_time"]),
@@ -728,6 +741,33 @@ async fn deleting_an_archive_keeps_a_file_another_record_names() {
     let problem = int(&app, "SELECT min(id) FROM problem").await;
     let upload = app
         .upload_attachment(problem as i32, "day1.zip", bytes.clone(), None, &admin)
+        .await;
+    assert_eq!(upload.status, 201, "{}", upload.text);
+    let hash =
+        common::storage::ContentHash::from_hex(&hex::encode(Sha256::digest(&bytes))).unwrap();
+
+    let res = app
+        .delete_with_token(&format!("{ARCHIVES}/{id}"), &admin)
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert!(app.state.blob_store.exists(&hash).await.unwrap());
+}
+
+/// The same holds for bytes a contest attachment names.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_an_archive_keeps_a_file_a_contest_attachment_names() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let id = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    run_exports(&app).await;
+    let bytes = download(&app, &admin, id).await;
+    let upload = app
+        .upload_contest_attachment(contest as i32, "day1.zip", bytes.clone(), &admin)
         .await;
     assert_eq!(upload.status, 201, "{}", upload.text);
     let hash =

@@ -7,6 +7,7 @@ import { useParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
 import { ContestAdminActions } from '@/features/contest/components/ContestAdminActions';
+import { ContestAttachmentsCard } from '@/features/contest/components/ContestAttachmentsCard';
 import { ContestCountdown } from '@/features/contest/components/ContestCountdown';
 import { ContestEnrollCard } from '@/features/contest/components/ContestEnrollCard';
 import { ContestProblemsCard } from '@/features/contest/components/ContestProblemsCard';
@@ -62,6 +63,7 @@ export default function ContestOverviewPage() {
         <div className="min-w-0 space-y-4">
           <PluginOutageNotice outage={contest?.plugin_outage} />
           <ContestProblemsCard contestId={id} />
+          <ContestAttachmentsCard contestId={id} />
         </div>
         <div className="space-y-4 md:sticky md:top-6 h-fit">
           <ContestCountdown />

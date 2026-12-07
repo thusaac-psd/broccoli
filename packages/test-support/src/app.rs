@@ -240,6 +240,14 @@ pub mod routes {
         format!("/api/v1/contests/{id}/problems/{problem_id}/samples/{tc_id}")
     }
 
+    pub fn contest_attachments(id: i32) -> String {
+        format!("/api/v1/contests/{id}/attachments")
+    }
+
+    pub fn contest_attachment(id: i32, ref_id: &str) -> String {
+        format!("/api/v1/contests/{id}/attachments/{ref_id}")
+    }
+
     pub fn contest_problem_attachments(id: i32, problem_id: i32) -> String {
         format!("/api/v1/contests/{id}/problems/{problem_id}/attachments")
     }
@@ -1650,6 +1658,31 @@ impl TestApp {
             .send()
             .await
             .expect("Failed to send attachment upload request");
+
+        TestResponse::from_response(res).await
+    }
+
+    pub async fn upload_contest_attachment(
+        &self,
+        contest_id: i32,
+        file_name: &str,
+        file_bytes: Vec<u8>,
+        token: &str,
+    ) -> TestResponse {
+        let part = reqwest::multipart::Part::bytes(file_bytes)
+            .file_name(file_name.to_string())
+            .mime_str("application/octet-stream")
+            .expect("Failed to set MIME type");
+        let form = reqwest::multipart::Form::new().part("file", part);
+
+        let res = self
+            .client
+            .post(self.url(&routes::contest_attachments(contest_id)))
+            .header("Authorization", format!("Bearer {token}"))
+            .multipart(form)
+            .send()
+            .await
+            .expect("Failed to send contest attachment upload request");
 
         TestResponse::from_response(res).await
     }
