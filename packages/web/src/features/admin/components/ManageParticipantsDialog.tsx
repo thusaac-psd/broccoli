@@ -89,6 +89,7 @@ import { downloadUserCredentials } from '@/features/user-management/lib/user-cre
 import type { ManagedUserRow } from '@/features/user-management/types';
 import { downloadCsv } from '@/lib/csv';
 import { toastUnsettled, unsettledMessage } from '@/lib/idempotency-feedback';
+import { readUtf8File } from '@/lib/utf8';
 
 // -- Types --
 
@@ -779,12 +780,16 @@ function BulkImportTab({
   async function handleReadJsonFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const text = await file.text();
-    setJsonText(text);
+    e.target.value = '';
+    const text = await readUtf8File(file);
     setPreview(null);
     setResult(null);
+    if (text === null) {
+      setErrorMsg(t('users.create.notUtf8'));
+      return;
+    }
+    setJsonText(text);
     setErrorMsg('');
-    e.target.value = '';
   }
 
   async function handlePreview() {
@@ -1327,9 +1332,14 @@ function CsvEnrollTab({
   async function handleReadFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setCsvText(await file.text());
-    reset();
     e.target.value = '';
+    const text = await readUtf8File(file);
+    reset();
+    if (text === null) {
+      setErrorMsg(t('users.create.notUtf8'));
+      return;
+    }
+    setCsvText(text);
   }
 
   function handlePreview() {
@@ -1602,9 +1612,14 @@ function SeatsTab({
   async function handleReadFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setCsvText(await file.text());
-    reset();
     e.target.value = '';
+    const text = await readUtf8File(file);
+    reset();
+    if (text === null) {
+      setErrorMsg(t('users.create.notUtf8'));
+      return;
+    }
+    setCsvText(text);
   }
 
   function handlePreview() {

@@ -1,3 +1,4 @@
+import { decodeUtf8 } from '../../lib/utf8.ts';
 import type { JsonSchemaProperty } from './types';
 
 /** One text file of a `text-file` item: its name and its whole content. */
@@ -72,9 +73,5 @@ export function newTextFileName(files: readonly TextFile[]): string {
  */
 export function textOf(bytes: Uint8Array): string | null {
   if (bytes.includes(0)) return null;
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
+  return decodeUtf8(bytes);
 }

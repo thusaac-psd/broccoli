@@ -194,3 +194,54 @@ test('a batch whose answer is lost is never reported as created, and a retry sen
     page.getByRole('cell', { name: 'seat_1199' }).first(),
   ).toBeVisible();
 });
+
+// Excel's plain "CSV" is GBK on a Chinese Windows and Windows-1252 on a
+// Western one. Read as UTF-8, every name in another script would be stored as
+// `�`, so such a file is refused with the way to fix it, and the same roster
+// saved as UTF-8 keeps `ØUUU` and `第一队` as typed.
+test('a roster file not saved as UTF-8 is refused instead of garbling names', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin');
+  const header = new TextEncoder().encode('username,display_name\nteam1,');
+  // `ØUUU` in Windows-1252, then `\nteam2,第一队` with the name in GBK.
+  const legacy = Buffer.from([
+    ...header,
+    0xd8,
+    0x55,
+    0x55,
+    0x55,
+    ...new TextEncoder().encode('\nteam2,'),
+    0xb5,
+    0xda,
+    0xd2,
+    0xbb,
+    0xb6,
+    0xd3,
+  ]);
+
+  await page.goto('/admin/users');
+  await page.getByRole('button', { name: 'Create users' }).click();
+  await page.getByRole('tab', { name: 'Bulk import' }).click();
+  const file = page.getByLabel('CSV or JSON file');
+  await file.setInputFiles({
+    name: 'roster.csv',
+    mimeType: 'text/csv',
+    buffer: legacy,
+  });
+  await expect(page.getByRole('alert')).toContainText('CSV UTF-8');
+  await expect(page.getByRole('textbox', { name: /CSV roster/ })).toHaveValue(
+    '',
+  );
+
+  await file.setInputFiles({
+    name: 'roster.csv',
+    mimeType: 'text/csv',
+    buffer: Buffer.from('﻿username,display_name\nteam1,ØUUU\nteam2,第一队\n'),
+  });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Preview' }).click();
+  await expect(page.getByText('ØUUU').first()).toBeVisible();
+  await expect(page.getByText('第一队').first()).toBeVisible();
+});

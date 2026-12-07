@@ -41,6 +41,7 @@ import {
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
 import { unsettledMessage } from '@/lib/idempotency-feedback';
+import { readUtf8File } from '@/lib/utf8';
 
 /** The largest roster file or text the bulk import reads: 10,000 rows. */
 const MAX_ROSTER_BYTES = 2_000_000;
@@ -226,7 +227,9 @@ export function CreateUsersDialog({
       return;
     }
     try {
-      setJsonText(await file.text());
+      const text = await readUtf8File(file);
+      if (text === null) setErrorMsg(t('users.create.notUtf8'));
+      else setJsonText(text);
     } catch {
       setErrorMsg(t('users.create.error'));
     }
