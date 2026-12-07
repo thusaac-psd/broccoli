@@ -50,6 +50,7 @@ test('rejects malformed display names before sending an import', () => {
     '张'.repeat(65),
     'bad\nname',
     'bad\0name',
+    '\uFFFDUUU',
   ]) {
     assert.throws(
       () => normalizeBulkUsers([{ username: 'a', display_name }]),
