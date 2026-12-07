@@ -57,6 +57,20 @@ What the problem still lacks is listed above the sections. Creating a problem
 opens its editor once the problem is saved. In a contest's problem list, the
 same menu also opens the problem's settings in that contest.
 
+## Attach files to the whole contest
+
+A file that belongs to the contest rather than to one problem, such as one PDF
+with every statement or a rules sheet, goes under Attachments on the contest
+page. People who manage contests drop files there, and delete them with the
+button beside each file; uploading a file with the name of one already there
+replaces it.
+
+Contestants see the attachments on the contest page once the contest has
+started, and a contestant who starts late from their own start, the same rule
+as for the problems. Before that, and while there are none, they see nothing.
+Organizers see and download them at any time. An archive of the contest keeps
+them under `attachments/`.
+
 ## Check that the contest is ready before it starts
 
 The contest page shows administrators whether the contest is ready to run.
