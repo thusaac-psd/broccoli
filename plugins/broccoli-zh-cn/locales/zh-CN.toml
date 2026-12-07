@@ -390,6 +390,20 @@
 'contests.loadProblemsError' = "加载比赛题目失败。"
 'contests.problemsAvailableAfterStart' = "比赛开始后将显示题目。"
 
+# Contest attachments
+'contests.attachments.title' = "附件"
+'contests.attachments.empty' = "暂无附件。"
+'contests.attachments.loadFailed' = "无法加载附件。"
+'contests.attachments.dropzone' = "将文件拖放到此处，或点击选择文件作为比赛附件"
+'contests.attachments.upload' = "上传比赛附件"
+'contests.attachments.uploading' = "正在上传 {filename}…"
+'contests.attachments.uploadError' = "上传文件失败。"
+'contests.attachments.downloadError' = "下载文件失败。"
+'contests.attachments.delete' = "删除 {filename}"
+'contests.attachments.deleteConfirm' = "删除此附件？"
+'contests.attachments.deleteError' = "删除文件失败。"
+'contests.attachments.organizerHint' = "比赛开始后，选手即可下载这些附件。"
+
 # Contest countdown
 'countdown.startsIn' = "距离开始"
 'countdown.endsIn' = "距离结束"

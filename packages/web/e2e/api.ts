@@ -811,6 +811,29 @@ const ROUTES: [string, RegExp, Handler][] = [
   ],
   ['GET', /^\/contests\/1\/submissions$/, () => cursorPage(SUBMISSIONS)],
   ['GET', /^\/contests\/\d+\/clarifications$/, () => ({ data: [] })],
+  [
+    'GET',
+    /^\/contests\/1\/attachments$/,
+    () => ({
+      attachments: [
+        {
+          id: '01936f0e-1234-7abc-8000-0000000000c1',
+          path: 'statements.pdf',
+          filename: 'statements.pdf',
+          content_type: 'application/pdf',
+          size: 482_133,
+          content_hash: 'c1',
+          created_at: at(-60),
+        },
+      ],
+      total: 1,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/\d+\/attachments$/,
+    () => ({ attachments: [], total: 0 }),
+  ],
   ...ACTIVITY_ROUTES,
   [
     'GET',
