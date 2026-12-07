@@ -542,6 +542,9 @@ mod grants {
         "client_issue",
         "client_issue_screenshot",
         "contest_archive",
+        // Files organizers attach to a whole contest: served to contestants
+        // through the host's contest gate, nothing a plugin judges or ranks.
+        "contest_attachment",
         // Pauses with who paused and why: plugins read the contest's own
         // copy of the intervals (`contest.pauses`), not the audit record.
         "contest_pause",
