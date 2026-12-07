@@ -439,6 +439,7 @@ async fn forget_blob(state: &AppState, hash: &str) -> anyhow::Result<()> {
     let held: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1) \
              OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
              OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
              OR EXISTS (SELECT 1 FROM test_case \
                         WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \

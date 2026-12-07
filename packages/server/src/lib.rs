@@ -106,6 +106,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Meta", description = "Server metadata (version, build info)"),
         (name = "Plugin Config", description = "Per-plugin configuration values keyed by scope"),
         (name = "Problem Attachments", description = "Contestant-visible files attached to a problem"),
+        (name = "Contest Attachments", description = "Contestant-visible files attached to a contest as a whole"),
         (name = "Roles", description = "Role and permission management"),
         (name = "Submissions", description = "Submitted solutions to problems"),
         (name = "Telemetry", description = "Public client error and web-vitals reporting"),

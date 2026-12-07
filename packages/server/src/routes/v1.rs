@@ -305,6 +305,21 @@ fn additional_file_routes() -> OpenApiRouter<AppState> {
     read_delete.merge(upload)
 }
 
+fn contest_attachment_routes() -> OpenApiRouter<AppState> {
+    let read_delete = OpenApiRouter::new()
+        .routes(routes!(handlers::contest::list_contest_attachments))
+        .routes(routes!(
+            handlers::contest::download_contest_attachment,
+            handlers::contest::delete_contest_attachment,
+        ));
+
+    let upload = OpenApiRouter::new()
+        .routes(routes!(handlers::contest::upload_contest_attachment))
+        .body_limit(handlers::contest::contest_attachment_upload_body_limit());
+
+    read_delete.merge(upload)
+}
+
 fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(
@@ -331,6 +346,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             "/{id}/problems",
             contest_problem_routes(submission_max_size),
         )
+        .nest("/{id}/attachments", contest_attachment_routes())
         .nest("/{id}/participants", contest_participant_routes())
         .nest("/{id}/activity", contest_activity_routes())
         .nest("/{id}/submissions", contest_submission_routes())

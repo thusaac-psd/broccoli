@@ -132,6 +132,7 @@ pub const ARCHIVED_TABLES: &[&str] = &[
     "code_run",
     "code_run_result",
     "contest",
+    "contest_attachment",
     "contest_participant_pause",
     "contest_pause",
     "contest_problem",
