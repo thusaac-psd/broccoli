@@ -59,7 +59,16 @@ docker pull "ghcr.io/thusaac-psd/broccoli/broccoli-worker:$VERSION-full"
 
 评测机有三种规格。`base` 镜像不包含任何语言环境。`icpc` 镜像增加了 C 和 C++。`full` 镜像增加了其余语言，包括 Java、Kotlin 和 Python。
 
-中国大陆的主机通常无法访问 GHCR 或 GitHub 下载。对于这些主机，`Mirror images to China` 工作流会把某个版本的镜像复制到国内的镜像仓库，例如腾讯云容器镜像服务。
+中国大陆的主机通常无法访问 GHCR 或 GitHub 下载。每个版本都会原样镜像到腾讯云 COS，请从那里下载平台安装包再安装，安装包已包含全部镜像：
+
+```bash
+VERSION=v0.1.0
+BASE="https://broccoli-releases-1256691515.cos.ap-beijing.myqcloud.com/releases/$VERSION"
+curl -fLO "$BASE/broccoli-platform-$VERSION.tar.gz" -fLO "$BASE/broccoli-platform-$VERSION.tar.gz.sha256"
+sha256sum -c "broccoli-platform-$VERSION.tar.gz.sha256"
+```
+
+镜像中包含 GitHub 发布页的全部文件，文件名相同。
 
 ## 压力测试
 

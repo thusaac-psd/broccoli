@@ -3,12 +3,35 @@
 Platform releases are cut from git tags matching `vX.Y.Z` or prerelease tags
 such as `vX.Y.Z-rc.1`.
 
+## Distribution
+
+A release is one set of files, built once from a tag and published in two
+places. Every install path uses the platform bundle, which carries every image,
+so installing never pulls from a registry.
+
+| Where                                        | What                                                     | For                                                |
+| -------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
+| GitHub Release                               | The bundle, client downloads, `manifest.json`, checksums | The canonical copy                                 |
+| COS, `releases/<tag>/` in the release bucket | A byte-for-byte copy of the GitHub Release               | Hosts in mainland China, which cannot reach GitHub |
+| GHCR                                         | The server and worker images                             | The bundle build; `docker pull` outside China      |
+
+`release.yml` builds and publishes the GitHub Release, then its last job
+(`mirror-release-cos.yml`) copies the same files to COS. Run that workflow by
+hand with a tag to mirror a release again. Whichever copy a host downloads,
+check it against the `.sha256` on GitHub.
+
 ## Required GitHub Settings
 
-The release needs no secrets of its own. `GITHUB_TOKEN`, which GitHub Actions
-provides, publishes the images to GHCR and creates the GitHub Release. The
-publish job runs in a `release` environment, so you can add reviewer approval
-there to gate it.
+`GITHUB_TOKEN`, which GitHub Actions provides, publishes the images to GHCR and
+creates the GitHub Release. The publish job runs in a `release` environment, so
+you can add reviewer approval there to gate it.
+
+The COS mirror needs:
+
+- Variables `COS_RELEASE_BUCKET` (a bucket kept only for releases, public read,
+  private write, with global acceleration on) and `COS_RELEASE_REGION`.
+- Secrets `COS_SECRET_ID` and `COS_SECRET_KEY`, for a CAM key allowed only
+  `PutObject` and the multipart-upload actions on that bucket.
 
 ## Release Checklist
 
