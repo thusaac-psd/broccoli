@@ -94,7 +94,7 @@ export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
     }
     const name =
       (typeof displayName === 'string' ? displayName.trim() : '') || username;
-    if ([...name].length > 64 || /\p{Cc}/u.test(name)) {
+    if ([...name].length > 64 || /[\p{Cc}\uFFFD]/u.test(name)) {
       throw new BulkUsersError('admin.bulkParticipantsInvalidDisplayName');
     }
 

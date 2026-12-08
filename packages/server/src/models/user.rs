@@ -166,11 +166,20 @@ pub struct CreatedUserResponse {
     pub password: String,
 }
 
+/// Display-name rules shared by every write. Any script is allowed. U+FFFD is
+/// refused: it is what a client puts in place of letters it decoded with the
+/// wrong encoding (a GBK or Windows-1252 roster read as UTF-8), so a name
+/// holding it is already garbled and would be shown and printed that way.
 pub fn normalize_display_name(name: &str) -> Result<String, crate::error::AppError> {
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+    if name.is_empty()
+        || name.chars().count() > 64
+        || name
+            .chars()
+            .any(|c| c.is_control() || c == char::REPLACEMENT_CHARACTER)
+    {
         return Err(crate::error::AppError::Validation(
-            "Display name must be 1-64 characters without control characters".into(),
+            "Display name must be 1-64 characters without control characters or U+FFFD".into(),
         ));
     }
     Ok(name.to_owned())
@@ -256,7 +265,14 @@ mod tests {
     fn display_names_trim_whitespace_and_count_unicode_characters() {
         assert_eq!(normalize_display_name(" 第一队 🌱 ").unwrap(), "第一队 🌱");
         assert!(normalize_display_name(&"🌱".repeat(64)).is_ok());
-        for name in [" ".to_owned(), "🌱".repeat(65), "bad\nname".to_owned()] {
+        assert_eq!(normalize_display_name("ØUUU").unwrap(), "ØUUU");
+        assert_eq!(normalize_display_name("∅UUU").unwrap(), "∅UUU");
+        for name in [
+            " ".to_owned(),
+            "🌱".repeat(65),
+            "bad\nname".to_owned(),
+            "\u{FFFD}UUU".to_owned(),
+        ] {
             assert!(normalize_display_name(&name).is_err());
         }
     }
