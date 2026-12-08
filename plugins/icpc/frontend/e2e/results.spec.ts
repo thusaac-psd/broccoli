@@ -1,4 +1,12 @@
-import { expect, mockApi, test } from '../../../../packages/web/e2e/api';
+import {
+  contest,
+  expect,
+  mockApi,
+  type MockRoute,
+  NOW,
+  runClockUntil,
+  test,
+} from '../../../../packages/web/e2e/api';
 import { checkPage } from '../../../../packages/web/e2e/page-check';
 
 // The results presentation: the organizer's setup page with the final
@@ -186,4 +194,108 @@ test('a running contest says when its results can be presented', async ({
   await expect(
     page.getByRole('button', { name: 'Present on this screen' }),
   ).toHaveCount(0);
+});
+
+/** Contest 1 as `GET /contests/1` answers it, with these fields replaced. */
+const contestOne = (fields: Record<string, unknown>): MockRoute => [
+  'GET',
+  /^\/contests\/1$/,
+  () => ({
+    ...contest(1, 'Spring Training Contest 2026', -60, 240, 'running'),
+    ...fields,
+  }),
+];
+
+test('a contest that has not started says so, not that it is running', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [
+      contestOne(
+        contest(1, 'Warm-up', 5 * 24 * 60, 5 * 24 * 60 + 180, 'upcoming'),
+      ),
+    ],
+  });
+  await page.route(RESOLVER, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: 'icpc.REVEAL_BEFORE_END', message: '' },
+    }),
+  );
+  await page.goto(PAGE);
+  await expect(page.getByText('Contest not started')).toBeVisible();
+  await expect(page.getByText('Contest still running')).toHaveCount(0);
+  await expect(page.getByText(/It starts on Jun 6, 2026/)).toBeVisible();
+});
+
+test('a running contest names when it closes for its last contestant', async ({
+  page,
+}) => {
+  // Ends Jun 1, but a contestant's extra time keeps it open until Jun 5.
+  await mockApi(page, 'admin', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [
+      contestOne({
+        timeline: {
+          ends_at: new Date(NOW + 240 * 60_000).toISOString(),
+          paused_since: null,
+          closes_at: new Date(NOW + 4 * 24 * 3_600_000).toISOString(),
+        },
+      }),
+    ],
+  });
+  await page.route(RESOLVER, (route) =>
+    route.fulfill({
+      status: 409,
+      json: { code: 'icpc.REVEAL_BEFORE_END', message: '' },
+    }),
+  );
+  await page.goto(PAGE);
+  await expect(
+    page.getByText(/Available after it ends \(Jun 5, 2026/),
+  ).toBeVisible();
+});
+
+test('the setup opens by itself once the contest closes', async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  let ended = false;
+  await mockApi(page, 'admin', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [
+      [
+        'GET',
+        /^\/contests\/1$/,
+        () =>
+          contest(
+            1,
+            'Spring Training Contest 2026',
+            -60,
+            1,
+            ended ? 'ended' : 'running',
+          ),
+      ],
+    ],
+  });
+  await page.route(RESOLVER, (route) =>
+    ended
+      ? route.fallback()
+      : route.fulfill({
+          status: 409,
+          json: { code: 'icpc.REVEAL_BEFORE_END', message: '' },
+        }),
+  );
+  // Let the clock run, from where `mockApi` pinned it.
+  await page.clock.setSystemTime(NOW);
+  await page.goto(PAGE);
+  await expect(page.getByText('Contest still running')).toBeVisible();
+  ended = true;
+  await runClockUntil(page, () =>
+    expect(
+      page.getByRole('button', { name: 'Present on this screen' }),
+    ).toBeVisible({ timeout: 1_000 }),
+  );
 });

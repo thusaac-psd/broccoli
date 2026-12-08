@@ -1,4 +1,8 @@
-import { RequestError, useApiClient } from '@broccoli/web-sdk/api';
+import {
+  RequestError,
+  useApiClient,
+  useServerTimeReached,
+} from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { formatDateTime, useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
@@ -15,7 +19,13 @@ import {
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Link, useMatch, useSearchParams } from 'react-router';
 
 import { useIcpcApi } from '../hooks/useIcpcApi';
@@ -98,23 +108,47 @@ export function ResultsPresentationPage() {
     <Presentation
       contestId={contestId}
       title={contest.data.title}
-      endTime={contest.data.end_time}
+      schedule={{
+        phase: contest.data.phase,
+        startTime: contest.data.start_time,
+        closesAt: contest.data.timeline.closes_at,
+        pausedSince: contest.data.timeline.paused_since ?? null,
+      }}
+      onScheduleStale={contest.refetch}
     />
   );
 }
+
+/**
+ * Where the contest stands, as the host reports it: the presentation opens
+ * only once the contest has closed for its last contestant (`closesAt`, the
+ * end moved by pauses and every contestant's own late start or extra time),
+ * which is when the plugin's phase reads ended.
+ */
+interface Schedule {
+  phase: 'unactivated' | 'upcoming' | 'running' | 'ended' | 'deactivated';
+  startTime: string;
+  closesAt: string;
+  pausedSince: string | null;
+}
+
+/** How long after the contest closes the page asks for the board again. */
+const RECHECK_AFTER_CLOSE_MS = 1000;
 
 type Mode = 'console' | 'single';
 
 function Presentation({
   contestId,
   title,
-  endTime,
+  schedule,
+  onScheduleStale,
 }: {
   contestId: number;
   title: string;
-  endTime: string;
+  schedule: Schedule;
+  onScheduleStale: () => Promise<unknown>;
 }) {
-  const { t, locale } = useTranslation();
+  const { t } = useTranslation();
   const api = useIcpcApi();
   const [presenting, setPresenting] = useState<{
     beat: number;
@@ -136,6 +170,21 @@ function Presentation({
     resolver.refetch(),
   );
 
+  // Refused before the contest closed: check again once it should have,
+  // reading the schedule afresh too, since a pause or an extension moves it.
+  const refusedBeforeEnd =
+    resolver.error instanceof RequestError &&
+    resolver.error.code === 'icpc.REVEAL_BEFORE_END';
+  const closed = useServerTimeReached(
+    refusedBeforeEnd && schedule.pausedSince === null
+      ? Date.parse(schedule.closesAt) + RECHECK_AFTER_CLOSE_MS
+      : null,
+  );
+  const { refetch } = resolver;
+  useEffect(() => {
+    if (closed) void onScheduleStale().then(() => refetch());
+  }, [closed, onScheduleStale, refetch]);
+
   let body: ReactNode;
   let meta: ReactNode = null;
   if (resolver.isPending) {
@@ -145,12 +194,7 @@ function Presentation({
       resolver.error instanceof RequestError ? resolver.error.code : '';
     body =
       code === 'icpc.REVEAL_BEFORE_END' ? (
-        <Empty
-          title={t('icpc.results.check.notEnded')}
-          detail={t('icpc.results.check.notEndedDetail', {
-            end: formatDateTime(Date.parse(endTime), locale),
-          })}
-        />
+        <NotClosed schedule={schedule} />
       ) : code === 'icpc.NO_FREEZE_TO_REVEAL' ? (
         <Empty
           title={t('icpc.results.check.noFreeze')}
@@ -755,6 +799,41 @@ function PresentationStage({
       onBeat={onBeat}
       onExit={exit}
       onPublish={onPublish}
+    />
+  );
+}
+
+/**
+ * Why the presentation is not open yet, from where the contest stands: not
+ * started, paused, or running until it closes for its last contestant.
+ */
+function NotClosed({ schedule }: { schedule: Schedule }) {
+  const { t, locale } = useTranslation();
+  const at = (iso: string) => formatDateTime(Date.parse(iso), locale);
+  const closes = at(schedule.closesAt);
+  if (schedule.phase === 'unactivated' || schedule.phase === 'upcoming') {
+    return (
+      <Empty
+        title={t('icpc.results.check.notStarted')}
+        detail={t('icpc.results.check.notStartedDetail', {
+          start: at(schedule.startTime),
+          end: closes,
+        })}
+      />
+    );
+  }
+  if (schedule.pausedSince !== null) {
+    return (
+      <Empty
+        title={t('icpc.results.check.paused')}
+        detail={t('icpc.results.check.pausedDetail')}
+      />
+    );
+  }
+  return (
+    <Empty
+      title={t('icpc.results.check.notEnded')}
+      detail={t('icpc.results.check.notEndedDetail', { end: closes })}
     />
   );
 }
