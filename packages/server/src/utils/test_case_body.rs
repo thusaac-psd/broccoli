@@ -76,6 +76,38 @@ pub struct PreparedTestCaseBody {
     pub preview: String,
 }
 
+/// A new test case of problem `problem_id` holding `input` and
+/// `expected_output`: no score, no description, not a sample, until the
+/// caller sets them.
+pub fn new_test_case(
+    problem_id: i32,
+    position: i32,
+    label: String,
+    input: PreparedTestCaseBody,
+    expected_output: PreparedTestCaseBody,
+    now: chrono::DateTime<chrono::Utc>,
+) -> crate::entity::test_case::ActiveModel {
+    use sea_orm::ActiveValue::Set;
+    crate::entity::test_case::ActiveModel {
+        input: Set(input.inline_text),
+        expected_output: Set(expected_output.inline_text),
+        input_blob_hash: Set(input.blob_hash),
+        expected_output_blob_hash: Set(expected_output.blob_hash),
+        input_size: Set(Some(input.size)),
+        expected_output_size: Set(Some(expected_output.size)),
+        input_preview: Set(Some(input.preview)),
+        expected_output_preview: Set(Some(expected_output.preview)),
+        score: Set(0),
+        description: Set(None),
+        label: Set(label),
+        is_sample: Set(false),
+        position: Set(position),
+        problem_id: Set(problem_id),
+        created_at: Set(now),
+        ..Default::default()
+    }
+}
+
 pub async fn prepare_test_case_body(
     body: String,
     blob_store: Arc<dyn BlobStore>,

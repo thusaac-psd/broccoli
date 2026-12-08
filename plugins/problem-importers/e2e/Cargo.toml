@@ -1,0 +1,18 @@
+# The problem-importers plugin's host-side tests: a native crate in the root
+# workspace (see plugins/e2e-support), while the plugin itself builds to WASM.
+[package]
+name = "problem-importers-e2e"
+version = "0.0.0"
+edition = "2024"
+publish = false
+workspace = "../../.."
+
+[dependencies]
+plugin-e2e-support = { path = "../../e2e-support" }
+
+[dev-dependencies]
+reqwest.workspace = true
+serde_json.workspace = true
+test-support = { path = "../../../packages/test-support" }
+tokio.workspace = true
+zip.workspace = true

@@ -21,6 +21,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
         .nest("/i18n", i18n_routes())
         .nest("/config/upload", config_upload_routes())
         .nest("/problems", problem_routes(submission_max_size))
+        .nest("/problem-packages", problem_package_routes())
         .nest("/contests", contest_routes(submission_max_size))
         .nest("/submissions", submission_routes())
         .nest("/code-runs", code_run_routes())
@@ -251,6 +252,19 @@ fn problem_submission_routes(submission_max_size: usize) -> OpenApiRouter<AppSta
         .body_limit(handlers::submission::submission_body_limit(
             submission_max_size,
         ))
+}
+
+fn problem_package_routes() -> OpenApiRouter<AppState> {
+    let read = OpenApiRouter::new()
+        .routes(routes!(handlers::problem_package::list_package_formats))
+        .routes(routes!(handlers::problem_package::preview_package))
+        .routes(routes!(handlers::problem_package::import_package));
+
+    let stage = OpenApiRouter::new()
+        .routes(routes!(handlers::problem_package::stage_package))
+        .body_limit(handlers::problem_package::stage_body_limit());
+
+    read.merge(stage)
 }
 
 fn test_case_routes() -> OpenApiRouter<AppState> {

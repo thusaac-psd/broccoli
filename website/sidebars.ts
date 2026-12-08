@@ -34,6 +34,7 @@ const sidebars: SidebarsConfig = {
         'running-contests/contest-day-operations',
         'running-contests/integrity-review',
         'running-contests/similarity-check',
+        'running-contests/importing-problems',
       ],
     },
     {
@@ -45,6 +46,7 @@ const sidebars: SidebarsConfig = {
         'building-plugins/routes',
         'building-plugins/configuration',
         'building-plugins/translations',
+        'building-plugins/package-formats',
       ],
     },
     {

@@ -1,0 +1,92 @@
+---
+title: Importing problems
+sidebar_label: Importing problems
+sidebar_position: 5
+---
+
+# Importing problems
+
+A problem prepared on another system arrives as a package, a ZIP archive that
+holds its tests, statements, limits and checker. Import packages instead of
+retyping a problem. Each package is read and shown first, so you see what it
+becomes before anything is created.
+
+## Open the import page
+
+On the problem list, choose Import packages beside Create Problem. On a
+contest's problem list the same button imports straight into that contest, and
+each problem takes the next free label. The button shows only when an enabled
+plugin reads some package format and you may create problems. The Problem
+packages plugin that ships with Broccoli reads three formats.
+
+| Format | What to export |
+| --- | --- |
+| Polygon | On Polygon or Codeforces, open Packages, build a Full package and download the Linux ZIP. |
+| ICPC, Kattis and DOMjudge | A ZIP of the problem folder holding `problem.yaml` or `domjudge-problem.ini` and `data/`. |
+| CMS (Italian format) | A ZIP of the task folder holding `task.yaml`, `input/` and `output/`. |
+
+A Polygon standard package leaves out the tests a generator makes and the
+answers of every test, so it cannot import. Build a Full package.
+
+## Review each package
+
+Drop one ZIP or a whole set onto the page. Each package gets a card with its
+title, limits, tests and samples, subtasks, problem type, checker format and
+statement language. A limit in italics is one the package does not set, so the
+default of 1 second and 256 MB applies.
+
+The card lists what needs your attention.
+
+- An error means the package cannot import as it is, for example a test
+  without an answer or an interactive ICPC problem.
+- A warning means it imports, but something works differently here. A custom
+  checker written for another system is the common case. The problem imports
+  with the `testlib` checker format and no source, and the problem editor's
+  readiness panel reminds you to add one.
+
+Show details lists the test groups and their points, the checker source, the
+files compiled with solutions, the attachments and the plugin settings the
+package fills in.
+
+## Choose what applies to all of them
+
+Practice rules decide how submissions outside a contest are judged, for every
+problem imported at once. On a contest's page they start as the contest's own
+rules when those judge practice.
+
+Statement language appears when the packages hold statements in more than one
+language. A package with a statement in that language imports it, and the rest
+import the one they have. A card offers its own choice when its package holds
+several.
+
+## Import
+
+Turn off a card's Import switch to leave it out, then choose Import. Problems
+are created one at a time. A package that fails stays on the page with the
+reason and a Try again button, and the others are not affected. Each problem is
+created whole or not at all, with its tests, statement, attachments and
+settings.
+
+Importing a single package opens its editor. After a batch each card links to
+its editor.
+
+## What a package becomes
+
+| In the package | In Broccoli |
+| --- | --- |
+| Tests and answers | Test cases, labelled as the package numbers them |
+| Sample tests | Sample test cases, worth no points |
+| Groups or subtasks with points | Subtasks in the IOI plugin's settings |
+| Tests without points | 100 points shared equally |
+| A testlib checker (Polygon) | The `testlib` checker format with the checker and `testlib.h` as its source |
+| No checker | `tokens` for Polygon and CMS, `tokens-case-insensitive` for ICPC unless the problem is case sensitive |
+| ICPC float tolerances | `tokens-float` with the tolerances in the standard checkers' settings |
+| An interactor or CMS manager | The `communication` problem type with the manager compiled from the package |
+| Graders, stubs and their headers | Additional files compiled with solutions |
+| Statements in LaTeX or Markdown | Markdown statements, with their images as attachments |
+| A PDF statement only | The PDF as an attachment, linked from the statement |
+
+A Polygon interactor is written for testlib, while a manager here reads the
+test on standard input, talks over the channels it gets as arguments and prints
+a score from 0 to 1. Such a problem imports with a warning, and its interactor
+needs adapting in the editor.

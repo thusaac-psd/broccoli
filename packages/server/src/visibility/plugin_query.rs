@@ -1204,6 +1204,7 @@ mod tests {
             translations: HashMap::new(),
             language_pack: None,
             config: HashMap::new(),
+            package_formats: Default::default(),
         };
         let mut entry = PluginEntry::new(
             plugin_id.to_string(),
@@ -1238,6 +1239,7 @@ mod tests {
             translations: HashMap::new(),
             language_pack: None,
             config: HashMap::new(),
+            package_formats: Default::default(),
         };
         let mut entry = PluginEntry::new(
             plugin_id.to_string(),

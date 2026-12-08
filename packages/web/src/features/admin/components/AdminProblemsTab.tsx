@@ -1,16 +1,19 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import {
   type ContestProblem,
   contestProblemTitle,
 } from '@broccoli/web-sdk/contest';
 import {
-  idempotencyOutcome,
   isAlreadyDone,
+  loadedData,
   useAsyncDialog,
   useIdempotentRequest,
+  useQueryState,
   useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
@@ -38,6 +41,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   Eye,
   MoreHorizontal,
+  PackageOpen,
   Pencil,
   Plus,
   Settings,
@@ -53,6 +57,10 @@ import {
   ProblemLibraryBulkActions,
 } from '@/features/admin/components/ProblemBulkActions';
 import { ProblemForm } from '@/features/admin/components/ProblemForm';
+import {
+  type AttachOutcome,
+  useAttachToContest,
+} from '@/features/admin/hooks/use-attach-to-contest';
 import { invalidateReadiness } from '@/features/admin/hooks/use-readiness';
 import {
   NEW_PROBLEM,
@@ -60,8 +68,8 @@ import {
   problemRequestBody,
 } from '@/features/admin/problem-form-values';
 import { fetchContestProblems } from '@/features/contest/api/fetch-contest-problems';
-import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { fetchProblems } from '@/features/problem/api/fetch-problems';
+import { usePackageFormats } from '@/features/problem-import/api';
 import { useTableSearchParams } from '@/hooks/use-table-search-params';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
 
@@ -129,42 +137,8 @@ function CreateProblemForm({
   const apiClient = useApiClient();
   const navigate = useNavigate();
   const sendIdempotent = useIdempotentRequest();
+  const attachToContest = useAttachToContest();
   const [formData, setFormData] = useState(NEW_PROBLEM);
-
-  // `unsettled`: an earlier attempt to attach it is still running or was cut
-  // off, so it may or may not be in the contest yet.
-  async function attachToContest(
-    newProblemId: number,
-  ): Promise<'attached' | 'failed' | 'unsettled'> {
-    if (!contestId) return 'failed';
-    const { data: existing, error: listError } = await apiClient.GET(
-      '/contests/{id}/problems',
-      { params: { path: { id: contestId } } },
-    );
-    if (listError || !existing) return 'failed';
-    const label = nextProblemLabel(
-      new Set(existing.map((p: ContestProblem) => p.label)),
-    );
-    if (!label) return 'failed';
-    const body = { problem_id: newProblemId, label };
-    const { error } = await sendIdempotent({ contestId, body }, (key) =>
-      apiClient.POST('/contests/{id}/problems', {
-        headers: { 'Idempotency-Key': key },
-        params: { path: { id: contestId } },
-        body,
-      }),
-    );
-    if (!error) return 'attached';
-    switch (idempotencyOutcome(error)) {
-      case 'already-done':
-        return 'attached';
-      case 'outcome-unknown':
-      case 'in-progress':
-        return 'unsettled';
-      case null:
-        return 'failed';
-    }
-  }
 
   async function save() {
     const body = problemRequestBody(formData);
@@ -195,11 +169,13 @@ function CreateProblemForm({
       throw result.error;
     }
 
-    let attached: Awaited<ReturnType<typeof attachToContest>> = 'attached';
+    let attached: AttachOutcome = 'attached';
     if (contestId) {
       // Without data an earlier attempt created the problem, but its id was
       // lost with the response, so it cannot be attached from here.
-      attached = result.data ? await attachToContest(result.data.id) : 'failed';
+      attached = result.data
+        ? await attachToContest(contestId, result.data.id)
+        : 'failed';
     }
 
     if (attached === 'failed') {
@@ -440,6 +416,7 @@ function useContestProblemColumns({
 
 export function AdminProblemsTab({ contestId }: { contestId?: number }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -577,11 +554,37 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     onContestSettings: handleContestSettings,
   });
 
+  // Importing sits beside creating: both add problems, one from scratch and
+  // one from another system's package. It shows only when a plugin reads
+  // some package format and the user may create problems.
+  const canCreate = !!user?.permissions.includes(PROBLEM_CREATE);
+  // Importing into a contest also adds each problem to it.
+  const canImport =
+    canCreate && (!contestId || !!user?.permissions.includes(CONTEST_MANAGE));
+  const formats = loadedData(
+    useQueryState(usePackageFormats({ enabled: canImport })),
+  );
   const createButton = (
-    <Button size="sm" onClick={() => setCreateOpen(true)}>
-      <Plus className="h-4 w-4 mr-1" />
-      {t('admin.createProblem')}
-    </Button>
+    <div className="flex items-center gap-2">
+      {canImport && formats && formats.length > 0 && (
+        <Button size="sm" variant="outline" asChild>
+          <Link
+            to={
+              contestId
+                ? `/contests/${contestId}/problems/import`
+                : '/problems/import'
+            }
+          >
+            <PackageOpen className="h-4 w-4 mr-1" />
+            {t('packageImport.open')}
+          </Link>
+        </Button>
+      )}
+      <Button size="sm" onClick={() => setCreateOpen(true)}>
+        <Plus className="h-4 w-4 mr-1" />
+        {t('admin.createProblem')}
+      </Button>
+    </div>
   );
 
   return (

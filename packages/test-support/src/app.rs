@@ -424,6 +424,16 @@ pub mod routes {
         format!("/api/v1/problems/{problem_id}/additional-files/{ref_id}")
     }
 
+    pub const PROBLEM_PACKAGES: &str = "/api/v1/problem-packages";
+
+    pub fn problem_package(package: &str) -> String {
+        format!("/api/v1/problem-packages/{package}")
+    }
+
+    pub fn problem_package_import(package: &str) -> String {
+        format!("/api/v1/problem-packages/{package}/import")
+    }
+
     pub fn problem_config(problem_id: i32) -> String {
         format!("/api/v1/problems/{problem_id}/config")
     }

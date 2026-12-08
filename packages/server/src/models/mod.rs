@@ -11,6 +11,7 @@ pub mod dlq;
 pub mod plugin;
 pub mod plugin_config;
 pub mod problem;
+pub mod problem_package;
 pub mod shared;
 pub mod submission;
 pub mod system;

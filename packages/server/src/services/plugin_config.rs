@@ -564,7 +564,7 @@ pub(crate) async fn get_config<C: ConnectionTrait>(
 /// Checks a config against its schema: `plugin_id` must declare
 /// `namespace` for `scope`, and `config` must satisfy that namespace's
 /// schema. Returns the namespace's declaration.
-fn check_schema(
+pub(crate) fn check_schema(
     registry: &PluginRegistry,
     scope: ConfigScope,
     plugin_id: &str,

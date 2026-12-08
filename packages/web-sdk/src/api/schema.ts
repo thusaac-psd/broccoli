@@ -2365,6 +2365,86 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/problem-packages': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Stage a problem package and preview its import
+     * @description Stores a package's ZIP archive and reads it as the first format that recognizes it (or `format`): what it holds, how it would import, and notes on what was mapped how, what the problem would lack and what keeps it from importing. A package that no format recognizes is staged too, with a note saying so. Requires `problem:create` permission. Body limit: 1 GB.
+     */
+    post: operations['stagePackage'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problem-packages/formats': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the problem package formats this server reads
+     * @description The package formats the plugins this server serves declare (`[package_formats]`), by plugin id, then format id. Requires `problem:create` permission.
+     */
+    get: operations['listPackageFormats'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problem-packages/{package}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Preview a staged package's import
+     * @description Reads a staged package again, as `format` or the first format that recognizes it. Requires `problem:create` permission.
+     */
+    get: operations['previewPackage'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problem-packages/{package}/import': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Import a staged package as a new problem
+     * @description Reads the staged package as the preview did and creates the problem it holds: its statement, limits, test cases, attachments, files compiled with submissions, checker source and plugin settings, each through the same checks as its own route. Requires `problem:create` permission.
+     */
+    post: operations['importPackage'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/problems': {
     parameters: {
       query?: never;
@@ -5572,6 +5652,26 @@ export interface components {
        */
       topic: string;
     };
+    /** @description How to import a staged package. */
+    ImportPackageRequest: {
+      /**
+       * @description The contest type that judges practice submissions.
+       * @example my-contest-type
+       */
+      default_contest_type: string;
+      /**
+       * @description The format to read it as (`<plugin_id>/<id>`); the first that
+       *     recognizes it when absent.
+       */
+      format?: string | null;
+      /** @description The problem type when the package names none. */
+      problem_type?: string | null;
+      /**
+       * @description The statement to use, by language; the package's first when absent
+       *     or not among its statements.
+       */
+      statement_language?: string | null;
+    };
     /**
      * @description A config its plugin finds something wrong with: a stored config it would
      *     no longer accept, or the defaults a namespace's `validate` function
@@ -5954,6 +6054,100 @@ export interface components {
       addresses: string[];
       /** @description Problems both solved, the closest first accepted submissions first. */
       solves: components['schemas']['SharedSolve'][];
+    };
+    PackageAdditionalFileView: {
+      filename: string;
+      language: string;
+    };
+    PackageConfigView: {
+      /**
+       * @description Whether the import writes it: false when no plugin this server serves
+       *     declares the namespace at the problem scope (a note says so).
+       */
+      applied: boolean;
+      namespace: string;
+      plugin_id: string;
+    };
+    PackageFormatListResponse: {
+      /** @description The formats this server reads now, by plugin id, then format id. */
+      formats: components['schemas']['PackageFormatRef'][];
+    };
+    /**
+     * @description A package format a plugin reads, named by the plugin and the format's id.
+     *     Its name and export hint are the plugin's translations
+     *     `<plugin_id>.packageFormat.<id>.title` and `.hint`.
+     */
+    PackageFormatRef: {
+      /** @example polygon */
+      id: string;
+      /** @example my-formats */
+      plugin_id: string;
+    };
+    /**
+     * @description How much a [`PackageNote`] matters.
+     * @enum {string}
+     */
+    PackageNoteLevel: 'info' | 'warning' | 'error';
+    /**
+     * @description What a note on a package is about: the host's own checks (`source` is
+     *     null, `key` a host translation key) or the format plugin's (`source` is
+     *     its id, `key` one of its translation keys).
+     */
+    PackageNoteView: {
+      key: string;
+      level: components['schemas']['PackageNoteLevel'];
+      /** @description The note in English, shown when no translation has the key. */
+      message: string;
+      params: {
+        [key: string]: string;
+      };
+      source?: string | null;
+    };
+    /** @description What a staged package holds and how it would import, for review. */
+    PackagePreview: {
+      additional_files: components['schemas']['PackageAdditionalFileView'][];
+      attachments: string[];
+      /** @description Every format that recognizes it, the one it was read as among them. */
+      candidates: components['schemas']['PackageFormatRef'][];
+      checker_files: string[];
+      checker_format?: string | null;
+      configs: components['schemas']['PackageConfigView'][];
+      format?: components['schemas']['PackageFormatRef'] | null;
+      /** @description Whether it can import: it was recognized and no note is an error. */
+      importable: boolean;
+      /** Format: int32 */
+      memory_limit_kb?: number | null;
+      /** @description The notes, errors first. */
+      notes: components['schemas']['PackageNoteView'][];
+      /**
+       * @description The staged package; name it to read it again or import it.
+       * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+       */
+      package: string;
+      problem_type?: string | null;
+      sample_count: number;
+      statements: components['schemas']['PackageStatementView'][];
+      test_count: number;
+      test_groups: components['schemas']['PackageTestGroupView'][];
+      /** Format: int32 */
+      time_limit_ms?: number | null;
+      title: string;
+    };
+    PackageStatementView: {
+      /** @description The statement as the problem will show it, in Markdown. */
+      content: string;
+      /** @example en */
+      language: string;
+      title: string;
+    };
+    /** @description One group of test cases (a subtask), or the tests in no group. */
+    PackageTestGroupView: {
+      /** @description The group's name; null for tests in no group. */
+      name?: string | null;
+      samples: number;
+      /** Format: int64 */
+      score: number;
+      tests: number;
     };
     Pagination: {
       /**
@@ -7005,6 +7199,14 @@ export interface components {
      * @enum {string}
      */
     SignInVia: 'password' | 'device';
+    /** @description A package to stage. */
+    StagePackageRequest: {
+      /**
+       * Format: binary
+       * @description The package's ZIP archive, streamed to a temporary file.
+       */
+      file: Blob;
+    };
     /**
      * @description A body the server keeps in storage (test case input and expected output),
      *     as a response carries it. Content the store no longer holds is
@@ -16863,6 +17065,232 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['RegistriesResponse'];
+        };
+      };
+    };
+  };
+  stagePackage: {
+    parameters: {
+      query?: {
+        /** @example my-formats/polygon */
+        format?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'multipart/form-data': components['schemas']['StagePackageRequest'];
+      };
+    };
+    responses: {
+      /** @description Staged */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PackagePreview'];
+        };
+      };
+      /** @description Not a ZIP archive, or one past the size limits (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listPackageFormats: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Formats */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PackageFormatListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  previewPackage: {
+    parameters: {
+      query?: {
+        /** @example my-formats/polygon */
+        format?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The staged package, as staging named it */
+        package: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Preview */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PackagePreview'];
+        };
+      };
+      /** @description No such format (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No package staged under this name (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  importPackage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The staged package, as staging named it */
+        package: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ImportPackageRequest'];
+      };
+    };
+    responses: {
+      /** @description Problem created */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProblemResponse'];
+        };
+      };
+      /** @description The package cannot be imported, or a field is invalid (VALIDATION_ERROR); a plugin refuses a setting (INVALID_CONFIG) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No package staged under this name (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
     };
