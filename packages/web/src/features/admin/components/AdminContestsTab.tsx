@@ -12,6 +12,7 @@ import {
   registryChoices,
   type ServerTableParams,
   useAsyncDialog,
+  useAsyncSubmit,
   useIdempotentRequest,
   useQueryState,
   useRegistries,
@@ -286,48 +287,25 @@ function contestFormProblem(values: ContestFormValues): MessageKey | null {
   return null;
 }
 
-export function ContestFormDialog({
-  contest,
+/** Creates a contest; an existing one is edited in its settings. */
+export function CreateContestDialog({
   open,
   onOpenChange,
 }: {
-  contest?: ContestSummary;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const apiClient = useApiClient();
   const dialog = useAsyncDialog({ open, onOpenChange });
 
   return (
     <Dialog open={dialog.open} onOpenChange={dialog.onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
-            {contest ? t('admin.editContest') : t('admin.createContest')}
-          </DialogTitle>
-          <DialogDescription>
-            {contest ? contest.title : t('admin.createContestDesc')}
-          </DialogDescription>
+          <DialogTitle>{t('admin.createContest')}</DialogTitle>
+          <DialogDescription>{t('admin.createContestDesc')}</DialogDescription>
         </DialogHeader>
-
-        {contest ? (
-          <RecordLoader
-            key={contest.id}
-            queryKey={['contest-edit', contest.id]}
-            queryFn={() => fetchContest(apiClient, contest.id)}
-          >
-            {(record) => (
-              <ContestForm
-                contestId={contest.id}
-                initial={contestFormValues(record)}
-                dialog={dialog}
-              />
-            )}
-          </RecordLoader>
-        ) : (
-          <ContestForm initial={NEW_CONTEST} dialog={dialog} />
-        )}
+        <ContestForm initial={NEW_CONTEST} dialog={dialog} />
       </DialogContent>
     </Dialog>
   );
@@ -341,7 +319,8 @@ function ContestForm({
   /** The contest being edited; creates a new one when absent. */
   contestId?: number;
   initial: ContestFormValues;
-  dialog: ReturnType<typeof useAsyncDialog>;
+  /** Runs the save; a dialog closes on success, a settings panel stays. */
+  dialog: Pick<ReturnType<typeof useAsyncSubmit>, 'submitting' | 'submit'>;
 }) {
   const { t } = useTranslation();
   const label = useIdentifierLabel();
@@ -608,6 +587,30 @@ function ContestForm({
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/**
+ * A contest's title, times, type and options, edited in place: saving keeps
+ * the panel open, as it sits beside the contest's other settings.
+ */
+export function ContestDetailsPanel({ contest }: { contest: ContestSummary }) {
+  const apiClient = useApiClient();
+  const submitter = useAsyncSubmit();
+  return (
+    <RecordLoader
+      key={contest.id}
+      queryKey={['contest-edit', contest.id]}
+      queryFn={() => fetchContest(apiClient, contest.id)}
+    >
+      {(record) => (
+        <ContestForm
+          contestId={contest.id}
+          initial={contestFormValues(record)}
+          dialog={submitter}
+        />
+      )}
+    </RecordLoader>
   );
 }
 
@@ -1322,7 +1325,7 @@ export function AdminContestsTab() {
           ) : null
         }
       />
-      <ContestFormDialog open={createOpen} onOpenChange={setCreateOpen} />
+      <CreateContestDialog open={createOpen} onOpenChange={setCreateOpen} />
       {actions.dialogs}
     </>
   );

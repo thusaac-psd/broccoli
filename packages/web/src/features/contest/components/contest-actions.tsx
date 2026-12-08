@@ -1,12 +1,12 @@
 import type { ContestSummary } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useQueryClient } from '@tanstack/react-query';
-import { Flame, List, Pencil, Settings, Trash2, Users } from 'lucide-react';
+import { Flame, List, Settings, Trash2, Users } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 
 import { ResourceConfigDialog } from '@/components/config';
 import {
-  ContestFormDialog,
+  ContestDetailsPanel,
   ContestProblemsDialog,
   useDeleteContestConfirm,
 } from '@/features/admin/components/AdminContestsTab';
@@ -24,7 +24,6 @@ export type ContestActionId =
   | 'participants'
   | 'settings'
   | 'warm'
-  | 'details'
   | 'delete';
 
 export interface ContestAction {
@@ -44,7 +43,6 @@ const ACTIONS: {
   { id: 'participants', label: 'admin.bulkParticipantsAction', icon: Users },
   { id: 'settings', label: 'sidebar.contestSettings', icon: Settings },
   { id: 'warm', label: 'admin.warmCaches', icon: Flame },
-  { id: 'details', label: 'admin.editDetails', icon: Pencil },
   { id: 'delete', label: 'admin.delete', icon: Trash2 },
 ];
 
@@ -118,13 +116,6 @@ export function useContestActions({
     close,
     dialogs: (
       <>
-        {contest && shown.id === 'details' && (
-          <ContestFormDialog
-            contest={contest}
-            open={isOpen('details')}
-            onOpenChange={onOpenChange}
-          />
-        )}
         {contest && shown.id === 'problems' && (
           <ContestProblemsDialog
             contest={contest}
@@ -151,6 +142,11 @@ export function useContestActions({
           <ResourceConfigDialog
             scope={{ scope: 'contest', contestId: contest.id }}
             resourceLabel={contest.title}
+            title={t('sidebar.contestSettings')}
+            leading={{
+              label: t('admin.contestDetails'),
+              content: <ContestDetailsPanel contest={contest} />,
+            }}
             open={isOpen('settings')}
             onOpenChange={(next) => {
               if (!next) {

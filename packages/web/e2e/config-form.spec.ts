@@ -271,9 +271,56 @@ test('a plugin this server does not serve says why in place of its settings', as
     .getByRole('button', { name: 'Actions' })
     .click();
   await page.getByRole('menuitem', { name: 'Contest settings' }).click();
-  const notice = page.getByRole('dialog').getByRole('status');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('tab', { name: 'sample-plugin' }).click();
+  const notice = dialog.getByRole('status');
   await expect(notice).toContainText('sample-plugin');
   await expect(notice).not.toContainText('PLUGIN_NOT_LOADED_HERE');
+});
+
+// A contest's own details and every plugin's settings for it are one page:
+// it opens on the details, and saving them keeps the page open.
+test("a contest's settings open on its details, beside its plugins' settings", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/contests/1/config', (route) =>
+    route.fulfill({
+      json: [
+        {
+          plugin_id: 'sample-plugin',
+          namespace: 'sample-plugin',
+          config: null,
+          config_withheld: true,
+          unavailable: 'PLUGIN_NOT_LOADED_HERE',
+          position: 0,
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+    }),
+  );
+  const saves: unknown[] = [];
+  await page.route('**/api/v1/contests/1', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/contests/1');
+  await page
+    .getByRole('button', { name: 'Contest settings', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Contest settings' });
+  await expect(dialog.getByRole('tab', { name: 'Details' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(
+    dialog.getByRole('tab', { name: 'sample-plugin' }),
+  ).toBeVisible();
+  await dialog.getByLabel('Title').fill('Renamed');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saves).toEqual([{ title: 'Renamed' }]);
+  await expect(dialog).toBeVisible();
 });
 
 // A plugin is switched on for every problem and contest from its own
