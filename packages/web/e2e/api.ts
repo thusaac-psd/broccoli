@@ -1037,6 +1037,13 @@ export interface MockOptions {
   translations?: Record<string, Record<string, string>>;
   /** Whether self-registration is open (default true). */
   registrationOpen?: boolean;
+  /**
+   * Whether each answer's `Date` header reads the page's clock, for a check
+   * that moves the clock forward: by default every answer is dated `NOW`,
+   * which pins the app's estimate of the server's clock to `NOW` however far
+   * the page's clock runs.
+   */
+  dateFollowsClock?: boolean;
 }
 
 /**
@@ -1054,6 +1061,7 @@ export async function mockApi(
     contestType = CONTEST_TYPE,
     translations = {},
     registrationOpen = true,
+    dateFollowsClock = false,
   }: MockOptions = {},
 ): Promise<string[]> {
   const unanswered: string[] = [];
@@ -1083,7 +1091,10 @@ export async function mockApi(
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/api\/v1/, '');
-    const headers = { ...API_HEADERS, date: new Date(NOW).toUTCString() };
+    const dated = dateFollowsClock
+      ? await page.evaluate(() => Date.now()).catch(() => NOW)
+      : NOW;
+    const headers = { ...API_HEADERS, date: new Date(dated).toUTCString() };
     if (request.method() === 'POST' && path === '/auth/refresh') {
       if (viewer === 'guest') {
         return route.fulfill({
