@@ -1,7 +1,7 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   Dialog,
@@ -64,7 +64,11 @@ const NOTICE_TITLE = {
  * Q&A page has not shown them yet.
  *
  * For a judge, the badge counts the questions waiting on a judge instead.
- * Renders the announcement popup, or nothing.
+ *
+ * Staff who assist but do not manage, such as runners, see announcements as
+ * toasts that fade, never the popup: they are mid-task (carrying a balloon,
+ * fetching a printout) and nothing in an announcement changes what they
+ * are solving. Renders the announcement popup, or nothing.
  */
 export function ClarificationNotices({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
@@ -73,6 +77,7 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
   const navigate = useNavigate();
   const viewerId = user?.id ?? null;
   const isStaff = !!user?.permissions?.includes(CONTEST_MANAGE);
+  const assistsOnly = !isStaff && !!user?.permissions?.includes(CONTEST_ASSIST);
   const onQaPage = isQaPage(pathname, contestId);
   const query = useClarifications(
     contestId,
@@ -99,13 +104,15 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
     );
     saveNoticeRecord(contestId, viewerId, record);
     publishUnseenCount(contestId, unseen.length);
-    const announced = fresh
-      .filter((n) => n.kind === 'announcement')
-      .map((n) => n.clarificationId);
+    const popsUp = (n: ClarificationNotice) =>
+      n.kind === 'announcement' && !assistsOnly;
+    const announced = fresh.filter(popsUp).map((n) => n.clarificationId);
     if (announced.length > 0) {
       setPopup((open) => [...new Set([...open, ...announced])]);
     }
-    const others = fresh.filter((n) => n.kind !== 'announcement');
+    const others = fresh.filter((n) => !popsUp(n));
+    // A contestant's toast waits to be dismissed; an assistant's fades.
+    const duration = assistsOnly ? undefined : Infinity;
     const openQa = {
       label: t('clarification.notice.open'),
       onClick: () => navigate(`/contests/${contestId}/qa`),
@@ -115,7 +122,7 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
     if (others.length > TOAST_MAX) {
       toast(t('clarification.notice.many', { count: others.length }), {
         id: `clarification-notice:${contestId}:many`,
-        duration: Infinity,
+        duration,
         action: openQa,
       });
       return;
@@ -124,11 +131,20 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
       toast(t(NOTICE_TITLE[notice.kind]), {
         id: `clarification-notice:${contestId}:${notice.key}`,
         description: notice.content,
-        duration: Infinity,
+        duration,
         action: openQa,
       });
     }
-  }, [clarifications, contestId, viewerId, isStaff, onQaPage, navigate, t]);
+  }, [
+    clarifications,
+    contestId,
+    viewerId,
+    isStaff,
+    assistsOnly,
+    onQaPage,
+    navigate,
+    t,
+  ]);
 
   useEffect(() => () => publishUnseenCount(contestId, 0), [contestId]);
 

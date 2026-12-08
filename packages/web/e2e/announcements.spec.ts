@@ -72,3 +72,49 @@ test('an announcement posted while a contestant is on a problem page pops up and
   await expect(page.getByText(ANNOUNCEMENT.content).first()).toBeVisible();
   await expect(badge).toBeHidden();
 });
+
+// A runner on a contest page is mid-task: an announcement reaches them as a
+// toast that fades, never the popup that holds the page.
+test('an announcement reaches a runner as a toast, not a popup', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/auth/refresh', (route) =>
+    route.fulfill({
+      headers: { date: new Date(NOW).toUTCString() },
+      json: {
+        token: 'e2e',
+        expires_in: 300,
+        id: 3,
+        username: 'runner',
+        display_name: 'Runner',
+        roles: ['runner'],
+        permissions: ['contest:assist'],
+      },
+    }),
+  );
+  let posted = false;
+  await page.route(/\/api\/v1\/contests\/1\/clarifications(\?|$)/, (route) =>
+    route.fulfill({
+      headers: { date: new Date(NOW).toUTCString() },
+      json: { data: posted ? [ANNOUNCEMENT] : [] },
+    }),
+  );
+  await page.goto('/contests/1');
+  await expect(
+    page.getByRole('heading', { name: 'Spring Training Contest 2026' }),
+  ).toBeVisible();
+
+  posted = true;
+  await runClockUntil(
+    page,
+    () =>
+      expect(page.getByText(ANNOUNCEMENT.content)).toBeVisible({
+        timeout: 500,
+      }),
+    // Short steps: the toast fades on this clock too.
+    { stepMs: 1_000, steps: 120 },
+  );
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});

@@ -1,7 +1,9 @@
 //! Files attached to a contest as a whole: one PDF with every statement, a
 //! rules sheet. Organizers (`contest:manage`) upload and delete them;
 //! anyone who may read the contest's problems lists and downloads them,
-//! under the same gate as `list_contest_problems`.
+//! under the same gate as `list_contest_problems`. Staff who may only open
+//! the contest (`contest:assist`, visibility rule 11) read neither: an
+//! attachment is problem content, such as every statement in one PDF.
 
 use axum::Json;
 use axum::extract::{Multipart, State};
@@ -18,7 +20,8 @@ use uuid::Uuid;
 // `Authorized<ContestManage>` extractor) and are write-only. The two reads,
 // `list_contest_attachments` and `download_contest_attachment`, pass
 // `require_contest_attachments_readable` first: the kernel's
-// `Resource::Contest` decision, then the contest's start and the caller's
+// `Resource::Contest` decision under `Action::Download` (which rule 11's
+// read-only opening for `contest:assist` does not grant), then the contest's start and the caller's
 // own start, the gate `list_contest_problems` applies. A contest attachment
 // belongs to the contest alone, so the contest decision is the whole
 // decision. Pinned by tests/integration/contest_attachment.rs.
@@ -42,19 +45,25 @@ pub fn contest_attachment_upload_body_limit() -> usize {
 }
 
 /// Whether the caller may read contest `contest_id`'s attachments: the
-/// contest is reachable for them (`Resource::Contest`, which folds in the
-/// activation window, `is_public` and enrollment), it has started, and so
-/// has their own time. `contest:manage` passes the start checks, so
-/// organizers see attachments before the contest begins.
+/// contest's content is reachable for them (`Resource::Contest` under
+/// `Action::Download`, which folds in the activation window, `is_public`
+/// and enrollment), it has started, and so has their own time.
+/// `contest:manage` passes the start checks, so organizers see attachments
+/// before the contest begins.
+///
+/// Listing and downloading share the one decision, so a list never names a
+/// file its reader cannot download. It is `Action::Download`, not
+/// `Action::Read`: rule 11 lets `contest:assist` read a private contest's
+/// overview, but an attachment is problem content, which that rule keeps
+/// from it as it keeps the contest's problems.
 async fn require_contest_attachments_readable(
     state: &AppState,
     auth_user: &AuthUser,
     contest_id: i32,
-    action: Action,
 ) -> Result<(), AppError> {
     let kernel = VisibilityKernel::new(state, Subject::from_auth_user(auth_user));
     if kernel
-        .decide(action, Resource::Contest(contest_id))
+        .decide(Action::Download, Resource::Contest(contest_id))
         .await?
         .is_denied()
     {
@@ -203,7 +212,7 @@ pub async fn list_contest_attachments(
     State(state): State<AppState>,
     AppPath(contest_id): AppPath<i32>,
 ) -> Result<Json<AttachmentListResponse>, AppError> {
-    require_contest_attachments_readable(&state, &auth_user, contest_id, Action::Read).await?;
+    require_contest_attachments_readable(&state, &auth_user, contest_id).await?;
 
     let attachments: Vec<AttachmentResponse> = contest_attachment::Entity::find()
         .filter(contest_attachment::Column::ContestId.eq(contest_id))
@@ -250,7 +259,7 @@ pub async fn download_contest_attachment(
 ) -> Result<Response, AppError> {
     // The gate first: an unreachable contest answers 404 before a malformed
     // attachment id can answer 400.
-    require_contest_attachments_readable(&state, &auth_user, contest_id, Action::Download).await?;
+    require_contest_attachments_readable(&state, &auth_user, contest_id).await?;
 
     let ref_uuid = Uuid::parse_str(&ref_id)
         .map_err(|_| AppError::Validation("Invalid attachment ID".into()))?;

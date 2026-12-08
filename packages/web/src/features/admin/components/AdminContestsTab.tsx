@@ -86,6 +86,7 @@ import {
   useContestActions,
 } from '@/features/contest/components/contest-actions';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
+import { contestQueryKey } from '@/features/contest/hooks/use-contest-info';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
@@ -334,6 +335,10 @@ function ContestForm({
   const registries = useQueryState(registriesQuery);
   const registeredTypes = loadedData(registries)?.contest_types;
   const [values, setValues] = useState(initial);
+  // What the server holds: the record the form opened on, then each save.
+  // An edit sends only what differs from it, and the settings panel stays
+  // open across saves, so it must follow them.
+  const [saved, setSaved] = useState(initial);
   const isEdit = contestId !== undefined;
   // The server fixes a contest's type at its first submission
   // (CONTEST_TYPE_LOCKED), so the form shows it read-only from then on, and
@@ -361,12 +366,13 @@ function ContestForm({
       setValues((prev) => ({ ...prev, [field]: value }));
 
   async function save() {
-    const body = contestRequestBody(values);
+    const sent = values;
+    const body = contestRequestBody(sent);
 
     const result = isEdit
       ? await apiClient.PATCH('/contests/{id}', {
           params: { path: { id: contestId } },
-          body: changedFields(contestRequestBody(initial), body),
+          body: changedFields(contestRequestBody(saved), body),
         })
       : await sendIdempotent(body, (key) =>
           apiClient.POST('/contests', {
@@ -392,6 +398,13 @@ function ContestForm({
     toast.success(
       isEdit ? t('toast.contest.updated') : t('toast.contest.created'),
     );
+    if (isEdit) {
+      setSaved(sent);
+      // The contest's own pages show its title, times and phase.
+      void queryClient.invalidateQueries({
+        queryKey: contestQueryKey(contestId),
+      });
+    }
     refetch();
     // A new contest type changes what the contest needs to run.
     invalidateReadiness(queryClient);

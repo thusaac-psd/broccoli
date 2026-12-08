@@ -84,7 +84,7 @@ export default function ExtensionPage() {
   // and the not-found page when the contest is gone.
   if (contestId !== null) {
     return (
-      <ContestFrame contestId={contestId}>
+      <ContestFrame contestId={contestId} pluginPage>
         <Component />
       </ContestFrame>
     );

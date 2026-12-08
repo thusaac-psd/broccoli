@@ -1,4 +1,6 @@
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { Slot } from '@broccoli/web-sdk/slot';
 import type { ReactNode } from 'react';
 
@@ -18,16 +20,35 @@ import { useContestMissing } from '@/features/contest/hooks/use-contest-info';
  * one page saying the contest does not exist (deleted, never created, or
  * hidden from this viewer) in its place, so an old link never opens a page
  * whose every panel fails on its own.
+ *
+ * A plugin page (`pluginPage`) still opens for staff who assist but do not
+ * manage contests, such as runners: the server shows them a contest only
+ * inside its activation window, yet they open their balloon and print pages
+ * before it to check them. Those pages read the contest themselves, under
+ * their own rules.
  */
 export function ContestFrame({
   contestId,
+  pluginPage = false,
   children,
 }: {
   contestId: number;
+  pluginPage?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
   const missing = useContestMissing(contestId);
+  const assistsOnly =
+    !!user?.permissions.includes(CONTEST_ASSIST) &&
+    !user.permissions.includes(CONTEST_MANAGE);
+  if (missing && pluginPage && assistsOnly) {
+    return (
+      <ContestSlotProvider contestId={contestId}>
+        {children}
+      </ContestSlotProvider>
+    );
+  }
   if (missing) {
     return (
       <NotFoundState
