@@ -12,8 +12,8 @@
 //! plugins). The host checks the plan against the package and the plugins
 //! this server serves, adds notes of its own to the plugin's, and imports it
 //! through the same rules every write follows: the problem's keys must be
-//! known, test data goes through a [`TestDataEdit`], and every config passes
-//! its namespace's schema and `validate` function ([`write_config`]). Test
+//! known, test data goes through a `TestDataEdit`, and every config passes
+//! its namespace's schema and `validate` function (`write_config`). Test
 //! data never passes through the plugin.
 //!
 //! A package is staged in the blob store, by content hash, so the setter
