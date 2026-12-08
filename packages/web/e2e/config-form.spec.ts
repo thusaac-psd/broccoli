@@ -317,10 +317,19 @@ test("a contest's settings open on its details, beside its plugins' settings", a
   await expect(
     dialog.getByRole('tab', { name: 'sample-plugin' }),
   ).toBeVisible();
+  const original = await dialog.getByLabel('Title').inputValue();
   await dialog.getByLabel('Title').fill('Renamed');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => saves).toEqual([{ title: 'Renamed' }]);
   await expect(dialog).toBeVisible();
+
+  // The page stays open, so a second save is measured against the first:
+  // putting the title back sends it, rather than nothing.
+  await dialog.getByLabel('Title').fill(original);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect
+    .poll(() => saves)
+    .toEqual([{ title: 'Renamed' }, { title: original }]);
 });
 
 // A plugin is switched on for every problem and contest from its own
