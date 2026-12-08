@@ -110,20 +110,3 @@ export function useBalloonsApi(contestId: number) {
     [api, apiClient, contestId],
   );
 }
-
-/** A contest open now that uses balloons. */
-export interface Venue {
-  id: number;
-  title: string;
-}
-
-export const venueKeys = { all: ['balloons', 'venues'] };
-
-/** The contests a runner can work. */
-export function useVenuesApi() {
-  const api = usePluginApi('balloons');
-  return useMemo(
-    () => ({ list: () => api.get<{ data: Venue[] }>(ROUTES) }),
-    [api],
-  );
-}

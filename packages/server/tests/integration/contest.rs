@@ -734,6 +734,59 @@ mod contest_retrieval {
         assert_eq!(res.body["code"], "NOT_FOUND");
     }
 
+    /// A runner (`contest:assist`) finds a private contest in the contest list
+    /// and opens it without registering, but sees none of its problems and
+    /// cannot ask a question in it.
+    #[tokio::test]
+    async fn assistant_sees_a_private_contest_but_nothing_under_it() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin1", "pass1234", "admin")
+            .await;
+        let runner = app
+            .create_user_with_permissions("runner1", "pass1234", &["contest:assist"])
+            .await;
+        let id = create_contest_as_admin(&app, &admin, "Private", false).await;
+        let p1 = app.create_problem(&admin, "P1").await;
+        app.post_with_token(
+            &routes::contest_problems(id),
+            &json!({"problem_id": p1, "label": "A"}),
+            &admin,
+        )
+        .await;
+
+        let res = app.get_with_token(routes::CONTESTS, &runner).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let ids: Vec<i64> = res.body["data"]
+            .as_array()
+            .expect("contests")
+            .iter()
+            .filter_map(|c| c["id"].as_i64())
+            .collect();
+        assert!(ids.contains(&i64::from(id)), "{}", res.text);
+
+        let res = app.get_with_token(&routes::contest(id), &runner).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let res = app
+            .get_with_token(&routes::contest_problems(id), &runner)
+            .await;
+        if res.status == 200 {
+            assert_eq!(res.body, json!([]), "{}", res.text);
+        } else {
+            assert_ne!(res.status, 500, "{}", res.text);
+        }
+
+        let res = app
+            .post_with_token(
+                &routes::contest_clarifications(id),
+                &json!({ "content": "Where is my seat?", "clarification_type": "question" }),
+                &runner,
+            )
+            .await;
+        assert_eq!(res.status, 404, "{}", res.text);
+    }
+
     #[tokio::test]
     async fn anyone_can_get_public_contest() {
         let app = TestApp::spawn().await;

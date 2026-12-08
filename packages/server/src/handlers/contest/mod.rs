@@ -137,7 +137,7 @@ pub async fn create_contest(
     tag = "Contests",
     operation_id = "listContests",
     summary = "List contests with pagination and search",
-    description = "Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, `title`, or `phase` (running contests first, then upcoming, then ended; running and upcoming contests soonest start first, ended ones latest start first, whatever `sort_order` says).",
+    description = "Returns a paginated list of contests with optional search and sorting. Users with `contest:manage` see all contests; users with `contest:assist` see every active contest; others only see active public contests and those they are enrolled in. Supports sorting by `created_at`, `updated_at`, `activate_time`, `start_time`, `title`, or `phase` (running contests first, then upcoming, then ended; running and upcoming contests soonest start first, ended ones latest start first, whatever `sort_order` says).",
     params(ContestListQuery),
     responses(
         (status = 200, description = "List of contests", body = ContestListResponse),
@@ -161,7 +161,10 @@ pub async fn list_contests(
     // paged here, after the query. A deployment holds tens of contests, so
     // reading all of a viewer's candidates costs one small query.
     let manager = auth_user.has_permission(perm::CONTEST_MANAGE);
-    if !manager {
+    // `contest:assist` sees every contest in its window, public or not, so
+    // the people working a venue find it here (visibility rule 11).
+    let assistant = auth_user.has_permission(perm::CONTEST_ASSIST);
+    if !manager && !assistant {
         select = select.filter(
             Condition::any()
                 .add(contest::Column::IsPublic.eq(true))
@@ -317,7 +320,7 @@ pub async fn list_contests(
     tag = "Contests",
     operation_id = "getContest",
     summary = "Get a contest by ID",
-    description = "Returns the full details of a contest. Users with `contest:manage` can view any contest; others can view active public contests or those they are enrolled in. Returns 404 (not 403) for inaccessible contests to prevent enumeration.",
+    description = "Returns the full details of a contest. Users with `contest:manage` can view any contest; users with `contest:assist` can view any active contest; others can view active public contests or those they are enrolled in. Returns 404 (not 403) for inaccessible contests to prevent enumeration.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "Contest details", body = ContestResponse),

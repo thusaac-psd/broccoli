@@ -10,6 +10,3 @@ export function contestIdOf(pathname: string): number | null {
 export function balloonsPath(contestId: number): string {
   return `/contests/${contestId}/balloons`;
 }
-
-/** The runners' list of contests that use balloons. */
-export const VENUES_PATH = '/balloons';

@@ -1,4 +1,4 @@
-import { parseApiError, useApiClient } from '@broccoli/web-sdk/api';
+import { useApiClient } from '@broccoli/web-sdk/api';
 import {
   signInPath,
   useAuth,
@@ -72,6 +72,7 @@ import { Link, useLocation } from 'react-router';
 import { useUnseenNoticeCount } from '@/features/clarification/notice-store';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
 import { useContest } from '@/features/contest/contexts/contest-context';
+import { useContestMissing } from '@/features/contest/hooks/use-contest-info';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { contestSettingsPath } from '@/features/contest/utils/manage-link';
 import { activeAlertCount } from '@/features/ops/browser-store';
@@ -216,7 +217,7 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const unseenNotices = useUnseenNoticeCount(contestId);
 
-  const { data: contestData, error: contestError } = useQuery({
+  const { data: contestData } = useQuery({
     queryKey: ['contest', contestId],
     enabled: authReady && !!contestId && !contestTitle,
     queryFn: async () => {
@@ -228,6 +229,7 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
     },
   });
 
+  const contestMissing = useContestMissing(contestId ?? Number.NaN);
   const resolvedTitle = contestTitle ?? contestData?.title ?? null;
 
   // A problem list that could not load offers to load it again, instead of
@@ -238,9 +240,9 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   if (!contestId) return <></>;
   // A contest that does not exist (an old link to a deleted one) has no
   // pages to list: the page itself says so. Its staff links stay, since a
-  // runner who may assist a private contest is answered not-found for the
-  // contest itself but still works its staff pages.
-  if (parseApiError(contestError)?.code === 'NOT_FOUND') {
+  // runner reads a contest only while it is active and is answered
+  // not-found outside that window, yet may still work its staff pages.
+  if (contestMissing) {
     return <ContestStaffGroup contestId={contestId} />;
   }
 

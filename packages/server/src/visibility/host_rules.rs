@@ -45,6 +45,10 @@
 //!      Creating a clarification has no row to decide about yet, so its
 //!      reachability gate is `Resource::Contest` under `Action::Clarify`,
 //!      which rules 1-4 decide.
+//!  11. `perm::CONTEST_ASSIST` reads (`Action::Read`) a contest inside its
+//!      activation window, public or not, with no registration; nothing
+//!      under it (problems, submissions, clarifications) changes. See
+//!      [`assists_in`].
 //!
 //! Outside these rules, by design:
 //!   - `require_contest_started`'s `now < contest.start_time` check. It
@@ -515,7 +519,7 @@ struct BatchFacts<'a> {
 impl BatchFacts<'_> {
     fn decide(&self, action: Action, resource: &Resource) -> Decision {
         match resource {
-            Resource::Contest(id) => self.decide_contest(*id),
+            Resource::Contest(id) => self.decide_contest(action, *id),
             Resource::Problem {
                 contest_id,
                 problem_id,
@@ -581,13 +585,14 @@ impl BatchFacts<'_> {
     }
 
     /// Mirrors `get_contest`'s gate (`find_contest` + `check_contest_access_decision`
-    /// only - no `require_contest_started`).
-    fn decide_contest(&self, id: i32) -> Decision {
+    /// only - no `require_contest_started`), plus rule 11.
+    fn decide_contest(&self, action: Action, id: i32) -> Decision {
         match self.contests.get(&id) {
             // Rule 7: missing (soft-deleted, since `contests` was fetched with
             // `find_active`) or nonexistent contest -> Deny, mirroring
             // `find_contest`'s `NotFound`.
             None => Decision::Deny,
+            Some(c) if assists_in(self.subject, action, c, self.now) => Decision::Allow,
             Some(c) => self.check_contest_access_decision(c),
         }
     }
@@ -745,6 +750,22 @@ impl BatchFacts<'_> {
             Decision::Deny
         }
     }
+}
+
+/// Rule 11: `perm::CONTEST_ASSIST` reads a contest inside its activation
+/// window, public or not, without a registration: the people working a venue
+/// find it in the contest list and open its overview.
+/// It reads the contest only: its problems, submissions and clarifications
+/// keep their own rules, and it never asks a question (`Action::Clarify`).
+fn assists_in(
+    subject: &Subject,
+    action: Action,
+    contest: &contest::Model,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    action == Action::Read
+        && subject.has_permission(perm::CONTEST_ASSIST)
+        && contest_phase(contest, now).is_active()
 }
 
 /// Rule 10 on one clarification row.
@@ -1089,6 +1110,83 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(decisions, vec![Decision::Allow]);
+    }
+
+    // -- rule 11: contest:assist reads a contest, nothing under it --
+
+    async fn assist_decides(
+        contest: contest::Model,
+        action: Action,
+        resource: Resource,
+        extra: bool,
+    ) -> Vec<Decision> {
+        let mut db = MockDatabase::new(DatabaseBackend::Postgres)
+            .append_query_results([vec![contest]])
+            .append_query_results([Vec::<contest_user::Model>::new()]);
+        if extra {
+            db = db.append_query_results([vec![contest_problem_row(7, 3)]]);
+        }
+        host_decide(
+            &db.into_connection(),
+            now(),
+            &subject(1, &[perm::CONTEST_ASSIST]),
+            action,
+            &[resource],
+            &mut HostScopes::default(),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn rule11_assist_reads_a_private_contest_without_registering() {
+        let decisions = assist_decides(
+            contest_row(7, false, Some(-1), None, true),
+            Action::Read,
+            Resource::Contest(7),
+            false,
+        )
+        .await;
+        assert_eq!(decisions, vec![Decision::Allow]);
+    }
+
+    #[tokio::test]
+    async fn rule11_assist_never_asks_in_a_private_contest() {
+        let decisions = assist_decides(
+            contest_row(7, false, Some(-1), None, true),
+            Action::Clarify,
+            Resource::Contest(7),
+            false,
+        )
+        .await;
+        assert_eq!(decisions, vec![Decision::Deny]);
+    }
+
+    #[tokio::test]
+    async fn rule11_assist_does_not_read_a_contest_outside_its_window() {
+        let decisions = assist_decides(
+            contest_row(7, false, Some(1), None, true),
+            Action::Read,
+            Resource::Contest(7),
+            false,
+        )
+        .await;
+        assert_eq!(decisions, vec![Decision::Deny]);
+    }
+
+    #[tokio::test]
+    async fn rule11_assist_does_not_read_a_private_contests_problems() {
+        let decisions = assist_decides(
+            contest_row(7, false, Some(-1), None, true),
+            Action::Read,
+            Resource::Problem {
+                contest_id: Some(7),
+                problem_id: 3,
+            },
+            true,
+        )
+        .await;
+        assert_eq!(decisions, vec![Decision::Deny]);
     }
 
     // -- rule 5: problem must be in contest_problem for that contest --

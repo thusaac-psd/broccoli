@@ -36,7 +36,6 @@ mod entry {
     http_entry!(api_teams => handlers::handle_teams);
     http_entry!(api_lines => handlers::handle_lines);
     http_entry!(api_summary => handlers::handle_summary);
-    http_entry!(api_venues => handlers::handle_venues);
     http_entry!(api_claim => handlers::handle_claim);
     http_entry!(api_release => handlers::handle_release);
     http_entry!(api_deliver => handlers::handle_deliver);
