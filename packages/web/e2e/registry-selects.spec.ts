@@ -100,7 +100,9 @@ test('a contest whose type this server does not offer shows it as unavailable', 
     route.fulfill({ json: { ...registries, contest_types: ['beta-rules'] } }),
   );
   await page.goto('/contests/1');
-  await page.getByRole('button', { name: 'Edit details', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Contest settings', exact: true })
+    .click();
   const select = page
     .getByRole('dialog')
     .getByRole('combobox', { name: 'Contest type' });

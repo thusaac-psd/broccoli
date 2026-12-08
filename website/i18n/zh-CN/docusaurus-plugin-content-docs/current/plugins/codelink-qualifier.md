@@ -38,7 +38,7 @@ just build-plugin plugins/codelink-bracket --install
 
 ## 设置规则
 
-在管理后台打开该比赛的 **Configure** 对话框，选择 `codelink-qualifier` 插件的 `contest` 配置。
+在比赛的 **赛务** 栏打开 **比赛设置**，选择 `codelink-qualifier` 标签页的 `contest` 配置。
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |

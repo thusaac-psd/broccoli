@@ -22,7 +22,7 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { READINESS_QUERY_KEY } from '@/features/admin/hooks/use-readiness';
 
@@ -58,7 +58,19 @@ export interface ResourceConfigDialogProps {
   onOpenChange: (open: boolean) => void;
   /** The plugin's namespace the dialog opens on, instead of the first. */
   focus?: { pluginId: string; namespace: string };
+  /**
+   * The resource's own settings, shown as the first tab ahead of every
+   * plugin's, and the tab the dialog opens on when no namespace is focused.
+   */
+  leading?: { label: string; content: ReactNode };
+  /** The heading, in place of the generic configuration one. */
+  title?: string;
 }
+
+/** The tab value of the resource's own settings; no plugin id has a colon. */
+const LEADING_TAB = ':resource';
+/** The tab that says the plugins' settings could not load. */
+const PLUGINS_FAILED_TAB = ':plugins-failed';
 
 // Stable empty fallbacks. Disabled queries would otherwise produce a fresh
 // `[]` default on every render, cascading new identities through the memos
@@ -329,6 +341,8 @@ export function ResourceConfigDialog({
   open,
   onOpenChange,
   focus,
+  leading,
+  title,
 }: ResourceConfigDialogProps) {
   const { t } = useTranslation();
   const pluginText = usePluginText();
@@ -359,20 +373,27 @@ export function ResourceConfigDialog({
   const [activePlugin, setActivePlugin] = useState('');
   const [activeNamespace, setActiveNamespace] = useState('');
 
-  // Each opening on a namespace shows that namespace.
+  // Each opening on a namespace shows that namespace; any other opening
+  // shows the resource's own settings first.
   const focusPlugin = focus?.pluginId;
   const focusNamespace = focus?.namespace;
+  const hasLeading = leading !== undefined;
   useEffect(() => {
-    if (!open || !focusPlugin || !focusNamespace) return;
-    setActivePlugin(focusPlugin);
-    setActiveNamespace(focusNamespace);
-  }, [open, focusPlugin, focusNamespace]);
+    if (!open) return;
+    if (focusPlugin && focusNamespace) {
+      setActivePlugin(focusPlugin);
+      setActiveNamespace(focusNamespace);
+    } else if (hasLeading) {
+      setActivePlugin(LEADING_TAB);
+    }
+  }, [open, focusPlugin, focusNamespace, hasLeading]);
 
   // Initialize/repair the selection without ever clobbering a valid one:
   // only fall back to the first plugin when the current selection is empty
   // or no longer present (e.g. the dialog was reused for another resource).
   useEffect(() => {
     if (!open || pluginsWithSchemas.length === 0) return;
+    if (activePlugin === LEADING_TAB) return;
     const current = pluginsWithSchemas.find((e) => e.pluginId === activePlugin);
     if (!current) {
       // The namespace the dialog was opened on, else the first one.
@@ -412,6 +433,38 @@ export function ResourceConfigDialog({
   if (scope.scope === 'problem' || scope.scope === 'contest_problem')
     invalidateKeys.push(['admin-problems']);
 
+  const selectTab = (v: string) => {
+    setActivePlugin(v);
+    const entry = pluginsWithSchemas.find((e) => e.pluginId === v);
+    if (entry) setActiveNamespace(entry.schemas[0]?.namespace ?? '');
+  };
+  // Each plugin's tab, ready once its settings load.
+  const loadedPlugins =
+    loadedData(source) === undefined ? [] : pluginsWithSchemas;
+  const pluginTriggers = loadedPlugins.map((entry) => (
+    <TabsTrigger key={entry.pluginId} value={entry.pluginId}>
+      {pluginText(pluginKeys.name(entry.pluginId), entry.pluginId)}
+    </TabsTrigger>
+  ));
+  const pluginContents = loadedPlugins.map((entry) => (
+    <TabsContent key={entry.pluginId} value={entry.pluginId}>
+      {entry.unavailable ? (
+        <UnavailableNotice settings={entry} />
+      ) : (
+        <SinglePluginContent
+          pluginId={entry.pluginId}
+          schemas={entry.schemas}
+          apiClient={apiClient}
+          scope={scope}
+          open={open && activePlugin === entry.pluginId}
+          invalidateKeys={invalidateKeys}
+          activeNamespace={activeNamespace}
+          onNamespaceChange={setActiveNamespace}
+        />
+      )}
+    </TabsContent>
+  ));
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -420,12 +473,40 @@ export function ResourceConfigDialog({
         className="flex flex-col overflow-hidden p-0"
       >
         <SheetHeader className="shrink-0 border-b px-6 py-4">
-          <SheetTitle>{t('config.title', { name: resourceLabel })}</SheetTitle>
-          <SheetDescription>{t('config.description')}</SheetDescription>
+          <SheetTitle>
+            {title ?? t('config.title', { name: resourceLabel })}
+          </SheetTitle>
+          <SheetDescription>
+            {title ? resourceLabel : t('config.description')}
+          </SheetDescription>
         </SheetHeader>
 
         <div className="flex-1 overflow-y-auto px-6 py-5">
-          {source.status === 'error' ? (
+          {leading ? (
+            <Tabs value={activePlugin} onValueChange={selectTab}>
+              <TabsList className="h-auto flex-wrap">
+                <TabsTrigger value={LEADING_TAB}>{leading.label}</TabsTrigger>
+                {source.status === 'error' && (
+                  <TabsTrigger value={PLUGINS_FAILED_TAB}>
+                    {t('config.pluginsTab')}
+                  </TabsTrigger>
+                )}
+                {pluginTriggers}
+              </TabsList>
+              <TabsContent value={LEADING_TAB} className="mt-4">
+                {leading.content}
+              </TabsContent>
+              {source.status === 'error' && (
+                <TabsContent value={PLUGINS_FAILED_TAB}>
+                  <QueryErrorState
+                    state={source}
+                    failure={t('config.loadFailed')}
+                  />
+                </TabsContent>
+              )}
+              {pluginContents}
+            </Tabs>
+          ) : source.status === 'error' ? (
             <QueryErrorState state={source} failure={t('config.loadFailed')} />
           ) : source.status === 'loading' ? (
             <QueryLoading />
@@ -449,43 +530,9 @@ export function ResourceConfigDialog({
               />
             )
           ) : (
-            <Tabs
-              value={activePlugin}
-              onValueChange={(v) => {
-                setActivePlugin(v);
-                const entry = pluginsWithSchemas.find((e) => e.pluginId === v);
-                if (entry)
-                  setActiveNamespace(entry.schemas[0]?.namespace ?? '');
-              }}
-            >
-              <TabsList className="h-auto flex-wrap">
-                {pluginsWithSchemas.map((entry) => (
-                  <TabsTrigger key={entry.pluginId} value={entry.pluginId}>
-                    {pluginText(
-                      pluginKeys.name(entry.pluginId),
-                      entry.pluginId,
-                    )}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-              {pluginsWithSchemas.map((entry) => (
-                <TabsContent key={entry.pluginId} value={entry.pluginId}>
-                  {entry.unavailable ? (
-                    <UnavailableNotice settings={entry} />
-                  ) : (
-                    <SinglePluginContent
-                      pluginId={entry.pluginId}
-                      schemas={entry.schemas}
-                      apiClient={apiClient}
-                      scope={scope}
-                      open={open && activePlugin === entry.pluginId}
-                      invalidateKeys={invalidateKeys}
-                      activeNamespace={activeNamespace}
-                      onNamespaceChange={setActiveNamespace}
-                    />
-                  )}
-                </TabsContent>
-              ))}
+            <Tabs value={activePlugin} onValueChange={selectTab}>
+              <TabsList className="h-auto flex-wrap">{pluginTriggers}</TabsList>
+              {pluginContents}
             </Tabs>
           )}
         </div>

@@ -48,8 +48,8 @@ just build-plugin plugins/codelink-bracket --install
 
 ## Configure the rules
 
-Open the contest's **Configure** dialog in the admin area and choose the
-`codelink-qualifier` plugin's `contest` settings.
+Open **Contest settings** from the contest's **Staff** section and choose the
+`codelink-qualifier` tab's `contest` settings.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
