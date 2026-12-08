@@ -20,8 +20,10 @@ User guide: `website/docs/plugins/balloons.md`.
   star to the next team.
 - **Freeze.** `hold_last_minutes` keeps balloons for solves that close to the
   end as `held` until the contest ends, so the room cannot read the frozen
-  scoreboard off the balloons. Held balloons are only counted, never listed.
-  Runners never see the scoreboard. Only final verdicts earn a balloon.
+  scoreboard off the balloons. Unset, it is 60 minutes, and 0 on a contest
+  shorter than two hours: the ICPC freeze's own default and short-round rule,
+  so a contest that set neither holds exactly what its board hides. Held
+  balloons are only counted, never listed. Runners never see the scoreboard. Only final verdicts earn a balloon.
 - **Seats** are the host's `contest_user.room` / `seat`, which the participants
   dialog sets one by one or from a seat-plan CSV. The print plugin reads the
   same columns for its printouts.

@@ -626,7 +626,7 @@ pub fn assemble(
 pub fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
-    let cfg = config::load(host, contest.id)?;
+    let cfg = config::load(host, &contest)?;
     let filter = Filter::from_request(req);
     let counts = board::counts(
         host,
@@ -686,7 +686,7 @@ pub fn handle_teams(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         other => return Err(bad_view(other)),
     };
     let contest = contest_of(host, req)?;
-    let cfg = config::load(host, contest.id)?;
+    let cfg = config::load(host, &contest)?;
     let scope = match view {
         TeamView::Queue => board::Scope::Waiting,
         TeamView::Mine => board::Scope::ClaimedBy(me),
@@ -717,7 +717,7 @@ pub fn handle_lines(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         other => return Err(bad_view(other)),
     };
     let contest = contest_of(host, req)?;
-    let cfg = config::load(host, contest.id)?;
+    let cfg = config::load(host, &contest)?;
     let scope = match view {
         LineView::Out => board::Scope::Claimed,
         LineView::Fetch => board::Scope::Revoked,
@@ -753,7 +753,7 @@ pub fn handle_summary(
 ) -> Result<PluginHttpResponse, ApiError> {
     let me = req.require_user_id()?;
     let contest = contest_of(host, req)?;
-    let cfg = config::load(host, contest.id)?;
+    let cfg = config::load(host, &contest)?;
     if !cfg.enabled {
         return ok(Summary {
             enabled: false,
@@ -816,7 +816,7 @@ fn handle_move(
     let body: MoveRequest = parse_body(req)?;
     let mv = mv(&body);
     let items = checked_items(body.items)?;
-    let cfg = config::load(host, contest.id)?;
+    let cfg = config::load(host, &contest)?;
     if !cfg.enabled {
         return Err(PluginHttpResponse::refuse(
             409,
