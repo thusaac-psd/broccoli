@@ -140,5 +140,5 @@
 'config.balloons.balloons.enabled.title' = '启用气球'
 'config.balloons.balloons.enabled.description' = '向志愿者显示气球队列。'
 'config.balloons.balloons.hold_last_minutes.title' = '封榜暂缓时长'
-'config.balloons.balloons.hold_last_minutes.description' = '比赛最后这段时间内通过的气球，等比赛结束后再派送。建议与封榜时长一致。'
+'config.balloons.balloons.hold_last_minutes.description' = '比赛最后这段时间内通过的气球，等比赛结束后再派送。建议与封榜时长一致。未设置时与 ICPC 默认封榜一样暂缓最后 60 分钟；比赛不足两小时则不暂缓。'
 'config.balloons.balloons.hold_last_minutes.unit' = '分钟'

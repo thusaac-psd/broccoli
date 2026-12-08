@@ -292,6 +292,34 @@ async fn a_solve_in_the_hold_window_waits_and_cannot_be_taken() {
     assert_eq!(claim[0]["state"], Value::Null, "{claim:?}");
 }
 
+/// A contest that never set a hold holds the last hour, as the ICPC freeze
+/// does by default, so balloons never give away a board frozen by default.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contest_that_never_set_a_hold_holds_the_last_hour() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "unset", 30, 0).await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{}/config/balloons/balloons", c.id),
+            &json!({ "config": { "enabled": true } }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let [a, _] = c.problems;
+    let (token, id) = team(&app, &c, "unset_team", "B3").await;
+    let runner = app
+        .create_user_with_permissions("unset_runner", "password", &["contest:assist"])
+        .await;
+    solve(&app, &c, &token, a).await;
+
+    let b = board(&app, &c, &runner).await;
+    assert_eq!(b["settings"]["hold_last_minutes"], 60, "{b}");
+    assert!(b["hold_from"].is_number(), "{b}");
+    assert_eq!(b["counts"]["held"], 1, "{b}");
+    assert!(balloon(&app, &c, &runner, id, a).await.is_none());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pause_moves_the_end_and_the_hold_window_with_the_contest() {
     let app = E2eTestApp::start(crate::common::stack()).await;

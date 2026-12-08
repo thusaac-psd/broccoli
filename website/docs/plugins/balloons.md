@@ -38,8 +38,11 @@ page.
 **Hold balloons in the last** keeps balloons for late solves back until the
 contest ends. Set it to the length of your scoreboard freeze, so nobody reads
 the frozen standings off the balloons going round the room. Held balloons move
-into the queue by themselves when the contest ends for everyone. Leave it at 0
-to send every balloon out straight away. A pause moves the held window and the
+into the queue by themselves when the contest ends for everyone. Until you
+save a value it holds the last 60 minutes, the same as the ICPC scoreboard
+freeze's default, and none on a contest shorter than two hours, where the
+freeze is off by default too. Set it to 0 to send every balloon out straight
+away. A pause moves the held window and the
 end along with it, and a contestant who starts late has both later, by their
 own clock.
 

@@ -91,8 +91,8 @@ default = false
 [config.balloons.properties.hold_last_minutes]
 type = "integer"
 title = "Hold balloons in the last"
-description = "Balloons for later solves wait until the contest ends. Match the scoreboard freeze."
-default = 0
+description = "Balloons for later solves wait until the contest ends. Match the scoreboard freeze. Unset, it holds the last 60 minutes, as the ICPC freeze does, and none on a contest shorter than two hours."
+default = 60
 min = 0
 max = 600
 unit = "minutes"
