@@ -36,7 +36,7 @@ import {
   SheetTitle,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Filter, PackageOpen, Search, Upload } from 'lucide-react';
+import { ArrowLeft, Filter, Search, Upload } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -137,7 +137,6 @@ export function ProblemImportView({ contestId }: { contestId?: number }) {
           ? t('packageImport.subtitleContest')
           : t('packageImport.subtitle')
       }
-      icon={<PackageOpen className="h-6 w-6 text-primary" />}
       actions={
         <Button variant="ghost" size="sm" asChild>
           <Link to={listPath(contestId)}>
