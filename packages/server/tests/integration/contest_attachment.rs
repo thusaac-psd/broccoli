@@ -260,3 +260,33 @@ async fn a_deleted_contests_attachments_are_gone() {
         .await;
     assert_eq!(res.status, 404);
 }
+
+/// A runner (`contest:assist`) opens a private contest's overview without
+/// registering (visibility rule 11), but its attachments are problem
+/// content, which that rule keeps from them: the list does not name them
+/// and the download does not serve them, even once the contest runs.
+#[tokio::test]
+async fn a_runner_cannot_read_a_private_contests_attachments() {
+    let app = TestApp::spawn().await;
+    let admin = admin(&app).await;
+    let contest = app.create_contest(&admin, "Cup", false, false).await;
+    let upload = app
+        .upload_contest_attachment(contest, "all.pdf", b"PDF".to_vec(), &admin)
+        .await;
+    let id = upload.body["id"].as_str().unwrap().to_string();
+    let runner = app
+        .create_user_with_permissions("ca_runner", "pass1234", &["contest:assist"])
+        .await;
+
+    let res = app.get_with_token(&routes::contest(contest), &runner).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let res = app
+        .get_with_token(&routes::contest_attachments(contest), &runner)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    let res = app
+        .get_with_token(&routes::contest_attachment(contest, &id), &runner)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+}
