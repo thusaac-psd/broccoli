@@ -1047,7 +1047,9 @@ mod not_served_here {
         for (path, declared, undeclared) in [
             (
                 routes::problem_config(fx.problem),
-                &["anywhere", "bundled", "checked", "judged", "keyed"][..],
+                &[
+                    "anywhere", "bundled", "checked", "judged", "keyed", "packaged",
+                ][..],
                 &[][..],
             ),
             (
@@ -1087,7 +1089,9 @@ mod not_served_here {
         for (path, declared) in [
             (
                 format!("/api/v1/problems/{}/config/cascade", fx.problem),
-                &["anywhere", "bundled", "checked", "judged", "keyed"][..],
+                &[
+                    "anywhere", "bundled", "checked", "judged", "keyed", "packaged",
+                ][..],
             ),
             (
                 format!("/api/v1/contests/{}/config/cascade", fx.contest),
