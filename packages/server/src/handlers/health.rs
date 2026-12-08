@@ -191,10 +191,8 @@ pub async fn compute_health(state: &AppState) -> HealthResponse {
         db: deps.db().to_string(),
         mq: deps.mq().to_string(),
         storage: deps.storage().to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        git_sha: option_env!("BROCCOLI_GIT_SHA")
-            .unwrap_or("unknown")
-            .to_string(),
+        version: env!("BROCCOLI_VERSION").to_string(),
+        git_sha: env!("BROCCOLI_GIT_SHA").to_string(),
         plugins: if plugins_ready { "ok" } else { "degraded" }.to_string(),
     }
 }
@@ -225,7 +223,7 @@ pub async fn livez() -> impl IntoResponse {
         StatusCode::OK,
         Json(serde_json::json!({
             "status": "alive",
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": env!("BROCCOLI_VERSION"),
         })),
     )
 }

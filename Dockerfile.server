@@ -62,9 +62,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     fi
 
 COPY . .
+# The release's tag and commit, which /healthz and /version report (the build
+# context has no .git). Declared here, after the dependency cook, so a new
+# release rebuilds only the workspace crates.
+ARG VERSION=dev
+ARG REVISION=unknown
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/target \
+    export BROCCOLI_BUILD_VERSION="$VERSION" BROCCOLI_BUILD_REVISION="$REVISION" && \
     if [ -n "$CARGO_BUILD_RUSTFLAGS" ]; then \
       export RUSTFLAGS="$CARGO_BUILD_RUSTFLAGS"; \
     fi && \
