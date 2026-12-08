@@ -6080,7 +6080,7 @@ export interface components {
     PackageFormatRef: {
       /** @example polygon */
       id: string;
-      /** @example problem-packages */
+      /** @example my-formats */
       plugin_id: string;
     };
     /**
@@ -7180,14 +7180,6 @@ export interface components {
        */
       query?: string[];
     };
-    /** @description A package to stage. */
-    StagePackageRequest: {
-      /**
-       * Format: binary
-       * @description The package's ZIP archive, streamed to a temporary file.
-       */
-      file: Blob;
-    };
     /**
      * @description A problem two contestants both solved, with each one's first accepted
      *     submission.
@@ -7207,6 +7199,14 @@ export interface components {
      * @enum {string}
      */
     SignInVia: 'password' | 'device';
+    /** @description A package to stage. */
+    StagePackageRequest: {
+      /**
+       * Format: binary
+       * @description The package's ZIP archive, streamed to a temporary file.
+       */
+      file: Blob;
+    };
     /**
      * @description A body the server keeps in storage (test case input and expected output),
      *     as a response carries it. Content the store no longer holds is
@@ -17072,7 +17072,7 @@ export interface operations {
   stagePackage: {
     parameters: {
       query?: {
-        /** @example problem-packages/polygon */
+        /** @example my-formats/polygon */
         format?: string;
       };
       header?: never;
@@ -17173,7 +17173,7 @@ export interface operations {
   previewPackage: {
     parameters: {
       query?: {
-        /** @example problem-packages/polygon */
+        /** @example my-formats/polygon */
         format?: string;
       };
       header?: never;

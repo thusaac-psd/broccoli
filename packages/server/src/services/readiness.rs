@@ -18,7 +18,7 @@ use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
 
 use crate::entity::{contest, contest_problem, problem, test_case};
 use crate::error::AppError;
-use crate::providers::{FleetProvider, KnownKeys, Provided};
+use crate::providers::{KnownKeys, Provided};
 use crate::services::config_issues::{ConfigChecker, Subject, config_issues_and_undecided};
 use crate::services::plugin_config::{IncompatibleConfig, Reads};
 use crate::state::AppState;
