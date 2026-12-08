@@ -265,6 +265,8 @@ test('the setup opens by itself once the contest closes', async ({ page }) => {
   await mockApi(page, 'admin', {
     plugins: ['icpc'],
     contestType: 'icpc',
+    // The clock runs to the close: the server's must run with it.
+    dateFollowsClock: true,
     pluginRoutes: [
       [
         'GET',
