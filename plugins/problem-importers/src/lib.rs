@@ -1,6 +1,6 @@
 //! Problem package formats: each reads one kind of package another judge or
 //! problem preparation system exports and answers the problem it holds as a
-//! [`PackagePlan`], which the host shows a setter for review and imports.
+//! [`PackagePlan`](broccoli_server_sdk::types::PackagePlan), which the host shows a setter for review and imports.
 //!
 //! - [`polygon`]: Polygon packages (Codeforces too).
 //! - [`icpc`]: ICPC problem packages, the Kattis format DOMjudge imports.
