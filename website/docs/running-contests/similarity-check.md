@@ -47,7 +47,7 @@ numbers.
 
 | Number | What it means |
 | --- | --- |
-| Similarity | the share of both programs that matches, from 0% to 100% |
+| Similarity | how much of one program is found in the other, from 0% to 100%. It is the larger of the two shares, so a program pasted into a longer one still scores high. Code that many contestants write counts for less |
 | Longest match | the length of the longest stretch the programs share in the same order |
 | Overlap | how much matching code the two programs share in total |
 
@@ -81,7 +81,7 @@ set them for the whole server or for one contest, as described in
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Check after the contest ends | on | checks every problem once the contest ends |
-| Flag at | 60% | pairs at least this similar are flagged for review |
+| Flag at | 65% | pairs at least this similar are flagged for review |
 | Keep pairs from | 30% | pairs less similar than this are not kept at all |
 | Ignore shared code above | 20% | code found in more than this share of submissions, and in more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off |
 
