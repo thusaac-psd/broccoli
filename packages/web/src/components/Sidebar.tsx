@@ -213,13 +213,16 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
     return m ? Number(m[1]) : null;
   })();
 
-  const contestId = ctxContestId ?? urlContestId;
+  // The page's own contest wins: the context holds the contest the home page
+  // last opened, which is a different one once the viewer picks another.
+  const contestId = urlContestId ?? ctxContestId;
+  const ctxTitle = contestId === ctxContestId ? contestTitle : null;
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
   const unseenNotices = useUnseenNoticeCount(contestId);
 
   const { data: contestData } = useQuery({
     queryKey: ['contest', contestId],
-    enabled: authReady && !!contestId && !contestTitle,
+    enabled: authReady && !!contestId,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests/{id}', {
         params: { path: { id: contestId! } },
@@ -230,7 +233,7 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
   });
 
   const contestMissing = useContestMissing(contestId ?? Number.NaN);
-  const resolvedTitle = contestTitle ?? contestData?.title ?? null;
+  const resolvedTitle = ctxTitle ?? contestData?.title ?? null;
 
   // A problem list that could not load offers to load it again, instead of
   // reading as a contest with no problems.
