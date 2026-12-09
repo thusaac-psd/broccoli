@@ -3,8 +3,10 @@ import {
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { CONTEST_ASSIST } from '@broccoli/web-sdk/permissions';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -35,6 +37,10 @@ export function useContestEnroll({
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const sendIdempotent = useIdempotentRequest();
+  // Staff who assist (runners) work the contest and never compete in it.
+  const { user } = useAuth();
+  const isStaff =
+    canManageContest || !!user?.permissions.includes(CONTEST_ASSIST);
 
   const invalidateEnrollment = () => {
     queryClient.invalidateQueries({ queryKey: ['contest', contestId] });
@@ -116,7 +122,7 @@ export function useContestEnroll({
   const canShowEnrollCard =
     !!contest &&
     hasMyInfo &&
-    !canManageContest &&
+    !isStaff &&
     contest.is_public &&
     !isRegistered &&
     !hasEnded;

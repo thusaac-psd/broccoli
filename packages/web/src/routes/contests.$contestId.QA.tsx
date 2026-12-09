@@ -1,7 +1,7 @@
 import { currentPath, signInPath, useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
   QueryErrorState,
@@ -43,6 +43,8 @@ export default function ContestQAPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const id = Number(contestId ?? '0');
   const isAdmin = !!user?.permissions?.includes(CONTEST_MANAGE);
+  // Runners read the announcements but do not compete, so have nothing to ask.
+  const assistsOnly = !isAdmin && !!user?.permissions?.includes(CONTEST_ASSIST);
 
   // The contest layout polls this list; the page reads that poll.
   const clarificationsQuery = useClarifications(
@@ -148,7 +150,7 @@ export default function ContestQAPage() {
             }
           />
         </>
-      ) : (
+      ) : assistsOnly ? null : (
         <AskQuestionDialog
           // A new problem filter starts the dialog on that problem.
           key={String(problem)}
