@@ -3,7 +3,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { DLQ_MANAGE } from '@broccoli/web-sdk/permissions';
 import { Skeleton, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { AlertCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
@@ -55,11 +55,11 @@ export default function AdminDlqPage() {
     setSearchParams(params, { replace: true });
     clearPicked();
   };
-  const setPage = (next: number) => {
+  const setPage = (next: number, replace = false) => {
     const params = new URLSearchParams(searchParams);
     if (next <= 1) params.delete('page');
     else params.set('page', String(next));
-    setSearchParams(params);
+    setSearchParams(params, { replace });
   };
 
   // Gate the polling queries on the same permission as the render guard below.
@@ -72,6 +72,16 @@ export default function AdminDlqPage() {
     perPage: PER_PAGE,
     filter,
     enabled: canManageDlq,
+  });
+  // Resolving or retrying every message on the last page moves back to the
+  // new last page, instead of reading as an empty queue.
+  const totalPages = list.isPlaceholderData
+    ? undefined
+    : list.data?.pagination.total_pages;
+  const lastPage =
+    totalPages === undefined ? undefined : Math.max(1, totalPages);
+  useEffect(() => {
+    if (lastPage !== undefined && page > lastPage) setPage(lastPage, true);
   });
   const pageIds = list.data?.data.map((m) => m.id) ?? [];
   const pageFullyPicked =
