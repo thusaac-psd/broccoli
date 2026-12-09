@@ -1,6 +1,8 @@
 //! Dolos's comparison: k-grams of the token stream are hashed, winnowing keeps
-//! a sample of them as each document's fingerprints, and two documents are as
-//! similar as the share of their fingerprints they have in common. Runs of
+//! a sample of them as each document's fingerprints, and a pair is as similar
+//! as the share of either document's fingerprints found in the other, the
+//! larger of the two, with fingerprints many documents hold counting less.
+//! Runs of
 //! fingerprints shared in the same order in both form fragments, the matched
 //! regions shown side by side.
 
@@ -91,7 +93,8 @@ pub struct Fragment {
 pub struct PairResult {
     pub left: usize,
     pub right: usize,
-    /// Shared fingerprints over all fingerprints of both documents, 0..=1.
+    /// The share of either document found in the other, the larger of the
+    /// two, 0..=1. Each fingerprint counts by how rare it is in the group.
     pub similarity: f64,
     /// The longest fragment, in fingerprints.
     pub longest: u32,
@@ -239,6 +242,14 @@ struct Candidate {
     group: usize,
 }
 
+/// What a pair covers on each side: fingerprint occurrences, and the same
+/// weighted by rarity.
+#[derive(Default)]
+struct Covered {
+    count: [u32; 2],
+    weight: [f64; 2],
+}
+
 /// Scores every pair of one grammar group into `out`, and returns the
 /// fingerprints the group ignores as shared code.
 fn compare_group(
@@ -276,14 +287,22 @@ fn compare_group(
         .map(|counts| counts.len() >= options.min_distinct)
         .collect();
 
-    let totals: Vec<u32> = occurrences
+    // A fingerprint counts by how rare it is: ln((n + 1) / holders), with
+    // both floored at COMMON_MIN_HOLDERS so that in a small contest, where
+    // rarity says nothing, every fingerprint counts the same.
+    let floor = COMMON_MIN_HOLDERS as f64;
+    let n = (members.len() as f64).max(floor);
+    let weight = |hash: &u64| ((n + 1.0) / f64::from(doc_freq[hash]).max(floor)).ln();
+
+    let totals: Vec<(u32, f64)> = occurrences
         .iter()
         .map(|counts| {
             counts
                 .iter()
                 .filter(|(h, _)| !ignored.contains(h))
-                .map(|(_, n)| *n)
-                .sum()
+                .fold((0, 0.0), |(count, weighted), (h, &m)| {
+                    (count + m, weighted + weight(h) * f64::from(m))
+                })
         })
         .collect();
 
@@ -300,41 +319,44 @@ fn compare_group(
             }
         }
     }
-    let mut covered: HashMap<(usize, usize), (u32, u32)> = HashMap::new();
+    let mut covered: HashMap<(usize, usize), Covered> = HashMap::new();
     for (hash, holders) in &index {
         if holders.len() < 2 {
             continue;
         }
+        let w = weight(hash);
         for (x, &a) in holders.iter().enumerate() {
             for &b in &holders[x + 1..] {
                 let (a, b) = if a < b { (a, b) } else { (b, a) };
+                let (on_a, on_b) = (occurrences[a][hash], occurrences[b][hash]);
                 let entry = covered.entry((a, b)).or_default();
-                entry.0 += occurrences[a][hash];
-                entry.1 += occurrences[b][hash];
+                entry.count[0] += on_a;
+                entry.count[1] += on_b;
+                entry.weight[0] += w * f64::from(on_a);
+                entry.weight[1] += w * f64::from(on_b);
             }
         }
     }
 
-    for ((a, b), (left_covered, right_covered)) in covered {
-        let total = totals[a] + totals[b];
-        if total == 0 {
-            continue;
-        }
-        let similarity = f64::from(left_covered + right_covered) / f64::from(total);
+    for ((a, b), cov) in covered {
+        let share = |covered: f64, total: f64| if total > 0.0 { covered / total } else { 0.0 };
+        let similarity = share(cov.weight[0], totals[a].1)
+            .max(share(cov.weight[1], totals[b].1))
+            .min(1.0);
         if similarity < options.min_similarity {
             continue;
         }
         let (left, right) = (members[a], members[b]);
         let (left, right, left_total, right_total) = if left < right {
-            (left, right, totals[a], totals[b])
+            (left, right, totals[a].0, totals[b].0)
         } else {
-            (right, left, totals[b], totals[a])
+            (right, left, totals[b].0, totals[a].0)
         };
         out.push(Candidate {
             left,
             right,
             similarity,
-            overlap: left_covered.min(right_covered),
+            overlap: cov.count[0].min(cov.count[1]),
             left_total,
             right_total,
             group,
@@ -565,6 +587,62 @@ int main() {
         for p in pairs.iter().filter(|p| p.right == 2) {
             assert!(p.similarity < 0.3, "unrelated similarity {}", p.similarity);
         }
+    }
+
+    /// A longer program of the contestant's own, which ORIGINAL is pasted into.
+    const OWN_CODE: &str = r#"
+#include <string>
+#include <map>
+std::map<std::string, int> tally(const std::vector<std::string> &words) {
+    std::map<std::string, int> seen;
+    for (const auto &w : words) {
+        if (w.empty()) continue;
+        seen[w] += 1;
+    }
+    return seen;
+}
+struct Fenwick {
+    std::vector<long long> tree;
+    explicit Fenwick(int n) : tree(n + 1, 0) {}
+    void add(int i, long long v) {
+        for (; i < (int)tree.size(); i += i & -i) tree[i] += v;
+    }
+    long long sum(int i) const {
+        long long s = 0;
+        for (; i > 0; i -= i & -i) s += tree[i];
+        return s;
+    }
+};
+double mean_of(const std::vector<int> &xs) {
+    if (xs.empty()) return 0.0;
+    double total = 0;
+    for (int x : xs) total += x;
+    return total / xs.size();
+}
+"#;
+
+    #[test]
+    fn a_program_pasted_into_a_longer_one_is_found() {
+        let docs = vec![
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, &format!("{OWN_CODE}{ORIGINAL}")),
+            doc(Grammar::Cpp, UNRELATED),
+        ];
+        let pairs = analyze(
+            &docs,
+            &Options {
+                min_similarity: 0.0,
+                ..Options::default()
+            },
+        );
+        let pasted = pairs
+            .iter()
+            .find(|p| (p.left, p.right) == (0, 1))
+            .expect("the pasted copy is reported");
+        // All of ORIGINAL is in the longer program, though it is under half
+        // of that program.
+        assert!(pasted.right_total > 2 * pasted.overlap, "{pasted:?}");
+        assert!(pasted.similarity > 0.95, "similarity {}", pasted.similarity);
     }
 
     #[test]
