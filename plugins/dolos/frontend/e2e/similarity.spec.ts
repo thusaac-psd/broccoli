@@ -73,6 +73,40 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   await refetched;
 });
 
+test('a pair opens on its longest match, even below the fold', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page
+    .getByRole('row', { name: /Bob Li.*Carol Chen/ })
+    .getByRole('button', { name: 'Compare', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  for (const name of ['Bob Li', 'Carol Chen']) {
+    const pane = dialog.getByRole('region', { name });
+    await expect(pane.locator('[data-line="50"]')).toBeInViewport();
+    await expect(pane.locator('[data-line="1"]')).not.toBeInViewport();
+  }
+});
+
+test('reset shows only once the filters move off flagged and unreviewed', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await expect(page.getByText('2 to review').first()).toBeVisible();
+  const reset = page.getByRole('button', { name: 'Reset', exact: true });
+  await expect(reset).toHaveCount(0);
+  await page.getByRole('button', { name: /^Unreviewed/ }).click();
+  await page.getByRole('menuitem', { name: 'Any status' }).click();
+  await reset.click();
+  await expect(page.getByRole('button', { name: /^Unreviewed/ })).toBeVisible();
+  await expect(reset).toHaveCount(0);
+});
+
 test('groups link contestants who share a solution', async ({ page }) => {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'admin', { plugins: ['dolos'] });
