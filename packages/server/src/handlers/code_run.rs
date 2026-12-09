@@ -9,6 +9,7 @@ use sea_orm::*;
 use tracing::instrument;
 
 use crate::dispatcher::queue_depth::{Admission, enforce_queue_depth_admission};
+use crate::middleware::idempotency;
 // visibility-bypass-audited: `run_code`/`run_contest_code` require
 // perm::SUBMISSION_SUBMIT and only ever create a run owned by the caller.
 // `get_code_run`, the one read, gates on `cr.user_id == auth_user.user_id ||
@@ -167,6 +168,9 @@ pub async fn run_code(
     AppJson(payload): AppJson<RunCodeRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::SUBMISSION_SUBMIT)?;
+    // Everything before the insert only reads, so a busy pool there frees
+    // the idempotency key for the contestant's retry.
+    idempotency::track_writes();
     validate_run_code(&payload, state.config.submission.max_size)?;
     rate_limit::admit_work(
         &state.mq,
@@ -249,6 +253,7 @@ pub async fn run_code(
         ..Default::default()
     };
 
+    idempotency::writes_begin();
     let model = new_code_run.insert(&state.db).await?;
 
     let response =
@@ -289,6 +294,9 @@ pub async fn run_contest_code(
     AppJson(payload): AppJson<RunCodeRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::SUBMISSION_SUBMIT)?;
+    // Everything before the insert only reads, so a busy pool there frees
+    // the idempotency key for the contestant's retry.
+    idempotency::track_writes();
     validate_run_code(&payload, state.config.submission.max_size)?;
     rate_limit::admit_work(
         &state.mq,
@@ -352,6 +360,7 @@ pub async fn run_contest_code(
 
     // The window again, under the participant's row lock, so a start offset
     // change cannot slip in between the check above and this write.
+    idempotency::writes_begin();
     let txn = state.db.begin().await?;
     lock_participant_window(&txn, &auth_user, &contest_model, now).await?;
     let model = new_code_run.insert(&txn).await?;

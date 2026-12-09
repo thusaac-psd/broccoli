@@ -30,6 +30,7 @@ use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::hooks;
+use crate::middleware::idempotency;
 use crate::models::problem::validate_key;
 use crate::models::shared::{PageWindow, escape_like};
 use crate::models::submission::*;
@@ -101,6 +102,9 @@ pub async fn create_submission(
     AppJson(payload): AppJson<CreateSubmissionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::SUBMISSION_SUBMIT)?;
+    // Everything before the hooks only reads, so a busy pool there frees the
+    // idempotency key for the contestant's retry.
+    idempotency::track_writes();
     validate_code_payload(
         &payload.files,
         &payload.language,
@@ -228,6 +232,7 @@ pub async fn create_submission(
     // it. Dispatching from the handler instead would lose the submission if
     // the api crashed between commit and dispatch.
     let inserted = async {
+        idempotency::writes_begin();
         dispatch_before_submission_hooks(&state, &hook_event, Some(&enabled_plugins), None).await?;
         let txn = state.db.begin().await?;
         let (model, _judgement) = judging::create_submission(&txn, new_submission).await?;
@@ -677,6 +682,9 @@ pub async fn create_contest_submission(
     AppJson(payload): AppJson<CreateSubmissionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     auth_user.require_permission(perm::SUBMISSION_SUBMIT)?;
+    // Everything before the hooks only reads, so a busy pool there frees the
+    // idempotency key for the contestant's retry.
+    idempotency::track_writes();
     validate_code_payload(
         &payload.files,
         &payload.language,
@@ -808,6 +816,7 @@ pub async fn create_contest_submission(
     };
 
     let inserted = async {
+        idempotency::writes_begin();
         let admission = dispatch_before_submission_hooks(
             &state,
             &hook_event,
