@@ -13,10 +13,17 @@ use super::tokenize::{Grammar, Point, Token};
 pub const DEFAULT_KGRAM: usize = 23;
 pub const DEFAULT_WINDOW: usize = 17;
 
-/// Fingerprints in more than this share of a group's documents are taken as
-/// shared boilerplate (a template, a fast-input routine) and ignored, once the
-/// group has at least [`COMMON_MIN_DOCUMENTS`] documents.
-pub const COMMON_MIN_DOCUMENTS: usize = 10;
+/// A fingerprint held by this many documents or fewer is never shared
+/// boilerplate, whatever share of the group that is: a ring of copiers in a
+/// small contest must not read as starter code.
+pub const COMMON_MIN_HOLDERS: usize = 10;
+
+/// Documents with fewer distinct fingerprints than this, about 17 non-blank
+/// lines, are not compared. Independent solutions to a short problem are as
+/// alike as copies, since there is one obvious program, so a score between
+/// them says nothing: on 23,713 accepted CodeNet solutions, a check that
+/// compared them flagged hundreds of independent pairs per problem.
+pub const MIN_DISTINCT_FINGERPRINTS: usize = 25;
 
 /// At most this many fragments are kept per pair, longest first, once those
 /// inside a longer one are dropped.
@@ -31,8 +38,11 @@ const MAX_OCCURRENCE_MATCHES: usize = 8;
 pub struct Options {
     pub kgram: usize,
     pub window: usize,
-    /// The share of documents above which a fingerprint is ignored, 0..=1.
+    /// The share of documents above which a fingerprint is ignored, 0..=1,
+    /// once more than [`COMMON_MIN_HOLDERS`] documents hold it.
     pub common_fraction: f64,
+    /// Documents with fewer distinct fingerprints are not compared.
+    pub min_distinct: usize,
     /// Pairs below this similarity are not reported.
     pub min_similarity: f64,
     /// At most this many pairs are reported, most similar first.
@@ -45,6 +55,7 @@ impl Default for Options {
             kgram: DEFAULT_KGRAM,
             window: DEFAULT_WINDOW,
             common_fraction: 1.0,
+            min_distinct: MIN_DISTINCT_FINGERPRINTS,
             min_similarity: 0.3,
             max_pairs: 5000,
         }
@@ -253,16 +264,17 @@ fn compare_group(
         }
         occurrences.push(counts);
     }
-    let ignored: HashSet<u64> = if members.len() >= COMMON_MIN_DOCUMENTS {
-        let limit = options.common_fraction * members.len() as f64;
-        doc_freq
-            .iter()
-            .filter(|&(_, &n)| f64::from(n) > limit)
-            .map(|(h, _)| *h)
-            .collect()
-    } else {
-        HashSet::new()
-    };
+    // Shared code is measured over every document, short ones included.
+    let limit = (options.common_fraction * members.len() as f64).max(COMMON_MIN_HOLDERS as f64);
+    let ignored: HashSet<u64> = doc_freq
+        .iter()
+        .filter(|&(_, &n)| f64::from(n) > limit)
+        .map(|(h, _)| *h)
+        .collect();
+    let compared: Vec<bool> = occurrences
+        .iter()
+        .map(|counts| counts.len() >= options.min_distinct)
+        .collect();
 
     let totals: Vec<u32> = occurrences
         .iter()
@@ -279,6 +291,9 @@ fn compare_group(
     // a pair covers, on each side, every occurrence of a hash both hold.
     let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
     for (local, counts) in occurrences.iter().enumerate() {
+        if !compared[local] {
+            continue;
+        }
         for hash in counts.keys() {
             if !ignored.contains(hash) {
                 index.entry(*hash).or_default().push(local);
@@ -630,6 +645,7 @@ int main() {
             &docs,
             &Options {
                 common_fraction: 1.0,
+                min_distinct: 0,
                 min_similarity: 0.0,
                 ..Options::default()
             },
@@ -638,6 +654,7 @@ int main() {
             &docs,
             &Options {
                 common_fraction: 0.5,
+                min_distinct: 0,
                 min_similarity: 0.0,
                 ..Options::default()
             },
@@ -649,6 +666,60 @@ int main() {
                 .map_or(0.0, |p| p.similarity)
         };
         assert!(max(&with, 0, 11) > max(&without, 0, 11));
+    }
+
+    #[test]
+    fn a_program_too_short_to_judge_is_not_compared() {
+        // Two people writing the one obvious program for a tiny problem are
+        // as alike as a copy: nothing is reported. Longer copies still are.
+        let tiny = "n = int(input())\nvals = list(map(int, input().split()))\nprint(sum(vals) - min(vals))\n";
+        let docs = vec![
+            doc(Grammar::Python, tiny),
+            doc(Grammar::Python, tiny),
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, DISGUISED),
+        ];
+        let pairs = analyze(&docs, &Options::default());
+        assert!(!pairs.iter().any(|p| p.left == 0), "{pairs:?}");
+        assert!(pairs.iter().any(|p| (p.left, p.right) == (2, 3)));
+
+        let unguarded = analyze(
+            &docs,
+            &Options {
+                min_distinct: 0,
+                ..Options::default()
+            },
+        );
+        assert!(unguarded.iter().any(|p| (p.left, p.right) == (0, 1)));
+    }
+
+    #[test]
+    fn a_small_ring_is_never_read_as_shared_code() {
+        // Three of twelve contestants share a program: past a 20% share, but
+        // ten or fewer holders are never boilerplate, so the ring is found.
+        let mut docs: Vec<Document> = (0..3).map(|_| doc(Grammar::Cpp, ORIGINAL)).collect();
+        docs.extend((0..9).map(|i| {
+            let mut body = String::from(UNRELATED);
+            for k in 0..=i {
+                body.push_str(&format!(
+                    "int g{k}(int x) {{ return x > {k} ? g{k}(x - 2) * {k} : x; }}\n"
+                ));
+            }
+            doc(Grammar::Cpp, &body)
+        }));
+        let pairs = analyze(
+            &docs,
+            &Options {
+                common_fraction: 0.2,
+                min_distinct: 0,
+                ..Options::default()
+            },
+        );
+        let ring = pairs
+            .iter()
+            .filter(|p| p.right < 3 && p.similarity > 0.95)
+            .count();
+        assert_eq!(ring, 3, "{pairs:?}");
     }
 
     fn fp(hash: u64, row: u32) -> Fingerprint {

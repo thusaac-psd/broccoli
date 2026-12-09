@@ -2,46 +2,194 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{Value, json};
 use server::dispatcher::plugin_timer::{TimerConfig, tick_once};
 
-use crate::common::{CPP_SUM, E2eTestApp};
+use crate::common::E2eTestApp;
 
-/// CPP_SUM with every name changed, a comment added and the layout redone.
-const CPP_SUM_DISGUISED: &str = r#"
+// The programs are contest-sized on purpose: the check skips programs too
+// short to judge (about 17 lines), since short solutions to one task look alike.
+
+/// Shortest paths from city 1, the program the copy is made from.
+const CPP_ORIGINAL: &str = r#"
 #include <iostream>
-// totally my own work
-int main()
-{
-    int count;
-    std::cin >> count;
-    long long total = 0;
-    for (int k = 0; k < count; k++)
-    {
-        int value;
-        std::cin >> value;
-        total += value;
+#include <vector>
+#include <queue>
+#include <utility>
+using namespace std;
+
+const long long INF = (long long)4e18;
+
+vector<long long> dijkstra(int source, const vector<vector<pair<int, int>>> &graph) {
+    vector<long long> dist(graph.size(), INF);
+    priority_queue<pair<long long, int>, vector<pair<long long, int>>, greater<>> pq;
+    dist[source] = 0;
+    pq.push({0, source});
+    while (!pq.empty()) {
+        auto [d, u] = pq.top();
+        pq.pop();
+        if (d != dist[u]) continue;
+        for (auto [v, w] : graph[u]) {
+            if (dist[u] + w < dist[v]) {
+                dist[v] = dist[u] + w;
+                pq.push({dist[v], v});
+            }
+        }
     }
-    std::cout << total << std::endl;
+    return dist;
+}
+
+int main() {
+    int n, m;
+    std::cin >> n >> m;
+    vector<vector<pair<int, int>>> graph(n + 1);
+    for (int i = 0; i < m; i++) {
+        int a, b, c;
+        std::cin >> a >> b >> c;
+        graph[a].push_back({b, c});
+        graph[b].push_back({a, c});
+    }
+    vector<long long> dist = dijkstra(1, graph);
+    for (int i = 1; i <= n; i++) {
+        if (dist[i] == INF) cout << -1 << '\n';
+        else cout << dist[i] << '\n';
+    }
     return 0;
 }
 "#;
 
-/// A different program for the same task.
-const PYTHON_SUM: &str = "import sys\ndata = sys.stdin.read().split()\nn = int(data[0])\nprint(sum(map(int, data[1:1 + n])))\n";
+/// CPP_ORIGINAL with every name changed, comments added and the layout redone.
+const CPP_DISGUISED: &str = r#"
+#include <iostream>
+#include <vector>
+#include <queue>
+#include <utility>
+using namespace std;
 
+// my own solution, written from scratch
+const long long BIG = (long long)4e18;
+
+vector<long long> shortest(int start, const vector<vector<pair<int, int>>> &adj)
+{
+    vector<long long> best(adj.size(), BIG);
+    priority_queue<pair<long long, int>, vector<pair<long long, int>>, greater<>> heap;
+    best[start] = 0;
+    heap.push({0, start});
+    while (!heap.empty())
+    {
+        auto [cost, node] = heap.top();
+        heap.pop();
+        if (cost != best[node]) continue; // stale entry
+        for (auto [next, len] : adj[node])
+        {
+            if (best[node] + len < best[next])
+            {
+                best[next] = best[node] + len;
+                heap.push({best[next], next});
+            }
+        }
+    }
+    return best;
+}
+
+int main()
+{
+    int cities, roads;
+    std::cin >> cities >> roads;
+    vector<vector<pair<int, int>>> adj(cities + 1);
+    for (int r = 0; r < roads; r++)
+    {
+        int x, y, z;
+        std::cin >> x >> y >> z;
+        adj[x].push_back({y, z});
+        adj[y].push_back({x, z});
+    }
+    vector<long long> best = shortest(1, adj);
+    for (int c = 1; c <= cities; c++)
+    {
+        if (best[c] == BIG) cout << -1 << '\n';
+        else cout << best[c] << '\n';
+    }
+    return 0;
+}
+"#;
+
+/// An independent C++ solution to the same task: Bellman-Ford with scanf.
 const CPP_OTHER: &str = r#"
 #include <cstdio>
-#include <vector>
+#include <cstring>
 #include <algorithm>
-using namespace std;
+
+struct Edge { int from, to; long long w; };
+
+static Edge edges[400005];
+static long long d[100005];
+
 int main() {
-    int n;
-    if (scanf("%d", &n) != 1) return 0;
-    vector<long long> v(n);
-    for (auto &x : v) scanf("%lld", &x);
-    sort(v.rbegin(), v.rend());
-    long long acc = 0;
-    while (!v.empty()) { acc += v.back(); v.pop_back(); }
-    printf("%lld\n", acc);
+    int n, m;
+    if (scanf("%d %d", &n, &m) != 2) return 0;
+    int cnt = 0;
+    for (int i = 0; i < m; ++i) {
+        int a, b; long long c;
+        scanf("%d %d %lld", &a, &b, &c);
+        edges[cnt++] = {a, b, c};
+        edges[cnt++] = {b, a, c};
+    }
+    const long long UNSEEN = -1;
+    std::fill(d, d + n + 1, UNSEEN);
+    d[1] = 0;
+    bool changed = true;
+    int rounds = 0;
+    while (changed && rounds < n) {
+        changed = false;
+        ++rounds;
+        for (int e = 0; e < cnt; ++e) {
+            const Edge &ed = edges[e];
+            if (d[ed.from] == UNSEEN) continue;
+            long long cand = d[ed.from] + ed.w;
+            if (d[ed.to] == UNSEEN || cand < d[ed.to]) {
+                d[ed.to] = cand;
+                changed = true;
+            }
+        }
+    }
+    for (int v = 1; v <= n; ++v) printf("%lld\n", d[v]);
+    return 0;
 }
+"#;
+
+/// A Python solution to the same task.
+const PYTHON_SOLUTION: &str = r#"
+import sys
+import heapq
+
+
+def main():
+    data = sys.stdin.buffer.read().split()
+    n, m = int(data[0]), int(data[1])
+    graph = [[] for _ in range(n + 1)]
+    pos = 2
+    for _ in range(m):
+        a, b, c = int(data[pos]), int(data[pos + 1]), int(data[pos + 2])
+        pos += 3
+        graph[a].append((b, c))
+        graph[b].append((a, c))
+    dist = [None] * (n + 1)
+    dist[1] = 0
+    heap = [(0, 1)]
+    while heap:
+        d, u = heapq.heappop(heap)
+        if d > dist[u]:
+            continue
+        for v, w in graph[u]:
+            nd = d + w
+            if dist[v] is None or nd < dist[v]:
+                dist[v] = nd
+                heapq.heappush(heap, (nd, v))
+    out = []
+    for i in range(1, n + 1):
+        out.append(str(dist[i] if dist[i] is not None else -1))
+    sys.stdout.write("\n".join(out) + "\n")
+
+
+main()
 "#;
 
 fn base(contest_id: i32) -> String {
@@ -105,10 +253,10 @@ async fn setup(app: &E2eTestApp) -> Setup {
         .await;
     let mut tokens = Vec::new();
     for (name, language, code) in [
-        ("alice", "cpp", CPP_SUM),
-        ("bob", "cpp", CPP_SUM_DISGUISED),
+        ("alice", "cpp", CPP_ORIGINAL),
+        ("bob", "cpp", CPP_DISGUISED),
         ("carol", "cpp", CPP_OTHER),
-        ("dave", "python3", PYTHON_SUM),
+        ("dave", "python3", PYTHON_SOLUTION),
     ] {
         let token = app.create_authenticated_user(name, "password").await;
         app.register_for_contest(contest_id, &token).await;
