@@ -150,11 +150,14 @@ export function PrintQueuePage() {
       try {
         const r = await api.getJob(job.id);
         setCodeSource(r.data.source);
-      } catch {
-        setCodeSource('(failed to load)');
+      } catch (error: unknown) {
+        // A source that could not be read is never shown as if it were the
+        // code: the viewer closes and says so.
+        setCodeViewJob(null);
+        toast.error(errorMessage(error, t('print.queue.codeLoadFailed')));
       }
     },
-    [api],
+    [api, errorMessage, t],
   );
 
   // The moves each listed job allowed when last fetched. A batch action goes
@@ -810,7 +813,10 @@ export function PrintQueuePage() {
           <Textarea
             aria-label={t('print.queue.action.viewCode')}
             className="h-96 resize-none font-mono text-xs leading-relaxed"
-            value={codeSource ?? 'Loading…'}
+            value={codeSource ?? ''}
+            placeholder={
+              codeSource === null ? t('print.queue.codeLoading') : undefined
+            }
             readOnly
             spellCheck={false}
           />
