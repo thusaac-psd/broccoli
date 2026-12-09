@@ -3,7 +3,11 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { QueryErrorState, QueryLoading } from '@broccoli/web-sdk/ui';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { Navigate } from 'react-router';
 
@@ -38,6 +42,10 @@ export default function Index() {
     queryKey: ['dashboard-contests', page, search],
     enabled: !!user,
     placeholderData: keepPreviousData,
+    // Asked afresh on every visit: the page sends a viewer with one contest
+    // straight into it, and a cached answer from before a second contest
+    // opened would keep sending them back into the first.
+    refetchOnMount: 'always',
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests', {
         params: {
@@ -65,9 +73,31 @@ export default function Index() {
   // FIX: check permissions instead of roles
   const isAdmin = !!user?.roles.includes('admin');
   const onlyContest =
-    !isAdmin && !search && contestPage?.pagination.total === 1
+    !isAdmin &&
+    !search &&
+    contestsQuery.isFetchedAfterMount &&
+    contestPage?.pagination.total === 1
       ? contestPage.data[0]
       : null;
+  // A cached single contest waits for the fresh answer before redirecting.
+  const awaitingFreshList =
+    !isAdmin &&
+    !search &&
+    !contestsQuery.isFetchedAfterMount &&
+    contestPage?.pagination.total === 1;
+
+  // The sidebar links this page only while there is more than one contest:
+  // a fresh total here tells it at once when a second one opens.
+  const queryClient = useQueryClient();
+  const freshTotal =
+    !search && contestsQuery.isFetchedAfterMount
+      ? contestPage?.pagination.total
+      : undefined;
+  useEffect(() => {
+    if (freshTotal !== undefined) {
+      queryClient.setQueryData(['dashboard-contests', 'count'], freshTotal);
+    }
+  }, [freshTotal, queryClient]);
 
   // Remember the only contest, so the sidebar keeps showing it.
   useEffect(() => {
@@ -94,7 +124,11 @@ export default function Index() {
     return <GuestWelcome />;
   }
 
-  if (list.status === 'loading' || list.status === 'idle') {
+  if (
+    list.status === 'loading' ||
+    list.status === 'idle' ||
+    awaitingFreshList
+  ) {
     return (
       <div className="flex flex-col gap-6 p-6">
         <h1 className="text-2xl font-bold">{t('homepage.title')}</h1>
