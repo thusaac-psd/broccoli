@@ -24,7 +24,7 @@ import {
   History,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from '../api';
@@ -147,6 +147,13 @@ function CompareBody({
     },
     [fragments, scrollTo],
   );
+
+  // The dialog opens on the longest match, which can sit below the fold on
+  // either side: bring both panes to it. The body is keyed by pair, so this
+  // runs once per pair.
+  useEffect(() => {
+    if (fragments.length > 0) select(0);
+  }, [fragments, select]);
 
   const leftName = personName(pair.left_username, pair.left_display_name);
   const rightName = personName(pair.right_username, pair.right_display_name);
