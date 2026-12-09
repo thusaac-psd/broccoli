@@ -98,7 +98,10 @@ pub async fn build_blob_response(
         )
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .header(header::ETAG, &etag_value)
-        .header(header::CACHE_CONTROL, "private, max-age=3600")
+        // Revalidated on every read (cheap: the ETag answers 304). A file
+        // replaced under the same name keeps its URL, so a copy cached for
+        // any length of time would show contestants the old one.
+        .header(header::CACHE_CONTROL, "private, no-cache")
         .body(body)
         .map_err(|e| AppError::Internal(format!("Failed to build response: {e}")))?;
 
