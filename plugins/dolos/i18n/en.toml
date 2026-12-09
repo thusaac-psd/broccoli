@@ -133,7 +133,7 @@
 'config.dolos.similarity.min_similarity.description' = 'Less similar pairs are dropped.'
 'config.dolos.similarity.min_similarity.unit' = '%'
 'config.dolos.similarity.common_code_percent.title' = 'Ignore shared code above'
-'config.dolos.similarity.common_code_percent.description' = 'Code found in more than this share of submissions, like provided starter code, is ignored. 100 turns this off. A copy shared this widely is ignored too.'
+'config.dolos.similarity.common_code_percent.description' = 'Code found in more than this share of submissions, and in more than 10 of them, is ignored, like starter code or a common template. 100 turns this off.'
 'config.dolos.similarity.common_code_percent.unit' = '%'
 
 # Refusals
