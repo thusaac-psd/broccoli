@@ -35,6 +35,10 @@ problem, or their latest submission when none was accepted. Submissions are
 compared only with others in the same language. C and C++ count as one
 language, so a C solution pasted into C++ is still found.
 
+Programs shorter than about 17 lines are not compared. On a short problem most
+contestants write the same obvious program, so independent solutions look as
+alike as copies and a score between them says nothing.
+
 ## Review the flagged pairs
 
 The **Pairs** tab opens on the flagged pairs nobody has reviewed yet, most
@@ -77,9 +81,9 @@ set them for the whole server or for one contest, as described in
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Check after the contest ends | on | checks every problem once the contest ends |
-| Flag at | 75% | pairs at least this similar are flagged for review |
+| Flag at | 60% | pairs at least this similar are flagged for review |
 | Keep pairs from | 30% | pairs less similar than this are not kept at all |
-| Ignore shared code above | 100% (off) | code found in more than this share of submissions, such as provided starter code, is ignored once a language has 10 submissions. A copy shared this widely is ignored too, so lower it only when the problem hands out starter code |
+| Ignore shared code above | 20% | code found in more than this share of submissions, and in more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off |
 
 Automatic checks cover contests that ended in the last 48 hours, so turning the
 plugin on does not check every past contest.
