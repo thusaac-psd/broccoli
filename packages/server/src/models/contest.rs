@@ -194,6 +194,20 @@ pub enum TimeChange {
     Resume,
 }
 
+impl TimeChange {
+    /// Whether the change sets a contestant's clock apart from the contest's
+    /// (a pause, a late start, extra time), rather than bringing it back.
+    pub fn times_apart(&self) -> bool {
+        match *self {
+            Self::AddExtraTime { seconds }
+            | Self::SetExtraTime { seconds }
+            | Self::SetLateStart { seconds } => seconds > 0,
+            Self::Pause => true,
+            Self::Resume => false,
+        }
+    }
+}
+
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct AdjustParticipantTimeRequest {
     /// The contestants to change, at most a whole roster. With several, a

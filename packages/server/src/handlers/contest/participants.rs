@@ -50,7 +50,9 @@ use crate::middleware::idempotency::NoStore;
 use crate::models::contest::*;
 use crate::models::shared::{PageWindow, escape_like};
 use crate::state::AppState;
-use crate::utils::contest::{ContestPhase, ensure_self_service_contest, find_contest};
+use crate::utils::contest::{
+    ContestPhase, ensure_self_service_contest, find_contest, follows_contest_clock,
+};
 use crate::utils::soft_delete::SoftDeletable;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
@@ -789,6 +791,13 @@ pub async fn adjust_participant_time(
     // (`services::participant_time`, `lock_participant_window` too).
     let txn = state.db.begin().await?;
     let contest = find_contest_for_update(&txn, contest_id).await?;
+    // A type that keeps wall-clock deadlines of its own refuses a contestant's
+    // own clock as it refuses a contest pause: the host would hold them to
+    // times the type's games never move to. Undoing one (a resume, time taken
+    // back) stays open, so a contest whose type changed can be brought back.
+    if payload.change.times_apart() && !follows_contest_clock(&state, &contest).await {
+        return Err(AppError::ContestClockUnsupported);
+    }
     let adjusted = crate::services::participant_time::adjust(
         &txn,
         &contest,
