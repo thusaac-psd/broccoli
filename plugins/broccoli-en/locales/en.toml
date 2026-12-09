@@ -584,6 +584,7 @@
 'auth.validationError' = "Please check your input and try again."
 'auth.registrationClosedTitle' = "Registration closed"
 'auth.registrationClosed' = "Ask the organisers for an account."
+'auth.accountCreatedSignIn' = "Account created. Sign in to continue."
 'auth.device.title' = "Authorize CLI"
 'auth.device.instructions' = "Enter the code displayed in your terminal to authorize the CLI."
 'auth.device.codeLabel' = "Code"
