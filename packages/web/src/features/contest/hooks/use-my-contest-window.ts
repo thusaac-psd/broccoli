@@ -10,8 +10,10 @@ import { useQuery } from '@tanstack/react-query';
  * apart from it (a late start, extra time, or a pause of their own), else
  * `null`. Asked for only when someone in the contest is timed apart (its
  * `closes_at` is past its `ends_at`), so a contest where everyone runs
- * together costs no request. Asked again whenever the contest's timeline
- * moves or the contest changes: a time change touches the contest's
+ * together costs no request. Not keyed on `closes_at`: while a contestant
+ * is paused alone the server derives it from the current time, so it moves
+ * on every read. Asked again whenever the contest's end or pause moves or
+ * the contest changes: a time change touches the contest's
  * `updated_at`, and the contest's live event refreshes the contest
  * (`ContestLiveRefresh`), so the viewer's own window, countdown and
  * Submit/Run gate follow a change at once. `undefined` while it is being
@@ -34,11 +36,15 @@ export function useMyContestWindow(
       'contest-my-info',
       contest?.id,
       contest?.timeline.ends_at,
-      contest?.timeline.closes_at,
       contest?.timeline.paused_since,
       contest?.updated_at,
     ],
     enabled,
+    // The last window of this contest stands while a new one is asked for,
+    // so the countdown and the Submit/Run gate never fall back to the
+    // contest's own times for the length of a request.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === contest?.id ? previous : undefined,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/contests/{id}/me', {
         params: { path: { id: contest!.id } },
