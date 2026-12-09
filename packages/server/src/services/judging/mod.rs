@@ -132,7 +132,8 @@ pub(crate) use plugin_writes::{
 };
 pub(crate) use unit::{
     Abandoned, ClaimLimit, Claimed, ClaimedJudgement, ClaimedUnit, claim_code_runs,
-    claim_judgements, fail_dispatch, reclaim_abandoned, resolve_if_settled, retry_system_errors,
+    claim_judgements, claim_rejudges, fail_dispatch, reclaim_abandoned, resolve_if_settled,
+    retry_system_errors,
 };
 pub(crate) use unit::{DispatchFailed, SystemErrorPass, system_error};
 pub use unit::{Unit, UnitCounts, refresh_leases, release_leases};

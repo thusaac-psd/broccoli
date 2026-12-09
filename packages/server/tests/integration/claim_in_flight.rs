@@ -205,3 +205,70 @@ async fn a_claimed_judgement_keeps_its_lease_before_its_dispatch_starts() {
         .unwrap();
     assert_eq!(refreshed.judgements, 1, "the waiting dispatch's lease");
 }
+
+/// Live submissions go first in the judgement claim, but a backlog of them
+/// does not starve a rejudge: each pass claims a share of rejudges first.
+#[tokio::test]
+async fn a_live_backlog_leaves_room_for_a_rejudge() {
+    let app = TestApp::spawn_with_options(SpawnOptions {
+        disable_claim_fiber: true,
+        ..Default::default()
+    })
+    .await;
+    let token = app
+        .create_user_with_role("claim_rejudge_admin", "password123", "admin")
+        .await;
+    let user_id = user::Entity::find()
+        .filter(user::Column::Username.eq("claim_rejudge_admin"))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+    let problem = app.create_problem(&token, "Claim rejudge share").await;
+    let me = format!("claim-rejudge-{}", uuid::Uuid::new_v4());
+
+    // A submission judged before, rejudged to replace its result.
+    insert(&app, problem, user_id, Some(&me), SubmissionStatus::Judged).await;
+    let judged = submission_judgement::Entity::find()
+        .filter(submission_judgement::Column::OwnerServerId.eq(me.as_str()))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    // More live submissions queued than one pass takes, all before it.
+    for _ in 0..10 {
+        insert(&app, problem, user_id, None, SubmissionStatus::Queued).await;
+    }
+    let rejudge = submission_judgement::ActiveModel {
+        submission_id: Set(judged.submission_id),
+        version: Set(2),
+        is_current: Set(false),
+        apply_when_final: Set(true),
+        status: Set(SubmissionStatus::Queued),
+        triggered_by_user_id: Set(Some(user_id)),
+        created_at: Set(chrono::Utc::now()),
+        ..Default::default()
+    }
+    .insert(&app.db)
+    .await
+    .expect("insert rejudge");
+
+    let pass = server::dispatcher::claim::claim_once(&app.state, &me, 8, 0)
+        .await
+        .expect("claim pass");
+    assert_eq!(
+        pass.judgements.0, 8,
+        "the whole batch is judgements: {pass:?}"
+    );
+    let rejudge = submission_judgement::Entity::find_by_id(rejudge.id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        rejudge.owner_server_id.as_deref(),
+        Some(me.as_str()),
+        "the rejudge took its share though it arrived last"
+    );
+}

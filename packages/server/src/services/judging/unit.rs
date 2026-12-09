@@ -574,6 +574,7 @@ fn in_flight_count(owner: &str) -> String {
 /// columns NULL.
 pub(crate) fn claim_statement(
     unit: Unit,
+    only_rejudges: bool,
     server_id: &str,
     limit: ClaimLimit,
     local: &Loaded,
@@ -595,11 +596,23 @@ pub(crate) fn claim_statement(
         None => ("NULL".to_string(), rows),
     };
     let order = match unit {
-        // Live submissions and replacements of a submission's result, in
-        // arrival order, go before deferred rejudges. The claim index
+        // Live submissions first, then replacements of a submission's
+        // result, then deferred rejudges, each in arrival order: a bulk
+        // rejudge never queues new submissions behind it. Rejudges progress
+        // through their own share of each claim pass
+        // (`dispatcher::claim::claim_once`, `only_rejudges`). The claim index
         // (`idx_submission_judgement_claim`) is on this order.
-        Unit::Judgement => "(u.is_current OR u.apply_when_final) DESC, u.created_at",
+        Unit::Judgement => "u.is_current DESC, u.apply_when_final DESC, u.created_at",
         Unit::CodeRun => "u.created_at",
+    };
+    let rejudges = if only_rejudges {
+        debug_assert!(
+            matches!(unit, Unit::Judgement),
+            "only judgements are rejudged"
+        );
+        " AND NOT u.is_current"
+    } else {
+        ""
     };
     let (columns, joins) = match unit {
         Unit::Judgement => (
@@ -619,7 +632,7 @@ pub(crate) fn claim_statement(
     b.statement(format!(
         "WITH room AS (SELECT ({room})::bigint AS n), \
               picked AS (SELECT u.id FROM {from} \
-                         WHERE {waiting} AND {takes} AND NOT {held} \
+                         WHERE {waiting} AND {takes} AND NOT {held}{rejudges} \
                          ORDER BY {order} LIMIT {take} {lock}), \
               moved AS (UPDATE {table} t SET status = '{pending}', owner_server_id = {owner}, \
                             lease_heartbeat_at = NOW(), leased_at = NOW(){claim_sets} \
@@ -651,6 +664,7 @@ pub(crate) fn claim_statement(
 async fn run_claim<T>(
     db: &DatabaseConnection,
     unit: Unit,
+    only_rejudges: bool,
     server_id: &str,
     limit: ClaimLimit,
     local: &Loaded,
@@ -667,7 +681,14 @@ async fn run_claim<T>(
     let txn = db.begin().await?;
     let jit = jit_off(&txn).await?;
     let rows = txn
-        .query_all_raw(claim_statement(unit, server_id, limit, local, &jit))
+        .query_all_raw(claim_statement(
+            unit,
+            only_rejudges,
+            server_id,
+            limit,
+            local,
+            &jit,
+        ))
         .await?;
     txn.commit().await?;
     let ids: Vec<i32> = rows
@@ -723,13 +744,44 @@ pub(crate) async fn claim_judgements(
     limit: ClaimLimit,
     local: &Loaded,
 ) -> Result<Claimed<ClaimedJudgement>, DbErr> {
+    claim_judgements_of(db, false, server_id, limit, local).await
+}
+
+/// Claims only queued rejudges (judgements that do not stand for their
+/// submission yet: replacements, then deferred rejudges), as
+/// [`claim_judgements`] does: the share of a claim pass that keeps a bulk
+/// rejudge progressing while live submissions go first.
+pub(crate) async fn claim_rejudges(
+    db: &DatabaseConnection,
+    server_id: &str,
+    limit: ClaimLimit,
+    local: &Loaded,
+) -> Result<Claimed<ClaimedJudgement>, DbErr> {
+    claim_judgements_of(db, true, server_id, limit, local).await
+}
+
+async fn claim_judgements_of(
+    db: &DatabaseConnection,
+    only_rejudges: bool,
+    server_id: &str,
+    limit: ClaimLimit,
+    local: &Loaded,
+) -> Result<Claimed<ClaimedJudgement>, DbErr> {
     use sea_orm::FromQueryResult;
-    run_claim(db, Unit::Judgement, server_id, limit, local, |row| {
-        Ok(ClaimedJudgement {
-            submission: ClaimedSubmission::from_query_result(row, ClaimedSubmission::PREFIX)?,
-            judgement: submission_judgement::Model::from_query_result(row, "")?,
-        })
-    })
+    run_claim(
+        db,
+        Unit::Judgement,
+        only_rejudges,
+        server_id,
+        limit,
+        local,
+        |row| {
+            Ok(ClaimedJudgement {
+                submission: ClaimedSubmission::from_query_result(row, ClaimedSubmission::PREFIX)?,
+                judgement: submission_judgement::Model::from_query_result(row, "")?,
+            })
+        },
+    )
     .await
 }
 
@@ -742,7 +794,7 @@ pub(crate) async fn claim_code_runs(
     local: &Loaded,
 ) -> Result<Claimed<code_run::Model>, DbErr> {
     use sea_orm::FromQueryResult;
-    run_claim(db, Unit::CodeRun, server_id, limit, local, |row| {
+    run_claim(db, Unit::CodeRun, false, server_id, limit, local, |row| {
         code_run::Model::from_query_result(row, "")
     })
     .await
