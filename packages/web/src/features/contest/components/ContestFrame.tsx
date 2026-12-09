@@ -54,7 +54,9 @@ export function ContestFrame({
       <NotFoundState
         title={t('contests.notFound.title')}
         description={t('contests.notFound.desc')}
-        backTo="/contests"
+        // The contest list is a managers' page; everyone else picks a
+        // contest from the home page.
+        backTo={user?.permissions.includes(CONTEST_MANAGE) ? '/contests' : '/'}
         backLabel={t('contests.notFound.back')}
       />
     );
