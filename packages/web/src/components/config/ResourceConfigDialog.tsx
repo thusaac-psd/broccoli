@@ -493,7 +493,13 @@ export function ResourceConfigDialog({
                 )}
                 {pluginTriggers}
               </TabsList>
-              <TabsContent value={LEADING_TAB} className="mt-4">
+              {/* Kept mounted while another tab shows, so edits made here
+                survive a look at a plugin's settings. */}
+              <TabsContent
+                value={LEADING_TAB}
+                forceMount
+                className="mt-4 data-[state=inactive]:hidden"
+              >
                 {leading.content}
               </TabsContent>
               {source.status === 'error' && (
