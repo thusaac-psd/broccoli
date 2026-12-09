@@ -446,7 +446,12 @@ mod attachment_download {
             headers.get("etag").unwrap().to_str().unwrap(),
             format!("\"{}\"", hash)
         );
-        assert!(headers.get("cache-control").is_some());
+        // Revalidated on every read: a file replaced under the same name keeps
+        // its URL, so a cached copy must never stand in for the new one.
+        assert_eq!(
+            headers.get("cache-control").unwrap().to_str().unwrap(),
+            "private, no-cache"
+        );
         assert_eq!(
             headers.get("content-length").unwrap().to_str().unwrap(),
             "3"

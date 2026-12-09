@@ -79,9 +79,9 @@ pub enum Admission {
 /// submission by primary key, over the partial index of `Queued` rows.
 ///
 /// Under [`Admission::Live`] a rejudge an administrator started is not
-/// counted: it is claimed after live work (see the claim order in
-/// `services::judging`), so a bulk rejudge never refuses contestants'
-/// submissions and runs.
+/// counted: it is claimed after live work, beyond its own small share of
+/// each claim pass (`dispatcher::claim::claim_once`), so a bulk rejudge
+/// never refuses contestants' submissions and runs.
 pub async fn count_admitted_rows<C>(db: &C, admission: Admission) -> Result<u64, AppError>
 where
     C: ConnectionTrait,

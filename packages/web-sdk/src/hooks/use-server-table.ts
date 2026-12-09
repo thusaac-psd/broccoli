@@ -133,6 +133,17 @@ export function useServerTable<T>({
     [onPageChange, state],
   );
 
+  // A list that shrinks under the page shown (its last rows deleted or
+  // resolved) moves back to its new last page, instead of showing an empty
+  // page past the end with only Previous to leave it.
+  const { isPlaceholderData } = query;
+  const totalPages = data?.pagination.total_pages;
+  useEffect(() => {
+    if (totalPages === undefined || isPlaceholderData) return;
+    const last = Math.max(1, totalPages);
+    if (page > last) setPage(last);
+  }, [totalPages, isPlaceholderData, page, setPage]);
+
   const setSearch = useCallback(
     (nextSearch: string) => {
       onSearchChange?.(nextSearch);

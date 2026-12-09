@@ -585,6 +585,7 @@
 'auth.validationError' = "请检查输入后重试。"
 'auth.registrationClosedTitle' = "注册已关闭"
 'auth.registrationClosed' = "请联系组织者获取账号。"
+'auth.accountCreatedSignIn' = "账号已创建，请登录。"
 'auth.device.title' = "授权 CLI"
 'auth.device.instructions' = "输入终端中显示的代码以授权 CLI。"
 'auth.device.codeLabel' = "代码"

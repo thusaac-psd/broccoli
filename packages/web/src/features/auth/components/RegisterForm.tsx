@@ -13,6 +13,7 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { toast } from 'sonner';
 
 import { DisplayNameField } from '@/components/DisplayNameField';
 import { useRegistrationStatus } from '@/features/auth/hooks/use-registration-status';
@@ -69,7 +70,15 @@ export default function RegisterForm() {
         return;
       }
 
-      await login({ username, password });
+      try {
+        await login({ username, password });
+      } catch {
+        // The account exists now, so sending the form again would only say
+        // the name is taken: the sign-in page takes it from here.
+        toast.success(t('auth.accountCreatedSignIn'));
+        navigate(signInPath(next));
+        return;
+      }
       navigate(next);
     } catch (err) {
       setError(errorMessage(err, t('auth.validationError')));
@@ -92,7 +101,10 @@ export default function RegisterForm() {
           </p>
         </CardContent>
         <CardFooter>
-          <Link to="/login" className="text-sm text-primary underline">
+          <Link
+            to={signInPath(next)}
+            className="text-sm text-primary underline"
+          >
             {t('auth.login')}
           </Link>
         </CardFooter>

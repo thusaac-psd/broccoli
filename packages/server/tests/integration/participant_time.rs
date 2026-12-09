@@ -1279,3 +1279,56 @@ mod time_vs_submission {
         );
     }
 }
+
+/// A contest type that keeps wall-clock deadlines of its own refuses a
+/// contestant's own clock as it refuses a contest pause; undoing one stays
+/// open.
+#[tokio::test]
+async fn a_contest_of_a_type_that_keeps_its_own_time_refuses_a_contestants_own_clock() {
+    let app = TestApp::spawn().await;
+    let s = setup(&app).await;
+    app.state
+        .registries
+        .contest_type_registry
+        .write()
+        .await
+        .insert(
+            "own-time".into(),
+            server::registry::ContestTypeHandlers {
+                plugin_id: "stand-in".into(),
+                submission_fn: "noop".into(),
+                code_run_fn: "noop".into(),
+                submission_admission: false,
+                follows_contest_clock: false,
+                pass_fail: false,
+            },
+        );
+    let mut row: contest::ActiveModel = contest::Entity::find_by_id(s.contest_id)
+        .one(&app.db)
+        .await
+        .unwrap()
+        .unwrap()
+        .into();
+    row.contest_type = Set(Some("own-time".into()));
+    row.update(&app.db).await.unwrap();
+
+    for change in [
+        json!({ "action": "pause" }),
+        json!({ "action": "add_extra_time", "seconds": 600 }),
+        json!({ "action": "set_extra_time", "seconds": 600 }),
+        json!({ "action": "set_late_start", "seconds": 600 }),
+    ] {
+        let res = adjust(&app, s.contest_id, &[s.late_id], change.clone(), &s.admin).await;
+        assert_eq!(res.status, 409, "{change}: {}", res.text);
+        assert_eq!(res.body["code"], "CONTEST_CLOCK_UNSUPPORTED", "{change}");
+    }
+    let res = adjust(
+        &app,
+        s.contest_id,
+        &[s.late_id],
+        json!({ "action": "set_extra_time", "seconds": 0 }),
+        &s.admin,
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}

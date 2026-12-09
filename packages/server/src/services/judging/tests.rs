@@ -741,23 +741,13 @@ async fn applying_the_current_judgement_is_refused() {
     ));
 }
 
-/// A rejudge's replacement takes its place in arrival order beside live
-/// submissions: a submission made after the rejudge is judged after it.
+/// Live submissions are claimed before a rejudge's replacement, and a
+/// replacement before a deferred rejudge: a bulk rejudge never queues new
+/// submissions behind it.
 #[tokio::test]
-async fn a_replacement_is_claimed_beside_live_submissions_in_arrival_order() {
+async fn live_submissions_are_claimed_before_replacements_and_deferred_rejudges() {
     let (_pg, db) = crate::test_support::postgres().await;
-    let mut judged = Vec::new();
-    for _ in 0..2 {
-        let (s, j) = new_submission(&db).await;
-        claim_one(&db, "srv-a").await;
-        finish(&db, &j, Verdict::Accepted).await;
-        mirror_status(&db, s.id).await;
-        judged.push(s);
-    }
-    let replacement = rejudge(&db, judged[0].id, true).await;
-    let deferred = rejudge(&db, judged[1].id, false).await;
-    let (_, live) = new_submission(&db).await;
-
+    let (replacement, deferred, live) = queued_rejudges_and_live(&db).await;
     let loaded = running_everything(&db, "srv-a").await;
     let one = ClaimLimit {
         rows: 1,
@@ -774,9 +764,58 @@ async fn a_replacement_is_claimed_beside_live_submissions_in_arrival_order() {
     }
     assert_eq!(
         order,
-        vec![replacement.id, live.id, deferred.id],
-        "the replacement arrived first; a deferred rejudge waits for live work"
+        vec![live.id, replacement.id, deferred.id],
+        "live work first, though the rejudges arrived before it"
     );
+}
+
+/// A claim pass's rejudge share takes only rejudges, replacements first,
+/// however much live work waits.
+#[tokio::test]
+async fn the_rejudge_share_takes_only_rejudges() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (replacement, deferred, live) = queued_rejudges_and_live(&db).await;
+    let loaded = running_everything(&db, "srv-a").await;
+    let claimed: Vec<i32> = claim_rejudges(&db, "srv-a", TEN, &loaded)
+        .await
+        .unwrap()
+        .units
+        .into_iter()
+        .map(|c| c.unit.judgement.id)
+        .collect();
+    assert_eq!(claimed, vec![replacement.id, deferred.id]);
+    let rest: Vec<i32> = claim_judgements(&db, "srv-a", TEN, &loaded)
+        .await
+        .unwrap()
+        .units
+        .into_iter()
+        .map(|c| c.unit.judgement.id)
+        .collect();
+    assert_eq!(rest, vec![live.id]);
+}
+
+/// Two judged submissions, then a replacement rejudge of the first, a
+/// deferred rejudge of the second and a new live submission, queued in that
+/// order.
+async fn queued_rejudges_and_live(
+    db: &DatabaseConnection,
+) -> (
+    submission_judgement::Model,
+    submission_judgement::Model,
+    submission_judgement::Model,
+) {
+    let mut judged = Vec::new();
+    for _ in 0..2 {
+        let (s, j) = new_submission(db).await;
+        claim_one(db, "srv-a").await;
+        finish(db, &j, Verdict::Accepted).await;
+        mirror_status(db, s.id).await;
+        judged.push(s);
+    }
+    let replacement = rejudge(db, judged[0].id, true).await;
+    let deferred = rejudge(db, judged[1].id, false).await;
+    let (_, live) = new_submission(db).await;
+    (replacement, deferred, live)
 }
 
 /// A replacement judged on inputs the problem has changed since is judged
@@ -3260,7 +3299,7 @@ async fn the_claim_reads_what_it_takes_however_long_the_queue() {
     const ROWS_PER_UNIT: f64 = 2.5;
     let bench = Bench::new().await;
     let claim: FleetStatement =
-        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, false, "srv", TEN, loaded, jit);
     let mut queued = 1;
     let mut flat = None;
     let mut over = Vec::new();
@@ -3351,7 +3390,7 @@ async fn the_claim_reads_the_same_rows_however_long_the_history() {
     exec(&bench.db, "VACUUM ANALYZE submission").await;
     exec(&bench.db, "VACUUM ANALYZE submission_judgement").await;
     let claim: FleetStatement =
-        |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+        |jit, loaded| super::unit::claim_statement(Unit::Judgement, false, "srv", TEN, loaded, jit);
     let mut judged = 0;
     let mut first = None;
     for n in [0, 100_000, 200_000] {
@@ -3468,8 +3507,9 @@ impl Bench {
     /// The plan costs of the claim and the parked count, logged with how
     /// long each took, asserting neither is JIT compiled.
     async fn measure(&self, step: &str) -> (f64, f64) {
-        let claim: FleetStatement =
-            |jit, loaded| super::unit::claim_statement(Unit::Judgement, "srv", TEN, loaded, jit);
+        let claim: FleetStatement = |jit, loaded| {
+            super::unit::claim_statement(Unit::Judgement, false, "srv", TEN, loaded, jit)
+        };
         let parked: FleetStatement = |jit, _| {
             Statement::from_string(
                 DbBackend::Postgres,

@@ -8,6 +8,7 @@ import {
 } from 'react';
 
 import { useApiClient } from '@/api';
+import { loadedData, useQueryState } from '@/hooks/query-state';
 import { I18nContext } from '@/i18n/i18n-context';
 import { pickLocale } from '@/i18n/locale';
 import { formatMessage, type MessageParams } from '@/i18n/message';
@@ -92,22 +93,28 @@ export function I18nProvider({
     [localeKey],
   );
 
-  // Plugin translations add to the bundled catalogs; until they arrive, or if
-  // they cannot be fetched, the bundled text is shown, which is correct.
+  // Plugin translations add to the bundled catalogs; until they first arrive,
+  // or if they never can, the bundled text is shown, which is correct. A
+  // failed refetch keeps the catalog it already has (TanStack Query keeps
+  // `data` on a refetch error), so one 503 never strips a page of its plugin
+  // text; a served catalog only changes when a pack is enabled or disabled,
+  // so it is not refetched on focus.
   const pluginQuery = useQuery({
     queryKey: ['i18n', 'translations', locale],
     queryFn: async () => {
-      const { data } = await apiClient.GET('/i18n/translations/{locale}', {
-        params: { path: { locale } },
-      });
-      return data ?? {};
+      const { data, error } = await apiClient.GET(
+        '/i18n/translations/{locale}',
+        { params: { path: { locale } } },
+      );
+      if (error) throw error;
+      return data;
     },
     // Keep previous translations while loading new ones to prevent UI flickering
     placeholderData: (prev) => prev,
+    staleTime: Infinity,
   });
-  const pluginTranslations = pluginQuery.isSuccess
-    ? pluginQuery.data
-    : EMPTY_TRANSLATIONS;
+  const pluginTranslations =
+    loadedData(useQueryState(pluginQuery)) ?? EMPTY_TRANSLATIONS;
   const isLoading = pluginQuery.isLoading;
 
   // Default-locale plugin translations, used as a fallback so plugin keys
@@ -117,17 +124,19 @@ export function I18nProvider({
   const fallbackQuery = useQuery({
     queryKey: ['i18n', 'translations', defaultLocale],
     queryFn: async () => {
-      const { data } = await apiClient.GET('/i18n/translations/{locale}', {
-        params: { path: { locale: defaultLocale } },
-      });
-      return data ?? {};
+      const { data, error } = await apiClient.GET(
+        '/i18n/translations/{locale}',
+        { params: { path: { locale: defaultLocale } } },
+      );
+      if (error) throw error;
+      return data;
     },
     enabled: locale !== defaultLocale,
     placeholderData: (prev) => prev,
+    staleTime: Infinity,
   });
-  const fallbackPluginTranslations = fallbackQuery.isSuccess
-    ? fallbackQuery.data
-    : EMPTY_TRANSLATIONS;
+  const fallbackPluginTranslations =
+    loadedData(useQueryState(fallbackQuery)) ?? EMPTY_TRANSLATIONS;
 
   const lookup = useCallback(
     (key: string, params?: MessageParams) => {

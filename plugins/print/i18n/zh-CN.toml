@@ -57,6 +57,8 @@
 'print.queue.action.clearPin' = '清除指定'
 'print.queue.action.confirmPinBatch' = '确定要将这 {count} 个任务指定到所选打印机吗？'
 'print.queue.codeTitle' = '{filename} — {who}'
+'print.queue.codeLoadFailed' = '无法加载要打印的代码。'
+'print.queue.codeLoading' = '正在加载代码…'
 'print.queue.nav' = '打印队列'
 'print.queue.staffOnly' = '403 — 仅限工作人员访问'
 'print.nav.groupLabel' = '打印'

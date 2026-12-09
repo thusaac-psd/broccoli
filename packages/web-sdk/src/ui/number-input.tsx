@@ -72,28 +72,38 @@ function NumberInput({
     return v;
   };
 
-  const commit = (raw: string) => {
+  // The number typed in `raw`, `null` for an empty field, `NaN` for text that
+  // is not one.
+  const parse = (raw: string): number | null => {
     const trimmed = raw.trim();
-    if (trimmed === '' || trimmed === '-') {
-      onChange(undefined);
+    if (trimmed === '' || trimmed === '-') return null;
+    return integer ? Number.parseInt(trimmed, 10) : Number.parseFloat(trimmed);
+  };
+
+  const commit = (raw: string) => {
+    const parsed = parse(raw);
+    if (parsed === null) {
+      // Leaving a field that was already unset is no edit: an inherited
+      // value keeps showing as the placeholder and the form stays clean.
+      if (value !== undefined) onChange(undefined);
       setText('');
       return;
     }
-    const parsed = integer
-      ? Number.parseInt(trimmed, 10)
-      : Number.parseFloat(trimmed);
     if (Number.isNaN(parsed)) {
       setText(format(value));
       return;
     }
     const clamped = clamp(parsed);
     const final = integer ? Math.round(clamped) : clamped;
-    onChange(final);
+    if (final !== value) onChange(final);
     setText(format(final));
   };
 
   const increment = (delta: number) => {
-    const base = value ?? min ?? 0;
+    // Step from what is typed, which may not be committed yet.
+    const typed = parse(text);
+    const base =
+      typed !== null && !Number.isNaN(typed) ? typed : (value ?? min ?? 0);
     const next = clamp(
       integer
         ? Math.round(base + delta)

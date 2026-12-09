@@ -1,7 +1,12 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
+import {
+  CONTEST_MANAGE,
+  PROBLEM_CREATE,
+  PROBLEM_EDIT,
+  SUBMISSION_VIEW_ALL,
+} from '@broccoli/web-sdk/permissions';
 import { submissionViewKeys } from '@broccoli/web-sdk/submission';
 import { Badge, QueryView } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
@@ -23,6 +28,13 @@ export default function OverviewPage() {
   const { user } = useAuth();
   const apiClient = useApiClient();
   const allowed = !!user && canSeeDashboard(user.permissions);
+  // Each panel shows only to a viewer who may read its list: the dashboard
+  // opens for any one of several permissions.
+  const canListProblems =
+    !!user &&
+    (user.permissions.includes(PROBLEM_CREATE) ||
+      user.permissions.includes(PROBLEM_EDIT));
+  const canManageContests = !!user?.permissions.includes(CONTEST_MANAGE);
 
   const contestsQuery = useQuery({
     queryKey: ['overview-contests'],
@@ -44,7 +56,7 @@ export default function OverviewPage() {
 
   const problemsQuery = useQuery({
     queryKey: ['overview-problems'],
-    enabled: allowed,
+    enabled: allowed && canListProblems,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/problems', {
         params: {
@@ -87,7 +99,11 @@ export default function OverviewPage() {
       <div className="grid gap-4 md:grid-cols-2">
         <OverviewPanel
           title={t('overview.contests')}
-          viewAll={{ to: '/contests', label: t('overview.viewAll') }}
+          viewAll={
+            canManageContests
+              ? { to: '/contests', label: t('overview.viewAll') }
+              : undefined
+          }
         >
           <QueryView
             query={contestsQuery}
@@ -121,43 +137,45 @@ export default function OverviewPage() {
           </QueryView>
         </OverviewPanel>
 
-        <OverviewPanel
-          title={t('overview.problems')}
-          viewAll={{ to: '/problems', label: t('overview.viewAll') }}
-        >
-          <QueryView
-            query={problemsQuery}
-            loading={<ListSkeleton />}
-            isEmpty={(list) => list.length === 0}
-            empty={<PanelEmpty>{t('overview.noProblems')}</PanelEmpty>}
+        {canListProblems && (
+          <OverviewPanel
+            title={t('overview.problems')}
+            viewAll={{ to: '/problems', label: t('overview.viewAll') }}
           >
-            {(problems) => (
-              <ul className="divide-y">
-                {problems.map((problem) => (
-                  <li
-                    key={problem.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                        #{problem.id}
+            <QueryView
+              query={problemsQuery}
+              loading={<ListSkeleton />}
+              isEmpty={(list) => list.length === 0}
+              empty={<PanelEmpty>{t('overview.noProblems')}</PanelEmpty>}
+            >
+              {(problems) => (
+                <ul className="divide-y">
+                  {problems.map((problem) => (
+                    <li
+                      key={problem.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                          #{problem.id}
+                        </span>
+                        <Link
+                          to={`/problems/${problem.id}`}
+                          className="truncate text-sm hover:text-primary hover:underline"
+                        >
+                          {problem.title}
+                        </Link>
+                      </div>
+                      <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                        {t('result.timeValue', { value: problem.time_limit })}
                       </span>
-                      <Link
-                        to={`/problems/${problem.id}`}
-                        className="truncate text-sm hover:text-primary hover:underline"
-                      >
-                        {problem.title}
-                      </Link>
-                    </div>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                      {t('result.timeValue', { value: problem.time_limit })}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </QueryView>
-        </OverviewPanel>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </QueryView>
+          </OverviewPanel>
+        )}
 
         {user && (
           <OverviewPanel

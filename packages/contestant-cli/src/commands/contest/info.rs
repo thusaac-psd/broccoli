@@ -5,7 +5,7 @@ use console::style;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::resolve;
 
-use super::{Countdown, local_time, phase_label, span_minutes};
+use super::{Countdown, OwnTimes, local_time, phase_label, span_minutes};
 
 #[derive(Args)]
 pub struct InfoArgs {
@@ -44,18 +44,15 @@ pub fn run(args: InfoArgs) -> anyhow::Result<()> {
     println!("  {}", style(&contest.title).bold().underlined());
     println!();
     println!("  Status: {}", style(phase_label(contest.phase)).bold());
-    println!("  Start:  {}", local_time(&contest.start_time));
-    println!("  End:    {}", local_time(&contest.timeline.ends_at));
+    // The viewer's own times: a late start, extra time or a pause of their
+    // own moves them from the contest's.
+    let own = OwnTimes::of(&contest, Some(&my_info));
+    println!("  Start:  {}", local_time(&own.start));
+    println!("  End:    {}", local_time(&own.end));
 
     // Counted on the server's clock; without one, the times above stand.
     if let Some(now) = client.clock().now() {
-        let timeline = &contest.timeline;
-        let countdown = match Countdown::at(
-            contest.start_time,
-            timeline.ends_at,
-            timeline.paused_since,
-            now,
-        ) {
+        let countdown = match own.countdown(now) {
             Countdown::StartsIn(span) => Some(format!("starts in {}", span_minutes(span))),
             Countdown::EndsIn(span) => Some(format!("{} remaining", span_minutes(span))),
             Countdown::Paused(span) => Some(format!("paused, {} remaining", span_minutes(span))),

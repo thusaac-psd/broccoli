@@ -13,6 +13,12 @@
 //! `IDEMPOTENCY_OUTCOME_UNKNOWN` until the key expires; the client must check
 //! what happened and use a fresh key.
 //!
+//! A handler that marks where its writes begin ([`track_writes`], then
+//! [`writes_begin`] before its first side effect) also frees the key on a
+//! 5xx or 408 raised before that mark: a busy database pool on its first
+//! reads proves nothing was written, so a contestant who presses Submit
+//! again submits instead of being told the outcome is unknown.
+//!
 //! Only JSON-sized bodies are covered (see `max_request_body_bytes`); a keyed
 //! request with a larger body is refused with 413 before it is read.
 //!
@@ -44,6 +50,32 @@ use crate::entity::idempotency_key;
 use crate::error::{AppError, NothingCommitted};
 use crate::state::AppState;
 use crate::upload_limits::{MIB, source_request_limit_bytes};
+
+tokio::task_local! {
+    /// Where the keyed request being handled stands on writing, for a
+    /// handler that marks it ([`track_writes`]).
+    static WRITES: WriteMark;
+}
+
+#[derive(Default)]
+struct WriteMark {
+    tracked: std::cell::Cell<bool>,
+    begun: std::cell::Cell<bool>,
+}
+
+/// Declares that this handler calls [`writes_begin`] before its first side
+/// effect, so a failure the middleware sees before that call proves nothing
+/// was written. Outside a keyed request it does nothing.
+pub fn track_writes() {
+    let _ = WRITES.try_with(|w| w.tracked.set(true));
+}
+
+/// Marks the handler's first side effect (a write, or a plugin hook that may
+/// write): any failure after it may have committed. Outside a keyed request
+/// it does nothing.
+pub fn writes_begin() {
+    let _ = WRITES.try_with(|w| w.begun.set(true));
+}
 
 const MAX_RESPONSE_BODY_SIZE: usize = 4 * 1_048_576;
 
@@ -239,8 +271,14 @@ pub async fn idempotency_middleware(
 
     match try_claim_key(&state.db, &key, user_id, &identity).await {
         Ok(ClaimResult::Claimed(claim)) => {
-            let response = next.run(request).await;
-            claim.complete(response).await
+            let (response, before_writes) = WRITES
+                .scope(WriteMark::default(), async {
+                    let response = next.run(request).await;
+                    let before_writes = WRITES.with(|w| w.tracked.get() && !w.begun.get());
+                    (response, before_writes)
+                })
+                .await;
+            claim.complete(response, before_writes).await
         }
         Ok(ClaimResult::AlreadyExists(existing)) => {
             if let Some(msg) = identity.mismatch(&existing) {
@@ -376,11 +414,13 @@ fn replay_existing(existing: idempotency_key::Model, key: &str) -> Response {
 }
 
 /// How a claimed key is settled once the handler has produced `response`.
-fn settlement_for(response: &Response) -> Settlement {
+/// `before_writes` says the handler failed before its first side effect
+/// ([`writes_begin`]).
+fn settlement_for(response: &Response, before_writes: bool) -> Settlement {
     let status = response.status();
     if status.is_success() {
         Settlement::Store
-    } else if response.extensions().get::<NothingCommitted>().is_some() {
+    } else if before_writes || response.extensions().get::<NothingCommitted>().is_some() {
         Settlement::Release
     } else if status == StatusCode::REQUEST_TIMEOUT || status.is_server_error() {
         Settlement::Unknown
@@ -417,9 +457,9 @@ struct PendingClaim {
 
 impl PendingClaim {
     /// Settle the key for the handler's response and hand the response back.
-    async fn complete(mut self, response: Response) -> Response {
+    async fn complete(mut self, response: Response, before_writes: bool) -> Response {
         let status = response.status();
-        let response = match settlement_for(&response) {
+        let response = match settlement_for(&response, before_writes) {
             Settlement::Release => {
                 if let Err(e) = self.release().await {
                     warn!(error = %e, "Failed to delete idempotency key after error response");
@@ -622,27 +662,27 @@ mod tests {
     #[test]
     fn only_outcomes_that_prove_nothing_committed_release_the_key() {
         assert_eq!(
-            settlement_for(&StatusCode::CREATED.into_response()),
+            settlement_for(&StatusCode::CREATED.into_response(), false),
             Settlement::Store
         );
         assert_eq!(
-            settlement_for(&StatusCode::BAD_REQUEST.into_response()),
+            settlement_for(&StatusCode::BAD_REQUEST.into_response(), false),
             Settlement::Release
         );
         assert_eq!(
-            settlement_for(&StatusCode::CONFLICT.into_response()),
+            settlement_for(&StatusCode::CONFLICT.into_response(), false),
             Settlement::Release
         );
         assert_eq!(
-            settlement_for(&StatusCode::REQUEST_TIMEOUT.into_response()),
+            settlement_for(&StatusCode::REQUEST_TIMEOUT.into_response(), false),
             Settlement::Unknown
         );
         assert_eq!(
-            settlement_for(&StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+            settlement_for(&StatusCode::INTERNAL_SERVER_ERROR.into_response(), false),
             Settlement::Unknown
         );
         assert_eq!(
-            settlement_for(&StatusCode::BAD_GATEWAY.into_response()),
+            settlement_for(&StatusCode::BAD_GATEWAY.into_response(), false),
             Settlement::Unknown
         );
     }
@@ -654,8 +694,46 @@ mod tests {
     fn a_refusal_before_any_write_releases_the_key() {
         let overloaded = AppError::Overloaded { retry_after: 3 }.into_response();
         assert_eq!(overloaded.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(settlement_for(&overloaded), Settlement::Release);
+        assert_eq!(settlement_for(&overloaded, false), Settlement::Release);
         let unavailable = AppError::DatabaseUnavailable.into_response();
-        assert_eq!(settlement_for(&unavailable), Settlement::Unknown);
+        assert_eq!(settlement_for(&unavailable, false), Settlement::Unknown);
+    }
+
+    /// A handler that marks where its writes begin frees the key on any
+    /// failure before the mark: a busy pool on its first reads wrote nothing.
+    #[test]
+    fn a_failure_before_a_marked_handler_writes_releases_the_key() {
+        let busy = AppError::DatabaseBusy.into_response();
+        assert_eq!(settlement_for(&busy, true), Settlement::Release);
+        assert_eq!(settlement_for(&busy, false), Settlement::Unknown);
+        let timeout = StatusCode::REQUEST_TIMEOUT.into_response();
+        assert_eq!(settlement_for(&timeout, true), Settlement::Release);
+    }
+
+    /// The marks reach the middleware from the handler's own task, and only a
+    /// handler that tracks its writes counts as failing before them.
+    #[tokio::test]
+    async fn the_write_marks_are_read_from_the_handlers_task() {
+        let read = || WRITES.with(|w| w.tracked.get() && !w.begun.get());
+        let untracked = WRITES.scope(WriteMark::default(), async { read() }).await;
+        assert!(!untracked);
+        let before = WRITES
+            .scope(WriteMark::default(), async {
+                track_writes();
+                read()
+            })
+            .await;
+        assert!(before);
+        let after = WRITES
+            .scope(WriteMark::default(), async {
+                track_writes();
+                writes_begin();
+                read()
+            })
+            .await;
+        assert!(!after);
+        // Outside a keyed request the marks do nothing.
+        track_writes();
+        writes_begin();
     }
 }

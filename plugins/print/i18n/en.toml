@@ -57,6 +57,8 @@
 'print.queue.action.clearPin' = 'Clear pin'
 'print.queue.action.confirmPinBatch' = 'Pin {count} print job(s) to the selected printer?'
 'print.queue.codeTitle' = '{filename} — {who}'
+'print.queue.codeLoadFailed' = 'Could not load the code to print.'
+'print.queue.codeLoading' = 'Loading the code…'
 'print.queue.nav' = 'Print queue'
 'print.queue.staffOnly' = '403 — staff access only'
 'print.nav.groupLabel' = 'Print'
