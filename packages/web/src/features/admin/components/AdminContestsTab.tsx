@@ -57,7 +57,11 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   CalendarClock,
   Check,
@@ -381,8 +385,7 @@ function ContestForm({
           }),
         );
 
-    const refetch = () =>
-      queryClient.invalidateQueries({ queryKey: ['admin-contests'] });
+    const refetch = () => invalidateContestLists(queryClient);
     // Unsettled: the form stays open, so if the contest is not in the list
     // it can be sent again as it is.
     if (toastUnsettled(result.error, t, { refetch })) throw result.error;
@@ -1141,7 +1144,7 @@ export function useDeleteContestConfirm(): [
         });
         if (error) throw error;
         toast.success(t('toast.contest.deleted'));
-        queryClient.invalidateQueries({ queryKey: ['admin-contests'] });
+        void invalidateContestLists(queryClient);
         onDeleted?.();
       },
     });
@@ -1341,5 +1344,18 @@ export function AdminContestsTab() {
       <CreateContestDialog open={createOpen} onOpenChange={setCreateOpen} />
       {actions.dialogs}
     </>
+  );
+}
+
+/**
+ * Every list a contest appears in: the admin table, the home page's contest
+ * selector (and the sidebar's count that decides whether it is linked), and
+ * the admin overview.
+ */
+function invalidateContestLists(queryClient: QueryClient) {
+  return Promise.all(
+    [['admin-contests'], ['dashboard-contests'], ['overview-contests']].map(
+      (queryKey) => queryClient.invalidateQueries({ queryKey }),
+    ),
   );
 }
