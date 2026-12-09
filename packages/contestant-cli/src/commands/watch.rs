@@ -17,13 +17,15 @@ use ratatui::prelude::*;
 use ratatui::widgets::*;
 
 use broccoli_cli_core::api::clarification::{ClarificationListResponse, ClarificationResponse};
-use broccoli_cli_core::api::contest::{ContestProblemResponse, ContestResponse};
+use broccoli_cli_core::api::contest::{
+    ContestProblemResponse, ContestResponse, ContestUserContextResponse,
+};
 use broccoli_cli_core::api::submission::SubmissionListResponse;
 use broccoli_cli_core::backoff;
 use broccoli_cli_core::client::{Client, ClientError, ClientResult};
 use broccoli_cli_core::clock::ServerClock;
 
-use super::contest::{Countdown, local_time};
+use super::contest::{Countdown, OwnTimes, local_time};
 use broccoli_cli_core::fmt;
 use broccoli_cli_core::ids::{ContestId, ProblemId};
 use broccoli_cli_core::model::{
@@ -294,9 +296,10 @@ enum PollUpdate {
     Cycle(PollOutcome),
     /// A new login replaced a rejected session with a different user's.
     UserChanged,
-    /// The contest re-read: its end moves on a pause, a resume or an
-    /// extension, and its start on a reschedule.
-    Contest(ContestResponse),
+    /// The contest re-read, with the viewer's own context in it when that
+    /// read too: its end moves on a pause, a resume or an extension, its
+    /// start on a reschedule, and the viewer's own on a time change of theirs.
+    Contest(Box<(ContestResponse, Option<ContestUserContextResponse>)>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -381,6 +384,10 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
     )?;
 
     let contest = client.get_contest(contest_id)?;
+    // The viewer's own window, when an organizer timed them apart; without
+    // it the countdown reads the contest's times.
+    let me = client.get_contest_my_info(contest_id).ok();
+    let own = OwnTimes::of(&contest, me.as_ref());
     let problems = client.list_contest_problems(contest_id).unwrap_or_default();
     // Must scope the submissions poll to our own uid; an unscoped fallback would
     // leak every participant's submissions on a `submissions_visible` contest.
@@ -407,9 +414,9 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
     let mut app = AppData {
         contest_id,
         contest_title: contest.title,
-        start_time: contest.start_time,
-        end_time: contest.timeline.ends_at,
-        paused_since: contest.timeline.paused_since,
+        start_time: own.start,
+        end_time: own.end,
+        paused_since: own.paused_since,
         clock: client.clock().clone(),
         selected_tab: Tab::MySubmissions,
         my_submissions: Vec::new(),
@@ -449,6 +456,9 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
 
     let mut problems_listed = !problems.is_empty();
     set_problems(&mut app, &problems);
+    // The viewer's own context last read: a failed read keeps it, so the
+    // countdown never falls back to the contest's times for one poll.
+    let mut me_last = me;
 
     let poller = thread::spawn(move || {
         let mut last = PollOutcome::Ok;
@@ -477,8 +487,13 @@ pub fn run(args: WatchArgs) -> anyhow::Result<()> {
             }
             if contest_read.elapsed() >= CONTEST_INTERVAL {
                 contest_read = Instant::now();
+                if let Ok(me) = poll_client.get_contest_my_info(cid) {
+                    me_last = Some(me);
+                }
                 if let Ok(contest) = poll_client.get_contest(cid)
-                    && tx.send(PollUpdate::Contest(contest)).is_err()
+                    && tx
+                        .send(PollUpdate::Contest(Box::new((contest, me_last.clone()))))
+                        .is_err()
                 {
                     break 'outer;
                 }
@@ -573,7 +588,10 @@ fn run_event_loop(
                     set_problems(app, &problems);
                     app.clamp_selections();
                 }
-                PollUpdate::Contest(contest) => apply_contest(app, contest),
+                PollUpdate::Contest(read) => {
+                    let (contest, me) = *read;
+                    apply_contest(app, contest, me.as_ref());
+                }
                 PollUpdate::Submissions(d) => {
                     // Snapshot already-Accepted ids to spot a fresh AC after the update.
                     let was_accepted: HashSet<String> = app
@@ -1255,11 +1273,16 @@ fn set_problems(app: &mut AppData, problems: &[ContestProblemResponse]) {
     mark_solved(app);
 }
 
-fn apply_contest(app: &mut AppData, contest: ContestResponse) {
+fn apply_contest(
+    app: &mut AppData,
+    contest: ContestResponse,
+    me: Option<&ContestUserContextResponse>,
+) {
+    let own = OwnTimes::of(&contest, me);
     app.contest_title = contest.title;
-    app.start_time = contest.start_time;
-    app.end_time = contest.timeline.ends_at;
-    app.paused_since = contest.timeline.paused_since;
+    app.start_time = own.start;
+    app.end_time = own.end;
+    app.paused_since = own.paused_since;
 }
 
 fn mark_solved(app: &mut AppData) {

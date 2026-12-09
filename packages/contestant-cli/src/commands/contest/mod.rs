@@ -34,7 +34,9 @@ pub use info::InfoArgs;
 pub use problems::ProblemsArgs;
 pub use register::RegisterArgs;
 
-use broccoli_cli_core::api::contest::ContestPhase;
+use broccoli_cli_core::api::contest::{
+    ContestPhase, ContestResponse, ContestTimeline, ContestUserContextResponse, ContestWindow,
+};
 use chrono::{DateTime, TimeDelta, Utc};
 
 /// How a contest's phase reads in the terminal.
@@ -45,6 +47,57 @@ pub fn phase_label(phase: ContestPhase) -> &'static str {
         ContestPhase::Running => "Running",
         ContestPhase::Ended => "Ended",
         ContestPhase::Deactivated => "Deactivated",
+    }
+}
+
+/// The times a contestant's countdown reads: their own window when an
+/// organizer has timed them apart (a late start, extra time, a pause of their
+/// own), else the contest's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnTimes {
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub paused_since: Option<DateTime<Utc>>,
+}
+
+impl OwnTimes {
+    /// From the contest and, when it was read, the viewer's own context in
+    /// it (`GET /contests/{id}/me`).
+    pub fn of(contest: &ContestResponse, me: Option<&ContestUserContextResponse>) -> Self {
+        Self::from_parts(
+            contest.start_time,
+            &contest.timeline,
+            me.and_then(|me| me.window.as_ref()),
+        )
+    }
+
+    fn from_parts(
+        contest_start: DateTime<Utc>,
+        timeline: &ContestTimeline,
+        window: Option<&ContestWindow>,
+    ) -> Self {
+        match window {
+            Some(window) => Self {
+                start: window.starts_at,
+                end: window.ends_at,
+                // Their clock stops for the contest's pause and their own,
+                // from whichever began first.
+                paused_since: match (timeline.paused_since, window.paused_since) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                },
+            },
+            None => Self {
+                start: contest_start,
+                end: timeline.ends_at,
+                paused_since: timeline.paused_since,
+            },
+        }
+    }
+
+    /// Where the viewer's own timeline stands at `now`, the server's time.
+    pub fn countdown(&self, now: DateTime<Utc>) -> Countdown {
+        Countdown::at(self.start, self.end, self.paused_since, now)
     }
 }
 
@@ -114,6 +167,78 @@ pub fn span_minutes(span: TimeDelta) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{ContestTimeline, ContestWindow, Countdown, OwnTimes};
+    use chrono::{DateTime, TimeDelta, Utc};
+
+    fn at(text: &str) -> DateTime<Utc> {
+        text.parse().expect("RFC 3339")
+    }
+
+    fn timeline(ends_at: &str, paused_since: Option<&str>) -> ContestTimeline {
+        ContestTimeline {
+            ends_at: at(ends_at),
+            paused_since: paused_since.map(at),
+            closes_at: at("2026-01-01T15:00:00Z"),
+            held_since: None,
+        }
+    }
+
+    #[test]
+    fn a_contestant_timed_apart_counts_down_their_own_window() {
+        let contest = timeline("2026-01-01T13:00:00Z", None);
+        let window = ContestWindow {
+            starts_at: at("2026-01-01T10:15:00Z"),
+            ends_at: at("2026-01-01T13:45:00Z"),
+            paused_since: None,
+        };
+        let own = OwnTimes::from_parts(at("2026-01-01T10:00:00Z"), &contest, Some(&window));
+        // A late starter is not running yet when the contest is.
+        assert_eq!(
+            own.countdown(at("2026-01-01T10:05:00Z")),
+            Countdown::StartsIn(TimeDelta::minutes(10))
+        );
+        // Extra time: still running past the contest's end.
+        assert_eq!(
+            own.countdown(at("2026-01-01T13:15:00Z")),
+            Countdown::EndsIn(TimeDelta::minutes(30))
+        );
+    }
+
+    #[test]
+    fn a_contestant_paused_alone_or_with_the_contest_counts_from_the_first_pause() {
+        let window = ContestWindow {
+            starts_at: at("2026-01-01T10:00:00Z"),
+            ends_at: at("2026-01-01T13:00:00Z"),
+            paused_since: Some(at("2026-01-01T11:00:00Z")),
+        };
+        let alone = OwnTimes::from_parts(
+            at("2026-01-01T10:00:00Z"),
+            &timeline("2026-01-01T13:00:00Z", None),
+            Some(&window),
+        );
+        assert_eq!(
+            alone.countdown(at("2026-01-01T11:30:00Z")),
+            Countdown::Paused(TimeDelta::hours(2))
+        );
+        let both = OwnTimes::from_parts(
+            at("2026-01-01T10:00:00Z"),
+            &timeline("2026-01-01T13:00:00Z", Some("2026-01-01T10:30:00Z")),
+            Some(&window),
+        );
+        assert_eq!(both.paused_since, Some(at("2026-01-01T10:30:00Z")));
+    }
+
+    #[test]
+    fn without_a_window_the_contests_times_stand() {
+        let own = OwnTimes::from_parts(
+            at("2026-01-01T10:00:00Z"),
+            &timeline("2026-01-01T13:00:00Z", None),
+            None,
+        );
+        assert_eq!(own.start, at("2026-01-01T10:00:00Z"));
+        assert_eq!(own.end, at("2026-01-01T13:00:00Z"));
+    }
+
     use super::*;
 
     fn ts(s: &str) -> DateTime<Utc> {
