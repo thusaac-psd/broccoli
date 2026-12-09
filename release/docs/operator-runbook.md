@@ -467,6 +467,27 @@ drain_seconds = (n_submissions * n_testcases * avg_op_time_seconds)
 
 For 100 submissions × 50 testcases × 0.5 s on 20 machines ≈ 2 minutes.
 
+**CPU pinning**
+
+A worker on isolate pins every judged program to a judging core of its own and
+keeps its own threads (downloads, hashing, box setup) on the other CPUs. It
+derives the split at startup and logs it ("Pinning judged programs to dedicated
+CPUs", with `judging_cpus` and `housekeeping_cpus`); there is nothing to set.
+
+- Without `isolcpus`, it reserves whole physical cores from the CPUs it may use:
+  never the core holding the lowest CPU, which keeps interrupts and the rest of
+  the system, and two of the highest-numbered cores, so an interactive problem's
+  solution and interactor each run on one. A judging core's SMT sibling is left
+  idle. Other processes on the machine can still be scheduled on the judging
+  cores.
+- With `isolcpus=` on the kernel command line, the isolated CPUs the worker may
+  use become its judging cores and it keeps itself off them, so nothing else
+  shares them. Isolated CPUs outside the worker's cpuset (a container's
+  `--cpuset-cpus`) are skipped.
+- `--cpuset-cpus`, `taskset` or a systemd `CPUAffinity=` bound the CPUs the
+  worker splits.
+- A machine with one physical core pins nothing, and the worker logs why.
+
 Each server sizes its plugin execution from its own cores and memory (see the
 plugin execution section below); nothing in this formula needs a server setting.
 

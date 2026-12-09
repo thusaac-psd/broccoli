@@ -100,3 +100,89 @@ async fn a_box_left_in_the_other_cgroup_mode_is_taken_over() {
         );
     }
 }
+
+/// Up to two of the CPUs this test may run on, the highest first, as the
+/// judging cores a pinned manager hands out.
+fn judging_cores() -> worker::cpu_pinning::JudgingCores {
+    let allowed = worker::cpu_pinning::linux::current_affinity().unwrap();
+    let cpus: Vec<usize> = allowed.iter().rev().take(2).copied().collect();
+    worker::cpu_pinning::JudgingCores::new(&cpus).unwrap()
+}
+
+/// Every shared case again with every run pinned to a judging core, so steps
+/// joined by FIFOs (channels, fused checks, an arbiter) run pinned on cores
+/// of their own as an interactive problem's do.
+mod pinned {
+    use super::*;
+
+    struct PinnedIsolate;
+
+    impl Backend for PinnedIsolate {
+        fn manager() -> Box<dyn SandboxManager + Send + Sync> {
+            assert!(isolate_available(), "isolate is not available");
+            Box::new(IsolateSandboxManager::default().with_judging_cores(Some(judging_cores())))
+        }
+
+        fn mounted(path: &str) -> String {
+            Isolate::mounted(path)
+        }
+    }
+
+    sandbox_suite!(
+        PinnedIsolate;
+        all: [
+            #[ignore = "needs isolate; the sandbox CI job runs it (see the module docs)"],
+            #[serial],
+        ];
+    );
+}
+
+/// The program isolate runs keeps the judging core its `isolate --run` was
+/// pinned to: the pin survives isolate's fork into the box, its namespaces
+/// and its control group, with cgroups off and on. A run takes the core the
+/// fewest live runs hold, so the partner of a run already live gets the other.
+#[tokio::test]
+#[ignore = "needs isolate with cgroup v2 delegation; the sandbox CI job runs it"]
+#[serial]
+async fn a_judged_program_runs_on_its_judging_core() {
+    use worker::models::operation::sandbox::RunOptions;
+
+    assert!(isolate_available(), "isolate is not available");
+    let cores = judging_cores();
+    let cpus = cores.cpus();
+    const BOX: &str = "9997";
+    for cgroups in [false, true] {
+        let mgr = IsolateSandboxManager::new(isolate_bin(), cgroups)
+            .with_judging_cores(Some(cores.clone()));
+        let pinned_to = async || {
+            mgr.create_sandbox(Some(BOX)).await.unwrap();
+            let argv = ["/bin/grep", "Cpus_allowed_list", "/proc/self/status"]
+                .map(String::from)
+                .to_vec();
+            let result = mgr.execute(BOX, argv, &RunOptions::default()).await;
+            let _ = mgr.remove_sandbox(BOX).await;
+            let stdout = result.unwrap().stdout;
+            let list = stdout
+                .trim()
+                .rsplit(':')
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            worker::cpu_pinning::parse_cpu_list(&list).unwrap()
+        };
+
+        assert_eq!(
+            pinned_to().await,
+            [cpus[0]].into(),
+            "cgroups={cgroups}: a lone run takes the first judging core"
+        );
+        let live = cores.lease();
+        let partner = cpus.get(1).copied().unwrap_or(cpus[0]);
+        assert_eq!(
+            pinned_to().await,
+            [partner].into(),
+            "cgroups={cgroups}: a run beside a live one on CPU {}",
+            live.cpu()
+        );
+    }
+}

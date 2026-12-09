@@ -1,5 +1,6 @@
 pub mod config;
 pub mod consumer;
+pub mod cpu_pinning;
 pub mod error;
 mod fairness;
 pub mod heartbeat;
