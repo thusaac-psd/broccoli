@@ -18,7 +18,8 @@ pub const DEFAULT_WINDOW: usize = 17;
 /// group has at least [`COMMON_MIN_DOCUMENTS`] documents.
 pub const COMMON_MIN_DOCUMENTS: usize = 10;
 
-/// At most this many fragments are kept per pair, longest first.
+/// At most this many fragments are kept per pair, longest first, once those
+/// inside a longer one are dropped.
 pub const MAX_FRAGMENTS: usize = 100;
 
 /// A fingerprint occurrence that pairs with this many occurrences on the
@@ -370,8 +371,28 @@ fn fragments(left: &[Fingerprint], right: &[Fingerprint], ignored: &HashSet<u64>
         }
     }
     out.sort_by(|a, b| b.length.cmp(&a.length).then(a.left.cmp(&b.left)));
-    out.truncate(MAX_FRAGMENTS);
-    out
+    // A run whose lines on both sides already lie inside a longer run shows
+    // nothing new: the same lines reached by another diagonal, or a stray
+    // fingerprint inside a matched block. Listing it again only adds noise.
+    let mut kept: Vec<Fragment> = Vec::new();
+    for fragment in out {
+        if kept.len() == MAX_FRAGMENTS {
+            break;
+        }
+        if !kept.iter().any(|k| k.covers(&fragment)) {
+            kept.push(fragment);
+        }
+    }
+    kept
+}
+
+impl Fragment {
+    /// Whether `other`'s lines lie within this fragment's on both sides.
+    fn covers(&self, other: &Fragment) -> bool {
+        let within =
+            |outer: [u32; 2], inner: [u32; 2]| outer[0] <= inner[0] && inner[1] <= outer[1];
+        within(self.left, other.left) && within(self.right, other.right)
+    }
 }
 
 /// Groups of documents connected by pairs at or above `threshold`: the
@@ -628,6 +649,36 @@ int main() {
                 .map_or(0.0, |p| p.similarity)
         };
         assert!(max(&with, 0, 11) > max(&without, 0, 11));
+    }
+
+    fn fp(hash: u64, row: u32) -> Fingerprint {
+        let at = Point { row, column: 0 };
+        Fingerprint {
+            hash,
+            start: at,
+            end: at,
+        }
+    }
+
+    #[test]
+    fn a_match_inside_a_longer_match_is_not_listed_again() {
+        // Rows 0..9 match in order on both sides. Hashes 7 and 8 also sit
+        // on row 20 of each side in swapped order, so each forms its own
+        // one-fingerprint run over the same lines; and hash 3 recurs on the
+        // right at row 4, a stray match inside the long run's lines.
+        let mut left: Vec<Fingerprint> = (0..10).map(|r| fp(100 + u64::from(r), r)).collect();
+        let mut right = left.clone();
+        right.insert(5, fp(103, 4));
+        left.extend([fp(7, 20), fp(8, 20)]);
+        right.extend([fp(8, 20), fp(7, 20)]);
+
+        let found = fragments(&left, &right, &HashSet::new());
+        let ranges: Vec<_> = found.iter().map(|f| (f.left, f.right)).collect();
+        assert_eq!(
+            ranges,
+            vec![([1, 5], [1, 5]), ([6, 10], [6, 10]), ([21, 21], [21, 21])],
+            "{found:?}"
+        );
     }
 
     #[test]
