@@ -20,6 +20,10 @@ so installing never pulls from a registry.
 hand with a tag to mirror a release again. Whichever copy a host downloads,
 check it against the `.sha256` on GitHub.
 
+The full CI suite runs alongside the image and bundle builds, and only the
+publish job waits for it. So a tag whose CI fails can still leave its images on
+GHCR, but it never gets a GitHub Release.
+
 ## Required GitHub Settings
 
 `GITHUB_TOKEN`, which GitHub Actions provides, publishes the images to GHCR and
