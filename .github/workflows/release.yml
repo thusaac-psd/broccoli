@@ -102,6 +102,7 @@ jobs:
       - name: Install musl tools
         if: contains(matrix.target, 'musl')
         run: |
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
@@ -197,6 +198,7 @@ jobs:
       - name: Install musl tools
         if: contains(matrix.target, 'musl')
         run: |
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
@@ -293,6 +295,7 @@ jobs:
       - name: Install musl tools
         if: contains(matrix.target, 'musl')
         run: |
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
           sudo apt-get update
           sudo apt-get install -y musl-tools
 

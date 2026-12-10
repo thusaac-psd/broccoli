@@ -294,11 +294,15 @@ fn compare_group(
     let n = (members.len() as f64).max(floor);
     let weight = |hash: &u64| ((n + 1.0) / f64::from(doc_freq[hash]).max(floor)).ln();
 
+    // Weights are summed in hash order, here and for each pair below, so a
+    // pair that covers a whole document scores exactly 1 on every run.
     let totals: Vec<(u32, f64)> = occurrences
         .iter()
         .map(|counts| {
+            let mut counts: Vec<(&u64, &u32)> = counts.iter().collect();
+            counts.sort_unstable_by_key(|&(h, _)| *h);
             counts
-                .iter()
+                .into_iter()
                 .filter(|(h, _)| !ignored.contains(h))
                 .fold((0, 0.0), |(count, weighted), (h, &m)| {
                     (count + m, weighted + weight(h) * f64::from(m))
@@ -319,6 +323,8 @@ fn compare_group(
             }
         }
     }
+    let mut index: Vec<(u64, Vec<usize>)> = index.into_iter().collect();
+    index.sort_unstable_by_key(|&(h, _)| h);
     let mut covered: HashMap<(usize, usize), Covered> = HashMap::new();
     for (hash, holders) in &index {
         if holders.len() < 2 {
