@@ -30,9 +30,7 @@ pub struct VersionResponse {
 #[instrument]
 pub async fn get_version() -> Result<Json<VersionResponse>, AppError> {
     Ok(Json(VersionResponse {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        git_sha: option_env!("BROCCOLI_GIT_SHA")
-            .unwrap_or("unknown")
-            .to_string(),
+        version: env!("BROCCOLI_VERSION").to_string(),
+        git_sha: env!("BROCCOLI_GIT_SHA").to_string(),
     }))
 }

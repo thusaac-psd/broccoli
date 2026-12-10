@@ -168,7 +168,8 @@ for path in [
     if not path.exists():
         continue
     text = path.read_text()
-    text = text.replace('BUNDLE_VERSION_DEFAULT="v0.3.0"', f'BUNDLE_VERSION_DEFAULT="{version}"')
+    # One pass over the original text: the version itself contains the
+    # placeholder (v0.3.0-rc.4), so a second replace would stamp it twice.
     text = text.replace("v0.3.0", version)
     path.write_text(text)
 PY
