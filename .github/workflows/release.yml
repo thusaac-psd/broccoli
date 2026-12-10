@@ -604,6 +604,9 @@ jobs:
           node-version-file: package.json
           cache: pnpm
 
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Install pigz
         run: |
           if ! command -v pigz >/dev/null; then
