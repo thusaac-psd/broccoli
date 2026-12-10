@@ -18,7 +18,9 @@ PLAN = {
     7: (1000, 10**9, 1.0),
     8: (2000, 10**9, 1.0),
     9: (2000, 10**9, 0.0),
-    10: (10**4, 500, 0.5),
+    # 5000 games keep Java's round trips (about 44k) within those of tests
+    # 8, 9 and 12: at 10**4 games a busy CI runner charged it the whole 3 s.
+    10: (5000, 500, 0.5),
     11: (10**4, 2, 0.5),
     12: (2000, 10**9, 0.5),
 }

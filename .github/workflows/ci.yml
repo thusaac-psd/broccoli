@@ -366,10 +366,12 @@ jobs:
 
       # Accessibility (axe, WCAG A/AA), page titles, document language and
       # phone layout of the main pages, in the built app against a mocked API.
+      # `--with-deps` installs Chromium's libraries with apt, which finds no
+      # Ubuntu package on a runner image that lists only Microsoft's source.
       - name: Install Chromium for the browser checks
-        run:
-          pnpm --filter @broccoli/web exec playwright install --with-deps
-          chromium
+        run: |
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
+          pnpm --filter @broccoli/web exec playwright install --with-deps chromium
 
       - name: Browser checks
         run: pnpm --filter @broccoli/web test:e2e
