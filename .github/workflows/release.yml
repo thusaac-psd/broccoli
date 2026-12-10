@@ -588,6 +588,22 @@ jobs:
       - name: Unpack the built plugins
         run: tar -xzf plugin-assets.tar.gz && rm plugin-assets.tar.gz
 
+      # The bundle's SDK staging (scripts/stage-sdk.sh) runs cargo and pnpm,
+      # with the toolchain rust-toolchain.toml pins.
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-bundle-plugin-assets
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
       - name: Install pigz
         run: |
           if ! command -v pigz >/dev/null; then
