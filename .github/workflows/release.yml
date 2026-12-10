@@ -37,12 +37,47 @@ env:
 
 jobs:
   # The full CI suite on the tagged commit: nothing is published unless it
-  # passes.
+  # passes. It runs alongside the image and bundle builds, which only the
+  # publish job waits behind it.
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
+
+  # The plugins' wasm and web assets, built once for the server image and the
+  # bundle, while the clients build.
+  build-plugin-assets:
+    name: Build plugin assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-plugin-assets
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Build plugin assets
+        run: ./scripts/build-plugins.sh
+
+      - name: Pack the built plugins
+        run: tar --exclude=node_modules --exclude=target -czf plugin-assets.tar.gz plugins
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-assets
+          path: plugin-assets.tar.gz
+          retention-days: 7
 
   docker-lint:
     name: Dockerfile lint
@@ -351,7 +386,7 @@ jobs:
 
   build-images:
     name: Build image ${{ matrix.name }}
-    needs: [ci, docker-lint, build-stress-test]
+    needs: [docker-lint, build-stress-test, build-plugin-assets]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -398,27 +433,14 @@ jobs:
             echo "created=$(date -u +%FT%TZ)"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Install the pinned Rust toolchain for plugin assets
-        if: matrix.name == 'server'
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@v4
         if: matrix.name == 'server'
         with:
-          key: release-plugin-assets
+          name: plugin-assets
 
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Unpack the built plugins
         if: matrix.name == 'server'
-
-      - uses: actions/setup-node@v4
-        if: matrix.name == 'server'
-        with:
-          node-version-file: package.json
-          cache: pnpm
-
-      - name: Build plugin assets
-        if: matrix.name == 'server'
-        run: ./scripts/build-plugins.sh
+        run: tar -xzf plugin-assets.tar.gz && rm plugin-assets.tar.gz
 
       - uses: actions/download-artifact@v4
         if: matrix.name == 'server'
@@ -546,7 +568,7 @@ jobs:
 
   build-bundle:
     name: Build platform bundle
-    needs: [build-images, build-stress-test]
+    needs: [build-images, build-stress-test, build-plugin-assets]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -559,22 +581,20 @@ jobs:
           name: stress-test-linux-x86_64
           path: stress-artifacts
 
-      # Installs the toolchain rust-toolchain.toml pins, with its components
-      # and targets. Every cargo command in the repository, plugin builds
-      # included, resolves to it.
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/download-artifact@v4
         with:
-          key: release-bundle-plugin-assets
+          name: plugin-assets
 
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - name: Unpack the built plugins
+        run: tar -xzf plugin-assets.tar.gz && rm plugin-assets.tar.gz
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: package.json
-          cache: pnpm
+      - name: Install pigz
+        run: |
+          if ! command -v pigz >/dev/null; then
+            .github/actions/ubuntu-apt-sources/ensure-sources.sh
+            sudo apt-get update
+            sudo apt-get install -y pigz
+          fi
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
@@ -595,6 +615,7 @@ jobs:
           BROCCOLI_WORKER_ICPC_IMAGE="ghcr.io/${repo_lc}/broccoli-worker:${TAG}-icpc" \
           BROCCOLI_WORKER_FULL_IMAGE="ghcr.io/${repo_lc}/broccoli-worker:${TAG}-full" \
           BROCCOLI_IMAGE_PLATFORM=linux/amd64 \
+          BROCCOLI_SKIP_PLUGIN_BUILD=true \
           STRESS_BIN="$PWD/stress-artifacts/broccoli-stress-test-linux-x86_64" \
           ./scripts/build-bundle.sh "$TAG"
 

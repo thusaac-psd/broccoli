@@ -78,6 +78,13 @@ local_image_matches_platform() {
   [ "$inspected_platform" = "$platform" ]
 }
 
+# pigz writes the same gzip format on every core; gzip is the fallback.
+if command -v pigz >/dev/null 2>&1; then
+  GZIP_CMD=(pigz -9)
+else
+  GZIP_CMD=(gzip -9)
+fi
+
 save_image() {
   image="$1"
   out="$2"
@@ -102,17 +109,22 @@ save_image() {
       docker pull "$image" >/dev/null
     fi
   fi
-  docker save "$image" | gzip -9 > "$out"
+  docker save "$image" | "${GZIP_CMD[@]}" > "$out"
 }
 
-save_image "$SERVER_IMAGE" "$WORK/images/server.tar.gz"
-save_image "$WORKER_BASE_IMAGE" "$WORK/images/worker-base.tar.gz"
-save_image "$WORKER_ICPC_IMAGE" "$WORK/images/worker-icpc.tar.gz"
-save_image "$WORKER_FULL_IMAGE" "$WORK/images/worker-full.tar.gz"
-save_image "$POSTGRES_IMAGE" "$WORK/images/postgres.tar.gz"
-save_image "$REDIS_IMAGE" "$WORK/images/redis.tar.gz"
-save_image "$SEAWEEDFS_IMAGE" "$WORK/images/seaweedfs.tar.gz"
-save_image "$CADDY_IMAGE" "$WORK/images/caddy.tar.gz"
+# The images pull and compress at the same time; any failure fails the build.
+save_pids=()
+save_image "$SERVER_IMAGE" "$WORK/images/server.tar.gz" & save_pids+=($!)
+save_image "$WORKER_BASE_IMAGE" "$WORK/images/worker-base.tar.gz" & save_pids+=($!)
+save_image "$WORKER_ICPC_IMAGE" "$WORK/images/worker-icpc.tar.gz" & save_pids+=($!)
+save_image "$WORKER_FULL_IMAGE" "$WORK/images/worker-full.tar.gz" & save_pids+=($!)
+save_image "$POSTGRES_IMAGE" "$WORK/images/postgres.tar.gz" & save_pids+=($!)
+save_image "$REDIS_IMAGE" "$WORK/images/redis.tar.gz" & save_pids+=($!)
+save_image "$SEAWEEDFS_IMAGE" "$WORK/images/seaweedfs.tar.gz" & save_pids+=($!)
+save_image "$CADDY_IMAGE" "$WORK/images/caddy.tar.gz" & save_pids+=($!)
+for pid in "${save_pids[@]}"; do
+  wait "$pid"
+done
 
 if [[ "${BROCCOLI_SKIP_PLUGIN_BUILD:-false}" != "true" ]]; then
   "$ROOT/scripts/build-plugins.sh"
@@ -225,7 +237,7 @@ fi
 cp "$STRESS_BIN" "$WORK/stress-test/broccoli-stress-test"
 cp "$ROOT/packages/stress-test/README.md" "$WORK/stress-test/README.md"
 
-tar --no-xattrs -C "$DIST" -czf "$DIST/$BUNDLE_NAME.tar.gz" "$BUNDLE_NAME"
+tar --no-xattrs -C "$DIST" -cf - "$BUNDLE_NAME" | "${GZIP_CMD[@]}" > "$DIST/$BUNDLE_NAME.tar.gz"
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "$DIST" && sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256")
 else
