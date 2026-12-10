@@ -2806,7 +2806,7 @@ export interface paths {
     post?: never;
     /**
      * Bulk-delete test cases
-     * @description Deletes multiple test cases in a single operation. Requires `problem:edit` permission. Returns 409 CONFLICT if any test case has judge results, listing the offending IDs.
+     * @description Deletes multiple test cases in a single operation. Results already judged on them are kept, without a test case, and read as judged on earlier inputs until rejudged. Requires `problem:edit` permission.
      */
     delete: operations['bulkDeleteTestCases'];
     options?: never;
@@ -2870,7 +2870,7 @@ export interface paths {
     post?: never;
     /**
      * Delete a test case
-     * @description Permanently deletes a test case. Requires `problem:edit` permission. Returns 409 CONFLICT if the test case has judge results.
+     * @description Permanently deletes a test case. Results already judged on it are kept, without a test case, and read as judged on earlier inputs until rejudged. Requires `problem:edit` permission.
      */
     delete: operations['deleteTestCase'];
     options?: never;
@@ -18973,7 +18973,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Some test cases have judge results (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
+      /** @description The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -19129,7 +19129,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Duplicate label (abort), or replace would delete test cases that have judge results (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
+      /** @description Duplicate label (abort) (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
       409: {
         headers: {
           [name: string]: unknown;
@@ -19256,7 +19256,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
-      /** @description Cannot delete: has judge results (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
+      /** @description The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
       409: {
         headers: {
           [name: string]: unknown;

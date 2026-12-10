@@ -37,7 +37,8 @@ pub struct Model {
     pub submission: HasOne<super::submission::Entity>,
     #[sea_orm(belongs_to, from = "judgement_id", to = "id")]
     pub judgement: HasOne<super::submission_judgement::Entity>,
-    #[sea_orm(belongs_to, from = "test_case_id", to = "id")]
+    /// Deleting the test case keeps the result, with no test case.
+    #[sea_orm(belongs_to, from = "test_case_id", to = "id", on_delete = "SetNull")]
     pub test_case: HasOne<super::test_case::Entity>,
 
     pub created_at: DateTimeUtc,

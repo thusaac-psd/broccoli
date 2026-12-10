@@ -27,7 +27,7 @@ use crate::upload_limits::{
 use crate::utils::filename::{is_sample_directory, split_dir_filename};
 use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
 
-use super::test_cases::{delete_unjudged_test_cases, next_test_case_position, tc_to_list_item};
+use super::test_cases::{delete_test_cases, next_test_case_position, tc_to_list_item};
 use crate::extractors::query::AppQuery;
 use crate::services::test_data::TestDataEdit;
 
@@ -55,7 +55,7 @@ enum OnExistingLabel {
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Duplicate label (abort), or replace would delete test cases that have judge results (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
+        (status = 409, description = "Duplicate label (abort) (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -99,7 +99,7 @@ pub async fn upload_test_cases(
     // first deletes every existing case, so no label can collide.
     let on_existing_label = match data.strategy {
         UploadTestCasesMergeStrategy::Replace => {
-            delete_unjudged_test_cases(txn, test_case::Column::ProblemId.eq(problem_id)).await?;
+            delete_test_cases(txn, test_case::Column::ProblemId.eq(problem_id)).await?;
             None
         }
         UploadTestCasesMergeStrategy::Abort => Some(OnExistingLabel::Abort),

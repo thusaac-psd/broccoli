@@ -1723,22 +1723,32 @@ mod test_case_deletion {
     }
 
     #[tokio::test]
-    async fn delete_is_blocked_by_test_case_results() {
+    async fn deleting_a_judged_test_case_keeps_its_results() {
         let app = TestApp::spawn().await;
         let token = app
-            .create_user_with_role("admin_del_blocked", "password123", "admin")
+            .create_user_with_role("admin_del_judged", "password123", "admin")
             .await;
 
         let pid = app.create_problem(&token, "Test Problem").await;
         let tc_id = app.create_test_case(pid, &token).await;
 
-        insert_judged_result(&app, &token, pid, tc_id).await;
+        let result_id = insert_judged_result(&app, &token, pid, tc_id).await;
 
         let res = app
             .delete_with_token(&routes::test_case(pid, tc_id), &token)
             .await;
-        assert_eq!(res.status, 409);
-        assert_eq!(res.body["code"], "CONFLICT");
+        assert_eq!(res.status, 204, "{}", res.text);
+        assert_eq!(
+            app.get_with_token(&routes::test_case(pid, tc_id), &token)
+                .await
+                .status,
+            404
+        );
+        assert_eq!(
+            result_test_case(&app, result_id).await,
+            None,
+            "the result stays, without its test case"
+        );
     }
 
     #[tokio::test]
@@ -2540,7 +2550,7 @@ mod bulk_delete_test_cases {
     }
 
     #[tokio::test]
-    async fn returns_conflict_when_test_cases_have_results() {
+    async fn deletes_judged_test_cases_and_keeps_their_results() {
         let app = TestApp::spawn().await;
         let token = app
             .create_user_with_role("admin_bulk6", "password123", "admin")
@@ -2549,8 +2559,10 @@ mod bulk_delete_test_cases {
         let pid = app.create_problem(&token, "Bulk Delete TC").await;
         let tc1 = app.create_test_case(pid, &token).await;
         let tc2 = app.create_test_case(pid, &token).await;
+        let tc3 = app.create_test_case(pid, &token).await;
 
-        insert_judged_result(&app, &token, pid, tc1).await;
+        let gone = insert_judged_result(&app, &token, pid, tc1).await;
+        let kept = insert_judged_result(&app, &token, pid, tc3).await;
 
         let res = app
             .delete_with_body_and_token(
@@ -2560,8 +2572,14 @@ mod bulk_delete_test_cases {
             )
             .await;
 
-        assert_eq!(res.status, 409);
-        assert_eq!(res.body["code"], "CONFLICT");
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["deleted"], 2);
+        assert_eq!(result_test_case(&app, gone).await, None);
+        assert_eq!(
+            result_test_case(&app, kept).await,
+            Some(tc3),
+            "a result on a case left in place keeps its case"
+        );
     }
 
     #[tokio::test]
@@ -2749,7 +2767,9 @@ mod problem_contest_access {
 
 /// Insert a judged submission with one result row pointing at `tc_id`, the
 /// state every problem with real traffic is in.
-async fn insert_judged_result(app: &TestApp, token: &str, pid: i32, tc_id: i32) {
+/// Seeds a judged submission with one result on `tc_id`; returns the result's
+/// id.
+async fn insert_judged_result(app: &TestApp, token: &str, pid: i32, tc_id: i32) -> i32 {
     use common::{SubmissionStatus, Verdict};
     use sea_orm::{ActiveModelTrait, Set};
     use server::entity::{submission, submission_judgement, test_case_result};
@@ -2798,7 +2818,22 @@ async fn insert_judged_result(app: &TestApp, token: &str, pid: i32, tc_id: i32) 
     }
     .insert(&app.db)
     .await
-    .expect("insert test_case_result");
+    .expect("insert test_case_result")
+    .id
+}
+
+/// The test case a kept result points at, or `None` once its case is gone.
+/// Panics if the result itself is gone.
+async fn result_test_case(app: &TestApp, result_id: i32) -> Option<i32> {
+    use sea_orm::EntityTrait;
+    use server::entity::test_case_result;
+
+    test_case_result::Entity::find_by_id(result_id)
+        .one(&app.db)
+        .await
+        .expect("read test_case_result")
+        .expect("the result is kept")
+        .test_case_id
 }
 
 mod write_permission_before_body {
@@ -2851,16 +2886,16 @@ mod zip_upload_interplay {
     use super::*;
 
     /// A `strategy=replace` ZIP upload on a problem whose test cases have judge
-    /// results is refused with 409, the same as single and bulk delete.
+    /// results replaces them, and the results stay without their old cases.
     #[tokio::test]
-    async fn replace_upload_on_judged_problem_is_a_conflict_not_500() {
+    async fn replace_upload_on_judged_problem_replaces_the_test_data() {
         let app = TestApp::spawn().await;
         let token = app
             .create_user_with_role("ap_admin", "password123", "admin")
             .await;
         let pid = app.create_problem(&token, "P").await;
         let tc_id = app.create_test_case(pid, &token).await;
-        insert_judged_result(&app, &token, pid, tc_id).await;
+        let result_id = insert_judged_result(&app, &token, pid, tc_id).await;
 
         let res = app
             .upload_with_token(
@@ -2873,11 +2908,13 @@ mod zip_upload_interplay {
                 &token,
             )
             .await;
-        assert_eq!(
-            res.status, 409,
-            "expected 409 CONFLICT like delete/bulk-delete, got {}: {}",
-            res.status, res.text
-        );
+        assert!(res.status < 300, "{}: {}", res.status, res.text);
+
+        let list = app.get_with_token(&routes::test_cases(pid), &token).await;
+        let data = list.body["data"].as_array().expect("test case list");
+        assert_eq!(data.len(), 1, "only the uploaded case is left");
+        assert_ne!(data[0]["id"], tc_id);
+        assert_eq!(result_test_case(&app, result_id).await, None);
     }
 
     /// Creating a test case without a `label` picks the first free label, so it

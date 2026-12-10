@@ -81,6 +81,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
   function confirmDelete(testCaseId: number) {
     confirm({
       title: t('admin.deleteConfirm'),
+      description: t('admin.testCases.deleteKeepsResults'),
       confirmLabel: t('admin.delete'),
       destructive: true,
       failureMessage: t('toast.testCase.deleteError'),
@@ -105,6 +106,7 @@ export function TestCaseList({ problemId }: { problemId: number }) {
     const count = ids.length;
     confirm({
       title: t('admin.testCases.bulkDeleteTitle', { count }),
+      description: t('admin.testCases.deleteKeepsResults'),
       confirmLabel: t('admin.testCases.bulkDeleteAction', { count }),
       destructive: true,
       failureMessage: t('toast.testCase.deleteError'),

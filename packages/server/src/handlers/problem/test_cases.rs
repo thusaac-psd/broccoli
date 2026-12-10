@@ -16,7 +16,7 @@ use tracing::instrument;
 // `VisibilityKernel`'s `Resource::Problem` decision (see `get_test_case_in`),
 // pinned by `contestant_can_access_sample_test_case_via_active_contest`
 // and `contestant_cannot_access_non_sample_test_case_via_active_contest`.
-use crate::entity::{problem, test_case, test_case_result};
+use crate::entity::{problem, test_case};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::{AuthUser, Authorized, ProblemEdit};
 use crate::extractors::json::AppJson;
@@ -425,7 +425,7 @@ pub async fn update_test_case(
     tag = "Test Cases",
     operation_id = "deleteTestCase",
     summary = "Delete a test case",
-    description = "Permanently deletes a test case. Requires `problem:edit` permission. Returns 409 CONFLICT if the test case has judge results.",
+    description = "Permanently deletes a test case. Results already judged on it are kept, without a test case, and read as judged on earlier inputs until rejudged. Requires `problem:edit` permission.",
     params(
         ("id" = i32, Path, description = "Problem ID"),
         ("tc_id" = i32, Path, description = "Test case ID"),
@@ -436,7 +436,7 @@ pub async fn update_test_case(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Test case not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Cannot delete: has judge results (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
+        (status = 409, description = "The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -451,7 +451,7 @@ pub async fn delete_test_case(
 
     let edit = TestDataEdit::begin(&state.db, problem_id).await?;
     let tc = find_test_case_for_problem(edit.db(), problem_id, tc_id).await?;
-    delete_unjudged_test_cases(edit.db(), test_case::Column::Id.eq(tc.id)).await?;
+    delete_test_cases(edit.db(), test_case::Column::Id.eq(tc.id)).await?;
     edit.commit(&ConfigChecker::of(&state), write.on_config_break())
         .await?;
 
@@ -533,7 +533,7 @@ pub async fn reorder_test_cases(
     tag = "Test Cases",
     operation_id = "bulkDeleteTestCases",
     summary = "Bulk-delete test cases",
-    description = "Deletes multiple test cases in a single operation. Requires `problem:edit` permission. Returns 409 CONFLICT if any test case has judge results, listing the offending IDs.",
+    description = "Deletes multiple test cases in a single operation. Results already judged on them are kept, without a test case, and read as judged on earlier inputs until rejudged. Requires `problem:edit` permission.",
     params(("id" = i32, Path, description = "Problem ID"), TestDataWriteQuery),
     request_body = BulkDeleteTestCasesRequest,
     responses(
@@ -542,7 +542,7 @@ pub async fn reorder_test_cases(
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem not found or test case IDs not in problem (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Some test cases have judge results (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
+        (status = 409, description = "The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
@@ -582,7 +582,7 @@ pub async fn bulk_delete_test_cases(
     }
 
     let deleted =
-        delete_unjudged_test_cases(txn, test_case::Column::Id.is_in(payload.test_case_ids)).await?;
+        delete_test_cases(txn, test_case::Column::Id.is_in(payload.test_case_ids)).await?;
 
     edit.commit(&ConfigChecker::of(&state), write.on_config_break())
         .await?;
@@ -618,45 +618,19 @@ async fn find_test_case_for_problem<C: ConnectionTrait>(
     .await
 }
 
-/// Delete the test cases matching `scope`, refusing with `409 CONFLICT` (and
-/// the offending IDs) if any of them has judge results.
+/// Delete the test cases matching `scope`, returning how many went.
 ///
-/// The single source of the "never orphan a `test_case_result`" rule shared by
-/// single delete, bulk delete and ZIP `strategy=replace`: without it the
-/// `test_case_result.test_case_id` FK rejects the delete and the caller sees a
-/// 500 instead of an actionable conflict. The check is one `SELECT DISTINCT`
-/// over the same scope, so it costs a single extra statement however many test
-/// cases are involved. Callers hold the problem row lock (a
-/// [`TestDataEdit`]) for the surrounding transaction.
-pub(super) async fn delete_unjudged_test_cases<C: ConnectionTrait>(
+/// The one delete shared by single delete, bulk delete and ZIP
+/// `strategy=replace`. Results judged on a deleted case stay with their
+/// judgements, without a test case (`test_case_result.test_case_id` is
+/// `ON DELETE SET NULL`), so test data stays editable after submissions; the
+/// delete moves the problem's `inputs_version`, so those judgements read as
+/// judged on earlier inputs until rejudged. Callers hold the problem row lock
+/// (a [`TestDataEdit`]) for the surrounding transaction.
+pub(super) async fn delete_test_cases<C: ConnectionTrait>(
     db: &C,
     scope: impl sea_query::IntoCondition,
 ) -> Result<u64, AppError> {
-    let scope = scope.into_condition();
-    let ids_with_results: Vec<i32> = test_case_result::Entity::find()
-        .filter(
-            test_case_result::Column::TestCaseId.in_subquery(
-                test_case::Entity::find()
-                    .select_only()
-                    .column(test_case::Column::Id)
-                    .filter(scope.clone())
-                    .into_query(),
-            ),
-        )
-        .select_only()
-        .column(test_case_result::Column::TestCaseId)
-        .distinct()
-        .order_by_asc(test_case_result::Column::TestCaseId)
-        .into_tuple::<i32>()
-        .all(db)
-        .await?;
-
-    if !ids_with_results.is_empty() {
-        return Err(AppError::Conflict(format!(
-            "Cannot delete: test cases {ids_with_results:?} have judge results"
-        )));
-    }
-
     let result = test_case::Entity::delete_many()
         .filter(scope)
         .exec(db)
