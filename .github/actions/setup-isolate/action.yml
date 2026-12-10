@@ -36,6 +36,7 @@ runs:
         ISOLATE_FIRST_ID: ${{ inputs.first_id }}
       run: |
         set -euo pipefail
+        "$GITHUB_ACTION_PATH/../../scripts/ensure-ubuntu-apt-sources.sh"
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends libcap-dev libsystemd-dev
         git clone --depth 1 --branch "$ISOLATE_VERSION" https://github.com/ioi/isolate.git "$RUNNER_TEMP/isolate"
