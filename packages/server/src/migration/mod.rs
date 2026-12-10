@@ -76,6 +76,7 @@ mod m0041_client_issue_screenshot;
 mod m0042_participant_time;
 mod m0043_contest_attachment;
 mod m0044_claim_live_first;
+mod m0045_test_case_delete_keeps_results;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -293,6 +294,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0042_participant_time::Migration),
             Box::new(m0043_contest_attachment::Migration),
             Box::new(m0044_claim_live_first::Migration),
+            Box::new(m0045_test_case_delete_keeps_results::Migration),
         ]
     }
 }

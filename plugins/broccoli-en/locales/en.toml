@@ -1095,6 +1095,7 @@
 'admin.testCases.bulkDeleteTitle' = "{count, plural, one {Delete # test case?} other {Delete # test cases?}}"
 'admin.testCases.bulkDeleteAction' = "{count, plural, one {Delete # test case} other {Delete # test cases}}"
 'admin.testCases.bulkDeleted' = "{count, plural, one {Deleted # test case.} other {Deleted # test cases.}}"
+'admin.testCases.deleteKeepsResults' = "Submissions already judged on these test cases keep their results. Rejudge them to score them on the current test data."
 'admin.testCases.search' = "Search by label or description"
 'admin.testCases.noMatch' = "No test case matches “{query}”."
 'admin.testCases.loadFailed' = "Could not load the test cases."
