@@ -998,9 +998,11 @@ async fn a_lone_in_flight_submission_blocks_a_scoreless_decision_at_the_deadline
 /// must not decide the next 小局 prematurely.
 /// 小局 1 opens when the AC is judged, so its fresh deadline lies after the
 /// stale timer's original fire time, which the test moves the clock just past.
+/// The 小局 is long so that 小局 1's own deadline cannot pass in real time
+/// on a slow runner before the stale timer is delivered.
 #[tokio::test]
 async fn a_stale_xiaoju_deadline_timer_after_early_resolution_is_a_noop() {
-    let fx = setup_fixture_with_timing(6, 0, 120).await;
+    let fx = setup_fixture_with_timing(120, 0, 120).await;
     order_match_0(&fx).await;
     start_match_0(&fx).await;
     let stale_fire_at_ms =
@@ -1011,9 +1013,9 @@ async fn a_stale_xiaoju_deadline_timer_after_early_resolution_is_a_noop() {
     let a = &fx.players[0];
     let prob_a = fx.rounds[0].group_a[0];
 
-    // 小局 0 resolves early via a real AC, well ahead of its original 6s
+    // 小局 0 resolves early via a real AC, well ahead of its original 120s
     // deadline. The original xiaoju-0 timer still fires at (match start +
-    // 6s); xiaoju-1 opens once the AC is judged, so its own fresh deadline
+    // 120s); xiaoju-1 opens once the AC is judged, so its own fresh deadline
     // lies after the stale fire.
     let res = submit(&fx.app, fx.contest_id, prob_a, &a.token, "ACCEPT").await;
     assert_eq!(res.status, 201, "A's submission failed: {}", res.text);
