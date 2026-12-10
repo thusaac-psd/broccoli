@@ -106,6 +106,9 @@ This installs `isolate` (setuid + cgroup-v2 delegation via the per-boot
 a time: concurrent runs on one machine share its L2/L3 cache, memory bandwidth
 and SMT siblings, which makes their times unfair even with CPU pinning. Scale by
 adding worker machines; several workers on one machine share those caches too.
+The worker pins each judged program to a core of its own and keeps its own
+threads off it; boot with `isolcpus=` to keep the rest of the system off those
+cores too (see "CPU pinning" in `docs/operator-runbook.md`).
 
 Toolchain provisioning (`ensure_toolchain`) installs the bundled `.deb` set
 matching the box's Ubuntu version (`toolchain/<ver>/`, see live-boot below)

@@ -382,11 +382,10 @@ impl OperationTaskExecutor {
                 .map(|c| c.worker.isolate_bin.clone())
                 .unwrap_or_else(|| "isolate".to_string());
             let enable_cgroups = config.map(|c| c.worker.enable_cgroups).unwrap_or(false);
-            Box::new(IsolateSandboxManager::new_with_metrics(
-                isolate_bin,
-                enable_cgroups,
-                metrics,
-            ))
+            Box::new(
+                IsolateSandboxManager::new_with_metrics(isolate_bin, enable_cgroups, metrics)
+                    .with_judging_cores(crate::cpu_pinning::installed()),
+            )
         }
     }
 

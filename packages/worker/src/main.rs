@@ -24,8 +24,7 @@ struct Cli {
     node_id: bool,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     common::tls::install_crypto_provider();
     let cli = <Cli as clap::Parser>::parse();
     if cli.node_id {
@@ -36,7 +35,7 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if cli.healthcheck {
-        run_healthcheck().await?;
+        tokio_runtime()?.block_on(run_healthcheck())?;
         println!("ok");
         return Ok(());
     }
@@ -44,14 +43,30 @@ async fn main() -> anyhow::Result<()> {
     // Before anything opens sockets or files; see `common::rlimit`.
     let nofile = common::rlimit::raise_nofile_limit();
     let mut config = WorkerAppConfig::load().context("Failed to load config")?;
-    let _telemetry_guard = common::observability::init_tracing(&config.observability);
-    common::config::warn_unknown_keys(&config.unknown_keys);
-    common::config::warn_misnamed_env_settings();
-    config.resolve_worker_id()?;
-    nofile.log();
-    config.check_transports();
-    let runtime = WorkerRuntime::build(config).await?;
-    runtime.run().await
+    // Before the runtime starts its threads, so they all inherit the
+    // housekeeping CPUs; see `worker::cpu_pinning`.
+    let pinning = worker::sandbox_preflight::uses_isolate(&config.worker.sandbox_backend)
+        .then(|| worker::cpu_pinning::pin_worker(config.worker.max_concurrency as usize));
+    tokio_runtime()?.block_on(async move {
+        let _telemetry_guard = common::observability::init_tracing(&config.observability);
+        common::config::warn_unknown_keys(&config.unknown_keys);
+        common::config::warn_misnamed_env_settings();
+        config.resolve_worker_id()?;
+        nofile.log();
+        if let Some(pinning) = &pinning {
+            pinning.log();
+        }
+        config.check_transports();
+        let runtime = WorkerRuntime::build(config).await?;
+        runtime.run().await
+    })
+}
+
+fn tokio_runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Failed to start the async runtime")
 }
 
 /// Prove that the *running* worker process is alive and talking to Redis, not

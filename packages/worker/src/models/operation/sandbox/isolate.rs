@@ -6,6 +6,7 @@ use super::{
     DirectoryOptions, DirectoryRule, EnvRule, ExecutionResult, ResourceLimits, RunOptions,
     SandboxManager, SandboxStatus, Stop,
 };
+use crate::cpu_pinning::{CoreLease, JudgingCores};
 use async_trait::async_trait;
 use common::metrics::Metrics;
 use opentelemetry::KeyValue;
@@ -40,6 +41,9 @@ pub struct IsolateSandboxManager {
     /// Steps per box whose exec failed with EAGAIN past every retry, for the
     /// warning that one box keeps failing (see [`ExecEagainLog`]).
     exec_eagain: Arc<Mutex<ExecEagainLog>>,
+    /// The cores every `--run` is pinned to, one per run (see
+    /// [`crate::cpu_pinning`]); `None` pins nothing.
+    judging_cores: Option<JudgingCores>,
 }
 
 impl std::fmt::Debug for IsolateSandboxManager {
@@ -68,7 +72,39 @@ impl IsolateSandboxManager {
             metrics,
             box_cpu_secs: Arc::new(Mutex::new(HashMap::new())),
             exec_eagain: Arc::new(Mutex::new(ExecEagainLog::default())),
+            judging_cores: None,
         }
+    }
+
+    /// Pin every `--run` to one of `cores` for its whole run.
+    pub fn with_judging_cores(mut self, cores: Option<JudgingCores>) -> Self {
+        self.judging_cores = cores;
+        self
+    }
+
+    /// Have `command`'s process pin itself to a judging core before it execs,
+    /// so isolate, its keeper and the program it runs all stay on it. The core
+    /// is the run's while the returned lease lives. A pin the kernel refuses
+    /// leaves the run where the worker's own threads are, never fails it.
+    fn pin_to_judging_core(&self, command: &mut Command) -> Option<CoreLease> {
+        let lease = self.judging_cores.as_ref()?.lease();
+        #[cfg(target_os = "linux")]
+        {
+            let set =
+                crate::cpu_pinning::linux::cpu_set(&std::collections::BTreeSet::from(
+                    [lease.cpu()],
+                ))
+                .ok()?;
+            // SAFETY: the closure runs between fork and exec and makes one
+            // async-signal-safe system call on a value it owns.
+            unsafe {
+                command.pre_exec(move || {
+                    let _ = crate::cpu_pinning::linux::set_affinity(&set);
+                    Ok(())
+                });
+            }
+        }
+        Some(lease)
     }
 
     fn metric_attrs(&self, outcome: &'static str) -> [KeyValue; 2] {
@@ -1144,6 +1180,7 @@ impl IsolateSandboxManager {
         command.arg("--run").arg("--").args(&rewritten_argv);
 
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let _judging_core = self.pin_to_judging_core(&mut command);
 
         // Spawning `isolate --run` is itself a fork() in the worker process.
         // Under worker-level PID/thread exhaustion (many concurrent judged
