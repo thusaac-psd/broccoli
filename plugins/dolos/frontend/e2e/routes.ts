@@ -47,6 +47,11 @@ int main()
 }
 ${LONG_TAIL}`;
 
+const SOURCE_LONG = Array.from(
+  { length: 70 },
+  (_, i) => `int step${i + 1} = ${i + 1};`,
+).join('\n');
+
 const pair = (
   id: number,
   left: [number, string, string],
@@ -198,19 +203,36 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     new RegExp(`^${BASE}/pairs/\\d+$`),
-    () => ({
-      data: {
-        pair: PAIRS[0],
-        left_total: 52,
-        right_total: 53,
-        fragments: [
-          { left: [3, 6], right: [4, 9], length: 18 },
-          { left: [7, 13], right: [10, 17], length: 21 },
-        ],
-        left: { language: 'cpp', source: SOURCE_A },
-        right: { language: 'cpp', source: SOURCE_B },
-      },
-    }),
+    (url) =>
+      url.pathname.endsWith('/pairs/2')
+        ? {
+            data: {
+              pair: PAIRS[1],
+              left_total: 70,
+              right_total: 70,
+              // Every line is matched, so nothing folds, and the longest
+              // match starts well below the top of each pane.
+              fragments: [
+                { left: [1, 49], right: [1, 49], length: 8 },
+                { left: [50, 70], right: [50, 70], length: 25 },
+              ],
+              left: { language: 'cpp', source: SOURCE_LONG },
+              right: { language: 'cpp', source: SOURCE_LONG },
+            },
+          }
+        : {
+            data: {
+              pair: PAIRS[0],
+              left_total: 52,
+              right_total: 53,
+              fragments: [
+                { left: [3, 6], right: [4, 9], length: 18 },
+                { left: [7, 13], right: [10, 17], length: 21 },
+              ],
+              left: { language: 'cpp', source: SOURCE_A },
+              right: { language: 'cpp', source: SOURCE_B },
+            },
+          },
   ],
   [
     'GET',

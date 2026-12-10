@@ -27,9 +27,11 @@ export function SimilarityBar({
   const value = percent(similarity);
   return (
     <span className={cn('inline-flex items-center gap-2', className)}>
+      {/* On a phone the number alone keeps the pairs table's similarity
+          column on screen. */}
       <span
         aria-hidden
-        className="relative h-1.5 w-16 overflow-hidden rounded-full bg-muted"
+        className="relative h-1.5 w-16 overflow-hidden rounded-full bg-muted max-sm:hidden"
       >
         <span
           className={cn('absolute inset-y-0 left-0 rounded-full', BAR[level])}

@@ -1,6 +1,8 @@
 //! Dolos's comparison: k-grams of the token stream are hashed, winnowing keeps
-//! a sample of them as each document's fingerprints, and two documents are as
-//! similar as the share of their fingerprints they have in common. Runs of
+//! a sample of them as each document's fingerprints, and a pair is as similar
+//! as the share of either document's fingerprints found in the other, the
+//! larger of the two, with fingerprints many documents hold counting less.
+//! Runs of
 //! fingerprints shared in the same order in both form fragments, the matched
 //! regions shown side by side.
 
@@ -13,12 +15,20 @@ use super::tokenize::{Grammar, Point, Token};
 pub const DEFAULT_KGRAM: usize = 23;
 pub const DEFAULT_WINDOW: usize = 17;
 
-/// Fingerprints in more than this share of a group's documents are taken as
-/// shared boilerplate (a template, a fast-input routine) and ignored, once the
-/// group has at least [`COMMON_MIN_DOCUMENTS`] documents.
-pub const COMMON_MIN_DOCUMENTS: usize = 10;
+/// A fingerprint held by this many documents or fewer is never shared
+/// boilerplate, whatever share of the group that is: a ring of copiers in a
+/// small contest must not read as starter code.
+pub const COMMON_MIN_HOLDERS: usize = 10;
 
-/// At most this many fragments are kept per pair, longest first.
+/// Documents with fewer distinct fingerprints than this, about 17 non-blank
+/// lines, are not compared. Independent solutions to a short problem are as
+/// alike as copies, since there is one obvious program, so a score between
+/// them says nothing: on 23,713 accepted CodeNet solutions, a check that
+/// compared them flagged hundreds of independent pairs per problem.
+pub const MIN_DISTINCT_FINGERPRINTS: usize = 25;
+
+/// At most this many fragments are kept per pair, longest first, once those
+/// inside a longer one are dropped.
 pub const MAX_FRAGMENTS: usize = 100;
 
 /// A fingerprint occurrence that pairs with this many occurrences on the
@@ -30,8 +40,11 @@ const MAX_OCCURRENCE_MATCHES: usize = 8;
 pub struct Options {
     pub kgram: usize,
     pub window: usize,
-    /// The share of documents above which a fingerprint is ignored, 0..=1.
+    /// The share of documents above which a fingerprint is ignored, 0..=1,
+    /// once more than [`COMMON_MIN_HOLDERS`] documents hold it.
     pub common_fraction: f64,
+    /// Documents with fewer distinct fingerprints are not compared.
+    pub min_distinct: usize,
     /// Pairs below this similarity are not reported.
     pub min_similarity: f64,
     /// At most this many pairs are reported, most similar first.
@@ -44,6 +57,7 @@ impl Default for Options {
             kgram: DEFAULT_KGRAM,
             window: DEFAULT_WINDOW,
             common_fraction: 1.0,
+            min_distinct: MIN_DISTINCT_FINGERPRINTS,
             min_similarity: 0.3,
             max_pairs: 5000,
         }
@@ -79,7 +93,8 @@ pub struct Fragment {
 pub struct PairResult {
     pub left: usize,
     pub right: usize,
-    /// Shared fingerprints over all fingerprints of both documents, 0..=1.
+    /// The share of either document found in the other, the larger of the
+    /// two, 0..=1. Each fingerprint counts by how rare it is in the group.
     pub similarity: f64,
     /// The longest fragment, in fingerprints.
     pub longest: u32,
@@ -227,6 +242,14 @@ struct Candidate {
     group: usize,
 }
 
+/// What a pair covers on each side: fingerprint occurrences, and the same
+/// weighted by rarity.
+#[derive(Default)]
+struct Covered {
+    count: [u32; 2],
+    weight: [f64; 2],
+}
+
 /// Scores every pair of one grammar group into `out`, and returns the
 /// fingerprints the group ignores as shared code.
 fn compare_group(
@@ -252,25 +275,34 @@ fn compare_group(
         }
         occurrences.push(counts);
     }
-    let ignored: HashSet<u64> = if members.len() >= COMMON_MIN_DOCUMENTS {
-        let limit = options.common_fraction * members.len() as f64;
-        doc_freq
-            .iter()
-            .filter(|&(_, &n)| f64::from(n) > limit)
-            .map(|(h, _)| *h)
-            .collect()
-    } else {
-        HashSet::new()
-    };
+    // Shared code is measured over every document, short ones included.
+    let limit = (options.common_fraction * members.len() as f64).max(COMMON_MIN_HOLDERS as f64);
+    let ignored: HashSet<u64> = doc_freq
+        .iter()
+        .filter(|&(_, &n)| f64::from(n) > limit)
+        .map(|(h, _)| *h)
+        .collect();
+    let compared: Vec<bool> = occurrences
+        .iter()
+        .map(|counts| counts.len() >= options.min_distinct)
+        .collect();
 
-    let totals: Vec<u32> = occurrences
+    // A fingerprint counts by how rare it is: ln((n + 1) / holders), with
+    // both floored at COMMON_MIN_HOLDERS so that in a small contest, where
+    // rarity says nothing, every fingerprint counts the same.
+    let floor = COMMON_MIN_HOLDERS as f64;
+    let n = (members.len() as f64).max(floor);
+    let weight = |hash: &u64| ((n + 1.0) / f64::from(doc_freq[hash]).max(floor)).ln();
+
+    let totals: Vec<(u32, f64)> = occurrences
         .iter()
         .map(|counts| {
             counts
                 .iter()
                 .filter(|(h, _)| !ignored.contains(h))
-                .map(|(_, n)| *n)
-                .sum()
+                .fold((0, 0.0), |(count, weighted), (h, &m)| {
+                    (count + m, weighted + weight(h) * f64::from(m))
+                })
         })
         .collect();
 
@@ -278,47 +310,53 @@ fn compare_group(
     // a pair covers, on each side, every occurrence of a hash both hold.
     let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
     for (local, counts) in occurrences.iter().enumerate() {
+        if !compared[local] {
+            continue;
+        }
         for hash in counts.keys() {
             if !ignored.contains(hash) {
                 index.entry(*hash).or_default().push(local);
             }
         }
     }
-    let mut covered: HashMap<(usize, usize), (u32, u32)> = HashMap::new();
+    let mut covered: HashMap<(usize, usize), Covered> = HashMap::new();
     for (hash, holders) in &index {
         if holders.len() < 2 {
             continue;
         }
+        let w = weight(hash);
         for (x, &a) in holders.iter().enumerate() {
             for &b in &holders[x + 1..] {
                 let (a, b) = if a < b { (a, b) } else { (b, a) };
+                let (on_a, on_b) = (occurrences[a][hash], occurrences[b][hash]);
                 let entry = covered.entry((a, b)).or_default();
-                entry.0 += occurrences[a][hash];
-                entry.1 += occurrences[b][hash];
+                entry.count[0] += on_a;
+                entry.count[1] += on_b;
+                entry.weight[0] += w * f64::from(on_a);
+                entry.weight[1] += w * f64::from(on_b);
             }
         }
     }
 
-    for ((a, b), (left_covered, right_covered)) in covered {
-        let total = totals[a] + totals[b];
-        if total == 0 {
-            continue;
-        }
-        let similarity = f64::from(left_covered + right_covered) / f64::from(total);
+    for ((a, b), cov) in covered {
+        let share = |covered: f64, total: f64| if total > 0.0 { covered / total } else { 0.0 };
+        let similarity = share(cov.weight[0], totals[a].1)
+            .max(share(cov.weight[1], totals[b].1))
+            .min(1.0);
         if similarity < options.min_similarity {
             continue;
         }
         let (left, right) = (members[a], members[b]);
         let (left, right, left_total, right_total) = if left < right {
-            (left, right, totals[a], totals[b])
+            (left, right, totals[a].0, totals[b].0)
         } else {
-            (right, left, totals[b], totals[a])
+            (right, left, totals[b].0, totals[a].0)
         };
         out.push(Candidate {
             left,
             right,
             similarity,
-            overlap: left_covered.min(right_covered),
+            overlap: cov.count[0].min(cov.count[1]),
             left_total,
             right_total,
             group,
@@ -370,8 +408,28 @@ fn fragments(left: &[Fingerprint], right: &[Fingerprint], ignored: &HashSet<u64>
         }
     }
     out.sort_by(|a, b| b.length.cmp(&a.length).then(a.left.cmp(&b.left)));
-    out.truncate(MAX_FRAGMENTS);
-    out
+    // A run whose lines on both sides already lie inside a longer run shows
+    // nothing new: the same lines reached by another diagonal, or a stray
+    // fingerprint inside a matched block. Listing it again only adds noise.
+    let mut kept: Vec<Fragment> = Vec::new();
+    for fragment in out {
+        if kept.len() == MAX_FRAGMENTS {
+            break;
+        }
+        if !kept.iter().any(|k| k.covers(&fragment)) {
+            kept.push(fragment);
+        }
+    }
+    kept
+}
+
+impl Fragment {
+    /// Whether `other`'s lines lie within this fragment's on both sides.
+    fn covers(&self, other: &Fragment) -> bool {
+        let within =
+            |outer: [u32; 2], inner: [u32; 2]| outer[0] <= inner[0] && inner[1] <= outer[1];
+        within(self.left, other.left) && within(self.right, other.right)
+    }
 }
 
 /// Groups of documents connected by pairs at or above `threshold`: the
@@ -531,6 +589,62 @@ int main() {
         }
     }
 
+    /// A longer program of the contestant's own, which ORIGINAL is pasted into.
+    const OWN_CODE: &str = r#"
+#include <string>
+#include <map>
+std::map<std::string, int> tally(const std::vector<std::string> &words) {
+    std::map<std::string, int> seen;
+    for (const auto &w : words) {
+        if (w.empty()) continue;
+        seen[w] += 1;
+    }
+    return seen;
+}
+struct Fenwick {
+    std::vector<long long> tree;
+    explicit Fenwick(int n) : tree(n + 1, 0) {}
+    void add(int i, long long v) {
+        for (; i < (int)tree.size(); i += i & -i) tree[i] += v;
+    }
+    long long sum(int i) const {
+        long long s = 0;
+        for (; i > 0; i -= i & -i) s += tree[i];
+        return s;
+    }
+};
+double mean_of(const std::vector<int> &xs) {
+    if (xs.empty()) return 0.0;
+    double total = 0;
+    for (int x : xs) total += x;
+    return total / xs.size();
+}
+"#;
+
+    #[test]
+    fn a_program_pasted_into_a_longer_one_is_found() {
+        let docs = vec![
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, &format!("{OWN_CODE}{ORIGINAL}")),
+            doc(Grammar::Cpp, UNRELATED),
+        ];
+        let pairs = analyze(
+            &docs,
+            &Options {
+                min_similarity: 0.0,
+                ..Options::default()
+            },
+        );
+        let pasted = pairs
+            .iter()
+            .find(|p| (p.left, p.right) == (0, 1))
+            .expect("the pasted copy is reported");
+        // All of ORIGINAL is in the longer program, though it is under half
+        // of that program.
+        assert!(pasted.right_total > 2 * pasted.overlap, "{pasted:?}");
+        assert!(pasted.similarity > 0.95, "similarity {}", pasted.similarity);
+    }
+
     #[test]
     fn documents_of_different_grammars_are_never_paired() {
         let docs = vec![doc(Grammar::Cpp, ORIGINAL), doc(Grammar::Java, ORIGINAL)];
@@ -609,6 +723,7 @@ int main() {
             &docs,
             &Options {
                 common_fraction: 1.0,
+                min_distinct: 0,
                 min_similarity: 0.0,
                 ..Options::default()
             },
@@ -617,6 +732,7 @@ int main() {
             &docs,
             &Options {
                 common_fraction: 0.5,
+                min_distinct: 0,
                 min_similarity: 0.0,
                 ..Options::default()
             },
@@ -628,6 +744,90 @@ int main() {
                 .map_or(0.0, |p| p.similarity)
         };
         assert!(max(&with, 0, 11) > max(&without, 0, 11));
+    }
+
+    #[test]
+    fn a_program_too_short_to_judge_is_not_compared() {
+        // Two people writing the one obvious program for a tiny problem are
+        // as alike as a copy: nothing is reported. Longer copies still are.
+        let tiny = "n = int(input())\nvals = list(map(int, input().split()))\nprint(sum(vals) - min(vals))\n";
+        let docs = vec![
+            doc(Grammar::Python, tiny),
+            doc(Grammar::Python, tiny),
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, DISGUISED),
+        ];
+        let pairs = analyze(&docs, &Options::default());
+        assert!(!pairs.iter().any(|p| p.left == 0), "{pairs:?}");
+        assert!(pairs.iter().any(|p| (p.left, p.right) == (2, 3)));
+
+        let unguarded = analyze(
+            &docs,
+            &Options {
+                min_distinct: 0,
+                ..Options::default()
+            },
+        );
+        assert!(unguarded.iter().any(|p| (p.left, p.right) == (0, 1)));
+    }
+
+    #[test]
+    fn a_small_ring_is_never_read_as_shared_code() {
+        // Three of twelve contestants share a program: past a 20% share, but
+        // ten or fewer holders are never boilerplate, so the ring is found.
+        let mut docs: Vec<Document> = (0..3).map(|_| doc(Grammar::Cpp, ORIGINAL)).collect();
+        docs.extend((0..9).map(|i| {
+            let mut body = String::from(UNRELATED);
+            for k in 0..=i {
+                body.push_str(&format!(
+                    "int g{k}(int x) {{ return x > {k} ? g{k}(x - 2) * {k} : x; }}\n"
+                ));
+            }
+            doc(Grammar::Cpp, &body)
+        }));
+        let pairs = analyze(
+            &docs,
+            &Options {
+                common_fraction: 0.2,
+                min_distinct: 0,
+                ..Options::default()
+            },
+        );
+        let ring = pairs
+            .iter()
+            .filter(|p| p.right < 3 && p.similarity > 0.95)
+            .count();
+        assert_eq!(ring, 3, "{pairs:?}");
+    }
+
+    fn fp(hash: u64, row: u32) -> Fingerprint {
+        let at = Point { row, column: 0 };
+        Fingerprint {
+            hash,
+            start: at,
+            end: at,
+        }
+    }
+
+    #[test]
+    fn a_match_inside_a_longer_match_is_not_listed_again() {
+        // Rows 0..9 match in order on both sides. Hashes 7 and 8 also sit
+        // on row 20 of each side in swapped order, so each forms its own
+        // one-fingerprint run over the same lines; and hash 3 recurs on the
+        // right at row 4, a stray match inside the long run's lines.
+        let mut left: Vec<Fingerprint> = (0..10).map(|r| fp(100 + u64::from(r), r)).collect();
+        let mut right = left.clone();
+        right.insert(5, fp(103, 4));
+        left.extend([fp(7, 20), fp(8, 20)]);
+        right.extend([fp(8, 20), fp(7, 20)]);
+
+        let found = fragments(&left, &right, &HashSet::new());
+        let ranges: Vec<_> = found.iter().map(|f| (f.left, f.right)).collect();
+        assert_eq!(
+            ranges,
+            vec![([1, 5], [1, 5]), ([6, 10], [6, 10]), ([21, 21], [21, 21])],
+            "{found:?}"
+        );
     }
 
     #[test]

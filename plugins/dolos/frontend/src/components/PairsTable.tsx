@@ -285,11 +285,13 @@ export function PairsTable({
     onFiltersChange(next);
   };
 
+  // Away from what Reset restores: flagged and unreviewed, for everyone.
   const active =
     filters.problemId != null ||
-    filters.review !== undefined ||
+    filters.review !== 'unreviewed' ||
     filters.minSimilarity !== flag ||
-    filters.userId != null;
+    filters.userId != null ||
+    filters.withUserId != null;
 
   const toolbar = (
     // On a phone the filters wrap onto their own rows, so search keeps its
