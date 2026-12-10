@@ -7,6 +7,12 @@
 # looks for the CA certificate files).
 CVE-2026-84782
 
+# libc6 in gcr.io/distroless/cc-debian12 (OUTPUT_CHARSET is passed unsanitized).
+# Debian has the fix in 2.36-9+deb12u15; distroless has not rebuilt yet. Only
+# whoever sets the server container's environment can set OUTPUT_CHARSET, and
+# that is the operator, through the compose file.
+CVE-2026-136270
+
 # lopdf 0.31 (stack overflow parsing deeply nested PDF objects), pulled in by
 # printpdf 0.7 in plugins/print/client. The print client only writes PDFs
 # (printpdf::PdfDocument::new) and never parses one, and the server image
