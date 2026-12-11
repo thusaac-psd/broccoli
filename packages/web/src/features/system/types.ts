@@ -15,3 +15,7 @@ export type SystemErrorEntry = ApiSchemas['SystemErrorEntry'];
 export type FleetEntry = ApiSchemas['FleetEntry'];
 export type FleetState = ApiSchemas['FleetState'];
 export type FleetResponse = ApiSchemas['FleetResponse'];
+export type QueueEntry = ApiSchemas['QueueEntry'];
+export type QueuePhase = ApiSchemas['QueuePhase'];
+export type LogLevel = ApiSchemas['LogLevel'];
+export type NodeLogLine = ApiSchemas['LogLine'];

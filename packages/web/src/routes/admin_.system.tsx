@@ -31,9 +31,11 @@ import type { OpsTab } from '@/features/ops/alerts';
 import { ContestantIssuesPanel } from '@/features/ops/components/ContestantIssuesPanel';
 import { HoldBanners } from '@/features/ops/components/HoldBanner';
 import { HoldDialog } from '@/features/ops/components/HoldDialog';
+import { LogsPanel } from '@/features/ops/components/LogsPanel';
 import { NotifyMenu } from '@/features/ops/components/NotifyMenu';
 import { OpsStatus } from '@/features/ops/components/OpsStatus';
 import { PulseTiles } from '@/features/ops/components/PulseTiles';
+import { QueuePanel } from '@/features/ops/components/QueuePanel';
 import { SystemErrorsPanel } from '@/features/ops/components/SystemErrorsPanel';
 import { TrendCharts } from '@/features/ops/components/TrendCharts';
 import { WorkersPanel } from '@/features/ops/components/WorkersPanel';
@@ -49,16 +51,20 @@ export const handle: RouteHandle = pageTitle('ops.title');
 type PageTab = 'overview' | OpsTab;
 const TABS: readonly PageTab[] = [
   'overview',
+  'queue',
   'issues',
   'errors',
   'workers',
+  'logs',
   'infra',
 ];
 const TAB_LABEL = {
   overview: 'ops.tab.overview',
+  queue: 'ops.tab.queue',
   issues: 'ops.tab.issues',
   errors: 'ops.tab.errors',
   workers: 'ops.tab.workers',
+  logs: 'ops.tab.logs',
   infra: 'ops.tab.infra',
 } as const;
 
@@ -92,6 +98,7 @@ export default function OperationsPage() {
     const nextParams = new URLSearchParams(params);
     if (next === 'overview') nextParams.delete('tab');
     else nextParams.set('tab', next);
+    if (next !== 'logs') nextParams.delete('node');
     setParams(nextParams, { replace: true, preventScrollReset: true });
   };
   const data =
@@ -196,9 +203,11 @@ function OpsTabs({
   const errors = data.judging.system_errors.reduce((n, e) => n + e.count, 0);
   const figure: Record<PageTab, number> = {
     overview: 0,
+    queue: 0,
     issues: data.client_issues.users,
     errors,
     workers: data.offline_workers,
+    logs: 0,
     infra: data.servers.filter((s) => !s.ready).length,
   };
 
@@ -220,6 +229,9 @@ function OpsTabs({
         <PulseTiles data={data} onOpenTab={onOpenTab} />
         <TrendCharts trend={data.judging.trend} />
       </TabsContent>
+      <TabsContent value="queue" className="mt-4">
+        <QueuePanel />
+      </TabsContent>
       <TabsContent value="issues" className="mt-4">
         <ContestantIssuesPanel />
       </TabsContent>
@@ -228,6 +240,9 @@ function OpsTabs({
       </TabsContent>
       <TabsContent value="workers" className="mt-4">
         <WorkersPanel data={data} />
+      </TabsContent>
+      <TabsContent value="logs" className="mt-4">
+        <LogsPanel servers={data.servers} />
       </TabsContent>
       <TabsContent value="infra" className="mt-4">
         <Infrastructure data={data} />

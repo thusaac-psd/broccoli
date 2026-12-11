@@ -372,6 +372,12 @@ docker compose --env-file .env.worker -f docker-compose.worker.yaml logs -f work
 docker compose --env-file .env.infra -f docker-compose.infra.yaml logs -f db redis seaweedfs
 ```
 
+A server's or a worker's latest lines are also on the admin Operations page,
+**Logs** tab, without a shell on the machine: each server and worker keeps its
+last 2000 lines (at most 1 MiB) in memory and answers through Redis only while
+an administrator reads them. It holds no history and shows nothing of a machine
+that is down; the commands above do. The infra services' logs are only there.
+
 Designed retryable answers, every answer that carries `Retry-After` and a
 `/readyz` that is not ready, are not ERRORs: the client retries them. Requests
 and background passes (claiming, lease refresh, stealing, plugin timers, the
@@ -796,7 +802,7 @@ by the remote lab's end-to-end tests, whose worker runs as such a user. For
 
 ```text
 ACL SETUSER broccoli-server on >SERVER_PASSWORD resetkeys resetchannels +@all -@admin -@dangerous +info ~* &*
-ACL SETUSER lab-pc-07 on >WORKER_PASSWORD resetkeys resetchannels +@all -@admin -@dangerous +info ~operation_tasks ~operation_tasks:started ~operation_tasks:worker:* ~operation_tasks:pinned ~operation_tasks:dlq ~operation_tasks:reply:* ~operation_tasks:outstanding:* %R~operation_tasks:heartbeat:* ~operation_tasks:heartbeat:worker:lab-pc-07 ~operation_tasks:released:* &operation_tasks:heartbeat-changes ~operation_tasks:task-cache:* ~broccoli:cache-leader:* %R~operation_tasks:platform-clock %R~broccoli:cancel:* %R~broccoli:warm:job:* ~broccoli:warm:progress:*:lab-pc-07 &broccoli:warm
+ACL SETUSER lab-pc-07 on >WORKER_PASSWORD resetkeys resetchannels +@all -@admin -@dangerous +info ~operation_tasks ~operation_tasks:started ~operation_tasks:worker:* ~operation_tasks:pinned ~operation_tasks:dlq ~operation_tasks:reply:* ~operation_tasks:outstanding:* %R~operation_tasks:heartbeat:* ~operation_tasks:heartbeat:worker:lab-pc-07 ~operation_tasks:released:* &operation_tasks:heartbeat-changes ~operation_tasks:task-cache:* ~broccoli:cache-leader:* %R~operation_tasks:platform-clock %R~broccoli:cancel:* %R~broccoli:warm:job:* ~broccoli:warm:progress:*:lab-pc-07 &broccoli:warm &broccoli:logs:worker:lab-pc-07 %W~broccoli:logs:reply:*
 ```
 
 A worker user may not write the relayed clock, a server's or another worker's

@@ -21,9 +21,11 @@ use crate::models::system::{
     ClientIssueEntry, ClientIssueKindCount, ClientIssueKindTally, ClientIssuesResponse,
     ClientIssuesSummary, FleetCounts, FleetEntry, FleetResponse, FleetState, IncompatibleWorker,
     JudgingHold, JudgingPulse, LastSubmission, ListClientIssuesParams, ListFleetParams,
-    ListSystemErrorsParams, OfflineWorker, OpsUser, PlaceHoldRequest, QueueInfo, QueueState,
-    QueuesResponse, ServerReadiness, SystemErrorCount, SystemErrorEntry, SystemErrorsResponse,
-    SystemListQuery, SystemOverviewResponse, TrendMinute, WorkerInfo, WorkersResponse,
+    ListQueueParams, ListSystemErrorsParams, LogNodeRole, NodeLogsParams, NodeLogsResponse,
+    OfflineWorker, OpsUser, PlaceHoldRequest, QueueEntry, QueueInfo, QueuePhase, QueueResponse,
+    QueueState, QueueUnitKind, QueuesResponse, ServerReadiness, SystemErrorCount, SystemErrorEntry,
+    SystemErrorsResponse, SystemListQuery, SystemOverviewResponse, TrendMinute, WorkerInfo,
+    WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -651,6 +653,188 @@ pub async fn list_system_errors(
             })
             .collect(),
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/queue",
+    tag = "System",
+    operation_id = "listJudgingQueue",
+    summary = "The judgements and code runs waiting or being judged",
+    description = "One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.",
+    params(ListQueueParams),
+    responses(
+        (status = 200, description = "The judging queue", body = QueueResponse),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn list_judging_queue(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<ListQueueParams>,
+) -> Result<Json<QueueResponse>, AppError> {
+    // The entries are submissions and their contestants: staff's to see
+    // (`permissions::STAFF`), as on the system errors list.
+    auth_user.require_permission(perm::SUBMISSION_VIEW_ALL)?;
+    let window = drill_down_window(params.page, params.per_page)?;
+    use crate::services::ops_queue::{Filter, Phase};
+    let phase = params.phase.unwrap_or_default();
+    let filter = Filter {
+        phase: match phase {
+            QueuePhase::Waiting => Phase::Waiting,
+            QueuePhase::Running => Phase::Running,
+        },
+        search: params.q,
+    };
+    let page =
+        crate::services::ops_queue::list(&state.db, &filter, window.limit(), window.offset())
+            .await?;
+    let entries = page
+        .rows
+        .into_iter()
+        .map(|(r, waiting)| {
+            let kind = match r.kind.as_str() {
+                "judgement" => QueueUnitKind::Judgement,
+                "code_run" => QueueUnitKind::CodeRun,
+                other => return Err(AppError::Internal(format!("queue unit kind {other:?}"))),
+            };
+            let status = serde_json::from_value(serde_json::Value::String(r.status))
+                .map_err(|e| AppError::Internal(format!("queue unit {} status: {e}", r.id)))?;
+            Ok(QueueEntry {
+                kind,
+                id: r.id,
+                submission_id: r.submission_id,
+                version: r.version,
+                status,
+                user: OpsUser {
+                    id: r.user_id,
+                    username: r.username,
+                    display_name: r.display_name,
+                },
+                problem_id: r.problem_id,
+                problem_title: r.problem_title,
+                contest_id: r.contest_id,
+                contest_title: r.contest_title,
+                problem_label: r.problem_label,
+                language: r.language,
+                queued_at: r.queued_at,
+                waiting_secs: r.waiting_secs,
+                running_secs: r.leased_at.and(r.running_secs),
+                owner_server_id: r.owner_server_id,
+                target_worker_id: r.target_worker_id,
+                dispatch_retries: r.dispatch_retries,
+                held: waiting.held,
+                parked: waiting.parked,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(Json(QueueResponse {
+        phase,
+        entries,
+        pagination: window.pagination(page.total),
+        waiting: page.waiting,
+        running: page.running,
+    }))
+}
+
+/// How long a log query waits for the node's answer.
+const LOG_ANSWER_WAIT: Duration = Duration::from_secs(3);
+/// How often a log query looks for the node's answer meanwhile.
+const LOG_ANSWER_POLL: Duration = Duration::from_millis(100);
+/// Lines a log read shows unless it asks for another number.
+const LOG_DEFAULT_LIMIT: u32 = 300;
+
+#[utoipa::path(
+    get,
+    path = "/logs",
+    tag = "System",
+    operation_id = "readNodeLogs",
+    summary = "A server's or worker's recent log",
+    description = "The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 1000). A node is asked only when this is called. Requires `system:admin` permission.",
+    params(NodeLogsParams),
+    responses(
+        (status = 200, description = "The node's recent log", body = NodeLogsResponse),
+        (status = 400, description = "Invalid node (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 503, description = "The message queue is unreachable (QUEUE_UNAVAILABLE)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn read_node_logs(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<NodeLogsParams>,
+) -> Result<Json<NodeLogsResponse>, AppError> {
+    use common::node_logs::{LogPage, LogQuery, MAX_LIMIT, channel, reply_key, ring};
+    // A log can carry anything the node logged: an administrator's to read.
+    auth_user.require_permission(perm::SYSTEM_ADMIN)?;
+    let node = params.node.trim().to_string();
+    if node.is_empty() || node.len() > 256 {
+        return Err(AppError::Validation(
+            "node must name a server or worker".into(),
+        ));
+    }
+    let query = LogQuery {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        after: params.after,
+        level: params.level,
+        search: params.q,
+        limit: params
+            .limit
+            .unwrap_or(LOG_DEFAULT_LIMIT)
+            .clamp(1, MAX_LIMIT),
+    };
+    let role = match params.role {
+        LogNodeRole::Server => NodeRole::Server,
+        LogNodeRole::Worker => NodeRole::Worker,
+    };
+    let answer = |answered: bool, page: LogPage| NodeLogsResponse {
+        role: params.role,
+        node: node.clone(),
+        answered,
+        lines: page.lines,
+        latest_seq: page.latest_seq,
+        oldest_seq: page.oldest_seq,
+        truncated: page.truncated,
+    };
+    if role == NodeRole::Server && node == state.config.server.id {
+        return Ok(Json(answer(true, ring().read(&query))));
+    }
+    let Some(client) = state.redis_client.as_deref() else {
+        return Ok(Json(answer(false, LogPage::default())));
+    };
+    let mut conn = client.get_multiplexed_async_connection().await?;
+    let body =
+        serde_json::to_string(&query).map_err(|e| AppError::Internal(format!("log query: {e}")))?;
+    let listeners: i64 = redis::cmd("PUBLISH")
+        .arg(channel(role, &node))
+        .arg(body)
+        .query_async(&mut conn)
+        .await?;
+    if listeners == 0 {
+        return Ok(Json(answer(false, LogPage::default())));
+    }
+    let key = reply_key(&query.request_id);
+    let started = std::time::Instant::now();
+    while started.elapsed() < LOG_ANSWER_WAIT {
+        tokio::time::sleep(LOG_ANSWER_POLL).await;
+        let reply: Option<String> = redis::cmd("GETDEL")
+            .arg(&key)
+            .query_async(&mut conn)
+            .await?;
+        if let Some(reply) = reply {
+            let page: LogPage = serde_json::from_str(&reply)
+                .map_err(|e| AppError::Internal(format!("{role:?} {node}'s log answer: {e}")))?;
+            return Ok(Json(answer(true, page)));
+        }
+    }
+    Ok(Json(answer(false, LogPage::default())))
 }
 
 #[utoipa::path(
