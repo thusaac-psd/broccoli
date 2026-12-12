@@ -354,7 +354,7 @@ mod tests {
             format!(
                 r#"{{"data":[{{"id":3,"title":"Spring Round","start_time":{at},
                 "end_time":{at},"is_public":true,"submissions_visible":false,
-                "show_compile_output":true,"show_participants_list":true,
+                "show_compile_output":true,"show_participants_list":true,"public_results":false,
                 "created_at":{at},"updated_at":{at},"phase":"running",
                 "timeline":{{"ends_at":{at},"paused_since":null,"closes_at":{at}}}}}],
                 "pagination":{{"page":1,"per_page":100,"total":1,"total_pages":1}}}}"#

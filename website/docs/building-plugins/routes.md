@@ -31,7 +31,7 @@ contest_type = "ioi"
 | Key | Meaning |
 | --- | --- |
 | `method`, `path`, `handler` | The HTTP method, the path pattern and the exported function that answers it. |
-| `access` | Who may call the route: `public`, `user` (the default) or `participant`. |
+| `access` | Who may call the route: `public`, `user` (the default), `participant` or `spectator`. |
 | `permission` | A permission the caller must hold, such as `contest:manage`. |
 | `contest` | The path parameter that names the contest the route acts on, written as it appears in `path`. |
 | `problem` | The path parameter that names a problem: one of the route's contest when it declares `contest`, else a standalone problem. |
@@ -39,7 +39,9 @@ contest_type = "ioi"
 
 A manifest that combines these keys in a way the server cannot enforce does not
 load, and `broccoli-dev plugin build` reports it: a `public` route that names a
-contest, a problem or a permission, `participant` without `contest`,
+contest, a problem or a permission, `participant` without `contest`, a
+`spectator` route that is not a `GET`, names no contest, or names a problem or
+a permission,
 `contest_type` without `contest`, a parameter missing from `path`, or an unknown
 key. A manifest that declares the same `method` and `path` twice does not load
 either, so a route's access is never replaced by a later declaration.
@@ -51,12 +53,43 @@ either, so a route's access is never replaced by a later declaration.
 | `public` | Anyone, signed in or not. Use it for routes that authenticate their own callers, like the print plugin's station endpoints. |
 | `user` | A signed-in user. |
 | `participant` | A signed-in user registered in the route's contest, or one holding `contest:manage`. |
+| `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. Only a `GET` route that names a contest and no problem or permission. |
 
 A request with an invalid, expired or stale access token is answered `401` on
 every route, `public` ones included, so the web client refreshes the token. A
 token is stale once the user's roles, password or account change after it was
 issued. Your handler therefore always sees the caller's current permissions in
 `req.auth`.
+
+### Spectators
+
+A `spectator` route is how a plugin shows a contest's results to people who
+cannot otherwise read the contest, such as the public scoreboard an organizer
+hands out at an onsite contest. The organizer switches it on per contest with
+**Public Results** in the contest's settings (`public_results`), and the web
+app serves the contest's `ranking.content` slot at
+`/public/contests/<id>/ranking` for anyone, signed in or not. While that is
+off, or before the contest is activated and after it is deactivated, a caller
+who cannot read the contest gets the same `404` as for any contest they cannot
+read.
+
+The server resolves a spectator's contest like any other, with
+`participant: false` and the contest's own phase, and with no `auth` when the
+caller is not signed in. What your handler shows them is up to you, exactly as
+for a signed-in viewer who is neither a participant nor staff: a scoreboard
+that is hidden during the contest or frozen near its end stays hidden or frozen
+for spectators too. Only declare `spectator` on a route whose answer you would
+show anyone who reads the contest; never on one that reads its problems.
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/standings"
+handler = "api_standings"
+access = "spectator"
+contest = "{contest_id}"
+contest_type = "icpc"
+```
 
 ## What the server checks
 

@@ -56,7 +56,7 @@ use crate::models::shared::PageWindow;
 use crate::services::config_issues::ConfigChecker;
 use crate::services::plugin_config::{ConfigChange, Reads, delete_configs_of_contest};
 use crate::state::AppState;
-use crate::utils::contest::find_contest;
+use crate::utils::contest::{find_contest, publishes_results};
 use crate::utils::soft_delete::SoftDeletable;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
@@ -118,6 +118,7 @@ pub async fn create_contest(
         submissions_visible: Set(payload.submissions_visible.unwrap_or(false)),
         show_compile_output: Set(payload.show_compile_output.unwrap_or(true)),
         show_participants_list: Set(payload.show_participants_list.unwrap_or(true)),
+        public_results: Set(payload.public_results.unwrap_or(false)),
         contest_type: Set(Some(payload.contest_type)),
         created_at: Set(now),
         updated_at: Set(now),
@@ -351,6 +352,35 @@ pub async fn get_contest(
 }
 #[utoipa::path(
     get,
+    path = "/{id}/spectate",
+    tag = "Contests",
+    operation_id = "spectateContest",
+    summary = "Read a contest that publishes its results, without signing in",
+    description = "Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = \"spectator\"`) needs to show them. Any other contest answers 404, whether or not it exists.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "The contest, without its description", body = ContestResponse),
+        (status = 404, description = "No such contest publishes its results (NOT_FOUND)", body = ErrorBody),
+    ),
+)]
+#[instrument(skip(state), fields(id))]
+pub async fn spectate_contest(
+    State(state): State<AppState>,
+    AppPath(id): AppPath<i32>,
+) -> Result<Json<ContestResponse>, AppError> {
+    let model = find_contest(&state.db, id).await?;
+    if !publishes_results(&model, state.clock.now()) {
+        return Err(AppError::NotFound("Contest not found".into()));
+    }
+    // A spectator reads the contest's results, never what it tells its
+    // contestants.
+    let mut response = contest_response(&state, model).await?;
+    response.description = String::new();
+    Ok(Json(response))
+}
+
+#[utoipa::path(
+    get,
     path = "/{id}/me",
     tag = "Contests",
     operation_id = "getContestMyInfo",
@@ -496,6 +526,9 @@ pub async fn update_contest(
     }
     if let Some(show_participants_list) = payload.show_participants_list {
         active.show_participants_list = Set(show_participants_list);
+    }
+    if let Some(public_results) = payload.public_results {
+        active.public_results = Set(public_results);
     }
     if let Some(contest_type) = payload.contest_type {
         active.contest_type = Set(Some(contest_type));
