@@ -505,12 +505,12 @@ function RankingStatus({ name, done }: { name: string; done: boolean }) {
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm">
       {done ? (
-        <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
       ) : (
-        <Circle className="h-4 w-4 text-muted-foreground" />
+        <Circle className="h-4 w-4 shrink-0 text-muted-foreground" />
       )}
       <span className="truncate font-medium">{name}</span>
-      <span className="ml-auto text-xs text-muted-foreground">
+      <span className="ml-auto shrink-0 whitespace-nowrap text-xs text-muted-foreground">
         {done
           ? t('codelink-bracket.ranking.done')
           : t('codelink-bracket.ranking.waiting')}

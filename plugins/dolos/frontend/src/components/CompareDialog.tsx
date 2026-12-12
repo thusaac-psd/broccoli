@@ -472,10 +472,12 @@ function CodePane({
     >
       <header className="flex items-center gap-2 border-b bg-muted/40 px-3 py-1.5">
         <span className="truncate text-sm font-medium">{title}</span>
-        <span className="text-xs text-muted-foreground">{language}</span>
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+          {language}
+        </span>
         <Link
           to={href}
-          className="ml-auto inline-flex items-center gap-1 text-xs text-primary hover:underline"
+          className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-primary hover:underline"
         >
           {t('dolos.compare.openSubmission')}
           <ExternalLink className="h-3 w-3" />

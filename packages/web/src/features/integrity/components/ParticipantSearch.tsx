@@ -125,7 +125,7 @@ export function ParticipantSearch({
                 }}
                 onMouseEnter={() => setHighlight(i)}
               >
-                <span className="font-medium">
+                <span className="min-w-0 truncate font-medium">
                   {person.display_name || person.username}
                 </span>
                 <span className="truncate text-xs text-muted-foreground">

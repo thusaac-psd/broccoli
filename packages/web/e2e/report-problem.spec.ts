@@ -133,8 +133,15 @@ test('the picture of a scrolled page shows what is in view', async ({
     route.fulfill({ json: { ...problem(1), content } }),
   );
   await page.goto('/contests/1/problems/1');
-  await page.getByText('Paragraph 100 of').scrollIntoViewIfNeeded();
-  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+  // The statement can be drawn again while the page settles, which takes
+  // the paragraph out of the document mid-scroll, so the scroll is tried
+  // until it holds.
+  await expect(async () => {
+    await page
+      .getByText('Paragraph 100 of')
+      .scrollIntoViewIfNeeded({ timeout: 2000 });
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+  }).toPass();
   await page.getByRole('button', { name: 'Get help' }).click();
   const preview = page
     .getByRole('dialog', { name: 'Report a technical problem' })

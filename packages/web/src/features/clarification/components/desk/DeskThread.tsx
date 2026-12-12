@@ -163,10 +163,10 @@ export function DeskThread({
         <span className="truncate font-medium">
           {c.author_name ?? t('clarification.contestant.askedByOther')}
         </span>
-        <span className="text-xs text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           <Timestamp value={c.created_at} format="time" />
         </span>
-        <span className="ml-auto flex items-center gap-2">
+        <span className="ml-auto flex shrink-0 items-center gap-2">
           {isQuestion && needsAnswer(c) && <WaitBadge clarification={c} />}
           {c.is_public ? (
             <Badge

@@ -143,7 +143,7 @@ export function PackageTable({
                     />
                   </button>
                   <div className="mt-0.5 flex min-w-0 items-center gap-2">
-                    <span className="sm:hidden">
+                    <span className="shrink-0 sm:hidden">
                       <StageBadge entry={entry} />
                     </span>
                     <span className="min-w-0 truncate text-xs text-muted-foreground">
