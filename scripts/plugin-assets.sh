@@ -59,11 +59,15 @@ case "${1:-}" in
     ;;
   pack)
     file="${2:?pack needs a file}"
-    if [[ -z "$(outputs | head -zn1 | tr -d '\0')" ]]; then
+    list="$(mktemp)"
+    trap 'rm -f "${list}"' EXIT
+    # grep exits 1 when nothing is left, which the size check below reports.
+    outputs > "${list}" || true
+    if [[ ! -s "${list}" ]]; then
       echo "error: no plugin build output; run scripts/build-plugins.sh first" >&2
       exit 1
     fi
-    outputs | tar --null -T - -czf "${file}"
+    tar --null -T "${list}" -czf "${file}"
     ;;
   unpack)
     file="${2:?unpack needs a file}"
