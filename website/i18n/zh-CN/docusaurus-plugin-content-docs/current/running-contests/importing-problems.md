@@ -54,9 +54,10 @@ Polygon 的标准包不含生成器产生的测试点，也不含任何测试点
 | testlib 检查器（Polygon） | `testlib` 检查器格式，以检查器和 `testlib.h` 作为源文件 |
 | 没有检查器 | Polygon 和 CMS 使用 `tokens`，ICPC 使用 `tokens-case-insensitive`，除非题目区分大小写 |
 | ICPC 浮点误差 | `tokens-float`，误差写入标准检查器的设置 |
-| 交互器或 CMS 管理器 | `communication` 题目类型，管理器由题目包编译 |
+| CMS 管理器 | `communication`（通信题）题目类型，管理器由题目包编译 |
+| testlib 交互器（Polygon） | `interactive`（交互题）题目类型，以交互器和 `testlib.h` 作为管理程序源文件，按 testlib 交互器运行 |
 | 评测库、桩程序及其头文件 | 与选手程序一起编译的附加文件 |
 | LaTeX 或 Markdown 题面 | Markdown 题面，图片作为附件 |
 | 仅有 PDF 题面 | PDF 作为附件，并在题面中链接 |
 
-Polygon 的交互器是为 testlib 编写的，而这里的管理器从标准输入读取测试数据，通过作为参数传入的通道交互，并输出 0 到 1 之间的分数。这类题目导入时会带有警告，其交互器需要在编辑器中修改。
+Polygon 的交互器在这里的运行方式与 Polygon 相同：**管理程序协议**设为 testlib 交互器，由一个选手进程通过标准输入输出与之交互。如果题目包还带有检查器，以交互器自身的结果为准，请确认交互器会判断答案正误。

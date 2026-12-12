@@ -21,7 +21,6 @@
 'problem-importers.note.subtasks' = "{count} 个测试组将导入为子任务。"
 'problem-importers.note.groupDependencies' = "原题部分子任务存在依赖关系，导入后各子任务独立计分，请核对分数。"
 'problem-importers.note.graderLanguage' = "无法识别 {file} 的语言，未导入。"
-'problem-importers.note.interactorProtocol' = "交互器 {file} 基于 testlib，与本平台的交互方式不同（从标准输入读取数据、通过参数传入的管道交互、输出 0 到 1 的得分），请改写后重新导入。"
 'problem-importers.note.interactorChecker' = "Polygon 还会用检查器检查交互器的输出；本平台只看交互器的结果，请确认交互器会判断答案正误。"
 'problem-importers.note.noTestlib' = "缺少检查器需要的 testlib.h，请在检查器源文件中补充。"
 'problem-importers.note.checker' = "{name} 将作为 testlib 检查器使用。"

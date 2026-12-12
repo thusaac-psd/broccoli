@@ -427,7 +427,7 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
     };
     let interactor = source_of(assets.and_then(|a| child(a, "interactor")));
     if let Some((path, _)) = interactor {
-        plan.problem_type = Some(stack::COMMUNICATION.into());
+        plan.problem_type = Some(stack::INTERACTIVE.into());
         let mut sources = vec![PackageFile {
             path: path.clone(),
             filename: basename(&path).to_string(),
@@ -445,17 +445,9 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
             Communication {
                 processes: 1,
                 fifo_args: false,
+                testlib: true,
             },
         ));
-        plan.notes.push(
-            error(
-                "interactorProtocol",
-                format!(
-                    "The interactor {path} talks to solutions the testlib way; the manager here reads the test on standard input, talks over the channels it is given as arguments and prints a score from 0 to 1, so port it and import the package again"
-                ),
-            )
-            .with("file", &path),
-        );
         if assets.and_then(|a| child(a, "checker")).is_some() {
             plan.notes.push(warning(
                 "interactorChecker",
@@ -861,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn a_testlib_interactor_is_planned_but_cannot_be_imported() {
+    fn a_testlib_interactor_imports_as_an_interactive_problem() {
         let xml = XML.replace(
             "<checker name",
             "<interactor><source path=\"files/interactor.cpp\" type=\"cpp.g++17\"/></interactor><checker name",
@@ -870,7 +862,7 @@ mod tests {
         files[0] = ("problem.xml", Box::leak(xml.into_boxed_str()));
         files.push(("files/interactor.cpp", "// interactor"));
         let plan = analyze(&input(&files));
-        assert_eq!(plan.problem_type.as_deref(), Some("communication"));
+        assert_eq!(plan.problem_type.as_deref(), Some("interactive"));
         assert!(plan.checker_source.is_empty());
         let config = plan
             .configs
@@ -878,13 +870,17 @@ mod tests {
             .find(|c| c.plugin == "communication-evaluator")
             .expect("the interactor's settings");
         assert_eq!(config.config["communication_mode"], "redirect");
-        // The manager speaks another protocol than a testlib interactor, so
-        // the problem would judge nothing until someone ports it.
+        assert_eq!(config.config["num_processes"], 1);
+        // The interactor runs as it does on Polygon, so nothing keeps the
+        // package from importing.
+        assert_eq!(config.config["manager_protocol"], "testlib");
         assert!(
-            plan.notes
+            !plan
+                .notes
                 .iter()
-                .any(|n| n.key == "problem-importers.note.interactorProtocol"
-                    && n.level == PackageNoteLevel::Error)
+                .any(|n| n.level == PackageNoteLevel::Error),
+            "{:?}",
+            plan.notes
         );
         assert_eq!(
             config.config["manager_sources"][0]["hash"]["$package_blob"],

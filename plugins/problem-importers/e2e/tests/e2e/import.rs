@@ -181,10 +181,10 @@ async fn a_polygon_package_imports_with_its_checker_and_subtasks() {
     );
 }
 
-/// A testlib interactor would judge nothing until someone ported it, so the
-/// package is refused rather than imported as a problem that cannot judge.
+/// A testlib interactor runs as it does on Polygon, so the package imports as
+/// an interactive problem judged by the communication evaluator.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_polygon_interactor_is_refused_until_it_is_ported() {
+async fn a_polygon_interactor_imports_as_an_interactive_problem() {
     let app = E2eTestApp::start(crate::common::stack()).await;
     let token = admin(&app).await;
     let preview = stage(
@@ -196,20 +196,28 @@ async fn a_polygon_interactor_is_refused_until_it_is_ported() {
         ),
     )
     .await;
-    assert_eq!(preview["importable"], false, "{preview}");
-    assert!(
-        note_keys(&preview).contains(&"problem-importers.note.interactorProtocol".to_string()),
-        "{preview}"
+    let problem = import(&app, &token, &preview).await;
+    assert_eq!(problem["problem_type"], "interactive");
+    let settings = config(
+        &app,
+        &token,
+        &problem,
+        "communication-evaluator",
+        "communication",
+    )
+    .await;
+    assert_eq!(settings["manager_protocol"], "testlib", "{settings}");
+    assert_eq!(settings["num_processes"], 1, "{settings}");
+    assert_eq!(
+        settings["manager_sources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["filename"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["interactor.cpp", "testlib.h"],
+        "{settings}"
     );
-    let started = app
-        .post_with_token(
-            &routes::problem_package_import(preview["package"].as_str().unwrap()),
-            &json!({"default_contest_type": "icpc"}),
-            &token,
-        )
-        .await;
-    let res = app.settle_import(started, &token).await;
-    assert_eq!(res.status, 400, "{}", res.text);
 }
 
 #[tokio::test(flavor = "multi_thread")]

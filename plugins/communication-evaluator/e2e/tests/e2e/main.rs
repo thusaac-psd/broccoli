@@ -13,3 +13,4 @@ mod common {
 
 mod corpus;
 mod identifier_text;
+mod registration;
