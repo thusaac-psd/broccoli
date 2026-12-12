@@ -872,6 +872,7 @@ mod tests {
             submissions_visible,
             show_compile_output: true,
             show_participants_list: true,
+            public_results: false,
             contest_type: None,
             pauses: Default::default(),
             latest_lag_ms: 0,
@@ -2111,6 +2112,7 @@ mod tests {
             submissions_visible: Set(false),
             show_compile_output: Set(true),
             show_participants_list: Set(true),
+            public_results: Set(false),
             created_at: Set(now),
             updated_at: Set(now),
             ..Default::default()

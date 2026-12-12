@@ -2073,6 +2073,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/spectate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contest that publishes its results, without signing in
+     * @description Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = "spectator"`) needs to show them. Any other contest answers 404, whether or not it exists.
+     */
+    get: operations['spectateContest'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/submissions': {
     parameters: {
       query?: never;
@@ -4556,6 +4576,14 @@ export interface components {
       /** @description Where the contest is now, on the server's clock. */
       phase: components['schemas']['ContestPhase'];
       plugin_outage?: components['schemas']['PluginOutage'] | null;
+      /**
+       * @description Whether anyone, signed in or not, may read the contest's results:
+       *     its title, clock and every plugin route declared with
+       *     `access = "spectator"`, such as a scoreboard. The plugin still decides
+       *     what such a route shows, a frozen or private board included.
+       * @example false
+       */
+      public_results: boolean;
       /** @example true */
       show_compile_output: boolean;
       /** @example true */
@@ -4745,6 +4773,14 @@ export interface components {
        */
       phase: components['schemas']['ContestPhase'];
       plugin_outage?: components['schemas']['PluginOutage'] | null;
+      /**
+       * @description Whether anyone, signed in or not, may read the contest's results:
+       *     its title, clock and every plugin route declared with
+       *     `access = "spectator"`, such as a scoreboard. The plugin still decides
+       *     what such a route shows, a frozen or private board included.
+       * @example false
+       */
+      public_results: boolean;
       /** @example true */
       show_compile_output: boolean;
       /** @example true */
@@ -4979,6 +5015,11 @@ export interface components {
       end_time: string;
       /** @example true */
       is_public: boolean;
+      /**
+       * @description Default false: see `ContestResponse::public_results`.
+       * @example false
+       */
+      public_results?: boolean | null;
       /** @example true */
       show_compile_output?: boolean | null;
       /** @example true */
@@ -6947,7 +6988,7 @@ export interface components {
      * @description The `access` key of a route.
      * @enum {string}
      */
-    RouteAccessLevel: 'public' | 'user' | 'participant';
+    RouteAccessLevel: 'public' | 'user' | 'participant' | 'spectator';
     /**
      * @description A `[server.routes.list]` table: the route's answer is a JSON object whose
      *     `field` holds every row of a list, in order, and the host serves each
@@ -8010,6 +8051,11 @@ export interface components {
       end_time?: string | null;
       /** @example false */
       is_public?: boolean | null;
+      /**
+       * @description See `ContestResponse::public_results`.
+       * @example false
+       */
+      public_results?: boolean | null;
       /** @example true */
       show_compile_output?: boolean | null;
       /** @example true */
@@ -15536,6 +15582,38 @@ export interface operations {
       };
       /** @description The contest is not paused (CONTEST_NOT_PAUSED) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  spectateContest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest, without its description */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestResponse'];
+        };
+      };
+      /** @description No such contest publishes its results (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };
