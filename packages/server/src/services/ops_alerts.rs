@@ -4,8 +4,12 @@
 //! alerts. The thresholds are the defaults a contest of thousands needs; a
 //! verdict a contestant waits minutes for is already an incident.
 
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
 use crate::models::system::{AlertKind, AlertSeverity, FleetIntake, OpsAlert};
 use crate::services::ops_pulse::Minute;
+use crate::services::waiting_questions::Waiting;
 
 /// The 95th percentile verdict wait, in seconds, that warns, and that is
 /// critical.
@@ -25,6 +29,9 @@ pub const UNREACHABLE_CRITICAL: u64 = 20;
 /// backlog) that warns.
 pub const BEHIND_MINUTES: usize = 5;
 pub const BEHIND_GROWTH: u64 = 30;
+/// Seconds a question may wait on a judge before it is overdue and the
+/// alert critical.
+pub const QUESTION_OVERDUE_SECS: f64 = 15.0 * 60.0;
 
 /// What [`assess`] reads.
 #[derive(Debug, Clone, Default)]
@@ -52,6 +59,10 @@ pub struct Inputs<'a> {
     /// errors, recently.
     pub unreachable_users: u64,
     pub open_reports: u64,
+    /// When the latest open report arrived.
+    pub newest_report_at: Option<DateTime<Utc>>,
+    /// The questions waiting on a judge.
+    pub questions: Waiting,
 }
 
 /// The alerts `inputs` call for, critical first, each kind at most once.
@@ -62,9 +73,12 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
     let mut push = |kind, severity, count: Option<u64>, seconds: Option<f64>| {
         alerts.push(OpsAlert {
             kind,
+            topic: kind.topic(),
             severity,
             count,
             seconds,
+            newest_at: None,
+            contest_id: None,
         });
     };
 
@@ -166,9 +180,77 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
             Some(inputs.open_reports),
             None,
         );
+        if let Some(alert) = alerts.last_mut() {
+            alert.newest_at = inputs.newest_report_at;
+        }
+    }
+    let questions = &inputs.questions;
+    if questions.count > 0 {
+        let severity = if questions.oldest_secs.unwrap_or(0.0) >= QUESTION_OVERDUE_SECS {
+            Critical
+        } else {
+            Warning
+        };
+        alerts.push(OpsAlert {
+            kind: K::QuestionsWaiting,
+            topic: K::QuestionsWaiting.topic(),
+            severity,
+            count: Some(questions.count),
+            seconds: questions.oldest_secs,
+            newest_at: questions.newest_at,
+            contest_id: questions.contest_id,
+        });
     }
     alerts.sort_by_key(|a| a.severity);
     alerts
+}
+
+/// The alerts of `alerts` a viewer holding the permissions `holds` answers
+/// for may see (`AlertTopic::permission`).
+pub fn for_viewer(alerts: Vec<OpsAlert>, holds: impl Fn(&str) -> bool) -> Vec<OpsAlert> {
+    alerts
+        .into_iter()
+        .filter(|a| holds(a.topic.permission()))
+        .collect()
+}
+
+/// What a check of the alerts remembers of one, to tell news by
+/// ([`news`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    pub kind: AlertKind,
+    pub severity: AlertSeverity,
+    pub newest_at: Option<DateTime<Utc>>,
+}
+
+impl From<&OpsAlert> for Seen {
+    fn from(alert: &OpsAlert) -> Self {
+        Self {
+            kind: alert.kind,
+            severity: alert.severity,
+            newest_at: alert.newest_at,
+        }
+    }
+}
+
+/// The alerts of `now` that are news after `before`: raised since, turned
+/// critical since, or with something sent since (a later `newest_at`, such
+/// as another question while questions already wait). The browsers tell
+/// news by the same rule (`features/ops/alerts.ts`, `newAlerts`).
+pub fn news<'a>(before: &[Seen], now: &'a [OpsAlert]) -> Vec<&'a OpsAlert> {
+    now.iter()
+        .filter(|alert| {
+            before
+                .iter()
+                .find(|seen| seen.kind == alert.kind)
+                .is_none_or(|seen| {
+                    alert.severity < seen.severity
+                        || alert
+                            .newest_at
+                            .is_some_and(|at| seen.newest_at.is_none_or(|was| at > was))
+                })
+        })
+        .collect()
 }
 
 /// Submitted minus judged over the last [`BEHIND_MINUTES`] complete minutes
@@ -274,9 +356,12 @@ mod tests {
             assess(&behind),
             [OpsAlert {
                 kind: AlertKind::FallingBehind,
+                topic: crate::models::system::AlertTopic::System,
                 severity: AlertSeverity::Warning,
                 count: Some(50),
                 seconds: None,
+                newest_at: None,
+                contest_id: None,
             }]
         );
         assert!(
@@ -323,6 +408,95 @@ mod tests {
             at(UNREACHABLE_CRITICAL),
             [(AlertKind::ContestantsDisconnected, AlertSeverity::Critical)]
         );
+    }
+
+    #[test]
+    fn waiting_questions_alert_judges_and_turn_critical_when_overdue() {
+        let at = |oldest: f64| {
+            assess(&Inputs {
+                questions: Waiting {
+                    count: 2,
+                    oldest_secs: Some(oldest),
+                    newest_at: Some(chrono::DateTime::UNIX_EPOCH),
+                    contest_id: Some(4),
+                },
+                ..Default::default()
+            })
+        };
+        let alerts = at(60.0);
+        assert_eq!(
+            kinds(&alerts),
+            [(AlertKind::QuestionsWaiting, AlertSeverity::Warning)]
+        );
+        assert_eq!(alerts[0].contest_id, Some(4));
+        assert_eq!(alerts[0].newest_at, Some(chrono::DateTime::UNIX_EPOCH));
+        assert_eq!(
+            kinds(&at(QUESTION_OVERDUE_SECS)),
+            [(AlertKind::QuestionsWaiting, AlertSeverity::Critical)]
+        );
+        assert!(assess(&Inputs::default()).is_empty());
+    }
+
+    #[test]
+    fn a_viewer_sees_only_the_alerts_their_permissions_answer_for() {
+        use broccoli_server_sdk::permissions as perm;
+        let alerts = assess(&Inputs {
+            open_reports: 1,
+            questions: Waiting {
+                count: 1,
+                oldest_secs: Some(1.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let judge = for_viewer(alerts.clone(), |p| p == perm::CONTEST_MANAGE);
+        assert_eq!(
+            kinds(&judge),
+            [(AlertKind::QuestionsWaiting, AlertSeverity::Warning)]
+        );
+        let ops = for_viewer(alerts, |p| p == perm::SYSTEM_VIEW);
+        assert_eq!(
+            kinds(&ops),
+            [(AlertKind::TechnicalReports, AlertSeverity::Warning)]
+        );
+    }
+
+    #[test]
+    fn news_is_a_new_kind_an_escalation_or_something_sent_since() {
+        let t = |secs| chrono::DateTime::from_timestamp(secs, 0);
+        let alert = |kind: AlertKind, severity, newest_at| OpsAlert {
+            kind,
+            topic: kind.topic(),
+            severity,
+            count: Some(1),
+            seconds: None,
+            newest_at,
+            contest_id: None,
+        };
+        let q = AlertKind::QuestionsWaiting;
+        let before = [Seen {
+            kind: q,
+            severity: AlertSeverity::Warning,
+            newest_at: t(100),
+        }];
+        let count = |now: &[OpsAlert]| news(&before, now).len();
+        assert_eq!(count(&[alert(q, AlertSeverity::Warning, t(100))]), 0);
+        assert_eq!(
+            count(&[alert(q, AlertSeverity::Warning, t(50))]),
+            0,
+            "the latest question answered leaves an older one: not news"
+        );
+        assert_eq!(count(&[alert(q, AlertSeverity::Warning, t(200))]), 1);
+        assert_eq!(count(&[alert(q, AlertSeverity::Critical, t(100))]), 1);
+        assert_eq!(
+            count(&[alert(AlertKind::DeadLetters, AlertSeverity::Warning, None)]),
+            1
+        );
+        let calmer = [Seen {
+            severity: AlertSeverity::Critical,
+            ..before[0].clone()
+        }];
+        assert!(news(&calmer, &[alert(q, AlertSeverity::Warning, t(100))]).is_empty());
     }
 
     #[test]

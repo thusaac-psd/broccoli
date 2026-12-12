@@ -1,4 +1,5 @@
 pub mod account_activity;
+pub mod alert_channels;
 pub mod auth_tokens;
 pub mod batch_table;
 pub(crate) mod batch_wait;
@@ -32,6 +33,7 @@ pub mod submission_dispatch;
 pub mod submission_feedback;
 pub(crate) mod test_data;
 pub mod user_accounts;
+pub mod waiting_questions;
 pub mod window_quota;
 pub mod windowed_session;
 pub mod worker_sightings;

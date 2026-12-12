@@ -31,6 +31,7 @@ decides the alerts, so every admin sees the same list.
 | System errors | System errors in the last 15 minutes; critical at 10. |
 | Contestants could not reach the server | Browsers that lost the server in the last 10 minutes. |
 | Technical problem reports are waiting | Contestants reported a problem themselves. |
+| Questions waiting for an answer | Contestants' Q&A questions no judge has answered yet, in every active contest, with how long the oldest has waited. Critical at 15 minutes. |
 
 The alert count also shows in the sidebar next to **Operations** and in the
 browser tab's title, on every page of the app.
@@ -41,6 +42,31 @@ Open **Alerts** at the top of the page to have this browser play a tone, show
 a desktop notification, or both, when a new alert appears. The choice is kept
 per browser, so the laptop on the operations desk can beep while your phone
 stays quiet. It works on any page of the app while the app is open.
+
+An alert counts as new when it appears, when it turns critical, and when
+something new arrives behind it: another question while questions already
+wait, or another technical report.
+
+Judges, who don't see the Operations page, get the same alerts for the
+questions waiting: the **Alerts** menu is also at the top of a contest's Q&A
+desk, and the count shows in the tab title on every page.
+
+### Posting alerts to a WeCom group
+
+System admins can have the server post new alerts to WeCom (企业微信) group
+bots, so the people running a venue hear of them on their phones with no
+Broccoli page open. In WeCom, add a group bot to the group and copy its
+webhook address. Then open **Group bots** at the top of the Operations page,
+add the bot, and choose what it takes:
+
+- **System alerts** for the operators' group: workers, judging, servers and
+  what contestants' browsers ran into or reported.
+- **Q&A** for the judges' and setters' group: the questions waiting.
+
+A group can take both. Each bot's messages are in the language you choose for
+it. Use **Test** to check that the server can reach WeCom: the server posts
+from its own network, so on a lab network with no internet access nothing
+reaches the group, while the alerts in the app work as before.
 
 Desktop notifications need the site to be served over HTTPS. On a contest
 network served over plain HTTP, use the tone; the tab title still shows the

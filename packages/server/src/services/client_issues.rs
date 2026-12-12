@@ -213,6 +213,8 @@ pub struct Recent {
     /// Users who ran into any issue recently (reports aside), each once.
     pub users: i64,
     pub open_reports: i64,
+    /// When the latest open report arrived.
+    pub newest_report_at: Option<DateTime<Utc>>,
 }
 
 pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
@@ -239,6 +241,10 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
                          WHERE kind = 'report' AND resolved_at IS NULL \
                            AND first_at >= NOW() - interval '{OPEN_REPORT_HOURS} hours')::bigint \
                             AS open_reports, \
+                        (SELECT MAX(last_at) FROM client_issue \
+                         WHERE kind = 'report' AND resolved_at IS NULL \
+                           AND first_at >= NOW() - interval '{OPEN_REPORT_HOURS} hours') \
+                            AS newest_report_at, \
                         (SELECT COUNT(DISTINCT user_id) FROM client_issue \
                          WHERE kind IN ('connection_lost', 'request_failed') \
                            AND last_at >= NOW() - interval '{RECENT_MINUTES} minutes')::bigint \
@@ -256,6 +262,7 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
         unreachable_users: counts.try_get("", "unreachable_users")?,
         users: counts.try_get("", "users")?,
         open_reports: counts.try_get("", "open_reports")?,
+        newest_report_at: counts.try_get("", "newest_report_at")?,
     })
 }
 

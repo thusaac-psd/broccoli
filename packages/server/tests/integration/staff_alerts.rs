@@ -1,0 +1,222 @@
+//! The staff alerts every staff member's browser watches (`GET /alerts`),
+//! each covering what the caller's permissions answer for, and the chat
+//! group bots they are pushed to (`/admin/alert-channels`).
+
+use crate::common::{TestApp, routes};
+use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use serde_json::{Value, json};
+
+const ALERTS: &str = "/api/v1/alerts";
+const CHANNELS: &str = "/api/v1/admin/alert-channels";
+
+fn kinds(body: &Value) -> Vec<String> {
+    body["alerts"]
+        .as_array()
+        .expect("alerts")
+        .iter()
+        .map(|a| a["kind"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn waiting(body: &Value) -> Option<&Value> {
+    body["alerts"]
+        .as_array()
+        .expect("alerts")
+        .iter()
+        .find(|a| a["kind"] == "questions_waiting")
+}
+
+#[tokio::test]
+async fn a_question_alerts_judges_until_answered_and_again_on_a_follow_up() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("alerts_admin", "pass1234", "admin")
+        .await;
+    let judge = app
+        .create_user_with_role("alerts_judge", "pass1234", "judge")
+        .await;
+    let asker = app
+        .create_user_with_role("alerts_asker", "pass1234", "contestant")
+        .await;
+    let cid = app.create_contest(&admin, "Alerts", true, false).await;
+    app.register_for_contest(cid, &asker).await;
+
+    let res = app.get_with_token(ALERTS, &asker).await;
+    assert_eq!(res.status, 403, "a contestant is told of no alert");
+    let res = app.get_with_token(ALERTS, &judge).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(kinds(&res.body).is_empty(), "{}", res.text);
+
+    let asked = app
+        .post_with_token(
+            &routes::contest_clarifications(cid),
+            &json!({"content": "Is N <= 1000?", "clarification_type": "question"}),
+            &asker,
+        )
+        .await;
+    assert_eq!(asked.status, 201, "{}", asked.text);
+    let clar_id = asked.id();
+
+    let res = app.get_with_token(ALERTS, &judge).await;
+    assert_eq!(
+        kinds(&res.body),
+        ["questions_waiting"],
+        "a judge sees the questions and nothing of the platform: {}",
+        res.text
+    );
+    let alert = waiting(&res.body).unwrap();
+    assert_eq!(alert["count"], 1);
+    assert_eq!(alert["contest_id"], cid);
+    assert_eq!(alert["topic"], "questions");
+    assert_eq!(alert["severity"], "warning");
+    let first_at = alert["newest_at"].as_str().unwrap().to_string();
+
+    let overview = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
+    assert!(
+        waiting(&overview.body).is_some(),
+        "the operations view carries it too: {}",
+        overview.text
+    );
+
+    let res = app
+        .post_with_token(
+            &routes::contest_clarification_reply(cid, clar_id),
+            &json!({"content": "Yes.", "is_public": false}),
+            &judge,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let res = app.get_with_token(ALERTS, &judge).await;
+    assert!(waiting(&res.body).is_none(), "answered: {}", res.text);
+
+    let res = app
+        .post_with_token(
+            &routes::contest_clarification_reply(cid, clar_id),
+            &json!({"content": "And M?", "is_public": false}),
+            &asker,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let res = app.get_with_token(ALERTS, &judge).await;
+    let alert = waiting(&res.body).expect("the follow-up waits");
+    assert_eq!(alert["count"], 1);
+    assert!(
+        alert["newest_at"].as_str().unwrap() > first_at.as_str(),
+        "it waits since the follow-up: {}",
+        res.text
+    );
+}
+
+#[tokio::test]
+async fn a_deactivated_contests_questions_raise_nothing() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("alerts_admin2", "pass1234", "admin")
+        .await;
+    let asker = app
+        .create_user_with_role("alerts_asker2", "pass1234", "contestant")
+        .await;
+    let cid = app.create_contest(&admin, "Old", true, false).await;
+    app.register_for_contest(cid, &asker).await;
+    let asked = app
+        .post_with_token(
+            &routes::contest_clarifications(cid),
+            &json!({"content": "Still there?", "clarification_type": "question"}),
+            &asker,
+        )
+        .await;
+    assert_eq!(asked.status, 201, "{}", asked.text);
+    app.db
+        .execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "UPDATE contest SET end_time = '2021-01-01Z', \
+                 deactivate_time = '2021-01-02Z' WHERE id = {cid}"
+            ),
+        ))
+        .await
+        .unwrap();
+    let res = app.get_with_token(ALERTS, &admin).await;
+    assert!(waiting(&res.body).is_none(), "{}", res.text);
+}
+
+#[tokio::test]
+async fn system_admins_manage_group_bots_and_never_read_a_key_back() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("channels_admin", "pass1234", "admin")
+        .await;
+    let judge = app
+        .create_user_with_role("channels_judge", "pass1234", "judge")
+        .await;
+    assert_eq!(app.get_with_token(CHANNELS, &judge).await.status, 403);
+
+    let res = app
+        .post_with_token(
+            CHANNELS,
+            &json!({
+                "name": "运维群",
+                "webhook_url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret-abcd",
+                "system_alerts": true,
+                "question_alerts": false,
+                "locale": "xx-nowhere",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 400, "a locale no pack serves: {}", res.text);
+    let res = app
+        .post_with_token(
+            CHANNELS,
+            &json!({
+                "name": "x",
+                "webhook_url": "not a url",
+                "system_alerts": true,
+                "question_alerts": false,
+                "locale": "en",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+
+    // This app serves no language pack, so the channel is stored as one
+    // would be in a served locale.
+    app.db
+        .execute_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "INSERT INTO alert_channel \
+             (name, webhook_url, system_alerts, question_alerts, locale, created_at) \
+             VALUES ('运维群', 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=secret-abcd', \
+                     true, false, 'zh-CN', NOW())"
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    let res = app.get_with_token(CHANNELS, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(!res.text.contains("secret"), "{}", res.text);
+    let channel = &res.body[0];
+    assert_eq!(channel["webhook"], "https://qyapi.weixin.qq.com/…abcd");
+    let id = channel["id"].as_i64().unwrap();
+    let one = format!("{CHANNELS}/{id}");
+
+    let res = app
+        .patch_with_token(&one, &json!({"system_alerts": false}), &admin)
+        .await;
+    assert_eq!(res.status, 400, "a channel takes some topic: {}", res.text);
+    let res = app
+        .patch_with_token(
+            &one,
+            &json!({"question_alerts": true, "name": "答疑群"}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["question_alerts"], true);
+    assert_eq!(res.body["system_alerts"], true);
+    assert_eq!(res.body["name"], "答疑群");
+
+    assert_eq!(app.delete_with_token(&one, &admin).await.status, 204);
+    assert_eq!(app.delete_with_token(&one, &admin).await.status, 404);
+}

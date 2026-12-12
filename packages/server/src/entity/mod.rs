@@ -1,5 +1,7 @@
 pub mod account_event;
 pub mod additional_file;
+pub mod alert_channel;
+pub mod alert_delivery;
 pub mod auth_session;
 pub mod clarification;
 pub mod clarification_reply;

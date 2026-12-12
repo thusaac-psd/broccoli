@@ -536,6 +536,10 @@ mod grants {
     /// roles, other plugins' host-held state, and host machinery.
     const HIDDEN: &[&str] = &[
         "account_event",
+        // Staff alert channels hold webhook secrets; their delivery state is
+        // host machinery.
+        "alert_channel",
+        "alert_delivery",
         "auth_session",
         "clarification_template",
         "blob_data",

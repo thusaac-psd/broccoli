@@ -403,6 +403,7 @@ impl ServerRuntime {
         // and retry plugins that failed to load here.
         tokio::spawn(crate::plugin_lifecycle::run(state.clone()));
         tokio::spawn(crate::plugin_lifecycle::heartbeat(state.clone()));
+        tokio::spawn(crate::services::alert_channels::run(state.clone()));
 
         // Boot-time orphan recovery: a restart leaves this server's in-flight
         // submissions/judgements/code-runs tagged with our own `server_id`,
