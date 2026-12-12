@@ -815,3 +815,172 @@ pub fn validate_update_contest_problem(req: &UpdateContestProblemRequest) -> Res
     }
     validate_optional_position(req.position)
 }
+
+/// The most participants one batch change reaches: a whole roster.
+pub const PARTICIPANT_BATCH_MAX: usize = BULK_ENROLL_USERNAMES_MAX;
+
+/// Who a batch change reaches.
+#[derive(Clone, Debug, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(tag = "by", rename_all = "snake_case")]
+pub enum ParticipantBatchTargets {
+    /// Users by username, as pasted from a list or a CSV column.
+    Usernames { usernames: Vec<String> },
+    /// Users by id, as picked in the roster.
+    UserIds { user_ids: Vec<i32> },
+    /// Everyone the roster search finds: for an enrolment, every active
+    /// account whose username or display name contains `search` (which must
+    /// not be blank); for any other action, every participant whose
+    /// username, display name, room or seat contains it (blank: everyone).
+    Search { search: String },
+}
+
+/// What a batch change does to each participant it reaches.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ParticipantBatchAction {
+    /// Enrol them in the contest.
+    Enroll,
+    /// Remove them from the contest. A participant who has submitted or run
+    /// code in it, or whose own time was changed, is kept: removing them
+    /// would erase their results and their time log.
+    Unenroll,
+    /// Set where they sit, room and seat alike. A blank field clears it.
+    SetSeat {
+        room: Option<String>,
+        seat: Option<String>,
+    },
+    /// Move them to a room, keeping their seats. A blank room clears it.
+    MoveRoom { room: Option<String> },
+}
+
+/// A batch change, previewed with `dry_run` or applied.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct ParticipantBatchRequest {
+    pub targets: ParticipantBatchTargets,
+    pub action: ParticipantBatchAction,
+    /// Only work out what the change would do, and change nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Whether to only preview an undo.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct UndoParticipantBatchRequest {
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Where an enrolled participant sits.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ParticipantPlacement {
+    #[schema(example = "Hall B")]
+    pub room: Option<String>,
+    #[schema(example = "B12")]
+    pub seat: Option<String>,
+}
+
+/// A user a batch change reached.
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema)]
+pub struct ParticipantBatchUser {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+}
+
+/// One participant a batch change changes: `before` and `after` are where
+/// they sit, `None` when they are not enrolled.
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema)]
+pub struct ParticipantBatchChange {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+    pub before: Option<ParticipantPlacement>,
+    pub after: Option<ParticipantPlacement>,
+}
+
+/// Why a batch change leaves a participant it reached as they are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticipantBatchKeptReason {
+    /// A seat change for someone not enrolled.
+    NotEnrolled,
+    /// An unenrolment of someone who submitted or ran code in the contest,
+    /// or whose own time was changed.
+    HasActivity,
+    /// An enrolment of a deleted account.
+    AccountDeleted,
+    /// An undone unenrolment of someone enrolled again since.
+    AlreadyEnrolled,
+}
+
+/// A participant a batch change reached but leaves as they are, and why.
+#[derive(Clone, Debug, Serialize, utoipa::ToSchema)]
+pub struct ParticipantBatchKept {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+    pub reason: ParticipantBatchKeptReason,
+}
+
+/// What a batch change does (with `dry_run`) or did.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ParticipantBatchResponse {
+    /// Whether the change was made; `false` for a preview.
+    pub applied: bool,
+    /// The batch, when it was applied and changed anyone: undo it by this id.
+    pub batch_id: Option<i64>,
+    /// Every participant it changes, with where they sit before and after.
+    pub changes: Vec<ParticipantBatchChange>,
+    /// Everyone it reached who is already as it would leave them.
+    pub unchanged: Vec<ParticipantBatchUser>,
+    /// Everyone it reached but leaves as they are, and why.
+    pub kept: Vec<ParticipantBatchKept>,
+    /// Usernames that name no active account, in request order.
+    pub not_found: Vec<String>,
+}
+
+/// One batch change in a contest's history.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ParticipantBatchSummary {
+    pub id: i64,
+    /// What it did; `None` for an undo, which names its batch in `undoes`.
+    pub action: Option<ParticipantBatchAction>,
+    pub changed: i32,
+    pub actor_username: Option<String>,
+    pub undoes: Option<i64>,
+    pub undone_by: Option<i64>,
+    /// Whether it can still be undone: it changed someone and was not undone.
+    pub can_undo: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ParticipantBatchListResponse {
+    pub data: Vec<ParticipantBatchSummary>,
+    pub pagination: broccoli_api_types::shared::Pagination,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ParticipantBatchQuery {
+    #[param(example = 1)]
+    pub page: Option<u64>,
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+}
+
+/// The action with its room and seat as stored: trimmed, `None` when blank.
+pub fn normalize_batch_action(
+    action: ParticipantBatchAction,
+) -> Result<ParticipantBatchAction, AppError> {
+    Ok(match action {
+        ParticipantBatchAction::SetSeat { room, seat } => ParticipantBatchAction::SetSeat {
+            room: normalize_seat_field(room.as_deref(), "room")?,
+            seat: normalize_seat_field(seat.as_deref(), "seat")?,
+        },
+        ParticipantBatchAction::MoveRoom { room } => ParticipantBatchAction::MoveRoom {
+            room: normalize_seat_field(room.as_deref(), "room")?,
+        },
+        other => other,
+    })
+}

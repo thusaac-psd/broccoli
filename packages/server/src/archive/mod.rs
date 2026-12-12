@@ -187,6 +187,10 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
     ("idempotency_key", "request replay"),
     ("import_job", "problem and test case imports in progress"),
     (
+        "participant_batch",
+        "staff's batch changes to a roster and how to undo them; the rows they changed are archived",
+    ),
+    (
         "judging_hold",
         "a live switch that pauses judging; nothing once the contest is over",
     ),
