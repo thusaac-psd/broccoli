@@ -21,6 +21,51 @@ const OVERLAYS = [
   '[data-private]',
 ].join(',');
 
+/**
+ * The elements that are entirely out of the window, drawn as empty boxes of
+ * their own size. Their contents cannot show, and leaving them out keeps the
+ * copy of a long page (a statement scrolled far down, a long list) small:
+ * drawing the copy is the one step that cannot be split up.
+ *
+ * Only a block keeps its size once emptied (its width and height are copied
+ * in pixels), and one whose contents spill out of it into the window is
+ * kept whole, so that nothing that would show is lost.
+ */
+function offscreenBlocks(): { blocks: Set<Element>; kept: number } {
+  const blocks = new Set<Element>();
+  let kept = 0;
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  const walker = document.createTreeWalker(
+    document.body,
+    NodeFilter.SHOW_ELEMENT,
+    (node) => {
+      const el = node as Element;
+      kept++;
+      if (!(el instanceof HTMLElement)) return NodeFilter.FILTER_SKIP;
+      const rect = el.getBoundingClientRect();
+      // Contents that spill out of the box reach right and down from it.
+      const spillX = Math.max(0, el.scrollWidth - el.clientWidth);
+      const spillY = Math.max(0, el.scrollHeight - el.clientHeight);
+      const out =
+        rect.top > height ||
+        rect.left > width ||
+        rect.bottom + spillY < 0 ||
+        rect.right + spillX < 0;
+      if (!out) return NodeFilter.FILTER_SKIP;
+      const { display } = getComputedStyle(el);
+      if (display === 'none' || display === 'contents') {
+        return NodeFilter.FILTER_SKIP;
+      }
+      if (display.startsWith('inline')) return NodeFilter.FILTER_SKIP;
+      blocks.add(el);
+      return NodeFilter.FILTER_REJECT;
+    },
+  );
+  while (walker.nextNode());
+  return { blocks, kept };
+}
+
 function included(node: Node): boolean {
   if (!(node instanceof Element)) return true;
   if (node.matches(OVERLAYS)) return false;
@@ -60,30 +105,93 @@ function toBlob(canvas: HTMLCanvasElement, quality: number) {
   );
 }
 
+/** The longest the picture holds the main thread at a time, in ms: short
+ * enough that typing, scrolling and animations go on while it is taken. */
+const SLICE_MS = 12;
+
+/** Lets the browser handle input and paint before going on. */
+function yieldToPage(): Promise<void> {
+  const scheduler = (
+    globalThis as { scheduler?: { yield?: () => Promise<void> } }
+  ).scheduler;
+  if (scheduler?.yield) return scheduler.yield();
+  // A message runs after pending input and paint, without the 4 ms
+  // clamp that nested timeouts get.
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  });
+}
+
+export interface CaptureOptions {
+  /** How far along the picture is, from 0 to 1. */
+  onProgress?: (fraction: number) => void;
+  /** Stops the picture, which then rejects with the signal's reason. */
+  signal?: AbortSignal;
+}
+
 /** A JPEG of the visible page, or null when the browser cannot draw it or
- * it stays too large to send. */
-export async function capturePage(): Promise<Blob | null> {
+ * it stays too large to send.
+ *
+ * Copying the page is done a few milliseconds at a time, handing the main
+ * thread back to the page in between, so the page and the report dialog
+ * stay responsive however large the page is. */
+export async function capturePage({
+  onProgress,
+  signal,
+}: CaptureOptions = {}): Promise<Blob | null> {
   const { domToCanvas } = await import('modern-screenshot');
+  signal?.throwIfAborted();
   const width = window.innerWidth;
   const height = window.innerHeight;
+  // Copying the elements is most of the work; drawing and encoding the
+  // copy is the rest, shown as the last tenth.
+  const { blocks: emptied, kept } = offscreenBlocks();
+  const total = Math.max(1, kept);
+  let copied = 0;
+  let sliceStart = performance.now();
+  onProgress?.(0);
   const canvas = await domToCanvas(document.body, {
     width,
     height,
     scale: Math.min(window.devicePixelRatio || 1, MAX_WIDTH / width),
-    filter: included,
+    filter: (node) =>
+      included(node) &&
+      !(node.parentElement && emptied.has(node.parentElement)),
     backgroundColor: getComputedStyle(document.body).backgroundColor,
     timeout: 5000,
     includeStyleProperties: standardProperties(),
-    // The window's scroll: the body is drawn from its top.
+    // The window's scroll: the body is drawn from its top, at its full
+    // size (the picture's own edges crop it), so that what is scrolled
+    // into view is not cut off with the rest.
     style: {
       marginTop: `${-window.scrollY}px`,
       marginLeft: `${-window.scrollX}px`,
-      overflow: 'hidden',
+      width: `${Math.max(width, document.body.scrollWidth)}px`,
+      height: `${Math.max(height, document.body.scrollHeight)}px`,
+      overflow: 'visible',
+    },
+    // Called, and awaited, once for each element copied.
+    onCloneEachNode: async (node) => {
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      copied++;
+      if (performance.now() - sliceStart < SLICE_MS) return;
+      onProgress?.(Math.min(0.9, (0.9 * copied) / total));
+      await yieldToPage();
+      signal?.throwIfAborted();
+      sliceStart = performance.now();
     },
   });
+  onProgress?.(0.9);
   for (const quality of [0.8, 0.6, 0.4]) {
+    await yieldToPage();
+    signal?.throwIfAborted();
     const blob = await toBlob(canvas, quality);
-    if (blob && blob.size <= SCREENSHOT_MAX_BYTES) return blob;
+    if (blob && blob.size <= SCREENSHOT_MAX_BYTES) {
+      onProgress?.(1);
+      return blob;
+    }
   }
   return null;
 }

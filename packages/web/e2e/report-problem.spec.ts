@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, problem } from './api';
 
 // A contestant's report carries a picture of the page as they saw it (the
 // dialog left out) and the steps that led to it, never what they typed;
@@ -115,6 +115,48 @@ test("taking the picture does not copy the page's custom properties", async ({
   );
   expect(writes.all).toBeGreaterThan(0);
   expect(writes.custom).toBe(0);
+});
+
+// Scrolled far down a long statement, the picture shows the part of it in
+// view: the page is drawn at its full length, not cut off at the window's
+// height and then moved out of the picture.
+test('the picture of a scrolled page shows what is in view', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is the same');
+  await mockApi(page, 'contestant');
+  const content = Array.from(
+    { length: 120 },
+    (_, i) => `Paragraph ${i} of a long statement.`,
+  ).join('\n\n');
+  await page.route('**/api/v1/contests/1/problems/1', (route) =>
+    route.fulfill({ json: { ...problem(1), content } }),
+  );
+  await page.goto('/contests/1/problems/1');
+  await page.getByText('Paragraph 100 of').scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+  await page.getByRole('button', { name: 'Get help' }).click();
+  const preview = page
+    .getByRole('dialog', { name: 'Report a technical problem' })
+    .getByRole('img', { name: 'Screenshot of the page' });
+  await expect(preview).toBeVisible();
+  // Text shows as dark pixels in the statement's part of the picture,
+  // right of the sidebar.
+  const dark = await preview.evaluate((img: HTMLImageElement) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const x = Math.round(canvas.width * 0.3);
+    const { data } = ctx.getImageData(x, 0, canvas.width - x, canvas.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i]! + data[i + 1]! + data[i + 2]! < 300) count++;
+    }
+    return count;
+  });
+  expect(dark).toBeGreaterThan(1000);
 });
 
 // Staff read the steps and see the picture in the issue's details.
