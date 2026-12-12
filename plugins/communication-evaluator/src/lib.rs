@@ -20,12 +20,14 @@ fn load_comm_config(host: &Host, problem_id: i32) -> Result<config::CommConfig, 
 #[plugin_fn]
 pub fn init() -> FnResult<String> {
     let host = Host::new();
-    host.registry.register_evaluator(
-        "communication",
-        "evaluate_communication",
-        false,
-        SampleCheck::ServerOnly,
-    )?;
+    for problem_type in ["communication", "interactive"] {
+        host.registry.register_evaluator(
+            problem_type,
+            "evaluate_communication",
+            false,
+            SampleCheck::ServerOnly,
+        )?;
+    }
     host.log.info("Communication evaluator registered")?;
     Ok("ok".to_string())
 }

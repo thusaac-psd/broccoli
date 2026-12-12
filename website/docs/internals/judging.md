@@ -49,9 +49,9 @@ The evaluator is chosen by `problem_type` through the registry
 (`dispatch.rs:15-20`), and that choice is orthogonal to the contest format.
 The contest format plugin only decides how the per test verdicts and scores
 it receives become a contest score: ICPC collapses them to all or nothing, IOI
-sums them into subtask totals. Interactive problems route to their own
-evaluator (`communication`); output only problems reuse the batch evaluator
-(`batch`) rather than getting one of their own. Either way the evaluator
+sums them into subtask totals. Interactive (`interactive`) and communication
+(`communication`) problems share the communication evaluator, and output only
+problems reuse the batch evaluator (`batch`). Either way the evaluator
 produces the same `TestCaseVerdict` shape, and ICPC or IOI aggregates it
 identically.
 
