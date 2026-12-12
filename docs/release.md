@@ -31,7 +31,7 @@ The COS mirror needs:
 - Variables `COS_RELEASE_BUCKET` (a bucket kept only for releases, public read,
   private write, with global acceleration on) and `COS_RELEASE_REGION`.
 - Secrets `COS_SECRET_ID` and `COS_SECRET_KEY`, for a CAM key allowed only
-  `PutObject` and the multipart-upload actions on that bucket.
+  `PutObject`, `DeleteObject` and the multipart-upload actions on that bucket.
 
 Without them the `Mirror to COS` job fails at "Check the settings"; the GitHub
 Release and the GHCR images are already published by then.
@@ -47,7 +47,7 @@ production servers.
    bucket's settings, turn on **global acceleration** (全球加速): the GitHub
    runner uploads from outside China through it.
 2. **CAM key.** In CAM, create a sub-user with programmatic access only and
-   attach a custom policy that allows only uploads to this bucket:
+   attach a custom policy that allows only uploads and deletes in this bucket:
 
    ```json
    {
@@ -62,7 +62,8 @@ production servers.
            "name/cos:CompleteMultipartUpload",
            "name/cos:AbortMultipartUpload",
            "name/cos:ListMultipartUploads",
-           "name/cos:ListParts"
+           "name/cos:ListParts",
+           "name/cos:DeleteObject"
          ],
          "resource": [
            "qcs::cos:<region>:uid/<APPID>:broccoli-releases-<APPID>/releases/*"
@@ -84,10 +85,11 @@ production servers.
 
 What it costs: storage is about 0.12 CNY/GB a month, an accelerated upload about
 0.5 to 1.25 CNY/GB, so roughly 1 to 3 CNY a release, and keeping a release
-(about 1.8 GB) costs about 0.2 CNY a month. Releases are kept until someone
-deletes them, so a rollback can always download the old images; delete old
-release candidates by hand once a final release is out. Servers in the bucket's
-region download over Tencent's internal network for free; see
+(about 1.8 GB) costs about 0.2 CNY a month. The mirror keeps every final release
+and the newest three release candidates (`KEEP_PRERELEASES` in the workflow); it
+deletes older candidates after each upload. To roll back to a deleted candidate,
+run the workflow by hand with its tag first. Servers in the bucket's region
+download over Tencent's internal network for free; see
 `release/docs/upgrade.md`. Check current prices in the COS pricing page before
 relying on these.
 
