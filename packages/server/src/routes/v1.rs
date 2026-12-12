@@ -12,6 +12,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::meta::get_version))
         .routes(routes!(handlers::health::get_health))
+        .routes(routes!(handlers::system::list_staff_alerts))
         .nest("/auth", auth_routes())
         .nest("/users", user_routes())
         .nest("/roles", role_routes())
@@ -136,6 +137,15 @@ fn admin_routes() -> OpenApiRouter<AppState> {
             plugin_global_enablement_routes(),
         )
         .nest("/system", system_routes())
+        .routes(routes!(
+            handlers::alert_channels::list_alert_channels,
+            handlers::alert_channels::create_alert_channel,
+        ))
+        .routes(routes!(
+            handlers::alert_channels::update_alert_channel,
+            handlers::alert_channels::delete_alert_channel,
+        ))
+        .routes(routes!(handlers::alert_channels::test_alert_channel))
 }
 
 fn system_routes() -> OpenApiRouter<AppState> {

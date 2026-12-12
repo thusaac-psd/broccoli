@@ -83,3 +83,68 @@ for (const [locale, text] of [
     await expect(page.getByText(text)).toBeVisible();
   });
 }
+
+test('waiting questions alert on the operations page and lead to the contest desk', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/system/overview', (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_OVERVIEW,
+        alerts: [
+          {
+            kind: 'questions_waiting',
+            topic: 'questions',
+            severity: 'critical',
+            count: 3,
+            seconds: 1000,
+            newest_at: '2026-06-01T09:58:00Z',
+            contest_id: 1,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/admin/system');
+  await expect(
+    page.getByText('3 questions waiting for an answer'),
+  ).toBeVisible();
+  await expect(page.getByText('The oldest has waited 16m 40s.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open Q&A' })).toHaveAttribute(
+    'href',
+    '/contests/1/qa',
+  );
+});
+
+test('a system admin sees each WeCom group bot with its key hidden', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/alert-channels', (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: 1,
+          name: 'Ops group',
+          webhook: 'https://qyapi.weixin.qq.com/…3f9a',
+          system_alerts: true,
+          question_alerts: false,
+          locale: 'en',
+          created_at: '2026-06-01T09:00:00Z',
+        },
+      ],
+    }),
+  );
+  await page.goto('/admin/system');
+  await page.getByRole('button', { name: 'Group bots' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Ops group')).toBeVisible();
+  await expect(
+    dialog.getByText('https://qyapi.weixin.qq.com/…3f9a', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole('switch', { name: 'System alerts' }),
+  ).toBeChecked();
+  await expect(dialog.getByRole('switch', { name: 'Q&A' })).not.toBeChecked();
+});

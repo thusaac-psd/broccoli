@@ -3,9 +3,9 @@ use core::{
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use crate::POISON_PANIC_MSG;
 #[cfg(feature = "std")]
 use crate::park::StackWaiter;
-use crate::POISON_PANIC_MSG;
 
 use self::OnceState::{Ready, Uninit, WouldBlock};
 

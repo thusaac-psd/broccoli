@@ -61,6 +61,7 @@ mod rejudge_visibility;
 mod request_rejections;
 mod scaling;
 mod source_invariants;
+mod staff_alerts;
 mod submission;
 mod submission_admission;
 mod system;

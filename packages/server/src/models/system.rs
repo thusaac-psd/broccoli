@@ -298,14 +298,16 @@ pub struct OfflineWorker {
     pub seconds_since_last_seen: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertSeverity {
     Critical,
     Warning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertKind {
     /// This server cannot reach the message queue.
@@ -339,6 +341,57 @@ pub enum AlertKind {
     ContestantsDisconnected,
     /// `count` technical problems users reported are unresolved.
     TechnicalReports,
+    /// `count` questions wait on a judge in the active contests, the longest
+    /// for `seconds`.
+    QuestionsWaiting,
+}
+
+/// Who an alert is for: what a staff member's permissions answer for, and
+/// what an alert channel takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertTopic {
+    /// The platform: judging, workers, servers, what contestants' browsers
+    /// ran into and reported. For operators.
+    System,
+    /// Contestants' questions. For judges.
+    Questions,
+}
+
+impl AlertTopic {
+    /// The permission that lets a staff member see the topic's alerts.
+    pub fn permission(self) -> &'static str {
+        use broccoli_server_sdk::permissions as perm;
+        match self {
+            Self::System => perm::SYSTEM_VIEW,
+            Self::Questions => perm::CONTEST_MANAGE,
+        }
+    }
+}
+
+impl AlertKind {
+    /// The topic of this kind: the one rule of who is told, in the app and
+    /// on every channel.
+    pub fn topic(self) -> AlertTopic {
+        match self {
+            Self::QuestionsWaiting => AlertTopic::Questions,
+            Self::QueueUnreachable
+            | Self::NoWorkers
+            | Self::NoneAccepting
+            | Self::WorkersOffline
+            | Self::IncompatibleWorkers
+            | Self::VerdictsSlow
+            | Self::OldestWaiting
+            | Self::FallingBehind
+            | Self::SystemErrors
+            | Self::SubmissionsParked
+            | Self::DeadLetters
+            | Self::ServersNotReady
+            | Self::ServersMixed
+            | Self::ContestantsDisconnected
+            | Self::TechnicalReports => AlertTopic::System,
+        }
+    }
 }
 
 /// Something that needs an administrator now, decided by the server from
@@ -347,9 +400,24 @@ pub enum AlertKind {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct OpsAlert {
     pub kind: AlertKind,
+    /// Who it is for (`AlertKind::topic`).
+    pub topic: AlertTopic,
     pub severity: AlertSeverity,
     pub count: Option<u64>,
     pub seconds: Option<f64>,
+    /// For an alert about things people sent (reports, questions): when the
+    /// latest of them arrived. A later one is news even while the alert
+    /// stands.
+    pub newest_at: Option<DateTime<Utc>>,
+    /// The contest the alert is about, when it is about one.
+    pub contest_id: Option<i32>,
+}
+
+/// `GET /alerts`: what needs the caller now.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StaffAlertsResponse {
+    /// The alerts the caller's permissions cover, critical first.
+    pub alerts: Vec<OpsAlert>,
 }
 
 /// What signed-in browsers ran into recently, for the overview
@@ -632,6 +700,50 @@ pub struct ReportClientIssueRequest {
     /// A picture of the page as the user saw it, base64: a JPEG, PNG or WebP
     /// image of at most 1 MiB. Only a report carries one.
     pub screenshot: Option<String>,
+}
+
+/// A chat group bot the staff alerts are pushed to.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct AlertChannelResponse {
+    pub id: i32,
+    #[schema(example = "运维群")]
+    pub name: String,
+    /// The webhook with its key hidden.
+    #[schema(example = "https://qyapi.weixin.qq.com/…3f9a")]
+    pub webhook: String,
+    /// Whether it takes the operations alerts (`AlertTopic::System`).
+    pub system_alerts: bool,
+    /// Whether it takes the questions waiting on a judge
+    /// (`AlertTopic::Questions`).
+    pub question_alerts: bool,
+    /// The language its messages are written in.
+    #[schema(example = "zh-CN")]
+    pub locale: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// `POST /admin/alert-channels`.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct CreateAlertChannelRequest {
+    #[schema(example = "运维群")]
+    pub name: String,
+    /// The group bot's webhook, as WeCom shows it when the bot is added.
+    #[schema(example = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…")]
+    pub webhook_url: String,
+    pub system_alerts: bool,
+    pub question_alerts: bool,
+    /// A locale the server serves.
+    #[schema(example = "zh-CN")]
+    pub locale: String,
+}
+
+/// `PATCH /admin/alert-channels/{id}`: what to change; the webhook stays.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct UpdateAlertChannelRequest {
+    pub name: Option<String>,
+    pub system_alerts: Option<bool>,
+    pub question_alerts: Option<bool>,
+    pub locale: Option<String>,
 }
 
 /// Which part of the judging queue `GET /admin/system/queue` lists.

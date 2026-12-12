@@ -23,9 +23,9 @@ use crate::models::system::{
     JudgingHold, JudgingPulse, LastSubmission, ListClientIssuesParams, ListFleetParams,
     ListQueueParams, ListSystemErrorsParams, LogNodeRole, NodeLogsParams, NodeLogsResponse,
     OfflineWorker, OpsUser, PlaceHoldRequest, QueueEntry, QueueInfo, QueuePhase, QueueResponse,
-    QueueState, QueueUnitKind, QueuesResponse, ServerReadiness, SystemErrorCount, SystemErrorEntry,
-    SystemErrorsResponse, SystemListQuery, SystemOverviewResponse, TrendMinute, WorkerInfo,
-    WorkersResponse,
+    QueueState, QueueUnitKind, QueuesResponse, ServerReadiness, StaffAlertsResponse,
+    SystemErrorCount, SystemErrorEntry, SystemErrorsResponse, SystemListQuery,
+    SystemOverviewResponse, TrendMinute, WorkerInfo, WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -307,22 +307,69 @@ pub async fn system_overview(
     State(state): State<AppState>,
 ) -> Result<Json<SystemOverviewResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    let mut overview = read_overview(&state).await?;
+    overview.alerts =
+        crate::services::ops_alerts::for_viewer(overview.alerts, |p| auth_user.has_permission(p));
+    Ok(Json(overview))
+}
 
+#[utoipa::path(
+    get,
+    path = "/alerts",
+    tag = "System",
+    operation_id = "listStaffAlerts",
+    summary = "What needs the caller now",
+    description = "Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.",
+    responses(
+        (status = 200, description = "The caller's alerts", body = StaffAlertsResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_staff_alerts(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<StaffAlertsResponse>, AppError> {
+    auth_user.require_any_permission(&[perm::SYSTEM_VIEW, perm::CONTEST_MANAGE])?;
+    let alerts = if auth_user.has_permission(perm::SYSTEM_VIEW) {
+        read_overview(&state).await?.alerts
+    } else {
+        // The operations figures are not this viewer's: read only what
+        // their alerts need.
+        let questions =
+            crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
+        crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
+            questions,
+            ..Default::default()
+        })
+    };
+    Ok(Json(StaffAlertsResponse {
+        alerts: crate::services::ops_alerts::for_viewer(alerts, |p| auth_user.has_permission(p)),
+    }))
+}
+
+/// The overview with every alert in it, whoever may see each: what the
+/// overview route shows a viewer (filtered by `ops_alerts::for_viewer`) and
+/// what the alert channels send (`services::alert_channels`).
+pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResponse, AppError> {
     let Fleet {
         queue_state,
         workers,
         workers_stale,
         incompatible_workers,
-    } = worker_list(&state).await;
+    } = worker_list(state).await;
 
     let backlog = read_backlog(&state.db).await?;
-    let (servers, servers_mixed) = read_server_readiness(&state).await?;
+    let (servers, servers_mixed) = read_server_readiness(state).await?;
     let pulse = crate::services::ops_pulse::read(&state.db).await?;
     let holds = crate::services::judging_holds::list(&state.db).await?;
     let offline_workers =
-        offline_workers(&state, queue_state, &workers, &incompatible_workers).await?;
+        offline_workers(state, queue_state, &workers, &incompatible_workers).await?;
     let intake = state.worker_slots.intake();
     let client_issues = crate::services::client_issues::recent(&state.db).await?;
+    let questions = crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
 
     let alerts = crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
         queue_unreachable: queue_state == QueueState::Unreachable,
@@ -341,9 +388,11 @@ pub async fn system_overview(
         held: !holds.is_empty(),
         unreachable_users: count(client_issues.unreachable_users),
         open_reports: count(client_issues.open_reports),
+        newest_report_at: client_issues.newest_report_at,
+        questions,
     });
 
-    Ok(Json(SystemOverviewResponse {
+    Ok(SystemOverviewResponse {
         queue_state,
         workers_live: workers.len() as u64,
         workers_accepting: workers.iter().filter(|w| w.accepting_work).count() as u64,
@@ -363,7 +412,7 @@ pub async fn system_overview(
         offline_workers: offline_workers.len() as u64,
         client_issues: client_issues_summary(client_issues),
         alerts,
-    }))
+    })
 }
 
 fn judging_pulse(

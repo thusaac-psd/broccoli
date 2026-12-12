@@ -7,12 +7,12 @@ use std::{
 use conquer_util::BackOff;
 
 use crate::{
+    POISON_PANIC_MSG,
     cell::{Block, Unblock},
     state::{
         AtomicOnceState, BlockedState,
         OnceState::{Ready, Uninit, WouldBlock},
     },
-    POISON_PANIC_MSG,
 };
 
 use self::internal::ParkThread;

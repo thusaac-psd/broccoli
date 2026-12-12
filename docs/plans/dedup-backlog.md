@@ -72,3 +72,16 @@ Plugins depend only on the SDK, so the shared home is
 `broccoli_server_sdk::contest`, beside `contest::problems`. Extract it there,
 taking the order and the optional user, when any of the three changes, or before
 a fourth plugin reads participants.
+
+## When a staff alert is news
+
+The server (`services::ops_alerts::news`, for the alert channels it pushes to)
+and each staff browser (`newAlerts` in
+`packages/web/src/features/ops/alerts.ts`, for the tone and the desktop
+notification) tell news by one rule: an alert raised, turned critical, or with a
+later `newest_at`. The browser keeps what it saw per tab and the server per
+fleet, across the Rust and TypeScript boundary, so each side has its copy,
+pinned by `news_is_a_new_kind_an_escalation_or_something_sent_since` and the web
+test `another question or report is news while its alert stands`. Extract it if
+the server starts marking news itself (a per-alert sequence number the browser
+compares).

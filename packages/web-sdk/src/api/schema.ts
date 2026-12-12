@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+  '/admin/alert-channels': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the alert channels
+     * @description The chat group bots the staff alerts are pushed to, oldest first, each webhook with its key hidden. Requires `system:admin` permission.
+     */
+    get: operations['listAlertChannels'];
+    put?: never;
+    /**
+     * Add an alert channel
+     * @description Adds a WeCom group bot the staff alerts of the chosen topics are pushed to, in the chosen language. The server pushes from its own network, so it needs a route to the webhook's host. Requires `system:admin` permission.
+     */
+    post: operations['createAlertChannel'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/alert-channels/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove an alert channel
+     * @description Stops pushing alerts to the channel. Requires `system:admin` permission.
+     */
+    delete: operations['deleteAlertChannel'];
+    options?: never;
+    head?: never;
+    /**
+     * Change an alert channel
+     * @description Renames a channel, or changes its topics or language. Its webhook stays: add a new channel for another bot. Requires `system:admin` permission.
+     */
+    patch: operations['updateAlertChannel'];
+    trace?: never;
+  };
+  '/admin/alert-channels/{id}/test': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a test message to an alert channel
+     * @description Pushes a short message to the channel now, from this server, and says whether the bot took it. Requires `system:admin` permission.
+     */
+    post: operations['testAlertChannel'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/plugins': {
     parameters: {
       query?: never;
@@ -584,6 +652,26 @@ export interface paths {
      * @description Removes a worker that is no longer live from the offline list, for a machine taken out of the fleet. A worker that heartbeats again shows again. Requires `system:admin` permission.
      */
     delete: operations['forgetOfflineWorker'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/alerts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What needs the caller now
+     * @description Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.
+     */
+    get: operations['listStaffAlerts'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -3612,6 +3700,39 @@ export interface components {
     AdminFanOutSubmissionResponse: {
       submissions: components['schemas']['SubmissionResponseAfterMutation'][];
     };
+    /** @description A chat group bot the staff alerts are pushed to. */
+    AlertChannelResponse: {
+      /** Format: date-time */
+      created_at: string;
+      /** Format: int32 */
+      id: number;
+      /**
+       * @description The language its messages are written in.
+       * @example zh-CN
+       */
+      locale: string;
+      /** @example 运维群 */
+      name: string;
+      /**
+       * @description Whether it takes the questions waiting on a judge
+       *     (`AlertTopic::Questions`).
+       */
+      question_alerts: boolean;
+      /** @description Whether it takes the operations alerts (`AlertTopic::System`). */
+      system_alerts: boolean;
+      /**
+       * @description The webhook with its key hidden.
+       * @example https://qyapi.weixin.qq.com/…3f9a
+       */
+      webhook: string;
+    };
+    /** @description What a test push answered. */
+    AlertChannelTestResponse: {
+      /** @description Whether the bot took the message. */
+      delivered: boolean;
+      /** @description Why not, as the network or WeCom said it. */
+      error?: string | null;
+    };
     /** @enum {string} */
     AlertKind:
       | 'queue_unreachable'
@@ -3628,9 +3749,16 @@ export interface components {
       | 'servers_not_ready'
       | 'servers_mixed'
       | 'contestants_disconnected'
-      | 'technical_reports';
+      | 'technical_reports'
+      | 'questions_waiting';
     /** @enum {string} */
     AlertSeverity: 'critical' | 'warning';
+    /**
+     * @description Who an alert is for: what a staff member's permissions answer for, and
+     *     what an alert channel takes.
+     * @enum {string}
+     */
+    AlertTopic: 'system' | 'questions';
     /** @description One answer sent to several questions at once. */
     AnswerClarificationsRequest: {
       /**
@@ -5012,6 +5140,23 @@ export interface components {
       /** Format: date-time */
       window_to: string;
     };
+    /** @description `POST /admin/alert-channels`. */
+    CreateAlertChannelRequest: {
+      /**
+       * @description A locale the server serves.
+       * @example zh-CN
+       */
+      locale: string;
+      /** @example 运维群 */
+      name: string;
+      question_alerts: boolean;
+      system_alerts: boolean;
+      /**
+       * @description The group bot's webhook, as WeCom shows it when the bot is added.
+       * @example https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…
+       */
+      webhook_url: string;
+    };
     CreateArchiveRequest: {
       /**
        * @description The contests to export, at most
@@ -6249,12 +6394,26 @@ export interface components {
      *     sees the same alerts.
      */
     OpsAlert: {
+      /**
+       * Format: int32
+       * @description The contest the alert is about, when it is about one.
+       */
+      contest_id?: number | null;
       /** Format: int64 */
       count?: number | null;
       kind: components['schemas']['AlertKind'];
+      /**
+       * Format: date-time
+       * @description For an alert about things people sent (reports, questions): when the
+       *     latest of them arrived. A later one is news even while the alert
+       *     stands.
+       */
+      newest_at?: string | null;
       /** Format: double */
       seconds?: number | null;
       severity: components['schemas']['AlertSeverity'];
+      /** @description Who it is for (`AlertKind::topic`). */
+      topic: components['schemas']['AlertTopic'];
     };
     OpsUser: {
       display_name: string;
@@ -7514,6 +7673,11 @@ export interface components {
      * @enum {string}
      */
     SignInVia: 'password' | 'device';
+    /** @description `GET /alerts`: what needs the caller now. */
+    StaffAlertsResponse: {
+      /** @description The alerts the caller's permissions cover, critical first. */
+      alerts: components['schemas']['OpsAlert'][];
+    };
     /** @description A package to stage. */
     StagePackageRequest: {
       /**
@@ -8291,6 +8455,13 @@ export interface components {
       /** Format: int64 */
       system_errors: number;
     };
+    /** @description `PATCH /admin/alert-channels/{id}`: what to change; the webhook stays. */
+    UpdateAlertChannelRequest: {
+      locale?: string | null;
+      name?: string | null;
+      question_alerts?: boolean | null;
+      system_alerts?: boolean | null;
+    };
     UpdateContestProblemRequest: {
       /** @example B */
       label?: string | null;
@@ -8725,6 +8896,256 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  listAlertChannels: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The channels */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelResponse'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateAlertChannelRequest'];
+      };
+    };
+    responses: {
+      /** @description The channel */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Channel id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  updateAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Channel id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateAlertChannelRequest'];
+      };
+    };
+    responses: {
+      /** @description The channel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  testAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Channel id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description What the bot answered */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelTestResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listAllPlugins: {
     parameters: {
       query?: never;
@@ -10550,6 +10971,44 @@ export interface operations {
       };
       /** @description The worker is live (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listStaffAlerts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's alerts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['StaffAlertsResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };

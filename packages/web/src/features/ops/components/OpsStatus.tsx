@@ -61,7 +61,7 @@ export function OpsStatus({
       </h2>
       <ul className="divide-y overflow-hidden rounded-lg border bg-card">
         {alerts.map((alert) => {
-          const presented = alertPresentation(alert.kind);
+          const presented = alertPresentation(alert);
           const { title, hint } = presented;
           const action =
             presented.action &&

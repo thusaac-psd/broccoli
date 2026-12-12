@@ -2,13 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { OpsAlert } from '../system/types';
-import { alertKey, durationParts, newAlerts } from './alerts.ts';
+import { alertTarget, durationParts, newAlerts, seenAlerts } from './alerts.ts';
 
-const alert = (kind: OpsAlert['kind'], severity: OpsAlert['severity']) =>
-  ({ kind, severity }) as OpsAlert;
+const alert = (
+  kind: OpsAlert['kind'],
+  severity: OpsAlert['severity'],
+  newest_at: string | null = null,
+) => ({ kind, severity, newest_at }) as OpsAlert;
 
 test('an alert is new once, and again when it escalates', () => {
-  const seen = new Set([alertKey(alert('verdicts_slow', 'warning'))]);
+  const seen = seenAlerts([alert('verdicts_slow', 'warning')]);
   assert.deepEqual(
     newAlerts(seen, [
       alert('verdicts_slow', 'warning'),
@@ -19,6 +22,33 @@ test('an alert is new once, and again when it escalates', () => {
   assert.deepEqual(
     newAlerts(seen, [alert('verdicts_slow', 'critical')]).map((a) => a.kind),
     ['verdicts_slow'],
+  );
+});
+
+test('another question or report is news while its alert stands', () => {
+  const at = (s: number) => new Date(s * 1000).toISOString();
+  const seen = seenAlerts([alert('questions_waiting', 'warning', at(100))]);
+  const fresh = (now: OpsAlert) => newAlerts(seen, [now]).length;
+  assert.equal(fresh(alert('questions_waiting', 'warning', at(100))), 0);
+  assert.equal(fresh(alert('questions_waiting', 'warning', at(200))), 1);
+  // The latest question answered leaves an older one waiting: not news.
+  assert.equal(fresh(alert('questions_waiting', 'warning', at(50))), 0);
+  assert.equal(fresh(alert('questions_waiting', 'critical', at(100))), 1);
+  const critical = seenAlerts([alert('verdicts_slow', 'critical')]);
+  assert.equal(
+    newAlerts(critical, [alert('verdicts_slow', 'warning')]).length,
+    0,
+  );
+});
+
+test('waiting questions lead to their contest desk, or to the contests', () => {
+  const to = (contest_id: number | null) =>
+    alertTarget({ kind: 'questions_waiting', contest_id }, '/ops');
+  assert.equal(to(4), '/contests/4/qa');
+  assert.equal(to(null), '/contests');
+  assert.equal(
+    alertTarget({ kind: 'technical_reports', contest_id: null }, '/ops'),
+    '/ops?tab=issues',
   );
 });
 

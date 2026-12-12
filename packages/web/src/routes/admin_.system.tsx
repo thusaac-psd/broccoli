@@ -28,6 +28,7 @@ import { Link, useSearchParams } from 'react-router';
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
 import type { OpsTab } from '@/features/ops/alerts';
+import { AlertChannelsButton } from '@/features/ops/components/AlertChannelsDialog';
 import { ContestantIssuesPanel } from '@/features/ops/components/ContestantIssuesPanel';
 import { HoldBanners } from '@/features/ops/components/HoldBanner';
 import { HoldDialog } from '@/features/ops/components/HoldDialog';
@@ -84,6 +85,7 @@ export default function OperationsPage() {
   // poll into 403s.
   const canView = !!user?.permissions.includes(SYSTEM_VIEW);
   const canHold = !!user?.permissions.includes(SUBMISSION_REJUDGE);
+  const canManageChannels = !!user?.permissions.includes(SYSTEM_ADMIN);
   const query = useSystemOverview({ enabled: canView });
   const state = useQueryState(query);
   const [holding, setHolding] = useState(false);
@@ -114,8 +116,9 @@ export default function OperationsPage() {
       pageId="admin-system"
       title={t('ops.title')}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <NotifyMenu />
+          {canManageChannels && <AlertChannelsButton />}
           {canHold && (
             <Button
               variant="outline"

@@ -22,9 +22,9 @@ panicked with "internal error: entered unreachable code" in
 does. `get_or_init` then calls `block`, which returns at once on a cell that is
 ready, and reads the value.
 
-`src/state.rs`: `TryBlockError::WouldBlock`'s field, which the published
-crate never reads, is marked `#[allow(dead_code)]`, so the workspace's clippy
-run with `-D warnings` passes over the crate.
+`src/state.rs`: `TryBlockError::WouldBlock`'s field, which the published crate
+never reads, is marked `#[allow(dead_code)]`, so the workspace's clippy run with
+`-D warnings` passes over the crate.
 
 Drop this crate and its `[patch.crates-io]` line once a released conquer-once
 fixes the race, or once testcontainers no longer uses it.

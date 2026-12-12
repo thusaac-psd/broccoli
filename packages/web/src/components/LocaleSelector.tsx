@@ -9,16 +9,7 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { ChevronUp, Languages } from 'lucide-react';
 
-/** A language's name in that language ("English", "中文（中国）"). */
-function localeLabel(locale: string): string {
-  try {
-    return (
-      new Intl.DisplayNames([locale], { type: 'language' }).of(locale) ?? locale
-    );
-  } catch {
-    return locale;
-  }
-}
+import { localeLabel } from '@/lib/locale-label';
 
 export function LocaleSelector() {
   const { locale, setLocale, availableLocales } = useTranslation();
