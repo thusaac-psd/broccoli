@@ -26,40 +26,61 @@ import { StepList } from './StepList';
 const MESSAGE_MAX = 500;
 
 type Shot =
-  | { state: 'taking' }
+  | { state: 'taking'; progress: number }
   | { state: 'taken'; blob: Blob; url: string }
   | { state: 'failed' };
+
+/** How long the dialog takes to open (its zoom and fade). */
+const OPEN_ANIMATION_MS = 200;
+
+/** Resolves once the dialog has been drawn and finished opening. */
+function afterOpening() {
+  return new Promise<void>((resolve) =>
+    requestAnimationFrame(() => setTimeout(resolve, OPEN_ANIMATION_MS)),
+  );
+}
 
 /**
  * The picture of the page and the steps that led to it, taken as the
  * dialog opens, before the user does anything in it. The picture leaves
- * the dialog out.
+ * the dialog out, and is taken a little at a time so the dialog stays
+ * usable meanwhile; closing the dialog stops it.
  */
 function useAttachments(open: boolean) {
-  const [shot, setShot] = useState<Shot>({ state: 'taking' });
+  const [shot, setShot] = useState<Shot>({ state: 'taking', progress: 0 });
   const [steps, setSteps] = useState<Step[]>([]);
   useEffect(() => {
     if (!open) return;
     setSteps(clientIssues.steps(performance.now()));
-    setShot({ state: 'taking' });
+    setShot({ state: 'taking', progress: 0 });
     let url: string | undefined;
-    let cancelled = false;
-    capturePage().then(
-      (blob) => {
-        if (cancelled) return;
-        if (!blob) {
-          setShot({ state: 'failed' });
-          return;
-        }
-        url = URL.createObjectURL(blob);
-        setShot({ state: 'taken', blob, url });
-      },
-      () => {
-        if (!cancelled) setShot({ state: 'failed' });
-      },
-    );
+    const abort = new AbortController();
+    const { signal } = abort;
+    afterOpening()
+      .then(() =>
+        capturePage({
+          signal,
+          onProgress: (progress) => {
+            if (!signal.aborted) setShot({ state: 'taking', progress });
+          },
+        }),
+      )
+      .then(
+        (blob) => {
+          if (signal.aborted) return;
+          if (!blob) {
+            setShot({ state: 'failed' });
+            return;
+          }
+          url = URL.createObjectURL(blob);
+          setShot({ state: 'taken', blob, url });
+        },
+        () => {
+          if (!signal.aborted) setShot({ state: 'failed' });
+        },
+      );
     return () => {
-      cancelled = true;
+      abort.abort();
       if (url) URL.revokeObjectURL(url);
     };
   }, [open]);
@@ -155,11 +176,23 @@ export function ReportProblemDialog({
               />
             </div>
             {shot.state === 'taking' && (
-              <div
-                className="flex aspect-video max-h-40 w-full animate-pulse items-center justify-center rounded-md border bg-muted text-xs text-muted-foreground"
-                aria-live="polite"
-              >
-                {t('report.screenshot.taking')}
+              <div className="flex aspect-video max-h-40 w-full flex-col items-center justify-center gap-2 rounded-md border bg-muted px-8 text-xs text-muted-foreground">
+                <span id="report-screenshot-taking">
+                  {t('report.screenshot.taking')}
+                </span>
+                <div
+                  role="progressbar"
+                  aria-labelledby="report-screenshot-taking"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(shot.progress * 100)}
+                  className="h-1 w-full max-w-48 overflow-hidden rounded-full bg-background"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width] duration-150"
+                    style={{ width: `${shot.progress * 100}%` }}
+                  />
+                </div>
               </div>
             )}
             {shot.state === 'taken' && attachShot && (
