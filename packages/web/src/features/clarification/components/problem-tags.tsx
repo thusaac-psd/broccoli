@@ -27,7 +27,7 @@ export function ProblemTag({
     <span
       title={problem?.long ?? t('clarification.problem.general')}
       className={cn(
-        'inline-flex max-w-[10rem] shrink-0 items-center truncate rounded px-1.5 py-0.5 text-[11px] font-semibold leading-none',
+        'inline-flex max-w-[10rem] shrink-0 items-center truncate rounded px-1.5 py-0.5 text-2xs font-semibold leading-none',
         problem
           ? 'bg-primary/10 text-primary'
           : 'bg-muted text-muted-foreground',

@@ -498,7 +498,7 @@ export function ResourceConfigDialog({
               <TabsContent
                 value={LEADING_TAB}
                 forceMount
-                className="mt-4 data-[state=inactive]:hidden"
+                className="data-[state=inactive]:hidden"
               >
                 {leading.content}
               </TabsContent>

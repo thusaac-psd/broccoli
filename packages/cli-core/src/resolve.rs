@@ -295,6 +295,7 @@ mod tests {
             submissions_visible: false,
             show_compile_output: true,
             show_participants_list: true,
+            public_results: false,
             contest_type: None,
             created_at: at,
             updated_at: at,

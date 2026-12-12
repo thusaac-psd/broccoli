@@ -1,8 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedAnnotation, InheritedBadge } from '@broccoli/web-sdk/slot';
+import { ConfigField, configFieldId } from '@broccoli/web-sdk/slot';
 import {
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -33,42 +32,33 @@ function isScoreboardVisibility(value: unknown): value is ScoreboardVisibility {
   return value === 'admins_only' || value === 'all_contest_viewers';
 }
 
-export function ScoreboardVisibilitySelector({
-  value,
-  label,
-  onChange,
-  showAsPlaceholder,
-  inheritedValue,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+export function ScoreboardVisibilitySelector(field: ConfigFieldSlotProps) {
+  const { value, onChange, showAsPlaceholder, inheritedValue } = field;
   const { t } = useTranslation();
-  const selectedValue =
-    !showAsPlaceholder && isScoreboardVisibility(value) ? value : 'admins_only';
-  const inheritedDisplay =
-    showAsPlaceholder && isScoreboardVisibility(inheritedValue)
-      ? t(
-          VISIBILITY_OPTIONS.find((option) => option.value === inheritedValue)
-            ?.labelKey ?? 'ioi.scoreboardVisibility.adminsOnly.label',
-        )
-      : undefined;
+  // The value in effect, which the hint explains: the one set here, else
+  // the inherited one, else the default.
+  const effective =
+    !showAsPlaceholder && isScoreboardVisibility(value)
+      ? value
+      : isScoreboardVisibility(inheritedValue)
+        ? inheritedValue
+        : 'admins_only';
+  const hintKey = VISIBILITY_OPTIONS.find(
+    (option) => option.value === effective,
+  )?.descriptionKey;
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <Label className="text-[11px] font-semibold uppercase tracking-wider opacity-55">
-          {label}
-        </Label>
-        {showAsPlaceholder && inheritedSource && (
-          <InheritedBadge source={inheritedSource} />
-        )}
-      </div>
-      <p className="text-xs opacity-50 m-0 leading-normal">
-        {t('ioi.scoreboardVisibility.description')}
-      </p>
-
-      <Select value={selectedValue} onValueChange={(v) => onChange(v)}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder={inheritedDisplay ?? label} />
+    <ConfigField
+      field={field}
+      description={t('ioi.scoreboardVisibility.description')}
+      hint={hintKey ? t(hintKey) : undefined}
+    >
+      <Select
+        value={showAsPlaceholder ? '' : effective}
+        onValueChange={(v) => onChange(v)}
+      >
+        <SelectTrigger id={configFieldId(field.path)} className="w-full">
+          <SelectValue placeholder={field.unsetText} />
         </SelectTrigger>
         <SelectContent>
           {VISIBILITY_OPTIONS.map((option) => (
@@ -78,21 +68,6 @@ export function ScoreboardVisibilitySelector({
           ))}
         </SelectContent>
       </Select>
-
-      <p className="text-xs m-0 text-muted-foreground leading-normal">
-        {t(
-          VISIBILITY_OPTIONS.find((option) => option.value === selectedValue)
-            ?.descriptionKey ??
-            'ioi.scoreboardVisibility.adminsOnly.description',
-        )}
-      </p>
-      {inheritedSource && (
-        <InheritedAnnotation
-          source={inheritedSource}
-          value={String(inheritedValue ?? '')}
-          isOverride={!showAsPlaceholder}
-        />
-      )}
-    </div>
+    </ConfigField>
   );
 }

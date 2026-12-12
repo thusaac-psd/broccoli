@@ -53,10 +53,12 @@ import {
   SelectTrigger,
   SelectValue,
   Separator,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { formatKibibytes } from '@broccoli/web-sdk/utils';
+import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import {
   type QueryClient,
   useQuery,
@@ -90,6 +92,7 @@ import {
   useContestActions,
 } from '@/features/contest/components/contest-actions';
 import { ContestSlotProvider } from '@/features/contest/components/ContestSlotProvider';
+import { PublicRankingLink } from '@/features/contest/components/PublicRankingLink';
 import { contestQueryKey } from '@/features/contest/hooks/use-contest-info';
 import { nextProblemLabel } from '@/features/contest/utils/problem-label';
 import { getContestStatus } from '@/features/contest/utils/status';
@@ -216,6 +219,7 @@ interface ContestFormValues {
   submissionsVisible: boolean;
   showCompileOutput: boolean;
   showParticipantsList: boolean;
+  publicResults: boolean;
   contestType: string;
 }
 
@@ -226,6 +230,7 @@ const NEW_CONTEST: ContestFormValues = {
   submissionsVisible: false,
   showCompileOutput: true,
   showParticipantsList: true,
+  publicResults: false,
   contestType: '',
 };
 
@@ -255,6 +260,7 @@ function contestFormValues(
     submissionsVisible: contest.submissions_visible,
     showCompileOutput: contest.show_compile_output,
     showParticipantsList: contest.show_participants_list,
+    publicResults: contest.public_results,
     contestType: contest.contest_type ?? '',
   };
 }
@@ -272,6 +278,7 @@ function contestRequestBody(values: ContestFormValues) {
     submissions_visible: values.submissionsVisible,
     show_compile_output: values.showCompileOutput,
     show_participants_list: values.showParticipantsList,
+    public_results: values.publicResults,
     contest_type: values.contestType,
   };
 }
@@ -589,7 +596,17 @@ function ContestForm({
               checked={values.showParticipantsList}
               onCheckedChange={set('showParticipantsList')}
             />
+            <SwitchField
+              id="contest-public-results"
+              label={t('admin.field.publicResults')}
+              description={t('admin.field.publicResultsDescription')}
+              checked={values.publicResults}
+              onCheckedChange={set('publicResults')}
+            />
           </div>
+          {contestId !== undefined && values.publicResults && (
+            <PublicRankingLink contestId={contestId} />
+          )}
         </div>
       </fieldset>
 
@@ -797,14 +814,12 @@ export function ContestProblemsDialog({
           <div className="rounded-md border overflow-y-auto max-h-60">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b bg-muted/40">
-                  <th className="px-3 py-2 text-left font-medium text-foreground/80 w-16">
+                <tr className={TABLE_HEAD_ROW}>
+                  <th className={cn(TABLE_HEAD_CELL, 'w-16')}>
                     {t('admin.field.label')}
                   </th>
-                  <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                    {t('admin.field.title')}
-                  </th>
-                  <th className="px-3 py-2 text-right font-medium text-foreground/80 w-20" />
+                  <th className={TABLE_HEAD_CELL}>{t('admin.field.title')}</th>
+                  <th className={cn(TABLE_HEAD_CELL, 'text-right w-20')} />
                 </tr>
               </thead>
               <tbody>

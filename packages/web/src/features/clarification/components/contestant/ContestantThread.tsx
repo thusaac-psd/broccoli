@@ -87,12 +87,12 @@ export function ContestantThread({
           {t('clarification.desk.back')}
         </Button>
         {isAnnouncement ? (
-          <Badge variant="outline" className="gap-1">
+          <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap">
             <Megaphone className="h-3 w-3 text-blue-600" />
             {t('clarification.announcement')}
           </Badge>
         ) : isMessage ? (
-          <Badge variant="outline" className="gap-1">
+          <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap">
             <Mail className="h-3 w-3 text-purple-600" />
             {t('clarification.contestant.fromJudges')}
           </Badge>
@@ -220,7 +220,10 @@ export function ThreadStatus({
 }) {
   const { t } = useTranslation();
   if (c.clarification_type !== 'question') return null;
-  const size = compact ? 'h-5 px-1.5 text-[11px]' : '';
+  const size = cn(
+    'shrink-0 whitespace-nowrap',
+    compact && 'h-5 px-1.5 text-2xs',
+  );
   if (c.resolved) {
     return (
       <Badge

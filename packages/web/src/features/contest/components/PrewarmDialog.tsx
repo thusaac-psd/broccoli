@@ -157,7 +157,7 @@ function Track({ fraction, tone }: { fraction: number; tone: Tone }) {
 function StatePill({ worker }: { worker: WorkerStatus }) {
   const { t } = useTranslation();
   const base =
-    'inline-flex w-20 shrink-0 items-center justify-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium';
+    'inline-flex w-20 shrink-0 items-center justify-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium';
 
   if (worker.stale) {
     return (

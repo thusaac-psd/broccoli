@@ -1644,20 +1644,21 @@ async fn try_read_workers(
 
 /// The live workers in `namespace` with their parsed heartbeat payloads, and
 /// the number of live servers, in the same round trips as
-/// [`read_worker_payloads`]. Empty and 0 when Redis is unavailable.
+/// [`read_worker_payloads`]. `None` when the read fails: the fleet is then
+/// unknown, which is not the same as empty.
 pub(crate) async fn read_worker_payloads_and_server_count(
     client: &redis::Client,
     namespace: &str,
-) -> (Vec<(liveness::LiveNode, HeartbeatPayload)>, usize) {
+) -> Option<(Vec<(liveness::LiveNode, HeartbeatPayload)>, usize)> {
     let read = match client.get_multiplexed_async_connection().await {
         Ok(mut conn) => liveness::live_workers_and_server_count(&mut conn, namespace).await,
         Err(e) => Err(e),
     };
     match read {
-        Ok((nodes, servers)) => (parse_worker_payloads(nodes).0, servers),
+        Ok((nodes, servers)) => Some((parse_worker_payloads(nodes).0, servers)),
         Err(e) => {
             warn!(error = %e, "Reading liveness keys failed");
-            (Vec::new(), 0)
+            None
         }
     }
 }

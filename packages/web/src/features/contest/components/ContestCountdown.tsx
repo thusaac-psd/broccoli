@@ -99,7 +99,7 @@ export function ContestCountdown() {
           />
         )}
         <span
-          className="text-[10px] font-semibold uppercase tracking-[0.15em]"
+          className="text-2xs font-semibold uppercase tracking-[0.15em]"
           style={{ color: active ? ACCENT : undefined }}
         >
           {phaseLabel}
@@ -159,7 +159,7 @@ export function ContestCountdown() {
                   }}
                 />
               </div>
-              <div className="mt-0.5 text-right text-[9px] tabular-nums text-muted-foreground">
+              <div className="mt-0.5 text-right text-2xs tabular-nums text-muted-foreground">
                 {Math.round(progress)}%
               </div>
             </div>
@@ -229,7 +229,7 @@ export function ContestCountdownMini() {
         />
         {/* label */}
         <span
-          className="text-[10px] font-semibold uppercase tracking-[0.15em]"
+          className="text-2xs font-semibold uppercase tracking-[0.15em]"
           style={{ color: ACCENT }}
         >
           {phaseLabel}

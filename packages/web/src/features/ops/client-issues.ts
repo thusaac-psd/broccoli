@@ -221,6 +221,13 @@ export class ClientIssueTracker {
     this.queue('crash', message, message, { page, stack }, now);
   }
 
+  /** An error the app did not handle that does not mean the page broke
+   * (`lib/benign-errors`): a step a user's own report shows, never raised
+   * to operators as a crash. */
+  erredMinor(message: string, now: number) {
+    this.step('crash', message, now);
+  }
+
   /** The app's code no longer matches what the server serves. */
   outdated(page: string, now: number) {
     this.step('outdated', '', now);

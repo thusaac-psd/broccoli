@@ -7,19 +7,12 @@
 
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedAnnotation, InheritedBadge } from '@broccoli/web-sdk/slot';
-import { Input, Label } from '@broccoli/web-sdk/ui';
+import { ConfigField, configFieldId } from '@broccoli/web-sdk/slot';
+import { Input } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 
-export function ColorPickerField({
-  value,
-  label,
-  description,
-  onChange,
-  showAsPlaceholder,
-  inheritedValue,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+export function ColorPickerField(field: ConfigFieldSlotProps) {
+  const { value, label, onChange, showAsPlaceholder, inheritedValue } = field;
   const { t } = useTranslation();
   const displayColor = showAsPlaceholder
     ? typeof inheritedValue === 'string'
@@ -30,19 +23,7 @@ export function ColorPickerField({
       : '#000000';
 
   return (
-    <div className="flex flex-col gap-1.5 col-span-2">
-      <div className="flex items-center gap-2">
-        <Label className="text-[11px] font-medium uppercase tracking-wide opacity-60">
-          {label}
-          <span className="ml-1.5 text-[10px] font-normal normal-case tracking-normal text-amber-600">
-            {t('config-ui-test.pluginOverrideBadge')}
-          </span>
-        </Label>
-        {showAsPlaceholder && inheritedSource && (
-          <InheritedBadge source={inheritedSource} />
-        )}
-      </div>
-      {description && <p className="text-xs opacity-60 m-0">{description}</p>}
+    <ConfigField field={field} hint={t('config-ui-test.pluginOverrideBadge')}>
       <div className="flex items-center gap-3">
         {/* Native color picker */}
         <input
@@ -57,7 +38,7 @@ export function ColorPickerField({
         />
         {/* Hex text input */}
         <Input
-          aria-label={label}
+          id={configFieldId(field.path)}
           type="text"
           value={showAsPlaceholder ? '' : displayColor}
           placeholder={
@@ -67,7 +48,7 @@ export function ColorPickerField({
           }
           onChange={(e) => onChange(e.target.value)}
           maxLength={20}
-          className="w-28 font-mono"
+          className="min-w-0 flex-1 font-mono"
         />
         {/* Live preview swatch */}
         <div className="flex items-center gap-2">
@@ -78,18 +59,11 @@ export function ColorPickerField({
             )}
             style={{ backgroundColor: displayColor }}
           />
-          <span className="text-xs opacity-60">
+          <span className="text-xs text-muted-foreground">
             {t('config-ui-test.colorPicker.preview')}
           </span>
         </div>
       </div>
-      {inheritedSource && (
-        <InheritedAnnotation
-          source={inheritedSource}
-          value={String(inheritedValue ?? '')}
-          isOverride={!showAsPlaceholder}
-        />
-      )}
-    </div>
+    </ConfigField>
   );
 }

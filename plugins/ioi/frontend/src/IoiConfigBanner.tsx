@@ -35,7 +35,7 @@ export function IoiConfigBanner({ scope }: IoiConfigBannerProps) {
 
   if (phase === 'during') {
     return (
-      <div className="p-2.5 px-3.5 rounded-md mb-3 text-[13px] font-medium bg-amber-500/10 text-amber-700 border border-amber-500/20 flex items-center gap-2">
+      <div className="p-2.5 px-3.5 rounded-md mb-3 text-sm font-medium bg-amber-500/10 text-amber-700 border border-amber-500/20 flex items-center gap-2">
         <span className="text-base">!</span>
         {t('ioi.config.activeContestWarning')}
       </div>

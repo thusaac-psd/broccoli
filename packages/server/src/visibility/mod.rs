@@ -652,6 +652,7 @@ mod tests {
             submissions_visible,
             show_compile_output: true,
             show_participants_list: true,
+            public_results: false,
             contest_type: None,
             pauses: Default::default(),
             latest_lag_ms: 0,

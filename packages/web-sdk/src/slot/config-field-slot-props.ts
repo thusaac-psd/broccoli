@@ -106,6 +106,18 @@ export interface ConfigFieldSlotProps {
    */
   inheritedValue?: unknown;
   /**
+   * What the control shows while the field is unset, as the form words it:
+   * the value it inherits, else its default. `undefined` when the field is
+   * set here or has neither.
+   */
+  unsetText?: string;
+  /**
+   * The inherited value as the form words it: an option's title in the
+   * user's language, yes or no for a switch. Show this, never the raw
+   * `inheritedValue`. `undefined` when no inherited value.
+   */
+  inheritedText?: string;
+  /**
    * The name of the scope the inherited value comes from, in the user's
    * language (e.g., "Contest", "Problem"). `undefined` when no inherited
    * value.

@@ -6,7 +6,8 @@ import { Button } from '@/ui/button';
 
 /**
  * A list's filters in one row (`FilterDropdown`s, pickers, a search box),
- * with a way to clear them all while any is set.
+ * with a way to clear them all while any is set. On a phone each control
+ * takes a full row, so the bar reads as one even column.
  */
 export function FilterBar({
   active,
@@ -25,7 +26,7 @@ export function FilterBar({
     <div
       role="group"
       aria-label={t('filters.region')}
-      className={`flex flex-wrap items-center gap-2 ${className ?? ''}`}
+      className={`flex flex-wrap items-center gap-2 max-sm:[&>*]:w-full ${className ?? ''}`}
     >
       {children}
       {active && (

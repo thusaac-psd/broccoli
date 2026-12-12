@@ -377,7 +377,7 @@ test('a compilation error shows its compiler output once, and no test cases', as
   );
   await page.goto('/submissions/9');
   await expect(page.getByText(/fatal error: algorithm/)).toBeVisible();
-  await expect(page.getByText('Compile Output', { exact: true })).toHaveCount(
+  await expect(page.getByText('Compile output', { exact: true })).toHaveCount(
     1,
   );
   await expect(page.getByText(/Test Case #/)).toHaveCount(0);

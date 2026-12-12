@@ -147,12 +147,12 @@ export function DeskThread({
           {t('clarification.desk.back')}
         </Button>
         {isAnnouncement ? (
-          <Badge variant="outline" className="gap-1">
+          <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap">
             <Megaphone className="h-3 w-3" />
             {t('clarification.announcement')}
           </Badge>
         ) : isMessage ? (
-          <Badge variant="outline" className="gap-1">
+          <Badge variant="outline" className="shrink-0 gap-1 whitespace-nowrap">
             <Mail className="h-3 w-3" />
             {t('clarification.desk.messageTo', {
               name: c.recipient_name ?? '',
@@ -171,19 +171,22 @@ export function DeskThread({
           {c.is_public ? (
             <Badge
               variant="outline"
-              className="gap-1 border-blue-200 text-blue-700 dark:border-blue-800 dark:text-blue-300"
+              className="shrink-0 gap-1 whitespace-nowrap border-blue-200 text-blue-700 dark:border-blue-800 dark:text-blue-300"
             >
               <Globe className="h-3 w-3" />
               {t('clarification.desk.public')}
             </Badge>
           ) : (
-            <Badge variant="outline" className="gap-1 text-muted-foreground">
+            <Badge
+              variant="outline"
+              className="shrink-0 gap-1 whitespace-nowrap text-muted-foreground"
+            >
               <Lock className="h-3 w-3" />
               {t('clarification.desk.private')}
             </Badge>
           )}
           {c.resolved && (
-            <Badge className="gap-1 bg-green-600 text-white hover:bg-green-600">
+            <Badge className="shrink-0 gap-1 whitespace-nowrap bg-green-600 text-white hover:bg-green-600">
               <CheckCircle2 className="h-3 w-3" />
               {t('clarification.statusResolved')}
             </Badge>

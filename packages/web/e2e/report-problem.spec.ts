@@ -13,7 +13,7 @@ test('a report attaches a screenshot the contestant can leave out, and their ste
     // behind the dialog.
     const menu = page.getByRole('button', { name: 'Alice' });
     if (info.project.name === 'phone' && !(await menu.isVisible())) {
-      await page.getByRole('button', { name: 'Toggle Sidebar' }).click();
+      await page.getByRole('button', { name: 'Toggle sidebar' }).click();
     }
     await menu.click();
     await page

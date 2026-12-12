@@ -59,3 +59,55 @@ test('a link to the seats opens the seat plan import', async ({ page }) => {
     page.getByRole('dialog').getByRole('heading', { name: 'Import seat plan' }),
   ).toBeVisible();
 });
+
+test('a CSV roster gives enrolled teams the names it lists', async ({
+  page,
+}) => {
+  // The accounts were made with only a username, so each one's name is it.
+  const accounts = people.map((p) => ({
+    id: p.user_id,
+    username: p.username,
+    display_name: p.username,
+    roles: ['contestant'],
+    has_password: true,
+    created_at: new Date(NOW).toISOString(),
+  }));
+  await page.route('**/api/v1/users?**', (route) =>
+    route.fulfill({ json: pageOf(accounts, new URL(route.request().url())) }),
+  );
+  const renamed: { id: string; body: unknown }[] = [];
+  await page.route(/\/api\/v1\/users\/\d+$/, async (route) => {
+    const request = route.request();
+    if (request.method() !== 'PATCH') return route.fallback();
+    const id = new URL(request.url()).pathname.split('/').pop()!;
+    renamed.push({ id, body: request.postDataJSON() });
+    await route.fulfill({ json: { ...accounts[0], id: Number(id) } });
+  });
+
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Add contestants' }).click();
+  await page
+    .getByRole('menuitem')
+    .filter({ hasText: 'Enroll from a CSV roster' })
+    .click();
+  await dialog
+    .getByRole('textbox', { name: 'CSV roster' })
+    .fill(
+      'username,display_name\nteam_0,清华一队\nteam_1,team_1\nteam_2,Team Two\n',
+    );
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+
+  const renames = dialog.getByText('Display names to update').locator('..');
+  await expect(renames.getByText('team_0 → 清华一队')).toBeVisible();
+  await expect(renames.getByText('team_2 → Team Two')).toBeVisible();
+  await expect(renames.getByText('team_1 →')).toHaveCount(0);
+
+  // Every team is enrolled already: confirming only renames them.
+  await dialog.getByRole('button', { name: 'Confirm' }).click();
+  await expect(dialog.getByText('Names updated')).toBeVisible();
+  expect(renamed.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+    { id: '100', body: { display_name: '清华一队' } },
+    { id: '102', body: { display_name: 'Team Two' } },
+  ]);
+});

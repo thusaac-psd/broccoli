@@ -267,7 +267,7 @@ export function PluginUploadDialog({
                   })}
                 </p>
               )}
-              <p className="font-mono text-[11px] text-muted-foreground break-all">
+              <p className="font-mono text-2xs text-muted-foreground break-all">
                 {t('plugins.archiveHash', { hash: summary.archive_hash })}
               </p>
               <p className="text-xs text-muted-foreground">

@@ -67,10 +67,10 @@ export function LimitRejection({ error, children }: Props) {
 
         {/* Message */}
         <div className="text-center max-w-[280px]">
-          <p className="text-[13px] font-medium text-foreground">
+          <p className="text-sm font-medium text-foreground">
             {t('submission-limit.submissionLimitReached')}
           </p>
-          <p className="text-[11px] text-muted-foreground mt-1">
+          <p className="text-2xs text-muted-foreground mt-1">
             {t('submission-limit.allUsed')}
           </p>
         </div>
@@ -82,13 +82,13 @@ export function LimitRejection({ error, children }: Props) {
               <div className="h-full rounded bg-red-500 w-full" />
             </div>
             <div className="flex justify-between mt-2">
-              <span className="font-mono tabular-nums text-[11px] text-muted-foreground">
+              <span className="font-mono tabular-nums text-2xs text-muted-foreground">
                 {t('submission-limit.usedCount', {
                   used: counts.used,
                   total: counts.total,
                 })}
               </span>
-              <span className="font-mono tabular-nums text-[11px] font-medium text-red-500">
+              <span className="font-mono tabular-nums text-2xs font-medium text-red-500">
                 {t('submission-limit.zeroRemaining')}
               </span>
             </div>

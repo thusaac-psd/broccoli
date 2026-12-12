@@ -106,7 +106,7 @@ export function ReadOnlyCodeViewer({
             {t('submissionDetail.sourceCode')}
           </span>
           {langLabel && (
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+            <Badge variant="outline" className="px-1.5 py-0 text-2xs">
               {langLabel}
             </Badge>
           )}

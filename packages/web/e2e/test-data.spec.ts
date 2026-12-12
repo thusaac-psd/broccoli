@@ -229,7 +229,7 @@ test("the contest's problems dialog shows what the contest still lacks", async (
     .getByRole('row', { name: /Spring Training Contest 2026/ })
     .getByRole('button', { name: 'Actions' })
     .click();
-  await page.getByRole('menuitem', { name: 'Contest Problems' }).click();
+  await page.getByRole('menuitem', { name: 'Contest problems' }).click();
 
   const alert = page.getByRole('dialog').getByRole('alert');
   // A namespace this server knows no schema for reads by its id, each field
@@ -291,7 +291,7 @@ test("the contest's readiness stays short however much it lacks", async ({
     .getByRole('row', { name: /Spring Training Contest 2026/ })
     .getByRole('button', { name: 'Actions' })
     .click();
-  await page.getByRole('menuitem', { name: 'Contest Problems' }).click();
+  await page.getByRole('menuitem', { name: 'Contest problems' }).click();
 
   const alert = page.getByRole('dialog').getByRole('alert');
   await expect(alert).toContainText('Problem E: Problem 5');

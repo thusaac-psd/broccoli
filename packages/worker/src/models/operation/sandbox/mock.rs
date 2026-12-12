@@ -1048,22 +1048,24 @@ mod tests {
         manager.remove_sandbox("fork-test").await.unwrap();
 
         assert_eq!(result.stdout, "done\n");
-        // Killed, the child is gone or a zombie its new parent has yet to reap.
-        // SIGKILL lands asynchronously, so a loaded machine can still show the
-        // child running for a moment after the step returns: wait for it, up
-        // to a bound far below the child's 1000 s sleep.
-        let alive = || {
-            let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-            let running = state
-                .rsplit_once(") ")
-                .is_some_and(|(_, rest)| !rest.starts_with('Z'));
-            running.then_some(state)
+        // Killed, the child is gone, a zombie its new parent has yet to reap
+        // (`Z`) or being reaped (`X`): a reaper can take a zombie between two
+        // reads, so `X` is as dead as `Z`. SIGKILL lands asynchronously, so a
+        // loaded machine can still show the child running for a moment after
+        // the step returns: wait for it, up to a bound far below the child's
+        // 1000 s sleep, and report the read that decided.
+        let still_running = || {
+            let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let (_, rest) = state.rsplit_once(") ")?;
+            (!rest.starts_with(['Z', 'X', 'x'])).then_some(state)
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while alive().is_some() && std::time::Instant::now() < deadline {
+        let mut running = still_running();
+        while running.is_some() && std::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(20)).await;
+            running = still_running();
         }
-        if let Some(state) = alive() {
+        if let Some(state) = running {
             panic!("the forked child outlived its step: {state}");
         }
     }

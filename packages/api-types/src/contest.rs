@@ -29,6 +29,9 @@ pub struct CreateContestRequest {
     pub show_compile_output: Option<bool>,
     #[schema(example = true)]
     pub show_participants_list: Option<bool>,
+    /// Default false: see `ContestResponse::public_results`.
+    #[schema(example = false)]
+    pub public_results: Option<bool>,
     /// The contest type (format) that judges this contest's submissions.
     /// Required: the server never picks one, because any "first registered"
     /// choice depends on plugin names.
@@ -70,6 +73,12 @@ pub struct ContestResponse {
     pub show_compile_output: bool,
     #[schema(example = true)]
     pub show_participants_list: bool,
+    /// Whether anyone, signed in or not, may read the contest's results:
+    /// its title, clock and every plugin route declared with
+    /// `access = "spectator"`, such as a scoreboard. The plugin still decides
+    /// what such a route shows, a frozen or private board included.
+    #[schema(example = false)]
+    pub public_results: bool,
     #[schema(example = "my-contest-type")]
     pub contest_type: Option<String>,
     #[schema(example = "2025-09-25T10:00:00Z")]
@@ -198,6 +207,12 @@ pub struct ContestListItem {
     pub show_compile_output: bool,
     #[schema(example = true)]
     pub show_participants_list: bool,
+    /// Whether anyone, signed in or not, may read the contest's results:
+    /// its title, clock and every plugin route declared with
+    /// `access = "spectator"`, such as a scoreboard. The plugin still decides
+    /// what such a route shows, a frozen or private board included.
+    #[schema(example = false)]
+    pub public_results: bool,
     #[schema(example = "my-contest-type")]
     pub contest_type: Option<String>,
     #[schema(example = "2025-09-25T10:00:00Z")]
@@ -232,6 +247,7 @@ struct ContestListItemWire {
     submissions_visible: bool,
     show_compile_output: bool,
     show_participants_list: bool,
+    public_results: bool,
     contest_type: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
@@ -262,6 +278,7 @@ impl From<ContestListItemWire> for ContestListItem {
             submissions_visible: w.submissions_visible,
             show_compile_output: w.show_compile_output,
             show_participants_list: w.show_participants_list,
+            public_results: w.public_results,
             contest_type: w.contest_type,
             created_at: w.created_at,
             updated_at: w.updated_at,
@@ -397,6 +414,7 @@ mod tests {
             "submissions_visible": false,
             "show_compile_output": true,
             "show_participants_list": true,
+            "public_results": false,
             "contest_type": null,
             "created_at": "2026-04-01T00:00:00Z",
             "updated_at": "2026-04-01T00:00:00Z",

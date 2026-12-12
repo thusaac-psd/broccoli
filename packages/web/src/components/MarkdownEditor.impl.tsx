@@ -102,7 +102,7 @@ export function MarkdownEditor({
           />
           <div
             ref={vimStatusRef}
-            className={`vim-status-bar h-6 border-t border-border bg-muted/40 px-3 font-mono text-[11px] leading-6 text-muted-foreground ${keybindingMode !== 'vim' ? 'hidden' : ''}`}
+            className={`vim-status-bar h-6 border-t border-border bg-muted/40 px-3 font-mono text-2xs leading-6 text-muted-foreground ${keybindingMode !== 'vim' ? 'hidden' : ''}`}
           />
         </div>
       </TabsContent>

@@ -7,9 +7,8 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedAnnotation, InheritedBadge } from '@broccoli/web-sdk/slot';
+import { ConfigField, configFieldId } from '@broccoli/web-sdk/slot';
 import {
-  Label,
   QueryErrorState,
   Select,
   SelectContent,
@@ -18,15 +17,8 @@ import {
   SelectValue,
 } from '@broccoli/web-sdk/ui';
 
-export function ManagerLanguageSelector({
-  value,
-  label,
-  description,
-  onChange,
-  showAsPlaceholder,
-  inheritedValue,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+export function ManagerLanguageSelector(field: ConfigFieldSlotProps) {
+  const { value, onChange, showAsPlaceholder, inheritedValue } = field;
   const { t } = useTranslation();
   const registries = useQueryState(useRegistries());
   const languages = loadedData(registries)?.languages;
@@ -52,25 +44,13 @@ export function ManagerLanguageSelector({
     languages?.find((lang) => lang.id === id)?.name ?? id;
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <Label className="text-[11px] font-semibold uppercase tracking-wider opacity-55">
-          {label}
-        </Label>
-        {showAsPlaceholder && inheritedSource && (
-          <InheritedBadge source={inheritedSource} />
-        )}
-      </div>
-      {description && (
-        <p className="text-xs opacity-50 m-0 leading-normal">{description}</p>
-      )}
-
+    <ConfigField field={field}>
       <Select
-        value={selectedValue || undefined}
+        value={selectedValue}
         onValueChange={(v) => onChange(v)}
         disabled={languages === undefined}
       >
-        <SelectTrigger aria-label={label}>
+        <SelectTrigger id={configFieldId(field.path)} className="w-full">
           <SelectValue
             placeholder={
               inheritedDisplay
@@ -92,13 +72,6 @@ export function ManagerLanguageSelector({
       {registries.status === 'error' && (
         <QueryErrorState state={registries} className="py-4" />
       )}
-      {inheritedSource && (
-        <InheritedAnnotation
-          source={inheritedSource}
-          value={String(inheritedValue ?? '')}
-          isOverride={!showAsPlaceholder}
-        />
-      )}
-    </div>
+    </ConfigField>
   );
 }

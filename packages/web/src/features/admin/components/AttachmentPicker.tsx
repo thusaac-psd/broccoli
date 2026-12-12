@@ -77,7 +77,7 @@ export function AttachmentPicker({
           <Images className="h-3.5 w-3.5" />
           {t('admin.attachments.pickerTitle')}
           {attachments.length > 0 && (
-            <span className="ml-0.5 text-[10px] rounded-full bg-muted px-1.5">
+            <span className="ml-0.5 text-2xs rounded-full bg-muted px-1.5">
               {attachments.length}
             </span>
           )}
@@ -92,7 +92,7 @@ export function AttachmentPicker({
           <p className="text-xs font-medium">
             {t('admin.attachments.pickerTitle')}
           </p>
-          <p className="text-[10px] text-muted-foreground">
+          <p className="text-2xs text-muted-foreground">
             {t('admin.attachments.pickerHint')}
           </p>
         </div>
@@ -129,7 +129,7 @@ export function AttachmentPicker({
                       <div className="text-xs font-medium truncate">
                         {att.path}
                       </div>
-                      <div className="text-[10px] text-muted-foreground">
+                      <div className="text-2xs text-muted-foreground">
                         {formatBytes(att.size)}
                         {att.content_type &&
                           ` · ${att.content_type.split('/')[1]}`}

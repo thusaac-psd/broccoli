@@ -143,7 +143,7 @@ function Loaded({
   return (
     <div className="space-y-3">
       <CheckBar overview={overview} runs={runs} />
-      <Tabs value={tab} onValueChange={setTab} className="space-y-3">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="pairs">{t('dolos.tab.pairs')}</TabsTrigger>
           <TabsTrigger value="clusters">{t('dolos.tab.clusters')}</TabsTrigger>

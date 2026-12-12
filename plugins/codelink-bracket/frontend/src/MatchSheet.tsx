@@ -686,7 +686,7 @@ function OutcomeBadge({
   const { t, lookup } = useTranslation();
   const { label, variant } = getVerdictBadge(submission, { t, lookup });
   return (
-    <Badge variant={variant} className="text-[11px]">
+    <Badge variant={variant} className="text-2xs">
       {label}
     </Badge>
   );
