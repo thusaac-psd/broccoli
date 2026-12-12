@@ -245,6 +245,30 @@ To load the images by hand instead, then edit the image tag in the env file:
 for f in images/*.tar.gz; do gzip -dc "$f" | docker load; done
 ```
 
+## Downloading one image from the China mirror
+
+Every release is mirrored to the release COS bucket (see `docs/release.md`), and
+each application image is there on its own under `images/`, so a node inside
+mainland China upgrades without reaching GitHub or GHCR. From a CVM in the
+bucket's region, the bucket's normal `cos.<region>.myqcloud.com` address goes
+over Tencent's internal network, which is fast and free.
+
+```bash
+VERSION=v0.3.0-rc.8
+BASE="https://<bucket>.cos.<region>.myqcloud.com/releases/$VERSION/images"
+IMAGE=server   # or worker-base, worker-icpc, worker-full
+curl -fLO "$BASE/$IMAGE.tar.gz" -fLO "$BASE/images.sha256"
+sha256sum -c --ignore-missing images.sha256
+gzip -dc "$IMAGE.tar.gz" | docker load
+```
+
+The loaded image keeps its GHCR name, for example
+`ghcr.io/thusaac-psd/broccoli/broccoli-server:v0.3.0-rc.8`, so set that in
+`BROCCOLI_SERVER_IMAGE` (or `BROCCOLI_WORKER_IMAGE`) and follow "Standard
+Upgrade" above; compose finds the image locally and pulls nothing. Download once
+and copy the file to the other nodes with `scp` if they share no region with the
+bucket.
+
 ## Rollback
 
 Workers, and servers of a release that added no migration, roll back by image:
