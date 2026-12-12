@@ -54,42 +54,45 @@ impl Dispatcher {
         let claim_enabled = deps.config.claim_fiber_enabled;
 
         let (cancel_tx, cancel_rx) = watch::channel(false);
-        let mut handles = Vec::new();
-
-        // The plugin-timer delivery loop is **independent** of both the claim
-        // fiber and the lease/steal toggle: those govern submission judging,
-        // this delivers plugin-scheduled `[[server.timers]]` callbacks. It is
-        // therefore spawned unconditionally and BEFORE the early-return below
-        // — a deployment that disables lease/steal and the claim fiber still
-        // wants its plugins' timers to fire.
-        handles.push(tokio::spawn(plugin_timer::run(
-            deps.state.clone(),
-            plugin_timer::TimerConfig {
-                tick_interval_secs: deps.config.plugin_timer_tick_interval_secs,
-                batch: deps.config.plugin_timer_batch,
-                max_attempts: deps.config.plugin_timer_max_attempts,
-                ..plugin_timer::TimerConfig::for_call_budget(
-                    deps.state.plugins.get_config().call_timeout(),
-                )
-            },
-            cancel_rx.clone(),
-        )));
-
-        // Contest archive exports run on whichever server claims them,
-        // whatever judging does.
-        handles.push(tokio::spawn(crate::archive::job::run_loop(
-            deps.state.clone(),
-            deps.server_id.clone(),
-            cancel_rx.clone(),
-        )));
-
-        // Background hook events are run again (a hook could not answer, a
-        // dispatch was dropped, a replica died) whatever judging does.
-        handles.push(tokio::spawn(crate::hooks::run_redelivery(
-            deps.state.db.clone(),
-            deps.state.registries.hook_registry.clone(),
-            cancel_rx.clone(),
-        )));
+        let mut handles = vec![
+            // The plugin-timer delivery loop is **independent** of both the claim
+            // fiber and the lease/steal toggle: those govern submission judging,
+            // this delivers plugin-scheduled `[[server.timers]]` callbacks. It is
+            // therefore spawned unconditionally and BEFORE the early-return below
+            // — a deployment that disables lease/steal and the claim fiber still
+            // wants its plugins' timers to fire.
+            tokio::spawn(plugin_timer::run(
+                deps.state.clone(),
+                plugin_timer::TimerConfig {
+                    tick_interval_secs: deps.config.plugin_timer_tick_interval_secs,
+                    batch: deps.config.plugin_timer_batch,
+                    max_attempts: deps.config.plugin_timer_max_attempts,
+                    ..plugin_timer::TimerConfig::for_call_budget(
+                        deps.state.plugins.get_config().call_timeout(),
+                    )
+                },
+                cancel_rx.clone(),
+            )),
+            // Contest archive exports run on whichever server claims them,
+            // whatever judging does.
+            tokio::spawn(crate::archive::job::run_loop(
+                deps.state.clone(),
+                deps.server_id.clone(),
+                cancel_rx.clone(),
+            )),
+            // Imports run on whichever server has room, whatever judging does.
+            tokio::spawn(crate::services::import_job::run_loop(
+                deps.state.clone(),
+                cancel_rx.clone(),
+            )),
+            // Background hook events are run again (a hook could not answer, a
+            // dispatch was dropped, a replica died) whatever judging does.
+            tokio::spawn(crate::hooks::run_redelivery(
+                deps.state.db.clone(),
+                deps.state.registries.hook_registry.clone(),
+                cancel_rx.clone(),
+            )),
+        ];
 
         if !lease_steal_enabled && !claim_enabled {
             info!(

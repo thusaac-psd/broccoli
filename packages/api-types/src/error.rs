@@ -208,6 +208,9 @@ host_codes! {
     /// A pause asked for a contestant whose own time is not running (before
     /// their start or after their end).
     ParticipantNotRunning = "PARTICIPANT_NOT_RUNNING";
+    /// The server running an import stopped before it finished; nothing of
+    /// it was kept, so it can be started again.
+    ImportInterrupted = "IMPORT_INTERRUPTED";
     NotFound = "NOT_FOUND", generic;
     /// The record exists, but the content the server keeps for it in
     /// storage (a file's bytes, a test case body) is missing there.

@@ -87,6 +87,9 @@ pub struct AppStateInner {
         crate::services::shared_reads::SharedReads<crate::handlers::clarification::PublicThreads>,
     /// This server's live updates; see [`crate::services::live_events`].
     pub live: crate::services::live_events::LiveEvents,
+    /// This server's room for import jobs; see
+    /// [`crate::services::import_job`].
+    pub import_jobs: crate::services::import_job::ImportJobs,
 }
 
 impl AppState {

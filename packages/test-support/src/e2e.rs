@@ -1156,6 +1156,7 @@ impl E2eTestApp {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            import_jobs: Default::default(),
             live,
         });
 
@@ -1580,7 +1581,35 @@ impl E2eTestApp {
             .send()
             .await
             .expect("Failed to send multipart upload request");
-        TestResponse::from_response(res).await
+        let started = TestResponse::from_response(res).await;
+        self.settle_import(started, token).await
+    }
+
+    /// What the import `started` (a request's answer) ends with: the answer
+    /// itself unless it started a job (202), else the job's once it ends
+    /// ([`TestResponse::of_import_job`]). In process it waits for the job to
+    /// end; against an external server it follows the job's row.
+    pub async fn settle_import(&self, started: TestResponse, token: &str) -> TestResponse {
+        if started.status != 202 {
+            return started;
+        }
+        let id = started.id();
+        let path = format!("/api/v1/import-jobs/{id}");
+        loop {
+            if let Some(state) = &self.state {
+                state
+                    .import_jobs
+                    .ended(state, id)
+                    .await
+                    .expect("the import job ends");
+            }
+            let job = self.get_with_token(&path, token).await;
+            assert_eq!(job.status, 200, "{}", job.text);
+            if matches!(job.body["status"].as_str(), Some("done" | "failed")) {
+                return TestResponse::of_import_job(&job.body);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
     }
 
     pub async fn upload_attachment(
