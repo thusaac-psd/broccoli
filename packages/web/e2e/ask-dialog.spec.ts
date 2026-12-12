@@ -13,10 +13,10 @@ test('"Ask about this problem" follows the contestant to the next problem', asyn
     'a phone keeps the problem list behind a menu',
   );
   await mockApi(page, 'contestant');
+  // The link to another problem, clicked once the problem list has rendered
+  // it: the list can arrive after the rest of the page.
   const open = (id: number) =>
-    page.evaluate((href) => {
-      document.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!.click();
-    }, `/contests/1/problems/${id}`);
+    page.locator(`a[href="/contests/1/problems/${id}"]`).first().click();
   const ask = page.getByRole('button', { name: 'Ask about this problem' });
   const about = page.getByRole('dialog').getByRole('combobox');
 
