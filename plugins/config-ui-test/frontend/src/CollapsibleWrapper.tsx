@@ -25,12 +25,12 @@ export function CollapsibleWrapper({ children }: CollapsibleWrapperProps) {
           size="sm"
           type="button"
           onClick={() => setCollapsed((v) => !v)}
-          className="text-[11px] opacity-70 hover:opacity-100"
+          className="text-2xs opacity-70 hover:opacity-100"
         >
           {collapsed
             ? t('config-ui-test.collapsible.expand')
             : t('config-ui-test.collapsible.collapse')}
-          <span className="ml-1 text-[10px] text-amber-600">
+          <span className="ml-1 text-2xs text-amber-600">
             {t('config-ui-test.pluginBadge')}
           </span>
         </Button>

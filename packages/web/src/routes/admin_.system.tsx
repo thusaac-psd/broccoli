@@ -216,20 +216,20 @@ function OpsTabs({
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="overview" className="mt-4 space-y-6">
+      <TabsContent value="overview" className="space-y-6">
         <PulseTiles data={data} onOpenTab={onOpenTab} />
         <TrendCharts trend={data.judging.trend} />
       </TabsContent>
-      <TabsContent value="issues" className="mt-4">
+      <TabsContent value="issues">
         <ContestantIssuesPanel />
       </TabsContent>
-      <TabsContent value="errors" className="mt-4">
+      <TabsContent value="errors">
         <SystemErrorsPanel />
       </TabsContent>
-      <TabsContent value="workers" className="mt-4">
+      <TabsContent value="workers">
         <WorkersPanel data={data} />
       </TabsContent>
-      <TabsContent value="infra" className="mt-4">
+      <TabsContent value="infra">
         <Infrastructure data={data} />
       </TabsContent>
     </Tabs>

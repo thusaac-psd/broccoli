@@ -17,7 +17,7 @@ problem's points. Reach 3 points to qualify directly for the afternoon
 
 The Codelink qualifier and bracket plugins ship with every release bundle but
 stay off until you enable them. On each server node, run this from the bundle
-directory, then select **Reload All** on the admin **Plugins** page.
+directory, then select **Reload all** on the admin **Plugins** page.
 
 ```bash
 ./enable-plugin.sh codelink-qualifier codelink-bracket

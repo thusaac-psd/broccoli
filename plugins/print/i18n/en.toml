@@ -64,7 +64,7 @@
 'print.nav.groupLabel' = 'Print'
 
 # My Prints panel (contestant sidebar)
-'print.myPrints.title' = 'My Prints'
+'print.myPrints.title' = 'My prints'
 'print.myPrints.empty' = 'No print jobs yet'
 'print.myPrints.loadFailed' = 'Could not load your print jobs.'
 'print.myPrints.noContest' = 'Open a contest problem to see print jobs'

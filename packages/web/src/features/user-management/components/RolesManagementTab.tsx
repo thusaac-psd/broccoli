@@ -55,13 +55,13 @@ function useRoleColumns(
                 <Badge
                   key={permission}
                   variant="outline"
-                  className="font-mono text-[11px]"
+                  className="font-mono text-2xs"
                 >
                   {permission}
                 </Badge>
               ))}
               {permissions.length > 4 && (
-                <Badge variant="secondary" className="text-[11px]">
+                <Badge variant="secondary" className="text-2xs">
                   +{permissions.length - 4}
                 </Badge>
               )}

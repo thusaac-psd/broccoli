@@ -39,8 +39,8 @@ export function ProblemContentTabs({
                 <Button
                   onClick={onEdit}
                   size="sm"
-                  variant="default"
-                  className="h-8 gap-1.5 bg-primary-solid px-4 font-semibold text-primary-solid-foreground shadow-sm hover:bg-primary-solid/90"
+                  variant="outline"
+                  className="h-8 gap-1.5 px-4"
                 >
                   <Edit className="h-3.5 w-3.5" />
                   {t('problem.edit')}

@@ -5,9 +5,14 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import { configSourceName } from '@broccoli/web-sdk/plugin';
 import {
+  ConfigFieldGroup,
+  configFieldId,
+  type ConfigFieldLayout,
+  ConfigFieldRow,
   InheritedAnnotation,
   InheritedBadge,
   inheritedValueOf,
+  SetHereDot,
   Slot,
 } from '@broccoli/web-sdk/slot';
 import {
@@ -30,7 +35,6 @@ import { type CSSProperties, type ReactNode, use } from 'react';
 
 import { BlobRefField } from './BlobRefField';
 import { FieldError } from './FieldError';
-import { type FieldLayout, FieldRow, SetHereDot } from './FieldRow';
 import { SchemaFields } from './SchemaFields';
 import { StoredValues } from './stored-values';
 import { isTextFiles } from './text-files';
@@ -137,7 +141,7 @@ export function SchemaField({
   };
   const say = (shown: unknown) =>
     prop.enum?.includes(shown) ? optionText(shown) : valueText(shown, words);
-  const fieldId = `cfg-${path.join('-')}`;
+  const fieldId = configFieldId(path);
   // A plugin can name its fields in its own translation pack.
   const label =
     itemLabel ??
@@ -236,6 +240,8 @@ export function SchemaField({
           inherited,
           showAsPlaceholder,
           inheritedValue: inheritedResult?.value,
+          inheritedText: inheritedResult?.display,
+          unsetText,
           inheritedSource: inheritedResult?.source,
         }}
       >
@@ -246,7 +252,7 @@ export function SchemaField({
 
   return defaultField;
 
-  function row(control: ReactNode, layout: FieldLayout) {
+  function row(control: ReactNode, layout: ConfigFieldLayout) {
     if (bare) {
       return (
         <div className="grid min-w-0 gap-1">
@@ -259,7 +265,7 @@ export function SchemaField({
       );
     }
     return (
-      <FieldRow
+      <ConfigFieldRow
         fieldId={fieldId}
         label={label}
         description={description}
@@ -269,7 +275,7 @@ export function SchemaField({
         layout={variant === 'grid' && layout === 'inline' ? 'stacked' : layout}
       >
         {control}
-      </FieldRow>
+      </ConfigFieldRow>
     );
   }
 
@@ -341,20 +347,13 @@ export function SchemaField({
       );
       if (itemLabel !== undefined || bare) return fields;
       return (
-        <section className="grid gap-2">
-          <div className="grid gap-0.5">
-            <h4 className="flex items-center gap-2 text-sm font-semibold">
-              {label}
-              {hasFieldOverride && <SetHereDot />}
-            </h4>
-            {description && (
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {description}
-              </p>
-            )}
-          </div>
+        <ConfigFieldGroup
+          label={label}
+          description={description}
+          indicator={hasFieldOverride ? <SetHereDot /> : null}
+        >
           {fields}
-        </section>
+        </ConfigFieldGroup>
       );
     }
 
@@ -672,7 +671,7 @@ export function SchemaField({
     );
     if (bare) return body;
     return (
-      <FieldRow
+      <ConfigFieldRow
         fieldId={fieldId}
         label={label}
         description={description}
@@ -681,7 +680,7 @@ export function SchemaField({
         asGroup
       >
         {body}
-      </FieldRow>
+      </ConfigFieldRow>
     );
   }
 }

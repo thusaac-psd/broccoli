@@ -430,7 +430,7 @@ test("a contest's results are made public from its details, with the link to han
   await page.goto('/contests/1?manage=settings');
   const dialog = page.getByRole('dialog', { name: 'Contest settings' });
   await expect(dialog.getByLabel('Public ranking link')).toHaveCount(0);
-  await dialog.getByRole('switch', { name: 'Public Results' }).click();
+  await dialog.getByRole('switch', { name: 'Public results' }).click();
   await expect(dialog.getByLabel('Public ranking link')).toHaveValue(
     /\/public\/contests\/1\/ranking$/,
   );

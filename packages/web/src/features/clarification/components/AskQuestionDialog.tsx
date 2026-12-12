@@ -56,8 +56,8 @@ export function AskQuestionDialog({
     <ComposeMessageDialog
       trigger={
         trigger ?? (
-          <Button>
-            <MessageCircle className="mr-2 h-4 w-4" />
+          <Button size="sm">
+            <MessageCircle className="mr-1.5 h-3.5 w-3.5" />
             {t('clarification.ask.trigger')}
           </Button>
         )

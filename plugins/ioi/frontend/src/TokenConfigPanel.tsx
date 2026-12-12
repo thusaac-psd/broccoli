@@ -1,13 +1,16 @@
 /**
- * Replaces the `tokens` object field with a cohesive token configuration panel.
- * Shows different fields based on the selected token mode, with a visual
- * token budget indicator.
+ * Replaces the `tokens` group with a token mode picker that shows only the
+ * fields the chosen mode reads.
  */
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedBadge } from '@broccoli/web-sdk/slot';
-import { Label, NumberInput } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import {
+  ConfigFieldGroup,
+  configFieldId,
+  ConfigFieldIndicator,
+  ConfigFieldRow,
+} from '@broccoli/web-sdk/slot';
+import { ChoiceCards, NumberInput } from '@broccoli/web-sdk/ui';
 
 import { getConfiguredScoringMode } from './config-rules';
 
@@ -36,232 +39,130 @@ const TOKEN_MODES = [
   },
 ] as const;
 
-export function TokenConfigPanel({
-  value,
-  label,
-  onChange,
-  formValues,
-  showAsPlaceholder,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+type TokenMode = (typeof TOKEN_MODES)[number]['key'];
+
+function isTokenMode(value: unknown): value is TokenMode {
+  return TOKEN_MODES.some((mode) => mode.key === value);
+}
+
+export function TokenConfigPanel(field: ConfigFieldSlotProps) {
+  const { value, onChange, formValues, path } = field;
   const { t } = useTranslation();
   const val: TokenValue = (
     typeof value === 'object' && value !== null ? value : {}
   ) as TokenValue;
   const scoringMode = getConfiguredScoringMode(formValues);
   const tokensRequired = scoringMode === 'best_tokened_or_last';
-  const mode = val.mode ?? 'none';
+  const mode = isTokenMode(val.mode) ? val.mode : 'none';
   const initial = val.initial ?? 2;
   const max = val.max ?? 5;
+  const id = (key: string) => configFieldId([...path, key]);
 
   const update = (patch: Partial<TokenValue>) => {
     onChange({ ...val, ...patch });
   };
 
-  const isActive = mode !== 'none';
+  const hint = (text: string) => (
+    <p className="text-xs leading-relaxed text-muted-foreground">{text}</p>
+  );
 
   return (
-    <div
-      className="flex flex-col gap-3.5 col-span-2 p-4 rounded-[10px] transition-all duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]"
-      style={{
-        border: `1px solid ${isActive ? 'color-mix(in srgb, var(--primary, #4f46e5) 30%, var(--border, #e5e7eb))' : 'var(--border, #e5e7eb)'}`,
-        background: isActive
-          ? 'color-mix(in srgb, var(--primary, #4f46e5) 2%, var(--card, #fff))'
-          : 'var(--card, #fff)',
-      }}
+    <ConfigFieldGroup
+      label={field.label}
+      description={field.description}
+      indicator={
+        <ConfigFieldIndicator
+          field={{
+            isExplicitValue: field.hasExplicitDescendant,
+            isDirty: field.isDirty,
+            inheritedSource: field.inheritedSource,
+          }}
+        />
+      }
     >
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wide opacity-55">
-            {label}
-          </div>
-          {showAsPlaceholder && inheritedSource && (
-            <InheritedBadge source={inheritedSource} />
+      <div className="divide-y rounded-lg border bg-card">
+        <ConfigFieldRow
+          fieldId={id('mode')}
+          label={t('ioi.tokenConfig.mode.title')}
+          layout="stacked"
+          asGroup
+        >
+          <ChoiceCards
+            aria-labelledby={`${id('mode')}-label`}
+            options={TOKEN_MODES.map((m) => ({
+              value: m.key,
+              title: t(m.labelKey),
+              description: t(m.descKey),
+              disabled: tokensRequired && m.key === 'none',
+            }))}
+            value={mode}
+            onChange={(next) => update({ mode: next })}
+          />
+          {tokensRequired && hint(t('ioi.tokenConfig.requiredForScoringMode'))}
+          {hint(
+            mode === 'none'
+              ? t('ioi.tokenConfig.disabledMessage')
+              : t('ioi.tokenConfig.feedbackNote'),
           )}
-        </div>
-        {isActive && (
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <StatPill
-              label={t('ioi.tokenConfig.initial')}
-              value={String(initial)}
-            />
-            {mode === 'regenerating' && (
-              <StatPill
-                label={t('ioi.tokenConfig.maximum')}
-                value={String(max)}
-              />
-            )}
-          </div>
-        )}
-      </div>
+        </ConfigFieldRow>
 
-      {/* Mode selector */}
-      <div className="grid grid-cols-3 rounded-lg border border-border overflow-hidden bg-muted">
-        {TOKEN_MODES.map((m, i) => {
-          const isCurrent = mode === m.key;
-          const isDisabled = tokensRequired && m.key === 'none';
-          return (
-            <button
-              key={m.key}
-              type="button"
-              onClick={() => {
-                if (!isDisabled) {
-                  update({ mode: m.key });
-                }
-              }}
-              disabled={isDisabled}
-              className={cn(
-                'py-2 px-1 border-none text-xs text-center flex flex-col items-center gap-0.5 relative transition-all duration-150',
-                isCurrent ? 'bg-card font-semibold' : 'bg-transparent',
-                isDisabled
-                  ? 'cursor-not-allowed opacity-35'
-                  : isCurrent
-                    ? 'opacity-100 cursor-pointer'
-                    : 'opacity-60 cursor-pointer',
-              )}
-              style={{
-                borderRight:
-                  i < TOKEN_MODES.length - 1
-                    ? '1px solid var(--border, #e5e7eb)'
-                    : 'none',
-                color: 'inherit',
-              }}
-            >
-              <span>{t(m.labelKey)}</span>
-              <span className="text-[9px] opacity-50">{t(m.descKey)}</span>
-              {isCurrent && (
-                <div className="absolute bottom-0 left-[20%] right-[20%] h-0.5 rounded-t-sm bg-primary" />
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* None mode */}
-      {mode === 'none' && (
-        <p className="text-xs opacity-45 m-0 italic text-center py-2">
-          {t('ioi.tokenConfig.disabledMessage')}
-        </p>
-      )}
-
-      {tokensRequired && (
-        <p className="text-xs m-0 text-muted-foreground leading-normal">
-          {t('ioi.tokenConfig.requiredForScoringMode')}
-        </p>
-      )}
-
-      {/* Fixed budget mode */}
-      {mode === 'fixed_budget' && (
-        <div className="flex flex-col gap-2.5">
-          <div>
-            <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
-              {t('ioi.tokenConfig.initialTokens')}
-            </Label>
+        {mode !== 'none' && (
+          <ConfigFieldRow
+            fieldId={id('initial')}
+            label={t('ioi.tokenConfig.initialTokens')}
+            description={
+              mode === 'fixed_budget'
+                ? t('ioi.tokenConfig.fixedDuration')
+                : t('ioi.tokenConfig.startingTokens')
+            }
+            layout="inline"
+          >
             <NumberInput
-              aria-label={t('ioi.tokenConfig.initialTokens')}
+              id={id('initial')}
               integer
               min={0}
               max={100}
               value={initial}
               onChange={(v) => update({ initial: v ?? 0 })}
             />
-            <div className="text-[10px] opacity-40 mt-0.5">
-              {t('ioi.tokenConfig.fixedDuration')}
-            </div>
-          </div>
-        </div>
-      )}
+          </ConfigFieldRow>
+        )}
 
-      {isActive && (
-        <div className="text-[11px] opacity-50 italic text-center py-1">
-          {t('ioi.tokenConfig.feedbackNote')}
-        </div>
-      )}
-
-      {/* Regenerating mode */}
-      {mode === 'regenerating' && (
-        <div className="flex flex-col gap-3">
-          {/* Regen visualization: dots filling up */}
-          <div className="flex items-center gap-1.5 py-2 px-3 rounded-md bg-muted justify-center">
-            <span className="text-[10px] opacity-40 ml-1 italic">
-              {t('ioi.tokenConfig.regenRate', {
-                minutes: val.regen_interval_min ?? 30,
-              })}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
-                {t('ioi.tokenConfig.initial')}
-              </Label>
+        {mode === 'regenerating' && (
+          <>
+            <ConfigFieldRow
+              fieldId={id('max')}
+              label={t('ioi.tokenConfig.maximum')}
+              description={t('ioi.tokenConfig.cap')}
+              layout="inline"
+            >
               <NumberInput
-                aria-label={t('ioi.tokenConfig.initial')}
-                integer
-                min={0}
-                max={100}
-                value={initial}
-                onChange={(v) => update({ initial: v ?? 0 })}
-              />
-              <div className="text-[10px] opacity-40 mt-0.5">
-                {t('ioi.tokenConfig.startingTokens')}
-              </div>
-            </div>
-            <div>
-              <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
-                {t('ioi.tokenConfig.maximum')}
-              </Label>
-              <NumberInput
-                aria-label={t('ioi.tokenConfig.maximum')}
+                id={id('max')}
                 integer
                 min={0}
                 max={100}
                 value={max}
                 onChange={(v) => update({ max: v ?? 0 })}
               />
-              <div className="text-[10px] opacity-40 mt-0.5">
-                {t('ioi.tokenConfig.cap')}
-              </div>
-            </div>
-            <div>
-              <Label className="block mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-50">
-                {t('ioi.tokenConfig.interval')}
-              </Label>
+            </ConfigFieldRow>
+            <ConfigFieldRow
+              fieldId={id('regen_interval_min')}
+              label={t('ioi.tokenConfig.interval')}
+              description={t('ioi.tokenConfig.minutesPerToken')}
+              layout="inline"
+            >
               <NumberInput
-                aria-label={t('ioi.tokenConfig.interval')}
+                id={id('regen_interval_min')}
                 integer
                 min={1}
                 max={1440}
                 value={val.regen_interval_min ?? 30}
                 onChange={(v) => update({ regen_interval_min: v ?? 1 })}
               />
-              <div className="text-[10px] opacity-40 mt-0.5">
-                {t('ioi.tokenConfig.minutesPerToken')}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function StatPill({
-  label,
-  value,
-}: Readonly<{ label: string; value: string }>) {
-  return (
-    <div
-      className="inline-flex items-center gap-1.5 text-[10px] font-medium px-2 py-0.5 rounded-[10px]"
-      style={{
-        background:
-          'color-mix(in srgb, var(--primary, #4f46e5) 10%, transparent)',
-        color: 'var(--primary, #4f46e5)',
-      }}
-    >
-      <span className="opacity-70">{label}</span>
-      <span>{value}</span>
-    </div>
+            </ConfigFieldRow>
+          </>
+        )}
+      </div>
+    </ConfigFieldGroup>
   );
 }

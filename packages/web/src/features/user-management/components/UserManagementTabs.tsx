@@ -17,15 +17,15 @@ export function UserManagementTabs({
 
   if (canManageRoles && canManageUsers) {
     return (
-      <Tabs defaultValue="users" className="space-y-4">
+      <Tabs defaultValue="users">
         <TabsList>
           <TabsTrigger value="users">{t('users.tabs.users')}</TabsTrigger>
           <TabsTrigger value="roles">{t('users.tabs.roles')}</TabsTrigger>
         </TabsList>
-        <TabsContent value="users" className="mt-0">
+        <TabsContent value="users">
           <UsersManagementTab />
         </TabsContent>
-        <TabsContent value="roles" className="mt-0">
+        <TabsContent value="roles">
           <RolesManagementTab />
         </TabsContent>
       </Tabs>

@@ -13,7 +13,7 @@ becomes before anything is created.
 
 ## Open the import page
 
-On the problem list, choose Import packages beside Create Problem. On a
+On the problem list, choose Import packages beside Create problem. On a
 contest's problem list the same button imports straight into that contest, and
 each problem takes the next free label. The button shows only when an enabled
 plugin reads some package format and you may create problems. The Problem

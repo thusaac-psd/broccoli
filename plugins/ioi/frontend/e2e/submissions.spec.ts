@@ -45,7 +45,7 @@ test('an IOI submission that failed to judge shows the server message once, as t
   await expect(
     page.getByText('Results are not visible for this contest.'),
   ).toBeVisible();
-  await expect(page.getByText('System Message', { exact: true })).toHaveCount(
+  await expect(page.getByText('System message', { exact: true })).toHaveCount(
     1,
   );
   await expect(page.getByText('Details from the server')).toBeVisible();
@@ -384,7 +384,7 @@ for (const feedback of ['subtask_scores', 'full'] as const) {
     await serveTokenAt(page, { tokened: false }, feedback, '');
     await page.goto('/contests/1/problems/1?tab=coding');
     await page.getByText('#9').first().click();
-    await expect(page.getByText('All Tests')).toBeVisible();
+    await expect(page.getByText('All tests')).toBeVisible();
   });
 }
 

@@ -76,7 +76,7 @@ async function openParticipants(page: Page) {
     .getByRole('row', { name: /Running/ })
     .getByRole('button', { name: 'Actions' })
     .click();
-  await page.getByRole('menuitem', { name: 'Manage Contestants' }).click();
+  await page.getByRole('menuitem', { name: 'Manage contestants' }).click();
 }
 
 async function mockRoster(page: Page, roster = ROSTER) {

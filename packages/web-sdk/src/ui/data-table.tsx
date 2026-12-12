@@ -29,6 +29,7 @@ import { Checkbox } from '@/ui/checkbox';
 import { Input } from '@/ui/input';
 import { QueryErrorState, RefreshFailedNotice } from '@/ui/query-view';
 import { Skeleton } from '@/ui/skeleton';
+import { TABLE_HEAD_CELL, TABLE_HEAD_ROW } from '@/ui/table-styles';
 
 /** A checkbox with its own accessible name, for picking table rows. */
 function RowCheckbox({
@@ -340,7 +341,7 @@ export function DataTable<TData>({
         <table className="w-full text-sm">
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id} className="border-b bg-muted/40">
+              <tr key={headerGroup.id} className={TABLE_HEAD_ROW}>
                 {headerGroup.headers.map((header) => {
                   const colDef = header.column
                     .columnDef as DataTableColumn<TData>;
@@ -349,7 +350,7 @@ export function DataTable<TData>({
                   return (
                     <th
                       key={header.id}
-                      className={`whitespace-nowrap px-3 py-2 text-left font-medium text-foreground/80 ${
+                      className={`${TABLE_HEAD_CELL} ${
                         isSortable
                           ? 'cursor-pointer select-none hover:text-foreground transition-colors'
                           : ''

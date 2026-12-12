@@ -72,7 +72,7 @@ function PhaseBar({ phase }: { phase: string }) {
       className={cn(
         // The dot carries the color; the text stays on the contrast-tuned
         // tokens.
-        'flex items-center gap-2 py-2 px-4 rounded-md text-[13px] font-medium bg-muted text-foreground',
+        'flex items-center gap-2 py-2 px-4 rounded-md text-sm font-medium bg-muted text-foreground',
       )}
     >
       <span
@@ -106,7 +106,7 @@ function PhaseBanner({
   return (
     <div
       className={cn(
-        'flex items-center justify-between py-2 px-3.5 rounded-md mb-3 text-[13px] font-medium border',
+        'flex items-center justify-between py-2 px-3.5 rounded-md mb-3 text-sm font-medium border',
         isEnded
           ? 'bg-amber-500/10 text-amber-700 border-amber-500/20'
           : 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
@@ -143,11 +143,11 @@ function PhaseBanner({
 function MedalBadge({ rank }: { rank: number | null }) {
   // A board restricted to the viewer's own row carries no rank.
   if (rank === null) {
-    return <span className="text-[13px] text-muted-foreground">—</span>;
+    return <span className="text-sm text-muted-foreground">—</span>;
   }
   if (rank > 3) {
     return (
-      <span className="font-mono tabular-nums text-[13px] text-muted-foreground">
+      <span className="font-mono tabular-nums text-sm text-muted-foreground">
         {rank}
       </span>
     );
@@ -175,7 +175,7 @@ function ScoreCell({ score, max }: { score: number; max: number }) {
       />
       <span
         className={cn(
-          'font-mono tabular-nums text-[13px]',
+          'font-mono tabular-nums text-sm',
           score > 0
             ? 'font-semibold text-foreground'
             : 'font-normal text-muted-foreground',
@@ -392,7 +392,7 @@ function Rankings({
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <PhaseBar phase={phase} />
         <div className="flex items-center gap-3">
-          <span className="text-[11px] text-muted-foreground">{updated}</span>
+          <span className="text-2xs text-muted-foreground">{updated}</span>
           {phase === 'during' && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch
@@ -449,13 +449,13 @@ function Rankings({
               <thead>
                 <tr>
                   <th
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap sticky z-[1]"
+                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap sticky z-[1]"
                     style={{ left: 0, width: 50 }}
                   >
                     {t('ioi.scoreboard.header.rank')}
                   </th>
                   <th
-                    className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap sticky z-[1]"
+                    className="py-2 px-3 text-left text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap sticky z-[1]"
                     style={{ left: 50 }}
                   >
                     {t('ioi.scoreboard.header.user')}
@@ -463,7 +463,7 @@ function Rankings({
                   {columns.map(({ problem_id, label }) => (
                     <th
                       key={problem_id}
-                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                       style={{ width: 80 }}
                     >
                       {label}
@@ -471,14 +471,14 @@ function Rankings({
                   ))}
                   {showTimeTiebreaker && (
                     <th
-                      className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                       style={{ width: 90 }}
                     >
                       {t('ioi.scoreboard.header.time')}
                     </th>
                   )}
                   <th
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                     style={{ width: 90 }}
                   >
                     {t('ioi.scoreboard.header.total')}
@@ -555,13 +555,13 @@ function RankRow({
       }`}
     >
       <td
-        className="py-1.5 px-3 border-b border-border text-[13px] text-center sticky z-[1] bg-inherit"
+        className="py-1.5 px-3 border-b border-border text-sm text-center sticky z-[1] bg-inherit"
         style={{ left: 0, width: 50 }}
       >
         <MedalBadge rank={entry.rank} />
       </td>
       <td
-        className="py-1.5 px-3 border-b border-border text-[13px] font-medium sticky z-[1] bg-inherit"
+        className="py-1.5 px-3 border-b border-border text-sm font-medium sticky z-[1] bg-inherit"
         style={{ left: 50 }}
         title={`${getUserDisplayName(entry)} (${entry.username})`}
       >
@@ -582,7 +582,7 @@ function RankRow({
         );
       })}
       {showTimeTiebreaker && (
-        <td className="py-1.5 px-3 text-center font-mono tabular-nums text-[13px] border-b border-border text-muted-foreground whitespace-nowrap">
+        <td className="py-1.5 px-3 text-center font-mono tabular-nums text-sm border-b border-border text-muted-foreground whitespace-nowrap">
           {entry.total_time_seconds === undefined
             ? WITHHELD
             : formatElapsedTime(entry.total_time_seconds)}
