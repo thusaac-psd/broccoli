@@ -8,6 +8,10 @@ name: Mirror release to COS
 # acceleration. Any host in China downloads them from there with plain HTTPS,
 # over Tencent's internal network inside the bucket's region.
 #
+# Each application image in the bundle is also uploaded on its own under
+# images/, with an images.sha256 beside them, so a server or worker upgrade
+# downloads only the image it needs instead of the whole bundle.
+#
 # Repository variables: COS_RELEASE_BUCKET (e.g. broccoli-releases-<APPID>) and
 # COS_RELEASE_REGION (e.g. ap-beijing).
 # Repository secrets: COS_SECRET_ID and COS_SECRET_KEY, a CAM key allowed only
@@ -72,6 +76,21 @@ jobs:
           gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist
           (cd dist && sha256sum -c "broccoli-platform-${TAG}.tar.gz.sha256")
 
+      # The loaded images keep their ghcr.io names, so an env file that names
+      # the ghcr tag needs no change after `docker load`.
+      - name: Take the application images out of the bundle
+        run: |
+          set -euo pipefail
+          bundle="broccoli-platform-${TAG}"
+          mkdir -p images
+          tar -xzf "dist/${bundle}.tar.gz" -C images --strip-components=2 \
+            "${bundle}/images/server.tar.gz" \
+            "${bundle}/images/worker-base.tar.gz" \
+            "${bundle}/images/worker-icpc.tar.gz" \
+            "${bundle}/images/worker-full.tar.gz"
+          (cd images && sha256sum ./*.tar.gz | sed 's# \./# #' > images.sha256)
+          cat images/images.sha256
+
       - name: Upload
         run: |
           set -euo pipefail
@@ -84,6 +103,10 @@ jobs:
           # every file it lists already in place.
           aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" --recursive \
             --exclude "broccoli-platform-${TAG}.tar.gz.sha256" dist/ "s3://${BUCKET}/releases/${TAG}/"
+          aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" --recursive \
+            --exclude "images.sha256" images/ "s3://${BUCKET}/releases/${TAG}/images/"
+          aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" \
+            images/images.sha256 "s3://${BUCKET}/releases/${TAG}/images/"
           aws s3 cp --region "$REGION" --endpoint-url "https://${ENDPOINT}" \
             "dist/broccoli-platform-${TAG}.tar.gz.sha256" "s3://${BUCKET}/releases/${TAG}/"
 
@@ -102,5 +125,13 @@ jobs:
             echo '```bash'
             echo "curl -fLO $base/$f -fLO $base/$f.sha256"
             echo "sha256sum -c $f.sha256"
+            echo '```'
+            echo
+            echo "One image only (server shown; also worker-base, worker-icpc, worker-full):"
+            echo
+            echo '```bash'
+            echo "curl -fLO $base/images/server.tar.gz -fLO $base/images/images.sha256"
+            echo "sha256sum -c --ignore-missing images.sha256"
+            echo "gzip -dc server.tar.gz | docker load"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

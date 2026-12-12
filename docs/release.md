@@ -9,11 +9,11 @@ A release is one set of files, built once from a tag and published in two
 places. Every install path uses the platform bundle, which carries every image,
 so installing never pulls from a registry.
 
-| Where                                        | What                                                     | For                                                |
-| -------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------- |
-| GitHub Release                               | The bundle, client downloads, `manifest.json`, checksums | The canonical copy                                 |
-| COS, `releases/<tag>/` in the release bucket | A byte-for-byte copy of the GitHub Release               | Hosts in mainland China, which cannot reach GitHub |
-| GHCR                                         | The server and worker images                             | The bundle build; `docker pull` outside China      |
+| Where                                        | What                                                       | For                                                |
+| -------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------- |
+| GitHub Release                               | The bundle, client downloads, `manifest.json`, checksums   | The canonical copy                                 |
+| COS, `releases/<tag>/` in the release bucket | A byte-for-byte copy of the GitHub Release, plus `images/` | Hosts in mainland China, which cannot reach GitHub |
+| GHCR                                         | The server and worker images                               | The bundle build; `docker pull` outside China      |
 
 `release.yml` builds and publishes the GitHub Release, then its last job
 (`mirror-release-cos.yml`) copies the same files to COS. Run that workflow by
@@ -32,6 +32,64 @@ The COS mirror needs:
   private write, with global acceleration on) and `COS_RELEASE_REGION`.
 - Secrets `COS_SECRET_ID` and `COS_SECRET_KEY`, for a CAM key allowed only
   `PutObject` and the multipart-upload actions on that bucket.
+
+Without them the `Mirror to COS` job fails at "Check the settings"; the GitHub
+Release and the GHCR images are already published by then.
+
+### Setting up the COS mirror
+
+Do this once, in the Tencent Cloud console of the account that runs the
+production servers.
+
+1. **Bucket.** In COS, create a bucket named `broccoli-releases` in the same
+   region as the servers (COS appends the account's APPID, giving
+   `broccoli-releases-<APPID>`). Access: public read, private write. In the
+   bucket's settings, turn on **global acceleration** (全球加速): the GitHub
+   runner uploads from outside China through it.
+2. **Lifecycle.** Add a lifecycle rule that deletes objects under `releases/`
+   some days after upload (for example 60), so only recent releases are kept. A
+   release is about 1.8 GB.
+3. **CAM key.** In CAM, create a sub-user with programmatic access only and
+   attach a custom policy that allows only uploads to this bucket:
+
+   ```json
+   {
+     "version": "2.0",
+     "statement": [
+       {
+         "effect": "allow",
+         "action": [
+           "name/cos:PutObject",
+           "name/cos:InitiateMultipartUpload",
+           "name/cos:UploadPart",
+           "name/cos:CompleteMultipartUpload",
+           "name/cos:AbortMultipartUpload",
+           "name/cos:ListMultipartUploads",
+           "name/cos:ListParts"
+         ],
+         "resource": [
+           "qcs::cos:<region>:uid/<APPID>:broccoli-releases-<APPID>/releases/*"
+         ]
+       }
+     ]
+   }
+   ```
+
+4. **GitHub.** In the repository's Settings > Secrets and variables > Actions,
+   set the variables `COS_RELEASE_BUCKET=broccoli-releases-<APPID>` and
+   `COS_RELEASE_REGION=<region>` (for example `ap-beijing`), and the secrets
+   `COS_SECRET_ID` and `COS_SECRET_KEY` from step 3.
+5. **Billing alert.** The bucket is public read, so anyone with a URL can make
+   the account pay for internet downloads (about 0.5 CNY/GB). Add a budget or
+   traffic alert on COS.
+6. Run **Mirror release to COS** by hand with the latest tag and check that its
+   summary shows the download commands.
+
+What it costs: storage is about 0.12 CNY/GB a month, an accelerated upload about
+0.5 to 1.25 CNY/GB, so roughly 1 to 3 CNY a release plus a few CNY a month in
+storage. Servers in the bucket's region download over Tencent's internal network
+for free; see `release/docs/upgrade.md`. Check current prices in the COS pricing
+page before relying on these.
 
 ## Release Checklist
 
