@@ -19,7 +19,14 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Lock, Pause, Play, ScrollText } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import {
+  memo,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useSearchParams } from 'react-router';
 
 import { WorkerPicker } from '@/features/system/components/WorkerPicker';
@@ -30,6 +37,7 @@ import type {
 } from '@/features/system/types';
 
 import { type LogNode, logNodeParam, parseLogNode } from '../log-node';
+import { highlightLog, type LogTokenKind, searchPattern } from '../log-syntax';
 import { useDebounced } from '../use-debounced';
 import { SearchBox } from './OpsFilters';
 
@@ -47,13 +55,34 @@ const LEVEL_LABEL = {
   error: 'ops.logs.level.error',
 } as const;
 
-const LEVEL_TEXT: Record<LogLevel, string> = {
+/** How a line of each level stands out from the lines around it. */
+const LEVEL_LINE: Record<LogLevel, string> = {
   trace: 'text-muted-foreground',
   debug: 'text-muted-foreground',
   info: '',
-  warn: 'text-amber-700 dark:text-amber-300',
-  error: 'text-destructive',
+  warn: 'bg-amber-500/10',
+  error: 'bg-destructive/10',
 };
+
+/** The colour of a line's own level word. */
+const LEVEL_WORD: Record<LogLevel, string> = {
+  trace: 'text-muted-foreground',
+  debug: 'text-muted-foreground',
+  info: 'text-emerald-700 dark:text-emerald-400',
+  warn: 'font-semibold text-amber-700 dark:text-amber-300',
+  error: 'font-semibold text-destructive',
+};
+
+const TOKEN_TEXT: Record<Exclude<LogTokenKind, 'level'>, string> = {
+  time: 'text-muted-foreground',
+  span: 'text-fuchsia-700 dark:text-fuchsia-300',
+  key: 'text-sky-700 dark:text-sky-300',
+  string: 'text-emerald-700 dark:text-emerald-300',
+  number: 'text-violet-700 dark:text-violet-300',
+  literal: 'text-orange-700 dark:text-orange-300',
+};
+
+const MATCH = 'rounded-sm bg-yellow-300/70 dark:bg-yellow-500/40';
 
 /**
  * The recent log of one server or worker, read from its memory when asked:
@@ -196,7 +225,9 @@ function NodeLog({
         },
       });
       if (error) throw error;
-      return data;
+      // The filter the lines answer, so a reader waiting on a new search
+      // sees the marks of the one the shown lines matched.
+      return { ...data, q, filter: `${level}\n${q}` };
     },
   });
   const loaded = loadedData(useQueryState(query));
@@ -210,7 +241,14 @@ function NodeLog({
       {(data) =>
         data.answered ? (
           <div className="space-y-1.5">
-            <LogLines lines={data.lines} following={following} />
+            <LogLines
+              // A new filter is a new list: it opens at its latest lines,
+              // coloured from there.
+              key={data.filter}
+              lines={data.lines}
+              q={data.q}
+              following={following}
+            />
             {loaded?.truncated && (
               <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 {t('ops.logs.truncated', { count: data.lines.length })}
@@ -239,18 +277,25 @@ function NodeLog({
  * so following reads like a terminal and scrolling up holds still. */
 function LogLines({
   lines,
+  q,
   following,
 }: {
   lines: NodeLogLine[];
+  q: string;
   following: boolean;
 }) {
   const { t } = useTranslation();
   const pane = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const latest = lines.at(-1)?.seq;
+  const pattern = useMemo(() => searchPattern(q), [q]);
+  // The pane opens at its latest lines, and stays there while following.
+  const opened = useRef(false);
   useEffect(() => {
     const el = pane.current;
-    if (el && following && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (el && (!opened.current || (following && atBottom.current)))
+      el.scrollTop = el.scrollHeight;
+    opened.current = true;
   }, [latest, following]);
 
   return (
@@ -266,14 +311,128 @@ function LogLines({
       }}
       className="h-[65vh] overflow-auto rounded-lg border bg-muted/30 p-2 font-mono text-xs leading-5"
     >
-      {lines.map((line) => (
-        <div
-          key={line.seq}
-          className={`whitespace-pre-wrap break-all ${LEVEL_TEXT[line.level]}`}
-        >
-          {line.text}
-        </div>
+      {chunks(lines).map((chunk) => (
+        <LogChunk
+          key={chunk.key}
+          lines={chunk.lines}
+          pattern={pattern}
+          pane={pane}
+        />
       ))}
     </div>
   );
 }
+
+/** Lines a chunk holds: what is coloured at once when it scrolls near. */
+const CHUNK = 100;
+
+/** `lines` in chunks by sequence number, so a chunk keeps its key and its
+ * lines while a follower's poll adds lines at the end and drops them at the
+ * start. */
+function chunks(lines: NodeLogLine[]) {
+  const out: { key: number; lines: NodeLogLine[] }[] = [];
+  for (const line of lines) {
+    const key = Math.floor(line.seq / CHUNK);
+    const last = out.at(-1);
+    if (last?.key === key) last.lines.push(line);
+    else out.push({ key, lines: [line] });
+  }
+  return out;
+}
+
+/** A chunk of lines, coloured once it comes within a screen of the pane's
+ * view and plain text before: a log of 2000 lines is tens of thousands of
+ * coloured runs, and building them all at once stalls the page. Colour
+ * changes no line's height, so the pane does not jump when it arrives. */
+const LogChunk = memo(
+  function LogChunk({
+    lines,
+    pattern,
+    pane,
+  }: {
+    lines: NodeLogLine[];
+    pattern: RegExp | null;
+    pane: RefObject<HTMLDivElement | null>;
+  }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const [near, setNear] = useState(false);
+    useEffect(() => {
+      const el = ref.current;
+      if (near || !el) return;
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) setNear(true);
+        },
+        { root: pane.current, rootMargin: '100% 0px' },
+      );
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [near, pane]);
+    return (
+      <div ref={ref}>
+        {lines.map((line) =>
+          near ? (
+            <LogLine key={line.seq} line={line} pattern={pattern} />
+          ) : (
+            <div key={line.seq} className={lineClass(line.level)}>
+              {line.text}
+            </div>
+          ),
+        )}
+      </div>
+    );
+  },
+  (a, b) =>
+    a.pattern === b.pattern &&
+    a.pane === b.pane &&
+    a.lines.length === b.lines.length &&
+    a.lines.every((line, i) => line.seq === b.lines[i].seq),
+);
+
+function lineClass(level: LogLevel) {
+  return `whitespace-pre-wrap break-all rounded-sm px-1 ${LEVEL_LINE[level]}`;
+}
+
+/** One line, coloured and with the search marked. A line never changes once
+ * logged, so a poll that brings new lines leaves the shown ones as they are. */
+const LogLine = memo(function LogLine({
+  line,
+  pattern,
+}: {
+  line: NodeLogLine;
+  pattern: RegExp | null;
+}) {
+  const segments = useMemo(
+    () => highlightLog(line.text, pattern),
+    [line.text, pattern],
+  );
+  return (
+    <div className={lineClass(line.level)}>
+      {segments.map((s) => {
+        const colour = s.kind
+          ? s.kind === 'level'
+            ? LEVEL_WORD[line.level]
+            : TOKEN_TEXT[s.kind]
+          : '';
+        if (s.match)
+          return (
+            <mark
+              key={s.start}
+              className={`${MATCH} ${colour || 'text-foreground'}`}
+            >
+              {s.text}
+            </mark>
+          );
+        // Plain text stays a text node: a line is mostly spans already, and
+        // the log holds up to 2000 lines.
+        return colour ? (
+          <span key={s.start} className={colour}>
+            {s.text}
+          </span>
+        ) : (
+          s.text
+        );
+      })}
+    </div>
+  );
+});
