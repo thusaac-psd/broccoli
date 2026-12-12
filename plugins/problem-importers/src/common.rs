@@ -212,13 +212,17 @@ pub struct Communication {
     /// Each solution receives its channels' paths as arguments, rather than
     /// as its standard input and output.
     pub fifo_args: bool,
+    /// The manager is a testlib interactor (`registerInteraction`) rather
+    /// than a CMS manager.
+    pub testlib: bool,
 }
 
 /// The communication evaluator's settings of a problem whose manager
 /// compiles from `sources`, the primary first, as package paths and the
-/// names they take. The manager runs as CMS runs one: the test's input on
-/// its standard input, each solution's channels as its arguments, and the
-/// score (0 to 1) as the first line it prints.
+/// names they take. A CMS manager gets the test's input on its standard
+/// input and each solution's channels as its arguments, and prints the score
+/// (0 to 1) as its first line; a testlib interactor talks to its one solution
+/// on its standard input and output and says its verdict by exit code.
 pub fn communication_config(
     sources: &[PackageFile],
     language: &str,
@@ -230,6 +234,7 @@ pub fn communication_config(
         config: json!({
             "num_processes": how.processes,
             "communication_mode": if how.fifo_args { "fifo_args" } else { "redirect" },
+            "manager_protocol": if how.testlib { "testlib" } else { "cms" },
             "manager_language": language,
             "manager_sources": sources
                 .iter()

@@ -39,8 +39,8 @@ The card lists what needs your attention.
 
 - An error means the package cannot import as it is, for example a test
   without an answer, an interactive ICPC problem, or a checker or interactor
-  written for another system (a Kattis output validator, a CMS checker, a
-  Polygon interactor, or a checker in a language other than C or C++). Such a
+  written for another system (a Kattis output validator, a CMS checker, or a
+  checker in a language other than C or C++). Such a
   problem could not judge anything until it was ported, so port it to testlib
   and import the package again.
 - A warning means it imports, but something works differently here, such as a
@@ -84,11 +84,13 @@ its editor.
 | No checker | `tokens` for Polygon and CMS, `tokens-case-insensitive` for ICPC unless the problem is case sensitive |
 | ICPC float tolerances | `tokens-float` with the tolerances in the standard checkers' settings |
 | A CMS manager | The `communication` problem type with the manager compiled from the package |
+| A testlib interactor (Polygon) | The `interactive` problem type with the interactor and `testlib.h` as its manager, run as a testlib interactor |
 | Graders, stubs and their headers | Additional files compiled with solutions |
 | Statements in LaTeX or Markdown | Markdown statements, with their images as attachments |
 | A PDF statement only | The PDF as an attachment, linked from the statement |
 
-A Polygon interactor is written for testlib, while a manager here reads the
-test on standard input, talks over the channels it gets as arguments and prints
-a score from 0 to 1. A package with one does not import until its interactor is
-ported to that protocol.
+A Polygon interactor runs here as it does on Polygon: the **Manager Protocol**
+setting is set to testlib interactor, with one solution process talking over
+its standard input and output. If the package also has a checker, the
+interactor's own verdict decides, so make sure the interactor judges the
+answer.

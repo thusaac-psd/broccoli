@@ -1,7 +1,7 @@
 'identifier.problemType.communication' = 'Communication'
 'identifier.problemType.interactive' = 'Interactive'
 'plugin.communication-evaluator.name' = 'Communication evaluator'
-'plugin.communication-evaluator.description' = 'Judges communication problems: a manager and contestant processes talking through pipes, as in CMS.'
+'plugin.communication-evaluator.description' = 'Judges interactive and communication problems: a testlib interactor or a CMS manager talking to contestant processes through pipes.'
 
 # Communication config refusals (validate)
 'communication-evaluator.config.managerFilenameTaken' = 'Another manager source is already named “{filename}”.'

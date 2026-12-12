@@ -17,6 +17,9 @@ When you create or edit a problem, choose **Interactive** or **Communication**.
 Both types share the **Communication** settings. For either type, use
 **Manager Protocol** to choose a CMS manager or a testlib interactor.
 Switching between the two types keeps all your settings.
+The type only sets the name contestants see on the problem, so match it to
+the protocol: **Interactive** for a testlib interactor, **Communication** for a
+CMS manager.
 
 | Setting | What it does |
 | --- | --- |

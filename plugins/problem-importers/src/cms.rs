@@ -341,6 +341,7 @@ fn read_judging(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePla
             Communication {
                 processes,
                 fifo_args,
+                testlib: false,
             },
         ));
         plan.notes.push(info(

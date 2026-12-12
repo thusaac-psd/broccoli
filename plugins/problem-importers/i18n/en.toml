@@ -21,7 +21,6 @@
 'problem-importers.note.subtasks' = '{count, plural, one {# test group becomes a subtask} other {# test groups become subtasks}}.'
 'problem-importers.note.groupDependencies' = "Some groups depend on others on Polygon. Here each subtask scores on its own, so check the scores."
 'problem-importers.note.graderLanguage' = "{file}'s language is unknown, so it is left out."
-'problem-importers.note.interactorProtocol' = "The interactor {file} uses testlib. Interactors here read the test on stdin, talk over pipes passed as arguments and print a score from 0 to 1; port it and import the package again."
 'problem-importers.note.interactorChecker' = "Polygon also checks the interactor's output with a checker. Here the interactor's verdict decides, so make sure it judges the answer."
 'problem-importers.note.noTestlib' = "testlib.h is missing; add it to the checker source."
 'problem-importers.note.checker' = 'The checker {name} runs as a testlib checker.'

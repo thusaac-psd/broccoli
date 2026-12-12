@@ -5,8 +5,11 @@
 
 /// The problem type that runs a solution on each test and checks its output.
 pub const BATCH: &str = "batch";
-/// The problem type that runs a solution against a manager (an interactor).
+/// The problem type that runs solutions against a CMS manager.
 pub const COMMUNICATION: &str = "communication";
+/// The problem type that runs a solution against a testlib interactor. The
+/// communication evaluator judges it too, with the same settings.
+pub const INTERACTIVE: &str = "interactive";
 
 /// The communication evaluator's settings of a problem.
 pub const COMMUNICATION_PLUGIN: &str = "communication-evaluator";
