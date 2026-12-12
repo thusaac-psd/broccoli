@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use anyhow::Context;
 use common::storage::ContentHash;
-use sea_orm::sqlx;
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, FromQueryResult, Statement};
 use tokio::sync::watch;
 use tracing::{info, warn};
@@ -411,6 +410,11 @@ async fn fail(
     Ok(())
 }
 
+/// Deletes the archive blob `hash` unless a record still names it.
+async fn forget_blob(state: &AppState, hash: &str) -> anyhow::Result<()> {
+    crate::utils::blob::forget_unreferenced(state, &ContentHash::from_hex(hash)?).await
+}
+
 /// Delete archive `id`, and its blob. `false` when there is no such
 /// archive. A running export stops at its next heartbeat.
 pub async fn delete(state: &AppState, id: i32) -> anyhow::Result<bool> {
@@ -429,35 +433,6 @@ pub async fn delete(state: &AppState, id: i32) -> anyhow::Result<bool> {
         forget_blob(state, &hash).await?;
     }
     Ok(true)
-}
-
-/// Delete the blob `hash` unless something still names it. Blob storage is
-/// shared and content addressed, so the same bytes may be another record's
-/// too: an archive downloaded and uploaded again as an attachment, say.
-async fn forget_blob(state: &AppState, hash: &str) -> anyhow::Result<()> {
-    let mut conn = state.db.acquire().await?;
-    let held: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1) \
-             OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
-             OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
-             OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
-             OR EXISTS (SELECT 1 FROM test_case \
-                        WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \
-             OR EXISTS (SELECT 1 FROM plugin WHERE content_hash = $1 OR archive_hash = $1) \
-             OR EXISTS (SELECT 1 FROM plugin_config WHERE strpos(config::text, $1) > 0)",
-    )
-    .bind(hash)
-    .fetch_one(conn.raw())
-    .await?;
-    drop(conn);
-    if !held {
-        state
-            .blob_store
-            .delete(&ContentHash::from_hex(hash)?)
-            .await
-            .with_context(|| format!("delete archive blob {hash}"))?;
-    }
-    Ok(())
 }
 
 /// The loop every server runs: look for a queued export every [`POLL`] and

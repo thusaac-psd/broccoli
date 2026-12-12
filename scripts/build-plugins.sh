@@ -45,10 +45,16 @@ if [[ ${has_web} -eq 1 ]]; then
   )
 fi
 
+# The build tool, built once: `cargo run` per plugin would check the whole
+# workspace's freshness again for each.
+echo "==> Building broccoli-dev"
+(cd "${ROOT_DIR}" && cargo build -p broccoli-dev-cli --locked)
+BROCCOLI_DEV="${CARGO_TARGET_DIR}/debug/broccoli-dev"
+
 build() {
   local dir="${1%/}"
   echo "==> Building plugin: ${dir#"${ROOT_DIR}/"}"
-  (cd "${ROOT_DIR}" && cargo run -p broccoli-dev-cli --locked -- plugin build "${dir}" --release)
+  (cd "${ROOT_DIR}" && "${BROCCOLI_DEV}" plugin build "${dir}" --release)
   built_any=1
 }
 

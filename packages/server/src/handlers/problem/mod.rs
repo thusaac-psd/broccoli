@@ -37,7 +37,7 @@ use crate::utils::test_case_body::test_case_body_size;
 use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKernel};
 
 mod test_cases;
-mod upload;
+pub(crate) mod upload;
 
 pub use test_cases::*;
 pub use upload::*;

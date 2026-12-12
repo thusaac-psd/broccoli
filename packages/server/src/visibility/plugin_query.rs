@@ -1416,6 +1416,7 @@ mod tests {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            import_jobs: Default::default(),
             live: crate::services::live_events::LiveEvents::disabled(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(

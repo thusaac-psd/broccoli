@@ -79,7 +79,8 @@ mod m0044_claim_live_first;
 mod m0045_test_case_delete_keeps_results;
 mod m0046_contest_public_results;
 mod m0047_inputs_count_leaves_submits_free;
-mod m0048_alert_channels;
+mod m0048_import_job;
+mod m0049_alert_channels;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -300,7 +301,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0045_test_case_delete_keeps_results::Migration),
             Box::new(m0046_contest_public_results::Migration),
             Box::new(m0047_inputs_count_leaves_submits_free::Migration),
-            Box::new(m0048_alert_channels::Migration),
+            Box::new(m0048_import_job::Migration),
+            Box::new(m0049_alert_channels::Migration),
         ]
     }
 }

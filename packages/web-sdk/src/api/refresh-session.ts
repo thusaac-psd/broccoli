@@ -19,13 +19,14 @@ export type RefreshOutcome =
   | { status: 'rejected' }
   | { status: 'unavailable'; retryInMs: number };
 
-// The refresh cookie is single-use: each successful refresh rotates it, and
-// the server answers a second refresh that presents the old cookie with 401
-// TOKEN_INVALID (a soft reject inside its reuse grace window). Every refresh
-// in the app therefore goes through this one function so they never overlap:
-// callers in one page share the in-flight request, and pages in other tabs,
-// which share the cookie, wait for a cross-tab lock (a Web Lock, or a
-// localStorage lease where Web Locks are unavailable).
+// The refresh cookie is single-use: each successful refresh rotates it. The
+// server answers a few replays of the old cookie (a retry after a lost
+// response) while none of its successors has been used, but past that it
+// answers 401 TOKEN_INVALID, and once a successor was used it ends the
+// session. Every refresh in the app therefore goes through this one function
+// so they never overlap: callers in one page share the in-flight request, and
+// pages in other tabs, which share the cookie, wait for a cross-tab lock (a
+// Web Lock, or a localStorage lease where Web Locks are unavailable).
 const REFRESH_LOCK = 'broccoli:auth:refresh';
 
 // A TOKEN_INVALID can still come from a refresh that raced with a tab running

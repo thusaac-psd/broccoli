@@ -9,6 +9,7 @@ pub(crate) mod config_issues;
 pub mod device_auth;
 pub mod evaluate_batch;
 pub mod failed_sign_ins;
+pub mod import_job;
 pub mod ip_quota;
 pub mod judging;
 pub mod judging_holds;
