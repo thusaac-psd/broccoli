@@ -5,6 +5,8 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useQuery } from '@tanstack/react-query';
 
+import { awaitImportJob } from '@/lib/import-job';
+
 export type PackagePreview = ApiSchemas['PackagePreview'];
 export type PackageNote = ApiSchemas['PackageNoteView'];
 export type PackageFormatRef = ApiSchemas['PackageFormatRef'];
@@ -31,12 +33,26 @@ export function usePackageFormats({
   });
 }
 
+/** Answers a preview job's preview, or throws what it failed with. */
+async function previewOf(
+  apiClient: ApiClient,
+  started: Parameters<typeof awaitImportJob>[1],
+): Promise<PackagePreview> {
+  const { data, error } = await awaitImportJob(
+    apiClient,
+    started,
+    'package_preview',
+  );
+  if (!data) throw error;
+  return data.preview;
+}
+
 /** Uploads `file` and answers its preview. */
 export async function stagePackage(
   apiClient: ApiClient,
   file: File,
 ): Promise<PackagePreview> {
-  const { data, error } = await apiClient.POST('/problem-packages', {
+  const started = await apiClient.POST('/problem-packages', {
     // The schema types the multipart body; the form below is what is sent.
     body: { file },
     bodySerializer: () => {
@@ -45,8 +61,7 @@ export async function stagePackage(
       return form;
     },
   });
-  if (error) throw error;
-  return data;
+  return previewOf(apiClient, started);
 }
 
 /** The preview of a staged package read as `format`. */
@@ -55,9 +70,9 @@ export async function previewPackage(
   pkg: string,
   format: string,
 ): Promise<PackagePreview> {
-  const { data, error } = await apiClient.GET('/problem-packages/{package}', {
-    params: { path: { package: pkg }, query: { format } },
+  const started = await apiClient.POST('/problem-packages/{package}/preview', {
+    params: { path: { package: pkg } },
+    body: { format },
   });
-  if (error) throw error;
-  return data;
+  return previewOf(apiClient, started);
 }
