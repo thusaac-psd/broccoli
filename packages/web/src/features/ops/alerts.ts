@@ -8,7 +8,13 @@ import type { MessageKey } from '@/lib/i18n/catalog';
 
 import type { AlertKind, OpsAlert } from '../system/types';
 
-export type OpsTab = 'issues' | 'errors' | 'workers' | 'infra';
+export type OpsTab =
+  | 'queue'
+  | 'issues'
+  | 'errors'
+  | 'workers'
+  | 'logs'
+  | 'infra';
 
 /** Where an alert's action takes its admin. */
 export type AlertAction =
@@ -68,7 +74,7 @@ export function alertPresentation(
       return {
         title: 'ops.alert.oldest_waiting.title',
         hint: 'ops.alert.oldest_waiting.hint',
-        action: workers,
+        action: { tab: 'queue', label: 'ops.action.viewQueue' },
       };
     case 'falling_behind':
       return {

@@ -517,6 +517,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/system/logs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A server's or worker's recent log
+     * @description The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 2000). A node is asked only when this is called. Requires `system:admin` permission.
+     */
+    get: operations['readNodeLogs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/system/overview': {
     parameters: {
       query?: never;
@@ -529,6 +549,26 @@ export interface paths {
      * @description Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/system/queue': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The judgements and code runs waiting or being judged
+     * @description One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title; `problem_id` keeps one problem's. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.
+     */
+    get: operations['listJudgingQueue'];
     put?: never;
     post?: never;
     delete?: never;
@@ -6127,6 +6167,30 @@ export interface components {
     LiveUpdatesStatus: {
       on: boolean;
     };
+    /**
+     * @description The least severe level a query keeps.
+     * @enum {string}
+     */
+    LogLevel: 'trace' | 'debug' | 'info' | 'warn' | 'error';
+    /** @description One logged line. */
+    LogLine: {
+      level: components['schemas']['LogLevel'];
+      /**
+       * Format: int64
+       * @description Counts every line the process logged since it started.
+       */
+      seq: number;
+      /**
+       * @description The line as the node's plain-text log writes it, with its own
+       *     timestamp (the node's clock), level, spans and fields.
+       */
+      text: string;
+    };
+    /**
+     * @description Which kind of node `GET /admin/system/logs` reads.
+     * @enum {string}
+     */
+    LogNodeRole: 'server' | 'worker';
     LoginRequest: {
       /** @example s3cure_P@ss! */
       password: string;
@@ -6214,6 +6278,29 @@ export interface components {
        * @example 1
        */
       stuck_submission_judgement: number;
+    };
+    NodeLogsResponse: {
+      /**
+       * @description Whether the node answered. A node that is down, or of a release
+       *     without this, does not.
+       */
+      answered: boolean;
+      /**
+       * Format: int64
+       * @description The sequence number of the node's latest line, matching or not.
+       */
+      latest_seq: number;
+      /** @description The matching lines, oldest first. */
+      lines: components['schemas']['LogLine'][];
+      node: string;
+      /**
+       * Format: int64
+       * @description The sequence number of the oldest line the node still holds.
+       */
+      oldest_seq: number;
+      role: components['schemas']['LogNodeRole'];
+      /** @description More lines matched than `limit` let through. */
+      truncated: boolean;
     };
     /**
      * @description Something that needs an administrator now, decided by the server from
@@ -6911,6 +6998,71 @@ export interface components {
        */
       version?: string | null;
     };
+    QueueEntry: {
+      /** Format: int32 */
+      contest_id?: number | null;
+      contest_title?: string | null;
+      /**
+       * Format: int32
+       * @description Times it went back to the queue after its server was lost or it got
+       *     stuck.
+       */
+      dispatch_retries: number;
+      /**
+       * @description A judging hold covers it, so no server claims it until the hold is
+       *     released.
+       */
+      held: boolean;
+      /**
+       * Format: int32
+       * @description The judgement's or the code run's id.
+       */
+      id: number;
+      kind: components['schemas']['QueueUnitKind'];
+      language: string;
+      /** @description The server running it; absent while it waits. */
+      owner_server_id?: string | null;
+      /**
+       * @description A plugin it needs is disabled or loaded on no live server, so it waits
+       *     until one is.
+       */
+      parked: boolean;
+      /** Format: int32 */
+      problem_id: number;
+      problem_label?: string | null;
+      problem_title: string;
+      /**
+       * Format: date-time
+       * @description When it last became queued (submitted, rejudged or requeued).
+       */
+      queued_at: string;
+      /**
+       * Format: double
+       * @description Seconds since a server claimed it; absent while it waits.
+       */
+      running_secs?: number | null;
+      status: components['schemas']['SubmissionStatus'];
+      /**
+       * Format: int32
+       * @description The judged submission; absent for a code run.
+       */
+      submission_id?: number | null;
+      /** @description The worker an administrator pinned the rejudge to. */
+      target_worker_id?: string | null;
+      user: components['schemas']['OpsUser'];
+      /**
+       * Format: int32
+       * @description 1 for the submission's own judgement, more for a rejudge; absent for a
+       *     code run.
+       */
+      version?: number | null;
+      /**
+       * Format: double
+       * @description Seconds since `queued_at`, on the database clock; negative while it
+       *     is scheduled to be claimed later.
+       */
+      waiting_secs: number;
+    };
     QueueInfo: {
       /**
        * @description `unread` (no consumer has taken them) and `pending` (taken, not yet
@@ -6929,10 +7081,37 @@ export interface components {
       name: string;
     };
     /**
+     * @description Which part of the judging queue `GET /admin/system/queue` lists.
+     * @enum {string}
+     */
+    QueuePhase: 'waiting' | 'running';
+    QueueResponse: {
+      /** @description This page of the phase asked for. */
+      entries: components['schemas']['QueueEntry'][];
+      pagination: components['schemas']['Pagination'];
+      /** @description The phase listed. */
+      phase: components['schemas']['QueuePhase'];
+      /**
+       * Format: int64
+       * @description Running entries the search selects, whatever the phase.
+       */
+      running: number;
+      /**
+       * Format: int64
+       * @description Waiting entries the search selects, whatever the phase.
+       */
+      waiting: number;
+    };
+    /**
      * @description Whether this server reached the message queue (Redis) for a response.
      * @enum {string}
      */
     QueueState: 'reachable' | 'unreachable';
+    /**
+     * @description What a queue entry is.
+     * @enum {string}
+     */
+    QueueUnitKind: 'judgement' | 'code_run';
     QueuesResponse: {
       pagination: components['schemas']['Pagination'];
       /** @description A page of the queues matching the search. */
@@ -10341,6 +10520,74 @@ export interface operations {
       };
     };
   };
+  readNodeLogs: {
+    parameters: {
+      query: {
+        role: components['schemas']['LogNodeRole'];
+        /** @description The server's or the worker's id. */
+        node: string;
+        /** @description The least severe level shown; every level the node logs when absent. */
+        level?: components['schemas']['LogLevel'];
+        /** @description Text a line contains, ignoring case. */
+        q?: string;
+        /** @description Only lines after this sequence number. */
+        after?: number;
+        /** @description The latest this many matching lines; 300 by default, at most 2000. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The node's recent log */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NodeLogsResponse'];
+        };
+      };
+      /** @description Invalid node (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The message queue is unreachable (QUEUE_UNAVAILABLE) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   getSystemOverview: {
     parameters: {
       query?: never;
@@ -10357,6 +10604,66 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SystemOverviewResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listJudgingQueue: {
+    parameters: {
+      query?: {
+        /** @description `waiting` by default. */
+        phase?: components['schemas']['QueuePhase'];
+        /**
+         * @description A submission or code run id, or text matched anywhere in the
+         *     contestant's username or display name or the problem's title.
+         */
+        q?: string;
+        /** @description Only the entries of this problem. */
+        problem_id?: number;
+        page?: number;
+        /** @description 50 by default, at most 100. */
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The judging queue */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['QueueResponse'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */

@@ -14,7 +14,9 @@
 //!   on the heartbeat channel;
 //! - its step cache and the cache election;
 //! - read the relayed platform clock, cancel keys and pre-warm jobs, and
-//!   report its own pre-warm progress.
+//!   report its own pre-warm progress;
+//! - answer an administrator's ask for its recent log: listen on its own
+//!   channel and write (never read) the reply keys.
 //!
 //! What no rule can scope: consuming a stream is writing it (`XACK`, `XCLAIM`,
 //! `XDEL`), and a worker gives tasks back with `XADD` to the same stream, so
@@ -52,6 +54,9 @@ pub fn worker(namespace: &str, worker_id: Option<&str>) -> Vec<String> {
         "%R~broccoli:warm:job:*".to_string(),
         format!("~broccoli:warm:progress:*:{own}"),
         "&broccoli:warm".to_string(),
+        // Its recent log, on an administrator's ask.
+        format!("&broccoli:logs:worker:{own}"),
+        "%W~broccoli:logs:reply:*".to_string(),
     ]);
     rules
 }

@@ -153,6 +153,8 @@ fn system_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::system::release_judging_hold))
         .routes(routes!(handlers::system::forget_offline_worker))
         .routes(routes!(handlers::system::list_system_errors))
+        .routes(routes!(handlers::system::list_judging_queue))
+        .routes(routes!(handlers::system::read_node_logs))
         .routes(routes!(handlers::system::list_client_issues))
         .routes(routes!(handlers::system::resolve_client_issue))
         .routes(routes!(handlers::system::get_client_issue_screenshot))

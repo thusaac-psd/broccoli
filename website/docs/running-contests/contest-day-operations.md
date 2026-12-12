@@ -85,6 +85,12 @@ against the warning line.
 
 The tabs at the bottom are where you look someone up.
 
+- **Queue** lists each submission and "Run" waiting to be judged, the longest
+  waiting first, and says why one is not judged yet: a hold covers it, a
+  plugin it needs is unavailable, or it is scheduled to retry. **Judging**
+  lists what is being judged, the longest running first, with the server
+  running it. A row that has waited or run far longer than the rest is the
+  one stuck. Search by submission number, contestant or problem.
 - **Contestant issues** lists what contestants' browsers ran into: a page
   that crashed, a request the server failed, a stretch without the server, an
   outdated copy of the app, and reports contestants sent themselves. Search
@@ -100,6 +106,13 @@ The tabs at the bottom are where you look someone up.
   cause hits everyone, for example one problem's broken checker.
 - **Workers** lists the workers gone offline first, then any that run another
   release, then the live ones. Forget a machine you took out on purpose.
+- **Logs** shows the latest lines a server or a worker logged, what
+  `docker compose logs` shows on that machine, without signing in to it. Pick
+  the machine (or open **Logs** on a worker's row), then narrow by level or
+  text; it follows new lines until you pause it. Each machine keeps only its
+  latest 2,000 lines in memory and is asked only while you read, so this is
+  for what just happened; a machine that is down does not answer, and its
+  history is on the machine itself. Only system administrators read logs.
 - **Infrastructure** shows the message queues and each server's readiness.
 
 ### Contestants reporting a problem

@@ -952,3 +952,230 @@ mod offline_workers {
         assert_eq!(overview.body["offline_workers"], 0);
     }
 }
+
+mod queue {
+    use super::*;
+
+    fn queue(params: &str) -> String {
+        format!("{}?{params}", routes::SYSTEM_QUEUE)
+    }
+
+    #[tokio::test]
+    async fn staff_see_what_waits_and_why_and_what_is_being_judged_where() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("ops_q_a", "pass1234", "admin")
+            .await;
+        let contestant = app
+            .create_user_with_role("ops_q_c", "pass1234", "contestant")
+            .await;
+        let contestant_id = user_id(&app, &contestant).await;
+        let older = app.insert_public_problem("Older").await;
+        let held = app.insert_public_problem("Held back").await;
+        let running = app.insert_public_problem("Running").await;
+        let first = queued_submission(&app, contestant_id, older).await;
+        let second = queued_submission(&app, contestant_id, held).await;
+        let third = queued_submission(&app, contestant_id, running).await;
+        exec(
+            &app,
+            format!(
+                "UPDATE submission_judgement SET queued_at = NOW() - interval '10 minutes' \
+                 WHERE submission_id = {first}"
+            ),
+        )
+        .await;
+        exec(
+            &app,
+            format!(
+                "UPDATE submission_judgement SET status = 'Running', owner_server_id = 'srv-x', \
+                     leased_at = NOW() - interval '2 minutes', lease_heartbeat_at = NOW() \
+                 WHERE submission_id = {third}"
+            ),
+        )
+        .await;
+        let res = app
+            .post_with_token(
+                routes::SYSTEM_HOLDS,
+                &json!({"problem_id": held, "reason": "bad data"}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let res = app.get_with_token(routes::SYSTEM_QUEUE, &contestant).await;
+        assert_eq!(res.status, 403, "contestants see no one's queue");
+
+        let res = app.get_with_token(routes::SYSTEM_QUEUE, &admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["phase"], "waiting");
+        assert_eq!(res.body["waiting"], 2, "{}", res.text);
+        assert_eq!(res.body["running"], 1, "{}", res.text);
+        let entries = res.body["entries"].as_array().unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|e| e["submission_id"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![i64::from(first), i64::from(second)],
+            "the longest waiting first"
+        );
+        assert_eq!(entries[0]["kind"], "judgement");
+        assert_eq!(entries[0]["user"]["username"], "ops_q_c");
+        assert_eq!(entries[0]["problem_title"], "Older");
+        assert_eq!(entries[0]["held"], false);
+        assert_eq!(entries[0]["parked"], false);
+        assert!(entries[0]["waiting_secs"].as_f64().unwrap() >= 599.0);
+        assert_eq!(entries[0]["running_secs"], serde_json::Value::Null);
+        assert_eq!(entries[1]["held"], true, "{}", res.text);
+
+        let res = app.get_with_token(&queue("phase=running"), &admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let entries = res.body["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 1, "{}", res.text);
+        assert_eq!(entries[0]["submission_id"], third);
+        assert_eq!(entries[0]["status"], "Running");
+        assert_eq!(entries[0]["owner_server_id"], "srv-x");
+        assert!(entries[0]["running_secs"].as_f64().unwrap() >= 119.0);
+
+        let res = app
+            .get_with_token(&queue(&format!("q=%23{second}")), &admin)
+            .await;
+        assert_eq!(res.body["waiting"], 1, "{}", res.text);
+        assert_eq!(res.body["entries"][0]["submission_id"], second);
+        let res = app.get_with_token(&queue("q=held%20BACK"), &admin).await;
+        assert_eq!(res.body["waiting"], 1, "{}", res.text);
+        assert_eq!(res.body["running"], 0, "{}", res.text);
+        let res = app
+            .get_with_token(&queue(&format!("problem_id={held}")), &admin)
+            .await;
+        assert_eq!(res.body["waiting"], 1, "{}", res.text);
+        assert_eq!(res.body["entries"][0]["submission_id"], second);
+        let res = app.get_with_token(&queue("q=nobody"), &admin).await;
+        assert_eq!(res.body["waiting"], 0);
+        assert!(res.body["entries"].as_array().unwrap().is_empty());
+
+        let res = app
+            .get_with_token(&queue("per_page=1&page=2"), &admin)
+            .await;
+        assert_eq!(res.body["entries"][0]["submission_id"], second);
+        assert_eq!(res.body["pagination"]["total"], 2);
+    }
+
+    #[tokio::test]
+    async fn work_no_enabled_plugin_judges_reads_as_parked() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("ops_qp_a", "pass1234", "admin")
+            .await;
+        let admin_id = user_id(&app, &admin).await;
+        let problem = app.insert_public_problem("Parked").await;
+        exec(
+            &app,
+            "INSERT INTO plugin (id, is_enabled, governs) VALUES \
+             ('ops-q-parked', false, '{\"visibility\": false, \"contest_types\": [\"ops-q-parked-x\"], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}')"
+                .into(),
+        )
+        .await;
+        let id = queued_submission(&app, admin_id, problem).await;
+        exec(
+            &app,
+            format!("UPDATE submission SET contest_type = 'ops-q-parked-x' WHERE id = {id}"),
+        )
+        .await;
+
+        let res = app.get_with_token(routes::SYSTEM_QUEUE, &admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["entries"][0]["submission_id"], id);
+        assert_eq!(res.body["entries"][0]["parked"], true, "{}", res.text);
+        assert_eq!(res.body["entries"][0]["held"], false);
+    }
+}
+
+mod logs {
+    use super::*;
+    use crate::common::SpawnOptions;
+
+    fn logs(params: &str) -> String {
+        format!("{}?{params}", routes::SYSTEM_LOGS)
+    }
+
+    #[tokio::test]
+    async fn only_administrators_read_logs() {
+        let app = TestApp::spawn().await;
+        let contestant = app
+            .create_user_with_role("ops_l_c", "pass1234", "contestant")
+            .await;
+        let res = app
+            .get_with_token(&logs("role=server&node=x"), &contestant)
+            .await;
+        assert_eq!(res.status, 403);
+        assert_eq!(res.body["code"], "PERMISSION_DENIED");
+    }
+
+    #[tokio::test]
+    async fn a_server_reads_its_own_log_and_any_node_that_listens() {
+        let (_redis, redis_url) = ::common::test_util::redis().await;
+        let app = TestApp::spawn_with_options(SpawnOptions {
+            redis_url: Some(redis_url.clone()),
+            ..Default::default()
+        })
+        .await;
+        let admin = app
+            .create_user_with_role("ops_l_a", "pass1234", "admin")
+            .await;
+        let ring = ::common::node_logs::ring();
+        ring.push(
+            ::common::node_logs::LogLevel::Warn,
+            "ops-logs-test: box 3 EAGAIN",
+        );
+        ring.push(::common::node_logs::LogLevel::Info, "ops-logs-test: idle");
+
+        // This server answers for itself.
+        let own = app.state.config.server.id.clone();
+        let res = app
+            .get_with_token(
+                &logs(&format!("role=server&node={own}&q=ops-logs-test")),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["answered"], true);
+        assert_eq!(
+            res.body["lines"].as_array().unwrap().len(),
+            2,
+            "{}",
+            res.text
+        );
+
+        // A node nobody runs answers at once that it is not there.
+        let res = app
+            .get_with_token(&logs("role=worker&node=nobody"), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["answered"], false);
+
+        // A worker that listens answers through Redis, filtered.
+        let client = redis::Client::open(redis_url.as_str()).unwrap();
+        let listener = ::common::node_logs::Listener::subscribe(
+            &client,
+            ::common::liveness::NodeRole::Worker,
+            "lab-pc-1",
+        )
+        .await
+        .unwrap();
+        let served = tokio::spawn(listener.serve());
+        let res = app
+            .get_with_token(
+                &logs("role=worker&node=lab-pc-1&level=warn&q=ops-logs-test"),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["answered"], true, "{}", res.text);
+        let lines = res.body["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{}", res.text);
+        assert_eq!(lines[0]["level"], "warn");
+        assert_eq!(lines[0]["text"], "ops-logs-test: box 3 EAGAIN");
+        served.abort();
+    }
+}

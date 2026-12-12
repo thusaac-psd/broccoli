@@ -499,7 +499,11 @@ judges a short interaction says so with its score) on the case's verdict (`TestC
 communication evaluator); the host records it the same way, as
 `PROBLEM_FAILED`, where it receives the evaluator's verdict
 (`evaluate_batch::dispatch`), so the system error the contest plugin ends the
-submission with stands without the contest plugin knowing why. Any other
+submission with stands without the contest plugin knowing why. A code run
+records the same fault as `CUSTOM_INPUT_REJECTED`
+(`judging::plugin_writes`): its input is the contestant's own and nothing
+validates it before the problem's program reads it, so the input is the
+likely cause and the contestant is told to check its format. Any other
 system error is retried within the budget.
 
 A system error's class is decided where the failure is observed and recorded
