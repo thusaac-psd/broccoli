@@ -30,6 +30,16 @@ type Shot =
   | { state: 'taken'; blob: Blob; url: string }
   | { state: 'failed' };
 
+/** How long the dialog takes to open (its zoom and fade). */
+const OPEN_ANIMATION_MS = 200;
+
+/** Resolves once the dialog has been drawn and finished opening. */
+function afterOpening() {
+  return new Promise<void>((resolve) =>
+    requestAnimationFrame(() => setTimeout(resolve, OPEN_ANIMATION_MS)),
+  );
+}
+
 /**
  * The picture of the page and the steps that led to it, taken as the
  * dialog opens, before the user does anything in it. The picture leaves
@@ -44,20 +54,24 @@ function useAttachments(open: boolean) {
     setShot({ state: 'taking' });
     let url: string | undefined;
     let cancelled = false;
-    capturePage().then(
-      (blob) => {
-        if (cancelled) return;
-        if (!blob) {
-          setShot({ state: 'failed' });
-          return;
-        }
-        url = URL.createObjectURL(blob);
-        setShot({ state: 'taken', blob, url });
-      },
-      () => {
-        if (!cancelled) setShot({ state: 'failed' });
-      },
-    );
+    // Drawing the page holds the main thread for a moment, so the dialog
+    // opens first and the picture follows.
+    afterOpening()
+      .then(() => (cancelled ? null : capturePage()))
+      .then(
+        (blob) => {
+          if (cancelled) return;
+          if (!blob) {
+            setShot({ state: 'failed' });
+            return;
+          }
+          url = URL.createObjectURL(blob);
+          setShot({ state: 'taken', blob, url });
+        },
+        () => {
+          if (!cancelled) setShot({ state: 'failed' });
+        },
+      );
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);

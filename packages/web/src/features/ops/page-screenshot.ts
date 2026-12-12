@@ -35,6 +35,25 @@ function included(node: Node): boolean {
   return true;
 }
 
+/**
+ * The CSS properties a picture copies onto each element: every standard one,
+ * none of the custom ones (`--*`). A custom property is only an input to
+ * the standard ones, and each element's computed style already holds what
+ * it resolved to. Copying them is what made a picture slow: the code editor
+ * defines nearly two thousand `--vscode-*` properties on the page's root,
+ * every element inherits all of them, and the library copies each onto
+ * every element it draws (a million style writes, seconds of a frozen page).
+ */
+function standardProperties(): string[] {
+  const style = getComputedStyle(document.documentElement);
+  const names: string[] = [];
+  for (let i = 0; i < style.length; i++) {
+    const name = style.item(i);
+    if (!name.startsWith('--')) names.push(name);
+  }
+  return names;
+}
+
 function toBlob(canvas: HTMLCanvasElement, quality: number) {
   return new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/jpeg', quality),
@@ -54,6 +73,7 @@ export async function capturePage(): Promise<Blob | null> {
     filter: included,
     backgroundColor: getComputedStyle(document.body).backgroundColor,
     timeout: 5000,
+    includeStyleProperties: standardProperties(),
     // The window's scroll: the body is drawn from its top.
     style: {
       marginTop: `${-window.scrollY}px`,

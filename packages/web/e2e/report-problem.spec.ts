@@ -77,6 +77,46 @@ test('a report attaches a screenshot the contestant can leave out, and their ste
   expect(sent[1]!.screenshot).toBeNull();
 });
 
+// The code editor defines about two thousand CSS custom properties on the
+// page's root, and every element inherits them. The picture copies none of
+// them: copying each onto every element froze the page for seconds when a
+// contestant opened Get help.
+test("taking the picture does not copy the page's custom properties", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is the same');
+  await mockApi(page, 'contestant');
+  await page.goto('/contests/1');
+  await page.getByRole('button', { name: 'Get help' }).waitFor();
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    for (let i = 0; i < 2000; i++) {
+      root.style.setProperty(`--editor-color-${i}`, '#123456');
+    }
+    const writes = { custom: 0, all: 0 };
+    (window as unknown as { writes: typeof writes }).writes = writes;
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) {
+      writes.all++;
+      if (name.startsWith('--')) writes.custom++;
+      return setProperty.call(this, name, ...rest);
+    };
+  });
+  await page.getByRole('button', { name: 'Get help' }).click();
+  const dialog = page.getByRole('dialog', {
+    name: 'Report a technical problem',
+  });
+  await expect(
+    dialog.getByRole('img', { name: 'Screenshot of the page' }),
+  ).toBeVisible();
+  const writes = await page.evaluate(
+    () =>
+      (window as unknown as { writes: { custom: number; all: number } }).writes,
+  );
+  expect(writes.all).toBeGreaterThan(0);
+  expect(writes.custom).toBe(0);
+});
+
 // Staff read the steps and see the picture in the issue's details.
 test("an issue's details show the steps and the screenshot", async ({
   page,
