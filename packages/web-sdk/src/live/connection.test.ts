@@ -190,6 +190,18 @@ test('a contest the viewer may not see is never asked for again', async () => {
   assert.equal(h.opened.length, 1);
 });
 
+test('a viewer who is not signed in is never asked for again', async () => {
+  const h = harness();
+  h.answers.push(
+    () =>
+      new Response(JSON.stringify({ code: 'TOKEN_MISSING' }), { status: 401 }),
+  );
+  h.connection.subscribe('contest', () => {});
+  await settle();
+  assert.deepEqual(h.sleeps, []);
+  assert.equal(h.opened.length, 1);
+});
+
 test('an expired token reconnects at once, without backing off', async () => {
   const h = harness();
   const first = streamResponse();

@@ -205,6 +205,7 @@ pub(crate) fn build_create_contest_request(
         submissions_visible: None,
         show_compile_output: None,
         show_participants_list: None,
+        public_results: None,
         contest_type: contest_type.to_string(),
     }
 }

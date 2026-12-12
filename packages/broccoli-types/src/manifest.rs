@@ -578,6 +578,11 @@ pub enum RouteAccessLevel {
     /// A signed-in participant of the route's contest, or a caller holding
     /// `contest:manage`.
     Participant,
+    /// Whoever may read the route's contest, as for `user`, and, when the
+    /// contest publishes its results (`public_results`), anyone else too,
+    /// signed in or not. A `GET` route that names a contest and no problem
+    /// or permission: it reads results, never a contest's problems.
+    Spectator,
 }
 
 /// Who may call a route and what it addresses, checked by the host before
@@ -591,6 +596,14 @@ pub enum RouteAccess {
     SignedIn {
         permission: Option<String>,
         target: RouteTarget,
+    },
+    /// A reader of the contest named by the path parameter `contest`, or
+    /// anyone at all while that contest publishes its results; see
+    /// [`RouteAccessLevel::Spectator`].
+    Spectator {
+        contest: String,
+        /// The only contest type the route serves.
+        contest_type: Option<String>,
     },
 }
 
@@ -702,6 +715,19 @@ impl ServerRouteConfig {
             return Err("contest_type needs contest".into());
         }
         match self.access {
+            RouteAccessLevel::Spectator => {
+                if !self.method.eq_ignore_ascii_case("GET") {
+                    return Err("a spectator route must be a GET route".into());
+                }
+                if problem.is_some() || self.permission.is_some() {
+                    return Err("a spectator route cannot name a problem or a permission".into());
+                }
+                let contest = contest.ok_or("spectator access needs contest")?;
+                Ok(RouteAccess::Spectator {
+                    contest,
+                    contest_type: self.contest_type.clone(),
+                })
+            }
             RouteAccessLevel::Public => {
                 if contest.is_some() || problem.is_some() || self.permission.is_some() {
                     return Err(
@@ -2170,6 +2196,30 @@ mod tests {
             assert!(route(extra).is_err(), "accepted: {extra}");
         }
         assert_eq!(route("access = \"public\""), Ok(RouteAccess::Public));
+    }
+
+    #[test]
+    fn spectator_route_names_one_contest_and_only_reads() {
+        assert_eq!(
+            route("access = \"spectator\"\ncontest = \"{contest_id}\"\ncontest_type = \"beta\""),
+            Ok(RouteAccess::Spectator {
+                contest: "contest_id".into(),
+                contest_type: Some("beta".into()),
+            })
+        );
+        for extra in [
+            "access = \"spectator\"",
+            "access = \"spectator\"\nproblem = \"{problem_id}\"",
+            "access = \"spectator\"\ncontest = \"{contest_id}\"\nproblem = \"{problem_id}\"",
+            "access = \"spectator\"\ncontest = \"{contest_id}\"\npermission = \"contest:manage\"",
+        ] {
+            assert!(route(extra).is_err(), "accepted: {extra}");
+        }
+        let post: ServerRouteConfig = toml::from_str(
+            "method = \"POST\"\npath = \"/contests/{contest_id}/x\"\nhandler = \"h\"\naccess = \"spectator\"\ncontest = \"{contest_id}\"",
+        )
+        .unwrap();
+        assert!(post.access().is_err(), "a spectator route only reads");
     }
 
     #[test]
