@@ -9,6 +9,10 @@ use broccoli_server_sdk::permissions as perm;
 use sea_orm::{ActiveModelTrait, EntityTrait, QueryOrder, Set};
 use tracing::{info, instrument};
 
+// visibility-bypass-audited: `alert_channel` holds platform settings (chat
+// group bots and their webhooks), no contest or user data the visibility
+// kernel governs; every handler here requires `system:admin` first and
+// returns a webhook only masked.
 use crate::entity::alert_channel;
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;

@@ -85,7 +85,7 @@ async fn a_question_alerts_judges_until_answered_and_again_on_a_follow_up() {
             &judge,
         )
         .await;
-    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.status, 200, "{}", res.text);
     let res = app.get_with_token(ALERTS, &judge).await;
     assert!(waiting(&res.body).is_none(), "answered: {}", res.text);
 
@@ -96,7 +96,7 @@ async fn a_question_alerts_judges_until_answered_and_again_on_a_follow_up() {
             &asker,
         )
         .await;
-    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.status, 200, "{}", res.text);
     let res = app.get_with_token(ALERTS, &judge).await;
     let alert = waiting(&res.body).expect("the follow-up waits");
     assert_eq!(alert["count"], 1);
