@@ -578,6 +578,9 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
         <SubmitClosureNotice closure={closure} className="mx-4 mb-4 md:mx-6" />
         {contestId && problem && (
           <ProblemClarifications
+            // Problem-to-problem navigation keeps this view mounted, so the
+            // ask dialog would keep the problem it first opened with.
+            key={problemId}
             contestId={contestId}
             problemId={problemId}
             className="mx-4 mb-4 md:mx-6"

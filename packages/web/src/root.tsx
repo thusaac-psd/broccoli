@@ -23,6 +23,7 @@ import { BaseProviders } from '@/components/BaseProviders';
 import { ErrorReporter } from '@/components/error-reporter';
 import { markOutdatedReload } from '@/features/ops/client-issue-store';
 import { getSubmissionScrollKey } from '@/features/submission/utils/navigation';
+import { classifyRejection, classifyWindowError } from '@/lib/benign-errors';
 import {
   type ChunkRecovery,
   reloadForFreshChunks,
@@ -46,21 +47,31 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onUnhandledRejection = (event: PromiseRejectionEvent) => {
-      reportError({
-        message: event.reason?.message ?? String(event.reason),
-        stack: event.reason?.stack,
-      });
+      const verdict = classifyRejection(event.reason);
+      if (verdict === 'ignore') return;
+      reportError(
+        {
+          message: event.reason?.message ?? String(event.reason),
+          stack: event.reason?.stack,
+        },
+        verdict,
+      );
     };
     window.addEventListener('unhandledrejection', onUnhandledRejection);
 
     const onError = (event: ErrorEvent) => {
-      reportError({
-        message: event.message,
-        stack: event.error?.stack,
-        url: event.filename
-          ? `${event.filename}:${event.lineno}:${event.colno}`
-          : undefined,
-      });
+      const verdict = classifyWindowError(event);
+      if (verdict === 'ignore') return;
+      reportError(
+        {
+          message: event.message,
+          stack: event.error?.stack,
+          url: event.filename
+            ? `${event.filename}:${event.lineno}:${event.colno}`
+            : undefined,
+        },
+        verdict,
+      );
     };
     window.addEventListener('error', onError);
 
