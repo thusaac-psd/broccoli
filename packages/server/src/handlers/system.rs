@@ -791,10 +791,6 @@ pub async fn list_judging_queue(
     }))
 }
 
-/// How long a log query waits for the node's answer.
-const LOG_ANSWER_WAIT: Duration = Duration::from_secs(3);
-/// How often a log query looks for the node's answer meanwhile.
-const LOG_ANSWER_POLL: Duration = Duration::from_millis(100);
 /// Lines a log read shows unless it asks for another number.
 const LOG_DEFAULT_LIMIT: u32 = 300;
 
@@ -821,7 +817,7 @@ pub async fn read_node_logs(
     State(state): State<AppState>,
     AppQuery(params): AppQuery<NodeLogsParams>,
 ) -> Result<Json<NodeLogsResponse>, AppError> {
-    use common::node_logs::{LogPage, LogQuery, MAX_LIMIT, channel, reply_key, ring};
+    use common::node_logs::{LogPage, LogQuery, MAX_LIMIT, ask, ring};
     // A log can carry anything the node logged: an administrator's to read.
     auth_user.require_permission(perm::SYSTEM_ADMIN)?;
     let node = params.node.trim().to_string();
@@ -860,31 +856,16 @@ pub async fn read_node_logs(
         return Ok(Json(answer(false, LogPage::default())));
     };
     let mut conn = client.get_multiplexed_async_connection().await?;
-    let body =
-        serde_json::to_string(&query).map_err(|e| AppError::Internal(format!("log query: {e}")))?;
-    let listeners: i64 = redis::cmd("PUBLISH")
-        .arg(channel(role, &node))
-        .arg(body)
-        .query_async(&mut conn)
-        .await?;
-    if listeners == 0 {
-        return Ok(Json(answer(false, LogPage::default())));
-    }
-    let key = reply_key(&query.request_id);
-    let started = std::time::Instant::now();
-    while started.elapsed() < LOG_ANSWER_WAIT {
-        tokio::time::sleep(LOG_ANSWER_POLL).await;
-        let reply: Option<String> = redis::cmd("GETDEL")
-            .arg(&key)
-            .query_async(&mut conn)
-            .await?;
-        if let Some(reply) = reply {
-            let page: LogPage = serde_json::from_str(&reply)
-                .map_err(|e| AppError::Internal(format!("{role:?} {node}'s log answer: {e}")))?;
-            return Ok(Json(answer(true, page)));
+    let page = ask(&mut conn, role, &node, &query).await.map_err(|e| {
+        match e.downcast::<redis::RedisError>() {
+            Ok(e) => AppError::from(e),
+            Err(e) => AppError::Internal(format!("{role:?} {node}'s log answer: {e}")),
         }
-    }
-    Ok(Json(answer(false, LogPage::default())))
+    })?;
+    Ok(Json(match page {
+        Some(page) => answer(true, page),
+        None => answer(false, LogPage::default()),
+    }))
 }
 
 #[utoipa::path(

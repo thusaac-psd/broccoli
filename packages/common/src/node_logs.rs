@@ -34,6 +34,15 @@ pub const LINE_BYTES: usize = 4 * 1024;
 pub const MAX_LIMIT: u32 = LINES as u32;
 /// How long an answer waits in its reply key for the asker.
 pub const REPLY_TTL_SECS: u64 = 30;
+/// How long an asker waits for a node's answer.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(3);
+/// The asker's first look for the answer comes this soon after the ask, and
+/// each later look waits twice as long as the one before, up to
+/// [`ANSWER_POLL_MAX`]: a node answers from memory in about a millisecond,
+/// so most reads are answered at the first or second look.
+const ANSWER_POLL_FIRST: Duration = Duration::from_millis(2);
+/// The longest an asker waits between two looks for the answer.
+const ANSWER_POLL_MAX: Duration = Duration::from_millis(100);
 
 /// The channel node `id` of `role` listens on for log queries.
 pub fn channel(role: NodeRole, id: &str) -> String {
@@ -254,6 +263,41 @@ where
         .with_ansi(false)
         .with_target(false)
         .with_writer(RingWriter)
+}
+
+/// Asks node `id` of `role` for `query` and waits up to [`ANSWER_WAIT`] for
+/// its answer. `None` when no node of that id listens or it does not answer
+/// in time.
+pub async fn ask(
+    conn: &mut redis::aio::MultiplexedConnection,
+    role: NodeRole,
+    id: &str,
+    query: &LogQuery,
+) -> anyhow::Result<Option<LogPage>> {
+    let body = serde_json::to_string(query)?;
+    let listeners: i64 = redis::cmd("PUBLISH")
+        .arg(channel(role, id))
+        .arg(body)
+        .query_async(conn)
+        .await?;
+    if listeners == 0 {
+        return Ok(None);
+    }
+    let key = reply_key(&query.request_id);
+    let started = tokio::time::Instant::now();
+    let mut poll = ANSWER_POLL_FIRST;
+    loop {
+        let left = ANSWER_WAIT.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        tokio::time::sleep(poll.min(left)).await;
+        let reply: Option<String> = redis::cmd("GETDEL").arg(&key).query_async(conn).await?;
+        if let Some(reply) = reply {
+            return Ok(Some(serde_json::from_str(&reply)?));
+        }
+        poll = (poll * 2).min(ANSWER_POLL_MAX);
+    }
 }
 
 /// Delay before listening again after the subscription drops.
