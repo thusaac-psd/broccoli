@@ -1,0 +1,130 @@
+name: Release clients
+
+# Builds the downloadable client binaries for every release platform.
+# release.yml calls it for a release, once per set, and a push to master that
+# changes what the builds depend on runs both sets to refresh their caches:
+# a tag restores the caches master saved, so a release compiles only the
+# workspace's own crates.
+on:
+  workflow_call:
+    inputs:
+      sets:
+        description: >
+          A JSON array of the sets to build: "stress-test" (the stress-test
+          tool, which the server image embeds) and "clients" (the contestant
+          CLI and the print client).
+        type: string
+        required: true
+  push:
+    branches: [master]
+    paths:
+      - "Cargo.lock"
+      - "plugins/print/client/Cargo.lock"
+      - "rust-toolchain.toml"
+      - "scripts/build-client-binaries.sh"
+      - ".github/workflows/release-clients.yml"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: ${{ matrix.set }} ${{ matrix.platform.name }}
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        set: ${{ fromJSON(inputs.sets || '["stress-test", "clients"]') }}
+        platform:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            ext: ""
+          - name: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            ext: ""
+          - name: windows-x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: ".exe"
+          - name: macos-universal
+            runner: macos-latest
+            target: universal2-apple-darwin
+            ext: ""
+    steps:
+      - uses: actions/checkout@v4
+
+      # The toolchain rust-toolchain.toml pins, plus this platform's targets.
+      - name: Install the pinned Rust toolchain
+        shell: bash
+        env:
+          TARGET: ${{ matrix.platform.target }}
+        run: |
+          rustup toolchain install
+          if [ "$TARGET" = universal2-apple-darwin ]; then
+            rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          else
+            rustup target add "$TARGET"
+          fi
+
+      - name: Install musl tools
+        if: contains(matrix.platform.target, 'musl')
+        run: |
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      # A release runs on a tag, which restores master's caches and saves
+      # none of its own.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.set }}-${{ matrix.platform.name }}
+          workspaces: |
+            . -> target
+            plugins/print/client -> target
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Build
+        shell: bash
+        env:
+          SET: ${{ matrix.set }}
+          PLATFORM: ${{ matrix.platform.name }}
+          TARGET: ${{ matrix.platform.target }}
+          EXT: ${{ matrix.platform.ext }}
+        run: ./scripts/build-client-binaries.sh "$SET" "$PLATFORM" "$TARGET" "$EXT"
+
+      - name: Smoke test
+        if: matrix.platform.name == 'linux-x86_64' || matrix.platform.name == 'macos-universal'
+        shell: bash
+        run: |
+          for binary in staging/broccoli-*; do
+            case "$binary" in *.sha256) continue ;; esac
+            chmod +x "$binary"
+            "./$binary" --version
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.set == 'stress-test'
+        with:
+          name: stress-test-${{ matrix.platform.name }}
+          path: staging/broccoli-stress-test-*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.set == 'clients'
+        with:
+          name: contestant-cli-${{ matrix.platform.name }}
+          path: staging/broccoli-cli-*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.set == 'clients'
+        with:
+          name: print-client-${{ matrix.platform.name }}
+          path: staging/broccoli-print-client-*
+          if-no-files-found: error
