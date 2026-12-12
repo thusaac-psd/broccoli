@@ -169,6 +169,9 @@ impl From<OnceState> for usize {
 
 pub(crate) enum TryBlockError {
     AlreadyInit,
+    // Patched: the published crate never reads this field, which current
+    // rustc reports, and the workspace's clippy runs with `-D warnings`.
+    #[allow(dead_code)]
     WouldBlock(BlockedState),
 }
 
