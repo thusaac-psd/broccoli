@@ -51,27 +51,60 @@ async fn a_draft_contest_is_hidden_on_every_plugin_route() {
     }
 }
 
-/// Plugin standings take the same callers as `GET /contests/{id}`: a
-/// signed-in user, never an anonymous one.
+/// The ICPC standings are a spectator route: an anonymous caller reads them
+/// only while the contest publishes its results, and then as a viewer who is
+/// neither a participant nor staff, so `public_standings` still decides
+/// whether the running board shows them anyone.
 #[tokio::test(flavor = "multi_thread")]
-async fn plugin_standings_need_a_signed_in_caller_like_the_contest() {
+async fn anonymous_standings_follow_public_results_and_public_standings() {
     let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("anon_admin", "password", "admin")
         .await;
+    let team = app.create_authenticated_user("anon_team", "password").await;
     let contest = app
         .create_typed_contest(&admin, "Public ICPC", "icpc", true, true)
         .await;
+    app.register_for_contest(contest, &team).await;
+    let standings = format!("{ICPC_STANDINGS}/{contest}/standings");
 
-    let core = app
-        .get_without_token(&format!("/api/v1/contests/{contest}"))
+    let res = app.get_without_token(&standings).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    assert_eq!(res.body["code"], "NOT_FOUND");
+
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest}"),
+            &serde_json::json!({ "public_results": true }),
+            &admin,
+        )
         .await;
-    let plugin = app
-        .get_without_token(&format!("{ICPC_STANDINGS}/{contest}/standings"))
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let res = app.get_without_token(&standings).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["full_board"], true, "{}", res.text);
+    let rows = res.body["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["username"], "anon_team");
+
+    let config_path = format!("/api/v1/contests/{contest}/config/icpc/contest");
+    let res = app
+        .put_with_token(
+            &config_path,
+            &serde_json::json!({ "config": { "public_standings": false } }),
+            &admin,
+        )
         .await;
-    assert_eq!(core.status, 401);
-    assert_eq!(plugin.status, 401, "{}", plugin.text);
-    assert_eq!(plugin.body["code"], "TOKEN_MISSING");
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
+
+    // A private running board shows a spectator nobody, as it shows a
+    // contestant nobody but themselves.
+    let res = app.get_without_token(&standings).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["full_board"], false, "{}", res.text);
+    assert_eq!(res.body["rows"], serde_json::json!([]), "{}", res.text);
 }
 
 /// A contest-type plugin's routes serve only contests of its type: the IOI

@@ -159,6 +159,7 @@ pub fn contest_json(id: i32, contest_type: Option<&str>) -> Value {
         "submissions_visible": true,
         "show_compile_output": true,
         "show_participants_list": true,
+        "public_results": false,
         "contest_type": contest_type,
         "created_at": "2026-05-01T00:00:00Z",
         "updated_at": "2026-05-01T00:00:00Z",

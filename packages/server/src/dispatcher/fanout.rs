@@ -39,6 +39,9 @@ use tokio::sync::Notify;
 /// `SCAN`, too costly to repeat per claim pass or per test case.
 pub const SLOTS_REFRESH: Duration = Duration::from_secs(15);
 
+/// How soon the fleet is read again after a read that failed.
+const FAILED_READ_RETRY: Duration = Duration::from_secs(1);
+
 /// How long after a live worker's key can first expire the fleet is re-read:
 /// Redis has removed an expired key by the time a read reaches it.
 const EXPIRY_MARGIN: Duration = Duration::from_millis(100);
@@ -53,12 +56,16 @@ struct SlotsInner {
     refusing: AtomicU64,
     servers: AtomicU64,
     changed: Notify,
+    /// When the current run of failed reads began, if the last read failed.
+    failing_since: Mutex<Option<Instant>>,
 }
 
 /// Task slots of the live workers that take work, the number of live workers
 /// that take none, and the number of live servers, as last read from their
-/// heartbeats. No workers and one server until the first read, and whenever
-/// Redis is unreachable.
+/// heartbeats. No workers and one server until the first read. A read that
+/// fails keeps the last snapshot, since one Redis timeout says nothing about
+/// the fleet; once reads have failed for [`common::liveness::TTL`], by when
+/// every worker in the snapshot could have expired unseen, no workers again.
 #[derive(Clone, Default)]
 pub struct WorkerSlots(Arc<SlotsInner>);
 
@@ -135,10 +142,27 @@ impl WorkerSlots {
         namespace: &str,
         every: Duration,
     ) -> Duration {
-        let (workers, servers) =
-            crate::handlers::system::read_worker_payloads_and_server_count(client, namespace).await;
-        self.observe(workers.iter().map(|(_, p)| p), servers as u64);
-        next_read_in(workers.iter().map(|(node, _)| node.age), every)
+        match crate::handlers::system::read_worker_payloads_and_server_count(client, namespace)
+            .await
+        {
+            Some((workers, servers)) => {
+                *self.0.failing_since.lock().unwrap() = None;
+                self.observe(workers.iter().map(|(_, p)| p), servers as u64);
+                next_read_in(workers.iter().map(|(node, _)| node.age), every)
+            }
+            None => self.read_failed(Instant::now(), every),
+        }
+    }
+
+    /// Record a failed read at `now` and return how soon to read again. The
+    /// last snapshot stands until reads have failed for
+    /// [`common::liveness::TTL`]; from then on no workers are known.
+    fn read_failed(&self, now: Instant, every: Duration) -> Duration {
+        let since = *self.0.failing_since.lock().unwrap().get_or_insert(now);
+        if now.duration_since(since) >= common::liveness::TTL {
+            self.observe(std::iter::empty(), 0);
+        }
+        every.min(FAILED_READ_RETRY)
     }
 
     /// This server's share of a fleet-wide figure: an even split across the
@@ -411,6 +435,27 @@ mod tests {
             "no live worker is not a refusing one"
         );
         assert!(!slots.takes_work(), "and takes no work either");
+    }
+
+    #[test]
+    fn a_failed_read_keeps_the_fleet_until_it_could_have_expired() {
+        let slots = WorkerSlots::default();
+        slots.observe(&[heartbeat(1, &[]), heartbeat(1, &[])], 2);
+        let every = Duration::from_secs(15);
+        let start = Instant::now();
+
+        assert_eq!(slots.read_failed(start, every), FAILED_READ_RETRY);
+        assert_eq!(slots.get(), 2, "one failed read keeps the snapshot");
+        assert_eq!(slots.servers(), 2);
+        assert!(slots.takes_work());
+
+        let just_before = start + common::liveness::TTL - Duration::from_millis(1);
+        slots.read_failed(just_before, every);
+        assert!(slots.takes_work(), "still within a liveness key's life");
+
+        slots.read_failed(start + common::liveness::TTL, every);
+        assert_eq!(slots.get(), 0, "every worker could have expired by now");
+        assert!(!slots.takes_work());
     }
 
     #[test]

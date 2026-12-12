@@ -13,6 +13,15 @@ use crate::utils::soft_delete::SoftDeletable;
 pub use broccoli_server_sdk::types::ContestPhase;
 use broccoli_server_sdk::types::{ContestClock, ContestPauses, ParticipantTime};
 
+/// Whether anyone, signed in or not, may read `contest`'s results at `now`:
+/// it publishes them (`public_results`) and is active, between its
+/// activation and deactivation, as any contest a reader can see is. The one
+/// rule for its spectators: the contest they read (`spectateContest`) and the
+/// plugin routes they call (`access = "spectator"`).
+pub fn publishes_results(contest: &contest::Model, now: DateTime<Utc>) -> bool {
+    contest.public_results && contest_phase(contest, now).is_active()
+}
+
 /// The phase of `contest` at `now`.
 pub fn contest_phase(contest: &contest::Model, now: DateTime<Utc>) -> ContestPhase {
     phase_at(
@@ -676,6 +685,7 @@ mod tests {
             submissions_visible: false,
             show_compile_output: false,
             show_participants_list: true,
+            public_results: false,
             contest_type: None,
             pauses: ContestPauses::default(),
             latest_lag_ms: 0,

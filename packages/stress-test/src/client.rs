@@ -1880,6 +1880,7 @@ mod tests {
             submissions_visible: None,
             show_compile_output: None,
             show_participants_list: None,
+            public_results: None,
             contest_type: "alpha".into(),
         };
         let resp = client.create_contest(&req).await.expect("ok");

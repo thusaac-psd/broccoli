@@ -121,6 +121,13 @@ handler = "reflect"
 contest = "{contest_id}"
 
 [[server.routes]]
+path = "/contests/{contest_id}/spectate"
+method = "GET"
+handler = "reflect"
+access = "spectator"
+contest = "{contest_id}"
+
+[[server.routes]]
 path = "/contests/{contest_id}/typed"
 method = "GET"
 handler = "reflect"

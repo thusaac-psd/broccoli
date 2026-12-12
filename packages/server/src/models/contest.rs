@@ -39,6 +39,9 @@ pub struct UpdateContestRequest {
     pub show_compile_output: Option<bool>,
     #[schema(example = true)]
     pub show_participants_list: Option<bool>,
+    /// See `ContestResponse::public_results`.
+    #[schema(example = false)]
+    pub public_results: Option<bool>,
     /// Omit to keep the current type. A contest type cannot be removed.
     #[schema(example = "my-contest-type")]
     pub contest_type: Option<String>,
@@ -423,6 +426,7 @@ pub struct ContestListRow {
     pub submissions_visible: bool,
     pub show_compile_output: bool,
     pub show_participants_list: bool,
+    pub public_results: bool,
     pub contest_type: Option<String>,
     pub pauses: broccoli_server_sdk::types::ContestPauses,
     pub latest_overtime_ms: i64,
@@ -477,6 +481,7 @@ impl ContestListRow {
             submissions_visible,
             show_compile_output,
             show_participants_list,
+            public_results,
             contest_type,
             pauses: _,
             latest_overtime_ms: _,
@@ -495,6 +500,7 @@ impl ContestListRow {
             submissions_visible,
             show_compile_output,
             show_participants_list,
+            public_results,
             contest_type,
             created_at,
             updated_at,
@@ -553,6 +559,7 @@ pub async fn contest_response(
         submissions_visible: m.submissions_visible,
         show_compile_output: m.show_compile_output,
         show_participants_list: m.show_participants_list,
+        public_results: m.public_results,
         contest_type: m.contest_type,
         created_at: m.created_at,
         updated_at: m.updated_at,
