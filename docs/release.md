@@ -22,7 +22,15 @@ check it against the `.sha256` on GitHub.
 
 The full CI suite runs alongside the image and bundle builds, and only the
 publish job waits for it. So a tag whose CI fails can still leave its images on
-GHCR, but it never gets a GitHub Release.
+GHCR, but it never gets a GitHub Release. A tag on a commit whose CI run on
+master has already passed does not run the suite again, so tag a master commit
+once its CI is green for the shortest release.
+
+A release builds on what master has already built: the image builds read the
+layers `images.yml` keeps in the registry (`broccoli-build-cache`), the client
+builds restore the caches `release-clients.yml` saves on master, and the plugin
+assets come from the archive master's CI cached. A tag on a commit that is not
+on master builds all of these itself.
 
 ## Required GitHub Settings
 

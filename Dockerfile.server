@@ -35,7 +35,6 @@ ARG USE_CN_MIRRORS=false
 ARG CARGO_BUILD_JOBS=default
 ARG CARGO_BUILD_PROFILE=release
 ARG CARGO_BUILD_RUSTFLAGS=
-ARG SERVER_FEATURES=""
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 WORKDIR /app
@@ -52,24 +51,27 @@ COPY rust-toolchain.toml rust-toolchain.toml
 COPY third_party third_party
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && install_pinned_toolchain
 
+# The compiled dependencies stay in this layer, not in a cache mount: a layer
+# cache (a registry, GitHub Actions) carries layers only, so a mount would be
+# empty on every fresh builder and the build below would compile every
+# dependency again. The step names no build argument a release sets, so every
+# build of one lockfile shares the layer; the server's features add no
+# dependency.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/app/target \
-    if [ -n "$SERVER_FEATURES" ]; then \
-      cargo chef cook --release --locked --recipe-path recipe.json --package server --features "$SERVER_FEATURES"; \
-    else \
-      cargo chef cook --release --locked --recipe-path recipe.json --package server; \
-    fi
+    cargo chef cook --release --locked --recipe-path recipe.json --package server
 
 COPY . .
+ARG SERVER_FEATURES=""
 # The release's tag and commit, which /healthz and /version report (the build
 # context has no .git). Declared here, after the dependency cook, so a new
 # release rebuilds only the workspace crates.
 ARG VERSION=dev
 ARG REVISION=unknown
+# target/ is removed once the binary is out, so this layer, which changes
+# with every commit, stays small in the layer cache.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/app/target \
     export BROCCOLI_BUILD_VERSION="$VERSION" BROCCOLI_BUILD_REVISION="$REVISION" && \
     if [ -n "$CARGO_BUILD_RUSTFLAGS" ]; then \
       export RUSTFLAGS="$CARGO_BUILD_RUSTFLAGS"; \
@@ -83,7 +85,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp "target/$CARGO_BUILD_PROFILE/server" /out/broccoli-server && \
     if [ "$CARGO_BUILD_PROFILE" != "profiling" ]; then \
       strip /out/broccoli-server; \
-    fi
+    fi && \
+    rm -rf target
 
 FROM ${NODE_IMAGE} AS web-builder
 

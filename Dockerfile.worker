@@ -60,16 +60,20 @@ COPY third_party third_party
 # pinned one, and every later --target build fails with a missing target.
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && install_pinned_toolchain "$MUSL_TARGET"
 
+# The compiled dependencies stay in this layer, not in a cache mount: a layer
+# cache (a registry, GitHub Actions) carries layers only, so a mount would be
+# empty on every fresh builder and the build below would compile every
+# dependency again.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/app/target \
     cargo chef cook --release --locked --recipe-path recipe.json --target "$MUSL_TARGET" --package worker --package broccoli-compare
 
 COPY . .
+# target/ is removed once the binaries are out, so this layer, which changes
+# with every commit, stays small in the layer cache.
 # hadolint ignore=DL4006
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/app/target \
     if [ -n "$CARGO_BUILD_RUSTFLAGS" ]; then \
       export RUSTFLAGS="$CARGO_BUILD_RUSTFLAGS"; \
     fi && \
@@ -82,7 +86,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     fi && \
     for b in /out/broccoli-worker /out/broccoli-compare; do \
       file "$b" | grep -Eq "statically linked|static-pie linked" || { echo "NOT STATIC: $b"; file "$b"; exit 1; }; \
-    done
+    done && \
+    rm -rf target
 
 FROM ${RUNTIME_IMAGE} AS isolate-builder
 
