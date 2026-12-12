@@ -14,6 +14,12 @@
 //! alert once, when it is news (`ops_alerts::news`): raised, turned
 //! critical, or with something sent since.
 //!
+//! A message carries what arrived: each question that began to wait (asked,
+//! or followed up after an answer) with its asker, problem and text, and
+//! each new technical report with its text, up to [`ITEMS_SHOWN`] of each,
+//! linked to where staff answer them. The group therefore sees what the
+//! contestants wrote, so it is for staff only.
+//!
 //! A push that fails (a closed lab network with no route to the bot's host,
 //! a revoked key) is logged and not retried: the alerts still show in the
 //! app, and the next news is pushed afresh.
@@ -27,8 +33,10 @@ use tracing::{error, warn};
 
 use crate::entity::{alert_channel, contest};
 use crate::error::AppError;
-use crate::models::system::{AlertSeverity, OpsAlert};
+use crate::models::system::{AlertKind, AlertSeverity, OpsAlert};
+use crate::services::client_issues::{self, NewReport};
 use crate::services::ops_alerts::{Seen, news};
+use crate::services::waiting_questions::{self, Arrived};
 use crate::state::AppState;
 
 /// How often a server checks the alerts.
@@ -37,6 +45,12 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(20);
 pub const CHECK_GAP: i64 = 15;
 /// How long a push may take.
 const PUSH_TIMEOUT: Duration = Duration::from_secs(10);
+/// Questions, and reports, a message shows in full; the rest it counts.
+pub const ITEMS_SHOWN: usize = 5;
+/// Characters of a question or report a message shows.
+const TEXT_SHOWN: usize = 150;
+/// Bytes WeCom takes in a markdown message.
+const CONTENT_MAX: usize = 4096;
 
 /// Checks the alerts every [`CHECK_EVERY`] and pushes the news, for as long
 /// as the server runs.
@@ -105,7 +119,9 @@ async fn check(state: &AppState, client: &reqwest::Client) -> Result<(), AppErro
     if fresh.is_empty() {
         return Ok(());
     }
-    let contests = contest_titles(&state.db, &fresh).await?;
+    let arrived = arrived(state, &before, &fresh).await?;
+    let mut contests = contest_titles(&state.db, &fresh).await?;
+    contests.extend(contest_titles_of(&state.db, arrived.contest_ids()).await?);
     for channel in &channels {
         let mine: Vec<&OpsAlert> = fresh
             .iter()
@@ -116,12 +132,74 @@ async fn check(state: &AppState, client: &reqwest::Client) -> Result<(), AppErro
             continue;
         }
         let texts = texts_for(state, &channel.locale);
-        let body = markdown(&texts, &mine, &contests);
+        let site = link_base(state, channel);
+        let body = markdown(&texts, &mine, &contests, &arrived, site.as_deref());
         if let Err(error) = push(client, &channel.webhook_url, &body).await {
             warn!(channel = %channel.name, %error, "Pushing alerts to a channel failed");
         }
     }
     Ok(())
+}
+
+/// What arrived under the news: the questions that began to wait and the
+/// reports sent since the last check told of them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Arrivals {
+    pub questions: Vec<Arrived>,
+    pub reports: Vec<NewReport>,
+}
+
+impl Arrivals {
+    fn contest_ids(&self) -> Vec<i32> {
+        self.questions
+            .iter()
+            .map(|q| q.contest_id)
+            .chain(self.reports.iter().filter_map(|r| r.contest_id))
+            .collect()
+    }
+}
+
+/// The questions and reports that arrived under `fresh`'s alerts since
+/// `before` saw them: everything standing when an alert is new.
+async fn arrived(
+    state: &AppState,
+    before: &[Seen],
+    fresh: &[&OpsAlert],
+) -> Result<Arrivals, DbErr> {
+    let after = |kind: AlertKind| {
+        before
+            .iter()
+            .find(|s| s.kind == kind)
+            .and_then(|s| s.newest_at)
+    };
+    let has = |kind: AlertKind| fresh.iter().any(|a| a.kind == kind);
+    let mut out = Arrivals::default();
+    if has(AlertKind::QuestionsWaiting) {
+        out.questions = waiting_questions::arrived(
+            &state.db,
+            state.clock.now(),
+            after(AlertKind::QuestionsWaiting),
+        )
+        .await?;
+    }
+    if has(AlertKind::TechnicalReports) {
+        out.reports =
+            client_issues::reports_after(&state.db, after(AlertKind::TechnicalReports)).await?;
+    }
+    Ok(out)
+}
+
+/// The base of `channel`'s links: `server.public_base_url`, else the
+/// address its admins reached the app at.
+fn link_base(state: &AppState, channel: &alert_channel::Model) -> Option<String> {
+    state
+        .config
+        .server
+        .public_base_url
+        .as_deref()
+        .or(channel.site_url.as_deref())
+        .map(|base| base.trim().trim_end_matches('/').to_string())
+        .filter(|base| !base.is_empty())
 }
 
 /// Whether `channel` takes `alert`'s topic.
@@ -137,7 +215,13 @@ async fn contest_titles<C: ConnectionTrait>(
     db: &C,
     alerts: &[&OpsAlert],
 ) -> Result<HashMap<i32, String>, DbErr> {
-    let ids: Vec<i32> = alerts.iter().filter_map(|a| a.contest_id).collect();
+    contest_titles_of(db, alerts.iter().filter_map(|a| a.contest_id).collect()).await
+}
+
+async fn contest_titles_of<C: ConnectionTrait>(
+    db: &C,
+    ids: Vec<i32>,
+) -> Result<HashMap<i32, String>, DbErr> {
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -158,11 +242,15 @@ fn texts_for(state: &AppState, locale: &str) -> impl Fn(&str) -> Option<String> 
 }
 
 /// The message for `alerts`, in WeCom's markdown: each alert's title (in
-/// red when critical) over its hint, and its contest when it names one.
+/// red when critical) over its hint, and its contest when it names one;
+/// under the questions and reports alerts, what arrived, each linked from
+/// `site` when it is known.
 pub fn markdown(
     texts: &dyn Fn(&str) -> Option<String>,
     alerts: &[&OpsAlert],
     contests: &HashMap<i32, String>,
+    arrived: &Arrivals,
+    site: Option<&str>,
 ) -> String {
     let mut out = String::new();
     for alert in alerts {
@@ -186,8 +274,150 @@ pub fn markdown(
             out.push_str(&format!("{contest}\n"));
         }
         out.push_str(&format!("> {}\n", text(format!("ops.alert.{kind}.hint"))));
+        match alert.kind {
+            AlertKind::QuestionsWaiting => {
+                questions(&mut out, texts, alert, &arrived.questions, contests, site);
+            }
+            AlertKind::TechnicalReports => {
+                reports(&mut out, texts, &arrived.reports, contests, site);
+            }
+            _ => {}
+        }
     }
-    out
+    fit(out)
+}
+
+fn questions(
+    out: &mut String,
+    texts: &dyn Fn(&str) -> Option<String>,
+    alert: &OpsAlert,
+    arrived: &[Arrived],
+    contests: &HashMap<i32, String>,
+    site: Option<&str>,
+) {
+    let say = |key: &str| texts(key).unwrap_or_else(|| key.to_string());
+    for q in arrived.iter().take(ITEMS_SHOWN) {
+        let mut about = vec![format!("**{}**", plain(&who(&q.username, &q.display_name)))];
+        // The alert names the contest when all its questions are in one.
+        if alert.contest_id.is_none()
+            && let Some(contest) = contests.get(&q.contest_id)
+        {
+            about.push(plain(contest));
+        }
+        about.push(match (&q.problem_label, &q.problem_title) {
+            (Some(label), Some(title)) => plain(&format!("{label}. {title}")),
+            (None, Some(title)) => plain(title),
+            _ => say("ops.channels.push.general"),
+        });
+        if q.follow_up {
+            about.push(say("ops.channels.push.followUp"));
+        }
+        out.push_str(&format!("\n{}\n> {}\n", about.join(" · "), shown(&q.text)));
+        if let Some(site) = site {
+            out.push_str(&format!(
+                "[{}]({site}/contests/{}/qa?id={})\n",
+                say("ops.channels.push.answer"),
+                q.contest_id,
+                q.id
+            ));
+        }
+    }
+    more(out, texts, arrived.len());
+}
+
+fn reports(
+    out: &mut String,
+    texts: &dyn Fn(&str) -> Option<String>,
+    arrived: &[NewReport],
+    contests: &HashMap<i32, String>,
+    site: Option<&str>,
+) {
+    for r in arrived.iter().take(ITEMS_SHOWN) {
+        let mut about = vec![format!("**{}**", plain(&who(&r.username, &r.display_name)))];
+        if let Some(contest) = r.contest_id.and_then(|id| contests.get(&id)) {
+            about.push(plain(contest));
+        }
+        out.push_str(&format!(
+            "\n{}\n> {}\n",
+            about.join(" · "),
+            shown(&r.summary)
+        ));
+    }
+    if !arrived.is_empty()
+        && let Some(site) = site
+    {
+        let label = texts("ops.channels.push.viewReports")
+            .unwrap_or_else(|| "ops.channels.push.viewReports".into());
+        out.push_str(&format!("[{label}]({site}/admin/system?tab=issues)\n"));
+    }
+    more(out, texts, arrived.len());
+}
+
+/// The count of what arrived beyond the [`ITEMS_SHOWN`] shown.
+fn more(out: &mut String, texts: &dyn Fn(&str) -> Option<String>, total: usize) {
+    if total > ITEMS_SHOWN {
+        let template =
+            texts("ops.channels.push.more").unwrap_or_else(|| "ops.channels.push.more".into());
+        let rest = (total - ITEMS_SHOWN).to_string();
+        out.push_str(&format!(
+            "\n{}\n",
+            format_message(&template, &[("count", rest)])
+        ));
+    }
+}
+
+/// A user as staff know them: the display name, and the username when it
+/// differs.
+fn who(username: &str, display_name: &str) -> String {
+    if display_name.trim().is_empty() || display_name == username {
+        username.to_string()
+    } else {
+        format!("{display_name} ({username})")
+    }
+}
+
+/// `text` on one line with WeCom's markup characters made inert.
+fn plain(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|c| match c {
+            '<' => '‹',
+            '>' => '›',
+            '[' => '［',
+            ']' => '］',
+            '*' => '＊',
+            '`' => '｀',
+            c => c,
+        })
+        .collect()
+}
+
+/// What a contestant wrote, on one line and cut to [`TEXT_SHOWN`]
+/// characters.
+fn shown(text: &str) -> String {
+    let line = plain(text);
+    if line.chars().count() <= TEXT_SHOWN {
+        line
+    } else {
+        let cut: String = line.chars().take(TEXT_SHOWN).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+/// `content` within [`CONTENT_MAX`] bytes, cut at a line where it must be.
+fn fit(content: String) -> String {
+    if content.len() <= CONTENT_MAX {
+        return content;
+    }
+    let mut end = CONTENT_MAX - "…".len();
+    while !content.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &content[..end];
+    let head = head.rfind('\n').map_or(head, |i| &head[..=i]);
+    format!("{head}…")
 }
 
 /// `kind`'s name in the packs' `ops.alert.<kind>` keys: its wire name.
@@ -407,9 +637,113 @@ mod tests {
         };
         let contests = HashMap::from([(9, "省选模拟赛".to_string())]);
         assert_eq!(
-            markdown(&texts, &[&alert], &contests),
+            markdown(&texts, &[&alert], &contests, &Arrivals::default(), None),
             "**<font color=\"warning\">3 条答疑待回复</font>**\n省选模拟赛\n> 最久的已等待 15 分 5 秒。\n"
         );
+    }
+
+    fn at(secs: i64) -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::from_timestamp(secs, 0).unwrap()
+    }
+
+    fn question(id: i32, text: &str) -> Arrived {
+        Arrived {
+            id,
+            contest_id: 9,
+            since: at(100),
+            follow_up: false,
+            text: text.to_string(),
+            username: "s001".into(),
+            display_name: "张三".into(),
+            problem_label: Some("A".into()),
+            problem_title: Some("两数之和".into()),
+        }
+    }
+
+    #[test]
+    fn a_message_shows_what_arrived_and_links_to_it() {
+        let texts = |key: &str| {
+            match key {
+                "ops.alert.questions_waiting.title" => Some("{count} 条答疑待回复"),
+                "ops.alert.questions_waiting.hint" => Some("请回复。"),
+                "ops.alert.technical_reports.title" => Some("{count} 个选手问题"),
+                "ops.alert.technical_reports.hint" => Some("请查看。"),
+                "ops.channels.push.answer" => Some("回复"),
+                "ops.channels.push.followUp" => Some("追问"),
+                "ops.channels.push.general" => Some("整场比赛"),
+                "ops.channels.push.viewReports" => Some("查看选手问题"),
+                "ops.channels.push.more" => Some("还有 {count} 条"),
+                _ => None,
+            }
+            .map(str::to_owned)
+        };
+        let alert = |kind, topic, contest_id| OpsAlert {
+            kind,
+            topic,
+            severity: AlertSeverity::Warning,
+            count: Some(2),
+            seconds: Some(30.0),
+            newest_at: None,
+            contest_id,
+        };
+        let questions = alert(AlertKind::QuestionsWaiting, AlertTopic::Questions, Some(9));
+        let reports = alert(AlertKind::TechnicalReports, AlertTopic::System, None);
+        let mut follow_up = question(12, "还是不对\n<b>为什么</b>");
+        follow_up.follow_up = true;
+        follow_up.problem_label = None;
+        follow_up.problem_title = None;
+        follow_up.display_name = "s001".into();
+        let arrived = Arrivals {
+            questions: vec![question(13, "数据范围是多少？"), follow_up],
+            reports: vec![NewReport {
+                id: 4,
+                summary: "提交按钮没反应".into(),
+                contest_id: Some(9),
+                last_at: at(90),
+                username: "s002".into(),
+                display_name: "李四".into(),
+            }],
+        };
+        let contests = HashMap::from([(9, "省选模拟赛".to_string())]);
+        assert_eq!(
+            markdown(
+                &texts,
+                &[&questions, &reports],
+                &contests,
+                &arrived,
+                Some("https://oj.example.org")
+            ),
+            "**<font color=\"comment\">2 条答疑待回复</font>**\n省选模拟赛\n> 请回复。\n\
+             \n**张三 (s001)** · A. 两数之和\n> 数据范围是多少？\n\
+             [回复](https://oj.example.org/contests/9/qa?id=13)\n\
+             \n**s001** · 整场比赛 · 追问\n> 还是不对 ‹b›为什么‹/b›\n\
+             [回复](https://oj.example.org/contests/9/qa?id=12)\n\
+             \n**<font color=\"comment\">2 个选手问题</font>**\n> 请查看。\n\
+             \n**李四 (s002)** · 省选模拟赛\n> 提交按钮没反应\n\
+             [查看选手问题](https://oj.example.org/admin/system?tab=issues)\n"
+        );
+
+        // With no address known there are no links; past the few shown,
+        // the rest are counted; a long text is cut.
+        let many = Arrivals {
+            questions: (0..ITEMS_SHOWN as i32 + 2)
+                .map(|i| question(i, &"长".repeat(200)))
+                .collect(),
+            reports: vec![],
+        };
+        let body = markdown(&texts, &[&questions], &contests, &many, None);
+        assert!(!body.contains("]("));
+        assert!(body.ends_with("\n还有 2 条\n"));
+        assert!(body.contains(&format!("> {}…\n", "长".repeat(TEXT_SHOWN))));
+    }
+
+    #[test]
+    fn a_message_fits_what_wecom_takes() {
+        let long = "一二三四五六七八九十\n".repeat(200);
+        let fitted = fit(long.clone());
+        assert!(fitted.len() <= CONTENT_MAX);
+        assert!(fitted.ends_with("\n…"));
+        assert_eq!(fit("short\n".into()), "short\n");
     }
 
     #[test]

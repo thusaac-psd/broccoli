@@ -2,13 +2,14 @@
 //! (`services::alert_channels`). Their webhooks carry the bot's key, so
 //! only system admins manage them and nobody reads a webhook back whole.
 
-use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
+use axum::{Extension, Json};
 use broccoli_server_sdk::permissions as perm;
 use sea_orm::{ActiveModelTrait, EntityTrait, QueryOrder, Set};
 use tracing::{info, instrument};
 
+use crate::client_ip::ForwardedHop;
 // visibility-bypass-audited: `alert_channel` holds platform settings (chat
 // group bots and their webhooks), no contest or user data the visibility
 // kernel governs; every handler here requires `system:admin` first and
@@ -37,6 +38,21 @@ fn response(model: alert_channel::Model) -> AlertChannelResponse {
         locale: model.locale,
         created_at: model.created_at,
     }
+}
+
+/// The address the admin reached the app at, for the links in a
+/// channel's messages: the admin manages channels from the app, so it routes
+/// back for the staff reading them.
+fn site_url(
+    state: &AppState,
+    headers: &HeaderMap,
+    forwarded: Option<Extension<ForwardedHop>>,
+) -> String {
+    crate::handlers::auth::resolve_public_origin(
+        &state.config.server,
+        headers,
+        forwarded.map(|Extension(hop)| hop),
+    )
 }
 
 fn check_name(name: &str) -> Result<String, AppError> {
@@ -115,7 +131,7 @@ pub async fn list_alert_channels(
     tag = "System",
     operation_id = "createAlertChannel",
     summary = "Add an alert channel",
-    description = "Adds a WeCom group bot the staff alerts of the chosen topics are pushed to, in the chosen language. The server pushes from its own network, so it needs a route to the webhook's host. Requires `system:admin` permission.",
+    description = "Adds a WeCom group bot the staff alerts of the chosen topics are pushed to, in the chosen language. The server pushes from its own network, so it needs a route to the webhook's host. The address the caller reached the app at becomes the base of the links in the channel's messages, unless `server.public_base_url` is set. Requires `system:admin` permission.",
     request_body = CreateAlertChannelRequest,
     responses(
         (status = 201, description = "The channel", body = AlertChannelResponse),
@@ -125,10 +141,12 @@ pub async fn list_alert_channels(
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id))]
+#[instrument(skip(state, auth_user, headers, forwarded, payload), fields(user_id = auth_user.user_id))]
 pub async fn create_alert_channel(
     auth_user: AuthUser,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    forwarded: Option<Extension<ForwardedHop>>,
     AppJson(payload): AppJson<CreateAlertChannelRequest>,
 ) -> Result<(StatusCode, Json<AlertChannelResponse>), AppError> {
     auth_user.require_permission(perm::SYSTEM_ADMIN)?;
@@ -149,6 +167,7 @@ pub async fn create_alert_channel(
         system_alerts: Set(payload.system_alerts),
         question_alerts: Set(payload.question_alerts),
         locale: Set(payload.locale),
+        site_url: Set(Some(site_url(&state, &headers, forwarded))),
         created_at: Set(state.clock.now()),
         ..Default::default()
     }
@@ -164,7 +183,7 @@ pub async fn create_alert_channel(
     tag = "System",
     operation_id = "updateAlertChannel",
     summary = "Change an alert channel",
-    description = "Renames a channel, or changes its topics or language. Its webhook stays: add a new channel for another bot. Requires `system:admin` permission.",
+    description = "Renames a channel, or changes its topics or language. Its webhook stays: add a new channel for another bot. The address the caller reached the app at becomes the base of the links in the channel's messages, unless `server.public_base_url` is set. Requires `system:admin` permission.",
     params(("id" = i32, Path, description = "Channel id")),
     request_body = UpdateAlertChannelRequest,
     responses(
@@ -176,10 +195,12 @@ pub async fn create_alert_channel(
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user, payload), fields(user_id = auth_user.user_id))]
+#[instrument(skip(state, auth_user, headers, forwarded, payload), fields(user_id = auth_user.user_id))]
 pub async fn update_alert_channel(
     auth_user: AuthUser,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    forwarded: Option<Extension<ForwardedHop>>,
     AppPath(id): AppPath<i32>,
     AppJson(payload): AppJson<UpdateAlertChannelRequest>,
 ) -> Result<Json<AlertChannelResponse>, AppError> {
@@ -198,6 +219,7 @@ pub async fn update_alert_channel(
     }
     model.system_alerts = Set(system);
     model.question_alerts = Set(questions);
+    model.site_url = Set(Some(site_url(&state, &headers, forwarded)));
     let model = model.update(&state.db).await?;
     Ok(Json(response(model)))
 }
@@ -250,7 +272,7 @@ pub struct AlertChannelTestResponse {
     tag = "System",
     operation_id = "testAlertChannel",
     summary = "Send a test message to an alert channel",
-    description = "Pushes a short message to the channel now, from this server, and says whether the bot took it. Requires `system:admin` permission.",
+    description = "Pushes a short message to the channel now, from this server, and says whether the bot took it. The address the caller reached the app at becomes the base of the links in the channel's messages, unless `server.public_base_url` is set. Requires `system:admin` permission.",
     params(("id" = i32, Path, description = "Channel id")),
     responses(
         (status = 200, description = "What the bot answered", body = AlertChannelTestResponse),
@@ -260,14 +282,24 @@ pub struct AlertChannelTestResponse {
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(state, auth_user), fields(user_id = auth_user.user_id))]
+#[instrument(skip(state, auth_user, headers, forwarded), fields(user_id = auth_user.user_id))]
 pub async fn test_alert_channel(
     auth_user: AuthUser,
     State(state): State<AppState>,
+    headers: HeaderMap,
+    forwarded: Option<Extension<ForwardedHop>>,
     AppPath(id): AppPath<i32>,
 ) -> Result<Json<AlertChannelTestResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_ADMIN)?;
     let channel = find(&state, id).await?;
+    // A channel added before its messages carried links learns its address
+    // here, as on any change.
+    let site = site_url(&state, &headers, forwarded);
+    if channel.site_url.as_deref() != Some(site.as_str()) {
+        let mut model: alert_channel::ActiveModel = channel.clone().into();
+        model.site_url = Set(Some(site));
+        model.update(&state.db).await?;
+    }
     let text = state
         .plugins
         .get_i18n_registry()

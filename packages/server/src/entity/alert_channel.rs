@@ -19,6 +19,10 @@ pub struct Model {
     pub question_alerts: bool,
     /// The language pack its messages are written from.
     pub locale: String,
+    /// The address its admins reach the app at (scheme and host), for the
+    /// links in its messages; `server.public_base_url` wins when set.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub site_url: Option<String>,
     pub created_at: DateTimeUtc,
 }
 

@@ -351,7 +351,7 @@ fn normalize_user_code(code: &str) -> String {
 ///    caller, so a spoofed header poisons only the spoofer's own link.
 /// 3. The first configured CORS allow-origin.
 /// 4. `http://{host}:{port}` - last resort, may be unreachable.
-fn resolve_public_origin(
+pub(crate) fn resolve_public_origin(
     server: &ServerConfig,
     headers: &HeaderMap,
     forwarded: Option<ForwardedHop>,
