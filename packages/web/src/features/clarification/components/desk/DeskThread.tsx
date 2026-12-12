@@ -256,7 +256,7 @@ export function DeskThread({
               <Button
                 variant="ghost"
                 size="sm"
-                className="ml-auto h-7 gap-1 text-xs"
+                className="-mr-3 ml-auto h-7 gap-1 text-xs"
                 onClick={() => onResolve(false)}
               >
                 <RotateCcw className="h-3 w-3" />
@@ -273,7 +273,7 @@ export function DeskThread({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="ml-auto h-7 gap-1 text-xs"
+                  className="-mr-3 ml-auto h-7 gap-1 text-xs"
                   onClick={() => onResolve(true)}
                 >
                   <CheckCircle2 className="h-3 w-3" />
@@ -356,7 +356,7 @@ function ReplyItem({
         {!fromAsker && (
           <span
             className={cn(
-              'inline-flex items-center gap-0.5',
+              'inline-flex items-center gap-1',
               reply.is_public ? 'text-blue-600' : 'text-muted-foreground',
             )}
           >

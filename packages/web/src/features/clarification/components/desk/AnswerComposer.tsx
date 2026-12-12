@@ -103,16 +103,16 @@ export function AnswerComposer({
       />
       <div
         className={cn(
-          'flex items-start gap-3 rounded-md border p-3 transition-colors',
+          'flex items-center gap-3 rounded-md border p-3 transition-colors',
           draft.publish
             ? 'border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/40'
             : 'bg-muted/30',
         )}
       >
         {draft.publish ? (
-          <Globe className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+          <Globe className="h-4 w-4 shrink-0 text-blue-600" />
         ) : (
-          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+          <Lock className="h-4 w-4 shrink-0 text-muted-foreground" />
         )}
         <div className="min-w-0 flex-1">
           <Label htmlFor={publishId} className="text-sm font-medium">
