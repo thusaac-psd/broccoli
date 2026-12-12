@@ -19,7 +19,7 @@ use crate::extractors::auth::AuthUser;
 use crate::state::AppState;
 use crate::utils::contest::{
     ContestPhase, contest_phase, find_contest, is_contest_participant, own_start_pending,
-    participant_gate, require_contest_started, require_own_start,
+    participant_gate, publishes_results, require_contest_started, require_own_start,
 };
 use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKernel};
 
@@ -41,6 +41,10 @@ pub async fn authorize(
     let (permission, target) = match access {
         RouteAccess::Public => return Ok(Resolved::default()),
         RouteAccess::SignedIn { permission, target } => (permission, target),
+        RouteAccess::Spectator {
+            contest,
+            contest_type,
+        } => return spectate(state, caller, contest, contest_type.as_ref(), params).await,
     };
     let user = caller.ok_or(AppError::TokenMissing)?;
     if let Some(permission) = permission {
@@ -144,6 +148,62 @@ async fn resolve_contest(
     })
 }
 
+/// A spectator route's contest: as a `user` route resolves it for a caller
+/// who may read the contest, and otherwise, signed in or not, only while the
+/// contest is active and publishes its results. A spectator is no
+/// participant; what the route shows them is the plugin's to decide, as it
+/// decides for any viewer who is neither a participant nor staff.
+async fn spectate(
+    state: &AppState,
+    caller: Option<&AuthUser>,
+    contest: &str,
+    contest_type: Option<&String>,
+    params: &HashMap<String, String>,
+) -> Result<Resolved, AppError> {
+    if let Some(user) = caller {
+        let target = ContestTarget {
+            contest: contest.to_string(),
+            problem: None,
+            contest_type: contest_type.cloned(),
+            participant: false,
+        };
+        match resolve_contest(state, user, &target, params).await {
+            Err(AppError::NotFound(_)) => {}
+            resolved => return resolved,
+        }
+    }
+    let contest_id = path_id(params, contest)?;
+    let contest = find_contest(&state.db, contest_id).await?;
+    let now = state.clock.now();
+    if !spectators_may_read(&contest, contest_type, now) {
+        return Err(AppError::NotFound("Contest not found".into()));
+    }
+    let phase = contest_phase(&contest, now);
+    Ok(Resolved {
+        contest: Some(RouteContest {
+            id: contest.id,
+            contest_type: contest.contest_type,
+            is_public: contest.is_public,
+            phase,
+            participant: false,
+        }),
+        problem_id: None,
+    })
+}
+
+/// Whether a caller who cannot otherwise read `contest` may read a spectator
+/// route serving `contest_type` on it at `now`: only while the contest
+/// publishes its results (`publishes_results`) and is of the route's type.
+/// Anything else answers 404, as a contest the caller cannot read does.
+fn spectators_may_read(
+    contest: &crate::entity::contest::Model,
+    contest_type: Option<&String>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    publishes_results(contest, now)
+        && contest_type.is_none_or(|served| contest.contest_type.as_ref() == Some(served))
+}
+
 /// The id in path parameter `name`. The router matched the route, so the
 /// parameter is present; a value that is not an id is a 400, as on core
 /// routes.
@@ -163,8 +223,15 @@ pub fn canonical_ids(
     params: &mut HashMap<String, String>,
     path: &mut String,
 ) {
-    let RouteAccess::SignedIn { target, .. } = access else {
-        return;
+    let target = match access {
+        RouteAccess::Public => return,
+        RouteAccess::Spectator { contest, .. } => &RouteTarget::Contest(ContestTarget {
+            contest: contest.clone(),
+            problem: None,
+            contest_type: None,
+            participant: false,
+        }),
+        RouteAccess::SignedIn { target, .. } => target,
     };
     let named: Vec<(&str, Option<i32>)> = match target {
         RouteTarget::Nothing => Vec::new(),

@@ -347,6 +347,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::contest::delete_contest,
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
+        .routes(routes!(handlers::contest::spectate_contest))
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))

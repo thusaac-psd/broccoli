@@ -26,13 +26,13 @@ contest_type = "ioi"
 | 键 | 含义 |
 | --- | --- |
 | `method`、`path`、`handler` | HTTP 方法、路径模式以及响应它的导出函数。 |
-| `access` | 谁可以调用该路由：`public`、`user`（默认）或 `participant`。 |
+| `access` | 谁可以调用该路由：`public`、`user`（默认）、`participant` 或 `spectator`。 |
 | `permission` | 调用者必须持有的权限，例如 `contest:manage`。 |
 | `contest` | 指明路由所操作比赛的路径参数，写法与 `path` 中一致。 |
 | `problem` | 指明题目的路径参数：路由声明了 `contest` 时为该比赛中的题目，否则为独立题目。 |
 | `contest_type` | 路由唯一服务的比赛类型。需要同时声明 `contest`。 |
 
-如果清单中这些键的组合是服务器无法执行的，插件不会加载，`broccoli-dev plugin build` 也会报告错误：`public` 路由指定了比赛、题目或权限，`participant` 未声明 `contest`，`contest_type` 未声明 `contest`，参数不在 `path` 中，或出现未知的键。同一 `method` 和 `path` 声明两次的清单同样不会加载，因此路由的访问规则永远不会被后面的声明替换。
+如果清单中这些键的组合是服务器无法执行的，插件不会加载，`broccoli-dev plugin build` 也会报告错误：`public` 路由指定了比赛、题目或权限，`participant` 未声明 `contest`，`spectator` 路由不是 `GET`、未声明比赛，或声明了题目或权限，`contest_type` 未声明 `contest`，参数不在 `path` 中，或出现未知的键。同一 `method` 和 `path` 声明两次的清单同样不会加载，因此路由的访问规则永远不会被后面的声明替换。
 
 ## 谁可以调用
 
@@ -41,8 +41,25 @@ contest_type = "ioi"
 | `public` | 任何人，无论是否登录。用于自行认证调用者的路由，例如打印插件的打印站端点。 |
 | `user` | 已登录的用户。 |
 | `participant` | 已在路由所属比赛中报名的已登录用户，或持有 `contest:manage` 的用户。 |
+| `spectator` | 与 `user` 一样可以读取路由所属比赛的任何人；在组织者公开了该比赛的榜单时，还包括其他任何人，无论是否登录。只能用于声明了比赛、未声明题目或权限的 `GET` 路由。 |
 
 访问令牌无效、过期或已失效时，所有路由（包括 `public` 路由）都返回 `401`，以便网页客户端刷新令牌。用户的角色、密码或账号在令牌签发后发生变化，该令牌即失效。因此处理函数在 `req.auth` 中看到的始终是调用者当前的权限。
+
+### 旁观者
+
+`spectator` 路由用于向无法以其他方式读取比赛的人展示比赛结果，例如组织者在现场赛分发的公开榜单。组织者在比赛设置中通过**公开榜单**（`public_results`）逐场开启，网页应用会在 `/public/contests/<id>/ranking` 为任何人（无论是否登录）展示该比赛的 `ranking.content` 插槽。该设置关闭时，或比赛尚未激活、已经停用时，无法读取该比赛的调用者得到的 `404` 与读取其他无权读取的比赛时相同。
+
+服务器为旁观者解析比赛的方式与其他调用者相同，`participant` 为 `false`，阶段为比赛自身的阶段；调用者未登录时没有 `auth`。处理函数向他们展示什么由你决定，与对待既非参赛者也非工作人员的已登录用户完全一样：比赛期间隐藏或临近结束时封榜的榜单，对旁观者同样隐藏或封榜。只在你愿意向任何能读取该比赛的人展示其答复的路由上声明 `spectator`，绝不要用于读取比赛题目的路由。
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/standings"
+handler = "api_standings"
+access = "spectator"
+contest = "{contest_id}"
+contest_type = "icpc"
+```
 
 ## 服务器检查的内容
 

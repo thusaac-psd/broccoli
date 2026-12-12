@@ -175,6 +175,7 @@ export const contest = (
   submissions_visible: true,
   show_compile_output: true,
   show_participants_list: true,
+  public_results: false,
   contest_type: CONTEST_TYPE,
   created_at: at(-48 * 60),
   updated_at: at(-48 * 60),
@@ -764,6 +765,13 @@ const ROUTES: [string, RegExp, Handler][] = [
       viewer === 'guest'
         ? new ErrorReply(401, { code: 'TOKEN_MISSING', message: '' })
         : RUNNING,
+  ],
+  // Contest 1 publishes its results: anyone reads it as a spectator, without
+  // what it tells its contestants.
+  [
+    'GET',
+    /^\/contests\/1\/spectate$/,
+    () => ({ ...RUNNING, description: '', public_results: true }),
   ],
   ['GET', /^\/contests\/2$/, () => UPCOMING],
   ['GET', /^\/contests\/3$/, () => DISABLED],

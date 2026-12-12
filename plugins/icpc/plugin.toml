@@ -34,6 +34,11 @@ path = "/api/plugins/icpc/contests/{contest_id}/standings"
 contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_standings"
+# Readable by anyone, signed in or not, while the contest publishes its
+# results: a spectator is neither a participant nor staff, so the board shows
+# them what it shows a contestant who is not on it (nothing during the
+# contest unless `public_standings`, and a frozen board until the reveal).
+access = "spectator"
 # Every viewer of one class shares one board, computed at most every two
 # seconds; a private board's contestant gets their own (the handler answers
 # `per_viewer`). A frozen board freezes every row, the viewer's own too, so

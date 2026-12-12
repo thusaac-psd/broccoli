@@ -43,8 +43,11 @@ accounts' passwords in the user list before handing out credentials.
 
 To enrol existing accounts in a contest, open the contest's **Manage
 Participants** dialog and use the **CSV Roster** tab with the same CSV the
-user import read. Only its `username` column is used, so the passwords in it
-are ignored. A whole roster, up to 10,000 rows, is enrolled in one request.
+user import read. Its passwords are ignored. When it has a `display_name`
+column, each account it names takes that name, the one scoreboards show, so a
+roster of team names fixes accounts that were created with usernames only. The
+preview lists every name it will change, and a blank `display_name` keeps the
+account's name. A whole roster, up to 10,000 rows, is enrolled in one request.
 Rows that cannot be enrolled are listed by their row in the file, and the
 other rows are still enrolled: an invalid or repeated username is left out at
 preview, and a username no account has is reported once the rest are

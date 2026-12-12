@@ -814,6 +814,104 @@ mod route_access {
         assert_eq!(res.body["code"], "VALIDATION_ERROR");
     }
 
+    /// A spectator route answers whoever may read its contest as a `user`
+    /// route does, and anyone else, signed in or not, only while the contest
+    /// publishes its results; otherwise 404, as a contest they cannot read.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn spectator_route_opens_to_anyone_only_while_results_are_public() {
+        let app = TestApp::spawn_with_plugins().await;
+        let admin = app
+            .create_user_with_role("rs_admin", "securepass", "admin")
+            .await;
+        let outsider = app
+            .create_user_with_role("rs_outsider", "securepass", "contestant")
+            .await;
+        let member = app
+            .create_user_with_role("rs_member", "securepass", "contestant")
+            .await;
+        let contest = app.create_contest(&admin, "Private", false, false).await;
+        // A private contest takes no self-registration: its organizers enrol.
+        exec(
+            &app,
+            format!(
+                "INSERT INTO contest_user (contest_id, user_id, registered_at) \
+                 SELECT {contest}, id, NOW() FROM \"user\" WHERE username = 'rs_member'"
+            ),
+        )
+        .await;
+        let path = proxy(&format!("contests/{contest}/spectate"));
+        let core = routes::contest(contest);
+        let spectate = format!("{core}/spectate");
+
+        // Results not public: a reader is served, anyone else is not.
+        let res = app.get_with_token(&path, &member).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["contest"]["participant"], true);
+        assert!(res.body["auth_user_id"].is_i64(), "{}", res.text);
+        for res in [
+            app.get_with_token(&path, &outsider).await,
+            app.get_without_token(&path).await,
+            app.get_without_token(&spectate).await,
+        ] {
+            assert_eq!(res.status, 404, "{}", res.text);
+            assert_eq!(res.body["code"], "NOT_FOUND");
+        }
+
+        let res = app
+            .patch_with_token(&core, &json!({"public_results": true}), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["public_results"], true);
+
+        // Public: anyone reads the route, as no participant.
+        let res = app.get_without_token(&path).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["contest"]["id"], contest);
+        assert_eq!(res.body["contest"]["participant"], false);
+        assert_eq!(res.body["contest"]["phase"], "running");
+        assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
+        let res = app.get_with_token(&path, &outsider).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["contest"]["participant"], false);
+        let res = app.get_with_token(&path, &member).await;
+        assert_eq!(res.body["contest"]["participant"], true);
+
+        // The contest itself, for the page that shows its results: never
+        // what it tells its contestants.
+        let res = app.get_without_token(&spectate).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["title"], "Private");
+        assert_eq!(res.body["description"], "");
+        assert_eq!(res.body["phase"], "running");
+
+        // A spectator never reads the contest any other way.
+        let res = app.get_without_token(&core).await;
+        assert_eq!(res.status, 401, "{}", res.text);
+        let res = app.get_with_token(&core, &outsider).await;
+        assert_eq!(res.status, 404, "{}", res.text);
+
+        // A contest no longer active is closed to spectators again.
+        exec(
+            &app,
+            format!(
+                "UPDATE contest SET deactivate_time = NOW() - INTERVAL '1 minute', \
+                 end_time = NOW() - INTERVAL '2 minutes' WHERE id = {contest}"
+            ),
+        )
+        .await;
+        for res in [
+            app.get_without_token(&path).await,
+            app.get_without_token(&spectate).await,
+        ] {
+            assert_eq!(res.status, 404, "{}", res.text);
+        }
+
+        let res = app
+            .get_without_token(&proxy("contests/999999/spectate"))
+            .await;
+        assert_eq!(res.status, 404, "{}", res.text);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn contest_of_another_type_is_not_found() {
         let app = TestApp::spawn_with_plugins().await;

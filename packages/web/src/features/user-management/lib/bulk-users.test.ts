@@ -10,6 +10,7 @@ import {
   parseEnrollmentRoster,
   parseSeatPlan,
   parseUserList,
+  rosterRenames,
   seatsToAssign,
 } from './bulk-users.ts';
 
@@ -161,23 +162,62 @@ test('a roster of a 5,000-seat round is one import, sent in batches the server t
   );
 });
 
-test('enrolment reads only the username column of the user-import CSV, by spreadsheet row', () => {
+test('enrolment reads the username and display name columns of the user-import CSV, by spreadsheet row', () => {
   const csv =
     '\uFEFFusername,display_name,password\r\n' +
     'alice,"Smith, Alice",secret_pass1\r\n' +
-    'bob,Bob,\r\n';
+    'bob, Bob ,\r\n' +
+    'carol,,\r\n';
   assert.deepEqual(parseEnrollmentRoster(csv), {
     entries: [
-      { row: 2, username: 'alice' },
-      { row: 3, username: 'bob' },
+      { row: 2, username: 'alice', display_name: 'Smith, Alice' },
+      { row: 3, username: 'bob', display_name: 'Bob' },
+      { row: 4, username: 'carol' },
     ],
     skipped: [],
     hasSeats: false,
   });
   assert.deepEqual(parseEnrollmentRoster('alice,Alice\nbob\n').entries, [
-    { row: 1, username: 'alice' },
+    { row: 1, username: 'alice', display_name: 'Alice' },
     { row: 2, username: 'bob' },
   ]);
+  assert.deepEqual(parseEnrollmentRoster('username\nalice\n').entries, [
+    { row: 2, username: 'alice' },
+  ]);
+});
+
+test('enrolment skips a row whose display name no account can have', () => {
+  const roster = parseEnrollmentRoster(
+    `username,display_name\nalice,${'x'.repeat(65)}\nbob,${'名'.repeat(64)}\n`,
+  );
+  assert.deepEqual(roster.entries, [
+    { row: 3, username: 'bob', display_name: '名'.repeat(64) },
+  ]);
+  assert.deepEqual(roster.skipped, [
+    { row: 2, username: 'alice', reason: 'invalidName' },
+  ]);
+});
+
+test('a roster renames only the accounts whose display name it changes', () => {
+  const roster = parseEnrollmentRoster(
+    'username,display_name\nTEAM001,清华一队\nteam002,team002\nteam003,\nteam004,Four\n',
+  );
+  assert.deepEqual(
+    rosterRenames(roster.entries, [
+      { id: 1, username: 'team001', display_name: 'team001' },
+      { id: 2, username: 'team002', display_name: 'team002' },
+      { id: 3, username: 'team003', display_name: 'team003' },
+    ]),
+    [
+      {
+        row: 2,
+        user_id: 1,
+        username: 'team001',
+        from: 'team001',
+        to: '清华一队',
+      },
+    ],
+  );
 });
 
 test('enrolment skips a bad or repeated row and names it, keeping the rest', () => {
@@ -206,8 +246,8 @@ test('enrolment of a 5,000-row roster names each unknown username by its row', (
   assert.equal(roster.entries.length, 5000);
   assert.deepEqual(roster.skipped, []);
   assert.deepEqual(notFoundRows(roster, ['SEAT_500', 'seat_5000']), [
-    { row: 501, username: 'seat_500' },
-    { row: 5001, username: 'seat_5000' },
+    { row: 501, username: 'seat_500', display_name: 'Seat 500' },
+    { row: 5001, username: 'seat_5000', display_name: 'Seat 5000' },
   ]);
 });
 
@@ -235,8 +275,14 @@ test('an enrolment roster may say where each contestant sits', () => {
   );
   assert.equal(roster.hasSeats, true);
   assert.deepEqual(roster.entries, [
-    { row: 2, username: 'alice', room: 'Hall B', seat: 'B12' },
-    { row: 3, username: 'bob', room: null, seat: null },
+    {
+      row: 2,
+      username: 'alice',
+      display_name: 'Alice',
+      room: 'Hall B',
+      seat: 'B12',
+    },
+    { row: 3, username: 'bob', display_name: 'Bob', room: null, seat: null },
   ]);
 });
 

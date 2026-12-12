@@ -32,6 +32,11 @@ applies only when it is at most half the contest; a saved one applies as set.
 | `public_standings`     | true    | whether contestants see every team's rows during the contest, instead of only their own row until it ends |
 | `freeze_minutes`       | 60      | minutes before the end when the standings stop updating publicly; 0 turns the freeze off |
 
+These settings decide the public ranking too, when the contest's results are
+public (see [Setting up a contest](../contest-setup.md)): a spectator sees what
+a contestant sees of other teams, so with `public_standings` off the public
+ranking shows no rows until the contest ends, and it freezes with the board.
+
 ## How submissions are judged
 
 A submission is Accepted only when every test passes. Judging stops at the

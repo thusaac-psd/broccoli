@@ -30,6 +30,8 @@ pub struct Model {
 
     #[sea_orm(default_value = true)]
     pub show_participants_list: bool,
+    #[sea_orm(default_value = false)]
+    pub public_results: bool,
 
     pub contest_type: Option<String>,
 
