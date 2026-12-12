@@ -5,6 +5,7 @@
 use crate::common::{TestApp, routes};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::{Value, json};
+use server::services::{client_issues, waiting_questions};
 
 const ALERTS: &str = "/api/v1/alerts";
 const CHANNELS: &str = "/api/v1/admin/alert-channels";
@@ -71,6 +72,25 @@ async fn a_question_alerts_judges_until_answered_and_again_on_a_follow_up() {
     assert_eq!(alert["severity"], "warning");
     let first_at = alert["newest_at"].as_str().unwrap().to_string();
 
+    let now = app.state.clock.now();
+    let arrived = waiting_questions::arrived(&app.db, now, None)
+        .await
+        .unwrap();
+    assert_eq!(arrived.len(), 1, "{arrived:?}");
+    assert_eq!(arrived[0].id, clar_id);
+    assert_eq!(arrived[0].contest_id, cid);
+    assert_eq!(arrived[0].text, "Is N <= 1000?");
+    assert_eq!(arrived[0].username, "alerts_asker");
+    assert!(!arrived[0].follow_up);
+    let since = arrived[0].since;
+    assert!(
+        waiting_questions::arrived(&app.db, now, Some(since))
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing arrived after it"
+    );
+
     let overview = app.get_with_token(routes::SYSTEM_OVERVIEW, &admin).await;
     assert!(
         waiting(&overview.body).is_some(),
@@ -105,6 +125,47 @@ async fn a_question_alerts_judges_until_answered_and_again_on_a_follow_up() {
         "it waits since the follow-up: {}",
         res.text
     );
+    let arrived = waiting_questions::arrived(&app.db, app.state.clock.now(), Some(since))
+        .await
+        .unwrap();
+    assert_eq!(arrived.len(), 1, "the follow-up arrived: {arrived:?}");
+    assert_eq!(arrived[0].text, "And M?");
+    assert!(arrived[0].follow_up);
+}
+
+#[tokio::test]
+async fn the_reports_that_arrived_are_the_open_ones_sent_since() {
+    let app = TestApp::spawn().await;
+    app.create_user_with_role("reports_a", "pass1234", "contestant")
+        .await;
+    let insert = |summary: &str, at: &str, resolved: bool| {
+        format!(
+            "INSERT INTO client_issue (user_id, kind, fingerprint, summary, first_at, last_at, resolved_at) \
+             SELECT id, 'report', '{summary}', '{summary}', NOW() - interval '{at}', \
+                    NOW() - interval '{at}', {} FROM \"user\" WHERE username = 'reports_a'",
+            if resolved { "NOW()" } else { "NULL" }
+        )
+    };
+    for sql in [
+        insert("earlier", "30 minutes", false),
+        insert("later", "1 minute", false),
+        insert("handled", "1 minute", true),
+        insert("stale", "13 hours", false),
+    ] {
+        app.db
+            .execute_raw(Statement::from_string(DbBackend::Postgres, sql))
+            .await
+            .unwrap();
+    }
+    let all = client_issues::reports_after(&app.db, None).await.unwrap();
+    let summaries: Vec<&str> = all.iter().map(|r| r.summary.as_str()).collect();
+    assert_eq!(summaries, ["later", "earlier"], "open ones, latest first");
+    assert_eq!(all[0].username, "reports_a");
+    let since = client_issues::reports_after(&app.db, Some(all[1].last_at))
+        .await
+        .unwrap();
+    assert_eq!(since.len(), 1);
+    assert_eq!(since[0].summary, "later");
 }
 
 #[tokio::test]

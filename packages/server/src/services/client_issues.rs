@@ -266,6 +266,41 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
     })
 }
 
+/// An open report that arrived after a time ([`reports_after`]).
+#[derive(Debug, Clone, PartialEq, FromQueryResult)]
+pub struct NewReport {
+    pub id: i64,
+    pub summary: String,
+    pub contest_id: Option<i32>,
+    pub last_at: DateTime<Utc>,
+    pub username: String,
+    pub display_name: String,
+}
+
+/// The open reports (those the overview counts) that arrived after `after`
+/// (every one when `None`), latest first.
+pub async fn reports_after<C: ConnectionTrait>(
+    db: &C,
+    after: Option<DateTime<Utc>>,
+) -> Result<Vec<NewReport>, DbErr> {
+    db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            "SELECT c.id, c.summary, c.contest_id, c.last_at, u.username, u.display_name \
+             FROM client_issue c JOIN \"user\" u ON u.id = c.user_id \
+             WHERE c.kind = 'report' AND c.resolved_at IS NULL \
+               AND c.first_at >= NOW() - interval '{OPEN_REPORT_HOURS} hours' \
+               AND ($1::timestamptz IS NULL OR c.last_at > $1) \
+             ORDER BY c.last_at DESC, c.id DESC"
+        ),
+        [after.into()],
+    ))
+    .await?
+    .iter()
+    .map(|row| NewReport::from_query_result(row, ""))
+    .collect()
+}
+
 /// One issue as the operations view lists it.
 #[derive(Debug, Clone, PartialEq, FromQueryResult)]
 pub struct Listed {

@@ -39,9 +39,13 @@ pub struct Waiting {
     pub contest_id: Option<i32>,
 }
 
-const WAITING_SQL: &str = r#"
+/// Each waiting question and since when it waits: `waiting`, for the
+/// queries below to read.
+macro_rules! waiting_cte {
+    () => {
+        r#"
 WITH open_q AS (
-    SELECT id, contest_id, author_id, created_at
+    SELECT id, contest_id, author_id, problem_id, content, created_at
     FROM clarification
     WHERE clarification_type = 'question' AND NOT resolved
 ),
@@ -53,7 +57,8 @@ answered AS (
     GROUP BY r.clarification_id
 ),
 waiting AS (
-    SELECT q.contest_id,
+    SELECT q.id, q.contest_id, q.author_id, q.problem_id, q.content,
+           a.at AS answered_at,
            CASE WHEN a.at IS NULL THEN q.created_at
                 ELSE (SELECT MIN(f.created_at) FROM clarification_reply f
                       WHERE f.clarification_id = q.id
@@ -63,6 +68,13 @@ waiting AS (
     FROM open_q q
     LEFT JOIN answered a ON a.clarification_id = q.id
 )
+"#
+    };
+}
+
+const WAITING_SQL: &str = concat!(
+    waiting_cte!(),
+    r#"
 SELECT contest_id,
        COUNT(*)::bigint AS waiting,
        EXTRACT(EPOCH FROM (NOW() - MIN(since)))::float8 AS oldest_secs,
@@ -70,7 +82,50 @@ SELECT contest_id,
 FROM waiting
 WHERE since IS NOT NULL
 GROUP BY contest_id
-"#;
+"#
+);
+
+/// The waiting questions that began to wait after `$1` (every one when it
+/// is null), latest first, with what the asker wrote last.
+const ARRIVED_SQL: &str = concat!(
+    waiting_cte!(),
+    r#"
+SELECT w.id, w.contest_id, w.since,
+       (w.answered_at IS NOT NULL) AS follow_up,
+       COALESCE((SELECT f.content FROM clarification_reply f
+                 WHERE w.answered_at IS NOT NULL
+                   AND f.clarification_id = w.id
+                   AND f.author_id = w.author_id
+                   AND f.created_at > w.answered_at
+                 ORDER BY f.created_at DESC, f.id DESC LIMIT 1),
+                w.content) AS text,
+       u.username, u.display_name,
+       cp.label AS problem_label, p.title AS problem_title
+FROM waiting w
+JOIN "user" u ON u.id = w.author_id
+LEFT JOIN contest_problem cp
+       ON cp.contest_id = w.contest_id AND cp.problem_id = w.problem_id
+LEFT JOIN problem p ON p.id = w.problem_id
+WHERE w.since IS NOT NULL AND ($1::timestamptz IS NULL OR w.since > $1)
+ORDER BY w.since DESC, w.id DESC
+"#
+);
+
+/// A question that began to wait: asked, or followed up after an answer.
+#[derive(Debug, Clone, PartialEq, FromQueryResult)]
+pub struct Arrived {
+    pub id: i32,
+    pub contest_id: i32,
+    pub since: DateTime<Utc>,
+    /// Whether the asker wrote again after an answer.
+    pub follow_up: bool,
+    /// The question, or the asker's latest follow-up.
+    pub text: String,
+    pub username: String,
+    pub display_name: String,
+    pub problem_label: Option<String>,
+    pub problem_title: Option<String>,
+}
 
 /// The questions waiting on a judge in the contests active at `now`.
 pub async fn read<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<Waiting, DbErr> {
@@ -83,19 +138,55 @@ pub async fn read<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<Wait
     if per_contest.is_empty() {
         return Ok(Waiting::default());
     }
-    let active: Vec<i32> = contest::Entity::find_active()
-        .filter(contest::Column::Id.is_in(per_contest.iter().map(|c| c.contest_id)))
-        .all(db)
-        .await?
-        .into_iter()
-        .filter(|c| contest_phase(c, now).is_active())
-        .map(|c| c.id)
-        .collect();
+    let active = active(db, now, per_contest.iter().map(|c| c.contest_id)).await?;
     Ok(combine(
         per_contest
             .into_iter()
             .filter(|c| active.contains(&c.contest_id)),
     ))
+}
+
+/// The questions in the contests active at `now` that began to wait after
+/// `after` (every waiting one when `None`), latest first.
+pub async fn arrived<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+    after: Option<DateTime<Utc>>,
+) -> Result<Vec<Arrived>, DbErr> {
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            ARRIVED_SQL,
+            [after.into()],
+        ))
+        .await?
+        .iter()
+        .map(|row| Arrived::from_query_result(row, ""))
+        .collect::<Result<Vec<_>, _>>()?;
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    let active = active(db, now, rows.iter().map(|q| q.contest_id)).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|q| active.contains(&q.contest_id))
+        .collect())
+}
+
+/// Which of `ids` name contests active at `now`.
+async fn active<C: ConnectionTrait>(
+    db: &C,
+    now: DateTime<Utc>,
+    ids: impl IntoIterator<Item = i32>,
+) -> Result<Vec<i32>, DbErr> {
+    Ok(contest::Entity::find_active()
+        .filter(contest::Column::Id.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .filter(|c| contest_phase(c, now).is_active())
+        .map(|c| c.id)
+        .collect())
 }
 
 fn combine(contests: impl IntoIterator<Item = ContestWaiting>) -> Waiting {

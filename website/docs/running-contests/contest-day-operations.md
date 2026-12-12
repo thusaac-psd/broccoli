@@ -68,6 +68,15 @@ it. Use **Test** to check that the server can reach WeCom: the server posts
 from its own network, so on a lab network with no internet access nothing
 reaches the group, while the alerts in the app work as before.
 
+Each message shows what arrived: every new question or follow-up with the
+contestant, the problem and the first 150 characters of what they wrote, and
+every new technical report with its text, up to five of each, the rest
+counted. A question links straight to it on the Q&A desk, and reports link to
+the **Contestant issues** tab. Because the group sees what contestants wrote,
+keep it to staff. The links use the address you reached Broccoli at when you
+added the bot, last changed it or tested it, or `server.public_base_url` when
+that is set.
+
 Desktop notifications need the site to be served over HTTPS. On a contest
 network served over plain HTTP, use the tone; the tab title still shows the
 count.

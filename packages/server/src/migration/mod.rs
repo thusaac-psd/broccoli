@@ -81,6 +81,7 @@ mod m0046_contest_public_results;
 mod m0047_inputs_count_leaves_submits_free;
 mod m0048_import_job;
 mod m0049_alert_channels;
+mod m0050_alert_channel_site_url;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -303,6 +304,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0047_inputs_count_leaves_submits_free::Migration),
             Box::new(m0048_import_job::Migration),
             Box::new(m0049_alert_channels::Migration),
+            Box::new(m0050_alert_channel_site_url::Migration),
         ]
     }
 }

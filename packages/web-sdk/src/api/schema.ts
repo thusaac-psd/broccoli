@@ -19,7 +19,7 @@ export interface paths {
     put?: never;
     /**
      * Add an alert channel
-     * @description Adds a WeCom group bot the staff alerts of the chosen topics are pushed to, in the chosen language. The server pushes from its own network, so it needs a route to the webhook's host. Requires `system:admin` permission.
+     * @description Adds a WeCom group bot the staff alerts of the chosen topics are pushed to, in the chosen language. The server pushes from its own network, so it needs a route to the webhook's host. The address the caller reached the app at becomes the base of the links in the channel's messages, unless `server.public_base_url` is set. Requires `system:admin` permission.
      */
     post: operations['createAlertChannel'];
     delete?: never;
@@ -47,7 +47,7 @@ export interface paths {
     head?: never;
     /**
      * Change an alert channel
-     * @description Renames a channel, or changes its topics or language. Its webhook stays: add a new channel for another bot. Requires `system:admin` permission.
+     * @description Renames a channel, or changes its topics or language. Its webhook stays: add a new channel for another bot. The address the caller reached the app at becomes the base of the links in the channel's messages, unless `server.public_base_url` is set. Requires `system:admin` permission.
      */
     patch: operations['updateAlertChannel'];
     trace?: never;
@@ -63,7 +63,7 @@ export interface paths {
     put?: never;
     /**
      * Send a test message to an alert channel
-     * @description Pushes a short message to the channel now, from this server, and says whether the bot took it. Requires `system:admin` permission.
+     * @description Pushes a short message to the channel now, from this server, and says whether the bot took it. The address the caller reached the app at becomes the base of the links in the channel's messages, unless `server.public_base_url` is set. Requires `system:admin` permission.
      */
     post: operations['testAlertChannel'];
     delete?: never;
