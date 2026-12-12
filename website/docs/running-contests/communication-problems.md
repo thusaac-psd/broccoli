@@ -13,8 +13,10 @@ IOI and CMS are both communication problems.
 
 ## Set up the problem
 
-Create the problem with the problem type **Communication**, then open its
-**Communication** settings.
+When you create or edit a problem, choose **Interactive** or **Communication**.
+Both types share the **Communication** settings. For either type, use
+**Manager Protocol** to choose a CMS manager or a testlib interactor.
+Switching between the two types keeps all your settings.
 
 | Setting | What it does |
 | --- | --- |
