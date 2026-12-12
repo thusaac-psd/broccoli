@@ -34,7 +34,7 @@
 'nav.contestInfo' = "比赛信息"
 'nav.problems' = "题目"
 'nav.submissions' = "提交记录"
-'nav.ranking' = "排名"
+'nav.ranking' = "排行榜"
 'nav.signIn' = "登录"
 'nav.signUp' = "注册"
 'session.expired.title' = "登录已失效"
@@ -545,7 +545,7 @@
 'contest.resume.done' = "比赛已恢复"
 
 # Ranking
-'ranking.title' = "排名"
+'ranking.title' = "排行榜"
 'ranking.exportCsv' = "导出 CSV"
 'ranking.exportFailed' = "排行榜导出失败，请重试。"
 'ranking.find' = "查找选手"
@@ -1960,7 +1960,7 @@
 'dlq.col.type' = "类型"
 'dlq.col.error' = "错误"
 'dlq.col.retries' = "重试次数"
-'dlq.col.failedAt' = "失败时间"
+'dlq.col.failedAt' = "最近失败时间"
 'dlq.col.status' = "状态"
 'dlq.row.submission' = "提交 #{id}"
 'dlq.row.resolved' = "已处理"
