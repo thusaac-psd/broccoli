@@ -116,7 +116,7 @@ export default function OperationsPage() {
       pageId="admin-system"
       title={t('ops.title')}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <NotifyMenu />
           {canManageChannels && <AlertChannelsButton />}
           {canHold && (
