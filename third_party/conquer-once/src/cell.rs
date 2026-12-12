@@ -10,8 +10,8 @@ use core::{
 };
 
 use crate::{
-    POISON_PANIC_MSG,
     state::{AtomicOnceState, BlockedState, OnceState, SwapState, TryBlockError},
+    POISON_PANIC_MSG,
 };
 
 /// An internal (sealed) trait specifying the unblocking mechanism of a cell

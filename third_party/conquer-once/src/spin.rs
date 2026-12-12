@@ -4,9 +4,9 @@
 use core::{hint, sync::atomic::Ordering};
 
 use crate::{
-    POISON_PANIC_MSG,
     cell::{Block, Unblock},
     state::{AtomicOnceState, BlockedState, OnceState::WouldBlock},
+    POISON_PANIC_MSG,
 };
 
 use self::internal::Spin;

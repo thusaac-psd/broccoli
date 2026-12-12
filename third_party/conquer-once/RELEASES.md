@@ -30,9 +30,7 @@
 
 ### Release `0.3.2`
 
-- fixes potential UB due to insufficiently strict bounds on `Sync`
-  implementation for `OnceCell` (see
-  [Issue #3](https://github.com/oliver-giersch/conquer-once/issues/3))
+- fixes potential UB due to insufficiently strict bounds on `Sync` implementation for `OnceCell` (see [Issue #3](https://github.com/oliver-giersch/conquer-once/issues/3))
 
 ### Release `0.3.3`
 
