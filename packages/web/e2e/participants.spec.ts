@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test('the list and the time log are the views, and adding or seating opens from the list with a way back', async ({
+test('the list, the time log and the batch changes are the views, and adding or seating opens from the list with a way back', async ({
   page,
 }) => {
   await page.goto('/contests/1?manage=participants');
@@ -31,7 +31,11 @@ test('the list and the time log are the views, and adding or seating opens from 
   await expect(
     dialog.getByRole('heading', { name: 'Manage contestants' }),
   ).toBeVisible();
-  await expect(dialog.getByRole('tab')).toHaveText(['Contestants', 'Time log']);
+  await expect(dialog.getByRole('tab')).toHaveText([
+    'Contestants',
+    'Time log',
+    'Batch changes',
+  ]);
   await expect(dialog.getByText('team_0')).toBeVisible();
 
   await dialog.getByRole('button', { name: 'Add contestants' }).click();
@@ -51,6 +55,54 @@ test('the list and the time log are the views, and adding or seating opens from 
   await expect(
     dialog.getByRole('heading', { name: 'Import seat plan' }),
   ).toBeVisible();
+});
+
+test('a batch change is previewed before it is applied, and the applied one can be undone', async ({
+  page,
+}) => {
+  const sent: { dry_run?: boolean; targets: unknown; action: unknown }[] = [];
+  await page.route('**/api/v1/contests/1/participants/batch', (route) => {
+    const body = route.request().postDataJSON();
+    sent.push(body);
+    route.fulfill({
+      json: {
+        applied: !body.dry_run,
+        batch_id: body.dry_run ? null : 7,
+        changes: [
+          {
+            user_id: 900,
+            username: 'newcomer',
+            display_name: 'Newcomer',
+            before: null,
+            after: { room: null, seat: null },
+          },
+        ],
+        unchanged: [{ user_id: 1, username: 'team_0', display_name: 'Team 0' }],
+        kept: [],
+        not_found: ['ghost'],
+      },
+    });
+  });
+  await page.goto('/contests/1?manage=participants');
+  const manage = page.getByRole('dialog');
+  await manage.getByRole('button', { name: 'Batch change' }).click();
+  const batch = page.getByRole('dialog', { name: 'Change many contestants' });
+  await batch.getByLabel('Usernames').fill('newcomer\nteam_0\nghost');
+  await expect(batch.getByText('3 usernames')).toBeVisible();
+  await batch.getByRole('button', { name: 'Preview' }).click();
+  await expect(batch.getByText('newcomer', { exact: true })).toBeVisible();
+  await expect(batch.getByText('ghost', { exact: true })).toBeVisible();
+  expect(sent).toEqual([
+    {
+      targets: { by: 'usernames', usernames: ['newcomer', 'team_0', 'ghost'] },
+      action: { kind: 'enroll' },
+      dry_run: true,
+    },
+  ]);
+
+  await batch.getByRole('button', { name: 'Apply to 1 contestant' }).click();
+  await expect(batch.getByRole('button', { name: 'Undo' })).toBeVisible();
+  expect(sent[1]?.dry_run).toBe(false);
 });
 
 test('a link to the seats opens the seat plan import', async ({ page }) => {

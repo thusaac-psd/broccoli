@@ -38,6 +38,7 @@ mod login_quota;
 mod meta;
 mod nul_text;
 mod ops;
+mod participant_batch;
 mod participant_time;
 mod permission_fixture;
 mod platform_clock;

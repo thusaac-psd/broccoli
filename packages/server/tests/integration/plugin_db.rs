@@ -564,6 +564,9 @@ mod grants {
         "idempotency_key",
         "import_job",
         "judging_hold",
+        // Staff's batch changes to a roster and how to undo them: plugins
+        // read the registrations themselves (`contest_user`).
+        "participant_batch",
         "plugin",
         "plugin_config",
         "plugin_enablement",
