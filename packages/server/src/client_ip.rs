@@ -233,9 +233,19 @@ fn warn_once_if_untrusted_private_proxy(peer: Option<IpAddr>) {
     );
 }
 
+/// An address a gateway inside the deployment's own network can have. Besides
+/// the RFC 1918, loopback and link-local ranges this includes the shared
+/// address space 100.64.0.0/10, which cloud load balancers (Tencent CLB,
+/// Alibaba SLB) connect to their backends from.
 fn is_private(ip: &IpAddr) -> bool {
     match ip {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+        IpAddr::V4(v4) => {
+            let [a, b, ..] = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || (a == 100 && b & 0xc0 == 64)
+        }
         IpAddr::V6(v6) => v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local(),
     }
 }
@@ -462,6 +472,15 @@ mod tests {
         // An unparseable hop behind a trusted hop stops at that trusted hop.
         let resolved = resolve(&["6.6.6.6, _hidden, 10.0.0.7"], &["10.0.0.0/8"]);
         assert_eq!(resolved, Some(ip("10.0.0.7")));
+    }
+
+    #[test]
+    fn a_cloud_load_balancer_address_counts_as_private() {
+        assert!(is_private(&ip("100.64.0.1")));
+        assert!(is_private(&ip("100.127.255.254")));
+        assert!(!is_private(&ip("100.128.0.1")));
+        assert!(!is_private(&ip("100.63.255.255")));
+        assert!(!is_private(&ip("203.0.113.5")));
     }
 
     #[tokio::test]
