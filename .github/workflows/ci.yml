@@ -128,10 +128,18 @@ jobs:
           pnpm --filter @broccoli/web-sdk build
 
       # Every crate of the lockfile, for all targets: the scaffold test
-      # stages a bundle SDK, vendoring a plugin's crates offline.
+      # stages a bundle SDK, vendoring a plugin's crates offline. Every plugin
+      # crate's lockfile too: the scaffold test builds a new plugin offline,
+      # which resolves from the versions the plugins lock.
       - name: Fetch crates
         if: matrix.part.name == 'workspace'
-        run: cargo fetch --locked
+        run: |
+          cargo fetch --locked
+          find plugins packages/server/tests \( -name target -o -name node_modules -o -name e2e-support \) -prune \
+            -o -name Cargo.lock -print0 |
+            while IFS= read -r -d '' lock; do
+              cargo fetch --locked --manifest-path "$(dirname "$lock")/Cargo.toml"
+            done
 
       # The server's test targets are `e2e` and `integration`: the parts
       # below name them, so a new target must be added to one of them.
