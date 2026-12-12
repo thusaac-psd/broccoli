@@ -60,6 +60,8 @@ import {
   Clock,
   Download,
   FileSpreadsheet,
+  History,
+  ListChecks,
   Search,
   Upload,
   UserMinus,
@@ -70,6 +72,11 @@ import {
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import {
+  BatchChangeDialog,
+  BatchHistoryTab,
+  type BatchPreset,
+} from '@/features/admin/components/ParticipantBatch';
 import {
   AdjustTimeDialog,
   type ParticipantTime,
@@ -207,6 +214,16 @@ function EnrolledTab({
     () => new Map(),
   );
   const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
+  // What the roster's search matches, so the selection can take every match.
+  const [matching, setMatching] = useState({ search: '', total: 0 });
+  const [allMatching, setAllMatching] = useState(false);
+  const [batch, setBatch] = useState<BatchPreset | null>(null);
+  // Every match of one search is not every match of the next.
+  useEffect(() => setAllMatching(false), [matching.search]);
+  const clearSelection = () => {
+    setSelected(new Map());
+    setAllMatching(false);
+  };
 
   const refresh = () => {
     void queryClient.invalidateQueries({
@@ -321,6 +338,8 @@ function EnrolledTab({
         queryKey={rosterKey}
         fetchFn={async (api, params) => {
           const page = await fetchRoster(api, contest.id, params);
+          const search = params.search ?? '';
+          setMatching({ search, total: page.pagination.total });
           // A picked row keeps the time it was picked with up to date.
           setSelected((prev) => {
             if (prev.size === 0) return prev;
@@ -335,6 +354,7 @@ function EnrolledTab({
           getRowId: (row) => row.user_id,
           selected: new Set(selected.keys()),
           onSelectedChange: (ids) => {
+            setAllMatching(false);
             setSelected((prev) => {
               const next = new Map<number, RosterItem>();
               for (const id of ids) {
@@ -348,19 +368,42 @@ function EnrolledTab({
         }}
         rowLabel={(row) => row.username}
         bulkBar={
-          selected.size > 0 ? (
+          selected.size > 0 || allMatching ? (
             <BulkActionBar
               selectedCount={selected.size}
-              onClear={() => setSelected(new Map())}
+              matchingCount={matching.total}
+              allMatching={allMatching}
+              onSelectAllMatching={() => setAllMatching(true)}
+              onClear={clearSelection}
             >
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => setAdjusting([...selected.values()])}
+                onClick={() =>
+                  setBatch(
+                    allMatching
+                      ? {
+                          by: 'search',
+                          search: matching.search,
+                          count: matching.total,
+                        }
+                      : { by: 'user_ids', user_ids: [...selected.keys()] },
+                  )
+                }
               >
-                <Clock className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin.participants.time.adjustSelected')}
+                <ListChecks className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.batch.open')}
               </Button>
+              {!allMatching && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAdjusting([...selected.values()])}
+                >
+                  <Clock className="mr-1.5 h-3.5 w-3.5" />
+                  {t('admin.participants.time.adjustSelected')}
+                </Button>
+              )}
             </BulkActionBar>
           ) : null
         }
@@ -383,6 +426,15 @@ function EnrolledTab({
           setSelected(new Map());
           refresh();
         }}
+      />
+      <BatchChangeDialog
+        contestId={contest.id}
+        open={batch !== null}
+        onOpenChange={(open) => {
+          if (!open) setBatch(null);
+        }}
+        preset={batch}
+        onApplied={clearSelection}
       />
       {confirmDialog}
     </>
@@ -1927,7 +1979,7 @@ function SeatsTab({
  */
 export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
 type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled'>;
-type ParticipantsView = 'participants' | 'time';
+type ParticipantsView = 'participants' | 'time' | 'batches';
 
 const actionOf = (tab: ParticipantsTab): ParticipantsAction | null =>
   tab === 'enrolled' ? null : tab;
@@ -1962,12 +2014,18 @@ const ACTION_TITLE = {
 
 function ParticipantActions({
   onPick,
+  onBatch,
 }: {
   onPick: (action: ParticipantsAction) => void;
+  onBatch: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <div className="ml-auto flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={onBatch}>
+        <ListChecks className="mr-1.5 h-4 w-4" />
+        {t('admin.batch.open')}
+      </Button>
       <Button variant="outline" size="sm" onClick={() => onPick('seats')}>
         <Armchair className="mr-1.5 h-4 w-4" />
         {t('admin.participants.action.seats')}
@@ -2019,6 +2077,7 @@ export function ManageParticipantsDialog({
   );
   const [view, setView] = useState<ParticipantsView>('participants');
   const [unsavedCredentials, setUnsavedCredentials] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   const requestOpenChange = (next: boolean) => {
     if (next || !unsavedCredentials) {
@@ -2098,15 +2157,27 @@ export function ManageParticipantsDialog({
                       <Clock className="mr-1.5 h-3.5 w-3.5" />
                       {t('admin.participants.view.timeLog')}
                     </TabsTrigger>
+                    <TabsTrigger value="batches" className="text-xs sm:text-sm">
+                      <History className="mr-1.5 h-3.5 w-3.5" />
+                      {t('admin.participants.view.batches')}
+                    </TabsTrigger>
                   </TabsList>
                   <TabsContent value="participants">
                     <EnrolledTab
                       contest={contest}
-                      toolbar={<ParticipantActions onPick={setAction} />}
+                      toolbar={
+                        <ParticipantActions
+                          onPick={setAction}
+                          onBatch={() => setBatchOpen(true)}
+                        />
+                      }
                     />
                   </TabsContent>
                   <TabsContent value="time">
                     <TimeLogTab contestId={contest.id} />
+                  </TabsContent>
+                  <TabsContent value="batches">
+                    <BatchHistoryTab contestId={contest.id} />
                   </TabsContent>
                 </Tabs>
               )}
@@ -2131,6 +2202,12 @@ export function ManageParticipantsDialog({
           )}
         </QueryView>
       </DialogContent>
+      <BatchChangeDialog
+        contestId={contest.id}
+        open={batchOpen}
+        onOpenChange={setBatchOpen}
+        preset={null}
+      />
       {confirmDialog}
     </Dialog>
   );

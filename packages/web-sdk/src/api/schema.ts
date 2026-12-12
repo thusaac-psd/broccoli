@@ -1630,6 +1630,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/batch': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Change many participants at once
+     * @description Enrols, unenrols, seats or moves to a room every user `targets` names: usernames (a pasted list), user ids (picked in the roster) or the roster search, up to 10,000. With `dry_run` it only answers what it would do, changing nothing. Otherwise it makes the change and records it as a batch that can be undone. An unenrolment keeps every participant who has submitted or run code in the contest or whose own time was changed. Requires `contest:manage`.
+     */
+    post: operations['runParticipantBatch'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/batches': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's batch changes to participants
+     * @description A page of the batch changes made to the contest's participants, newest first, with who made each, how many it changed and whether it can still be undone. Requires `contest:manage`.
+     */
+    get: operations['listParticipantBatches'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/batches/{batch_id}/undo': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Undo a batch change to participants
+     * @description Reverses a batch: enrolled participants are removed, removed ones are put back with their registration time and seat, and moved ones go back where they sat. It is checked like any batch, so with `dry_run` it only answers what it would do, and a participant who has since submitted is kept enrolled. A batch is undone once. Requires `contest:manage`.
+     */
+    post: operations['undoParticipantBatch'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/bulk': {
     parameters: {
       query?: never;
@@ -6546,6 +6606,133 @@ export interface components {
        */
       total_pages: number;
     };
+    /** @description What a batch change does to each participant it reaches. */
+    ParticipantBatchAction:
+      | {
+          /** @enum {string} */
+          kind: 'enroll';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'unenroll';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'set_seat';
+          room?: string | null;
+          seat?: string | null;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'move_room';
+          room?: string | null;
+        };
+    /**
+     * @description One participant a batch change changes: `before` and `after` are where
+     *     they sit, `None` when they are not enrolled.
+     */
+    ParticipantBatchChange: {
+      after?: components['schemas']['ParticipantPlacement'] | null;
+      before?: components['schemas']['ParticipantPlacement'] | null;
+      display_name: string;
+      /** Format: int32 */
+      user_id: number;
+      username: string;
+    };
+    /** @description A participant a batch change reached but leaves as they are, and why. */
+    ParticipantBatchKept: {
+      display_name: string;
+      reason: components['schemas']['ParticipantBatchKeptReason'];
+      /** Format: int32 */
+      user_id: number;
+      username: string;
+    };
+    /**
+     * @description Why a batch change leaves a participant it reached as they are.
+     * @enum {string}
+     */
+    ParticipantBatchKeptReason:
+      | 'not_enrolled'
+      | 'has_activity'
+      | 'account_deleted'
+      | 'already_enrolled';
+    ParticipantBatchListResponse: {
+      data: components['schemas']['ParticipantBatchSummary'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /** @description A batch change, previewed with `dry_run` or applied. */
+    ParticipantBatchRequest: {
+      action: components['schemas']['ParticipantBatchAction'];
+      /** @description Only work out what the change would do, and change nothing. */
+      dry_run?: boolean;
+      targets: components['schemas']['ParticipantBatchTargets'];
+    };
+    /** @description What a batch change does (with `dry_run`) or did. */
+    ParticipantBatchResponse: {
+      /** @description Whether the change was made; `false` for a preview. */
+      applied: boolean;
+      /**
+       * Format: int64
+       * @description The batch, when it was applied and changed anyone: undo it by this id.
+       */
+      batch_id?: number | null;
+      /** @description Every participant it changes, with where they sit before and after. */
+      changes: components['schemas']['ParticipantBatchChange'][];
+      /** @description Everyone it reached but leaves as they are, and why. */
+      kept: components['schemas']['ParticipantBatchKept'][];
+      /** @description Usernames that name no active account, in request order. */
+      not_found: string[];
+      /** @description Everyone it reached who is already as it would leave them. */
+      unchanged: components['schemas']['ParticipantBatchUser'][];
+    };
+    /** @description One batch change in a contest's history. */
+    ParticipantBatchSummary: {
+      action?: components['schemas']['ParticipantBatchAction'] | null;
+      actor_username?: string | null;
+      /** @description Whether it can still be undone: it changed someone and was not undone. */
+      can_undo: boolean;
+      /** Format: int32 */
+      changed: number;
+      /** Format: date-time */
+      created_at: string;
+      /** Format: int64 */
+      id: number;
+      /** Format: int64 */
+      undoes?: number | null;
+      /** Format: int64 */
+      undone_by?: number | null;
+    };
+    /** @description Who a batch change reaches. */
+    ParticipantBatchTargets:
+      | {
+          /** @enum {string} */
+          by: 'usernames';
+          usernames: string[];
+        }
+      | {
+          /** @enum {string} */
+          by: 'user_ids';
+          user_ids: number[];
+        }
+      | {
+          /** @enum {string} */
+          by: 'search';
+          search: string;
+        };
+    /** @description A user a batch change reached. */
+    ParticipantBatchUser: {
+      display_name: string;
+      /** Format: int32 */
+      user_id: number;
+      username: string;
+    };
+    /** @description Where an enrolled participant sits. */
+    ParticipantPlacement: {
+      /** @example Hall B */
+      room?: string | null;
+      /** @example B12 */
+      seat?: string | null;
+    };
     /**
      * @description One contestant's own time on top of the contest's clock
      *     (`broccoli_types::ParticipantTime`), with the window it gives them.
@@ -8456,6 +8643,10 @@ export interface components {
       submitted: number;
       /** Format: int64 */
       system_errors: number;
+    };
+    /** @description Whether to only preview an undo. */
+    UndoParticipantBatchRequest: {
+      dry_run?: boolean;
     };
     /** @description `PATCH /admin/alert-channels/{id}`: what to change; the webhook stays. */
     UpdateAlertChannelRequest: {
@@ -14182,6 +14373,207 @@ export interface operations {
         };
       };
       /** @description User already a participant (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  runParticipantBatch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ParticipantBatchRequest'];
+      };
+    };
+    responses: {
+      /** @description What the change does or did */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ParticipantBatchResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listParticipantBatches: {
+    parameters: {
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of batches */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ParticipantBatchListResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  undoParticipantBatch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Batch ID */
+        batch_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UndoParticipantBatchRequest'];
+      };
+    };
+    responses: {
+      /** @description What the undo does or did */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ParticipantBatchResponse'];
+        };
+      };
+      /** @description The batch changed nothing (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or batch not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The batch was already undone (CONFLICT) */
       409: {
         headers: {
           [name: string]: unknown;
