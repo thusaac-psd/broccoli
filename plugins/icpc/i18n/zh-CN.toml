@@ -24,7 +24,7 @@
 'icpc.export.live' = '导出实时排行榜 CSV'
 'icpc.export.rank' = '排名'
 'icpc.export.username' = '用户名'
-'icpc.export.displayName' = '显示名称'
+'icpc.export.displayName' = '显示名'
 'icpc.export.solved' = '通过题数'
 'icpc.export.penalty' = '罚时'
 'icpc.export.attempts' = '{label} 尝试次数'
@@ -96,7 +96,7 @@
 'icpc.results.stage.final' = "最终排名"
 'icpc.results.stage.solvedClimbs' = "{team} 通过 {label}，上升 {places} 名至第 {rank} 名"
 'icpc.results.stage.blackout' = "已黑屏"
-'icpc.results.header.solved' = "题数"
+'icpc.results.header.solved' = "通过题数"
 'icpc.results.line.gold' = "金牌线"
 'icpc.results.line.silver' = "银牌线"
 'icpc.results.line.bronze' = "铜牌线"
@@ -110,7 +110,7 @@
 'icpc.results.award.bronze' = "铜牌"
 'icpc.results.award.firstSolve' = "一血"
 'icpc.results.award.stat.rank' = "名次"
-'icpc.results.award.stat.solved' = "解题"
+'icpc.results.award.stat.solved' = "通过题数"
 'icpc.results.award.stat.penalty' = "罚时"
 'icpc.results.award.stat.first' = "一血"
 'icpc.results.hud.label' = "控制栏"
