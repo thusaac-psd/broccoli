@@ -41,7 +41,7 @@ export function CompileInfoBanner({ values }: ConfigFormSlotProps) {
             <span className="font-medium text-foreground w-20 shrink-0">
               {t(p.key)}
             </span>
-            <code className="text-muted-foreground font-mono text-[11px] break-all">
+            <code className="text-muted-foreground font-mono text-2xs break-all">
               {p.command}
             </code>
           </div>

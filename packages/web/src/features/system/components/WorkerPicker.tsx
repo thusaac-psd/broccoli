@@ -122,7 +122,7 @@ export function WorkerPicker({
                   {w.id}
                 </div>
                 {w.hostname && (
-                  <div className="truncate text-[11px] text-muted-foreground">
+                  <div className="truncate text-2xs text-muted-foreground">
                     {w.hostname}
                   </div>
                 )}
@@ -130,7 +130,7 @@ export function WorkerPicker({
             ))
           )}
           {more && (
-            <p className="px-2 py-1.5 text-[11px] text-muted-foreground">
+            <p className="px-2 py-1.5 text-2xs text-muted-foreground">
               {t('system.workers.narrow')}
             </p>
           )}

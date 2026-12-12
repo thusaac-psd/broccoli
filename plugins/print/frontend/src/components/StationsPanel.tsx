@@ -90,7 +90,7 @@ export function StationsPanel() {
                     printers.map((p) => (
                       <span
                         key={p}
-                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-2xs text-foreground"
                       >
                         <Printer className="h-3 w-3 text-muted-foreground" />
                         {p}

@@ -314,7 +314,7 @@ function SetupForm({
                     {nameOf.get(id) ?? `#${id}`}
                   </span>
                   {index % 2 === 0 && (
-                    <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+                    <span className="ml-auto shrink-0 text-2xs text-muted-foreground">
                       {t('codelink-bracket.match.number', { n: index / 2 + 1 })}
                     </span>
                   )}

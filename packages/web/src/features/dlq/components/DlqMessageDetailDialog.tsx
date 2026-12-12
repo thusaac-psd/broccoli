@@ -174,13 +174,13 @@ export function DlqMessageDetailDialog({ messageId, onOpenChange }: Props) {
             </Field>
 
             <Field label={t('dlq.detail.payload')}>
-              <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 text-[11px] font-mono">
+              <pre className="max-h-64 overflow-auto rounded-md border bg-muted/40 p-2 text-2xs font-mono">
                 {JSON.stringify(data.payload, null, 2)}
               </pre>
             </Field>
 
             <Field label={t('dlq.detail.retryHistory')}>
-              <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-[11px] font-mono">
+              <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 text-2xs font-mono">
                 {JSON.stringify(data.retry_history, null, 2)}
               </pre>
             </Field>
@@ -225,7 +225,7 @@ function Field({
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+      <p className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
         {label}
       </p>
       <div className="mt-1 min-w-0">{children}</div>

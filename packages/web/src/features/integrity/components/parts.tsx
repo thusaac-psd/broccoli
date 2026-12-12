@@ -55,7 +55,7 @@ export function AddressChip({
   const chip = (
     <span
       className={cn(
-        'inline-flex h-5 items-center gap-1 rounded border px-1.5 align-middle font-mono text-[11px] leading-5 tabular-nums',
+        'inline-flex h-5 items-center gap-1 rounded border px-1.5 align-middle font-mono text-2xs leading-5 tabular-nums',
         shared
           ? 'border-amber-500/60 bg-amber-500/15 text-amber-900 dark:text-amber-200'
           : 'bg-muted/60 text-foreground',

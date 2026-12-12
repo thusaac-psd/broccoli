@@ -275,21 +275,21 @@ function PreviewContent({ tc }: { tc: TestCaseListItem }) {
           #{tc.position + 1}
         </span>
         {tc.label && (
-          <span className={cn(monoClass, 'text-[11px] opacity-50')}>
+          <span className={cn(monoClass, 'text-2xs opacity-50')}>
             {tc.label}
           </span>
         )}
         {tc.is_sample && (
-          <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-px rounded bg-indigo-500/10 text-indigo-500">
+          <span className="text-2xs font-bold uppercase tracking-wide px-1.5 py-px rounded bg-indigo-500/10 text-indigo-500">
             {t('ioi.subtask.preview.sample')}
           </span>
         )}
-        <span className={cn(monoClass, 'text-[11px] opacity-50 ml-auto')}>
+        <span className={cn(monoClass, 'text-2xs opacity-50 ml-auto')}>
           {t('ioi.subtask.points', { score: tc.score })}
         </span>
       </div>
       {tc.description && (
-        <div className="text-[11px] opacity-60 mb-2 leading-snug">
+        <div className="text-2xs opacity-60 mb-2 leading-snug">
           {tc.description.length > 200
             ? tc.description.slice(0, 200) + '\u2026'
             : tc.description}
@@ -297,26 +297,26 @@ function PreviewContent({ tc }: { tc: TestCaseListItem }) {
       )}
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <div className="text-[9px] font-bold uppercase tracking-widest opacity-40 block mb-0.5">
+          <div className="text-xs font-medium text-muted-foreground block mb-0.5">
             {t('ioi.subtask.preview.input')}
           </div>
           <pre
             className={cn(
               monoClass,
-              'text-[10px] leading-snug m-0 p-1.5 rounded max-h-20 overflow-auto overscroll-contain bg-muted whitespace-pre-wrap break-all',
+              'text-2xs leading-snug m-0 p-1.5 rounded max-h-20 overflow-auto overscroll-contain bg-muted whitespace-pre-wrap break-all',
             )}
           >
             {tc.input_preview || t('ioi.subtask.preview.empty')}
           </pre>
         </div>
         <div>
-          <div className="text-[9px] font-bold uppercase tracking-widest opacity-40 block mb-0.5">
+          <div className="text-xs font-medium text-muted-foreground block mb-0.5">
             {t('ioi.subtask.preview.output')}
           </div>
           <pre
             className={cn(
               monoClass,
-              'text-[10px] leading-snug m-0 p-1.5 rounded max-h-20 overflow-auto overscroll-contain bg-muted whitespace-pre-wrap break-all',
+              'text-2xs leading-snug m-0 p-1.5 rounded max-h-20 overflow-auto overscroll-contain bg-muted whitespace-pre-wrap break-all',
             )}
           >
             {tc.output_preview || t('ioi.subtask.preview.empty')}
@@ -347,7 +347,7 @@ function TcChip({
           onDragStart={onDragStart}
           className={cn(
             monoClass,
-            'inline-flex items-center gap-1 px-2 py-[3px] rounded-md text-[11px] select-none transition-[border-color,box-shadow,background] duration-150',
+            'inline-flex items-center gap-1 px-2 py-[3px] rounded-md text-2xs select-none transition-[border-color,box-shadow,background] duration-150',
             isDuplicate
               ? 'border-[1.5px] border-dashed border-red-500/50 bg-red-500/[0.06]'
               : 'border border-border bg-card hover:border-primary hover:bg-accent',
@@ -359,12 +359,12 @@ function TcChip({
         >
           {tc.label ? (
             <>
-              <span className="text-[11px]">{tc.label}</span>
-              <span className="opacity-35 text-[9px]">#{tc.position + 1}</span>
+              <span className="text-2xs">{tc.label}</span>
+              <span className="opacity-35 text-2xs">#{tc.position + 1}</span>
             </>
           ) : (
             <>
-              <span className="opacity-50 text-[9px]">#</span>
+              <span className="opacity-50 text-2xs">#</span>
               {tc.position + 1}
             </>
           )}
@@ -381,7 +381,7 @@ function TcChip({
               onRemove();
             }}
             aria-label={t('ioi.subtask.removeTestCase', { label: tcLabel(tc) })}
-            className="bg-transparent border-none cursor-pointer text-[10px] opacity-30 px-px py-0 text-inherit leading-none transition-opacity duration-150 hover:opacity-80"
+            className="bg-transparent border-none cursor-pointer text-2xs opacity-30 px-px py-0 text-inherit leading-none transition-opacity duration-150 hover:opacity-80"
           >
             {REMOVE_GLYPH}
           </button>
@@ -437,12 +437,12 @@ function PoolCard({
                 <span
                   className={cn(
                     monoClass,
-                    'text-[11px] font-bold opacity-80 overflow-hidden text-ellipsis whitespace-nowrap',
+                    'text-2xs font-bold opacity-80 overflow-hidden text-ellipsis whitespace-nowrap',
                   )}
                 >
                   {tc.label}
                 </span>
-                <span className={cn(monoClass, 'text-[9px] opacity-35')}>
+                <span className={cn(monoClass, 'text-2xs opacity-35')}>
                   #{tc.position + 1}
                 </span>
               </>
@@ -456,12 +456,12 @@ function PoolCard({
                 {t('ioi.subtask.sampleAbbr')}
               </span>
             )}
-            <span className={cn(monoClass, 'text-[10px] opacity-40 ml-auto')}>
+            <span className={cn(monoClass, 'text-2xs opacity-40 ml-auto')}>
               {tc.score}
             </span>
           </div>
           {tc.description && (
-            <div className="text-[10px] opacity-50 mt-[3px] whitespace-nowrap overflow-hidden text-ellipsis">
+            <div className="text-2xs opacity-50 mt-[3px] whitespace-nowrap overflow-hidden text-ellipsis">
               {tc.description}
             </div>
           )}
@@ -469,7 +469,7 @@ function PoolCard({
             <div className="absolute top-[3px] right-[3px] size-1.5 rounded-full bg-emerald-500" />
           )}
           {state === 'other' && ownerLabel && (
-            <div className="text-[9px] opacity-60 mt-[3px] italic">
+            <div className="text-2xs opacity-60 mt-[3px] italic">
               {'\u2192'} {ownerLabel}
             </div>
           )}
@@ -752,7 +752,7 @@ function UnifiedSearch({
             cancelBlur();
           }}
         >
-          <span className="text-[11px] opacity-50 italic">{noMatchMsg}</span>
+          <span className="text-2xs opacity-50 italic">{noMatchMsg}</span>
         </div>,
         portalTarget,
       );
@@ -772,7 +772,7 @@ function UnifiedSearch({
         }}
       >
         {/* Mode badge */}
-        <div className="px-2.5 py-1 text-[9px] font-bold uppercase tracking-wide opacity-40 border-b border-border">
+        <div className="px-2.5 py-1 text-xs font-medium text-muted-foreground border-b border-border">
           {isPositionMode
             ? t('ioi.subtask.positions')
             : t('ioi.subtask.labels')}
@@ -797,7 +797,7 @@ function UnifiedSearch({
                 onClick={() => addLabels(item.labels!)}
                 onMouseEnter={() => setActiveIndex(idx)}
                 className={cn(
-                  'px-2.5 py-1.5 cursor-pointer text-[10px] font-bold text-indigo-600 uppercase tracking-tight border-b border-border box-border',
+                  'px-2.5 py-1.5 cursor-pointer text-2xs font-bold text-indigo-600 uppercase tracking-tight border-b border-border box-border',
                   isActive ? 'bg-indigo-600/[0.12]' : 'bg-indigo-600/[0.04]',
                 )}
               >
@@ -827,14 +827,14 @@ function UnifiedSearch({
               onClick={() => addLabels([label])}
               onMouseEnter={() => setActiveIndex(idx)}
               className={cn(
-                'px-2.5 py-[5px] text-[11px] flex items-center gap-2 border-b border-border cursor-pointer box-border',
+                'px-2.5 py-[5px] text-2xs flex items-center gap-2 border-b border-border cursor-pointer box-border',
                 isActive ? 'bg-indigo-600/[0.08]' : 'bg-transparent',
               )}
             >
               <span className={cn(monoClass, 'font-semibold')}>
                 {tc.label || `#${tc.position + 1}`}
               </span>
-              <span className={cn(monoClass, 'text-[9px] opacity-40')}>
+              <span className={cn(monoClass, 'text-2xs opacity-40')}>
                 {tc.label ? `#${tc.position + 1}` : ''}
               </span>
               {tc.is_sample && (
@@ -842,11 +842,11 @@ function UnifiedSearch({
                   {t('ioi.subtask.sampleAbbr')}
                 </span>
               )}
-              <span className={cn(monoClass, 'text-[9px] opacity-35 ml-auto')}>
+              <span className={cn(monoClass, 'text-2xs opacity-35 ml-auto')}>
                 {t('ioi.subtask.points', { score: tc.score })}
               </span>
               {otherOwner !== null && (
-                <span className="text-[9px] italic opacity-60">
+                <span className="text-2xs italic opacity-60">
                   {'\u2192'}{' '}
                   {subtaskNames[otherOwner] ||
                     t('ioi.subtask.defaultName', { index: otherOwner + 1 })}
@@ -860,7 +860,7 @@ function UnifiedSearch({
         })}
 
         {items.addableTotal > 50 && (
-          <div className="px-2.5 py-[5px] text-[10px] opacity-40 text-center">
+          <div className="px-2.5 py-[5px] text-2xs opacity-40 text-center">
             {t('ioi.subtask.andMore', { count: items.addableTotal - 50 })}
           </div>
         )}
@@ -1367,14 +1367,14 @@ export function SubtaskEditor({
     >
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-widest opacity-45">
+          <span className="text-xs font-medium text-muted-foreground">
             {label}
           </span>
           {showAsPlaceholder && inheritedSource && (
             <InheritedBadge source={inheritedSource} />
           )}
           {problemId && !tcLoading && testCases.length > 0 && (
-            <span className={cn(monoClass, 'text-[10px] opacity-30 ml-2.5')}>
+            <span className={cn(monoClass, 'text-2xs opacity-30 ml-2.5')}>
               {testCases.length !== 1
                 ? t('ioi.subtask.testCasesAvailable', {
                     count: testCases.length,
@@ -1388,7 +1388,7 @@ export function SubtaskEditor({
         <div className="flex items-center gap-2 flex-wrap justify-end">
           {subtasks.length > 0 && (
             <>
-              <span className={cn(monoClass, 'text-[11px] opacity-40')}>
+              <span className={cn(monoClass, 'text-2xs opacity-40')}>
                 {subtasks.length !== 1
                   ? t('ioi.subtask.subtaskCount', { count: subtasks.length })
                   : t('ioi.subtask.subtaskCountSingular', {
@@ -1398,7 +1398,7 @@ export function SubtaskEditor({
               <span
                 className={cn(
                   monoClass,
-                  'text-[11px] font-bold px-2.5 py-0.5 rounded-[10px]',
+                  'text-2xs font-bold px-2.5 py-0.5 rounded-[10px]',
                   totalMax === 100
                     ? 'bg-emerald-500/10 text-emerald-700'
                     : 'bg-amber-500/10 text-amber-600',
@@ -1412,7 +1412,7 @@ export function SubtaskEditor({
             variant="outline"
             size="sm"
             onClick={handleCopyJson}
-            className="text-[11px] font-semibold opacity-75"
+            className="text-2xs font-semibold opacity-75"
           >
             {t('ioi.subtask.copyJson')}
           </Button>
@@ -1420,7 +1420,7 @@ export function SubtaskEditor({
             variant="outline"
             size="sm"
             onClick={handlePasteJson}
-            className="text-[11px] font-semibold opacity-75"
+            className="text-2xs font-semibold opacity-75"
           >
             {t('ioi.subtask.pasteJson')}
           </Button>
@@ -1491,7 +1491,7 @@ export function SubtaskEditor({
             variant="outline"
             size="sm"
             onClick={refetch}
-            className="border-red-500/30 text-inherit text-[11px]"
+            className="border-red-500/30 text-inherit text-2xs"
           >
             {t('ioi.subtask.retry')}
           </Button>
@@ -1519,13 +1519,13 @@ export function SubtaskEditor({
               type="button"
               onClick={() => setWarningsExpanded((p) => !p)}
               className={cn(
-                'w-full px-3 py-[7px] border-none cursor-pointer flex items-center gap-1.5 text-[11px] font-semibold text-left',
+                'w-full px-3 py-[7px] border-none cursor-pointer flex items-center gap-1.5 text-2xs font-semibold text-left',
                 duplicateLabels.length > 0
                   ? 'bg-red-500/[0.06] text-red-600'
                   : 'bg-amber-500/[0.06] text-amber-800',
               )}
             >
-              <span className="text-[13px]">
+              <span className="text-sm">
                 {warningsExpanded ? '\u25BE' : '\u25B8'}
               </span>
               <span>
@@ -1560,7 +1560,7 @@ export function SubtaskEditor({
             {warningsExpanded && (
               <div className="flex flex-col gap-px max-h-[200px] overflow-y-auto">
                 {unassignedLabels.length > 0 && (
-                  <div className="px-3 py-2 text-[11px] bg-amber-500/[0.04] text-amber-800 flex items-center gap-1.5">
+                  <div className="px-3 py-2 text-2xs bg-amber-500/[0.04] text-amber-800 flex items-center gap-1.5">
                     <span>
                       {unassignedLabels.length !== 1
                         ? t('ioi.subtask.unassignedMessage', {
@@ -1573,7 +1573,7 @@ export function SubtaskEditor({
                   </div>
                 )}
                 {duplicateLabels.length > 0 && (
-                  <div className="px-3 py-2 text-[11px] bg-red-500/[0.04] text-red-600">
+                  <div className="px-3 py-2 text-2xs bg-red-500/[0.04] text-red-600">
                     <div className="font-semibold mb-1">
                       {duplicateLabels.length !== 1
                         ? t('ioi.subtask.duplicateMessage', {
@@ -1604,7 +1604,7 @@ export function SubtaskEditor({
                             key={label}
                             className={cn(
                               monoClass,
-                              'text-[10px] leading-relaxed',
+                              'text-2xs leading-relaxed',
                             )}
                           >
                             {display} {'\u2192'} {names}
@@ -1612,7 +1612,7 @@ export function SubtaskEditor({
                         );
                       })}
                       {duplicateLabels.length > 12 && (
-                        <div className="text-[10px] opacity-60">
+                        <div className="text-2xs opacity-60">
                           {t('ioi.subtask.andMore', {
                             count: duplicateLabels.length - 12,
                           })}
@@ -1628,10 +1628,10 @@ export function SubtaskEditor({
 
       {subtasks.length === 0 && (
         <div className="p-7 rounded-[10px] border-[1.5px] border-dashed border-border text-center bg-muted/40">
-          <div className="text-[13px] opacity-45 mb-1">
+          <div className="text-sm opacity-45 mb-1">
             {t('ioi.subtask.noSubtasks')}
           </div>
-          <div className="text-[11px] opacity-30">
+          <div className="text-2xs opacity-30">
             {t('ioi.subtask.noSubtasksHint')}
           </div>
         </div>
@@ -1683,7 +1683,7 @@ export function SubtaskEditor({
             <div className="p-3.5 flex flex-col gap-2.5">
               <div className="grid grid-cols-[1fr_auto_auto_auto] gap-2.5 items-end">
                 <div>
-                  <div className="text-[9px] font-bold uppercase tracking-widest opacity-40 block mb-1">
+                  <div className="text-xs font-medium text-muted-foreground block mb-1">
                     {t('ioi.subtask.fieldName')}
                   </div>
                   <Input
@@ -1710,13 +1710,13 @@ export function SubtaskEditor({
                     maxLength={50}
                   />
                   {duplicateNameIndices.has(idx) && (
-                    <div className="text-[10px] text-amber-800 mt-0.5">
+                    <div className="text-2xs text-amber-800 mt-0.5">
                       {t('ioi.subtask.duplicateName')}
                     </div>
                   )}
                 </div>
                 <div>
-                  <div className="text-[9px] font-bold uppercase tracking-widest opacity-40 block mb-1">
+                  <div className="text-xs font-medium text-muted-foreground block mb-1">
                     {t('ioi.subtask.fieldMethod')}
                   </div>
                   <Select
@@ -1733,7 +1733,7 @@ export function SubtaskEditor({
                         <span
                           className={cn(
                             monoClass,
-                            'text-[9px] font-extrabold px-[5px] py-px rounded-[3px] tracking-tight',
+                            'text-2xs font-extrabold px-[5px] py-px rounded-[3px] tracking-tight',
                           )}
                           style={{
                             background: methodInfo.bg,
@@ -1755,7 +1755,7 @@ export function SubtaskEditor({
                   </Select>
                 </div>
                 <div>
-                  <div className="text-[9px] font-bold uppercase tracking-widest opacity-40 block mb-1">
+                  <div className="text-xs font-medium text-muted-foreground block mb-1">
                     {t('ioi.subtask.fieldPoints')}
                   </div>
                   <NumberInput
@@ -1785,7 +1785,7 @@ export function SubtaskEditor({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pl-0.5">
-                <div className="text-[11px] opacity-35 italic">
+                <div className="text-2xs opacity-35 italic">
                   {t(methodInfo.hintKey)}
                 </div>
                 {subtasks.some((other, i) => i !== idx && other.name) && (
@@ -1794,7 +1794,7 @@ export function SubtaskEditor({
                     aria-label={t('ioi.subtask.fieldDependsOn')}
                     className="flex flex-wrap items-center gap-1"
                   >
-                    <span className="text-[9px] font-bold uppercase tracking-widest opacity-40 mr-0.5">
+                    <span className="text-xs font-medium text-muted-foreground mr-0.5">
                       {t('ioi.subtask.fieldDependsOn')}
                     </span>
                     {subtasks.map((other, i) => {
@@ -1811,7 +1811,7 @@ export function SubtaskEditor({
                             )
                           }
                           className={cn(
-                            'text-[10px] leading-none px-1.5 py-[3px] rounded border transition-colors duration-150',
+                            'text-2xs leading-none px-1.5 py-[3px] rounded border transition-colors duration-150',
                             on
                               ? 'bg-indigo-600/[0.08] border-indigo-600/30 text-indigo-600'
                               : 'border-border opacity-50 hover:opacity-100',
@@ -1827,7 +1827,7 @@ export function SubtaskEditor({
 
               <div className="p-3 rounded-lg bg-muted">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[9px] font-bold uppercase tracking-widest opacity-40 flex items-center gap-2">
+                  <span className="text-xs font-medium text-muted-foreground flex items-center gap-2">
                     <span>{t('ioi.subtask.testCases')}</span>
                     <span className={cn('font-normal', monoClass)}>
                       {t('ioi.subtask.assigned', {
@@ -1843,7 +1843,7 @@ export function SubtaskEditor({
                         setOpenPools((p) => ({ ...p, [idx]: !p[idx] }))
                       }
                       className={cn(
-                        'text-[10px] font-semibold uppercase tracking-tight transition-all duration-150 h-auto py-[3px] px-2.5',
+                        'text-2xs font-semibold uppercase tracking-tight transition-all duration-150 h-auto py-[3px] px-2.5',
                         isPoolOpen
                           ? 'bg-indigo-600/[0.08] border-indigo-600/30 text-indigo-600'
                           : 'opacity-50',
@@ -1887,7 +1887,7 @@ export function SubtaskEditor({
                           key={tcId}
                           className={cn(
                             monoClass,
-                            'inline-flex items-center gap-[3px] px-2 py-[3px] rounded-md text-[11px] bg-red-500/[0.06] border border-red-500/20 text-red-600',
+                            'inline-flex items-center gap-[3px] px-2 py-[3px] rounded-md text-2xs bg-red-500/[0.06] border border-red-500/20 text-red-600',
                           )}
                         >
                           {tcId}
@@ -1903,7 +1903,7 @@ export function SubtaskEditor({
                             aria-label={t('ioi.subtask.removeTestCase', {
                               label: tcId,
                             })}
-                            className="bg-transparent border-none cursor-pointer text-[10px] opacity-50 px-px py-0 text-inherit"
+                            className="bg-transparent border-none cursor-pointer text-2xs opacity-50 px-px py-0 text-inherit"
                           >
                             {REMOVE_GLYPH}
                           </button>
@@ -1927,7 +1927,7 @@ export function SubtaskEditor({
                     );
                   })}
                   {subtask.test_cases.length === 0 && (
-                    <span className="text-[11px] opacity-30 italic">
+                    <span className="text-2xs opacity-30 italic">
                       {t('ioi.subtask.noTestCases')}
                     </span>
                   )}
@@ -1937,7 +1937,7 @@ export function SubtaskEditor({
                 {isPoolOpen && (
                   <div className="mt-2.5">
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] opacity-40 font-semibold">
+                      <span className="text-2xs opacity-40 font-semibold">
                         {t('ioi.subtask.allTestCases')}
                       </span>
                       <div className="flex gap-1.5">
@@ -1957,7 +1957,7 @@ export function SubtaskEditor({
                               ],
                             });
                           }}
-                          className="text-[9px] font-semibold opacity-50 uppercase tracking-tight h-auto py-0.5 px-2"
+                          className="text-2xs font-semibold opacity-50 uppercase tracking-tight h-auto py-0.5 px-2"
                         >
                           {t('ioi.subtask.addAllUnassigned')}
                         </Button>
@@ -1978,7 +1978,7 @@ export function SubtaskEditor({
                                 updateSubtask(idx, { test_cases: [] }),
                             });
                           }}
-                          className="text-[9px] font-semibold opacity-50 uppercase tracking-tight h-auto py-0.5 px-2"
+                          className="text-2xs font-semibold opacity-50 uppercase tracking-tight h-auto py-0.5 px-2"
                         >
                           {t('ioi.subtask.clear')}
                         </Button>

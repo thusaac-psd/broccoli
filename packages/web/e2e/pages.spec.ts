@@ -185,8 +185,8 @@ test('a closed registration offers no sign-up and names its page closed', async 
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
 
   await page.goto('/login');
-  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sign Up' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
 
   await page.goto('/register');
   await expect(page).toHaveTitle(`Registration closed · ${APP_NAME}`);
@@ -196,9 +196,9 @@ test('a closed registration offers no sign-up and names its page closed', async 
 test('an open registration offers signing up', async ({ page }) => {
   await mockApi(page, 'guest');
   await page.goto('/login');
-  await expect(page.getByRole('link', { name: 'Sign Up' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
   await page.goto('/register');
-  await expect(page).toHaveTitle(`Create Account · ${APP_NAME}`);
+  await expect(page).toHaveTitle(`Create account · ${APP_NAME}`);
 });
 
 // The DLQ summary has a card per total and per message type, however many

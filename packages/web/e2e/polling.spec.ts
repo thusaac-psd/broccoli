@@ -99,7 +99,7 @@ test('a contest whose start is due is asked for by one poller at a time, and sho
     });
   });
   await page.goto('/contests/2');
-  await expect(page.getByText('Starts In').first()).toBeVisible();
+  await expect(page.getByText('Starts in').first()).toBeVisible();
 
   await page.clock.runFor(20_000);
   // A timer per view refetching every second, each cancelling the one in
@@ -109,7 +109,7 @@ test('a contest whose start is due is asked for by one poller at a time, and sho
   await runClockUntil(
     page,
     () =>
-      expect(page.getByText('Ends In').first()).toBeVisible({ timeout: 500 }),
+      expect(page.getByText('Ends in').first()).toBeVisible({ timeout: 500 }),
     { stepMs: 2_000 },
   );
   expect(asked).toBeLessThan(15);
@@ -188,7 +188,7 @@ test('a running contest page notices an outage that starts while it is open, and
     )
     .first();
   await page.goto('/contests/1');
-  await expect(page.getByText('Ends In').first()).toBeVisible();
+  await expect(page.getByText('Ends in').first()).toBeVisible();
 
   const before = asked;
   await runClockSettled(page, 10 * 60_000);

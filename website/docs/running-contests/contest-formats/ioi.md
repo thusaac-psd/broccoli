@@ -69,7 +69,7 @@ subtasks that depend on it. Rejudge after changing dependencies, since stored
 results keep the scores they were judged with.
 
 A problem's total is the sum of its subtask scores. A problem with no
-subtask config gets one `sum` subtask, shown as All Tests in each viewer's
+subtask config gets one `sum` subtask, shown as All tests in each viewer's
 language, covering every test case that is not a sample and is worth more than
 zero points, with a max score equal to the sum of those points. It has no
 stored name: the plugin's routes give it an empty `name`, which no configured

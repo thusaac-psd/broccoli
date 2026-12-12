@@ -10,7 +10,7 @@ Codelink 上午场使用 `codelink-qualifier` 比赛类型。选手自由选题�
 
 ## 启用插件
 
-Codelink 晋级赛和淘汰赛插件随每个发布包提供，但默认不加载，需手动启用。在每台服务器节点的发布包目录中运行以下命令，然后在管理后台的**插件**页面单击 **Reload All**。
+Codelink 晋级赛和淘汰赛插件随每个发布包提供，但默认不加载，需手动启用。在每台服务器节点的发布包目录中运行以下命令，然后在管理后台的**插件**页面单击 **Reload all**。
 
 ```bash
 ./enable-plugin.sh codelink-qualifier codelink-bracket

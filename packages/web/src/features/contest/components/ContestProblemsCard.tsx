@@ -2,7 +2,13 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { contestProblemTitle } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useProblemPresentation } from '@broccoli/web-sdk/problem';
-import { QueryView, Skeleton } from '@broccoli/web-sdk/ui';
+import {
+  QueryView,
+  Skeleton,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
+} from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
 
@@ -44,13 +50,13 @@ export function ContestProblemsCard({ contestId }: { contestId: number }) {
             <div className="rounded-lg border overflow-hidden">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b bg-muted/50">
+                  <tr className={TABLE_HEAD_ROW}>
                     {!hideLabels && (
-                      <th className="w-12 px-3 py-2 text-left text-xs font-medium text-muted-foreground">
+                      <th className={cn(TABLE_HEAD_CELL, 'w-12')}>
                         {t('problems.label')}
                       </th>
                     )}
-                    <th className="px-3 py-2 text-left text-xs font-medium text-muted-foreground">
+                    <th className={TABLE_HEAD_CELL}>
                       {t('problems.titleColumn')}
                     </th>
                     <th className="w-10" />

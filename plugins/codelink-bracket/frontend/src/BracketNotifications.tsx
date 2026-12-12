@@ -104,7 +104,7 @@ function NotificationCenter({
         description: body,
         duration: Infinity,
         closeButton: true,
-        style: { borderColor: 'var(--primary)', borderWidth: 2 },
+        style: { borderColor: 'var(--color-primary)', borderWidth: 2 },
         action: {
           label: t('codelink-bracket.notifications.view'),
           onClick: () => navigate(`/contests/${contestId}`),

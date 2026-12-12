@@ -46,7 +46,7 @@ export function BalloonDot({
       title={name ?? undefined}
       className={cn(
         'inline-flex shrink-0 items-center justify-center rounded-full font-bold leading-none',
-        size === 'sm' && 'h-4 w-4 text-[9px]',
+        size === 'sm' && 'h-4 w-4 text-2xs',
         size === 'md' && 'h-7 w-7 text-xs',
         size === 'lg' && 'h-9 w-9 text-sm',
         !color &&

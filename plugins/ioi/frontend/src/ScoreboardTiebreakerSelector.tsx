@@ -1,8 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedAnnotation, InheritedBadge } from '@broccoli/web-sdk/slot';
+import { ConfigField, configFieldId } from '@broccoli/web-sdk/slot';
 import {
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -42,42 +41,33 @@ function isScoreboardTiebreaker(value: unknown): value is ScoreboardTiebreaker {
   );
 }
 
-export function ScoreboardTiebreakerSelector({
-  value,
-  label,
-  onChange,
-  showAsPlaceholder,
-  inheritedValue,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+export function ScoreboardTiebreakerSelector(field: ConfigFieldSlotProps) {
+  const { value, onChange, showAsPlaceholder, inheritedValue } = field;
   const { t } = useTranslation();
-  const selectedValue =
-    !showAsPlaceholder && isScoreboardTiebreaker(value) ? value : 'equal_rank';
-  const inheritedDisplay =
-    showAsPlaceholder && isScoreboardTiebreaker(inheritedValue)
-      ? t(
-          TIEBREAKER_OPTIONS.find((option) => option.value === inheritedValue)
-            ?.labelKey ?? 'ioi.scoreboardTiebreaker.maxScoreTime.label',
-        )
-      : undefined;
+  // The value in effect, which the hint explains: the one set here, else
+  // the inherited one, else the default.
+  const effective =
+    !showAsPlaceholder && isScoreboardTiebreaker(value)
+      ? value
+      : isScoreboardTiebreaker(inheritedValue)
+        ? inheritedValue
+        : 'equal_rank';
+  const hintKey = TIEBREAKER_OPTIONS.find(
+    (option) => option.value === effective,
+  )?.descriptionKey;
 
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <Label className="text-[11px] font-semibold uppercase tracking-wider opacity-55">
-          {label}
-        </Label>
-        {showAsPlaceholder && inheritedSource && (
-          <InheritedBadge source={inheritedSource} />
-        )}
-      </div>
-      <p className="text-xs opacity-50 m-0 leading-normal">
-        {t('ioi.scoreboardTiebreaker.description')}
-      </p>
-
-      <Select value={selectedValue} onValueChange={(v) => onChange(v)}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder={inheritedDisplay ?? label} />
+    <ConfigField
+      field={field}
+      description={t('ioi.scoreboardTiebreaker.description')}
+      hint={hintKey ? t(hintKey) : undefined}
+    >
+      <Select
+        value={showAsPlaceholder ? '' : effective}
+        onValueChange={(v) => onChange(v)}
+      >
+        <SelectTrigger id={configFieldId(field.path)} className="w-full">
+          <SelectValue placeholder={field.unsetText} />
         </SelectTrigger>
         <SelectContent>
           {TIEBREAKER_OPTIONS.map((option) => (
@@ -87,21 +77,6 @@ export function ScoreboardTiebreakerSelector({
           ))}
         </SelectContent>
       </Select>
-
-      <p className="text-xs m-0 text-muted-foreground leading-normal">
-        {t(
-          TIEBREAKER_OPTIONS.find((option) => option.value === selectedValue)
-            ?.descriptionKey ??
-            'ioi.scoreboardTiebreaker.maxScoreTime.description',
-        )}
-      </p>
-      {inheritedSource && (
-        <InheritedAnnotation
-          source={inheritedSource}
-          value={String(inheritedValue ?? '')}
-          isOverride={!showAsPlaceholder}
-        />
-      )}
-    </div>
+    </ConfigField>
   );
 }

@@ -50,9 +50,9 @@ test('all submissions filter by contest, problem and user by name, and a bulk re
 
   await page.getByRole('button', { name: 'Rejudge', exact: true }).click();
   await page
-    .getByRole('button', { name: 'Select Matched', exact: true })
+    .getByRole('button', { name: 'Select matched', exact: true })
     .click();
-  await page.getByRole('button', { name: 'Bulk Rejudge' }).click();
+  await page.getByRole('button', { name: 'Bulk rejudge' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Rejudge 1 submission?');
   await expect(dialog).toContainText('replaces the current one');

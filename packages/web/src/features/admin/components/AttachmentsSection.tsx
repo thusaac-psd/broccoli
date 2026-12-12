@@ -325,7 +325,7 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
                 />
 
                 {/* Size */}
-                <span className="text-[10px] text-muted-foreground shrink-0 w-14 text-right">
+                <span className="text-2xs text-muted-foreground shrink-0 w-14 text-right">
                   {formatBytes(item.file.size)}
                 </span>
 

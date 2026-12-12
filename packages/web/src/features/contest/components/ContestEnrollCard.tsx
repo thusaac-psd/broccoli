@@ -47,7 +47,7 @@ export function ContestEnrollCard({
               style={{ backgroundColor: ACCENT }}
             />
             <span
-              className="text-[10px] font-semibold uppercase tracking-[0.15em]"
+              className="text-2xs font-semibold uppercase tracking-[0.15em]"
               style={{ color: ACCENT }}
             >
               {t('contests.enrollTitle')}

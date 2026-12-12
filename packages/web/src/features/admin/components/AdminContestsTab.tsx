@@ -53,10 +53,12 @@ import {
   SelectTrigger,
   SelectValue,
   Separator,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { formatKibibytes } from '@broccoli/web-sdk/utils';
+import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import {
   type QueryClient,
   useQuery,
@@ -797,14 +799,12 @@ export function ContestProblemsDialog({
           <div className="rounded-md border overflow-y-auto max-h-60">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b bg-muted/40">
-                  <th className="px-3 py-2 text-left font-medium text-foreground/80 w-16">
+                <tr className={TABLE_HEAD_ROW}>
+                  <th className={cn(TABLE_HEAD_CELL, 'w-16')}>
                     {t('admin.field.label')}
                   </th>
-                  <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                    {t('admin.field.title')}
-                  </th>
-                  <th className="px-3 py-2 text-right font-medium text-foreground/80 w-20" />
+                  <th className={TABLE_HEAD_CELL}>{t('admin.field.title')}</th>
+                  <th className={cn(TABLE_HEAD_CELL, 'text-right w-20')} />
                 </tr>
               </thead>
               <tbody>

@@ -247,7 +247,7 @@ function BoardView({
           )}
         </TabsList>
 
-        <TabsContent value="queue" className="mt-3">
+        <TabsContent value="queue">
           <QueueView
             board={board}
             room={room}
@@ -257,7 +257,7 @@ function BoardView({
             take={take}
           />
         </TabsContent>
-        <TabsContent value="mine" className="mt-3">
+        <TabsContent value="mine">
           <MineView
             board={board}
             problems={problems}
@@ -267,7 +267,7 @@ function BoardView({
           />
         </TabsContent>
         {counts.fetch > 0 && (
-          <TabsContent value="fetch" className="mt-3">
+          <TabsContent value="fetch">
             <FetchView
               board={board}
               problems={problems}
@@ -276,7 +276,7 @@ function BoardView({
             />
           </TabsContent>
         )}
-        <TabsContent value="desk" className="mt-3">
+        <TabsContent value="desk">
           <DeskPanel
             board={board}
             problems={problems}
@@ -286,7 +286,7 @@ function BoardView({
           />
         </TabsContent>
         {isManager && (
-          <TabsContent value="setup" className="mt-3">
+          <TabsContent value="setup">
             <SetupPanel board={board} />
           </TabsContent>
         )}

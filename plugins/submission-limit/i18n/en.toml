@@ -1,7 +1,7 @@
 # LimitRejection
 'submission-limit.result' = 'Result'
-'submission-limit.limitReached' = 'Limit Reached'
-'submission-limit.submissionLimitReached' = 'Submission Limit Reached'
+'submission-limit.limitReached' = 'Limit reached'
+'submission-limit.submissionLimitReached' = 'Submission limit reached'
 'submission-limit.allUsed' = 'You have used all available submissions for this task'
 'submission-limit.usedCount' = '{used} / {total} used'
 'submission-limit.zeroRemaining' = '0 remaining'

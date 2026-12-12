@@ -36,6 +36,8 @@ import {
   PaginatedList,
   QueryErrorState,
   QueryView,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
   Tabs,
   TabsContent,
   TabsList,
@@ -44,6 +46,7 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import {
   keepPreviousData,
   useQuery,
@@ -605,20 +608,12 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
         ) : (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b bg-muted/40">
-                <th className="px-3 py-2 text-left font-medium text-foreground/80 w-16">
-                  #
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('auth.username')}
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('auth.displayName')}
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('admin.field.role')}
-                </th>
-                <th className="px-3 py-2 text-right font-medium text-foreground/80 w-20" />
+              <tr className={TABLE_HEAD_ROW}>
+                <th className={cn(TABLE_HEAD_CELL, 'w-16')}>#</th>
+                <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                <th className={TABLE_HEAD_CELL}>{t('auth.displayName')}</th>
+                <th className={TABLE_HEAD_CELL}>{t('admin.field.role')}</th>
+                <th className={cn(TABLE_HEAD_CELL, 'text-right w-20')} />
               </tr>
             </thead>
             <tbody>
@@ -688,19 +683,11 @@ function PreviewUserTable({
       <div className="max-h-60 overflow-y-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b bg-muted/20">
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                #
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('auth.username')}
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('auth.displayName')}
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('admin.field.role')}
-              </th>
+            <tr className={TABLE_HEAD_ROW}>
+              <th className={TABLE_HEAD_CELL}>#</th>
+              <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('auth.displayName')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('admin.field.role')}</th>
             </tr>
           </thead>
           <tbody>
@@ -1020,14 +1007,12 @@ function BulkImportTab({
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/20">
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        {t('auth.username')}
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      <th className={TABLE_HEAD_CELL}>
                         {t('admin.field.password')}
                       </th>
                     </tr>
@@ -1147,14 +1132,12 @@ function BulkImportTab({
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/40">
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        {t('auth.username')}
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      <th className={TABLE_HEAD_CELL}>
                         {t('admin.field.password')}
                       </th>
                     </tr>
@@ -1186,14 +1169,10 @@ function BulkImportTab({
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/20">
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        #
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        {t('auth.username')}
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>#</th>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
                     </tr>
@@ -1246,14 +1225,12 @@ function RosterRowsTable({
             <div className="max-h-60 overflow-y-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b bg-muted/20">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                  <tr className={TABLE_HEAD_ROW}>
+                    <th className={TABLE_HEAD_CELL}>
                       {t('admin.csvEnroll.row')}
                     </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                    <th className={TABLE_HEAD_CELL}>
                       {t('admin.csvEnroll.note')}
                     </th>
                   </tr>
@@ -1995,13 +1972,13 @@ export function ManageParticipantsDialog({
                       {t('admin.participants.view.timeLog')}
                     </TabsTrigger>
                   </TabsList>
-                  <TabsContent value="participants" className="mt-4">
+                  <TabsContent value="participants">
                     <EnrolledTab
                       contest={contest}
                       toolbar={<ParticipantActions onPick={setAction} />}
                     />
                   </TabsContent>
-                  <TabsContent value="time" className="mt-4">
+                  <TabsContent value="time">
                     <TimeLogTab contestId={contest.id} />
                   </TabsContent>
                 </Tabs>

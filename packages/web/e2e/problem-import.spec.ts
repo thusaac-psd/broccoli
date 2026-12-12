@@ -207,7 +207,7 @@ test('the list offers no import when nothing reads packages', async ({
   await mockApi(page, 'admin');
   await page.goto('/problems');
   await expect(
-    page.getByRole('button', { name: 'Create Problem' }),
+    page.getByRole('button', { name: 'Create problem' }),
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'Import packages' })).toHaveCount(
     0,

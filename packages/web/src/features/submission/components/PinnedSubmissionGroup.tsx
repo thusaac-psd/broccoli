@@ -134,7 +134,7 @@ export function PinnedSubmissionGroup({ entries, linkBuilder }: Props) {
               }
             >
               <span
-                className="font-mono text-[11px] truncate"
+                className="font-mono text-2xs truncate"
                 title={row.workerId}
               >
                 {row.workerId}
@@ -147,27 +147,27 @@ export function PinnedSubmissionGroup({ entries, linkBuilder }: Props) {
                     {label}
                   </span>
                 ) : (
-                  <Badge variant={variant} className="text-[10px]">
+                  <Badge variant={variant} className="text-2xs">
                     {label}
                   </Badge>
                 )}
                 {(row.entry.status === 'error' ||
                   row.entry.status === 'rejected') && (
-                  <span className="text-rose-500 text-[10px]">
+                  <span className="text-rose-500 text-2xs">
                     {errorMessage(row.entry.error, t('toast.submission.error'))}
                   </span>
                 )}
               </div>
 
-              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-2xs text-muted-foreground tabular-nums">
                 {row.timeUsed != null
                   ? t('result.timeValue', { value: row.timeUsed })
                   : '—'}
               </span>
-              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-2xs text-muted-foreground tabular-nums">
                 {row.memoryUsed != null ? formatKibibytes(row.memoryUsed) : '—'}
               </span>
-              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-2xs text-muted-foreground tabular-nums">
                 {submissionId != null ? `#${submissionId}` : ''}
               </span>
             </div>

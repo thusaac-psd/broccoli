@@ -1,6 +1,7 @@
 import { serverNow } from '@broccoli/web-sdk/api';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, TABLE_HEAD_CELL, TABLE_HEAD_ROW } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 
 import type { FleetEntry } from '@/features/system/types';
 
@@ -38,28 +39,26 @@ export function WorkersTable({
   return (
     <div className="overflow-x-auto rounded-lg border bg-card">
       <table className="w-full text-sm">
-        <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-          <tr>
-            <th className="px-3 py-2 font-medium">
-              {t('ops.workers.col.machine')}
-            </th>
-            <th className="px-3 py-2 font-medium">
-              {t('ops.workers.col.state')}
-            </th>
-            <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">
+        <thead>
+          <tr className={TABLE_HEAD_ROW}>
+            <th className={TABLE_HEAD_CELL}>{t('ops.workers.col.machine')}</th>
+            <th className={TABLE_HEAD_CELL}>{t('ops.workers.col.state')}</th>
+            <th
+              className={cn(TABLE_HEAD_CELL, 'hidden text-right sm:table-cell')}
+            >
               {t('ops.workers.col.judging')}
             </th>
-            <th className="hidden px-3 py-2 font-medium md:table-cell">
+            <th className={cn(TABLE_HEAD_CELL, 'hidden md:table-cell')}>
               {t('ops.workers.col.version')}
             </th>
-            <th className="hidden px-3 py-2 font-medium lg:table-cell">
+            <th className={cn(TABLE_HEAD_CELL, 'hidden lg:table-cell')}>
               {t('ops.workers.col.uptime')}
             </th>
-            <th className="px-3 py-2 text-right font-medium">
+            <th className={cn(TABLE_HEAD_CELL, 'text-right')}>
               {t('ops.workers.col.heartbeat')}
             </th>
             {onForget && (
-              <th className="w-0 px-3 py-2">
+              <th className={cn(TABLE_HEAD_CELL, 'w-0')}>
                 <span className="sr-only">{t('ops.workers.forget')}</span>
               </th>
             )}

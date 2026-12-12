@@ -17,7 +17,9 @@ import {
   DialogTitle,
   QueryErrorState,
   Skeleton,
+  TABLE_HEAD_ROW,
 } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import {
   Globe,
@@ -76,12 +78,9 @@ function MiniTable({
     <div className="rounded-md border overflow-hidden">
       <table className="w-full text-xs">
         <thead>
-          <tr className="border-b bg-muted/40">
+          <tr className={cn(TABLE_HEAD_ROW, 'text-xs')}>
             {headers.map((h) => (
-              <th
-                key={h}
-                className="px-3 py-1.5 text-left font-medium text-foreground/80"
-              >
+              <th key={h} className="px-3 py-1.5 font-medium">
                 {h}
               </th>
             ))}
@@ -228,7 +227,7 @@ function SourceSection({
         </span>
       </div>
       {source.archive_hash && (
-        <p className="font-mono text-[11px] text-muted-foreground break-all">
+        <p className="font-mono text-2xs text-muted-foreground break-all">
           {t('plugins.archiveHash', { hash: source.archive_hash })}
         </p>
       )}

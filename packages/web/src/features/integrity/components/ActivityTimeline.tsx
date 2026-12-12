@@ -229,7 +229,7 @@ export function ActivityTimeline({
                         <div className="w-20 shrink-0 text-right sm:w-24">
                           <ClockTime at={row.at} className="text-xs" />
                           {contestStart !== null && (
-                            <div className="font-mono text-[10px] tabular-nums text-muted-foreground">
+                            <div className="font-mono text-2xs tabular-nums text-muted-foreground">
                               {contestOffset(row.at - contestStart)}
                             </div>
                           )}

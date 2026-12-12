@@ -275,10 +275,11 @@ export function UsersManagementTab() {
               className="h-8 w-44"
             />
             <Button
+              size="sm"
               className="ml-auto"
               onClick={() => setCreateDialogOpen(true)}
             >
-              <UserPlus className="mr-2 h-4 w-4" />
+              <UserPlus className="mr-1 h-4 w-4" />
               {t('users.create.title')}
             </Button>
           </>

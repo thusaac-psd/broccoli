@@ -139,10 +139,10 @@ function MarkdownBody({
             // neither.
             const isBlock = !!codeClassName || String(children).endsWith('\n');
             if (isBlock) {
-              return <code className="font-mono text-[13px]">{children}</code>;
+              return <code className="font-mono text-sm">{children}</code>;
             }
             return (
-              <code className="bg-muted text-foreground rounded px-1.5 py-0.5 text-[13px] font-mono">
+              <code className="bg-muted text-foreground rounded px-1.5 py-0.5 text-sm font-mono">
                 {children}
               </code>
             );

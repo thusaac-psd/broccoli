@@ -119,11 +119,11 @@ export function CooldownStatus({ submission, contestId, problemId }: Props) {
         />
 
         {isReady ? (
-          <span className="text-[13px] text-emerald-500 font-medium">
+          <span className="text-sm text-emerald-500 font-medium">
             {t('cooldown.ready')}
           </span>
         ) : (
-          <span className="font-mono tabular-nums text-[13px] text-amber-500 font-medium">
+          <span className="font-mono tabular-nums text-sm text-amber-500 font-medium">
             {t('cooldown.waitShort', { seconds: remaining })}
           </span>
         )}
@@ -139,7 +139,7 @@ export function CooldownStatus({ submission, contestId, problemId }: Props) {
         </div>
       )}
 
-      <div className="mt-2 text-[11px] text-muted-foreground">
+      <div className="mt-2 text-2xs text-muted-foreground">
         {t('cooldown.betweenSubmissions', { seconds: data.cooldown_seconds })}
         {sourceLabel && (
           <span className="ml-1 opacity-60">({sourceLabel})</span>

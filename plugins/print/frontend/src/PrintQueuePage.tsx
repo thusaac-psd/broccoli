@@ -495,7 +495,7 @@ export function PrintQueuePage() {
       value={value || 'all'}
       onValueChange={(v) => onChange(v === 'all' ? '' : v)}
     >
-      <SelectTrigger aria-label={label} className="h-7 w-32 text-xs">
+      <SelectTrigger aria-label={label} className="h-8 w-36">
         <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent>
@@ -632,7 +632,7 @@ export function PrintQueuePage() {
 
   return (
     <PageLayout pageId="print-queue" title={t('print.queue.title')}>
-      <Tabs defaultValue="jobs" className="space-y-3">
+      <Tabs defaultValue="jobs">
         <TabsList>
           <TabsTrigger value="jobs">{t('print.queue.tab.jobs')}</TabsTrigger>
           <TabsTrigger value="stations">

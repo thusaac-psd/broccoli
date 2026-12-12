@@ -42,7 +42,7 @@ under the same rules.
 
 ## Set up each problem on its editor page
 
-Edit Problem, in a problem's actions menu, opens the problem's editor, one
+Edit problem, in a problem's actions menu, opens the problem's editor, one
 page with everything the problem needs, in the order you fill it in:
 
 | Section | What it holds |

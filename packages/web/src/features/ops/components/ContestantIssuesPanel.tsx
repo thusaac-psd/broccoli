@@ -445,7 +445,7 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
               <p className="font-medium text-muted-foreground">
                 {t('ops.issues.detail.stack')}
               </p>
-              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[11px]">
+              <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-2xs">
                 {detail.stack}
               </pre>
             </div>
