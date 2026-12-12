@@ -200,7 +200,7 @@ function MenuGroupItems({
   );
 }
 
-function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
+function ContestProblemsGroup() {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { contestId: ctxContestId, contestTitle } = useContest();
@@ -288,17 +288,6 @@ function ContestProblemsGroup({ onHelp }: { onHelp: () => void }) {
               pathname={pathname}
               t={t}
             />
-            {/* Help sits with the contest, where a contestant looks: the
-              dialog takes a technical problem and points a question about a
-              problem to Q&A. */}
-            {user && !user.permissions.includes(CONTEST_MANAGE) && (
-              <SidebarMenuItem>
-                <SidebarMenuButton onClick={onHelp} tooltip={t('sidebar.help')}>
-                  <LifeBuoy />
-                  <span>{t('sidebar.help')}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            )}
             {/* Contestant pages a plugin adds; staff pages go in the Staff
               section's slot. */}
             <Slot
@@ -492,6 +481,31 @@ function PlatformGroup() {
   );
 }
 
+/**
+ * Help for a contestant in a contest: the dialog takes a technical problem
+ * and points a question about a problem to Q&A. It sits at the foot of the
+ * sidebar with the other controls, away from the contest's pages, so a
+ * contestant switching between those pages does not open it by mistake.
+ */
+function HelpItem({ onHelp }: { onHelp: () => void }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const { contestId: ctxContestId } = useContest();
+  const { pathname } = useLocation();
+  const inContest = /^\/contests\/\d+/.test(pathname) || !!ctxContestId;
+  if (!user || user.permissions.includes(CONTEST_MANAGE) || !inContest) {
+    return null;
+  }
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton onClick={onHelp} tooltip={t('sidebar.help')}>
+        <LifeBuoy />
+        <span>{t('sidebar.help')}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
 export function Sidebar() {
   const { t } = useTranslation();
   const { user, logout, isLoading, unreachable } = useAuth();
@@ -526,7 +540,7 @@ export function Sidebar() {
         <Slot name="sidebar.content.before" as="div" />
         <PlatformGroup />
 
-        <ContestProblemsGroup onHelp={() => setReportOpen(true)} />
+        <ContestProblemsGroup />
 
         <Slot name="sidebar.groups" as="div" />
 
@@ -536,6 +550,7 @@ export function Sidebar() {
       <SidebarFooter>
         <SidebarMenu>
           <Slot name="sidebar.footer" as={null} />
+          <HelpItem onHelp={() => setReportOpen(true)} />
           <LocaleSelector />
           <ThemeToggle />
           <SidebarMenuItem>
