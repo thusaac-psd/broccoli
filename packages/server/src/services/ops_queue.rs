@@ -28,6 +28,8 @@ pub struct Filter {
     /// A submission or code run id, or text matched anywhere in the
     /// contestant's username or display name or the problem's title.
     pub search: Option<String>,
+    /// Only the units of this problem.
+    pub problem_id: Option<i32>,
 }
 
 /// One unit of the queue, as stored.
@@ -85,7 +87,7 @@ pub struct Waiting {
 
 /// The union of both units' rows the search selects, each with the columns
 /// [`Row`] reads and its phase as `queued`. `$1` is the search pattern and
-/// `$2` the search as an id (either may be NULL).
+/// `$2` the search as an id, `$3` the problem (any may be NULL).
 fn units() -> String {
     let live = |alias: &str| {
         format!(
@@ -98,7 +100,7 @@ fn units() -> String {
         format!(
             "($1::text IS NULL OR us.username ILIKE $1 ESCAPE '\\' \
               OR us.display_name ILIKE $1 ESCAPE '\\' OR p.title ILIKE $1 ESCAPE '\\' \
-              OR {id} = $2::int)"
+              OR {id} = $2::int) AND ($3::int IS NULL OR p.id = $3)"
         )
     };
     format!(
@@ -161,7 +163,7 @@ pub async fn list(
                  FROM ({units}) x",
                 units = units(),
             ),
-            [pattern.clone().into(), id.into()],
+            [pattern.clone().into(), id.into(), filter.problem_id.into()],
         ))
         .await?
         .ok_or_else(|| DbErr::RecordNotFound("the queue counts".into()))?;
@@ -188,13 +190,14 @@ pub async fn list(
                  LEFT JOIN contest c ON c.id = x.contest_id \
                  LEFT JOIN contest_problem cp \
                         ON cp.contest_id = x.contest_id AND cp.problem_id = x.problem_id \
-                 WHERE x.queued = $3 \
-                 ORDER BY {order} LIMIT $4 OFFSET $5",
+                 WHERE x.queued = $4 \
+                 ORDER BY {order} LIMIT $5 OFFSET $6",
                 units = units(),
             ),
             [
                 pattern.into(),
                 id.into(),
+                filter.problem_id.into(),
                 queued.into(),
                 i64::try_from(limit).unwrap_or(i64::MAX).into(),
                 i64::try_from(offset).unwrap_or(i64::MAX).into(),

@@ -10,7 +10,7 @@ import {
   SUBMISSION_REJUDGE,
   SUBMISSION_VIEW_ALL,
 } from '@broccoli/web-sdk/permissions';
-import { getStatusLabel } from '@broccoli/web-sdk/submission';
+import { getStatusLabel, isTerminalStatus } from '@broccoli/web-sdk/submission';
 import {
   Button,
   EmptyState,
@@ -42,6 +42,7 @@ import type {
   ClientIssueKind,
 } from '@/features/system/types';
 
+import { queueHref } from '../ops-links';
 import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
@@ -325,15 +326,31 @@ function IssueRow({ issue }: { issue: ClientIssueEntry }) {
       canSeeSubmissions && {
         label: t('ops.issues.detail.lastSubmission'),
         value: issue.last_submission ? (
-          <Link
-            to={`/submissions/${issue.last_submission.id}`}
-            className="underline underline-offset-2"
-          >
-            {t('ops.issues.detail.lastSubmissionValue', {
-              id: issue.last_submission.id,
-              status: getStatusLabel(issue.last_submission.status, t),
-            })}
-          </Link>
+          <span className="inline-flex flex-wrap gap-x-2">
+            <Link
+              to={`/submissions/${issue.last_submission.id}`}
+              className="underline underline-offset-2"
+            >
+              {t('ops.issues.detail.lastSubmissionValue', {
+                id: issue.last_submission.id,
+                status: getStatusLabel(issue.last_submission.status, t),
+              })}
+            </Link>
+            {!isTerminalStatus(issue.last_submission.status) && (
+              <Link
+                to={queueHref({
+                  q: `#${issue.last_submission.id}`,
+                  phase:
+                    issue.last_submission.status === 'Queued'
+                      ? 'waiting'
+                      : 'running',
+                })}
+                className="text-primary underline underline-offset-2"
+              >
+                {t('ops.issues.detail.findInQueue')}
+              </Link>
+            )}
+          </span>
         ) : (
           t('ops.issues.detail.none')
         ),

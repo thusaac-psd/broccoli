@@ -1,7 +1,10 @@
 import { errorKind, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { SUBMISSION_REJUDGE } from '@broccoli/web-sdk/permissions';
+import {
+  SUBMISSION_REJUDGE,
+  SUBMISSION_VIEW_ALL,
+} from '@broccoli/web-sdk/permissions';
 import { Button, useConfirmDialog } from '@broccoli/web-sdk/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { PauseCircle } from 'lucide-react';
@@ -10,6 +13,8 @@ import { toast } from 'sonner';
 
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
 import type { JudgingHold } from '@/features/system/types';
+
+import { queueHref } from '../ops-links';
 
 /**
  * The judging holds in force, impossible to miss and to forget: shown on
@@ -30,6 +35,7 @@ export function HoldBanners({
   const queryClient = useQueryClient();
   const [confirm, confirmDialog] = useConfirmDialog();
   const canRelease = !!user?.permissions.includes(SUBMISSION_REJUDGE);
+  const canSeeQueue = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
 
   if (holds.length === 0) return null;
 
@@ -91,7 +97,14 @@ export function HoldBanners({
               </p>
             </div>
             <div className="flex shrink-0 gap-2">
-              {showOpsLink && (
+              {canSeeQueue && hold.waiting > 0 && (
+                <Button variant="ghost" size="sm" asChild>
+                  <Link to={queueHref({ problem: hold.problem_id })}>
+                    {t('ops.hold.viewWaiting')}
+                  </Link>
+                </Button>
+              )}
+              {showOpsLink && !(canSeeQueue && hold.waiting > 0) && (
                 <Button variant="ghost" size="sm" asChild>
                   <Link to="/admin/system">{t('ops.hold.openOps')}</Link>
                 </Button>

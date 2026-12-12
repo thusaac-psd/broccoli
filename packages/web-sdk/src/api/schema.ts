@@ -458,7 +458,7 @@ export interface paths {
     };
     /**
      * A server's or worker's recent log
-     * @description The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 1000). A node is asked only when this is called. Requires `system:admin` permission.
+     * @description The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 2000). A node is asked only when this is called. Requires `system:admin` permission.
      */
     get: operations['readNodeLogs'];
     put?: never;
@@ -498,7 +498,7 @@ export interface paths {
     };
     /**
      * The judgements and code runs waiting or being judged
-     * @description One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.
+     * @description One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title; `problem_id` keeps one problem's. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.
      */
     get: operations['listJudgingQueue'];
     put?: never;
@@ -10065,7 +10065,7 @@ export interface operations {
         q?: string;
         /** @description Only lines after this sequence number. */
         after?: number;
-        /** @description The latest this many matching lines; 300 by default, at most 1000. */
+        /** @description The latest this many matching lines; 300 by default, at most 2000. */
         limit?: number;
       };
       header?: never;
@@ -10169,6 +10169,8 @@ export interface operations {
          *     contestant's username or display name or the problem's title.
          */
         q?: string;
+        /** @description Only the entries of this problem. */
+        problem_id?: number;
         page?: number;
         /** @description 50 by default, at most 100. */
         per_page?: number;

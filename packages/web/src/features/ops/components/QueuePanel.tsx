@@ -6,16 +6,27 @@ import {
   useQueryState,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
+import {
+  SUBMISSION_VIEW_ALL,
+  SYSTEM_ADMIN,
+} from '@broccoli/web-sdk/permissions';
 import { getStatusLabel } from '@broccoli/web-sdk/submission';
 import { EmptyState, PaginatedList, QueryView } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowUpRight, CheckCircle2, Lock } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { ArrowUpRight, CheckCircle2, Lock, X } from 'lucide-react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { Link, useSearchParams } from 'react-router';
 
 import type { QueueEntry, QueuePhase } from '@/features/system/types';
 
+import type { LogNode } from '../log-node';
+import { logsHref } from '../ops-links';
 import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
@@ -41,13 +52,42 @@ export function QueuePanel() {
 
 function Queue() {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const [phase, setPhase] = useState<QueuePhase>('waiting');
+  // The filters live in the page's URL, so another tab, an alert or a hold
+  // links straight to what it is about, and a reload keeps them.
+  const [params, setParams] = useSearchParams();
+  const phase: QueuePhase =
+    params.get('phase') === 'running' ? 'running' : 'waiting';
+  const problem = positiveId(params.get('problem'));
+  const [search, setSearch] = useState(params.get('q') ?? '');
   const q = useDebounced(search.trim());
-  const [page, setPage] = useFilteredPage(JSON.stringify([q, phase]));
-  const query = useJudgingQueue({ q, phase, page });
+  const setParam = useCallback(
+    (key: string, value: string | null) =>
+      setParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (value) next.set(key, value);
+          else next.delete(key);
+          return next;
+        },
+        { replace: true, preventScrollReset: true },
+      ),
+    [setParams],
+  );
+  // Only a change of the search itself writes it: the tab being left drops
+  // it from the URL, and that must not write it back.
+  const written = useRef(q);
+  useEffect(() => {
+    if (written.current === q) return;
+    written.current = q;
+    setParam('q', q || null);
+  }, [q, setParam]);
+  const [page, setPage] = useFilteredPage(JSON.stringify([q, phase, problem]));
+  const query = useJudgingQueue({ q, phase, problem, page });
   const loaded = loadedData(useQueryState(query));
   usePageInRange(page, loaded?.pagination.total_pages, setPage);
+  const problemTitle = loaded?.entries.find(
+    (e) => e.problem_id === problem,
+  )?.problem_title;
 
   return (
     <div className="space-y-3">
@@ -60,16 +100,31 @@ function Queue() {
         <div className="flex flex-wrap gap-2">
           <Chip
             pressed={phase === 'waiting'}
-            onClick={() => setPhase('waiting')}
+            onClick={() => setParam('phase', null)}
             label={t('ops.queue.waiting')}
             figure={loaded ? String(loaded.waiting) : undefined}
           />
           <Chip
             pressed={phase === 'running'}
-            onClick={() => setPhase('running')}
+            onClick={() => setParam('phase', 'running')}
             label={t('ops.queue.running')}
             figure={loaded ? String(loaded.running) : undefined}
           />
+          {problem != null && (
+            <button
+              type="button"
+              onClick={() => setParam('problem', null)}
+              aria-label={t('ops.queue.clearProblem')}
+              className="inline-flex max-w-64 items-center gap-1 rounded-full border border-primary px-3 py-1 text-xs font-medium hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="truncate">
+                {t('ops.queue.problemFilter', {
+                  problem: problemTitle ?? `#${problem}`,
+                })}
+              </span>
+              <X className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            </button>
+          )}
         </div>
       </div>
       <QueryView
@@ -113,21 +168,34 @@ function Queue() {
   );
 }
 
+/** A positive whole number from a URL parameter, else none. */
+function positiveId(value: string | null): number | null {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 function useJudgingQueue(filter: {
   q: string;
   phase: QueuePhase;
+  problem: number | null;
   page: number;
 }) {
   const apiClient = useApiClient();
-  const { q, phase, page } = filter;
+  const { q, phase, problem, page } = filter;
   return useQuery({
-    queryKey: ['ops', 'queue', { q, phase, page }],
+    queryKey: ['ops', 'queue', { q, phase, problem, page }],
     refetchInterval: pollInterval(5_000),
     placeholderData: (previous) => previous,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/queue', {
         params: {
-          query: { q: q || undefined, phase, page, per_page: PAGE_SIZE },
+          query: {
+            q: q || undefined,
+            phase,
+            problem_id: problem ?? undefined,
+            page,
+            per_page: PAGE_SIZE,
+          },
         },
       });
       if (error) throw error;
@@ -207,9 +275,12 @@ function QueueRow({ entry: e }: { entry: QueueEntry }) {
           </span>
         )}
         {e.target_worker_id && (
-          <span className={`${TAG} font-mono text-muted-foreground`}>
+          <NodeLink
+            node={{ role: 'worker', id: e.target_worker_id }}
+            className={`${TAG} font-mono text-muted-foreground`}
+          >
             {t('ops.queue.pinned', { worker: e.target_worker_id })}
-          </span>
+          </NodeLink>
         )}
       </div>
       <div className="shrink-0 text-sm tabular-nums sm:w-40 sm:text-right">
@@ -223,9 +294,12 @@ function QueueRow({ entry: e }: { entry: QueueEntry }) {
               })}
         </p>
         {e.owner_server_id && (
-          <p className="truncate font-mono text-xs text-muted-foreground">
+          <NodeLink
+            node={{ role: 'server', id: e.owner_server_id }}
+            className="block truncate font-mono text-xs text-muted-foreground"
+          >
             {e.owner_server_id}
-          </p>
+          </NodeLink>
         )}
       </div>
       <div className="ml-auto shrink-0 text-right sm:ml-0 sm:w-16">
@@ -241,5 +315,32 @@ function QueueRow({ entry: e }: { entry: QueueEntry }) {
         )}
       </div>
     </li>
+  );
+}
+
+/** A server or worker named in a row: a link to its log for whoever may read
+ * logs, plain text for anyone else. */
+function NodeLink({
+  node,
+  className,
+  children,
+}: {
+  node: LogNode;
+  className: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  if (!user?.permissions.includes(SYSTEM_ADMIN)) {
+    return <span className={className}>{children}</span>;
+  }
+  return (
+    <Link
+      to={logsHref(node)}
+      title={t('ops.queue.openLog')}
+      className={`${className} hover:text-primary hover:underline`}
+    >
+      {children}
+    </Link>
   );
 }

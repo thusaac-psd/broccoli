@@ -30,8 +30,8 @@ pub const LINES: usize = 2_000;
 pub const BYTES: usize = 1024 * 1024;
 /// Bytes of one line kept; the rest is cut.
 pub const LINE_BYTES: usize = 4 * 1024;
-/// Lines one answer carries at most.
-pub const MAX_LIMIT: u32 = 1_000;
+/// Lines one answer carries at most: everything the ring holds.
+pub const MAX_LIMIT: u32 = LINES as u32;
 /// How long an answer waits in its reply key for the asker.
 pub const REPLY_TTL_SECS: u64 = 30;
 
@@ -366,7 +366,10 @@ mod tests {
         let page = ring.read(&query(MAX_LIMIT));
         assert_eq!(page.latest_seq, (LINES + 10) as u64);
         assert_eq!(page.oldest_seq, 11);
-        assert_eq!(page.lines.len(), MAX_LIMIT as usize);
+        assert_eq!(page.lines.len(), LINES);
+        assert!(!page.truncated, "the limit reaches every line held");
+        let page = ring.read(&query(100));
+        assert_eq!(page.lines.len(), 100);
         assert!(page.truncated);
         assert_eq!(
             page.lines.last().unwrap().text,

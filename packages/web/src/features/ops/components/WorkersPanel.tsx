@@ -25,7 +25,7 @@ import type {
 } from '@/features/system/types';
 
 import { STATE_DOT, STATE_LABEL } from '../fleet-state';
-import { logNodeParam } from '../log-node';
+import { logsHref } from '../ops-links';
 import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { SearchBox } from './OpsFilters';
@@ -171,10 +171,7 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
                 onForget={canForget ? forget : undefined}
                 logsHref={
                   canForget
-                    ? (entry) =>
-                        `?tab=logs&node=${encodeURIComponent(
-                          logNodeParam({ role: 'worker', id: entry.id }),
-                        )}`
+                    ? (entry) => logsHref({ role: 'worker', id: entry.id })
                     : undefined
                 }
               />

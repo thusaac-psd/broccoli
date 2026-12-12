@@ -1045,6 +1045,11 @@ mod queue {
         let res = app.get_with_token(&queue("q=held%20BACK"), &admin).await;
         assert_eq!(res.body["waiting"], 1, "{}", res.text);
         assert_eq!(res.body["running"], 0, "{}", res.text);
+        let res = app
+            .get_with_token(&queue(&format!("problem_id={held}")), &admin)
+            .await;
+        assert_eq!(res.body["waiting"], 1, "{}", res.text);
+        assert_eq!(res.body["entries"][0]["submission_id"], second);
         let res = app.get_with_token(&queue("q=nobody"), &admin).await;
         assert_eq!(res.body["waiting"], 0);
         assert!(res.body["entries"].as_array().unwrap().is_empty());

@@ -661,7 +661,7 @@ pub async fn list_system_errors(
     tag = "System",
     operation_id = "listJudgingQueue",
     summary = "The judgements and code runs waiting or being judged",
-    description = "One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.",
+    description = "One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title; `problem_id` keeps one problem's. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.",
     params(ListQueueParams),
     responses(
         (status = 200, description = "The judging queue", body = QueueResponse),
@@ -689,6 +689,7 @@ pub async fn list_judging_queue(
             QueuePhase::Running => Phase::Running,
         },
         search: params.q,
+        problem_id: params.problem_id,
     };
     let page =
         crate::services::ops_queue::list(&state.db, &filter, window.limit(), window.offset())
@@ -754,7 +755,7 @@ const LOG_DEFAULT_LIMIT: u32 = 300;
     tag = "System",
     operation_id = "readNodeLogs",
     summary = "A server's or worker's recent log",
-    description = "The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 1000). A node is asked only when this is called. Requires `system:admin` permission.",
+    description = "The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 2000). A node is asked only when this is called. Requires `system:admin` permission.",
     params(NodeLogsParams),
     responses(
         (status = 200, description = "The node's recent log", body = NodeLogsResponse),

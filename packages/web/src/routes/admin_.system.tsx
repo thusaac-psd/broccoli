@@ -39,6 +39,7 @@ import { QueuePanel } from '@/features/ops/components/QueuePanel';
 import { SystemErrorsPanel } from '@/features/ops/components/SystemErrorsPanel';
 import { TrendCharts } from '@/features/ops/components/TrendCharts';
 import { WorkersPanel } from '@/features/ops/components/WorkersPanel';
+import { logsHref, TAB_PARAMS } from '@/features/ops/ops-links';
 import { LiveUpdatesSwitch } from '@/features/system/components/LiveUpdatesSwitch';
 import { QueuesTable } from '@/features/system/components/QueuesTable';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
@@ -98,7 +99,9 @@ export default function OperationsPage() {
     const nextParams = new URLSearchParams(params);
     if (next === 'overview') nextParams.delete('tab');
     else nextParams.set('tab', next);
-    if (next !== 'logs') nextParams.delete('node');
+    for (const [owner, keys] of Object.entries(TAB_PARAMS)) {
+      if (owner !== next) for (const key of keys) nextParams.delete(key);
+    }
     setParams(nextParams, { replace: true, preventScrollReset: true });
   };
   const data =
@@ -291,6 +294,11 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
           <ServerReadinessList
             servers={data.servers}
             mixed={data.servers_mixed}
+            logsHref={
+              isSystemAdmin
+                ? (id) => logsHref({ role: 'server', id })
+                : undefined
+            }
           />
         </CardContent>
       </Card>

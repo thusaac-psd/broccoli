@@ -33,8 +33,10 @@ import { type LogNode, logNodeParam, parseLogNode } from '../log-node';
 import { useDebounced } from '../use-debounced';
 import { SearchBox } from './OpsFilters';
 
-/** Lines one read shows: the latest that match. */
+/** Lines one read shows at first: the latest that match. */
 const LIMIT = 500;
+/** Lines a node holds at most, all of which a reader can ask for. */
+const ALL = 2000;
 
 const LEVELS = ['all', 'info', 'warn', 'error'] as const;
 type LevelFilter = (typeof LEVELS)[number];
@@ -174,8 +176,9 @@ function NodeLog({
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
+  const [limit, setLimit] = useState(LIMIT);
   const query = useQuery({
-    queryKey: ['ops', 'logs', { node, level, q }],
+    queryKey: ['ops', 'logs', { node, level, q, limit }],
     // Only while someone reads along: the node answers from memory, and
     // nothing is asked of it once the reader pauses.
     refetchInterval: pollInterval(() => (following ? 5_000 : false)),
@@ -188,7 +191,7 @@ function NodeLog({
             node: node.id,
             level: level === 'all' ? undefined : level,
             q: q || undefined,
-            limit: LIMIT,
+            limit,
           },
         },
       });
@@ -209,8 +212,18 @@ function NodeLog({
           <div className="space-y-1.5">
             <LogLines lines={data.lines} following={following} />
             {loaded?.truncated && (
-              <p className="text-xs text-muted-foreground">
+              <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 {t('ops.logs.truncated', { count: data.lines.length })}
+                {limit < ALL && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="h-auto p-0 text-xs"
+                    onClick={() => setLimit(ALL)}
+                  >
+                    {t('ops.logs.showAll')}
+                  </Button>
+                )}
               </p>
             )}
           </div>

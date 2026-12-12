@@ -654,6 +654,8 @@ pub struct ListQueueParams {
     /// A submission or code run id, or text matched anywhere in the
     /// contestant's username or display name or the problem's title.
     pub q: Option<String>,
+    /// Only the entries of this problem.
+    pub problem_id: Option<i32>,
     pub page: Option<u64>,
     /// 50 by default, at most 100.
     pub per_page: Option<u64>,
@@ -743,7 +745,7 @@ pub struct NodeLogsParams {
     pub q: Option<String>,
     /// Only lines after this sequence number.
     pub after: Option<u64>,
-    /// The latest this many matching lines; 300 by default, at most 1000.
+    /// The latest this many matching lines; 300 by default, at most 2000.
     pub limit: Option<u32>,
 }
 
