@@ -9,7 +9,7 @@ pub struct Model {
     #[sea_orm(primary_key)]
     pub id: i32,
 
-    /// What the job imports ([`crate::services::import_job::Kind`]).
+    /// What the job imports: the `kind` tag of [`crate::services::import_job::Params`].
     #[sea_orm(column_type = "Text")]
     pub kind: String,
     /// What the request asked for, as [`crate::services::import_job::Params`].
