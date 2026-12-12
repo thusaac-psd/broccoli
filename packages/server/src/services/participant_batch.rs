@@ -4,9 +4,9 @@
 //! [`run`] resolves who a change reaches (usernames, user ids or the roster
 //! search), works out what it does to each of them, and, unless it is a
 //! preview, makes it in a bounded number of statements and records it in
-//! `participant_batch` with the change that reverses it. [`undo`] runs that
-//! recorded reverse change through the same path, so an undo is previewed
-//! and checked exactly like the change it reverses.
+//! `participant_batch` with the change that reverses it. [`undo_plan`] reads
+//! that recorded reverse change back as a plan for [`run`], so an undo is
+//! previewed and checked exactly like the change it reverses.
 //!
 //! Locks: a caller that applies a change holds the contest row first
 //! (`find_contest_for_update`); [`run`] then locks the participants' rows
