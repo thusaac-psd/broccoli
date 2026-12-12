@@ -2029,35 +2029,34 @@ fn contest_submission(user_id: i32, problem_id: i32, contest_id: i32) -> submiss
     }
 }
 
-/// A contest-wide change to a judging input counts on each problem of the
-/// contest, but leaves a submission to one of them free to go in while it
-/// is still open: the submission's foreign key only share-locks the problem
-/// row, which the count's row lock must not exclude, or one organiser's
-/// settings change would hold up every contestant's submit.
+/// A contest-wide change to a judging input (here the contest's type)
+/// counts on each problem of the contest, but leaves a submission to one of
+/// them free to go in while it is still open: the submission's foreign key
+/// only share-locks the problem row, which the count's row lock must not
+/// exclude, or one organiser's settings change would hold up every submit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_contest_wide_input_change_does_not_hold_up_submissions() {
     let (_pg, db) = crate::test_support::postgres().await;
     let (user_id, problem_id) = owner_ids(&db).await;
     let contest_id = typed_contest(&db, "beta").await;
     db.execute_unprepared(&format!(
-            "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
-             VALUES ({contest_id}, {problem_id}, 'A', 0); \
-             INSERT INTO plugin (id, is_enabled, governs) \
-             VALUES ('limits', true, '{{\"visibility\": false, \"contest_types\": [], \"problem_types\": [], \"checker_formats\": [], \"languages\": [], \"unchecked_problem_types\": [], \"hooks\": [], \"judging_inputs\": [\"limits\"], \"checker_languages\": [], \"practice_contest_types\": [], \"config_namespaces\": [], \"outside_contest\": []}}')"
-        ))
-        .await
-        .unwrap();
+        "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+         VALUES ({contest_id}, {problem_id}, 'A', 0)"
+    ))
+    .await
+    .unwrap();
     let before = inputs_version(&db, problem_id).await;
 
     let change = db.begin().await.unwrap();
     change
         .execute_unprepared(&format!(
-            "INSERT INTO plugin_config (scope, ref_id, namespace, config, position, updated_at) \
-             VALUES ('contest', '{contest_id}', 'limits:limits', '{{}}', 0, NOW())"
+            "UPDATE contest SET contest_type = 'alpha' WHERE id = {contest_id}"
         ))
         .await
         .unwrap();
 
+    // A practice submission to the problem: it needs no contest row, only
+    // the problem's.
     let insert = async {
         let txn = db.begin().await.unwrap();
         txn.execute_unprepared("SET LOCAL lock_timeout = '5s'")
