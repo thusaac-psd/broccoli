@@ -33,7 +33,7 @@
 'codelink-qualifier.table.credited' = '计分题数'
 'codelink-qualifier.table.time' = '晋级时间'
 'codelink-qualifier.export.username' = '用户名'
-'codelink-qualifier.export.displayName' = '显示名'
+'codelink-qualifier.export.displayName' = '显示名称'
 'codelink-qualifier.export.qualificationTime' = '晋级用时（秒）'
 'codelink-qualifier.export.problemStatus' = '{label} 状态'
 'codelink-qualifier.export.problemTime' = '{label} 用时（秒）'
