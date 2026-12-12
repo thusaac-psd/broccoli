@@ -25,13 +25,34 @@ A session ends when:
 | Event | Sessions ended |
 | --- | --- |
 | `POST /auth/logout` | The one the refresh cookie belongs to and the one the bearer token names |
-| A rotated refresh token is replayed past its grace window | That token's session |
+| A rotated refresh token is replayed after a successor was used, or past its grace window | That token's session |
 | An admin resets the password, grants or revokes one of the user's roles, or deletes the account | Every session of the user |
 
 Ending a session deletes all its refresh tokens with it, and every device code
 it approved that the CLI has not collected yet. The user's other sessions, in
 other browsers or the CLI, stay signed in. A client without a cookie, like the
 CLI, logs out by sending its access token.
+
+## Replaying a rotated refresh token
+
+Each refresh rotates the refresh token: the presented row is marked revoked and
+a successor is inserted. Contestants reach the server through VPNs, proxies
+and venue links that drop connections, so the response carrying the successor
+can be lost, and the client presents the old token again through its backoff,
+possibly minutes later. `services::auth_tokens::rotate_refresh_token` tells
+that apart from theft by whether any successor has been used:
+
+| The replayed token | Answer |
+| --- | --- |
+| No successor used, rotated less than 10 minutes ago, fewer than 5 replays answered | A sibling successor: the client stays signed in |
+| No successor used, rotated less than 10 minutes ago, 5 replays already answered | `401 TOKEN_INVALID`; the session goes on |
+| A successor was used, or rotated 10 minutes ago or more | Taken as stolen: the session ends |
+
+A client that received a successor uses it at its next renewal, within an
+access token's lifetime, so from then on a replay ends the session whatever
+the window. Nothing about a refresh depends on the client's address: a
+contestant whose VPN changes exit address between two refreshes stays signed
+in, and the change is recorded only as an activity event for review.
 
 ## Opening a session
 
