@@ -428,8 +428,12 @@ pub mod routes {
 
     pub const PROBLEM_PACKAGES: &str = "/api/v1/problem-packages";
 
-    pub fn problem_package(package: &str) -> String {
-        format!("/api/v1/problem-packages/{package}")
+    pub fn problem_package_preview(package: &str) -> String {
+        format!("/api/v1/problem-packages/{package}/preview")
+    }
+
+    pub fn import_job(id: i32) -> String {
+        format!("/api/v1/import-jobs/{id}")
     }
 
     pub fn problem_package_import(package: &str) -> String {
@@ -1079,6 +1083,7 @@ impl TestApp {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            import_jobs: Default::default(),
             live,
         });
         if !options.no_workers {
@@ -1364,7 +1369,28 @@ impl TestApp {
             .await
             .expect("Failed to send multipart upload request");
 
-        TestResponse::from_response(res).await
+        let started = TestResponse::from_response(res).await;
+        self.settle_import(started, token).await
+    }
+
+    /// What the import `started` (a request's answer) ends with: the answer
+    /// itself unless it started a job (202), else the job's once it ends
+    /// ([`TestResponse::of_import_job`]).
+    pub async fn settle_import(&self, started: TestResponse, token: &str) -> TestResponse {
+        if started.status != 202 {
+            return started;
+        }
+        let id = started.id();
+        self.state
+            .import_jobs
+            .ended(&self.state, id)
+            .await
+            .expect("the import job ends");
+        let job = self
+            .get_with_token(&format!("/api/v1/import-jobs/{id}"), token)
+            .await;
+        assert_eq!(job.status, 200, "{}", job.text);
+        TestResponse::of_import_job(&job.body)
     }
 
     pub async fn create_authenticated_user(&self, username: &str, password: &str) -> String {

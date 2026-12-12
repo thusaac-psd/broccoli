@@ -558,6 +558,7 @@ mod grants {
         "hook_event",
         "hook_event_delivery",
         "idempotency_key",
+        "import_job",
         "judging_hold",
         "plugin",
         "plugin_config",

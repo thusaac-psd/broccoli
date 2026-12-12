@@ -8,6 +8,7 @@ pub mod config_upload;
 pub mod contest;
 pub mod contest_activity;
 pub mod dlq;
+pub mod import_job;
 pub mod plugin;
 pub mod plugin_config;
 pub mod problem;

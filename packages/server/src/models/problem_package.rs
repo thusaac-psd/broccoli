@@ -109,6 +109,16 @@ pub struct PackagePreview {
     pub importable: bool,
 }
 
+/// How to preview a staged package again.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct PreviewPackageRequest {
+    /// The format to read it as (`<plugin_id>/<id>`); the first that
+    /// recognizes it when absent.
+    #[serde(default)]
+    #[schema(example = "my-formats/polygon")]
+    pub format: Option<String>,
+}
+
 /// How to import a staged package.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ImportPackageRequest {

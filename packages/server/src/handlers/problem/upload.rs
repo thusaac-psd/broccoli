@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 
 use axum::Json;
 use axum::extract::State;
@@ -19,13 +18,12 @@ use crate::extractors::auth::{Authorized, ProblemEdit};
 use crate::extractors::path::AppPath;
 use crate::models::problem::*;
 use crate::services::config_issues::ConfigChecker;
+use crate::services::import_job::{self, Progress};
 use crate::state::AppState;
-use crate::upload_limits::{
-    BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_BYTES, BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_MIB,
-    LARGE_UPLOAD_LIMIT_BYTES, LARGE_UPLOAD_LIMIT_MIB,
-};
+use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::filename::{is_sample_directory, split_dir_filename};
 use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
+use crate::utils::zip_unpack::{UnpackBudget, open_archive};
 
 use super::test_cases::{delete_test_cases, next_test_case_position, tc_to_list_item};
 use crate::extractors::query::AppQuery;
@@ -45,42 +43,89 @@ enum OnExistingLabel {
     tag = "Test Cases",
     operation_id = "uploadTestCases",
     summary = "Upload test cases from a ZIP file",
-    description = "Bulk-creates test cases from a ZIP archive. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits: 1 GB per file, 4 GB total. Body limit: 1 GB.",
+    description = "Checks that the upload is a ZIP archive, stores it and starts a job that bulk-creates test cases from it; poll the job (`GET /import-jobs/{id}`), which ends with a `test_cases` result or fails with the status and error the checks answer: 400 for an archive whose files do not pair up or unpack past the limits (VALIDATION_ERROR); 409 for a duplicate label under `abort` (CONFLICT), or a change that would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK). The test cases are written all or none. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits, counted as the files really unpack: 1 GB per file, 4 GB total. Body limit: 1 GB.",
     params(("id" = i32, Path, description = "Problem ID"), TestDataWriteQuery),
     request_body(content_type = "multipart/form-data", content = UploadTestCasesRequest),
     responses(
-        (status = 201, description = "Test cases uploaded", body = UploadTestCasesResponse),
-        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 202, description = "Stored; the test cases are written by a job", body = crate::models::import_job::ImportJobResponse),
+        (status = 400, description = "Not a ZIP archive, or invalid formats (VALIDATION_ERROR)", body = ErrorBody),
         (status = 413, description = "Request body over the endpoint's limit (PAYLOAD_TOO_LARGE)", body = ErrorBody),
         (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
         (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
         (status = 404, description = "Problem not found (NOT_FOUND)", body = ErrorBody),
-        (status = 409, description = "Duplicate label (abort) (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
     ),
     security(("jwt" = [])),
 )]
-#[instrument(skip(_auth, state, data), fields(problem_id))]
+#[instrument(skip(auth, state, data), fields(problem_id))]
 pub async fn upload_test_cases(
-    _auth: Authorized<ProblemEdit>,
+    auth: Authorized<ProblemEdit>,
     State(state): State<AppState>,
     AppPath(problem_id): AppPath<i32>,
     AppQuery(write): AppQuery<TestDataWriteQuery>,
     BaseMultipart { data, .. }: BaseMultipart<UploadTestCasesRequest, AppError>,
 ) -> Result<impl IntoResponse, AppError> {
-    if data.input_format.matches('*').count() != 1 || data.output_format.matches('*').count() != 1 {
+    check_formats(&data.input_format, &data.output_format)?;
+    let temp = data.file.contents;
+    let reopen = || {
+        temp.reopen()
+            .map_err(|e| AppError::Internal(format!("Failed to reopen the upload: {e}")))
+    };
+    let checked = reopen()?;
+    tokio::task::spawn_blocking(move || open_archive(checked).map(|_| ()))
+        .await
+        .map_err(|e| AppError::Internal(format!("ZIP checking task failed: {e}")))??;
+    let hash = import_job::store_archive(&state, reopen()?).await?;
+    let job = import_job::start(
+        &state,
+        auth.user_id,
+        &hash,
+        import_job::Params::TestCaseUpload {
+            problem_id,
+            input_format: data.input_format,
+            output_format: data.output_format,
+            strategy: data.strategy,
+            force: write.force,
+        },
+    )
+    .await?;
+    Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+fn check_formats(input_format: &str, output_format: &str) -> Result<(), AppError> {
+    if input_format.matches('*').count() != 1 || output_format.matches('*').count() != 1 {
         return Err(AppError::Validation(
             "Formats must contain exactly one '*' wildcard".into(),
         ));
     }
+    Ok(())
+}
 
+/// What an upload job was asked for.
+pub(crate) struct UploadChoices {
+    pub(crate) input_format: String,
+    pub(crate) output_format: String,
+    pub(crate) strategy: UploadTestCasesMergeStrategy,
+    pub(crate) force: bool,
+}
+
+/// Writes the test cases the ZIP `archive` holds to problem `problem_id`,
+/// all or none: an upload job's work.
+pub(crate) async fn upload(
+    state: &AppState,
+    problem_id: i32,
+    archive: std::fs::File,
+    choices: UploadChoices,
+    progress: &Progress,
+) -> Result<UploadTestCasesResponse, AppError> {
+    check_formats(&choices.input_format, &choices.output_format)?;
     // Unpacking is blocking file I/O and decompression: off the async
     // runtime, each entry into its own temporary file, so memory stays
     // bounded whatever the archive holds.
     let entries = {
-        let archive = data.file.contents;
-        let (input_format, output_format) = (data.input_format.clone(), data.output_format.clone());
+        let (input_format, output_format) =
+            (choices.input_format.clone(), choices.output_format.clone());
         tokio::task::spawn_blocking(move || {
-            parse_zip_test_cases(archive.as_file(), &input_format, &output_format)
+            parse_zip_test_cases(archive, &input_format, &output_format)
         })
         .await
         .map_err(|e| AppError::Internal(format!("ZIP unpacking task failed: {e}")))??
@@ -97,7 +142,7 @@ pub async fn upload_test_cases(
 
     // What an uploaded case does when its label already exists. `Replace`
     // first deletes every existing case, so no label can collide.
-    let on_existing_label = match data.strategy {
+    let on_existing_label = match choices.strategy {
         UploadTestCasesMergeStrategy::Replace => {
             delete_test_cases(txn, test_case::Column::ProblemId.eq(problem_id)).await?;
             None
@@ -121,6 +166,7 @@ pub async fn upload_test_cases(
         (0, Default::default())
     };
 
+    progress.set_total(entries.len() as u64);
     let mut affected = Vec::with_capacity(entries.len());
     let mut created_count = 0;
     let mut updated_count = 0;
@@ -128,6 +174,7 @@ pub async fn upload_test_cases(
     let now = state.clock.now();
 
     for entry in entries {
+        progress.advance();
         let score = auto_score_for_uploaded_entry(&entry, &auto_scores);
         let input_body = prepare_test_case_file(entry.input, &*state.blob_store).await?;
         let output_body = prepare_test_case_file(entry.expected_output, &*state.blob_store).await?;
@@ -181,19 +228,19 @@ pub async fn upload_test_cases(
             .ok_or_else(|| AppError::Validation("Position overflow".into()))?;
     }
 
-    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
-        .await?;
+    edit.commit(
+        &ConfigChecker::of(state),
+        crate::services::test_data::OnConfigBreak::forced(choices.force),
+    )
+    .await?;
 
     let test_cases: Vec<TestCaseListItem> = affected.into_iter().map(tc_to_list_item).collect();
 
-    Ok((
-        StatusCode::CREATED,
-        Json(UploadTestCasesResponse {
-            created: created_count,
-            updated: updated_count,
-            test_cases,
-        }),
-    ))
+    Ok(UploadTestCasesResponse {
+        created: created_count,
+        updated: updated_count,
+        test_cases,
+    })
 }
 
 pub fn upload_body_limit() -> usize {
@@ -243,10 +290,6 @@ fn auto_score_for_uploaded_entry(entry: &ZipTestEntry, scores: &HashMap<String, 
         scores.get(&entry.label).copied().unwrap_or(0)
     }
 }
-
-const MAX_DECOMPRESSED_FILE_SIZE: u64 = LARGE_UPLOAD_LIMIT_BYTES as u64;
-
-const MAX_TOTAL_DECOMPRESSED_SIZE: u64 = BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_BYTES;
 
 fn extract_label<'a>(filename: &'a str, format: &str) -> Option<&'a str> {
     let (prefix, suffix) = format.split_once('*')?;
@@ -303,16 +346,15 @@ fn classify_zip_entry<'a>(
 }
 
 fn parse_zip_test_cases(
-    archive: &std::fs::File,
+    archive: std::fs::File,
     input_format: &str,
     output_format: &str,
 ) -> Result<Vec<ZipTestEntry>, AppError> {
-    let mut archive = zip::ZipArchive::new(archive)
-        .map_err(|e| AppError::Validation(format!("Invalid ZIP archive: {e}")))?;
+    let mut archive = open_archive(archive)?;
+    let mut budget = UnpackBudget::default();
 
     let mut in_files: BTreeMap<String, (TestCaseFile, bool)> = BTreeMap::new();
     let mut ans_files: BTreeMap<String, TestCaseFile> = BTreeMap::new();
-    let mut total_decompressed: u64 = 0;
 
     for i in 0..archive.len() {
         let file = archive
@@ -341,21 +383,7 @@ fn parse_zip_test_cases(
 
         let mut body = tempfile::NamedTempFile::new()
             .map_err(|e| AppError::Internal(format!("Failed to create a temporary file: {e}")))?;
-        let size = std::io::copy(&mut file.take(MAX_DECOMPRESSED_FILE_SIZE + 1), &mut body)
-            .map_err(|e| AppError::Validation(format!("Failed to read '{name}': {e}")))?;
-
-        if size > MAX_DECOMPRESSED_FILE_SIZE {
-            return Err(AppError::Validation(format!(
-                "File '{name}' exceeds maximum decompressed size of {LARGE_UPLOAD_LIMIT_MIB}MB"
-            )));
-        }
-
-        total_decompressed += size;
-        if total_decompressed > MAX_TOTAL_DECOMPRESSED_SIZE {
-            return Err(AppError::Validation(format!(
-                "Total decompressed ZIP content exceeds {BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_MIB}MB limit"
-            )));
-        }
+        let size = budget.unpack(&name, file, &mut body, None)?;
         let content = TestCaseFile { file: body, size };
 
         match role {

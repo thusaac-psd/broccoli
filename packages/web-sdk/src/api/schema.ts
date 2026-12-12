@@ -2337,6 +2337,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/import-jobs/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get an import job
+     * @description An import the caller started (a problem package's preview or import, a ZIP of test cases): where it is, its progress, and once it ends its result or the status and error its request would have answered. Poll it until `status` is `done` or `failed`. A job is kept for a day after it ends. Only the user who started it sees it.
+     */
+    get: operations['getImportJob'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/p/{plugin_id}/{*path}': {
     parameters: {
       query?: never;
@@ -2436,7 +2456,7 @@ export interface paths {
     put?: never;
     /**
      * Stage a problem package and preview its import
-     * @description Stores a package's ZIP archive and reads it as the first format that recognizes it (or `format`): what it holds, how it would import, and notes on what was mapped how, what the problem would lack and what keeps it from importing. A package that no format recognizes is staged too, with a note saying so. Requires `problem:create` permission. Body limit: 1 GB.
+     * @description Checks that the upload is a ZIP archive within the size limits, stores it, and starts a job that reads it as the first format that recognizes it (or `format`). Poll the job (`GET /import-jobs/{id}`): it ends with a `package_preview` result saying what the package holds, how it would import, and notes on what was mapped how, what the problem would lack and what keeps it from importing. A package that no format recognizes previews too, with a note saying so. Requires `problem:create` permission. Body limit: 1 GB.
      */
     post: operations['stagePackage'];
     delete?: never;
@@ -2465,26 +2485,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/problem-packages/{package}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Preview a staged package's import
-     * @description Reads a staged package again, as `format` or the first format that recognizes it. Requires `problem:create` permission.
-     */
-    get: operations['previewPackage'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/problem-packages/{package}/import': {
     parameters: {
       query?: never;
@@ -2496,9 +2496,29 @@ export interface paths {
     put?: never;
     /**
      * Import a staged package as a new problem
-     * @description Reads the staged package as the preview did and creates the problem it holds: its statement, limits, test cases, attachments, files compiled with submissions, checker source and plugin settings, each through the same checks as its own route. Requires `problem:create` permission.
+     * @description Starts a job that reads the staged package as the preview did and creates the problem it holds: its statement, limits, test cases, attachments, files compiled with submissions, checker source and plugin settings, each through the same checks as its own route. The job ends with a `problem` result, or fails with the status and error the checks answer: 400 when the package cannot be imported or a field is invalid (VALIDATION_ERROR), or a plugin refuses a setting (INVALID_CONFIG); 404 when the staged package is gone (NOT_FOUND). The problem is created whole or not at all. Requires `problem:create` permission.
      */
     post: operations['importPackage'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problem-packages/{package}/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview a staged package's import again
+     * @description Starts a job that reads a staged package again, as `format` or the first format that recognizes it; it ends with a `package_preview` result. Requires `problem:create` permission.
+     */
+    post: operations['previewPackage'];
     delete?: never;
     options?: never;
     head?: never;
@@ -2905,7 +2925,7 @@ export interface paths {
     put?: never;
     /**
      * Upload test cases from a ZIP file
-     * @description Bulk-creates test cases from a ZIP archive. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits: 1 GB per file, 4 GB total. Body limit: 1 GB.
+     * @description Checks that the upload is a ZIP archive, stores it and starts a job that bulk-creates test cases from it; poll the job (`GET /import-jobs/{id}`), which ends with a `test_cases` result or fails with the status and error the checks answer: 400 for an archive whose files do not pair up or unpack past the limits (VALIDATION_ERROR); 409 for a duplicate label under `abort` (CONFLICT), or a change that would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK). The test cases are written all or none. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits, counted as the files really unpack: 1 GB per file, 4 GB total. Body limit: 1 GB.
      */
     post: operations['uploadTestCases'];
     delete?: never;
@@ -5733,6 +5753,55 @@ export interface components {
        */
       topic: string;
     };
+    /**
+     * @description Why a job failed: the HTTP status and error body its request would have
+     *     answered had it imported while the request waited.
+     */
+    ImportJobFailure: {
+      error: components['schemas']['ErrorBody'];
+      /**
+       * Format: int32
+       * @example 400
+       */
+      status: number;
+    };
+    /**
+     * @description How many of a running job's steps (files, test cases) are done; `total`
+     *     is 0 until the job knows it.
+     */
+    ImportJobProgress: {
+      /** Format: int64 */
+      done: number;
+      /** Format: int64 */
+      total: number;
+    };
+    /**
+     * @description An import running in the background. Poll it until `status` is `done`
+     *     or `failed`.
+     */
+    ImportJobResponse: {
+      /** Format: date-time */
+      created_at: string;
+      error?: components['schemas']['ImportJobFailure'] | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: int32 */
+      id: number;
+      /**
+       * @description What it imports: `package_preview`, `package_import` or
+       *     `test_case_upload`.
+       * @example package_import
+       */
+      kind: string;
+      progress: components['schemas']['ImportJobProgress'];
+      result?: components['schemas']['ImportResult'] | null;
+      status: components['schemas']['ImportJobStatus'];
+    };
+    /**
+     * @description Where an import job is.
+     * @enum {string}
+     */
+    ImportJobStatus: 'queued' | 'running' | 'done' | 'failed';
     /** @description How to import a staged package. */
     ImportPackageRequest: {
       /**
@@ -5753,6 +5822,23 @@ export interface components {
        */
       statement_language?: string | null;
     };
+    /** @description What a done job answers, by what it imported. */
+    ImportResult:
+      | {
+          /** @enum {string} */
+          kind: 'package_preview';
+          preview: components['schemas']['PackagePreview'];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'problem';
+          problem: components['schemas']['ProblemResponse'];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'test_cases';
+          upload: components['schemas']['UploadTestCasesResponse'];
+        };
     /**
      * @description A config its plugin finds something wrong with: a stored config it would
      *     no longer accept, or the defaults a namespace's `validate` function
@@ -6660,6 +6746,15 @@ export interface components {
       plugin_id: string;
       /** @example 1.2.0 */
       version: string;
+    };
+    /** @description How to preview a staged package again. */
+    PreviewPackageRequest: {
+      /**
+       * @description The format to read it as (`<plugin_id>/<id>`); the first that
+       *     recognizes it when absent.
+       * @example my-formats/polygon
+       */
+      format?: string | null;
     };
     /** @description Response to `POST /contests/{id}/prewarm`. */
     PrewarmResponse: {
@@ -16478,6 +16573,47 @@ export interface operations {
       };
     };
   };
+  getImportJob: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Import job ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The job */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportJobResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such job of the caller's (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   getPluginRequest: {
     parameters: {
       query?: never;
@@ -17470,13 +17606,13 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Staged */
-      201: {
+      /** @description Stored; the preview runs as a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['PackagePreview'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
       /** @description Not a ZIP archive, or one past the size limits (VALIDATION_ERROR) */
@@ -17555,12 +17691,9 @@ export interface operations {
       };
     };
   };
-  previewPackage: {
+  importPackage: {
     parameters: {
-      query?: {
-        /** @example my-formats/polygon */
-        format?: string;
-      };
+      query?: never;
       header?: never;
       path: {
         /** @description The staged package, as staging named it */
@@ -17568,24 +17701,19 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
-    responses: {
-      /** @description Preview */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['PackagePreview'];
-        };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ImportPackageRequest'];
       };
-      /** @description No such format (VALIDATION_ERROR) */
-      400: {
+    };
+    responses: {
+      /** @description The import runs as a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorBody'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -17617,7 +17745,7 @@ export interface operations {
       };
     };
   };
-  importPackage: {
+  previewPackage: {
     parameters: {
       query?: never;
       header?: never;
@@ -17629,26 +17757,17 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['ImportPackageRequest'];
+        'application/json': components['schemas']['PreviewPackageRequest'];
       };
     };
     responses: {
-      /** @description Problem created */
-      201: {
+      /** @description The preview runs as a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ProblemResponse'];
-        };
-      };
-      /** @description The package cannot be imported, or a field is invalid (VALIDATION_ERROR); a plugin refuses a setting (INVALID_CONFIG) */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -19469,16 +19588,16 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Test cases uploaded */
-      201: {
+      /** @description Stored; the test cases are written by a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['UploadTestCasesResponse'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
-      /** @description Validation error (VALIDATION_ERROR) */
+      /** @description Not a ZIP archive, or invalid formats (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -19507,15 +19626,6 @@ export interface operations {
       };
       /** @description Problem not found (NOT_FOUND) */
       404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Duplicate label (abort) (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
-      409: {
         headers: {
           [name: string]: unknown;
         };

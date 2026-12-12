@@ -70,10 +70,23 @@ async fn stage(app: &TestApp, token: &str, archive: Vec<u8>) -> Value {
         .send()
         .await
         .unwrap();
-    let status = res.status().as_u16();
-    let body: Value = res.json().await.unwrap();
-    assert_eq!(status, 201, "{body}");
-    body
+    let started = crate::common::TestResponse::from_response(res).await;
+    assert_eq!(started.status, 202, "{}", started.text);
+    let previewed = app.settle_import(started, token).await;
+    assert_eq!(previewed.status, 201, "{}", previewed.text);
+    previewed.body
+}
+
+/// Posts `body` to `path`, which starts an import job, and answers what
+/// the job ends with.
+async fn post_job(
+    app: &TestApp,
+    path: &str,
+    body: &Value,
+    token: &str,
+) -> crate::common::TestResponse {
+    let started = app.post_with_token(path, body, token).await;
+    app.settle_import(started, token).await
 }
 
 fn plan() -> Value {
@@ -185,19 +198,23 @@ async fn a_package_previews_then_imports_as_a_problem() {
     let package = preview["package"].as_str().unwrap().to_string();
 
     // Read again, it answers the same.
-    let again = app
-        .get_with_token(&routes::problem_package(&package), &admin)
-        .await;
-    assert_eq!(again.status, 200, "{}", again.text);
+    let again = post_job(
+        &app,
+        &routes::problem_package_preview(&package),
+        &json!({}),
+        &admin,
+    )
+    .await;
+    assert_eq!(again.status, 201, "{}", again.text);
     assert_eq!(again.body, preview);
 
-    let imported = app
-        .post_with_token(
-            &routes::problem_package_import(&package),
-            &json!({"statement_language": "en", "default_contest_type": "standard"}),
-            &admin,
-        )
-        .await;
+    let imported = post_job(
+        &app,
+        &routes::problem_package_import(&package),
+        &json!({"statement_language": "en", "default_contest_type": "standard"}),
+        &admin,
+    )
+    .await;
     assert_eq!(imported.status, 201, "{}", imported.text);
     let problem = &imported.body;
     let problem_id = problem["id"].as_i64().unwrap() as i32;
@@ -260,13 +277,13 @@ async fn a_package_previews_then_imports_as_a_problem() {
     assert_eq!(blob.len(), 64, "a content hash: {blob}");
 
     // The other statement's language picks its title and text.
-    let chinese = app
-        .post_with_token(
-            &routes::problem_package_import(&package),
-            &json!({"statement_language": "zh-CN", "default_contest_type": "standard"}),
-            &admin,
-        )
-        .await;
+    let chinese = post_job(
+        &app,
+        &routes::problem_package_import(&package),
+        &json!({"statement_language": "zh-CN", "default_contest_type": "standard"}),
+        &admin,
+    )
+    .await;
     assert_eq!(chinese.status, 201, "{}", chinese.text);
     assert_eq!(chinese.body["title"], "求和");
     assert_eq!(chinese.body["content"], "中文题面");
@@ -287,13 +304,13 @@ async fn a_package_missing_a_file_it_names_cannot_import() {
     assert_eq!(missing["level"], "error");
     assert_eq!(missing["params"]["path"], "tests/9.in");
 
-    let res = app
-        .post_with_token(
-            &routes::problem_package_import(preview["package"].as_str().unwrap()),
-            &json!({"default_contest_type": "standard"}),
-            &admin,
-        )
-        .await;
+    let res = post_job(
+        &app,
+        &routes::problem_package_import(preview["package"].as_str().unwrap()),
+        &json!({"default_contest_type": "standard"}),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 400, "{}", res.text);
 }
 
@@ -310,13 +327,13 @@ async fn a_setting_its_plugin_refuses_imports_nothing() {
     assert_eq!(preview["importable"], true, "{preview}");
     let before = app.get_with_token(routes::PROBLEMS, &admin).await.body["total"].clone();
 
-    let res = app
-        .post_with_token(
-            &routes::problem_package_import(preview["package"].as_str().unwrap()),
-            &json!({"default_contest_type": "standard"}),
-            &admin,
-        )
-        .await;
+    let res = post_job(
+        &app,
+        &routes::problem_package_import(preview["package"].as_str().unwrap()),
+        &json!({"default_contest_type": "standard"}),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 400, "{}", res.text);
     assert_eq!(res.body["code"], "VALIDATION_ERROR", "{}", res.text);
     let after = app.get_with_token(routes::PROBLEMS, &admin).await.body["total"].clone();
@@ -381,15 +398,20 @@ async fn only_a_problem_creator_stages_packages_and_only_zip_archives() {
         .unwrap();
     assert_eq!(res.status().as_u16(), 400);
 
-    let res = app
-        .get_with_token(&routes::problem_package(&"0".repeat(64)), &admin)
-        .await;
+    let res = post_job(
+        &app,
+        &routes::problem_package_preview(&"0".repeat(64)),
+        &json!({}),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 404, "{}", res.text);
 }
 
 /// Imports `preview`'s package with no choices but the practice rules.
 async fn import(app: &TestApp, token: &str, preview: &Value) -> crate::common::TestResponse {
-    app.post_with_token(
+    post_job(
+        app,
         &routes::problem_package_import(preview["package"].as_str().unwrap()),
         &json!({"default_contest_type": "standard"}),
         token,
@@ -408,21 +430,33 @@ async fn a_staged_package_is_only_its_stager_s() {
 
     // Another setter cannot read or import it by its name, nor any stored
     // archive by its bare content hash.
-    let res = app
-        .get_with_token(&routes::problem_package(name), &other)
-        .await;
+    let res = post_job(
+        &app,
+        &routes::problem_package_preview(name),
+        &json!({}),
+        &other,
+    )
+    .await;
     assert_eq!(res.status, 404, "{}", res.text);
     assert_eq!(import(&app, &other, &preview).await.status, 404);
     let hash = name.split('.').next().unwrap();
-    let res = app
-        .get_with_token(&routes::problem_package(hash), &admin)
-        .await;
+    let res = post_job(
+        &app,
+        &routes::problem_package_preview(hash),
+        &json!({}),
+        &admin,
+    )
+    .await;
     assert_eq!(res.status, 404, "{}", res.text);
 
-    let res = app
-        .get_with_token(&routes::problem_package(name), &admin)
-        .await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    let res = post_job(
+        &app,
+        &routes::problem_package_preview(name),
+        &json!({}),
+        &admin,
+    )
+    .await;
+    assert_eq!(res.status, 201, "{}", res.text);
 }
 
 #[tokio::test]

@@ -583,4 +583,33 @@ impl TestResponse {
             .as_i64()
             .expect("response body should contain 'id'") as i32
     }
+
+    /// The answer the import job `job` (a `GET /import-jobs/{id}` body that
+    /// has ended) gives, in the shape its request gave before imports ran
+    /// as jobs: 201 with its result's payload when done, the recorded status
+    /// and error body when failed.
+    pub fn of_import_job(job: &Value) -> Self {
+        let (status, body) = match job["status"].as_str() {
+            Some("done") => {
+                let result = job["result"].as_object().expect("a done job has a result");
+                let payload = result
+                    .iter()
+                    .find(|(key, _)| key.as_str() != "kind")
+                    .map(|(_, value)| value.clone())
+                    .expect("a result holds its payload");
+                (201, payload)
+            }
+            Some("failed") => (
+                job["error"]["status"].as_u64().expect("a failure's status") as u16,
+                job["error"]["error"].clone(),
+            ),
+            other => panic!("import job has not ended ({other:?}): {job}"),
+        };
+        Self {
+            status,
+            headers: Default::default(),
+            text: body.to_string(),
+            body,
+        }
+    }
 }

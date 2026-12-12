@@ -70,6 +70,7 @@ import {
 } from '@/features/problem-import/package-import';
 import { PackageDetail } from '@/features/problem-import/PackageDetail';
 import { PackageTable } from '@/features/problem-import/PackageTable';
+import { awaitImportJob } from '@/lib/import-job';
 
 /** One package the setter added, and what has happened to it. */
 export interface PackageEntry {
@@ -394,7 +395,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       statement_language: languageOf(entry),
       default_contest_type: contestType!,
     };
-    const result = await sendIdempotent(
+    const started = await sendIdempotent(
       { package: preview.package, body },
       (key) =>
         apiClient.POST('/problem-packages/{package}/import', {
@@ -403,6 +404,9 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
           body,
         }),
     );
+    // The import runs as a job; its answer is the job's once it ends. A
+    // replayed request answers the same job, so a retry never imports twice.
+    const result = await awaitImportJob(apiClient, started, 'problem');
     const outcome = result.error ? idempotencyOutcome(result.error) : null;
     if (
       outcome === 'outcome-unknown' ||
@@ -434,7 +438,7 @@ function ImportWorkspace({ contestId }: { contestId?: number }) {
       return undefined;
     }
     if (!result.data) return undefined;
-    const problemId = result.data.id;
+    const problemId = result.data.problem.id;
     let warning: string | undefined;
     if (contestId) {
       const attached = await attachToContest(

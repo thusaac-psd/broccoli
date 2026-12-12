@@ -177,6 +177,7 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
     ("hook_event", "hook deliveries"),
     ("hook_event_delivery", "hook deliveries"),
     ("idempotency_key", "request replay"),
+    ("import_job", "problem and test case imports in progress"),
     (
         "judging_hold",
         "a live switch that pauses judging; nothing once the contest is over",

@@ -380,6 +380,7 @@ impl ServerRuntime {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            import_jobs: Default::default(),
             live,
         });
 
@@ -463,6 +464,7 @@ impl ServerRuntime {
             .await
             .with_context(|| format!("Server runtime error at http://{}", self.addr));
         self.dispatcher.shutdown().await;
+        crate::services::import_job::interrupt_own(&self.state).await;
         // From here on, plugin calls are refused (a clean error, not a call
         // that outlives the runtime).
         let gate = self.state.plugins.call_gate().cloned();

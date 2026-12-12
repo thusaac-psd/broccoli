@@ -27,6 +27,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
         .nest("/code-runs", code_run_routes())
         .nest("/dlq", dlq_routes())
         .nest("/archives", archive_routes())
+        .nest("/import-jobs", import_job_routes())
         .nest("/telemetry", telemetry_routes())
 }
 
@@ -39,6 +40,10 @@ fn archive_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::archive::delete_archive))
         .routes(routes!(handlers::archive::create_archive_download))
         .routes(routes!(handlers::archive::download_archive))
+}
+
+fn import_job_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(handlers::import_job::get_import_job))
 }
 
 fn telemetry_routes() -> OpenApiRouter<AppState> {

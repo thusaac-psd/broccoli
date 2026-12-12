@@ -37,22 +37,24 @@ async fn stage(app: &E2eTestApp, token: &str, archive: Vec<u8>) -> Value {
         .send()
         .await
         .unwrap();
-    let status = res.status().as_u16();
-    let body: Value = res.json().await.unwrap();
-    assert_eq!(status, 201, "{body}");
-    body
+    let started = test_support::TestResponse::from_response(res).await;
+    assert_eq!(started.status, 202, "{}", started.text);
+    let previewed = app.settle_import(started, token).await;
+    assert_eq!(previewed.status, 201, "{}", previewed.text);
+    previewed.body
 }
 
 /// The problem `preview`'s package imports as, which must be ready to judge.
 async fn import(app: &E2eTestApp, token: &str, preview: &Value) -> Value {
     assert_eq!(preview["importable"], true, "{preview}");
-    let res = app
+    let started = app
         .post_with_token(
             &routes::problem_package_import(preview["package"].as_str().unwrap()),
             &json!({"default_contest_type": "icpc"}),
             token,
         )
         .await;
+    let res = app.settle_import(started, token).await;
     assert_eq!(res.status, 201, "{}", res.text);
     let id = res.body["id"].as_i64().unwrap() as i32;
     let readiness = app
@@ -199,13 +201,14 @@ async fn a_polygon_interactor_is_refused_until_it_is_ported() {
         note_keys(&preview).contains(&"problem-importers.note.interactorProtocol".to_string()),
         "{preview}"
     );
-    let res = app
+    let started = app
         .post_with_token(
             &routes::problem_package_import(preview["package"].as_str().unwrap()),
             &json!({"default_contest_type": "icpc"}),
             &token,
         )
         .await;
+    let res = app.settle_import(started, &token).await;
     assert_eq!(res.status, 400, "{}", res.text);
 }
 
