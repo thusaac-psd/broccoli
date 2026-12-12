@@ -208,6 +208,12 @@ impl WorkerRuntime {
         // local file cache ahead of the opening burst. Independent of judging,
         // but warms through the executor's own cacher.
         let warm_handle = crate::warm::spawn(&config, operation.file_cacher(), clock.clone());
+        // This worker's recent log, read by the ops page through a server.
+        common::node_logs::spawn_listener(
+            redis::Client::open(config.mq.url.as_str()).context("Invalid MQ URL")?,
+            common::liveness::NodeRole::Worker,
+            config.worker.id.clone(),
+        );
 
         let operation = Arc::new(operation);
         let executor: Arc<dyn Executor> = operation.clone();

@@ -196,3 +196,49 @@ async fn a_worker_user_runs_a_worker_and_writes_nothing_only_servers_write() {
         "administration"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_worker_user_answers_log_queries_for_itself_only() {
+    let (_container, url) = common::test_util::redis().await;
+    let mut admin = conn(&url).await;
+    create_user(
+        &mut admin,
+        "lab-pc-1",
+        &mq::acl::worker(BASE, Some("lab-pc-1")),
+    )
+    .await;
+    let worker_url = url.replacen("redis://", "redis://lab-pc-1:secret@", 1);
+    let client = redis::Client::open(worker_url.as_str()).unwrap();
+
+    // It listens on its own channel, never another worker's.
+    let mut own = client.get_async_pubsub().await.unwrap();
+    own.subscribe(common::node_logs::channel(NodeRole::Worker, "lab-pc-1"))
+        .await
+        .unwrap();
+    let mut other = client.get_async_pubsub().await.unwrap();
+    let denied = other
+        .subscribe(common::node_logs::channel(NodeRole::Worker, "lab-pc-2"))
+        .await;
+    assert!(denied.is_err(), "another worker's channel");
+
+    // It writes an answer and reads none, not even another worker's.
+    let mut w = conn(&worker_url).await;
+    let key = common::node_logs::reply_key("r1");
+    redis::cmd("SET")
+        .arg(&key)
+        .arg("{}")
+        .arg("EX")
+        .arg(30)
+        .query_async::<()>(&mut w)
+        .await
+        .unwrap();
+    assert!(
+        refused(
+            redis::cmd("GET")
+                .arg(&key)
+                .query_async::<Option<String>>(&mut w)
+                .await
+        ),
+        "a reply"
+    );
+}

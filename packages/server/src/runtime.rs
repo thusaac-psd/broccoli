@@ -122,6 +122,12 @@ impl ServerRuntime {
             .context("Failed to read the database clock")?;
         // Workers reach no database: they read this clock through Redis.
         if let Some(client) = redis_client.as_deref() {
+            // This server's recent log, read by the ops page from any server.
+            common::node_logs::spawn_listener(
+                client.clone(),
+                common::liveness::NodeRole::Server,
+                server_id.clone(),
+            );
             clock.relay(
                 client.clone(),
                 common::clock::relay_key(&app_config.mq.operation_queue_name),
