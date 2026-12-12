@@ -126,3 +126,13 @@ test('issues the server did not take are given back, ahead of newer ones and wit
   t.giveBack(Array.from({ length: PENDING_LIMIT + 5 }, () => unsent[0]!));
   assert.equal(t.takePending().length, PENDING_LIMIT);
 });
+
+test('a minor error is a step of a report, never a crash sent to operators', () => {
+  const t = new ClientIssueTracker();
+  t.erredMinor('Script error.', 0);
+  assert.equal(t.takePending().length, 0);
+  assert.deepEqual(
+    t.steps(1000).map((s) => [s.kind, s.label]),
+    [['crash', 'Script error.']],
+  );
+});

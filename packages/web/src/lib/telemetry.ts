@@ -3,19 +3,31 @@ import { clientIssues } from '@/features/ops/client-issue-store';
 
 const TELEMETRY_BASE = `${appConfig.api.baseUrl}/telemetry`;
 
-export function reportError(error: {
-  message: string;
-  stack?: string;
-  url?: string;
-  requestId?: string;
-}) {
-  // Signed in, operators see it too, with who it hit (`ClientIssueWatcher`).
-  clientIssues.crashed(
-    error.message,
-    error.stack,
-    window.location.pathname,
-    performance.now(),
-  );
+/**
+ * Logs an error on the server. A crash is also raised to operators; a
+ * `minor` error (`classifyWindowError`, `classifyRejection`) is only kept
+ * as a step of what led up to a user's own report.
+ */
+export function reportError(
+  error: {
+    message: string;
+    stack?: string;
+    url?: string;
+    requestId?: string;
+  },
+  severity: 'crash' | 'minor' = 'crash',
+) {
+  if (severity === 'crash') {
+    // Signed in, operators see it too, with who it hit (`ClientIssueWatcher`).
+    clientIssues.crashed(
+      error.message,
+      error.stack,
+      window.location.pathname,
+      performance.now(),
+    );
+  } else {
+    clientIssues.erredMinor(error.message, performance.now());
+  }
   const body = JSON.stringify({
     message: error.message,
     stack: error.stack,
