@@ -38,11 +38,13 @@ default of 1 second and 256 MB applies.
 The card lists what needs your attention.
 
 - An error means the package cannot import as it is, for example a test
-  without an answer or an interactive ICPC problem.
-- A warning means it imports, but something works differently here. A custom
-  checker written for another system is the common case. The problem imports
-  with the `testlib` checker format and no source, and the problem editor's
-  readiness panel reminds you to add one.
+  without an answer, an interactive ICPC problem, or a checker or interactor
+  written for another system (a Kattis output validator, a CMS checker, a
+  Polygon interactor, or a checker in a language other than C or C++). Such a
+  problem could not judge anything until it was ported, so port it to testlib
+  and import the package again.
+- A warning means it imports, but something works differently here, such as a
+  missing time limit that falls back to the default.
 
 Show details lists the test groups and their points, the checker source, the
 files compiled with solutions, the attachments and the plugin settings the
@@ -81,12 +83,12 @@ its editor.
 | A testlib checker (Polygon) | The `testlib` checker format with the checker and `testlib.h` as its source |
 | No checker | `tokens` for Polygon and CMS, `tokens-case-insensitive` for ICPC unless the problem is case sensitive |
 | ICPC float tolerances | `tokens-float` with the tolerances in the standard checkers' settings |
-| An interactor or CMS manager | The `communication` problem type with the manager compiled from the package |
+| A CMS manager | The `communication` problem type with the manager compiled from the package |
 | Graders, stubs and their headers | Additional files compiled with solutions |
 | Statements in LaTeX or Markdown | Markdown statements, with their images as attachments |
 | A PDF statement only | The PDF as an attachment, linked from the statement |
 
 A Polygon interactor is written for testlib, while a manager here reads the
 test on standard input, talks over the channels it gets as arguments and prints
-a score from 0 to 1. Such a problem imports with a warning, and its interactor
-needs adapting in the editor.
+a score from 0 to 1. A package with one does not import until its interactor is
+ported to that protocol.

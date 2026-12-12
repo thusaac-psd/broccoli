@@ -174,9 +174,9 @@ fn read_validator(
         });
     if custom {
         plan.checker_format = Some(stack::TESTLIB.into());
-        plan.notes.push(warning(
+        plan.notes.push(error(
             "customValidator",
-            "The package's output validator follows the Kattis protocol, which testlib checkers do not; port it to a testlib checker in the editor",
+            "The package's output validator follows the Kattis protocol, which testlib checkers do not; port it to a testlib checker and import the package again",
         ));
         return;
     }
@@ -709,6 +709,21 @@ mod tests {
         assert!(
             keys.contains(&"problem-importers.note.ansFilesMissing"),
             "{keys:?}"
+        );
+    }
+
+    #[test]
+    fn a_kattis_output_validator_is_an_error() {
+        let mut files = package("name: A\nvalidation: custom\n");
+        files.push(("output_validators/check/check.cpp", "int main() {}\n"));
+        let plan = analyze(&input(&files));
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.key == "problem-importers.note.customValidator"
+                    && n.level == PackageNoteLevel::Error),
+            "{:?}",
+            plan.notes
         );
     }
 
