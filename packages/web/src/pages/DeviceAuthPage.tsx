@@ -372,7 +372,7 @@ export function DeviceAuthPage() {
                   {permissions.map((p) => (
                     <span
                       key={p}
-                      className="rounded-full border border-border/60 bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
+                      className="rounded-full border border-border/60 bg-muted px-2 py-0.5 font-mono text-2xs text-muted-foreground"
                     >
                       {p}
                     </span>
@@ -602,7 +602,7 @@ export function DeviceAuthPage() {
           className="mt-5 flex items-center justify-center gap-2 text-center"
           style={{ animation: 'fade-up 0.6s ease-out 0.3s both' }}
         >
-          <div className="flex items-center gap-1.5 rounded-full border border-border/40 bg-card/50 px-3 py-1.5 font-mono text-[11px] text-muted-foreground">
+          <div className="flex items-center gap-1.5 rounded-full border border-border/40 bg-card/50 px-3 py-1.5 font-mono text-2xs text-muted-foreground">
             <span className="text-primary">$</span>
             <span>{CLI_LOGIN}</span>
             <span

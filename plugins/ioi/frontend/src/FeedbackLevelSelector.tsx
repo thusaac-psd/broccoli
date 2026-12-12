@@ -1,8 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedAnnotation, InheritedBadge } from '@broccoli/web-sdk/slot';
+import { ConfigField, configFieldId } from '@broccoli/web-sdk/slot';
 import {
-  Label,
   Select,
   SelectContent,
   SelectItem,
@@ -26,16 +25,8 @@ const FEEDBACK_OPTIONS: ReadonlyArray<{
   { value: 'none', labelKey: 'ioi.contestInfo.feedback.none' },
 ];
 
-export function FeedbackLevelSelector({
-  value,
-  label,
-  description,
-  onChange,
-  formValues,
-  showAsPlaceholder,
-  inheritedValue,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+export function FeedbackLevelSelector(field: ConfigFieldSlotProps) {
+  const { value, onChange, formValues, showAsPlaceholder } = field;
   const { t } = useTranslation();
   const tokenMode = getConfiguredTokenMode(formValues);
   const tokenEnabled = tokenMode !== 'none';
@@ -45,28 +36,18 @@ export function FeedbackLevelSelector({
         FEEDBACK_OPTIONS.some((option) => option.value === value)
       ? value
       : 'full';
-  const inheritedDisplay =
-    showAsPlaceholder && typeof inheritedValue === 'string'
-      ? inheritedValue
-      : undefined;
-
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-2">
-        <Label className="text-[11px] font-semibold uppercase tracking-wider opacity-55">
-          {label}
-        </Label>
-        {showAsPlaceholder && inheritedSource && (
-          <InheritedBadge source={inheritedSource} />
-        )}
-      </div>
-      {description && (
-        <p className="text-xs opacity-50 m-0 leading-normal">{description}</p>
-      )}
-
-      <Select value={selectedValue} onValueChange={(v) => onChange(v)}>
-        <SelectTrigger aria-label={label}>
-          <SelectValue placeholder={inheritedDisplay ?? label} />
+    <ConfigField
+      field={field}
+      hint={
+        tokenEnabled
+          ? t('ioi.feedbackLevel.tokenEnabledHint')
+          : t('ioi.feedbackLevel.tokenDisabledHint')
+      }
+    >
+      <Select value={selectedValue ?? ''} onValueChange={(v) => onChange(v)}>
+        <SelectTrigger id={configFieldId(field.path)} className="w-full">
+          <SelectValue placeholder={field.unsetText} />
         </SelectTrigger>
         <SelectContent>
           {FEEDBACK_OPTIONS.map((option) => (
@@ -76,19 +57,6 @@ export function FeedbackLevelSelector({
           ))}
         </SelectContent>
       </Select>
-
-      <p className="text-xs m-0 text-muted-foreground leading-normal">
-        {tokenEnabled
-          ? t('ioi.feedbackLevel.tokenEnabledHint')
-          : t('ioi.feedbackLevel.tokenDisabledHint')}
-      </p>
-      {inheritedSource && (
-        <InheritedAnnotation
-          source={inheritedSource}
-          value={String(inheritedValue ?? '')}
-          isOverride={!showAsPlaceholder}
-        />
-      )}
-    </div>
+    </ConfigField>
   );
 }

@@ -213,14 +213,15 @@ or the plugin is free, and `broccoli status` shows the verdict then. A remote
 broccoli submit sol.cpp -c "Spring Round" -p A -w
 ```
 
-After your first submit in a folder, Broccoli remembers the contest, problem, and
-language in a small `.broccoli` file, so you can repeat with just the file name.
-If the file is named for another problem in the contest, such as `b.cpp` when
-the `.broccoli` file points at A, Broccoli stops and asks you to pass `-p`
-rather than submit it to the wrong problem.
+After your first submit in a folder, Broccoli remembers the contest and language
+in a small `.broccoli` file, and prints the contest's title each time it uses
+it. It never remembers the problem, so a solution cannot go to the last problem
+by mistake. Name the file for its problem, such as `c.cpp` for problem C, and
+Broccoli picks that problem; otherwise pass `-p`, or pick it from a list when
+you run the command in a terminal.
 
 ```bash
-broccoli submit sol.cpp
+broccoli submit c.cpp
 ```
 
 For a problem that lives outside any contest, submit with `--no-contest` and the

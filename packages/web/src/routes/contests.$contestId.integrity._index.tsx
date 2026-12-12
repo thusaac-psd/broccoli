@@ -100,7 +100,7 @@ export default function IntegrityReviewPage() {
         }
       >
         {(data) => (
-          <Tabs defaultValue="leads" className="space-y-3">
+          <Tabs defaultValue="leads">
             <TabsList>
               <TabsTrigger value="leads" className="gap-1.5">
                 {t('integrity.leads.title')}
@@ -119,7 +119,7 @@ export default function IntegrityReviewPage() {
               )}
             </TabsList>
 
-            <TabsContent value="leads" className="mt-0 space-y-3">
+            <TabsContent value="leads" className="space-y-3">
               {data.flagged_count === 0 ? (
                 <EmptyState icon={<Sparkles className="size-5" />}>
                   {t('integrity.leads.none')}
@@ -159,7 +159,7 @@ export default function IntegrityReviewPage() {
               )}
             </TabsContent>
 
-            <TabsContent value="shared" className="mt-0 space-y-3">
+            <TabsContent value="shared" className="space-y-3">
               <p className="text-sm text-muted-foreground">
                 {t('integrity.shared.description', {
                   max: data.small_group_max,
@@ -175,7 +175,7 @@ export default function IntegrityReviewPage() {
             </TabsContent>
 
             {data.shared_network_count > 0 && (
-              <TabsContent value="networks" className="mt-0 space-y-3">
+              <TabsContent value="networks" className="space-y-3">
                 <p className="text-sm text-muted-foreground">
                   {t('integrity.shared.networksHint', {
                     max: data.small_group_max,

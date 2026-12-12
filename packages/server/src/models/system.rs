@@ -298,14 +298,16 @@ pub struct OfflineWorker {
     pub seconds_since_last_seen: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, utoipa::ToSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertSeverity {
     Critical,
     Warning,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AlertKind {
     /// This server cannot reach the message queue.
@@ -339,6 +341,57 @@ pub enum AlertKind {
     ContestantsDisconnected,
     /// `count` technical problems users reported are unresolved.
     TechnicalReports,
+    /// `count` questions wait on a judge in the active contests, the longest
+    /// for `seconds`.
+    QuestionsWaiting,
+}
+
+/// Who an alert is for: what a staff member's permissions answer for, and
+/// what an alert channel takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AlertTopic {
+    /// The platform: judging, workers, servers, what contestants' browsers
+    /// ran into and reported. For operators.
+    System,
+    /// Contestants' questions. For judges.
+    Questions,
+}
+
+impl AlertTopic {
+    /// The permission that lets a staff member see the topic's alerts.
+    pub fn permission(self) -> &'static str {
+        use broccoli_server_sdk::permissions as perm;
+        match self {
+            Self::System => perm::SYSTEM_VIEW,
+            Self::Questions => perm::CONTEST_MANAGE,
+        }
+    }
+}
+
+impl AlertKind {
+    /// The topic of this kind: the one rule of who is told, in the app and
+    /// on every channel.
+    pub fn topic(self) -> AlertTopic {
+        match self {
+            Self::QuestionsWaiting => AlertTopic::Questions,
+            Self::QueueUnreachable
+            | Self::NoWorkers
+            | Self::NoneAccepting
+            | Self::WorkersOffline
+            | Self::IncompatibleWorkers
+            | Self::VerdictsSlow
+            | Self::OldestWaiting
+            | Self::FallingBehind
+            | Self::SystemErrors
+            | Self::SubmissionsParked
+            | Self::DeadLetters
+            | Self::ServersNotReady
+            | Self::ServersMixed
+            | Self::ContestantsDisconnected
+            | Self::TechnicalReports => AlertTopic::System,
+        }
+    }
 }
 
 /// Something that needs an administrator now, decided by the server from
@@ -347,9 +400,24 @@ pub enum AlertKind {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct OpsAlert {
     pub kind: AlertKind,
+    /// Who it is for (`AlertKind::topic`).
+    pub topic: AlertTopic,
     pub severity: AlertSeverity,
     pub count: Option<u64>,
     pub seconds: Option<f64>,
+    /// For an alert about things people sent (reports, questions): when the
+    /// latest of them arrived. A later one is news even while the alert
+    /// stands.
+    pub newest_at: Option<DateTime<Utc>>,
+    /// The contest the alert is about, when it is about one.
+    pub contest_id: Option<i32>,
+}
+
+/// `GET /alerts`: what needs the caller now.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct StaffAlertsResponse {
+    /// The alerts the caller's permissions cover, critical first.
+    pub alerts: Vec<OpsAlert>,
 }
 
 /// What signed-in browsers ran into recently, for the overview
@@ -632,4 +700,180 @@ pub struct ReportClientIssueRequest {
     /// A picture of the page as the user saw it, base64: a JPEG, PNG or WebP
     /// image of at most 1 MiB. Only a report carries one.
     pub screenshot: Option<String>,
+}
+
+/// A chat group bot the staff alerts are pushed to.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct AlertChannelResponse {
+    pub id: i32,
+    #[schema(example = "运维群")]
+    pub name: String,
+    /// The webhook with its key hidden.
+    #[schema(example = "https://qyapi.weixin.qq.com/…3f9a")]
+    pub webhook: String,
+    /// Whether it takes the operations alerts (`AlertTopic::System`).
+    pub system_alerts: bool,
+    /// Whether it takes the questions waiting on a judge
+    /// (`AlertTopic::Questions`).
+    pub question_alerts: bool,
+    /// The language its messages are written in.
+    #[schema(example = "zh-CN")]
+    pub locale: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// `POST /admin/alert-channels`.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct CreateAlertChannelRequest {
+    #[schema(example = "运维群")]
+    pub name: String,
+    /// The group bot's webhook, as WeCom shows it when the bot is added.
+    #[schema(example = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…")]
+    pub webhook_url: String,
+    pub system_alerts: bool,
+    pub question_alerts: bool,
+    /// A locale the server serves.
+    #[schema(example = "zh-CN")]
+    pub locale: String,
+}
+
+/// `PATCH /admin/alert-channels/{id}`: what to change; the webhook stays.
+#[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
+pub struct UpdateAlertChannelRequest {
+    pub name: Option<String>,
+    pub system_alerts: Option<bool>,
+    pub question_alerts: Option<bool>,
+    pub locale: Option<String>,
+}
+
+/// Which part of the judging queue `GET /admin/system/queue` lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueuePhase {
+    /// Waiting to be claimed, the longest waiting first.
+    #[default]
+    Waiting,
+    /// Claimed by a server and being judged, the longest running first.
+    Running,
+}
+
+/// `GET /admin/system/queue`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListQueueParams {
+    /// `waiting` by default.
+    pub phase: Option<QueuePhase>,
+    /// A submission or code run id, or text matched anywhere in the
+    /// contestant's username or display name or the problem's title.
+    pub q: Option<String>,
+    /// Only the entries of this problem.
+    pub problem_id: Option<i32>,
+    pub page: Option<u64>,
+    /// 50 by default, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// What a queue entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QueueUnitKind {
+    /// A judging of a submission: its first, or a rejudge.
+    Judgement,
+    /// A contestant's "Run" on custom input.
+    CodeRun,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct QueueEntry {
+    pub kind: QueueUnitKind,
+    /// The judgement's or the code run's id.
+    pub id: i32,
+    /// The judged submission; absent for a code run.
+    pub submission_id: Option<i32>,
+    /// 1 for the submission's own judgement, more for a rejudge; absent for a
+    /// code run.
+    pub version: Option<i32>,
+    pub status: common::SubmissionStatus,
+    pub user: OpsUser,
+    pub problem_id: i32,
+    pub problem_title: String,
+    pub contest_id: Option<i32>,
+    pub contest_title: Option<String>,
+    pub problem_label: Option<String>,
+    pub language: String,
+    /// When it last became queued (submitted, rejudged or requeued).
+    pub queued_at: DateTime<Utc>,
+    /// Seconds since `queued_at`, on the database clock; negative while it
+    /// is scheduled to be claimed later.
+    pub waiting_secs: f64,
+    /// Seconds since a server claimed it; absent while it waits.
+    pub running_secs: Option<f64>,
+    /// The server running it; absent while it waits.
+    pub owner_server_id: Option<String>,
+    /// The worker an administrator pinned the rejudge to.
+    pub target_worker_id: Option<String>,
+    /// Times it went back to the queue after its server was lost or it got
+    /// stuck.
+    pub dispatch_retries: i32,
+    /// A judging hold covers it, so no server claims it until the hold is
+    /// released.
+    pub held: bool,
+    /// A plugin it needs is disabled or loaded on no live server, so it waits
+    /// until one is.
+    pub parked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct QueueResponse {
+    /// The phase listed.
+    pub phase: QueuePhase,
+    /// This page of the phase asked for.
+    pub entries: Vec<QueueEntry>,
+    pub pagination: crate::models::shared::Pagination,
+    /// Waiting entries the search selects, whatever the phase.
+    pub waiting: u64,
+    /// Running entries the search selects, whatever the phase.
+    pub running: u64,
+}
+
+/// Which kind of node `GET /admin/system/logs` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LogNodeRole {
+    Server,
+    Worker,
+}
+
+/// `GET /admin/system/logs`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NodeLogsParams {
+    pub role: LogNodeRole,
+    /// The server's or the worker's id.
+    pub node: String,
+    /// The least severe level shown; every level the node logs when absent.
+    pub level: Option<common::node_logs::LogLevel>,
+    /// Text a line contains, ignoring case.
+    pub q: Option<String>,
+    /// Only lines after this sequence number.
+    pub after: Option<u64>,
+    /// The latest this many matching lines; 300 by default, at most 2000.
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct NodeLogsResponse {
+    pub role: LogNodeRole,
+    pub node: String,
+    /// Whether the node answered. A node that is down, or of a release
+    /// without this, does not.
+    pub answered: bool,
+    /// The matching lines, oldest first.
+    pub lines: Vec<common::node_logs::LogLine>,
+    /// The sequence number of the node's latest line, matching or not.
+    pub latest_seq: u64,
+    /// The sequence number of the oldest line the node still holds.
+    pub oldest_seq: u64,
+    /// More lines matched than `limit` let through.
+    pub truncated: bool,
 }

@@ -36,6 +36,8 @@ import {
   PaginatedList,
   QueryErrorState,
   QueryView,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
   Tabs,
   TabsContent,
   TabsList,
@@ -44,6 +46,7 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import {
   keepPreviousData,
   useQuery,
@@ -83,6 +86,8 @@ import {
   parseEnrollmentRoster,
   parseSeatPlan,
   type RosterEntry,
+  type RosterRename,
+  rosterRenames,
   seatsToAssign,
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
@@ -605,20 +610,12 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
         ) : (
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b bg-muted/40">
-                <th className="px-3 py-2 text-left font-medium text-foreground/80 w-16">
-                  #
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('auth.username')}
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('auth.displayName')}
-                </th>
-                <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                  {t('admin.field.role')}
-                </th>
-                <th className="px-3 py-2 text-right font-medium text-foreground/80 w-20" />
+              <tr className={TABLE_HEAD_ROW}>
+                <th className={cn(TABLE_HEAD_CELL, 'w-16')}>#</th>
+                <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                <th className={TABLE_HEAD_CELL}>{t('auth.displayName')}</th>
+                <th className={TABLE_HEAD_CELL}>{t('admin.field.role')}</th>
+                <th className={cn(TABLE_HEAD_CELL, 'text-right w-20')} />
               </tr>
             </thead>
             <tbody>
@@ -688,19 +685,11 @@ function PreviewUserTable({
       <div className="max-h-60 overflow-y-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b bg-muted/20">
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                #
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('auth.username')}
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('auth.displayName')}
-              </th>
-              <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                {t('admin.field.role')}
-              </th>
+            <tr className={TABLE_HEAD_ROW}>
+              <th className={TABLE_HEAD_CELL}>#</th>
+              <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('auth.displayName')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('admin.field.role')}</th>
             </tr>
           </thead>
           <tbody>
@@ -1020,14 +1009,12 @@ function BulkImportTab({
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/20">
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        {t('auth.username')}
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      <th className={TABLE_HEAD_CELL}>
                         {t('admin.field.password')}
                       </th>
                     </tr>
@@ -1147,14 +1134,12 @@ function BulkImportTab({
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/40">
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        {t('auth.username')}
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                      <th className={TABLE_HEAD_CELL}>
                         {t('admin.field.password')}
                       </th>
                     </tr>
@@ -1186,14 +1171,10 @@ function BulkImportTab({
               <div className="max-h-60 overflow-y-auto">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/20">
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        #
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                        {t('auth.username')}
-                      </th>
-                      <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>#</th>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
                     </tr>
@@ -1229,9 +1210,12 @@ const ROSTER_PAGE_SIZE = 50;
 function RosterRowsTable({
   title,
   rows,
+  noteHeader,
 }: {
   title: string;
   rows: (RosterEntry & { note?: string })[];
+  /** The note column's header: by default, the reason a row was skipped. */
+  noteHeader?: string;
 }) {
   const { t } = useTranslation();
   if (rows.length === 0) return null;
@@ -1246,15 +1230,13 @@ function RosterRowsTable({
             <div className="max-h-60 overflow-y-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b bg-muted/20">
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                  <tr className={TABLE_HEAD_ROW}>
+                    <th className={TABLE_HEAD_CELL}>
                       {t('admin.csvEnroll.row')}
                     </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('auth.username')}
-                    </th>
-                    <th className="px-3 py-2 text-left font-medium text-foreground/80">
-                      {t('admin.csvEnroll.note')}
+                    <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                    <th className={TABLE_HEAD_CELL}>
+                      {noteHeader ?? t('admin.csvEnroll.note')}
                     </th>
                   </tr>
                 </thead>
@@ -1287,11 +1269,65 @@ function CountCard({ label, value }: { label: string; value: number }) {
   );
 }
 
+/** A rename as a roster table row: the name it had, and the one it takes. */
+function renameRow(rename: RosterRename): RosterEntry & { note: string } {
+  return {
+    row: rename.row,
+    username: rename.username,
+    note: `${rename.from} → ${rename.to}`,
+  };
+}
+
+/** What confirming a CSV roster does, as its preview shows it. */
+type CsvEnrollPreview = {
+  roster: EnrollmentRoster;
+  toEnroll: RosterEntry[];
+  alreadyEnrolled: number;
+  /** The accounts whose display names the roster changes. */
+  renames: RosterRename[];
+};
+
+/** How many display names a roster import sets at once. */
+const RENAME_CONCURRENCY = 8;
+
+/**
+ * Sets each account's display name as `renames` says, a few at a time, and
+ * returns the renames that failed.
+ */
+async function applyRenames(
+  apiClient: ApiClient,
+  renames: readonly RosterRename[],
+): Promise<RosterRename[]> {
+  const failed: RosterRename[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < renames.length) {
+      const rename = renames[next++];
+      const { error } = await apiClient
+        .PATCH('/users/{id}', {
+          params: { path: { id: rename.user_id } },
+          body: { display_name: rename.to },
+        })
+        .catch((error: unknown) => ({ error }));
+      if (error) failed.push(rename);
+    }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(RENAME_CONCURRENCY, renames.length) },
+      worker,
+    ),
+  );
+  return failed.sort((a, b) => a.row - b.row);
+}
+
 /**
  * Enrols the accounts a CSV roster names, the same roster the user import
- * reads: only its `username` column counts. A row that cannot be enrolled
- * (an invalid or repeated username, or one no account has) is named by its
- * row, and the rest are enrolled in one request.
+ * reads, and gives each the display name its `display_name` column names:
+ * accounts made before the roster, with no names or placeholder ones, take
+ * the roster's (a team's name, which the scoreboards show). A row that
+ * cannot be enrolled (an invalid or repeated username, or one no account
+ * has) is named by its row, and the rest are enrolled in one request.
  */
 function CsvEnrollTab({
   contest,
@@ -1306,18 +1342,17 @@ function CsvEnrollTab({
   const queryClient = useQueryClient();
   const sendIdempotent = useIdempotentRequest();
   const [csvText, setCsvText] = useState('');
+  const [loadingPreview, setLoadingPreview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [preview, setPreview] = useState<{
-    roster: EnrollmentRoster;
-    toEnroll: RosterEntry[];
-    alreadyEnrolled: number;
-  } | null>(null);
+  const [preview, setPreview] = useState<CsvEnrollPreview | null>(null);
   const [result, setResult] = useState<
     | {
         added: number;
         alreadyEnrolled: number;
         notFound: RosterEntry[];
+        renamed: number;
+        renameFailed: RosterRename[];
       }
     | 'already-done'
     | null
@@ -1342,8 +1377,9 @@ function CsvEnrollTab({
     setCsvText(text);
   }
 
-  function handlePreview() {
+  async function handlePreview() {
     reset();
+    setLoadingPreview(true);
     try {
       const roster = parseEnrollmentRoster(csvText);
       const enrolled = new Set(
@@ -1352,94 +1388,138 @@ function CsvEnrollTab({
       const toEnroll = roster.entries.filter(
         (entry) => !enrolled.has(entry.username.toLowerCase()),
       );
+      // The accounts the roster names, read only when it gives names: their
+      // display names now, to show which ones the roster changes.
+      const named = roster.entries.filter(
+        (entry) => entry.display_name !== undefined,
+      );
+      const accounts =
+        named.length === 0
+          ? []
+          : await fetchUsersNamed(
+              apiClient,
+              named.map((entry) => entry.username),
+            ).catch(() => {
+              throw new BulkUsersError('admin.bulkParticipantsError');
+            });
       setPreview({
         roster,
         toEnroll,
         alreadyEnrolled: roster.entries.length - toEnroll.length,
+        renames: rosterRenames(named, accounts),
       });
     } catch (error) {
       setErrorMsg(t(bulkUsersProblem(error)));
+    } finally {
+      setLoadingPreview(false);
     }
   }
 
+  const refetchAffected = () => {
+    queryClient.invalidateQueries({
+      queryKey: ['contest-participants', contest.id],
+    });
+    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+  };
+
   async function handleConfirm() {
-    if (!preview || preview.toEnroll.length === 0) return;
+    if (!preview) return;
+    if (preview.toEnroll.length === 0 && preview.renames.length === 0) return;
     setSubmitting(true);
     setErrorMsg('');
-    const body = {
-      usernames: preview.toEnroll.map((entry) => entry.username),
-    };
-    const { data, error } = await sendIdempotent(
-      { contestId: contest.id, body },
-      (key) =>
-        apiClient.POST('/contests/{id}/participants/bulk', {
-          headers: { 'Idempotency-Key': key },
-          params: { path: { id: contest.id } },
-          body,
-        }),
-    );
-    setSubmitting(false);
-
-    const refetchAffected = () =>
-      queryClient.invalidateQueries({
-        queryKey: ['contest-participants', contest.id],
-      });
-    const unsettled = unsettledMessage(error, t, {
-      refetch: () => {
-        refetchAffected();
-        setPreview(null);
-      },
-      outcomeUnknownKey: 'admin.bulkParticipantsOutcomeUnknown',
-    });
-    if (unsettled) {
-      setErrorMsg(unsettled);
-      toast.warning(unsettled);
-      return;
-    }
-    if (isAlreadyDone(error)) {
-      setPreview(null);
-      setResult('already-done');
-      toast.success(t('toast.participant.bulkAlreadyDone'));
-    } else if (error || !data) {
-      const msg = errorMessage(error, t('admin.bulkParticipantsError'));
-      setErrorMsg(msg);
-      toast.error(msg);
-      return;
-    } else {
-      const notFound = notFoundRows(preview.roster, data.not_found);
-      setResult({
-        added: data.added.length,
-        alreadyEnrolled: preview.alreadyEnrolled + data.already_enrolled.length,
-        notFound,
-      });
-      toast.success(t('toast.participant.bulkSuccess'));
-      // The roster's seats go to every contestant it names who is enrolled
-      // now, the ones enrolled before included.
-      const missing = new Set(notFound.map((e) => e.username.toLowerCase()));
-      const toSeat = preview.roster.entries.filter(
-        (e) => !missing.has(e.username.toLowerCase()),
-      );
-      if (preview.roster.hasSeats && toSeat.length > 0) {
-        const seats = await assignSeats(
-          apiClient,
-          contest.id,
-          toSeat,
-          participants,
-        );
-        if (seats.error || !seats.data) {
-          toast.error(errorMessage(seats.error, t('admin.seats.error')));
-        } else {
-          toast.success(
-            t('admin.seats.success', { count: seats.data.updated }),
-          );
-        }
-      }
+    try {
+      await confirm(preview);
+    } finally {
+      setSubmitting(false);
     }
     refetchAffected();
   }
 
+  async function confirm(preview: CsvEnrollPreview) {
+    let added = 0;
+    let alreadyEnrolled = preview.alreadyEnrolled;
+    let notFound: RosterEntry[] = [];
+    if (preview.toEnroll.length > 0) {
+      const body = {
+        usernames: preview.toEnroll.map((entry) => entry.username),
+      };
+      const { data, error } = await sendIdempotent(
+        { contestId: contest.id, body },
+        (key) =>
+          apiClient.POST('/contests/{id}/participants/bulk', {
+            headers: { 'Idempotency-Key': key },
+            params: { path: { id: contest.id } },
+            body,
+          }),
+      );
+      const unsettled = unsettledMessage(error, t, {
+        refetch: () => {
+          refetchAffected();
+          setPreview(null);
+        },
+        outcomeUnknownKey: 'admin.bulkParticipantsOutcomeUnknown',
+      });
+      if (unsettled) {
+        setErrorMsg(unsettled);
+        toast.warning(unsettled);
+        return;
+      }
+      if (isAlreadyDone(error)) {
+        setPreview(null);
+        setResult('already-done');
+        toast.success(t('toast.participant.bulkAlreadyDone'));
+        return;
+      }
+      if (error || !data) {
+        const msg = errorMessage(error, t('admin.bulkParticipantsError'));
+        setErrorMsg(msg);
+        toast.error(msg);
+        return;
+      }
+      added = data.added.length;
+      alreadyEnrolled += data.already_enrolled.length;
+      notFound = notFoundRows(preview.roster, data.not_found);
+    }
+
+    // Names go to every account the roster names, enrolled before or now.
+    const renameFailed = await applyRenames(apiClient, preview.renames);
+    setResult({
+      added,
+      alreadyEnrolled,
+      notFound,
+      renamed: preview.renames.length - renameFailed.length,
+      renameFailed,
+    });
+    if (renameFailed.length > 0) {
+      toast.error(t('admin.csvEnroll.renameFailed'));
+    } else {
+      toast.success(t('toast.participant.bulkSuccess'));
+    }
+
+    // The roster's seats go to every contestant it names who is enrolled
+    // now, the ones enrolled before included.
+    const missing = new Set(notFound.map((e) => e.username.toLowerCase()));
+    const toSeat = preview.roster.entries.filter(
+      (e) => !missing.has(e.username.toLowerCase()),
+    );
+    if (preview.roster.hasSeats && toSeat.length > 0) {
+      const seats = await assignSeats(
+        apiClient,
+        contest.id,
+        toSeat,
+        participants,
+      );
+      if (seats.error || !seats.data) {
+        toast.error(errorMessage(seats.error, t('admin.seats.error')));
+      } else {
+        toast.success(t('admin.seats.success', { count: seats.data.updated }));
+      }
+    }
+  }
+
   const reasonNote = {
     invalid: t('admin.csvEnroll.invalid'),
+    invalidName: t('admin.csvEnroll.invalidName'),
     duplicate: t('admin.csvEnroll.duplicate'),
   };
 
@@ -1469,10 +1549,12 @@ function CsvEnrollTab({
         <Button
           variant="outline"
           onClick={handlePreview}
-          disabled={!csvText.trim()}
+          disabled={loadingPreview || !csvText.trim()}
         >
           <Upload className="h-4 w-4 mr-1" />
-          {t('admin.bulkParticipantsPreview')}
+          {loadingPreview
+            ? t('admin.loading')
+            : t('admin.bulkParticipantsPreview')}
         </Button>
       </div>
 
@@ -1487,7 +1569,7 @@ function CsvEnrollTab({
           <Label className="text-sm font-medium">
             {t('admin.bulkParticipantsPreviewTitle')}
           </Label>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <CountCard
               label={t('admin.bulkParticipantsWillAdd')}
               value={preview.toEnroll.length}
@@ -1497,10 +1579,19 @@ function CsvEnrollTab({
               value={preview.alreadyEnrolled}
             />
             <CountCard
+              label={t('admin.csvEnroll.willRename')}
+              value={preview.renames.length}
+            />
+            <CountCard
               label={t('admin.csvEnroll.skipped')}
               value={preview.roster.skipped.length}
             />
           </div>
+          <RosterRowsTable
+            title={t('admin.csvEnroll.willRenameList')}
+            rows={preview.renames.map(renameRow)}
+            noteHeader={t('auth.displayName')}
+          />
           <RosterRowsTable
             title={t('admin.csvEnroll.skippedList')}
             rows={preview.roster.skipped.map((entry) => ({
@@ -1511,7 +1602,10 @@ function CsvEnrollTab({
           <DialogFooter>
             <Button
               onClick={handleConfirm}
-              disabled={submitting || preview.toEnroll.length === 0}
+              disabled={
+                submitting ||
+                preview.toEnroll.length + preview.renames.length === 0
+              }
             >
               {submitting
                 ? t('admin.saving')
@@ -1532,7 +1626,7 @@ function CsvEnrollTab({
           <Label className="text-sm font-medium">
             {t('admin.bulkParticipantsResultTitle')}
           </Label>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <CountCard
               label={t('admin.bulkParticipantsAdded')}
               value={result.added}
@@ -1542,10 +1636,19 @@ function CsvEnrollTab({
               value={result.alreadyEnrolled}
             />
             <CountCard
+              label={t('admin.csvEnroll.renamed')}
+              value={result.renamed}
+            />
+            <CountCard
               label={t('admin.bulkParticipantsNotFound')}
               value={result.notFound.length}
             />
           </div>
+          <RosterRowsTable
+            title={t('admin.csvEnroll.renameFailedList')}
+            rows={result.renameFailed.map(renameRow)}
+            noteHeader={t('auth.displayName')}
+          />
           <RosterRowsTable
             title={t('admin.csvEnroll.notFoundList')}
             rows={result.notFound.map((entry) => ({
@@ -1689,6 +1792,7 @@ function SeatsTab({
 
   const reasonNote = {
     invalid: t('admin.csvEnroll.invalid'),
+    invalidName: t('admin.csvEnroll.invalidName'),
     duplicate: t('admin.csvEnroll.duplicate'),
   };
 
@@ -1995,13 +2099,13 @@ export function ManageParticipantsDialog({
                       {t('admin.participants.view.timeLog')}
                     </TabsTrigger>
                   </TabsList>
-                  <TabsContent value="participants" className="mt-4">
+                  <TabsContent value="participants">
                     <EnrolledTab
                       contest={contest}
                       toolbar={<ParticipantActions onPick={setAction} />}
                     />
                   </TabsContent>
-                  <TabsContent value="time" className="mt-4">
+                  <TabsContent value="time">
                     <TimeLogTab contestId={contest.id} />
                   </TabsContent>
                 </Tabs>

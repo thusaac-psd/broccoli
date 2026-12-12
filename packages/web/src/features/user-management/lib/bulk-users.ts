@@ -41,6 +41,11 @@ function isValidUsername(username: string): boolean {
   return username.length <= 32 && /^[A-Za-z0-9_]+$/.test(username);
 }
 
+/** Whether `name`, trimmed, is a display name an account can have. */
+function isValidDisplayName(name: string): boolean {
+  return [...name].length <= 64 && !/[\p{Cc}\uFFFD]/u.test(name);
+}
+
 export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
   if (!Array.isArray(input)) {
     throw new BulkUsersError('admin.bulkParticipantsInvalidJson');
@@ -94,7 +99,7 @@ export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
     }
     const name =
       (typeof displayName === 'string' ? displayName.trim() : '') || username;
-    if ([...name].length > 64 || /[\p{Cc}\uFFFD]/u.test(name)) {
+    if (!isValidDisplayName(name)) {
       throw new BulkUsersError('admin.bulkParticipantsInvalidDisplayName');
     }
 
@@ -247,12 +252,15 @@ export function importBatches<T>(users: readonly T[]): T[][] {
 }
 
 /**
- * A roster row to enrol: its spreadsheet row number and username, and, when
- * the roster has seat columns, where the contestant sits (blank as null).
+ * A roster row to enrol: its spreadsheet row number and username, the
+ * display name it gives the account, and, when the roster has seat columns,
+ * where the contestant sits (blank as null).
  */
 export interface RosterEntry {
   row: number;
   username: string;
+  /** Trimmed; left out when the roster has no such column or it is blank. */
+  display_name?: string;
   /** Blank as null; left out (undefined) when the roster has no such column. */
   room?: string | null;
   seat?: string | null;
@@ -260,7 +268,7 @@ export interface RosterEntry {
 
 /** A roster row left out of an enrolment, and why. */
 export interface SkippedRosterRow extends RosterEntry {
-  reason: 'invalid' | 'duplicate';
+  reason: 'invalid' | 'invalidName' | 'duplicate';
 }
 
 /** A CSV roster read for enrolment. */
@@ -273,14 +281,15 @@ export interface EnrollmentRoster {
 
 /**
  * The usernames of a CSV roster, the one the user import reads, to enrol
- * in a contest, with the `room` and `seat` columns it may add. Display names
- * and passwords are not read: they belong to the accounts, which already
- * exist. A row whose username no account can have, or that repeats an
- * earlier row's, is skipped and named rather than refusing the roster. At
- * most `IMPORT_MAX_USERS` rows.
+ * in a contest, with the display names it gives them and the `room` and
+ * `seat` columns it may add. Passwords are not read: they belong to the
+ * accounts, which already exist. A row whose username no account can have,
+ * whose display name no account can have, or that repeats an earlier row's,
+ * is skipped and named rather than refusing the roster. At most
+ * `IMPORT_MAX_USERS` rows.
  */
 export function parseEnrollmentRoster(text: string): EnrollmentRoster {
-  return readRoster(text, CSV_COLUMNS);
+  return readRoster(text, CSV_COLUMNS, true);
 }
 
 /**
@@ -290,12 +299,13 @@ export function parseEnrollmentRoster(text: string): EnrollmentRoster {
  * read. Rows are skipped as `parseEnrollmentRoster` skips them.
  */
 export function parseSeatPlan(text: string): EnrollmentRoster {
-  return readRoster(text, SEAT_PLAN_COLUMNS);
+  return readRoster(text, SEAT_PLAN_COLUMNS, false);
 }
 
 function readRoster(
   text: string,
   defaults: readonly string[],
+  readNames: boolean,
 ): EnrollmentRoster {
   const { columns, rows } = csvRoster(text, ENROLL_COLUMNS, defaults);
   if (rows.length > IMPORT_MAX_USERS) {
@@ -305,6 +315,7 @@ function readRoster(
     throw new BulkUsersError('admin.bulkParticipantsEmpty');
   }
   const column = columns.indexOf('username');
+  const nameColumn = readNames ? columns.indexOf('display_name') : -1;
   const roomColumn = columns.indexOf('room');
   const seatColumn = columns.indexOf('seat');
   const hasSeats = roomColumn >= 0 || seatColumn >= 0;
@@ -316,22 +327,22 @@ function readRoster(
   for (const { row, fields } of rows) {
     const username = (fields[column] ?? '').trim();
     const key = username.toLowerCase();
+    const displayName = nameColumn >= 0 ? cell(fields, nameColumn) : null;
     if (!username || !isValidUsername(username)) {
       skipped.push({ row, username, reason: 'invalid' });
+    } else if (displayName !== null && !isValidDisplayName(displayName)) {
+      skipped.push({ row, username, reason: 'invalidName' });
     } else if (seen.has(key)) {
       skipped.push({ row, username, reason: 'duplicate' });
     } else {
       seen.add(key);
-      entries.push(
-        hasSeats
-          ? {
-              row,
-              username,
-              ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
-              ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
-            }
-          : { row, username },
-      );
+      entries.push({
+        row,
+        username,
+        ...(displayName !== null && { display_name: displayName }),
+        ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
+        ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
+      });
     }
   }
   return { entries, skipped, hasSeats };
@@ -359,6 +370,41 @@ export function seatsToAssign(
       seat: entry.seat === undefined ? (had?.seat ?? null) : entry.seat,
     };
   });
+}
+
+/** A roster row whose display name differs from its account's. */
+export interface RosterRename {
+  row: number;
+  user_id: number;
+  username: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * The accounts in `accounts` whose display name `entries` change, in roster
+ * order. A row with no display name, or with the one the account already
+ * has, changes nothing. Usernames match without regard to case.
+ */
+export function rosterRenames(
+  entries: readonly RosterEntry[],
+  accounts: readonly { id: number; username: string; display_name: string }[],
+): RosterRename[] {
+  const byName = new Map(accounts.map((a) => [a.username.toLowerCase(), a]));
+  const renames: RosterRename[] = [];
+  for (const entry of entries) {
+    const account = byName.get(entry.username.toLowerCase());
+    if (!account || entry.display_name === undefined) continue;
+    if (entry.display_name === account.display_name) continue;
+    renames.push({
+      row: entry.row,
+      user_id: account.id,
+      username: account.username,
+      from: account.display_name,
+      to: entry.display_name,
+    });
+  }
+  return renames;
 }
 
 /**

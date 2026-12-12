@@ -86,7 +86,7 @@ export function BracketMatchCard({
           won && 'bg-muted/40',
         )}
       >
-        <span className="w-4 shrink-0 text-right font-mono text-[10px] text-muted-foreground">
+        <span className="w-4 shrink-0 text-right font-mono text-2xs text-muted-foreground">
           {seeds.get(id)}
         </span>
         <span
@@ -153,7 +153,7 @@ export function BracketMatchCard({
         )}
       </div>
       <div className="flex items-center gap-1.5 border-t border-border bg-muted/50 px-2 py-1.5">
-        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+        <span className="shrink-0 font-mono text-2xs text-muted-foreground">
           {t(
             match.kind === 'third_place'
               ? 'codelink-bracket.round.short.thirdPlace'
@@ -173,12 +173,12 @@ export function BracketMatchCard({
           />
         )}
         {isMine && (
-          <span className="rounded bg-primary-solid px-1 text-[10px] font-semibold text-primary-solid-foreground">
+          <span className="rounded bg-primary-solid px-1 text-2xs font-semibold text-primary-solid-foreground">
             {t('codelink-bracket.card.you')}
           </span>
         )}
         {startsIn && (
-          <span className="ml-auto font-mono text-[11px] tabular-nums text-sky-700 dark:text-sky-300">
+          <span className="ml-auto font-mono text-2xs tabular-nums text-sky-700 dark:text-sky-300">
             {startsIn === 'now'
               ? t('codelink-bracket.card.starting')
               : t('codelink-bracket.card.startsIn', { time: startsIn })}
@@ -187,7 +187,7 @@ export function BracketMatchCard({
         {clock && (
           <span
             className={cn(
-              'ml-auto whitespace-nowrap font-mono text-[11px] tabular-nums',
+              'ml-auto whitespace-nowrap font-mono text-2xs tabular-nums',
               clock.overdue ? 'text-amber-700' : 'text-muted-foreground',
             )}
           >

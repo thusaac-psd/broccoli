@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, problem } from './api';
 
 // A contestant's report carries a picture of the page as they saw it (the
 // dialog left out) and the steps that led to it, never what they typed;
@@ -13,7 +13,7 @@ test('a report attaches a screenshot the contestant can leave out, and their ste
     // behind the dialog.
     const menu = page.getByRole('button', { name: 'Alice' });
     if (info.project.name === 'phone' && !(await menu.isVisible())) {
-      await page.getByRole('button', { name: 'Toggle Sidebar' }).click();
+      await page.getByRole('button', { name: 'Toggle sidebar' }).click();
     }
     await menu.click();
     await page
@@ -75,6 +75,95 @@ test('a report attaches a screenshot the contestant can leave out, and their ste
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect.poll(() => sent.length).toBe(2);
   expect(sent[1]!.screenshot).toBeNull();
+});
+
+// The code editor defines about two thousand CSS custom properties on the
+// page's root, and every element inherits them. The picture copies none of
+// them: copying each onto every element froze the page for seconds when a
+// contestant opened Get help.
+test("taking the picture does not copy the page's custom properties", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is the same');
+  await mockApi(page, 'contestant');
+  await page.goto('/contests/1');
+  await page.getByRole('button', { name: 'Get help' }).waitFor();
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    for (let i = 0; i < 2000; i++) {
+      root.style.setProperty(`--editor-color-${i}`, '#123456');
+    }
+    const writes = { custom: 0, all: 0 };
+    (window as unknown as { writes: typeof writes }).writes = writes;
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    CSSStyleDeclaration.prototype.setProperty = function (name, ...rest) {
+      writes.all++;
+      if (name.startsWith('--')) writes.custom++;
+      return setProperty.call(this, name, ...rest);
+    };
+  });
+  await page.getByRole('button', { name: 'Get help' }).click();
+  const dialog = page.getByRole('dialog', {
+    name: 'Report a technical problem',
+  });
+  await expect(
+    dialog.getByRole('img', { name: 'Screenshot of the page' }),
+  ).toBeVisible();
+  const writes = await page.evaluate(
+    () =>
+      (window as unknown as { writes: { custom: number; all: number } }).writes,
+  );
+  expect(writes.all).toBeGreaterThan(0);
+  expect(writes.custom).toBe(0);
+});
+
+// Scrolled far down a long statement, the picture shows the part of it in
+// view: the page is drawn at its full length, not cut off at the window's
+// height and then moved out of the picture.
+test('the picture of a scrolled page shows what is in view', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is the same');
+  await mockApi(page, 'contestant');
+  const content = Array.from(
+    { length: 120 },
+    (_, i) => `Paragraph ${i} of a long statement.`,
+  ).join('\n\n');
+  await page.route('**/api/v1/contests/1/problems/1', (route) =>
+    route.fulfill({ json: { ...problem(1), content } }),
+  );
+  await page.goto('/contests/1/problems/1');
+  // The statement can be drawn again while the page settles, which takes
+  // the paragraph out of the document mid-scroll, so the scroll is tried
+  // until it holds.
+  await expect(async () => {
+    await page
+      .getByText('Paragraph 100 of')
+      .scrollIntoViewIfNeeded({ timeout: 2000 });
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+  }).toPass();
+  await page.getByRole('button', { name: 'Get help' }).click();
+  const preview = page
+    .getByRole('dialog', { name: 'Report a technical problem' })
+    .getByRole('img', { name: 'Screenshot of the page' });
+  await expect(preview).toBeVisible();
+  // Text shows as dark pixels in the statement's part of the picture,
+  // right of the sidebar.
+  const dark = await preview.evaluate((img: HTMLImageElement) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const x = Math.round(canvas.width * 0.3);
+    const { data } = ctx.getImageData(x, 0, canvas.width - x, canvas.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i]! + data[i + 1]! + data[i + 2]! < 300) count++;
+    }
+    return count;
+  });
+  expect(dark).toBeGreaterThan(1000);
 });
 
 // Staff read the steps and see the picture in the issue's details.

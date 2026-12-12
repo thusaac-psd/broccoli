@@ -28,6 +28,7 @@ import {
   type ProblemFilter,
   problemFilterParam,
 } from '@/features/clarification/queue';
+import { NotifyMenu } from '@/features/ops/components/NotifyMenu';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = contestPageTitle('sidebar.qa');
@@ -129,6 +130,8 @@ export default function ContestQAPage() {
     <div className="flex flex-wrap items-center gap-2 sm:justify-end">
       {isAdmin ? (
         <>
+          {/* A judge turns the tone for new questions on where they work. */}
+          <NotifyMenu />
           <PostAnnouncementDialog
             problems={choices}
             onSubmit={(content, problemId) =>

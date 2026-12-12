@@ -2029,6 +2029,65 @@ fn contest_submission(user_id: i32, problem_id: i32, contest_id: i32) -> submiss
     }
 }
 
+/// A contest-wide change to a judging input (here the contest's type)
+/// counts on each problem of the contest, but leaves a submission to one of
+/// them free to go in while it is still open: the submission's foreign key
+/// only share-locks the problem row, which the count's row lock must not
+/// exclude, or one organiser's settings change would hold up every submit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_contest_wide_input_change_does_not_hold_up_submissions() {
+    let (_pg, db) = crate::test_support::postgres().await;
+    let (user_id, problem_id) = owner_ids(&db).await;
+    let contest_id = typed_contest(&db, "beta").await;
+    db.execute_unprepared(&format!(
+        "INSERT INTO contest_problem (contest_id, problem_id, label, position) \
+         VALUES ({contest_id}, {problem_id}, 'A', 0)"
+    ))
+    .await
+    .unwrap();
+    let before = inputs_version(&db, problem_id).await;
+
+    let change = db.begin().await.unwrap();
+    change
+        .execute_unprepared(&format!(
+            "UPDATE contest SET contest_type = 'alpha' WHERE id = {contest_id}"
+        ))
+        .await
+        .unwrap();
+
+    // A practice submission to the problem: it needs no contest row, only
+    // the problem's.
+    let insert = async {
+        let txn = db.begin().await.unwrap();
+        txn.execute_unprepared("SET LOCAL lock_timeout = '5s'")
+            .await
+            .unwrap();
+        let mut row = contest_submission(user_id, problem_id, contest_id);
+        row.contest_id = Set(None);
+        row.contest_type = Set("standard".into());
+        let created = create_submission(&txn, row).await;
+        txn.commit().await.unwrap();
+        created.map(|(s, _)| s.id)
+    };
+    insert
+        .await
+        .expect("the submission goes in while the change is open");
+    change.commit().await.unwrap();
+    assert_eq!(inputs_version(&db, problem_id).await, before + 1);
+}
+
+async fn inputs_version(db: &DatabaseConnection, problem_id: i32) -> i32 {
+    db.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        format!("SELECT inputs_version FROM problem WHERE id = {problem_id}"),
+    ))
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get("", "inputs_version")
+    .unwrap()
+}
+
 /// A change of the contest's type that holds the contest row when a
 /// submission made under the old type is inserted: the insert waits for it
 /// and is refused once it commits, whichever of the two reaches the row

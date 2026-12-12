@@ -1,5 +1,11 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Checkbox } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Checkbox,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
+} from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 
 import { DlqMessageRow } from '@/features/dlq/components/DlqMessageRow';
 import type { DlqListResponse } from '@/features/dlq/types';
@@ -39,8 +45,8 @@ export function DlqMessageList({
       <div className="overflow-x-auto rounded-lg border bg-card">
         <table className="w-full border-collapse text-sm">
           <thead>
-            <tr className="border-b bg-muted/30 text-left text-xs uppercase tracking-wide text-muted-foreground">
-              <th className="w-10 p-3">
+            <tr className={TABLE_HEAD_ROW}>
+              <th className={cn(TABLE_HEAD_CELL, 'w-10')}>
                 <Checkbox
                   aria-label={t('dlq.bulk.selectPage')}
                   checked={
@@ -54,14 +60,14 @@ export function DlqMessageList({
                   className="align-middle"
                 />
               </th>
-              <th className="p-3 font-medium">{t('dlq.col.messageId')}</th>
-              <th className="p-3 font-medium">{t('dlq.col.type')}</th>
-              <th className="p-3 font-medium">{t('dlq.col.error')}</th>
-              <th className="p-3 text-center font-medium">
+              <th className={TABLE_HEAD_CELL}>{t('dlq.col.messageId')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('dlq.col.type')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('dlq.col.error')}</th>
+              <th className={cn(TABLE_HEAD_CELL, 'text-center')}>
                 {t('dlq.col.retries')}
               </th>
-              <th className="p-3 font-medium">{t('dlq.col.failedAt')}</th>
-              <th className="p-3 font-medium">{t('dlq.col.status')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('dlq.col.failedAt')}</th>
+              <th className={TABLE_HEAD_CELL}>{t('dlq.col.status')}</th>
             </tr>
           </thead>
           <tbody>

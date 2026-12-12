@@ -35,7 +35,7 @@ test('a sign-in the server is too busy for is tried again after its Retry-After'
   await page.goto('/login');
   await page.getByLabel('Username').fill('alice');
   await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.getByRole('button', { name: 'Sign in' }).click();
 
   await expect(
     page.getByText('Too many sign-ins right now. Retrying…'),
@@ -65,7 +65,7 @@ test('a sign-in during a database outage says the service is unavailable', async
   await page.goto('/login');
   await page.getByLabel('Username').fill('alice');
   await page.getByLabel('Password').fill('password123');
-  await page.getByRole('button', { name: 'Sign In' }).click();
+  await page.getByRole('button', { name: 'Sign in' }).click();
 
   await expect(page.getByText('Service unavailable. Retrying…')).toBeVisible();
   await expect(page.getByText(/Too many sign-ins/)).toHaveCount(0);

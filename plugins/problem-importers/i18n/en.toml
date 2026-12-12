@@ -21,11 +21,11 @@
 'problem-importers.note.subtasks' = '{count, plural, one {# test group becomes a subtask} other {# test groups become subtasks}}.'
 'problem-importers.note.groupDependencies' = "Some groups depend on others on Polygon. Here each subtask scores on its own, so check the scores."
 'problem-importers.note.graderLanguage' = "{file}'s language is unknown, so it is left out."
-'problem-importers.note.interactorProtocol' = "The interactor {file} uses testlib. Interactors here read the test on stdin, talk over pipes passed as arguments and print a score from 0 to 1; adapt it in the editor."
+'problem-importers.note.interactorProtocol' = "The interactor {file} uses testlib. Interactors here read the test on stdin, talk over pipes passed as arguments and print a score from 0 to 1; port it and import the package again."
 'problem-importers.note.interactorChecker' = "Polygon also checks the interactor's output with a checker. Here the interactor's verdict decides, so make sure it judges the answer."
 'problem-importers.note.noTestlib' = "testlib.h is missing; add it to the checker source."
 'problem-importers.note.checker' = 'The checker {name} runs as a testlib checker.'
-'problem-importers.note.checkerLanguage' = "The checker {file} is in {language}; checkers here must be C or C++. Replace it in the editor."
+'problem-importers.note.checkerLanguage' = "The checker {file} is in {language}; checkers here must be C or C++. Port it and import the package again."
 'problem-importers.note.defaultChecker' = 'The package names no checker; outputs are compared token by token.'
 'problem-importers.note.statementUnreadable' = '{file} could not be read.'
 'problem-importers.note.imageMissing' = 'The statement shows {file}, which is not in the package.'
@@ -33,7 +33,7 @@
 'problem-importers.note.noStatement' = "No statement; write one in the editor."
 'problem-importers.note.interactiveUnsupported' = "Interactive and multi-pass problems need a Kattis output validator, which is not supported here."
 'problem-importers.note.noTimeLimit' = "No time limit (Kattis derives it from the judge solutions); set one in the editor."
-'problem-importers.note.customValidator' = "The output validator uses the Kattis protocol, not testlib; port it to a testlib checker in the editor."
+'problem-importers.note.customValidator' = "The output validator uses the Kattis protocol, not testlib; port it to a testlib checker and import the package again."
 'problem-importers.note.floatTolerance' = "Numbers are compared with absolute error {abs} and relative error {rel}."
 'problem-importers.note.spaceInsensitive' = "The original validator checks whitespace; here outputs are compared token by token."
 'problem-importers.note.passFail' = "Pass-fail problem: tests share 100 points, and ICPC-style contests count only a full solve."
@@ -45,4 +45,4 @@
 'problem-importers.note.subtaskScore' = 'gen/GEN gives a subtask the score "{score}", which is not a number. It counts as 0.'
 'problem-importers.note.samples' = "Tests in 0-point groups become samples."
 'problem-importers.note.manager' = "The manager talks to each solution the way CMS runs it."
-'problem-importers.note.cmsChecker' = "The checker {file} uses the CMS protocol, not testlib; port it to a testlib checker in the editor."
+'problem-importers.note.cmsChecker' = "The checker {file} uses the CMS protocol, not testlib; port it to a testlib checker and import the package again."

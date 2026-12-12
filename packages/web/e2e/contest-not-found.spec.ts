@@ -19,6 +19,9 @@ test('a deleted contest says so once and stops asking', async ({ page }) => {
   await expect(
     page.getByRole('heading', { name: 'Contest not found' }),
   ).toBeVisible();
+  // Real time on purpose: a render loop asks again without any timer, so
+  // page.clock would not show it.
+  // eslint-disable-next-line no-restricted-syntax
   await page.waitForTimeout(2000);
   expect(asked).toBeLessThan(10);
   await expect(page.getByRole('link', { name: 'Overview' })).toHaveCount(0);

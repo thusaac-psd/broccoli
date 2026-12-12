@@ -79,6 +79,20 @@ const BROKEN = preview({
   ],
 });
 
+/** An import job that has already ended with `result`, as a request answers it. */
+function ended(kind: string, result: Record<string, unknown>) {
+  return {
+    id: 1,
+    kind,
+    status: 'done',
+    progress: { done: 1, total: 1 },
+    result,
+    error: null,
+    created_at: '2026-01-01T00:00:00Z',
+    finished_at: '2026-01-01T00:00:00Z',
+  };
+}
+
 async function serveImports(page: Page) {
   await page.route(/\/api\/v1\/problem-packages\/formats$/, (route) =>
     route.fulfill({ json: { formats: [FORMAT] } }),
@@ -86,16 +100,22 @@ async function serveImports(page: Page) {
   await page.route(/\/api\/v1\/problem-packages$/, (route) => {
     const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
     return route.fulfill({
-      status: 201,
-      json: body.includes('broken.zip') ? BROKEN : GOOD,
+      status: 202,
+      json: ended('package_preview', {
+        kind: 'package_preview',
+        preview: body.includes('broken.zip') ? BROKEN : GOOD,
+      }),
     });
   });
   const imports: unknown[] = [];
   await page.route(/\/api\/v1\/problem-packages\/a+\/import$/, (route) => {
     imports.push(route.request().postDataJSON());
     return route.fulfill({
-      status: 201,
-      json: { id: 42, title: 'Sum of Two' },
+      status: 202,
+      json: ended('package_import', {
+        kind: 'problem',
+        problem: { id: 42, title: 'Sum of Two' },
+      }),
     });
   });
   return imports;
@@ -207,7 +227,7 @@ test('the list offers no import when nothing reads packages', async ({
   await mockApi(page, 'admin');
   await page.goto('/problems');
   await expect(
-    page.getByRole('button', { name: 'Create Problem' }),
+    page.getByRole('button', { name: 'Create problem' }),
   ).toBeVisible();
   await expect(page.getByRole('link', { name: 'Import packages' })).toHaveCount(
     0,
@@ -254,7 +274,13 @@ test('a long round stays readable', async ({ page }) => {
             test_groups: groups,
             attachments: Array.from({ length: 30 }, (_, i) => `img${i}.png`),
           });
-    return route.fulfill({ status: 201, json });
+    return route.fulfill({
+      status: 202,
+      json: ended('package_preview', {
+        kind: 'package_preview',
+        preview: json,
+      }),
+    });
   });
 
   await page.goto('/problems/import');
@@ -377,7 +403,13 @@ test('a failed import is retried as it was', async ({ page }) => {
           status: 422,
           json: { code: 'VALIDATION_ERROR', message: 'Refused' },
         })
-      : route.fulfill({ status: 201, json: { id: 42, title: 'Sum of Two' } });
+      : route.fulfill({
+          status: 202,
+          json: ended('package_import', {
+            kind: 'problem',
+            problem: { id: 42, title: 'Sum of Two' },
+          }),
+        });
   });
 
   await page.goto('/problems/import');

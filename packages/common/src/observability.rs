@@ -51,6 +51,7 @@ pub fn init_tracing(config: &ObservabilityConfig) -> TelemetryGuard {
             let otel = tracing_opentelemetry::layer().with_tracer(p.tracer("broccoli"));
             tracing_subscriber::registry()
                 .with(EnvFilter::new(&filter_directive))
+                .with(crate::node_logs::layer())
                 .with(
                     tracing_subscriber::fmt::layer()
                         .json()
@@ -62,6 +63,7 @@ pub fn init_tracing(config: &ObservabilityConfig) -> TelemetryGuard {
         (true, None) => {
             tracing_subscriber::registry()
                 .with(EnvFilter::new(&filter_directive))
+                .with(crate::node_logs::layer())
                 .with(
                     tracing_subscriber::fmt::layer()
                         .json()
@@ -73,6 +75,7 @@ pub fn init_tracing(config: &ObservabilityConfig) -> TelemetryGuard {
             let otel = tracing_opentelemetry::layer().with_tracer(p.tracer("broccoli"));
             tracing_subscriber::registry()
                 .with(EnvFilter::new(&filter_directive))
+                .with(crate::node_logs::layer())
                 .with(tracing_subscriber::fmt::layer().with_target(false))
                 .with(otel)
                 .init();
@@ -80,6 +83,7 @@ pub fn init_tracing(config: &ObservabilityConfig) -> TelemetryGuard {
         (false, None) => {
             tracing_subscriber::registry()
                 .with(EnvFilter::new(&filter_directive))
+                .with(crate::node_logs::layer())
                 .with(tracing_subscriber::fmt::layer().with_target(false))
                 .init();
         }

@@ -10,7 +10,7 @@ Codelink 下午场使用 `codelink-bracket` 比赛类型进行单败淘汰，选
 
 ## 启用插件
 
-Codelink 晋级赛和淘汰赛插件随每个发布包提供，但默认不加载，需手动启用。在每台服务器节点的发布包目录中运行以下命令，然后在管理后台的**插件**页面单击 **Reload All**。
+Codelink 晋级赛和淘汰赛插件随每个发布包提供，但默认不加载，需手动启用。在每台服务器节点的发布包目录中运行以下命令，然后在管理后台的**插件**页面单击 **Reload all**。
 
 ```bash
 ./enable-plugin.sh codelink-qualifier codelink-bracket

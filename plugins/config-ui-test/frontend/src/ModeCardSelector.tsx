@@ -7,9 +7,8 @@
 
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { ConfigFieldSlotProps } from '@broccoli/web-sdk/slot';
-import { InheritedAnnotation, InheritedBadge } from '@broccoli/web-sdk/slot';
-import { Label } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import { ConfigField, configFieldId } from '@broccoli/web-sdk/slot';
+import { ChoiceCards } from '@broccoli/web-sdk/ui';
 
 /** Icon glyph and description translation key for each known mode. */
 const MODE_INFO: Record<string, { icon: string; descriptionKey: string }> = {
@@ -34,16 +33,8 @@ const MODE_INFO: Record<string, { icon: string; descriptionKey: string }> = {
 /** Glyph shown for a mode the plugin has no card info for. */
 const UNKNOWN_MODE_ICON = '\u2753';
 
-export function ModeCardSelector({
-  value,
-  schema,
-  label,
-  description,
-  onChange,
-  showAsPlaceholder,
-  inheritedValue,
-  inheritedSource,
-}: ConfigFieldSlotProps) {
+export function ModeCardSelector(field: ConfigFieldSlotProps) {
+  const { value, schema, onChange, showAsPlaceholder, inheritedValue } = field;
   const { t } = useTranslation();
   // `schema.enum` is `unknown[] | undefined` in the shared slot type (JSON
   // schema enum values are arbitrary in general); this field is always a
@@ -52,79 +43,38 @@ export function ModeCardSelector({
   const modes = (schema.enum ?? Object.keys(MODE_INFO)).filter(
     (mode): mode is string => typeof mode === 'string',
   );
-  const selected = typeof value === 'string' ? value : '';
-  const inherited =
-    showAsPlaceholder && typeof inheritedValue === 'string'
+  const selected =
+    !showAsPlaceholder && typeof value === 'string' ? value : undefined;
+  const unset =
+    typeof inheritedValue === 'string'
       ? inheritedValue
-      : null;
+      : typeof schema.default === 'string'
+        ? schema.default
+        : undefined;
 
   return (
-    <div className="flex flex-col gap-1.5 col-span-2">
-      <div className="flex items-center gap-2">
-        <Label className="text-[11px] font-medium uppercase tracking-wide opacity-60">
-          {label}
-          <span className="ml-1.5 text-[10px] font-normal normal-case tracking-normal text-amber-600">
-            {t('config-ui-test.pluginOverrideBadge')}
-          </span>
-        </Label>
-        {showAsPlaceholder && inheritedSource && (
-          <InheritedBadge source={inheritedSource} />
-        )}
-      </div>
-      {description && <p className="text-xs opacity-60 m-0">{description}</p>}
-      <div className="grid grid-cols-2 gap-2">
-        {modes.map((mode) => {
+    <ConfigField
+      field={field}
+      layout="stacked"
+      asGroup
+      hint={t('config-ui-test.pluginOverrideBadge')}
+    >
+      <ChoiceCards
+        aria-labelledby={`${configFieldId(field.path)}-label`}
+        columns={2}
+        options={modes.map((mode) => {
           const info = MODE_INFO[mode];
-          const icon = info?.icon ?? UNKNOWN_MODE_ICON;
-          const description = info ? t(info.descriptionKey) : mode;
-          const isSelected = !showAsPlaceholder && selected === mode;
-          const isInherited = inherited === mode;
-          return (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => onChange(mode)}
-              className={cn(
-                'flex items-start gap-3 rounded-lg p-3 text-left cursor-pointer transition-colors duration-150',
-                isSelected
-                  ? 'border-2 border-primary'
-                  : isInherited
-                    ? 'border-2 border-dashed border-primary/30'
-                    : 'border border-input',
-                isInherited && !isSelected && 'opacity-50',
-              )}
-              style={
-                isSelected
-                  ? {
-                      background:
-                        'color-mix(in srgb, var(--primary, #4f46e5) 5%, transparent)',
-                    }
-                  : isInherited
-                    ? {
-                        background:
-                          'color-mix(in srgb, var(--primary, #4f46e5) 3%, transparent)',
-                      }
-                    : undefined
-              }
-            >
-              <span className="text-xl leading-none mt-0.5">{icon}</span>
-              <div>
-                <div className="text-[13px] font-medium capitalize">{mode}</div>
-                <div className="text-[11px] opacity-60 mt-0.5 leading-snug">
-                  {description}
-                </div>
-              </div>
-            </button>
-          );
+          return {
+            value: mode,
+            title: <span className="capitalize">{mode}</span>,
+            description: info ? t(info.descriptionKey) : undefined,
+            tag: info?.icon ?? UNKNOWN_MODE_ICON,
+          };
         })}
-      </div>
-      {inheritedSource && (
-        <InheritedAnnotation
-          source={inheritedSource}
-          value={String(inheritedValue ?? '')}
-          isOverride={!showAsPlaceholder}
-        />
-      )}
-    </div>
+        value={selected}
+        unsetValue={unset}
+        onChange={onChange}
+      />
+    </ConfigField>
   );
 }

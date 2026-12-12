@@ -652,6 +652,7 @@ mod tests {
             submissions_visible,
             show_compile_output: true,
             show_participants_list: true,
+            public_results: false,
             contest_type: None,
             pauses: Default::default(),
             latest_lag_ms: 0,
@@ -879,6 +880,7 @@ mod tests {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            import_jobs: Default::default(),
             live: crate::services::live_events::LiveEvents::disabled(),
             plugin_lifecycle: Default::default(),
             plugin_sql: crate::plugin_db::PluginSqlPools::new(

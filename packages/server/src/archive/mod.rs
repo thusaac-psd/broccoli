@@ -158,6 +158,14 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
         "account_event",
         "per-account login records with IPs, personal data kept 365 days; not contest data",
     ),
+    (
+        "alert_channel",
+        "where staff alerts are pushed, with webhook secrets; server settings",
+    ),
+    (
+        "alert_delivery",
+        "what the alert channels were last told; operational",
+    ),
     ("auth_session", "sign-in sessions"),
     (
         "blob_data",
@@ -177,6 +185,7 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
     ("hook_event", "hook deliveries"),
     ("hook_event_delivery", "hook deliveries"),
     ("idempotency_key", "request replay"),
+    ("import_job", "problem and test case imports in progress"),
     (
         "judging_hold",
         "a live switch that pauses judging; nothing once the contest is over",

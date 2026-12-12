@@ -226,6 +226,42 @@ pub async fn stream_field_to_store(
     result
 }
 
+/// Deletes the blob `hash` unless a record still names it. Blob storage is
+/// shared and content addressed, so the same bytes may be another record's
+/// too: an archive downloaded and uploaded again as an attachment, or one
+/// package staged by two setters.
+pub async fn forget_unreferenced(
+    state: &crate::state::AppState,
+    hash: &ContentHash,
+) -> anyhow::Result<()> {
+    use anyhow::Context;
+    let hex = hash.to_hex();
+    let mut conn = state.db.acquire().await?;
+    let held: bool = sea_orm::sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1) \
+             OR EXISTS (SELECT 1 FROM import_job WHERE input_hash = $1) \
+             OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM test_case \
+                        WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \
+             OR EXISTS (SELECT 1 FROM plugin WHERE content_hash = $1 OR archive_hash = $1) \
+             OR EXISTS (SELECT 1 FROM plugin_config WHERE strpos(config::text, $1) > 0)",
+    )
+    .bind(&hex)
+    .fetch_one(conn.raw())
+    .await?;
+    drop(conn);
+    if !held {
+        state
+            .blob_store
+            .delete(hash)
+            .await
+            .with_context(|| format!("delete blob {hex}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

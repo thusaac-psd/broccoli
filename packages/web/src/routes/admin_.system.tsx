@@ -28,15 +28,19 @@ import { Link, useSearchParams } from 'react-router';
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
 import type { OpsTab } from '@/features/ops/alerts';
+import { AlertChannelsButton } from '@/features/ops/components/AlertChannelsDialog';
 import { ContestantIssuesPanel } from '@/features/ops/components/ContestantIssuesPanel';
 import { HoldBanners } from '@/features/ops/components/HoldBanner';
 import { HoldDialog } from '@/features/ops/components/HoldDialog';
+import { LogsPanel } from '@/features/ops/components/LogsPanel';
 import { NotifyMenu } from '@/features/ops/components/NotifyMenu';
 import { OpsStatus } from '@/features/ops/components/OpsStatus';
 import { PulseTiles } from '@/features/ops/components/PulseTiles';
+import { QueuePanel } from '@/features/ops/components/QueuePanel';
 import { SystemErrorsPanel } from '@/features/ops/components/SystemErrorsPanel';
 import { TrendCharts } from '@/features/ops/components/TrendCharts';
 import { WorkersPanel } from '@/features/ops/components/WorkersPanel';
+import { logsHref, TAB_PARAMS } from '@/features/ops/ops-links';
 import { LiveUpdatesSwitch } from '@/features/system/components/LiveUpdatesSwitch';
 import { QueuesTable } from '@/features/system/components/QueuesTable';
 import { ServerReadinessList } from '@/features/system/components/ServerReadinessList';
@@ -49,16 +53,20 @@ export const handle: RouteHandle = pageTitle('ops.title');
 type PageTab = 'overview' | OpsTab;
 const TABS: readonly PageTab[] = [
   'overview',
+  'queue',
   'issues',
   'errors',
   'workers',
+  'logs',
   'infra',
 ];
 const TAB_LABEL = {
   overview: 'ops.tab.overview',
+  queue: 'ops.tab.queue',
   issues: 'ops.tab.issues',
   errors: 'ops.tab.errors',
   workers: 'ops.tab.workers',
+  logs: 'ops.tab.logs',
   infra: 'ops.tab.infra',
 } as const;
 
@@ -77,6 +85,7 @@ export default function OperationsPage() {
   // poll into 403s.
   const canView = !!user?.permissions.includes(SYSTEM_VIEW);
   const canHold = !!user?.permissions.includes(SUBMISSION_REJUDGE);
+  const canManageChannels = !!user?.permissions.includes(SYSTEM_ADMIN);
   const query = useSystemOverview({ enabled: canView });
   const state = useQueryState(query);
   const [holding, setHolding] = useState(false);
@@ -92,6 +101,9 @@ export default function OperationsPage() {
     const nextParams = new URLSearchParams(params);
     if (next === 'overview') nextParams.delete('tab');
     else nextParams.set('tab', next);
+    for (const [owner, keys] of Object.entries(TAB_PARAMS)) {
+      if (owner !== next) for (const key of keys) nextParams.delete(key);
+    }
     setParams(nextParams, { replace: true, preventScrollReset: true });
   };
   const data =
@@ -104,8 +116,9 @@ export default function OperationsPage() {
       pageId="admin-system"
       title={t('ops.title')}
       actions={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
           <NotifyMenu />
+          {canManageChannels && <AlertChannelsButton />}
           {canHold && (
             <Button
               variant="outline"
@@ -196,9 +209,11 @@ function OpsTabs({
   const errors = data.judging.system_errors.reduce((n, e) => n + e.count, 0);
   const figure: Record<PageTab, number> = {
     overview: 0,
+    queue: 0,
     issues: data.client_issues.users,
     errors,
     workers: data.offline_workers,
+    logs: 0,
     infra: data.servers.filter((s) => !s.ready).length,
   };
 
@@ -216,20 +231,26 @@ function OpsTabs({
           </TabsTrigger>
         ))}
       </TabsList>
-      <TabsContent value="overview" className="mt-4 space-y-6">
+      <TabsContent value="overview" className="space-y-6">
         <PulseTiles data={data} onOpenTab={onOpenTab} />
         <TrendCharts trend={data.judging.trend} />
       </TabsContent>
-      <TabsContent value="issues" className="mt-4">
+      <TabsContent value="queue">
+        <QueuePanel />
+      </TabsContent>
+      <TabsContent value="issues">
         <ContestantIssuesPanel />
       </TabsContent>
-      <TabsContent value="errors" className="mt-4">
+      <TabsContent value="errors">
         <SystemErrorsPanel />
       </TabsContent>
-      <TabsContent value="workers" className="mt-4">
+      <TabsContent value="workers">
         <WorkersPanel data={data} />
       </TabsContent>
-      <TabsContent value="infra" className="mt-4">
+      <TabsContent value="logs">
+        <LogsPanel servers={data.servers} />
+      </TabsContent>
+      <TabsContent value="infra">
         <Infrastructure data={data} />
       </TabsContent>
     </Tabs>
@@ -276,6 +297,11 @@ function Infrastructure({ data }: { data: SystemOverviewResponse }) {
           <ServerReadinessList
             servers={data.servers}
             mixed={data.servers_mixed}
+            logsHref={
+              isSystemAdmin
+                ? (id) => logsHref({ role: 'server', id })
+                : undefined
+            }
           />
         </CardContent>
       </Card>

@@ -1223,8 +1223,8 @@ pub fn not_ready(state: &AppState) -> Vec<PluginNotReady> {
 /// Boot: discover every plugin on disk, record new ones as enabled, and load
 /// whatever the desired state says. Returns the plugins that failed to load
 /// (they are retried by [`run`]). The plugins loaded may check configs
-/// differently than the ones that last checked them, so boot then rechecks
-/// every problem's config issues (see `services::config_issues`).
+/// differently than the ones that last checked them, so once the server
+/// listens it runs [`recheck_after_start`].
 pub async fn boot(state: &AppState) -> anyhow::Result<Vec<PluginActivationFailure>> {
     state.plugins.discover_plugins()?;
     let ids: Vec<String> = state
@@ -1245,12 +1245,19 @@ pub async fn boot(state: &AppState) -> anyhow::Result<Vec<PluginActivationFailur
         None,
     )
     .await;
+    Ok(failures)
+}
+
+/// Rechecks every problem's config issues with the plugins [`boot`] loaded
+/// (see `services::config_issues`). It reads every problem a check reaches,
+/// so a server runs it after it starts listening rather than holding its
+/// port closed for as long as that takes.
+pub async fn recheck_after_start(state: &AppState) {
     crate::services::config_issues::recheck_every_problem(
         &state.db,
         &crate::services::config_issues::ConfigChecker::of(state),
     )
     .await;
-    Ok(failures)
 }
 
 /// Converge this replica onto the desired state once.

@@ -1,5 +1,7 @@
 pub mod account_event;
 pub mod additional_file;
+pub mod alert_channel;
+pub mod alert_delivery;
 pub mod auth_session;
 pub mod clarification;
 pub mod clarification_reply;
@@ -17,6 +19,7 @@ pub mod contest_user;
 pub mod dead_letter_message;
 pub mod device_authorization;
 pub mod idempotency_key;
+pub mod import_job;
 pub mod platform_setting;
 pub mod plugin;
 pub mod plugin_config;

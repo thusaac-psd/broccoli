@@ -1,6 +1,7 @@
 use super::wait;
 use super::{Rejected, ResultHidden, context};
 use anyhow::Context;
+use broccoli_cli_core::api::contest::ContestProblemResponse;
 use broccoli_cli_core::api::submission::SubmissionFileDto;
 use broccoli_cli_core::client::Client;
 use broccoli_cli_core::fmt;
@@ -9,8 +10,11 @@ use broccoli_cli_core::model::{Standing, StatusDisplay, VerdictDisplay};
 use broccoli_cli_core::resolve;
 use clap::Args;
 use console::style;
+use dialoguer::Select;
+use dialoguer::theme::ColorfulTheme;
 use std::collections::HashMap;
 use std::fs;
+use std::io::IsTerminal;
 use std::time::Duration;
 
 #[derive(Args)]
@@ -48,54 +52,48 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
     let client = Client::new(creds);
     let ctx = context::discover_context();
 
-    let problem_ref = args
-        .problem
-        .as_deref()
-        .or(ctx.as_ref().and_then(|c| c.problem.as_deref()))
-        .context("No problem specified. Use -p <id|label> (e.g. -p A).")?;
-
     let contest_id: Option<ContestId> = if args.no_contest {
         None
     } else {
         let contest_ref = context::contest_ref(args.contest.as_deref())?;
-        let contest_ref = contest_ref.as_str();
-        Some(resolve::contest_id(&client, contest_ref)?)
+        Some(resolve::contest_id(&client, &contest_ref)?)
     };
-    let from_context = args.problem.is_none();
     let problem_id: ProblemId = match contest_id {
         Some(cid) => {
-            let problem = resolve::problem(&client, cid, problem_ref)?;
-            if from_context && let [file] = args.files.as_slice() {
-                // `.broccoli` keeps the last problem submitted from this
-                // folder. A file named for another of the contest's problems
-                // (`b.cpp` after `a.cpp`) is almost surely not meant for it,
-                // and a wrong-problem submit can cost a penalty.
-                let labels: Vec<String> = client
-                    .list_contest_problems(cid)
-                    .map(|ps| ps.into_iter().map(|p| p.label).collect())
-                    .unwrap_or_default();
-                if let Some(other) = file_names_another_label(file, &labels, &problem.label) {
-                    anyhow::bail!(
-                        "{file} looks like problem {other}, but this folder's .broccoli \
-                         file points at problem {}. Pass -p {other} (or -p {}) to choose.",
-                        problem.label,
-                        problem.label
-                    );
-                }
-            }
+            // Said before anything is sent: a contest remembered from this
+            // folder or the config is the one a submit silently goes to.
+            let title = client.get_contest(cid).map(|c| c.title).ok();
             println!(
-                "{}  Problem {}{}",
+                "{}  Contest {}{}",
                 style("→").blue().bold(),
-                style(&problem).cyan(),
-                if from_context {
-                    " (from .broccoli)"
+                style(title.as_deref().unwrap_or(&cid.to_string())).cyan(),
+                if args.contest.is_none() {
+                    " (from .broccoli or your config)"
                 } else {
                     ""
                 }
             );
+            let problems = client.list_contest_problems(cid).unwrap_or_default();
+            let problem_ref =
+                match context::problem_ref(args.problem.as_deref(), &args.files, || {
+                    problems.iter().map(|p| p.label.clone()).collect()
+                }) {
+                    Some(problem_ref) => problem_ref,
+                    None => pick_problem(&problems)?,
+                };
+            let problem = resolve::problem(&client, cid, &problem_ref)?;
+            println!(
+                "{}  Problem {}",
+                style("→").blue().bold(),
+                style(&problem).cyan()
+            );
             problem.id
         }
-        None => resolve::standalone_problem_id(problem_ref)?,
+        None => resolve::standalone_problem_id(
+            args.problem
+                .as_deref()
+                .context("No problem given. Pass its id with -p.")?,
+        )?,
     };
 
     let mut submission_files = Vec::new();
@@ -181,11 +179,10 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
         style(submission.id).yellow()
     );
 
-    // persist resolved ids so future runs skip the name/label lookup
+    // The folder remembers its contest and language, never the problem.
     if ctx.is_none() {
         let _ = context::save_context(&context::ProjectContext {
             contest: contest_id.map(|c| c.to_string()),
-            problem: Some(format!("#{problem_id}")),
             language: Some(language),
         });
     }
@@ -202,17 +199,31 @@ pub fn run(args: SubmitArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The label of another problem in `labels` that `path`'s file stem names
-/// (`b.cpp` or `B.py` names `B`), when it is not `chosen`.
-fn file_names_another_label<'a>(path: &str, labels: &'a [String], chosen: &str) -> Option<&'a str> {
-    let stem = std::path::Path::new(path).file_stem()?.to_str()?.trim();
-    if stem.eq_ignore_ascii_case(chosen.trim()) {
-        return None;
+/// Asks which problem to submit to, on a terminal; elsewhere refuses, so a
+/// script never submits to a problem it did not name.
+fn pick_problem(problems: &[ContestProblemResponse]) -> anyhow::Result<String> {
+    let labels: Vec<&str> = problems.iter().map(|p| p.label.as_str()).collect();
+    let refuse = || {
+        anyhow::anyhow!(
+            "Which problem? Pass -p <label> (one of {}), or name the file for it (c.cpp).",
+            labels.join(", ")
+        )
+    };
+    if problems.is_empty() || !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        return Err(refuse());
     }
-    labels
+    let items: Vec<String> = problems
         .iter()
-        .map(|l| l.trim())
-        .find(|l| !l.is_empty() && l.eq_ignore_ascii_case(stem))
+        .map(|p| match &p.problem_title {
+            Some(title) => format!("{}. {title}", p.label),
+            None => p.label.clone(),
+        })
+        .collect();
+    let choice = Select::with_theme(&ColorfulTheme::default())
+        .with_prompt("Submit to which problem? (Esc to cancel)")
+        .items(&items)
+        .interact_opt()?;
+    choice.map(|i| problems[i].label.clone()).ok_or_else(refuse)
 }
 
 /// The one filename `submission_format` requires for `language`, if it
@@ -329,17 +340,6 @@ fn may_have_been_recorded(error: &broccoli_cli_core::client::ClientError) -> boo
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_file_named_for_another_problem_is_caught() {
-        let labels: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
-        let other = |f| super::file_names_another_label(f, &labels, "A");
-        assert_eq!(other("b.cpp"), Some("B"));
-        assert_eq!(other("dir/C.py"), Some("C"));
-        assert_eq!(other("a.cpp"), None);
-        assert_eq!(other("sol.cpp"), None);
-        assert_eq!(other("D.cpp"), None);
-    }
-
     #[test]
     fn a_hidden_result_reads_as_neither_accepted_nor_rejected() {
         let line = super::hidden_line(7, 2.0);

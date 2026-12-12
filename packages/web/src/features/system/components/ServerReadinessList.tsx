@@ -1,6 +1,7 @@
 import { formatList, pluginName, useTranslation } from '@broccoli/web-sdk/i18n';
 import { Badge, ShowMoreList } from '@broccoli/web-sdk/ui';
 import { CircleDot, TriangleAlert } from 'lucide-react';
+import { Link } from 'react-router';
 
 import type { ServerReadiness } from '@/features/system/types';
 
@@ -8,6 +9,8 @@ interface Props {
   servers: ServerReadiness[];
   /** The servers serve different plugins: a misconfigured fleet. */
   mixed: boolean;
+  /** Where a server's recent log is read; no link without it. */
+  logsHref?: (serverId: string) => string;
 }
 
 /**
@@ -16,7 +19,7 @@ interface Props {
  * `/readyz` itself never names. A fleet whose servers serve different
  * plugins is shown as misconfigured.
  */
-export function ServerReadinessList({ servers, mixed }: Props) {
+export function ServerReadinessList({ servers, mixed, logsHref }: Props) {
   const { t, lookup, locale } = useTranslation();
 
   if (servers.length === 0) {
@@ -50,23 +53,36 @@ export function ServerReadinessList({ servers, mixed }: Props) {
                   >
                     {server.server_id}
                   </span>
-                  {server.ready ? (
-                    <Badge
-                      variant="outline"
-                      className="gap-1 border-emerald-500/40"
-                    >
-                      <CircleDot className="h-3 w-3 text-emerald-500" />
-                      {t('system.servers.ready')}
-                    </Badge>
-                  ) : (
-                    <Badge
-                      variant="outline"
-                      className="gap-1 border-destructive/40 text-destructive"
-                    >
-                      <CircleDot className="h-3 w-3" />
-                      {t('system.servers.notReady')}
-                    </Badge>
-                  )}
+                  <span className="flex shrink-0 items-center gap-2">
+                    {logsHref && (
+                      <Link
+                        to={logsHref(server.server_id)}
+                        aria-label={t('system.servers.logsFor', {
+                          server: server.server_id,
+                        })}
+                        className="text-xs font-medium text-primary hover:underline"
+                      >
+                        {t('system.servers.logs')}
+                      </Link>
+                    )}
+                    {server.ready ? (
+                      <Badge
+                        variant="outline"
+                        className="gap-1 border-emerald-500/40"
+                      >
+                        <CircleDot className="h-3 w-3 text-emerald-500" />
+                        {t('system.servers.ready')}
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant="outline"
+                        className="gap-1 border-destructive/40 text-destructive"
+                      >
+                        <CircleDot className="h-3 w-3" />
+                        {t('system.servers.notReady')}
+                      </Badge>
+                    )}
+                  </span>
                 </div>
                 {server.missing.length > 0 && (
                   <p className="text-xs text-muted-foreground">

@@ -35,14 +35,14 @@ export function DlqMessageRow({ message, onClick, selected, onToggle }: Props) {
             {message.message_id}
           </span>
           {message.submission_id != null && (
-            <span className="text-[10px] text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {t('dlq.row.submission', { id: message.submission_id })}
             </span>
           )}
         </div>
       </td>
       <td className="p-3 align-top">
-        <span className="inline-flex items-center gap-1 rounded-md border bg-muted/30 px-1.5 py-0.5 text-[10px]">
+        <span className="inline-flex items-center gap-1 rounded-md border bg-muted/30 px-1.5 py-0.5 text-2xs">
           <Icon className="h-3 w-3 text-muted-foreground" />
           {meta.labelKey ? t(meta.labelKey) : message.message_type}
         </span>

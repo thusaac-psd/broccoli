@@ -76,7 +76,7 @@ function CooldownCountdown({ details }: { details?: Record<string, unknown> }) {
               cy="50"
               r={RING_RADIUS}
               fill="none"
-              stroke="var(--muted, #f1f5f9)"
+              stroke="var(--color-muted)"
               strokeWidth="5"
             />
             <circle
@@ -109,19 +109,19 @@ function CooldownCountdown({ details }: { details?: Record<string, unknown> }) {
         <div className="text-center max-w-[260px]">
           {expired ? (
             <>
-              <p className="text-[13px] font-medium text-emerald-500">
+              <p className="text-sm font-medium text-emerald-500">
                 {t('cooldown.readyToSubmit')}
               </p>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-2xs text-muted-foreground mt-1">
                 {t('cooldown.canSubmitNow')}
               </p>
             </>
           ) : (
             <>
-              <p className="text-[13px] font-medium text-foreground">
+              <p className="text-sm font-medium text-foreground">
                 {t('cooldown.cooldownActive')}
               </p>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-2xs text-muted-foreground mt-1">
                 {t('cooldown.waitSeconds', { seconds: remaining })}
               </p>
             </>

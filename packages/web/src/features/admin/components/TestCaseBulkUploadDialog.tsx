@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 
 import { invalidateProblemTestCases } from '@/features/admin/hooks/test-case-queries';
 import { useTestDataWrite } from '@/features/admin/hooks/use-test-data-write';
+import { awaitImportJob, type ImportProgress } from '@/lib/import-job';
 
 const DEFAULT_INPUT_FORMAT = '*.in';
 const DEFAULT_OUTPUT_FORMAT = '*.out';
@@ -54,6 +55,7 @@ export function TestCaseBulkUploadDialog({
   const [outputFormat, setOutputFormat] = useState(DEFAULT_OUTPUT_FORMAT);
   const [strategy, setStrategy] = useState<TestCaseMergeStrategy>('abort');
   const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -112,27 +114,33 @@ export function TestCaseBulkUploadDialog({
     setLoading(true);
 
     try {
-      const result = await sendTestDataWrite((force) =>
-        apiClient.POST('/problems/{id}/test-cases/upload', {
-          params: { path: { id: problemId }, query: { force } },
-          // File is typed as string in the OpenAPI schema (binary format),
-          // but we pass a File object and handle serialization in bodySerializer.
-          body: {
-            file: selectedFile,
-            input_format: inputFormat,
-            output_format: outputFormat,
-            strategy: strategy as 'abort' | 'skip' | 'overwrite' | 'replace',
+      const result = await sendTestDataWrite(async (force) => {
+        const started = await apiClient.POST(
+          '/problems/{id}/test-cases/upload',
+          {
+            params: { path: { id: problemId }, query: { force } },
+            // File is typed as string in the OpenAPI schema (binary format),
+            // but we pass a File object and handle serialization in bodySerializer.
+            body: {
+              file: selectedFile,
+              input_format: inputFormat,
+              output_format: outputFormat,
+              strategy: strategy as 'abort' | 'skip' | 'overwrite' | 'replace',
+            },
+            bodySerializer: (body) => {
+              const formData = new FormData();
+              formData.append('file', selectedFile);
+              formData.append('input_format', body.input_format);
+              formData.append('output_format', body.output_format);
+              formData.append('strategy', body.strategy);
+              return formData;
+            },
           },
-          bodySerializer: (body) => {
-            const formData = new FormData();
-            formData.append('file', selectedFile);
-            formData.append('input_format', body.input_format);
-            formData.append('output_format', body.output_format);
-            formData.append('strategy', body.strategy);
-            return formData;
-          },
-        }),
-      );
+        );
+        // The test cases are written by a job; its answer, refusals
+        // included, is the job's once it ends.
+        return awaitImportJob(apiClient, started, 'test_cases', setProgress);
+      });
 
       if (result === null) return;
       if (result.error) throw result.error;
@@ -151,6 +159,7 @@ export function TestCaseBulkUploadDialog({
       );
     } finally {
       setLoading(false);
+      setProgress(null);
     }
   };
 
@@ -274,9 +283,14 @@ export function TestCaseBulkUploadDialog({
               {t('common.cancel')}
             </Button>
             <Button type="submit" disabled={loading || !selectedFile}>
-              {loading
-                ? t('admin.testCases.bulkUpload.uploading')
-                : t('admin.testCases.bulkUpload.upload')}
+              {!loading
+                ? t('admin.testCases.bulkUpload.upload')
+                : progress && progress.total > 0
+                  ? t('admin.testCases.bulkUpload.writing', {
+                      done: progress.done,
+                      total: progress.total,
+                    })
+                  : t('admin.testCases.bulkUpload.uploading')}
             </Button>
           </DialogFooter>
         </form>

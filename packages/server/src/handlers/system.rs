@@ -21,9 +21,11 @@ use crate::models::system::{
     ClientIssueEntry, ClientIssueKindCount, ClientIssueKindTally, ClientIssuesResponse,
     ClientIssuesSummary, FleetCounts, FleetEntry, FleetResponse, FleetState, IncompatibleWorker,
     JudgingHold, JudgingPulse, LastSubmission, ListClientIssuesParams, ListFleetParams,
-    ListSystemErrorsParams, OfflineWorker, OpsUser, PlaceHoldRequest, QueueInfo, QueueState,
-    QueuesResponse, ServerReadiness, SystemErrorCount, SystemErrorEntry, SystemErrorsResponse,
-    SystemListQuery, SystemOverviewResponse, TrendMinute, WorkerInfo, WorkersResponse,
+    ListQueueParams, ListSystemErrorsParams, LogNodeRole, NodeLogsParams, NodeLogsResponse,
+    OfflineWorker, OpsUser, PlaceHoldRequest, QueueEntry, QueueInfo, QueuePhase, QueueResponse,
+    QueueState, QueueUnitKind, QueuesResponse, ServerReadiness, StaffAlertsResponse,
+    SystemErrorCount, SystemErrorEntry, SystemErrorsResponse, SystemListQuery,
+    SystemOverviewResponse, TrendMinute, WorkerInfo, WorkersResponse,
 };
 use crate::state::AppState;
 
@@ -305,22 +307,69 @@ pub async fn system_overview(
     State(state): State<AppState>,
 ) -> Result<Json<SystemOverviewResponse>, AppError> {
     auth_user.require_permission(perm::SYSTEM_VIEW)?;
+    let mut overview = read_overview(&state).await?;
+    overview.alerts =
+        crate::services::ops_alerts::for_viewer(overview.alerts, |p| auth_user.has_permission(p));
+    Ok(Json(overview))
+}
 
+#[utoipa::path(
+    get,
+    path = "/alerts",
+    tag = "System",
+    operation_id = "listStaffAlerts",
+    summary = "What needs the caller now",
+    description = "Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.",
+    responses(
+        (status = 200, description = "The caller's alerts", body = StaffAlertsResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_staff_alerts(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<StaffAlertsResponse>, AppError> {
+    auth_user.require_any_permission(&[perm::SYSTEM_VIEW, perm::CONTEST_MANAGE])?;
+    let alerts = if auth_user.has_permission(perm::SYSTEM_VIEW) {
+        read_overview(&state).await?.alerts
+    } else {
+        // The operations figures are not this viewer's: read only what
+        // their alerts need.
+        let questions =
+            crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
+        crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
+            questions,
+            ..Default::default()
+        })
+    };
+    Ok(Json(StaffAlertsResponse {
+        alerts: crate::services::ops_alerts::for_viewer(alerts, |p| auth_user.has_permission(p)),
+    }))
+}
+
+/// The overview with every alert in it, whoever may see each: what the
+/// overview route shows a viewer (filtered by `ops_alerts::for_viewer`) and
+/// what the alert channels send (`services::alert_channels`).
+pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResponse, AppError> {
     let Fleet {
         queue_state,
         workers,
         workers_stale,
         incompatible_workers,
-    } = worker_list(&state).await;
+    } = worker_list(state).await;
 
     let backlog = read_backlog(&state.db).await?;
-    let (servers, servers_mixed) = read_server_readiness(&state).await?;
+    let (servers, servers_mixed) = read_server_readiness(state).await?;
     let pulse = crate::services::ops_pulse::read(&state.db).await?;
     let holds = crate::services::judging_holds::list(&state.db).await?;
     let offline_workers =
-        offline_workers(&state, queue_state, &workers, &incompatible_workers).await?;
+        offline_workers(state, queue_state, &workers, &incompatible_workers).await?;
     let intake = state.worker_slots.intake();
     let client_issues = crate::services::client_issues::recent(&state.db).await?;
+    let questions = crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
 
     let alerts = crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
         queue_unreachable: queue_state == QueueState::Unreachable,
@@ -339,9 +388,11 @@ pub async fn system_overview(
         held: !holds.is_empty(),
         unreachable_users: count(client_issues.unreachable_users),
         open_reports: count(client_issues.open_reports),
+        newest_report_at: client_issues.newest_report_at,
+        questions,
     });
 
-    Ok(Json(SystemOverviewResponse {
+    Ok(SystemOverviewResponse {
         queue_state,
         workers_live: workers.len() as u64,
         workers_accepting: workers.iter().filter(|w| w.accepting_work).count() as u64,
@@ -361,7 +412,7 @@ pub async fn system_overview(
         offline_workers: offline_workers.len() as u64,
         client_issues: client_issues_summary(client_issues),
         alerts,
-    }))
+    })
 }
 
 fn judging_pulse(
@@ -651,6 +702,189 @@ pub async fn list_system_errors(
             })
             .collect(),
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/queue",
+    tag = "System",
+    operation_id = "listJudgingQueue",
+    summary = "The judgements and code runs waiting or being judged",
+    description = "One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title; `problem_id` keeps one problem's. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.",
+    params(ListQueueParams),
+    responses(
+        (status = 200, description = "The judging queue", body = QueueResponse),
+        (status = 400, description = "Invalid page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn list_judging_queue(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<ListQueueParams>,
+) -> Result<Json<QueueResponse>, AppError> {
+    // The entries are submissions and their contestants: staff's to see
+    // (`permissions::STAFF`), as on the system errors list.
+    auth_user.require_permission(perm::SUBMISSION_VIEW_ALL)?;
+    let window = drill_down_window(params.page, params.per_page)?;
+    use crate::services::ops_queue::{Filter, Phase};
+    let phase = params.phase.unwrap_or_default();
+    let filter = Filter {
+        phase: match phase {
+            QueuePhase::Waiting => Phase::Waiting,
+            QueuePhase::Running => Phase::Running,
+        },
+        search: params.q,
+        problem_id: params.problem_id,
+    };
+    let page =
+        crate::services::ops_queue::list(&state.db, &filter, window.limit(), window.offset())
+            .await?;
+    let entries = page
+        .rows
+        .into_iter()
+        .map(|(r, waiting)| {
+            let kind = match r.kind.as_str() {
+                "judgement" => QueueUnitKind::Judgement,
+                "code_run" => QueueUnitKind::CodeRun,
+                other => return Err(AppError::Internal(format!("queue unit kind {other:?}"))),
+            };
+            let status = serde_json::from_value(serde_json::Value::String(r.status))
+                .map_err(|e| AppError::Internal(format!("queue unit {} status: {e}", r.id)))?;
+            Ok(QueueEntry {
+                kind,
+                id: r.id,
+                submission_id: r.submission_id,
+                version: r.version,
+                status,
+                user: OpsUser {
+                    id: r.user_id,
+                    username: r.username,
+                    display_name: r.display_name,
+                },
+                problem_id: r.problem_id,
+                problem_title: r.problem_title,
+                contest_id: r.contest_id,
+                contest_title: r.contest_title,
+                problem_label: r.problem_label,
+                language: r.language,
+                queued_at: r.queued_at,
+                waiting_secs: r.waiting_secs,
+                running_secs: r.leased_at.and(r.running_secs),
+                owner_server_id: r.owner_server_id,
+                target_worker_id: r.target_worker_id,
+                dispatch_retries: r.dispatch_retries,
+                held: waiting.held,
+                parked: waiting.parked,
+            })
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
+    Ok(Json(QueueResponse {
+        phase,
+        entries,
+        pagination: window.pagination(page.total),
+        waiting: page.waiting,
+        running: page.running,
+    }))
+}
+
+/// How long a log query waits for the node's answer.
+const LOG_ANSWER_WAIT: Duration = Duration::from_secs(3);
+/// How often a log query looks for the node's answer meanwhile.
+const LOG_ANSWER_POLL: Duration = Duration::from_millis(100);
+/// Lines a log read shows unless it asks for another number.
+const LOG_DEFAULT_LIMIT: u32 = 300;
+
+#[utoipa::path(
+    get,
+    path = "/logs",
+    tag = "System",
+    operation_id = "readNodeLogs",
+    summary = "A server's or worker's recent log",
+    description = "The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 2000). A node is asked only when this is called. Requires `system:admin` permission.",
+    params(NodeLogsParams),
+    responses(
+        (status = 200, description = "The node's recent log", body = NodeLogsResponse),
+        (status = 400, description = "Invalid node (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 503, description = "The message queue is unreachable (QUEUE_UNAVAILABLE)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, params), fields(user_id = auth_user.user_id))]
+pub async fn read_node_logs(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppQuery(params): AppQuery<NodeLogsParams>,
+) -> Result<Json<NodeLogsResponse>, AppError> {
+    use common::node_logs::{LogPage, LogQuery, MAX_LIMIT, channel, reply_key, ring};
+    // A log can carry anything the node logged: an administrator's to read.
+    auth_user.require_permission(perm::SYSTEM_ADMIN)?;
+    let node = params.node.trim().to_string();
+    if node.is_empty() || node.len() > 256 {
+        return Err(AppError::Validation(
+            "node must name a server or worker".into(),
+        ));
+    }
+    let query = LogQuery {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        after: params.after,
+        level: params.level,
+        search: params.q,
+        limit: params
+            .limit
+            .unwrap_or(LOG_DEFAULT_LIMIT)
+            .clamp(1, MAX_LIMIT),
+    };
+    let role = match params.role {
+        LogNodeRole::Server => NodeRole::Server,
+        LogNodeRole::Worker => NodeRole::Worker,
+    };
+    let answer = |answered: bool, page: LogPage| NodeLogsResponse {
+        role: params.role,
+        node: node.clone(),
+        answered,
+        lines: page.lines,
+        latest_seq: page.latest_seq,
+        oldest_seq: page.oldest_seq,
+        truncated: page.truncated,
+    };
+    if role == NodeRole::Server && node == state.config.server.id {
+        return Ok(Json(answer(true, ring().read(&query))));
+    }
+    let Some(client) = state.redis_client.as_deref() else {
+        return Ok(Json(answer(false, LogPage::default())));
+    };
+    let mut conn = client.get_multiplexed_async_connection().await?;
+    let body =
+        serde_json::to_string(&query).map_err(|e| AppError::Internal(format!("log query: {e}")))?;
+    let listeners: i64 = redis::cmd("PUBLISH")
+        .arg(channel(role, &node))
+        .arg(body)
+        .query_async(&mut conn)
+        .await?;
+    if listeners == 0 {
+        return Ok(Json(answer(false, LogPage::default())));
+    }
+    let key = reply_key(&query.request_id);
+    let started = std::time::Instant::now();
+    while started.elapsed() < LOG_ANSWER_WAIT {
+        tokio::time::sleep(LOG_ANSWER_POLL).await;
+        let reply: Option<String> = redis::cmd("GETDEL")
+            .arg(&key)
+            .query_async(&mut conn)
+            .await?;
+        if let Some(reply) = reply {
+            let page: LogPage = serde_json::from_str(&reply)
+                .map_err(|e| AppError::Internal(format!("{role:?} {node}'s log answer: {e}")))?;
+            return Ok(Json(answer(true, page)));
+        }
+    }
+    Ok(Json(answer(false, LogPage::default())))
 }
 
 #[utoipa::path(
@@ -1459,20 +1693,21 @@ async fn try_read_workers(
 
 /// The live workers in `namespace` with their parsed heartbeat payloads, and
 /// the number of live servers, in the same round trips as
-/// [`read_worker_payloads`]. Empty and 0 when Redis is unavailable.
+/// [`read_worker_payloads`]. `None` when the read fails: the fleet is then
+/// unknown, which is not the same as empty.
 pub(crate) async fn read_worker_payloads_and_server_count(
     client: &redis::Client,
     namespace: &str,
-) -> (Vec<(liveness::LiveNode, HeartbeatPayload)>, usize) {
+) -> Option<(Vec<(liveness::LiveNode, HeartbeatPayload)>, usize)> {
     let read = match client.get_multiplexed_async_connection().await {
         Ok(mut conn) => liveness::live_workers_and_server_count(&mut conn, namespace).await,
         Err(e) => Err(e),
     };
     match read {
-        Ok((nodes, servers)) => (parse_worker_payloads(nodes).0, servers),
+        Ok((nodes, servers)) => Some((parse_worker_payloads(nodes).0, servers)),
         Err(e) => {
             warn!(error = %e, "Reading liveness keys failed");
-            (Vec::new(), 0)
+            None
         }
     }
 }

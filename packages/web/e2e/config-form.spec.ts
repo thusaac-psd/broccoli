@@ -416,3 +416,28 @@ test("a plugin's settings can be filled in before it is enabled", async ({
     page.getByRole('dialog').locator('#cfg-max_pages'),
   ).toBeVisible();
 });
+
+test("a contest's results are made public from its details, with the link to hand out", async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const saves: unknown[] = [];
+  await page.route('**/api/v1/contests/1', async (route) => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: {} });
+  });
+  await page.goto('/contests/1?manage=settings');
+  const dialog = page.getByRole('dialog', { name: 'Contest settings' });
+  await expect(dialog.getByLabel('Public ranking link')).toHaveCount(0);
+  await dialog.getByRole('switch', { name: 'Public results' }).click();
+  await expect(dialog.getByLabel('Public ranking link')).toHaveValue(
+    /\/public\/contests\/1\/ranking$/,
+  );
+  await expect(dialog.getByRole('link', { name: 'Open' })).toHaveAttribute(
+    'href',
+    '/public/contests/1/ranking',
+  );
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => saves).toEqual([{ public_results: true }]);
+});

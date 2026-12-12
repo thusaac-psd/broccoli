@@ -9,8 +9,11 @@ import {
   Input,
   PaginatedList,
   QueryView,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import {
   keepPreviousData,
   useQuery,
@@ -219,8 +222,8 @@ export function TestCaseList({ problemId }: { problemId: number }) {
                     )}
                     <table className="w-full text-sm">
                       <thead>
-                        <tr className="border-b bg-muted/40">
-                          <th className="w-10 px-3 py-2">
+                        <tr className={TABLE_HEAD_ROW}>
+                          <th className={cn(TABLE_HEAD_CELL, 'w-10')}>
                             <Checkbox
                               aria-label={t('admin.testCases.selectAll')}
                               checked={
@@ -239,25 +242,29 @@ export function TestCaseList({ problemId }: { problemId: number }) {
                               className="align-middle"
                             />
                           </th>
-                          <th className="px-3 py-2 text-left font-medium text-foreground/80 w-12">
+                          <th className={cn(TABLE_HEAD_CELL, 'w-12')}>
                             {t('admin.testCases.field.position')}
                           </th>
-                          <th className="px-3 py-2 text-left font-medium text-foreground/80 w-32">
+                          <th className={cn(TABLE_HEAD_CELL, 'w-32')}>
                             {t('admin.testCases.field.label')}
                           </th>
-                          <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                          <th className={TABLE_HEAD_CELL}>
                             {t('admin.testCases.field.input')}
                           </th>
-                          <th className="px-3 py-2 text-left font-medium text-foreground/80">
+                          <th className={TABLE_HEAD_CELL}>
                             {t('admin.testCases.field.expectedOutput')}
                           </th>
-                          <th className="px-3 py-2 text-center font-medium text-foreground/80 w-20">
+                          <th
+                            className={cn(TABLE_HEAD_CELL, 'text-center w-20')}
+                          >
                             {t('admin.testCases.field.score')}
                           </th>
-                          <th className="px-3 py-2 text-center font-medium text-foreground/80 w-20">
+                          <th
+                            className={cn(TABLE_HEAD_CELL, 'text-center w-20')}
+                          >
                             {t('admin.testCases.field.sample')}
                           </th>
-                          <th className="px-3 py-2 w-20" />
+                          <th className={cn(TABLE_HEAD_CELL, 'w-20')} />
                         </tr>
                       </thead>
                       <tbody>

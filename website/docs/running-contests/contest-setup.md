@@ -32,6 +32,22 @@ form, when contestants should see it.
 A contest with an activate time in the future shows as Scheduled until then.
 A contest without a deactivate time stays visible after it ends.
 
+## Share the scoreboard with people who cannot sign in
+
+Turn on **Public Results** in the contest's settings to let anyone see its
+scoreboard without an account, for example on a hall screen or for coaches and
+audiences at an onsite contest. The settings then show the link to hand out,
+`/public/contests/<id>/ranking` on your server. It shows the scoreboard and
+the contest's title and clock, never its description, problems or
+submissions.
+
+The link works only while the contest is active, between its activate and
+deactivate times, and only while the setting is on. Anyone else who opens it
+reads that the contest's results are not public. The contest type's own
+scoreboard settings still apply: on an ICPC contest, a board that is not a
+public live board shows nobody's rows until the contest ends, and a frozen
+board stays frozen until you reveal it.
+
 ## The contest type is fixed at the first submission
 
 The contest type picks the plugin that judges and ranks the contest, such as
@@ -42,7 +58,7 @@ under the same rules.
 
 ## Set up each problem on its editor page
 
-Edit Problem, in a problem's actions menu, opens the problem's editor, one
+Edit problem, in a problem's actions menu, opens the problem's editor, one
 page with everything the problem needs, in the order you fill it in:
 
 | Section | What it holds |

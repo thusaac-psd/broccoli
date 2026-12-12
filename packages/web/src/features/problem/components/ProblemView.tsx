@@ -73,10 +73,22 @@ interface ProblemViewProps {
   contestId?: number;
 }
 
-export default function ProblemView({
-  problemId,
-  contestId,
-}: ProblemViewProps) {
+/**
+ * One problem's page. The router keeps a page mounted when only its params
+ * change, so moving to another problem would hand the new one everything
+ * held for the last (an open dialog's choice, the code being run, copied
+ * notices). Keyed by the problem, the page and all it holds start afresh.
+ */
+export default function ProblemView(props: ProblemViewProps) {
+  return (
+    <ProblemPage
+      key={`${props.contestId ?? 'practice'}:${props.problemId}`}
+      {...props}
+    />
+  );
+}
+
+function ProblemPage({ problemId, contestId }: ProblemViewProps) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const { user } = useAuth();
@@ -135,14 +147,6 @@ export default function ProblemView({
     },
     [searchParams, setSearchParams],
   );
-
-  useEffect(() => {
-    setIsCodeFullscreen(false);
-    setCopiedKey(null);
-    setCopiedNotice(null);
-    setContestType(undefined);
-    setTargetWorkers([]);
-  }, [problemId]);
 
   // What the server serves of a contest problem depends on whether the
   // contest's plugin is out (it withholds what the plugin governs), so the

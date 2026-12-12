@@ -13,6 +13,7 @@ pub mod liveness;
 pub mod log_window;
 pub mod metrics;
 pub mod node_identity;
+pub mod node_logs;
 pub mod observability;
 pub mod redact;
 pub mod redis_conn;

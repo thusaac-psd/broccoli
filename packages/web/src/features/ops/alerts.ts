@@ -1,10 +1,20 @@
-import { DLQ_MANAGE, PLUGIN_MANAGE } from '@broccoli/web-sdk/permissions';
+import {
+  CONTEST_MANAGE,
+  DLQ_MANAGE,
+  PLUGIN_MANAGE,
+} from '@broccoli/web-sdk/permissions';
 
 import type { MessageKey } from '@/lib/i18n/catalog';
 
 import type { AlertKind, OpsAlert } from '../system/types';
 
-export type OpsTab = 'issues' | 'errors' | 'workers' | 'infra';
+export type OpsTab =
+  | 'queue'
+  | 'issues'
+  | 'errors'
+  | 'workers'
+  | 'logs'
+  | 'infra';
 
 /** Where an alert's action takes its admin. */
 export type AlertAction =
@@ -12,12 +22,15 @@ export type AlertAction =
   /** A page of its own, shown only to who holds `permission`. */
   | { to: string; label: MessageKey; permission: string };
 
-/** The words and the next step of each alert kind. */
-export function alertPresentation(kind: AlertKind): {
+/** The words and the next step of an alert. */
+export function alertPresentation(
+  alert: Pick<OpsAlert, 'kind' | 'contest_id'>,
+): {
   title: MessageKey;
   hint: MessageKey;
   action?: AlertAction;
 } {
+  const kind: AlertKind = alert.kind;
   const workers = { tab: 'workers', label: 'ops.action.viewWorkers' } as const;
   const infra = { tab: 'infra', label: 'ops.action.viewInfra' } as const;
   switch (kind) {
@@ -61,7 +74,7 @@ export function alertPresentation(kind: AlertKind): {
       return {
         title: 'ops.alert.oldest_waiting.title',
         hint: 'ops.alert.oldest_waiting.hint',
-        action: workers,
+        action: { tab: 'queue', label: 'ops.action.viewQueue' },
       };
     case 'falling_behind':
       return {
@@ -119,25 +132,73 @@ export function alertPresentation(kind: AlertKind): {
         hint: 'ops.alert.technical_reports.hint',
         action: { tab: 'issues', label: 'ops.action.viewReports' },
       };
+    case 'questions_waiting':
+      return {
+        title: 'ops.alert.questions_waiting.title',
+        hint: 'ops.alert.questions_waiting.hint',
+        action: {
+          // Questions in one contest open its desk; across several, the
+          // contest list, where each contest's Q&A badge counts them.
+          to:
+            alert.contest_id != null
+              ? `/contests/${alert.contest_id}/qa`
+              : '/contests',
+          label: 'ops.action.openQa',
+          permission: CONTEST_MANAGE,
+        },
+      };
     default:
       return kind satisfies never;
   }
 }
 
-/** One alert's identity for "is it new": its kind at its severity. */
-export function alertKey(alert: OpsAlert): string {
-  return `${alert.kind}:${alert.severity}`;
+/** What a browser remembers of an alert, to tell news by (`newAlerts`). */
+export type SeenAlerts = ReadonlyMap<
+  AlertKind,
+  Pick<OpsAlert, 'severity' | 'newest_at'>
+>;
+
+export function seenAlerts(alerts: readonly OpsAlert[]): SeenAlerts {
+  return new Map(
+    alerts.map((a) => [
+      a.kind,
+      { severity: a.severity, newest_at: a.newest_at },
+    ]),
+  );
 }
 
 /**
- * The alerts in `now` that were not in `before` (by `alertKey`): what a
- * notification announces. An alert that escalates to critical is new.
+ * The alerts in `now` that are news after `before`: what a notification
+ * announces. An alert is news when it is raised, when it turns critical,
+ * and when something was sent since (a later `newest_at`: another question
+ * while questions already wait, another report). The server tells its
+ * alert channels news by the same rule (`services::ops_alerts::news`).
  */
 export function newAlerts(
-  before: ReadonlySet<string>,
+  before: SeenAlerts,
   now: readonly OpsAlert[],
 ): OpsAlert[] {
-  return now.filter((a) => !before.has(alertKey(a)));
+  return now.filter((a) => {
+    const seen = before.get(a.kind);
+    if (!seen) return true;
+    if (a.severity === 'critical' && seen.severity !== 'critical') return true;
+    if (a.newest_at == null) return false;
+    return (
+      seen.newest_at == null ||
+      Date.parse(a.newest_at) > Date.parse(seen.newest_at)
+    );
+  });
+}
+
+/** Where an alert's notification takes its staff member: its action's page,
+ * or its tab of the operations page (`opsPath`). */
+export function alertTarget(
+  alert: Pick<OpsAlert, 'kind' | 'contest_id'>,
+  opsPath: string,
+): string {
+  const action = alertPresentation(alert).action;
+  if (!action) return opsPath;
+  return 'tab' in action ? `${opsPath}?tab=${action.tab}` : action.to;
 }
 
 /** Seconds as the duration parts the `ops.duration.*` messages take. */

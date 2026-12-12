@@ -122,6 +122,12 @@ impl ServerRuntime {
             .context("Failed to read the database clock")?;
         // Workers reach no database: they read this clock through Redis.
         if let Some(client) = redis_client.as_deref() {
+            // This server's recent log, read by the ops page from any server.
+            common::node_logs::spawn_listener(
+                client.clone(),
+                common::liveness::NodeRole::Server,
+                server_id.clone(),
+            );
             clock.relay(
                 client.clone(),
                 common::clock::relay_key(&app_config.mq.operation_queue_name),
@@ -374,6 +380,7 @@ impl ServerRuntime {
             last_workers: Default::default(),
             shared_reads: Default::default(),
             clarification_reads: Default::default(),
+            import_jobs: Default::default(),
             live,
         });
 
@@ -403,6 +410,7 @@ impl ServerRuntime {
         // and retry plugins that failed to load here.
         tokio::spawn(crate::plugin_lifecycle::run(state.clone()));
         tokio::spawn(crate::plugin_lifecycle::heartbeat(state.clone()));
+        tokio::spawn(crate::services::alert_channels::run(state.clone()));
 
         // Boot-time orphan recovery: a restart leaves this server's in-flight
         // submissions/judgements/code-runs tagged with our own `server_id`,
@@ -433,6 +441,10 @@ impl ServerRuntime {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("Failed to bind to {}", addr))?;
+        {
+            let state = shutdown_state.clone();
+            tokio::spawn(async move { crate::plugin_lifecycle::recheck_after_start(&state).await });
+        }
 
         Ok(Self {
             listener,
@@ -453,6 +465,7 @@ impl ServerRuntime {
             .await
             .with_context(|| format!("Server runtime error at http://{}", self.addr));
         self.dispatcher.shutdown().await;
+        crate::services::import_job::interrupt_own(&self.state).await;
         // From here on, plugin calls are refused (a clean error, not a call
         // that outlives the runtime).
         let gate = self.state.plugins.call_gate().cloned();

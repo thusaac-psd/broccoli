@@ -1,6 +1,8 @@
 import { serverNow } from '@broccoli/web-sdk/api';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, TABLE_HEAD_CELL, TABLE_HEAD_ROW } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
+import { Link } from 'react-router';
 
 import type { FleetEntry } from '@/features/system/types';
 
@@ -18,9 +20,12 @@ function uptimeSeconds(startedAt: string): number {
 export function WorkersTable({
   entries,
   onForget,
+  logsHref,
 }: {
   entries: readonly FleetEntry[];
   onForget?: (entry: FleetEntry) => void;
+  /** Where a live worker's recent log is read; no link without it. */
+  logsHref?: (entry: FleetEntry) => string;
 }) {
   const { t } = useTranslation();
   const format = useFormat();
@@ -38,29 +43,27 @@ export function WorkersTable({
   return (
     <div className="overflow-x-auto rounded-lg border bg-card">
       <table className="w-full text-sm">
-        <thead className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
-          <tr>
-            <th className="px-3 py-2 font-medium">
-              {t('ops.workers.col.machine')}
-            </th>
-            <th className="px-3 py-2 font-medium">
-              {t('ops.workers.col.state')}
-            </th>
-            <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">
+        <thead>
+          <tr className={TABLE_HEAD_ROW}>
+            <th className={TABLE_HEAD_CELL}>{t('ops.workers.col.machine')}</th>
+            <th className={TABLE_HEAD_CELL}>{t('ops.workers.col.state')}</th>
+            <th
+              className={cn(TABLE_HEAD_CELL, 'hidden text-right sm:table-cell')}
+            >
               {t('ops.workers.col.judging')}
             </th>
-            <th className="hidden px-3 py-2 font-medium md:table-cell">
+            <th className={cn(TABLE_HEAD_CELL, 'hidden md:table-cell')}>
               {t('ops.workers.col.version')}
             </th>
-            <th className="hidden px-3 py-2 font-medium lg:table-cell">
+            <th className={cn(TABLE_HEAD_CELL, 'hidden lg:table-cell')}>
               {t('ops.workers.col.uptime')}
             </th>
-            <th className="px-3 py-2 text-right font-medium">
+            <th className={cn(TABLE_HEAD_CELL, 'text-right')}>
               {t('ops.workers.col.heartbeat')}
             </th>
-            {onForget && (
-              <th className="w-0 px-3 py-2">
-                <span className="sr-only">{t('ops.workers.forget')}</span>
+            {(onForget ?? logsHref) && (
+              <th className={cn(TABLE_HEAD_CELL, 'w-0')}>
+                <span className="sr-only">{t('ops.workers.actions')}</span>
               </th>
             )}
           </tr>
@@ -133,9 +136,21 @@ export function WorkersTable({
                 <td className="whitespace-nowrap px-3 py-2 text-right align-top text-xs text-muted-foreground tabular-nums">
                   {format.relativeSeconds(-entry.seconds_since_last_seen)}
                 </td>
-                {onForget && (
-                  <td className="px-3 py-1 text-right align-top">
-                    {state === 'offline' && (
+                {(onForget ?? logsHref) && (
+                  <td className="whitespace-nowrap px-3 py-1 text-right align-top">
+                    {logsHref && live && (
+                      <Button variant="ghost" size="sm" asChild>
+                        <Link
+                          to={logsHref(entry)}
+                          aria-label={t('ops.workers.logsFor', {
+                            worker: name,
+                          })}
+                        >
+                          {t('ops.workers.logs')}
+                        </Link>
+                      </Button>
+                    )}
+                    {onForget && state === 'offline' && (
                       <Button
                         variant="ghost"
                         size="sm"

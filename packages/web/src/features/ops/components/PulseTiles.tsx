@@ -102,6 +102,7 @@ export function PulseTiles({
         'falling_behind',
         'submissions_parked',
       ]),
+      tab: 'queue',
     },
     {
       id: 'throughput',

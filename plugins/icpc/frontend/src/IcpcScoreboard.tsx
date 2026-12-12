@@ -68,7 +68,7 @@ function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
   // "In progress"), since a frozen board is the salient status for the viewer.
   if (frozen) {
     return (
-      <div className="flex items-center gap-2 py-2 px-4 rounded-md text-[13px] font-medium bg-muted text-foreground">
+      <div className="flex items-center gap-2 py-2 px-4 rounded-md text-sm font-medium bg-muted text-foreground">
         <LockIcon />
         {t('icpc.scoreboard.frozen')}
       </div>
@@ -79,7 +79,7 @@ function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
       className={cn(
         // The dot carries the color; the text stays on the contrast-tuned
         // tokens.
-        'flex items-center gap-2 py-2 px-4 rounded-md text-[13px] font-medium bg-muted text-foreground',
+        'flex items-center gap-2 py-2 px-4 rounded-md text-sm font-medium bg-muted text-foreground',
       )}
     >
       <span
@@ -104,11 +104,11 @@ function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
 function MedalBadge({ rank }: { rank: number | null }) {
   // A board restricted to the viewer's own row carries no rank.
   if (rank === null) {
-    return <span className="text-[13px] text-muted-foreground">—</span>;
+    return <span className="text-sm text-muted-foreground">—</span>;
   }
   if (rank > 3) {
     return (
-      <span className="font-mono tabular-nums text-[13px] text-muted-foreground">
+      <span className="font-mono tabular-nums text-sm text-muted-foreground">
         {rank}
       </span>
     );
@@ -129,7 +129,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
     // No attempts
     return (
       <td className="py-1.5 px-2 text-center border-b border-border">
-        <span className="text-[11px] text-muted-foreground">&mdash;</span>
+        <span className="text-2xs text-muted-foreground">&mdash;</span>
       </td>
     );
   }
@@ -144,7 +144,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
       >
         <div
           className={cn(
-            'font-mono text-[13px] leading-tight',
+            'font-mono text-sm leading-tight',
             cell.first_solve
               ? 'font-bold text-emerald-800 dark:text-emerald-400'
               : 'font-semibold text-emerald-700 dark:text-emerald-400',
@@ -152,7 +152,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
         >
           {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
         </div>
-        <div className="font-mono text-[10px] text-muted-foreground">
+        <div className="font-mono text-2xs text-muted-foreground">
           {cell.time}
         </div>
       </td>
@@ -165,10 +165,10 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
   if (cell.pending && cell.pending > 0) {
     return (
       <td className="py-1.5 px-2 text-center border-b border-border bg-amber-500/10">
-        <div className="font-mono text-[13px] font-bold text-amber-800 dark:text-amber-400 leading-tight">
+        <div className="font-mono text-sm font-bold text-amber-800 dark:text-amber-400 leading-tight">
           ?
         </div>
-        <div className="font-mono text-[10px] text-muted-foreground leading-tight">
+        <div className="font-mono text-2xs text-muted-foreground leading-tight">
           {cell.attempts > 0 && (
             <span className="text-destructive">-{cell.attempts} </span>
           )}
@@ -181,7 +181,7 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
   // Attempted but unsolved
   return (
     <td className="py-1.5 px-2 text-center border-b border-border bg-red-500/8">
-      <div className="font-mono text-[13px] font-semibold text-destructive leading-tight">
+      <div className="font-mono text-sm font-semibold text-destructive leading-tight">
         -{cell.attempts}
       </div>
     </td>
@@ -382,7 +382,7 @@ function Standings({
               {t('icpc.scoreboard.reveal')}
             </Button>
           )}
-          <span className="text-[11px] text-muted-foreground">{updated}</span>
+          <span className="text-2xs text-muted-foreground">{updated}</span>
           {phase === 'during' && (
             <Label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer font-normal">
               <Switch
@@ -397,7 +397,7 @@ function Standings({
       </div>
 
       {frozen && (
-        <p className="mb-3 text-[13px] text-muted-foreground">
+        <p className="mb-3 text-sm text-muted-foreground">
           {t('icpc.scoreboard.frozenHint')}
         </p>
       )}
@@ -405,7 +405,7 @@ function Standings({
       {contestants_frozen_since_ms != null && (
         <div
           role="status"
-          className="flex items-start gap-2 mb-3 py-2 px-4 rounded-md border border-amber-500/40 bg-amber-500/10 text-[13px] text-foreground"
+          className="flex items-start gap-2 mb-3 py-2 px-4 rounded-md border border-amber-500/40 bg-amber-500/10 text-sm text-foreground"
         >
           <LockIcon className="mt-1 shrink-0" />
           <span>
@@ -446,22 +446,22 @@ function Standings({
               <thead>
                 <tr>
                   <th
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                     style={{ width: 50 }}
                   >
                     {t('icpc.scoreboard.header.rank')}
                   </th>
-                  <th className="py-2 px-3 text-left font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap">
+                  <th className="py-2 px-3 text-left text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap">
                     {t('icpc.scoreboard.header.team')}
                   </th>
                   <th
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                     style={{ width: 60 }}
                   >
                     {t('icpc.scoreboard.header.solved')}
                   </th>
                   <th
-                    className="py-2 px-3 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                    className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                     style={{ width: 70 }}
                   >
                     {t('icpc.scoreboard.header.penalty')}
@@ -469,7 +469,7 @@ function Standings({
                   {problem_labels.map((label) => (
                     <th
                       key={label}
-                      className="py-2 px-2 text-center font-semibold text-xs uppercase tracking-wide text-muted-foreground border-b-2 border-border bg-muted whitespace-nowrap"
+                      className="py-2 px-2 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
                       style={{ width: 65 }}
                     >
                       {label}
@@ -535,7 +535,7 @@ function RankRow({
         <MedalBadge rank={entry.rank} />
       </td>
       <td
-        className="py-1.5 px-3 border-b border-border text-[13px] font-medium"
+        className="py-1.5 px-3 border-b border-border text-sm font-medium"
         title={`${getUserDisplayName(entry)} (${entry.username})`}
       >
         {/* One line per team: a long name is cut, and the cell's tooltip
@@ -545,13 +545,13 @@ function RankRow({
         </span>
       </td>
       <td
-        className="py-1.5 px-3 border-b border-border text-center font-bold font-mono tabular-nums text-[14px]"
+        className="py-1.5 px-3 border-b border-border text-center font-bold font-mono tabular-nums text-sm"
         style={{ width: 60 }}
       >
         {entry.solved}
       </td>
       <td
-        className="py-1.5 px-3 border-b border-border text-center font-mono tabular-nums text-[13px] text-muted-foreground"
+        className="py-1.5 px-3 border-b border-border text-center font-mono tabular-nums text-sm text-muted-foreground"
         style={{ width: 70 }}
       >
         {entry.penalty}

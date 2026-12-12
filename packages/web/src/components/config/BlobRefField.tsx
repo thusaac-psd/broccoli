@@ -78,7 +78,7 @@ export function BlobRefField({
             {label}
           </Label>
           {!isExplicit && (
-            <span className="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            <span className="inline-flex items-center rounded-full border border-dashed px-2 py-0.5 text-2xs font-medium uppercase tracking-wide text-muted-foreground">
               {t('config.blob.default')}
             </span>
           )}

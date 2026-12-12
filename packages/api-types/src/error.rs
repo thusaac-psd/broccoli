@@ -208,6 +208,9 @@ host_codes! {
     /// A pause asked for a contestant whose own time is not running (before
     /// their start or after their end).
     ParticipantNotRunning = "PARTICIPANT_NOT_RUNNING";
+    /// The server running an import stopped before it finished; nothing of
+    /// it was kept, so it can be started again.
+    ImportInterrupted = "IMPORT_INTERRUPTED";
     NotFound = "NOT_FOUND", generic;
     /// The record exists, but the content the server keeps for it in
     /// storage (a file's bytes, a test case body) is missing there.
@@ -318,6 +321,11 @@ host_codes! {
     /// A program the problem supplies besides its checker (an interactor or
     /// a manager) failed: every attempt fails the same way.
     ProblemFailed = "PROBLEM_FAILED";
+    /// A program the problem supplies (an interactor or a manager) failed on
+    /// a code run's custom input. Nothing checks a custom input before it
+    /// reaches that program, so the likely cause is an input the problem's
+    /// format does not allow, not a broken problem.
+    CustomInputRejected = "CUSTOM_INPUT_REJECTED";
     /// A contest-type plugin refused the submission deterministically
     /// (`OnSubmissionOutput::refused`). Terminal: never re-judged
     /// automatically.

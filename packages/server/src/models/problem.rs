@@ -136,7 +136,7 @@ pub struct UpdateTestCaseRequest {
     pub label: Option<String>,
 }
 
-#[derive(Deserialize, Serialize, TryFromField, utoipa::ToSchema)]
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, TryFromField, utoipa::ToSchema)]
 #[try_from_field(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum UploadTestCasesMergeStrategy {
@@ -195,7 +195,7 @@ pub struct ReorderTestCasesRequest {
     pub test_case_ids: Vec<i32>,
 }
 
-#[derive(Serialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct UploadTestCasesResponse {
     #[schema(example = 5)]
     pub created: usize,

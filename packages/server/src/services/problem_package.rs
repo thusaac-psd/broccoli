@@ -22,7 +22,6 @@
 //! again, so what imports is what the preview showed.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::Read;
 
 use broccoli_api_types::visibility::Provided;
 use broccoli_server_sdk::types::{
@@ -42,6 +41,7 @@ use crate::models::problem_package::{
 };
 use crate::plugin_lifecycle::ServedHere;
 use crate::services::config_issues::ConfigChecker;
+use crate::services::import_job::{ImportResult, Progress};
 use crate::services::plugin_config::{
     ConfigChange, ConfigTarget, Reads, RowSettings, SchemaSource, check_schema, write_config,
 };
@@ -50,9 +50,8 @@ use crate::state::AppState;
 use crate::upload_limits::{BULK_TEST_CASE_MAX_TOTAL_DECOMPRESSED_BYTES, LARGE_UPLOAD_LIMIT_BYTES};
 use crate::utils::filename::{validate_flat_filename, validate_virtual_path};
 use crate::utils::test_case_body::{TestCaseFile, new_test_case, prepare_test_case_file};
+use crate::utils::zip_unpack::{UnpackBudget, open_archive};
 
-/// The most files a package may hold.
-const MAX_ENTRIES: usize = 50_000;
 /// The largest file whose text a format reads; a larger one is listed only.
 const MAX_TEXT_BYTES: u64 = 4 * 1024 * 1024;
 /// The most text, over all files, handed to one analysis.
@@ -162,18 +161,15 @@ pub(crate) struct Package {
     archive: zip::ZipArchive<std::fs::File>,
     /// Each file's index in the archive and unpacked size, by package path.
     files: BTreeMap<String, (usize, u64)>,
+    /// What reading the package may unpack, counted as it really unpacks
+    /// whatever the listing states.
+    budget: UnpackBudget,
 }
 
 impl Package {
     /// Reads the archive's listing. Blocking.
     fn open(file: std::fs::File) -> Result<Self, AppError> {
-        let mut archive = zip::ZipArchive::new(file)
-            .map_err(|e| AppError::Validation(format!("The package is not a ZIP archive: {e}")))?;
-        if archive.len() > MAX_ENTRIES {
-            return Err(AppError::Validation(format!(
-                "The package holds more than {MAX_ENTRIES} files"
-            )));
-        }
+        let mut archive = open_archive(file)?;
         let mut listed = Vec::new();
         let mut total: u64 = 0;
         for index in 0..archive.len() {
@@ -227,7 +223,11 @@ impl Package {
                 (path, (index, size))
             })
             .collect();
-        Ok(Self { archive, files })
+        Ok(Self {
+            archive,
+            files,
+            budget: UnpackBudget::new(MAX_FILE_BYTES, MAX_TOTAL_BYTES),
+        })
     }
 
     fn has(&self, path: &str) -> bool {
@@ -260,10 +260,7 @@ impl Package {
             .by_index(index)
             .map_err(|e| AppError::Validation(format!("ZIP read error at '{path}': {e}")))?;
         let mut bytes = Vec::new();
-        entry
-            .take(limit)
-            .read_to_end(&mut bytes)
-            .map_err(|e| AppError::Validation(format!("Failed to read '{path}': {e}")))?;
+        self.budget.unpack(path, entry, &mut bytes, Some(limit))?;
         Ok(bytes)
     }
 
@@ -289,14 +286,7 @@ impl Package {
             .map_err(|e| AppError::Validation(format!("ZIP read error at '{path}': {e}")))?;
         let mut file = tempfile::NamedTempFile::new()
             .map_err(|e| AppError::Internal(format!("Failed to create a temporary file: {e}")))?;
-        let size = std::io::copy(&mut entry.take(MAX_FILE_BYTES + 1), &mut file)
-            .map_err(|e| AppError::Validation(format!("Failed to read '{path}': {e}")))?;
-        if size > MAX_FILE_BYTES {
-            return Err(AppError::Validation(format!(
-                "'{path}' unpacks past the {} MiB a package file may hold",
-                MAX_FILE_BYTES / (1024 * 1024)
-            )));
-        }
+        let size = self.budget.unpack(path, entry, &mut file, None)?;
         Ok(TestCaseFile { file, size })
     }
 }
@@ -326,34 +316,56 @@ async fn blocking<T: Send + 'static>(
     .map_err(|e| AppError::Internal(format!("package unpacking task failed: {e}")))?
 }
 
-/// A staged package's archive, unpacked from the blob store into a
-/// temporary file and opened.
+/// A staged package's archive, from the blob store, opened.
 pub(crate) async fn open_staged(state: &AppState, hash: &ContentHash) -> Result<Package, AppError> {
-    if !state.blob_store.exists(hash).await? {
-        return Err(AppError::NotFound(
-            "No package is staged under this name".into(),
-        ));
-    }
-    let mut reader = state.blob_store.get_stream(hash).await?;
-    let temp = tempfile::tempfile()
-        .map_err(|e| AppError::Internal(format!("Failed to create a temporary file: {e}")))?;
-    let mut writer = tokio::fs::File::from_std(
-        temp.try_clone()
-            .map_err(|e| AppError::Internal(format!("Failed to open a temporary file: {e}")))?,
-    );
-    tokio::io::copy(&mut reader, &mut writer)
+    let archive = crate::services::import_job::fetch_archive(state, hash)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to unpack the staged package: {e}")))?;
-    drop(writer);
-    tokio::task::spawn_blocking(move || {
-        use std::io::Seek;
-        let mut temp = temp;
-        temp.rewind()
-            .map_err(|e| AppError::Internal(format!("Failed to read a temporary file: {e}")))?;
-        Package::open(temp)
+        .map_err(|e| match e {
+            AppError::NotFound(_) => {
+                AppError::NotFound("No package is staged under this name; upload it again".into())
+            }
+            other => other,
+        })?;
+    tokio::task::spawn_blocking(move || Package::open(archive))
+        .await
+        .map_err(|e| AppError::Internal(format!("package unpacking task failed: {e}")))?
+}
+
+/// Checks that `file` is a package archive this server could read, before
+/// it is stored. Blocking.
+pub(crate) fn check_archive(file: std::fs::File) -> Result<(), AppError> {
+    Package::open(file).map(|_| ())
+}
+
+/// A package job's preview of the staged package `hash`, named for
+/// `user_id`, as `format`.
+pub(crate) async fn preview_job(
+    state: &AppState,
+    user_id: i32,
+    hash: &ContentHash,
+    format: Option<&str>,
+) -> Result<ImportResult, AppError> {
+    let package = open_staged(state, hash).await?;
+    let (_, analysis) = analyze(state, package, format).await?;
+    Ok(ImportResult::PackagePreview {
+        preview: preview(staged_name(state, user_id, hash), &analysis),
     })
-    .await
-    .map_err(|e| AppError::Internal(format!("package unpacking task failed: {e}")))?
+}
+
+/// A package job's import of the staged package `hash` as a new problem.
+pub(crate) async fn import_job(
+    state: &AppState,
+    hash: &ContentHash,
+    format: Option<&str>,
+    choices: ImportChoices,
+    progress: &Progress,
+) -> Result<ImportResult, AppError> {
+    let package = open_staged(state, hash).await?;
+    let (package, analysis) = analyze(state, package, format).await?;
+    let model = import(state, package, analysis, choices, progress).await?;
+    Ok(ImportResult::Problem {
+        problem: crate::models::problem::problem_response(state, model).await?,
+    })
 }
 
 /// A host note on a package, under the host's `packageImport.note.*` keys.
@@ -1088,6 +1100,7 @@ pub(crate) async fn import(
     package: Package,
     analysis: Analysis,
     choices: ImportChoices,
+    progress: &Progress,
 ) -> Result<problem::Model, AppError> {
     if !analysis.importable() {
         let errors: Vec<String> = analysis
@@ -1160,9 +1173,12 @@ pub(crate) async fn import(
             configs.push(config.clone());
         }
     }
+    progress.set_total(tests.len() as u64);
+    let unpacking = progress.clone();
     let (mut package, unpacked) = blocking(package, move |package| {
         let mut bodies = Vec::with_capacity(tests.len());
         for test in &tests {
+            unpacking.advance();
             let input = package.extract(&test.input)?;
             let output = match &test.output {
                 Some(path) => package.extract(path)?,
@@ -1362,12 +1378,6 @@ fn reopen(file: &TestCaseFile) -> Result<BoxReader, AppError> {
         .reopen()
         .map_err(|e| AppError::Internal(format!("Failed to reopen a temporary file: {e}")))?;
     Ok(Box::new(tokio::fs::File::from_std(file)))
-}
-
-/// Stages an uploaded package file in the blob store.
-pub(crate) async fn stage(state: &AppState, file: std::fs::File) -> Result<ContentHash, AppError> {
-    let reader: BoxReader = Box::new(tokio::fs::File::from_std(file));
-    Ok(state.blob_store.put_stream(reader).await?)
 }
 
 #[cfg(test)]

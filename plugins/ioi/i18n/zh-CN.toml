@@ -174,6 +174,7 @@
 'ioi.subtask.method.groupMul.hint' = '乘积计算：各测试点得分的乘积 × 该子任务最高分'
 
 # TokenConfigPanel
+'ioi.tokenConfig.mode.title' = '令牌模式'
 'ioi.tokenConfig.mode.none.label' = '已禁用'
 'ioi.tokenConfig.mode.none.desc' = '不使用令牌系统'
 'ioi.tokenConfig.mode.fixedBudget.label' = '固定数量'
@@ -183,7 +184,6 @@
 'ioi.tokenConfig.disabledMessage' = '令牌已禁用。评测反馈的可见性由反馈级别设置控制。'
 'ioi.tokenConfig.initialTokens' = '初始令牌数'
 'ioi.tokenConfig.fixedDuration' = '在整个比赛期间固定不变'
-'ioi.tokenConfig.initial' = '初始数量'
 'ioi.tokenConfig.startingTokens' = '比赛开始时的令牌数'
 'ioi.tokenConfig.maximum' = '最大数量'
 'ioi.tokenConfig.cap' = '最多发放总数'
@@ -191,7 +191,6 @@
 'ioi.tokenConfig.minutesPerToken' = '恢复一个令牌所需的分钟数'
 'ioi.tokenConfig.tokensSummary' = '{count} 个令牌'
 'ioi.tokenConfig.tokensRange' = '{min}–{max} 个令牌'
-'ioi.tokenConfig.regenRate' = '每 {minutes} 分钟 +1'
 'ioi.tokenConfig.feedbackNote' = '使用令牌可以解锁该次提交的完整反馈。官方计分依然遵循上方的计分模式。'
 'ioi.tokenConfig.requiredForScoringMode' = '“最佳令牌提交或最后提交”计分模式必须使用令牌，因此无法禁用令牌系统。'
 

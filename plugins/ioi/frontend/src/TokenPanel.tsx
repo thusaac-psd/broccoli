@@ -206,7 +206,7 @@ export function TokenPanel({
 
   return (
     <div className="rounded-lg border border-border p-4 bg-card">
-      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+      <div className="mb-3 text-sm font-semibold">
         {t('ioi.tokenPanel.title')}
       </div>
       {tokenQuery.isError && (
@@ -229,7 +229,7 @@ export function TokenPanel({
               </span>
             )}
             {showDots && (
-              <span className="font-mono tabular-nums ml-2 text-[13px] text-foreground">
+              <span className="font-mono tabular-nums ml-2 text-sm text-foreground">
                 {t('ioi.tokenPanel.available', {
                   available: tokenStatus.available,
                   total: tokenStatus.total,
@@ -306,14 +306,14 @@ export function TokenPanel({
       {/* Tokened submissions list */}
       {tokenStatus.tokened_submission_ids.length > 0 && (
         <div className="mt-3">
-          <div className="text-[11px] text-muted-foreground mb-1">
+          <div className="text-2xs text-muted-foreground mb-1">
             {t('ioi.tokenPanel.tokenedSubmissions')}
           </div>
           <div className="flex gap-1.5 flex-wrap">
             {tokenStatus.tokened_submission_ids.map((sid: number) => (
               <span
                 key={sid}
-                className="font-mono tabular-nums px-2 py-0.5 rounded text-[11px] bg-muted text-foreground"
+                className="font-mono tabular-nums px-2 py-0.5 rounded text-2xs bg-muted text-foreground"
               >
                 #{sid}
               </span>

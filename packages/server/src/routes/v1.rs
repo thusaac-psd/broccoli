@@ -12,6 +12,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::meta::get_version))
         .routes(routes!(handlers::health::get_health))
+        .routes(routes!(handlers::system::list_staff_alerts))
         .nest("/auth", auth_routes())
         .nest("/users", user_routes())
         .nest("/roles", role_routes())
@@ -27,6 +28,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
         .nest("/code-runs", code_run_routes())
         .nest("/dlq", dlq_routes())
         .nest("/archives", archive_routes())
+        .nest("/import-jobs", import_job_routes())
         .nest("/telemetry", telemetry_routes())
 }
 
@@ -39,6 +41,10 @@ fn archive_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::archive::delete_archive))
         .routes(routes!(handlers::archive::create_archive_download))
         .routes(routes!(handlers::archive::download_archive))
+}
+
+fn import_job_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(handlers::import_job::get_import_job))
 }
 
 fn telemetry_routes() -> OpenApiRouter<AppState> {
@@ -131,6 +137,15 @@ fn admin_routes() -> OpenApiRouter<AppState> {
             plugin_global_enablement_routes(),
         )
         .nest("/system", system_routes())
+        .routes(routes!(
+            handlers::alert_channels::list_alert_channels,
+            handlers::alert_channels::create_alert_channel,
+        ))
+        .routes(routes!(
+            handlers::alert_channels::update_alert_channel,
+            handlers::alert_channels::delete_alert_channel,
+        ))
+        .routes(routes!(handlers::alert_channels::test_alert_channel))
 }
 
 fn system_routes() -> OpenApiRouter<AppState> {
@@ -143,6 +158,8 @@ fn system_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::system::release_judging_hold))
         .routes(routes!(handlers::system::forget_offline_worker))
         .routes(routes!(handlers::system::list_system_errors))
+        .routes(routes!(handlers::system::list_judging_queue))
+        .routes(routes!(handlers::system::read_node_logs))
         .routes(routes!(handlers::system::list_client_issues))
         .routes(routes!(handlers::system::resolve_client_issue))
         .routes(routes!(handlers::system::get_client_issue_screenshot))
@@ -347,6 +364,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             handlers::contest::delete_contest,
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
+        .routes(routes!(handlers::contest::spectate_contest))
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))

@@ -81,13 +81,13 @@ export function ProblemClarifications({
           onClick={() => setOpen(!open)}
         >
           <MessageCircle className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="font-medium">
+          <span className="shrink-0 whitespace-nowrap font-medium">
             {about.length === 0
               ? t('clarification.problemPanel.none')
               : t('clarification.problemPanel.count', { count: about.length })}
           </span>
           {waiting > 0 && (
-            <span className="rounded-full bg-amber-500 px-1.5 text-xs text-white">
+            <span className="shrink-0 whitespace-nowrap rounded-full bg-amber-500 px-1.5 text-xs text-white">
               {t('clarification.problemPanel.waiting', { count: waiting })}
             </span>
           )}

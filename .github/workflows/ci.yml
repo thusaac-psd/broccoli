@@ -29,19 +29,30 @@ env:
   RUST_BACKTRACE: short
 
 jobs:
-  # Two jobs on their own runners: the server's integration suite alone takes
-  # about as long as every other core test together.
+  # The plugins' WASM modules and frontend bundles, built once for every job
+  # that loads them.
+  plugins:
+    name: Plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/build-plugin-assets
+
+  # Three jobs on their own runners, each about a third of the core's test
+  # time: every crate but the server, the server's unit and e2e tests, and
+  # the server's integration suite.
   rust:
     name: Rust (${{ matrix.part.name }})
+    needs: plugins
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         part:
           - name: workspace
-            integration: false
+          - name: server
           - name: server integration
-            integration: true
     steps:
       - uses: actions/checkout@v4
 
@@ -54,6 +65,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.part.name }}
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
@@ -62,18 +74,34 @@ jobs:
           node-version-file: package.json
           cache: pnpm
 
-      - name: Build plugin WASM artefacts
-        run: ./scripts/build-plugins.sh
+      - uses: ./.github/actions/plugin-assets
+
+      # The scaffold test packs the web SDK from the checkout's install and
+      # build.
+      - name: Build the web SDK
+        if: matrix.part.name == 'workspace'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @broccoli/web-sdk build
 
       # Every crate of the lockfile, for all targets: the scaffold test
-      # stages a bundle SDK, vendoring a plugin's crates offline.
+      # stages a bundle SDK, vendoring a plugin's crates offline. Every plugin
+      # crate's lockfile too: the scaffold test builds a new plugin offline,
+      # which resolves from the versions the plugins lock.
       - name: Fetch crates
-        run: cargo fetch --locked
+        if: matrix.part.name == 'workspace'
+        run: |
+          cargo fetch --locked
+          find plugins packages/server/tests \( -name target -o -name node_modules -o -name e2e-support \) -prune \
+            -o -name Cargo.lock -print0 |
+            while IFS= read -r -d '' lock; do
+              cargo fetch --locked --manifest-path "$(dirname "$lock")/Cargo.toml"
+            done
 
-      # The server's test targets are `e2e` and `integration`: the two parts
+      # The server's test targets are `e2e` and `integration`: the parts
       # below name them, so a new target must be added to one of them.
       - name: Server test targets are all run
-        if: ${{ !matrix.part.integration }}
+        if: matrix.part.name == 'workspace'
         run: |
           targets="$(cargo metadata --no-deps --format-version 1 --locked |
             jq -r '.packages[] | select(.name == "server") | .targets[]
@@ -83,37 +111,44 @@ jobs:
             exit 1
           fi
 
-      # The core's tests but the server's integration suite. The plugins'
-      # end-to-end crates (`plugins/*/e2e`) run in the `plugin-e2e` jobs,
-      # one crate each, from the same list.
+      # The core's tests but the server's. The plugins' end-to-end crates
+      # (`plugins/*/e2e`) run in the `plugin-e2e` jobs, one crate each, from
+      # the same list.
       - name: Test
-        if: ${{ !matrix.part.integration }}
+        if: matrix.part.name == 'workspace'
         timeout-minutes: 45
         env:
           E2E_SANDBOX_BACKEND: mock
         run: |
           cargo test --workspace --exclude server --locked \
             $(./scripts/plugin-e2e-crates.sh --exclude) -- --test-threads=4
+
+      - name: Test (server)
+        if: matrix.part.name == 'server'
+        timeout-minutes: 45
+        env:
+          E2E_SANDBOX_BACKEND: mock
+        run: |
           cargo test -p server --locked --lib --bins --test e2e -- --test-threads=4
           cargo test -p server --locked --doc
 
       - name: Test (server integration)
-        if: matrix.part.integration
+        if: matrix.part.name == 'server integration'
         timeout-minutes: 45
         env:
           E2E_SANDBOX_BACKEND: mock
         run: cargo test -p server --locked --test integration -- --test-threads=4
 
-      # Nor does it reach `broccoli-server-sdk`'s `guest` feature, which
-      # gates the evaluator code every plugin judges with and its tests (see
-      # `scripts/clippy-server-sdk-guest.sh`).
+      # `cargo test --workspace` does not reach `broccoli-server-sdk`'s `guest`
+      # feature, which gates the evaluator code every plugin judges with and
+      # its tests (see `scripts/clippy-server-sdk-guest.sh`).
       - name: Test server-sdk (guest feature)
-        if: ${{ !matrix.part.integration }}
+        if: matrix.part.name == 'workspace'
         run: cargo test -p broccoli-server-sdk --features guest --locked
 
       # `cargo test --workspace` does not reach plugin crates either.
       - name: Test plugins
-        if: ${{ !matrix.part.integration }}
+        if: matrix.part.name == 'workspace'
         run: ./scripts/test-plugins.sh
 
   # Formatting, lints, the generated client and the docs: no test needs
@@ -133,6 +168,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: rust-lint
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
@@ -225,7 +261,7 @@ jobs:
   # mock sandbox; the sandbox job runs their isolate tests.
   plugin-e2e:
     name: Plugin e2e (shard ${{ matrix.shard.shard }})
-    needs: plugin-e2e-crates
+    needs: [plugins, plugin-e2e-crates]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -240,6 +276,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: plugin-e2e
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
@@ -248,8 +285,7 @@ jobs:
           node-version-file: package.json
           cache: pnpm
 
-      - name: Build plugin WASM artefacts
-        run: ./scripts/build-plugins.sh
+      - uses: ./.github/actions/plugin-assets
 
       - name: Test
         timeout-minutes: 45
@@ -270,6 +306,7 @@ jobs:
   # other suite together.
   sandbox:
     name: Sandbox (isolate, ${{ matrix.part.name }})
+    needs: plugins
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -292,6 +329,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: sandbox
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
@@ -304,8 +342,7 @@ jobs:
         with:
           version: ${{ env.ISOLATE_VERSION }}
 
-      - name: Build plugin WASM artefacts
-        run: ./scripts/build-plugins.sh
+      - uses: ./.github/actions/plugin-assets
 
       # One test at a time: isolate box ids are a host-wide resource.
       - name: Worker isolate suite
@@ -364,22 +401,48 @@ jobs:
       - name: Build
         run: pnpm build
 
-      # Accessibility (axe, WCAG A/AA), page titles, document language and
-      # phone layout of the main pages, in the built app against a mocked API.
-      - name: Install Chromium for the browser checks
-        run:
-          pnpm --filter @broccoli/web exec playwright install --with-deps
-          chromium
-
-      - name: Browser checks
-        run: pnpm --filter @broccoli/web test:e2e
-
       # The server caches `/assets/*` as `immutable`, so a file name that
       # ships new bytes would stay stale in browsers for a year. This rebuilds
       # the web app after edits that reach it through the shared-deps shims
       # and fails if any content-hashed name kept its name with new bytes.
       - name: Check asset hashes
         run: pnpm --filter @broccoli/web check:asset-hashes
+
+  # Accessibility (axe, WCAG A/AA), page titles, document language and phone
+  # layout of the main pages, in the built app against a mocked API. The
+  # checks are dealt into shards, each on its own runner.
+  browser:
+    name: Browser checks (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      # `--with-deps` installs Chromium's libraries with apt, which finds no
+      # Ubuntu package on a runner image that lists only Microsoft's source.
+      - name: Install Chromium for the browser checks
+        run: |
+          .github/actions/ubuntu-apt-sources/ensure-sources.sh
+          pnpm --filter @broccoli/web exec playwright install --with-deps chromium
+
+      - name: Browser checks
+        run: pnpm --filter @broccoli/web test:e2e --shard=${{ matrix.shard }}/3
 
   release-bundled-feature:
     name: Release / bundled-stress-test feature
@@ -396,6 +459,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-bundled-feature
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Stage fixture binaries as embedded
         run: |
@@ -406,7 +470,7 @@ jobs:
       - name: Build (bundled feature)
         run: cargo build -p server --features bundled-stress-test --locked
 
-      # The vanilla `Rust` job already runs the full server test suite. Here we
+      # The `Rust` jobs already run the full server test suite. Here we
       # only re-run the tests that exercise the cfg-gated `/downloads` routes.
       - name: Test downloads endpoint
         run:
@@ -416,13 +480,20 @@ jobs:
   # The downloads (stress-test, print client, contestant CLI) ship for
   # Windows and macOS, and nothing else in CI builds there, so a Unix-only
   # call would otherwise surface only on a release tag.
+  #
+  # macOS checks only on master: GitHub's macOS arm64 runners are short of
+  # capacity ("Due to capacity constraints, jobs targeting macOS arm64 runners
+  # may experience longer queue times"), and a job no runner picks up within
+  # about 15 minutes is cancelled ("not acquired by Runner of type hosted"),
+  # which failed pull requests and the release run's own CI. A release builds
+  # the same clients on macOS itself, so a tag is still checked there.
   release-clients:
     name: Release / clients (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(github.ref == 'refs/heads/master' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -432,6 +503,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-clients
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: Check the client binaries
         shell: bash

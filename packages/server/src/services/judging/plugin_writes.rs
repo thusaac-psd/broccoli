@@ -7,7 +7,7 @@ use broccoli_server_sdk::types::{
 };
 use common::StatusPhase;
 
-use super::fault::{Recorded, SystemErrorClass};
+use super::fault::{DispatchFault, Recorded, SystemErrorClass};
 use super::unit::{Unit, cascade};
 use crate::error::HostCode;
 use crate::services::plugin_output::plugin_code;
@@ -26,6 +26,11 @@ pub(crate) trait PluginWrite {
     fn set_stands(&mut self, stands: bool);
     /// The plugin's word that its system error stands.
     fn stands(&self) -> bool;
+    /// The error code a system error this write ends its unit with carries
+    /// under `fault`: the fault's own, unless the unit reads it otherwise.
+    fn fault_code(&self, fault: DispatchFault) -> HostCode {
+        fault.code()
+    }
 }
 
 /// `status` and `verdict` end a unit as a system error, by the one rule
@@ -80,6 +85,16 @@ impl PluginWrite for CodeRunUpdate {
     fn stands(&self) -> bool {
         true
     }
+    /// A code run's input is the contestant's own, and nothing validates it
+    /// before the problem's interactor or manager reads it. When that
+    /// program fails on it, the input is the likely cause, so the run says
+    /// its input was rejected instead of calling the problem broken.
+    fn fault_code(&self, fault: DispatchFault) -> HostCode {
+        match fault {
+            DispatchFault::ProblemFailed => HostCode::CustomInputRejected,
+            other => other.code(),
+        }
+    }
 }
 
 /// `update` from `plugin_id` as the host records it, the one rule for every
@@ -125,7 +140,8 @@ pub(crate) fn as_recorded<W: PluginWrite>(
         return (!update.finalizes()).then_some(update);
     }
     if ends_in_system_error {
-        *update.error_code() = Some(Some(fault.fault.code().to_string()));
+        let code = update.fault_code(fault.fault);
+        *update.error_code() = Some(Some(code.to_string()));
         *update.error_message() = Some(Some(fault.message));
         update.set_stands(class == SystemErrorClass::Stands);
     }
@@ -541,6 +557,43 @@ mod tests {
             ..Default::default()
         };
         assert!(as_recorded("judge", progress, lost()).is_some());
+    }
+
+    /// A code run's input is the contestant's own and unvalidated, so a
+    /// problem program that fails on it is recorded as the input being
+    /// rejected, with what the program said. A judgement's tests are the
+    /// problem's, so there the same fault is the problem's.
+    #[test]
+    fn a_problem_program_failing_on_a_code_runs_input_rejects_the_input() {
+        let rejected = || {
+            Some(Recorded {
+                fault: DispatchFault::ProblemFailed,
+                message: "FAIL Unexpected end of file - int32 expected".into(),
+            })
+        };
+        let run = CodeRunUpdate {
+            status: Some(SubmissionStatus::Judged),
+            verdict: Some(Some(Verdict::SystemError)),
+            error_code: Some(Some("PLUGIN_SAYS".into())),
+            ..Default::default()
+        };
+        let recorded = as_recorded("judge", run, rejected()).unwrap();
+        assert_eq!(
+            recorded.error_code,
+            Some(Some("CUSTOM_INPUT_REJECTED".into()))
+        );
+        assert_eq!(
+            recorded.error_message,
+            Some(Some("FAIL Unexpected end of file - int32 expected".into()))
+        );
+        let judged = as_recorded(
+            "judge",
+            update(SubmissionStatus::Judged, Some(Verdict::SystemError)),
+            rejected(),
+        )
+        .unwrap();
+        assert_eq!(judged.error_code, Some(Some("PROBLEM_FAILED".into())));
+        assert!(judged.stands);
     }
 
     /// Records bound values and hands back sequential `$N` placeholders, so a

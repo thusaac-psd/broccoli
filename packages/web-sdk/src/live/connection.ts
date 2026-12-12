@@ -291,8 +291,15 @@ export class LiveConnection {
       const body: unknown = await response.json().catch(() => ({}));
       const error = RequestError.fromResponse(response, body);
       const kind = errorKind(error);
-      // A contest the viewer may not see never gets a stream: poll.
-      const final = kind === 'forbidden' || kind === 'notFound';
+      // A contest the viewer may not see never gets a stream: poll. Nor
+      // does a page with no session at all (`TOKEN_MISSING`), such as a
+      // spectator's public ranking: asking again would only be refused
+      // again. A session that lapsed (`TOKEN_INVALID`) keeps asking, so the
+      // stream comes back once its viewer signs in again.
+      const final =
+        kind === 'forbidden' ||
+        kind === 'notFound' ||
+        error.code === 'TOKEN_MISSING';
       return { kind: 'failed', error, final };
     }
     const reader = response.body.getReader();

@@ -1,5 +1,6 @@
 pub mod additional_file;
 pub mod admin;
+pub mod alert_channels;
 pub mod archive;
 pub mod assets;
 pub mod attachment;
@@ -11,6 +12,7 @@ pub mod contest;
 pub mod dlq;
 pub mod health;
 pub mod i18n;
+pub mod import_job;
 pub mod live;
 pub mod meta;
 pub mod plugin;

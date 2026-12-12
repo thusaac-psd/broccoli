@@ -604,7 +604,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
           onPageChange={table.setPage}
           onSearchChange={table.setSearch}
           onSortChange={table.setSort}
-          toolbar={createButton}
+          toolbar={<div className="ml-auto">{createButton}</div>}
           selection={{
             getRowId: (row) => row.problem_id,
             selected,

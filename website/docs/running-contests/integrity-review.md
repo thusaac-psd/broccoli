@@ -30,13 +30,18 @@ the contestant.
 
 | Flag | What it means | An innocent reason |
 | --- | --- | --- |
-| Concurrent IPs | Two sessions of the account were active at the same time from two different IPs | A phone on mobile data next to a laptop on the venue network |
-| Shared IP | The account used an IP that at most 4 participants used | Teammates or siblings at home |
+| Concurrent IPs | Two sessions of the account were active at the same time from two different networks | A phone on mobile data next to a laptop on the venue network |
+| Shared IP | The account used an IP that at most 4 participants used | Teammates or siblings at home, or strangers on one VPN or proxy exit |
 | Failed logins | Someone gave the wrong password for the account during the contest | A contestant who forgot their password |
-| Session revoked | A session was ended because its refresh token was used again after it was replaced | Two browser tabs racing to refresh |
+| Session revoked | A session was ended because a refresh token was used again after its replacement had been used | A browser restored from a backup or another profile copy |
 
-A browser and the CLI logged in from one IP, or one session that moves to a new
-IP, is not flagged. The **Shared IPs** tab lists every IP that 2 to 4
+A browser and the CLI logged in from one network, or one session that moves to
+a new IP, is not flagged. IPs are compared by network (the same /24 for IPv4,
+/64 for IPv6), and two sessions ever seen on one network count as one place,
+because a VPN or proxy hands out a different exit IP from one connection to the
+next. A refresh does not depend on the IP either: a contestant whose VPN
+changes exit stays logged in, and the change shows only as **IP changed** on
+the timeline. The **Shared IPs** tab lists every IP that 2 to 4
 participants used. An IP used by more than 4, such as a venue or school
 network, is listed under **Shared networks** and raises no flag.
 

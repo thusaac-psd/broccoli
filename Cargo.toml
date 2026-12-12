@@ -161,7 +161,9 @@ inherits = "release"
 debug = "full"
 strip = "none"
 
-# A patched extism; third_party/extism/README.md says what changes and when
-# the patch goes.
+# A patched extism and conquer-once; third_party/extism/README.md and
+# third_party/conquer-once/README.broccoli.md say what changes and when each
+# patch goes.
 [patch.crates-io]
 extism = { path = "third_party/extism" }
+conquer-once = { path = "third_party/conquer-once" }

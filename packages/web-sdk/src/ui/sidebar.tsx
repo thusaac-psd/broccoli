@@ -501,7 +501,7 @@ const SidebarContent = ({
       ref={ref}
       data-sidebar="content"
       className={cn(
-        'flex min-h-0 flex-1 flex-col gap-2 overflow-auto [scrollbar-width:thin]',
+        'flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden [scrollbar-width:thin]',
         className,
       )}
       {...props}

@@ -9,8 +9,18 @@ import {
   getVerdictBadge,
   submissionViewKeys,
 } from '@broccoli/web-sdk/submission';
-import { Badge, Button, QueryView, Timestamp } from '@broccoli/web-sdk/ui';
-import { formatKibibytes, getUserDisplayName } from '@broccoli/web-sdk/utils';
+import {
+  Badge,
+  Button,
+  QueryView,
+  TABLE_HEAD_ROW,
+  Timestamp,
+} from '@broccoli/web-sdk/ui';
+import {
+  cn,
+  formatKibibytes,
+  getUserDisplayName,
+} from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import {
   Check,
@@ -170,8 +180,7 @@ export function SubmissionsTable({
 
   const px = compact ? 'px-2' : 'px-3';
   const py = compact ? 'py-1.5' : 'py-2';
-  const textSize = compact ? 'text-[11px]' : 'text-sm';
-  const headerTextSize = compact ? 'text-[10px]' : 'text-xs';
+  const textSize = compact ? 'text-2xs' : 'text-sm';
 
   if (submissions.length === 0) {
     return (
@@ -186,9 +195,12 @@ export function SubmissionsTable({
     <table className={`w-full ${textSize} ${className ?? ''}`}>
       <thead className={stickyHeader ? 'sticky top-0 z-10' : ''}>
         <tr
-          className={`border-b ${headerTextSize} font-medium text-muted-foreground ${
-            stickyHeader ? 'bg-muted/60 backdrop-blur-xs' : 'bg-muted/30'
-          }`}
+          className={cn(
+            compact
+              ? 'border-b bg-muted/40 text-xs font-medium text-muted-foreground'
+              : TABLE_HEAD_ROW,
+            stickyHeader && 'bg-muted/60 backdrop-blur-xs',
+          )}
         >
           {selectable && (
             <th className={`w-10 ${px} ${py}`}>
@@ -300,7 +312,7 @@ function SubmissionRow({
 
   const px = compact ? 'px-2' : 'px-3';
   const py = compact ? 'py-2' : 'py-2.5';
-  const badgeSize = compact ? 'text-[10px] px-1.5 py-0 h-4' : 'text-xs';
+  const badgeSize = compact ? 'text-2xs px-1.5 py-0 h-4' : 'text-xs';
 
   const cellRenderers: Record<
     SubmissionsTableColumn['key'],
@@ -329,7 +341,7 @@ function SubmissionRow({
               <ExternalLink className="h-2.5 w-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
             </Link>
           ) : (
-            <span className="text-[10px] font-mono text-muted-foreground">
+            <span className="text-2xs font-mono text-muted-foreground">
               #{submission.id}
             </span>
           )}
@@ -365,7 +377,7 @@ function SubmissionRow({
             {customVerdict ?? defaultVerdict}
             {submission.target_worker_id ? (
               <span
-                className="inline-flex items-center gap-0.5 text-[10px] font-mono text-primary bg-primary/10 px-1 py-0.5 rounded"
+                className="inline-flex items-center gap-0.5 text-2xs font-mono text-primary bg-primary/10 px-1 py-0.5 rounded"
                 title={t('submissions.pinnedTo', {
                   worker: submission.target_worker_id,
                 })}
@@ -383,13 +395,13 @@ function SubmissionRow({
                     onClick={(event) =>
                       onSubmissionClick(event, linkBuilder(submission))
                     }
-                    className="inline-flex items-center gap-0.5 text-[10px] font-mono text-primary hover:text-primary transition-colors group"
+                    className="inline-flex items-center gap-0.5 text-2xs font-mono text-primary hover:text-primary transition-colors group"
                   >
                     #{submission.id}
                     <ExternalLink className="h-2.5 w-2.5 opacity-0 group-hover:opacity-100 transition-opacity" />
                   </Link>
                 ) : (
-                  <span className="text-[10px] font-mono text-muted-foreground">
+                  <span className="text-2xs font-mono text-muted-foreground">
                     #{submission.id}
                   </span>
                 )}

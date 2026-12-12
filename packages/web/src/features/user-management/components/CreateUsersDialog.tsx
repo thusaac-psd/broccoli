@@ -12,6 +12,8 @@ import {
   DialogTitle,
   Input,
   Label,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
   Tabs,
   TabsContent,
   TabsList,
@@ -295,12 +297,12 @@ export function CreateUsersDialog({
               <div className="max-h-64 overflow-auto rounded-md border">
                 <table className="w-full text-sm">
                   <thead>
-                    <tr className="border-b bg-muted/40">
-                      <th className="p-2 text-start">{t('auth.username')}</th>
-                      <th className="p-2 text-start">
+                    <tr className={TABLE_HEAD_ROW}>
+                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
+                      <th className={TABLE_HEAD_CELL}>
                         {t('auth.displayName')}
                       </th>
-                      <th className="p-2 text-start">
+                      <th className={TABLE_HEAD_CELL}>
                         {t('admin.field.password')}
                       </th>
                     </tr>

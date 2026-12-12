@@ -54,3 +54,49 @@ for (const role of ['admin', 'contestant'] as const) {
     await expect.poll(fillsWindow).toBeLessThanOrEqual(2);
   });
 }
+
+// The problem page's Q&A strip keeps its count on one line: a long newest
+// message is what gives way, cut short with an ellipsis.
+for (const [locale, label] of [
+  ['en', '1 clarification'],
+  ['zh-CN', '1 条答疑'],
+] as const) {
+  for (const width of [390, 700, 1280]) {
+    test(`the problem page's Q&A count stays on one line (${locale}, ${width}px)`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await page.addInitScript(
+        (l) => localStorage.setItem('broccoli-locale', l),
+        locale,
+      );
+      await mockApi(page, 'admin');
+      await page.route(
+        /\/api\/v1\/contests\/1\/clarifications(\?|$)/,
+        (route) =>
+          route.fulfill({
+            json: {
+              data: [
+                {
+                  ...ANNOUNCEMENT,
+                  problem_id: 1,
+                  content: 'A long announcement about this problem. '.repeat(
+                    12,
+                  ),
+                },
+              ],
+            },
+          }),
+      );
+      await page.goto('/contests/1/problems/1');
+      const count = page.getByText(label, { exact: true });
+      await expect(count).toBeVisible();
+      const lines = await count.evaluate(
+        (el) =>
+          el.getBoundingClientRect().height /
+          parseFloat(getComputedStyle(el).lineHeight),
+      );
+      expect(lines).toBeLessThan(1.5);
+    });
+  }
+}

@@ -1,5 +1,11 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input, Switch } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Input,
+  Switch,
+  TABLE_HEAD_CELL,
+  TABLE_HEAD_ROW,
+} from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import { ChevronRight, X } from 'lucide-react';
 
@@ -41,35 +47,35 @@ export function PackageTable({
   return (
     <div className="overflow-hidden rounded-lg border">
       <table className="w-full table-fixed text-sm">
-        <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-          <tr>
+        <thead>
+          <tr className={TABLE_HEAD_ROW}>
             {contestId && (
-              <th scope="col" className="w-16 px-3 py-2 font-medium">
+              <th scope="col" className={cn(TABLE_HEAD_CELL, 'w-16')}>
                 {t('packageImport.column.label')}
               </th>
             )}
-            <th scope="col" className="px-3 py-2 font-medium">
+            <th scope="col" className={TABLE_HEAD_CELL}>
               {t('packageImport.column.problem')}
             </th>
             <th
               scope="col"
-              className="hidden w-32 px-3 py-2 font-medium sm:table-cell"
+              className={cn(TABLE_HEAD_CELL, 'hidden w-32 sm:table-cell')}
             >
               {t('packageImport.column.status')}
             </th>
             <th
               scope="col"
-              className="hidden w-44 px-3 py-2 font-medium lg:table-cell"
+              className={cn(TABLE_HEAD_CELL, 'hidden w-44 lg:table-cell')}
             >
               {t('packageImport.column.tests')}
             </th>
             <th
               scope="col"
-              className="hidden w-40 px-3 py-2 font-medium 2xl:table-cell"
+              className={cn(TABLE_HEAD_CELL, 'hidden w-40 2xl:table-cell')}
             >
               {t('packageImport.column.limits')}
             </th>
-            <th scope="col" className="w-24 px-3 py-2 font-medium">
+            <th scope="col" className={cn(TABLE_HEAD_CELL, 'w-24')}>
               <span className="sr-only sm:not-sr-only">
                 {t('packageImport.includeShort')}
               </span>
@@ -137,7 +143,7 @@ export function PackageTable({
                     />
                   </button>
                   <div className="mt-0.5 flex min-w-0 items-center gap-2">
-                    <span className="sm:hidden">
+                    <span className="shrink-0 sm:hidden">
                       <StageBadge entry={entry} />
                     </span>
                     <span className="min-w-0 truncate text-xs text-muted-foreground">

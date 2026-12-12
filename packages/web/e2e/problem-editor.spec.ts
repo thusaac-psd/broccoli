@@ -94,24 +94,24 @@ test("a problem's actions open its one-page editor", async ({ page }) => {
     .click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveText([
-    'Edit Problem',
+    'Edit problem',
     'Delete',
   ]);
-  await menu.getByRole('menuitem', { name: 'Edit Problem' }).click();
+  await menu.getByRole('menuitem', { name: 'Edit problem' }).click();
 
   await expect(page).toHaveURL(/\/problems\/1\?tab=edit$/);
   const sections = page.getByRole('navigation', { name: 'Problem sections' });
   await expect(sections.getByRole('link')).toHaveText([
     'Statement and limits',
     'Attachments',
-    'Test Cases',
+    'Test cases',
     'Grader and header files',
     'Plugin settings',
   ]);
   for (const name of [
     'Statement and limits',
     'Attachments',
-    'Test Cases',
+    'Test cases',
     'Grader and header files',
     'Plugin settings',
   ]) {
@@ -150,24 +150,24 @@ test("the editor's sections sit in its header, follow the scroll and say what ne
   await expect(sections.getByRole('link')).toHaveText([
     'Statement and limits',
     'Attachments',
-    'Test Cases, needs attention',
+    'Test cases, needs attention',
     'Grader and header files',
     'Plugin settings',
   ]);
   const current = sections.locator('[aria-current="location"]');
   await expect(current).toHaveText('Statement and limits');
 
-  await sections.getByRole('link', { name: /Test Cases/ }).click();
+  await sections.getByRole('link', { name: /Test cases/ }).click();
   await expect(page).toHaveURL(/tab=edit#tests$/);
-  await expect(current).toHaveText('Test Cases, needs attention');
+  await expect(current).toHaveText('Test cases, needs attention');
   await expect(header).toBeInViewport();
   await expect(
-    page.getByRole('region', { name: 'Test Cases' }),
+    page.getByRole('region', { name: 'Test cases' }),
   ).toBeInViewport();
 
   // Each thing the problem lacks leads to where it is fixed.
-  await page.getByRole('link', { name: 'Fix in Test Cases' }).click();
-  await expect(current).toHaveText('Test Cases, needs attention');
+  await page.getByRole('link', { name: 'Fix in Test cases' }).click();
+  await expect(current).toHaveText('Test cases, needs attention');
 
   // A link to a section opens the editor there.
   await page.goto('/problems/1?tab=edit#settings');
@@ -323,7 +323,7 @@ test('saving stays on the editor and the next save sends only what changed since
   await expect.poll(() => saves).toEqual([{ title: 'Renamed' }]);
   await expect(page).toHaveURL(/tab=edit/);
 
-  await page.getByLabel('Time Limit').fill('2000');
+  await page.getByLabel('Time limit').fill('2000');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect
     .poll(() => saves)

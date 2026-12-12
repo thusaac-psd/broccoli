@@ -38,7 +38,7 @@ export function TargetWorkerSelector({ selected, onChange, disabled }: Props) {
         <Badge
           key={id}
           variant="outline"
-          className="gap-1 font-mono text-[11px] py-0.5"
+          className="gap-1 font-mono text-2xs py-0.5"
         >
           {id}
           <button
@@ -63,7 +63,7 @@ export function TargetWorkerSelector({ selected, onChange, disabled }: Props) {
             variant="ghost"
             size="sm"
             disabled={disabled}
-            className="h-6 px-2 text-[11px]"
+            className="h-6 px-2 text-2xs"
           >
             {selected.length === 0
               ? t('submit.addWorker')

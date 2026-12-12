@@ -551,10 +551,51 @@ mod refresh_grace_cap {
         Raw::new(app)
     }
 
-    /// Inside the grace window a rotated token gets one sibling, not one per
-    /// replay: a thief replaying it cannot fork extra live chains.
+    /// Backdate every rotated token's retirement by `secs`, as if the replay
+    /// that follows came that much later.
+    async fn age_rotations(app: &TestApp, secs: u32) {
+        use sea_orm::ConnectionTrait;
+        app.db
+            .execute_unprepared(&format!(
+                "UPDATE refresh_tokens SET revoked_at = revoked_at - make_interval(secs => {secs}) \
+                 WHERE revoked_at IS NOT NULL"
+            ))
+            .await
+            .unwrap();
+    }
+
+    /// A client on a flaky link (a VPN reconnecting, a proxy dropping the
+    /// connection) whose refresh response was lost keeps presenting the old
+    /// cookie through its backoff, minutes after the server rotated it. While
+    /// the successor has not been used, that is a lost response, not theft:
+    /// the client stays signed in.
     #[tokio::test]
-    async fn only_one_sibling_per_rotated_token() {
+    async fn a_replay_minutes_after_a_lost_response_is_answered() {
+        let app = TestApp::spawn().await;
+        let raw = setup(&app, "fay").await;
+        let a = raw.login("fay").await;
+
+        assert_eq!(raw.post(routes::REFRESH, &a).await.status(), 200);
+        age_rotations(&app, 4 * 60).await;
+        let retry = raw.post(routes::REFRESH, &a).await;
+        assert_eq!(
+            retry.status(),
+            200,
+            "the retry after a lost response is answered"
+        );
+        let b = cookie_of(&retry);
+        assert_eq!(
+            raw.post(routes::REFRESH, &b).await.status(),
+            200,
+            "the session goes on with the token the client received"
+        );
+    }
+
+    /// Several lost responses in a row are each answered, up to
+    /// `REFRESH_REPLAY_ANSWERS`; a replay past that is refused without
+    /// ending the session.
+    #[tokio::test]
+    async fn replays_are_answered_up_to_the_cap() {
         let app = TestApp::spawn().await;
         let raw = setup(&app, "gina").await;
         let a = raw.login("gina").await;
@@ -562,11 +603,13 @@ mod refresh_grace_cap {
         let first = raw.post(routes::REFRESH, &a).await;
         assert_eq!(first.status(), 200);
         let b = cookie_of(&first);
-        let sibling = raw.post(routes::REFRESH, &a).await;
-        assert_eq!(sibling.status(), 200, "one in-grace replay is answered");
+        for n in 0..server::services::auth_tokens::REFRESH_REPLAY_ANSWERS {
+            let replay = raw.post(routes::REFRESH, &a).await;
+            assert_eq!(replay.status(), 200, "replay {n} is answered");
+        }
 
-        let third = raw.post(routes::REFRESH, &a).await;
-        assert_eq!(third.status(), 401, "a second in-grace replay is refused");
+        let past_cap = raw.post(routes::REFRESH, &a).await;
+        assert_eq!(past_cap.status(), 401, "a replay past the cap is refused");
 
         // A refused extra replay is not treated as theft.
         assert_eq!(raw.post(routes::REFRESH, &b).await.status(), 200);

@@ -139,6 +139,9 @@ pub enum AppError {
     ParticipantNotPaused,
     /// A pause asked for a contestant whose own time is not running.
     ParticipantNotRunning,
+    /// The server running an import job stopped before it finished
+    /// (`services::import_job`).
+    ImportInterrupted,
     NotFound(String),
     /// The record exists, but storage holds none of the content it names
     /// (`StorageError::NotFound`): the data is lost, not the record.
@@ -303,7 +306,7 @@ impl AppError {
         }
     }
 
-    fn status_and_body(self) -> (StatusCode, ErrorBody) {
+    pub(crate) fn status_and_body(self) -> (StatusCode, ErrorBody) {
         let simple = |code: HostCode, message: String| ErrorBody {
             code: code.as_str().into(),
             message,
@@ -476,6 +479,13 @@ impl AppError {
                 simple(
                     HostCode::ParticipantNotRunning,
                     "This contestant's time is not running".into(),
+                ),
+            ),
+            AppError::ImportInterrupted => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                simple(
+                    HostCode::ImportInterrupted,
+                    "The server running the import stopped before it finished".into(),
                 ),
             ),
             AppError::ContestNotPaused => (

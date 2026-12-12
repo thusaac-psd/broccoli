@@ -4,6 +4,74 @@
  */
 
 export interface paths {
+  '/admin/alert-channels': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the alert channels
+     * @description The chat group bots the staff alerts are pushed to, oldest first, each webhook with its key hidden. Requires `system:admin` permission.
+     */
+    get: operations['listAlertChannels'];
+    put?: never;
+    /**
+     * Add an alert channel
+     * @description Adds a WeCom group bot the staff alerts of the chosen topics are pushed to, in the chosen language. The server pushes from its own network, so it needs a route to the webhook's host. Requires `system:admin` permission.
+     */
+    post: operations['createAlertChannel'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/alert-channels/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove an alert channel
+     * @description Stops pushing alerts to the channel. Requires `system:admin` permission.
+     */
+    delete: operations['deleteAlertChannel'];
+    options?: never;
+    head?: never;
+    /**
+     * Change an alert channel
+     * @description Renames a channel, or changes its topics or language. Its webhook stays: add a new channel for another bot. Requires `system:admin` permission.
+     */
+    patch: operations['updateAlertChannel'];
+    trace?: never;
+  };
+  '/admin/alert-channels/{id}/test': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a test message to an alert channel
+     * @description Pushes a short message to the channel now, from this server, and says whether the bot took it. Requires `system:admin` permission.
+     */
+    post: operations['testAlertChannel'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/plugins': {
     parameters: {
       query?: never;
@@ -449,6 +517,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/system/logs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A server's or worker's recent log
+     * @description The latest lines a server or worker logged, as its plain-text log writes them, read from the node's own memory: each node keeps its last 2000 lines (at most 1 MiB) and nothing more, so this shows what just happened, not history. The server asked answers for itself; any other node is asked through Redis and has 3 seconds to answer, else `answered` is false (a node that is down answers at once that way). `level`, `q` and `after` filter the lines; `limit` keeps the latest that match (300 by default, at most 2000). A node is asked only when this is called. Requires `system:admin` permission.
+     */
+    get: operations['readNodeLogs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/system/overview': {
     parameters: {
       query?: never;
@@ -461,6 +549,26 @@ export interface paths {
      * @description Returns the worker counts (live, taking work, tasks in flight; `GET /admin/system/workers` lists the workers), whether the fleet takes work (`intake`), submissions in flight, queued and parked (waiting until every plugin they need, of any kind `Provided` names, has an enabled provider), the unresolved DLQ count, and each server's readiness (`servers`: whether it passes `GET /readyz`, and the plugins it lacks while another server serves them) in a single response. While the message queue is unreachable, `queue_state` is `unreachable` and the worker counts are of the list last read, marked by `workers_stale`. Requires `system:view` permission.
      */
     get: operations['getSystemOverview'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/system/queue': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The judgements and code runs waiting or being judged
+     * @description One page of the judging queue: with `phase=waiting` (the default) each judgement and code run waiting to be claimed, the longest waiting first, with whether a judging hold covers it (`held`) or a plugin it needs is disabled or loaded on no live server (`parked`); with `phase=running` each one a server has claimed, the longest running first, with that server. `q` matches a submission or code run id, or the contestant's username or display name or the problem's title; `problem_id` keeps one problem's. Paged, 50 per page by default; `waiting` and `running` count both phases under the search. Read on demand, never by the judging path. Requires `submission:view_all` permission.
+     */
+    get: operations['listJudgingQueue'];
     put?: never;
     post?: never;
     delete?: never;
@@ -544,6 +652,26 @@ export interface paths {
      * @description Removes a worker that is no longer live from the offline list, for a machine taken out of the fleet. A worker that heartbeats again shows again. Requires `system:admin` permission.
      */
     delete: operations['forgetOfflineWorker'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/alerts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * What needs the caller now
+     * @description Returns the alerts the caller's permissions cover, critical first: the operations alerts with `system:view` (as `GET /admin/system/overview` has them) and the questions waiting on a judge in the active contests with `contest:manage`. Requires `system:view` or `contest:manage` permission.
+     */
+    get: operations['listStaffAlerts'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -804,7 +932,7 @@ export interface paths {
     put?: never;
     /**
      * Refresh access token
-     * @description Exchanges a valid HttpOnly refresh token cookie for a new short-lived access token and rotates the cookie. Fails if the user is banned or the token is expired/revoked. A token presented again within 30 seconds of its rotation (a concurrent refresh, or a retry after a lost response) is answered once with a new token pair, provided the token that replaced it has not been used yet (a further replay gets TOKEN_INVALID); presented later, or after its replacement was used, it is taken as stolen and ends the sign-in session it belongs to: every refresh token of that session is deleted and its access tokens are refused from then on. The user's other sessions stay signed in.
+     * @description Exchanges a valid HttpOnly refresh token cookie for a new short-lived access token and rotates the cookie. Fails if the user is banned or the token is expired/revoked. A token presented again within 10 minutes of its rotation (a concurrent refresh, or a retry after a lost response) is answered with a new token pair, up to 5 times, provided no token that replaced it has been used yet (a further replay gets TOKEN_INVALID); presented later, or after a replacement was used, it is taken as stolen and ends the sign-in session it belongs to: every refresh token of that session is deleted and its access tokens are refused from then on. The user's other sessions stay signed in.
      */
     post: operations['refreshToken'];
     delete?: never;
@@ -2073,6 +2201,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/spectate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contest that publishes its results, without signing in
+     * @description Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = "spectator"`) needs to show them. Any other contest answers 404, whether or not it exists.
+     */
+    get: operations['spectateContest'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/submissions': {
     parameters: {
       query?: never;
@@ -2277,6 +2425,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/import-jobs/{id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get an import job
+     * @description An import the caller started (a problem package's preview or import, a ZIP of test cases): where it is, its progress, and once it ends its result or the status and error its request would have answered. Poll it until `status` is `done` or `failed`. A job is kept for a day after it ends. Only the user who started it sees it.
+     */
+    get: operations['getImportJob'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/p/{plugin_id}/{*path}': {
     parameters: {
       query?: never;
@@ -2376,7 +2544,7 @@ export interface paths {
     put?: never;
     /**
      * Stage a problem package and preview its import
-     * @description Stores a package's ZIP archive and reads it as the first format that recognizes it (or `format`): what it holds, how it would import, and notes on what was mapped how, what the problem would lack and what keeps it from importing. A package that no format recognizes is staged too, with a note saying so. Requires `problem:create` permission. Body limit: 1 GB.
+     * @description Checks that the upload is a ZIP archive within the size limits, stores it, and starts a job that reads it as the first format that recognizes it (or `format`). Poll the job (`GET /import-jobs/{id}`): it ends with a `package_preview` result saying what the package holds, how it would import, and notes on what was mapped how, what the problem would lack and what keeps it from importing. A package that no format recognizes previews too, with a note saying so. Requires `problem:create` permission. Body limit: 1 GB.
      */
     post: operations['stagePackage'];
     delete?: never;
@@ -2405,26 +2573,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/problem-packages/{package}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Preview a staged package's import
-     * @description Reads a staged package again, as `format` or the first format that recognizes it. Requires `problem:create` permission.
-     */
-    get: operations['previewPackage'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/problem-packages/{package}/import': {
     parameters: {
       query?: never;
@@ -2436,9 +2584,29 @@ export interface paths {
     put?: never;
     /**
      * Import a staged package as a new problem
-     * @description Reads the staged package as the preview did and creates the problem it holds: its statement, limits, test cases, attachments, files compiled with submissions, checker source and plugin settings, each through the same checks as its own route. Requires `problem:create` permission.
+     * @description Starts a job that reads the staged package as the preview did and creates the problem it holds: its statement, limits, test cases, attachments, files compiled with submissions, checker source and plugin settings, each through the same checks as its own route. The job ends with a `problem` result, or fails with the status and error the checks answer: 400 when the package cannot be imported or a field is invalid (VALIDATION_ERROR), or a plugin refuses a setting (INVALID_CONFIG); 404 when the staged package is gone (NOT_FOUND). The problem is created whole or not at all. Requires `problem:create` permission.
      */
     post: operations['importPackage'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/problem-packages/{package}/preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Preview a staged package's import again
+     * @description Starts a job that reads a staged package again, as `format` or the first format that recognizes it; it ends with a `package_preview` result. Requires `problem:create` permission.
+     */
+    post: operations['previewPackage'];
     delete?: never;
     options?: never;
     head?: never;
@@ -2845,7 +3013,7 @@ export interface paths {
     put?: never;
     /**
      * Upload test cases from a ZIP file
-     * @description Bulk-creates test cases from a ZIP archive. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits: 1 GB per file, 4 GB total. Body limit: 1 GB.
+     * @description Checks that the upload is a ZIP archive, stores it and starts a job that bulk-creates test cases from it; poll the job (`GET /import-jobs/{id}`), which ends with a `test_cases` result or fails with the status and error the checks answer: 400 for an archive whose files do not pair up or unpack past the limits (VALIDATION_ERROR); 409 for a duplicate label under `abort` (CONFLICT), or a change that would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK). The test cases are written all or none. Customizable file matching formats using `*` wildcard. A file matching both formats belongs to the more specific one (more literal characters, e.g. `*.a` over `*`); equally specific overlaps are rejected. Requires `problem:edit` permission. Files under `sample/` are marked as samples. Files are bytes: one that is not UTF-8 text, holds a NUL or is 1 MiB or more is stored as a blob, byte for byte. Decompression limits, counted as the files really unpack: 1 GB per file, 4 GB total. Body limit: 1 GB.
      */
     post: operations['uploadTestCases'];
     delete?: never;
@@ -3532,6 +3700,39 @@ export interface components {
     AdminFanOutSubmissionResponse: {
       submissions: components['schemas']['SubmissionResponseAfterMutation'][];
     };
+    /** @description A chat group bot the staff alerts are pushed to. */
+    AlertChannelResponse: {
+      /** Format: date-time */
+      created_at: string;
+      /** Format: int32 */
+      id: number;
+      /**
+       * @description The language its messages are written in.
+       * @example zh-CN
+       */
+      locale: string;
+      /** @example 运维群 */
+      name: string;
+      /**
+       * @description Whether it takes the questions waiting on a judge
+       *     (`AlertTopic::Questions`).
+       */
+      question_alerts: boolean;
+      /** @description Whether it takes the operations alerts (`AlertTopic::System`). */
+      system_alerts: boolean;
+      /**
+       * @description The webhook with its key hidden.
+       * @example https://qyapi.weixin.qq.com/…3f9a
+       */
+      webhook: string;
+    };
+    /** @description What a test push answered. */
+    AlertChannelTestResponse: {
+      /** @description Whether the bot took the message. */
+      delivered: boolean;
+      /** @description Why not, as the network or WeCom said it. */
+      error?: string | null;
+    };
     /** @enum {string} */
     AlertKind:
       | 'queue_unreachable'
@@ -3548,9 +3749,16 @@ export interface components {
       | 'servers_not_ready'
       | 'servers_mixed'
       | 'contestants_disconnected'
-      | 'technical_reports';
+      | 'technical_reports'
+      | 'questions_waiting';
     /** @enum {string} */
     AlertSeverity: 'critical' | 'warning';
+    /**
+     * @description Who an alert is for: what a staff member's permissions answer for, and
+     *     what an alert channel takes.
+     * @enum {string}
+     */
+    AlertTopic: 'system' | 'questions';
     /** @description One answer sent to several questions at once. */
     AnswerClarificationsRequest: {
       /**
@@ -4556,6 +4764,14 @@ export interface components {
       /** @description Where the contest is now, on the server's clock. */
       phase: components['schemas']['ContestPhase'];
       plugin_outage?: components['schemas']['PluginOutage'] | null;
+      /**
+       * @description Whether anyone, signed in or not, may read the contest's results:
+       *     its title, clock and every plugin route declared with
+       *     `access = "spectator"`, such as a scoreboard. The plugin still decides
+       *     what such a route shows, a frozen or private board included.
+       * @example false
+       */
+      public_results: boolean;
       /** @example true */
       show_compile_output: boolean;
       /** @example true */
@@ -4745,6 +4961,14 @@ export interface components {
        */
       phase: components['schemas']['ContestPhase'];
       plugin_outage?: components['schemas']['PluginOutage'] | null;
+      /**
+       * @description Whether anyone, signed in or not, may read the contest's results:
+       *     its title, clock and every plugin route declared with
+       *     `access = "spectator"`, such as a scoreboard. The plugin still decides
+       *     what such a route shows, a frozen or private board included.
+       * @example false
+       */
+      public_results: boolean;
       /** @example true */
       show_compile_output: boolean;
       /** @example true */
@@ -4916,6 +5140,23 @@ export interface components {
       /** Format: date-time */
       window_to: string;
     };
+    /** @description `POST /admin/alert-channels`. */
+    CreateAlertChannelRequest: {
+      /**
+       * @description A locale the server serves.
+       * @example zh-CN
+       */
+      locale: string;
+      /** @example 运维群 */
+      name: string;
+      question_alerts: boolean;
+      system_alerts: boolean;
+      /**
+       * @description The group bot's webhook, as WeCom shows it when the bot is added.
+       * @example https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…
+       */
+      webhook_url: string;
+    };
     CreateArchiveRequest: {
       /**
        * @description The contests to export, at most
@@ -4979,6 +5220,11 @@ export interface components {
       end_time: string;
       /** @example true */
       is_public: boolean;
+      /**
+       * @description Default false: see `ContestResponse::public_results`.
+       * @example false
+       */
+      public_results?: boolean | null;
       /** @example true */
       show_compile_output?: boolean | null;
       /** @example true */
@@ -5652,6 +5898,55 @@ export interface components {
        */
       topic: string;
     };
+    /**
+     * @description Why a job failed: the HTTP status and error body its request would have
+     *     answered had it imported while the request waited.
+     */
+    ImportJobFailure: {
+      error: components['schemas']['ErrorBody'];
+      /**
+       * Format: int32
+       * @example 400
+       */
+      status: number;
+    };
+    /**
+     * @description How many of a running job's steps (files, test cases) are done; `total`
+     *     is 0 until the job knows it.
+     */
+    ImportJobProgress: {
+      /** Format: int64 */
+      done: number;
+      /** Format: int64 */
+      total: number;
+    };
+    /**
+     * @description An import running in the background. Poll it until `status` is `done`
+     *     or `failed`.
+     */
+    ImportJobResponse: {
+      /** Format: date-time */
+      created_at: string;
+      error?: components['schemas']['ImportJobFailure'] | null;
+      /** Format: date-time */
+      finished_at?: string | null;
+      /** Format: int32 */
+      id: number;
+      /**
+       * @description What it imports: `package_preview`, `package_import` or
+       *     `test_case_upload`.
+       * @example package_import
+       */
+      kind: string;
+      progress: components['schemas']['ImportJobProgress'];
+      result?: components['schemas']['ImportResult'] | null;
+      status: components['schemas']['ImportJobStatus'];
+    };
+    /**
+     * @description Where an import job is.
+     * @enum {string}
+     */
+    ImportJobStatus: 'queued' | 'running' | 'done' | 'failed';
     /** @description How to import a staged package. */
     ImportPackageRequest: {
       /**
@@ -5672,6 +5967,23 @@ export interface components {
        */
       statement_language?: string | null;
     };
+    /** @description What a done job answers, by what it imported. */
+    ImportResult:
+      | {
+          /** @enum {string} */
+          kind: 'package_preview';
+          preview: components['schemas']['PackagePreview'];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'problem';
+          problem: components['schemas']['ProblemResponse'];
+        }
+      | {
+          /** @enum {string} */
+          kind: 'test_cases';
+          upload: components['schemas']['UploadTestCasesResponse'];
+        };
     /**
      * @description A config its plugin finds something wrong with: a stored config it would
      *     no longer accept, or the defaults a namespace's `validate` function
@@ -5941,6 +6253,30 @@ export interface components {
     LiveUpdatesStatus: {
       on: boolean;
     };
+    /**
+     * @description The least severe level a query keeps.
+     * @enum {string}
+     */
+    LogLevel: 'trace' | 'debug' | 'info' | 'warn' | 'error';
+    /** @description One logged line. */
+    LogLine: {
+      level: components['schemas']['LogLevel'];
+      /**
+       * Format: int64
+       * @description Counts every line the process logged since it started.
+       */
+      seq: number;
+      /**
+       * @description The line as the node's plain-text log writes it, with its own
+       *     timestamp (the node's clock), level, spans and fields.
+       */
+      text: string;
+    };
+    /**
+     * @description Which kind of node `GET /admin/system/logs` reads.
+     * @enum {string}
+     */
+    LogNodeRole: 'server' | 'worker';
     LoginRequest: {
       /** @example s3cure_P@ss! */
       password: string;
@@ -6029,18 +6365,55 @@ export interface components {
        */
       stuck_submission_judgement: number;
     };
+    NodeLogsResponse: {
+      /**
+       * @description Whether the node answered. A node that is down, or of a release
+       *     without this, does not.
+       */
+      answered: boolean;
+      /**
+       * Format: int64
+       * @description The sequence number of the node's latest line, matching or not.
+       */
+      latest_seq: number;
+      /** @description The matching lines, oldest first. */
+      lines: components['schemas']['LogLine'][];
+      node: string;
+      /**
+       * Format: int64
+       * @description The sequence number of the oldest line the node still holds.
+       */
+      oldest_seq: number;
+      role: components['schemas']['LogNodeRole'];
+      /** @description More lines matched than `limit` let through. */
+      truncated: boolean;
+    };
     /**
      * @description Something that needs an administrator now, decided by the server from
      *     the overview's figures (`services::ops_alerts`), so every administrator
      *     sees the same alerts.
      */
     OpsAlert: {
+      /**
+       * Format: int32
+       * @description The contest the alert is about, when it is about one.
+       */
+      contest_id?: number | null;
       /** Format: int64 */
       count?: number | null;
       kind: components['schemas']['AlertKind'];
+      /**
+       * Format: date-time
+       * @description For an alert about things people sent (reports, questions): when the
+       *     latest of them arrived. A later one is news even while the alert
+       *     stands.
+       */
+      newest_at?: string | null;
       /** Format: double */
       seconds?: number | null;
       severity: components['schemas']['AlertSeverity'];
+      /** @description Who it is for (`AlertKind::topic`). */
+      topic: components['schemas']['AlertTopic'];
     };
     OpsUser: {
       display_name: string;
@@ -6533,6 +6906,15 @@ export interface components {
       /** @example 1.2.0 */
       version: string;
     };
+    /** @description How to preview a staged package again. */
+    PreviewPackageRequest: {
+      /**
+       * @description The format to read it as (`<plugin_id>/<id>`); the first that
+       *     recognizes it when absent.
+       * @example my-formats/polygon
+       */
+      format?: string | null;
+    };
     /** @description Response to `POST /contests/{id}/prewarm`. */
     PrewarmResponse: {
       /** Format: int32 */
@@ -6711,6 +7093,71 @@ export interface components {
        */
       version?: string | null;
     };
+    QueueEntry: {
+      /** Format: int32 */
+      contest_id?: number | null;
+      contest_title?: string | null;
+      /**
+       * Format: int32
+       * @description Times it went back to the queue after its server was lost or it got
+       *     stuck.
+       */
+      dispatch_retries: number;
+      /**
+       * @description A judging hold covers it, so no server claims it until the hold is
+       *     released.
+       */
+      held: boolean;
+      /**
+       * Format: int32
+       * @description The judgement's or the code run's id.
+       */
+      id: number;
+      kind: components['schemas']['QueueUnitKind'];
+      language: string;
+      /** @description The server running it; absent while it waits. */
+      owner_server_id?: string | null;
+      /**
+       * @description A plugin it needs is disabled or loaded on no live server, so it waits
+       *     until one is.
+       */
+      parked: boolean;
+      /** Format: int32 */
+      problem_id: number;
+      problem_label?: string | null;
+      problem_title: string;
+      /**
+       * Format: date-time
+       * @description When it last became queued (submitted, rejudged or requeued).
+       */
+      queued_at: string;
+      /**
+       * Format: double
+       * @description Seconds since a server claimed it; absent while it waits.
+       */
+      running_secs?: number | null;
+      status: components['schemas']['SubmissionStatus'];
+      /**
+       * Format: int32
+       * @description The judged submission; absent for a code run.
+       */
+      submission_id?: number | null;
+      /** @description The worker an administrator pinned the rejudge to. */
+      target_worker_id?: string | null;
+      user: components['schemas']['OpsUser'];
+      /**
+       * Format: int32
+       * @description 1 for the submission's own judgement, more for a rejudge; absent for a
+       *     code run.
+       */
+      version?: number | null;
+      /**
+       * Format: double
+       * @description Seconds since `queued_at`, on the database clock; negative while it
+       *     is scheduled to be claimed later.
+       */
+      waiting_secs: number;
+    };
     QueueInfo: {
       /**
        * @description `unread` (no consumer has taken them) and `pending` (taken, not yet
@@ -6729,10 +7176,37 @@ export interface components {
       name: string;
     };
     /**
+     * @description Which part of the judging queue `GET /admin/system/queue` lists.
+     * @enum {string}
+     */
+    QueuePhase: 'waiting' | 'running';
+    QueueResponse: {
+      /** @description This page of the phase asked for. */
+      entries: components['schemas']['QueueEntry'][];
+      pagination: components['schemas']['Pagination'];
+      /** @description The phase listed. */
+      phase: components['schemas']['QueuePhase'];
+      /**
+       * Format: int64
+       * @description Running entries the search selects, whatever the phase.
+       */
+      running: number;
+      /**
+       * Format: int64
+       * @description Waiting entries the search selects, whatever the phase.
+       */
+      waiting: number;
+    };
+    /**
      * @description Whether this server reached the message queue (Redis) for a response.
      * @enum {string}
      */
     QueueState: 'reachable' | 'unreachable';
+    /**
+     * @description What a queue entry is.
+     * @enum {string}
+     */
+    QueueUnitKind: 'judgement' | 'code_run';
     QueuesResponse: {
       pagination: components['schemas']['Pagination'];
       /** @description A page of the queues matching the search. */
@@ -6947,7 +7421,7 @@ export interface components {
      * @description The `access` key of a route.
      * @enum {string}
      */
-    RouteAccessLevel: 'public' | 'user' | 'participant';
+    RouteAccessLevel: 'public' | 'user' | 'participant' | 'spectator';
     /**
      * @description A `[server.routes.list]` table: the route's answer is a JSON object whose
      *     `field` holds every row of a list, in order, and the host serves each
@@ -7199,6 +7673,11 @@ export interface components {
      * @enum {string}
      */
     SignInVia: 'password' | 'device';
+    /** @description `GET /alerts`: what needs the caller now. */
+    StaffAlertsResponse: {
+      /** @description The alerts the caller's permissions cover, critical first. */
+      alerts: components['schemas']['OpsAlert'][];
+    };
     /** @description A package to stage. */
     StagePackageRequest: {
       /**
@@ -7976,6 +8455,13 @@ export interface components {
       /** Format: int64 */
       system_errors: number;
     };
+    /** @description `PATCH /admin/alert-channels/{id}`: what to change; the webhook stays. */
+    UpdateAlertChannelRequest: {
+      locale?: string | null;
+      name?: string | null;
+      question_alerts?: boolean | null;
+      system_alerts?: boolean | null;
+    };
     UpdateContestProblemRequest: {
       /** @example B */
       label?: string | null;
@@ -8010,6 +8496,11 @@ export interface components {
       end_time?: string | null;
       /** @example false */
       is_public?: boolean | null;
+      /**
+       * @description See `ContestResponse::public_results`.
+       * @example false
+       */
+      public_results?: boolean | null;
       /** @example true */
       show_compile_output?: boolean | null;
       /** @example true */
@@ -8405,6 +8896,256 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  listAlertChannels: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The channels */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelResponse'][];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateAlertChannelRequest'];
+      };
+    };
+    responses: {
+      /** @description The channel */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Channel id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  updateAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Channel id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateAlertChannelRequest'];
+      };
+    };
+    responses: {
+      /** @description The channel */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  testAlertChannel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Channel id */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description What the bot answered */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertChannelTestResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listAllPlugins: {
     parameters: {
       query?: never;
@@ -9874,6 +10615,74 @@ export interface operations {
       };
     };
   };
+  readNodeLogs: {
+    parameters: {
+      query: {
+        role: components['schemas']['LogNodeRole'];
+        /** @description The server's or the worker's id. */
+        node: string;
+        /** @description The least severe level shown; every level the node logs when absent. */
+        level?: components['schemas']['LogLevel'];
+        /** @description Text a line contains, ignoring case. */
+        q?: string;
+        /** @description Only lines after this sequence number. */
+        after?: number;
+        /** @description The latest this many matching lines; 300 by default, at most 2000. */
+        limit?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The node's recent log */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['NodeLogsResponse'];
+        };
+      };
+      /** @description Invalid node (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The message queue is unreachable (QUEUE_UNAVAILABLE) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   getSystemOverview: {
     parameters: {
       query?: never;
@@ -9890,6 +10699,66 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SystemOverviewResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listJudgingQueue: {
+    parameters: {
+      query?: {
+        /** @description `waiting` by default. */
+        phase?: components['schemas']['QueuePhase'];
+        /**
+         * @description A submission or code run id, or text matched anywhere in the
+         *     contestant's username or display name or the problem's title.
+         */
+        q?: string;
+        /** @description Only the entries of this problem. */
+        problem_id?: number;
+        page?: number;
+        /** @description 50 by default, at most 100. */
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The judging queue */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['QueueResponse'];
+        };
+      };
+      /** @description Invalid page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -10102,6 +10971,44 @@ export interface operations {
       };
       /** @description The worker is live (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listStaffAlerts: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's alerts */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['StaffAlertsResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };
@@ -15545,6 +16452,38 @@ export interface operations {
       };
     };
   };
+  spectateContest: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest, without its description */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestResponse'];
+        };
+      };
+      /** @description No such contest publishes its results (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listContestSubmissions: {
     parameters: {
       query?: {
@@ -16089,6 +17028,47 @@ export interface operations {
            *     }
            */
           'application/json': components['schemas']['TranslationMap'];
+        };
+      };
+    };
+  };
+  getImportJob: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Import job ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The job */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ImportJobResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such job of the caller's (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
     };
@@ -17085,13 +18065,13 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Staged */
-      201: {
+      /** @description Stored; the preview runs as a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['PackagePreview'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
       /** @description Not a ZIP archive, or one past the size limits (VALIDATION_ERROR) */
@@ -17170,12 +18150,9 @@ export interface operations {
       };
     };
   };
-  previewPackage: {
+  importPackage: {
     parameters: {
-      query?: {
-        /** @example my-formats/polygon */
-        format?: string;
-      };
+      query?: never;
       header?: never;
       path: {
         /** @description The staged package, as staging named it */
@@ -17183,24 +18160,19 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
-    responses: {
-      /** @description Preview */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['PackagePreview'];
-        };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ImportPackageRequest'];
       };
-      /** @description No such format (VALIDATION_ERROR) */
-      400: {
+    };
+    responses: {
+      /** @description The import runs as a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ErrorBody'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -17232,7 +18204,7 @@ export interface operations {
       };
     };
   };
-  importPackage: {
+  previewPackage: {
     parameters: {
       query?: never;
       header?: never;
@@ -17244,26 +18216,17 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['ImportPackageRequest'];
+        'application/json': components['schemas']['PreviewPackageRequest'];
       };
     };
     responses: {
-      /** @description Problem created */
-      201: {
+      /** @description The preview runs as a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['ProblemResponse'];
-        };
-      };
-      /** @description The package cannot be imported, or a field is invalid (VALIDATION_ERROR); a plugin refuses a setting (INVALID_CONFIG) */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
@@ -19084,16 +20047,16 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Test cases uploaded */
-      201: {
+      /** @description Stored; the test cases are written by a job */
+      202: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['UploadTestCasesResponse'];
+          'application/json': components['schemas']['ImportJobResponse'];
         };
       };
-      /** @description Validation error (VALIDATION_ERROR) */
+      /** @description Not a ZIP archive, or invalid formats (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -19122,15 +20085,6 @@ export interface operations {
       };
       /** @description Problem not found (NOT_FOUND) */
       404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorBody'];
-        };
-      };
-      /** @description Duplicate label (abort) (CONFLICT); or the change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
-      409: {
         headers: {
           [name: string]: unknown;
         };

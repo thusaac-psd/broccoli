@@ -167,6 +167,32 @@ test('switching the UI locale switches the document language and title', async (
   await expect(page).toHaveTitle(/^(\(\d+\) )?插件管理 · /);
 });
 
+// A sidebar too tall for the window scrolls down only: collapsed to icons,
+// the room its scrollbar takes must not start a sideways one. The browser
+// draws that scrollbar in the theme's colours.
+for (const theme of ['light', 'dark'] as const) {
+  test(`the collapsed sidebar scrolls only vertically (${theme})`, async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name === 'phone', 'the sidebar is a sheet there');
+    await page.setViewportSize({ width: 1280, height: 320 });
+    await page.addInitScript((t) => localStorage.setItem('theme', t), theme);
+    await mockApi(page, 'admin');
+    await page.goto('/contests/1');
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    const content = page.locator('[data-sidebar="content"]').first();
+    await expect(content).toBeVisible();
+    const box = await content.evaluate((el) => ({
+      scrollsDown: el.scrollHeight > el.clientHeight,
+      overflowX: getComputedStyle(el).overflowX,
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+    }));
+    expect(box.scrollsDown).toBe(true);
+    expect(box.overflowX).toBe('hidden');
+    expect(box.scheme).toBe(theme);
+  });
+}
+
 test('the user list marks an account without a password', async ({ page }) => {
   await mockApi(page, 'admin');
   await page.goto('/admin/users');
@@ -185,8 +211,8 @@ test('a closed registration offers no sign-up and names its page closed', async 
   await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
 
   await page.goto('/login');
-  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Sign Up' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign up' })).toHaveCount(0);
 
   await page.goto('/register');
   await expect(page).toHaveTitle(`Registration closed · ${APP_NAME}`);
@@ -196,9 +222,9 @@ test('a closed registration offers no sign-up and names its page closed', async 
 test('an open registration offers signing up', async ({ page }) => {
   await mockApi(page, 'guest');
   await page.goto('/login');
-  await expect(page.getByRole('link', { name: 'Sign Up' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Sign up' })).toBeVisible();
   await page.goto('/register');
-  await expect(page).toHaveTitle(`Create Account · ${APP_NAME}`);
+  await expect(page).toHaveTitle(`Create account · ${APP_NAME}`);
 });
 
 // The DLQ summary has a card per total and per message type, however many
