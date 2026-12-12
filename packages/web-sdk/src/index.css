@@ -45,6 +45,8 @@
 }
 
 :root {
+  /* Scrollbars and other controls the browser draws follow the theme. */
+  color-scheme: light;
   --background: 0 0% 100%;
   --foreground: 240 10% 3.9%;
   --card: 0 0% 100%;
@@ -86,6 +88,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: 220 13% 10%;
   --foreground: 210 20% 95%;
   --card: 220 13% 12%;
