@@ -88,6 +88,41 @@ export default defineConfig([
     },
   },
 
+  // Browser checks act through locators, which wait until an element is
+  // rendered, visible, stable and enabled. A check that reaches past them acts
+  // on whatever the page holds at that instant, and fails on a slow runner
+  // when the page has not rendered it yet (`ask-dialog.spec.ts` clicked a link
+  // with `document.querySelector(...)!.click()` and failed on a release run).
+  {
+    files: ['packages/web/e2e/**/*.ts', 'plugins/*/frontend/e2e/**/*.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(evaluate|evaluateHandle|evaluateAll)$/] CallExpression[callee.property.name=/^(click|focus|submit|requestSubmit)$/]',
+          message:
+            'Act on the page through a locator (page.getByRole(...).click()), which waits for the element; a DOM call inside evaluate() acts on whatever has rendered at that instant.',
+        },
+        {
+          selector: 'MemberExpression[property.name=/^\\$\\$?(eval)?$/]',
+          message:
+            'page.$, $$, $eval and $$eval do not wait for the element; use a locator (page.getByRole, page.getByText, page.locator).',
+        },
+        {
+          selector: "CallExpression[callee.property.name='waitForTimeout']",
+          message:
+            'A fixed sleep is too short on a slow runner and wasted on a fast one; wait for what the page shows with expect(...), expect.poll or page.clock.',
+        },
+        {
+          selector: "Property[key.name='force'][value.value=true]",
+          message:
+            '{ force: true } skips the visible, stable and enabled checks, so the action can land before the page is ready for it.',
+        },
+      ],
+    },
+  },
+
   // Client clocks. A contestant PC's clock can be hours off the server's, so
   // anything compared with a server timestamp reads the server clock.
   {
