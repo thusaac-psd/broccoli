@@ -65,6 +65,12 @@ fn plugin_identifier(key: &str) -> Option<(IdentifierKind, &str)> {
         .map(|kind| (kind, id))
 }
 
+/// Only checker names admit a separate, optional badge.
+fn checker_badge(key: &str) -> Option<(IdentifierKind, &str)> {
+    plugin_identifier(key.strip_suffix(".badge")?)
+        .filter(|(kind, _)| *kind == IdentifierKind::Checker)
+}
+
 /// Whether `key` in `plugin_id`'s pack is its manifest text (the key shapes
 /// `i18n/labels.ts` in the web SDK reads): the plugin's own name,
 /// description and config text, which the admin pages show for a plugin
@@ -217,13 +223,16 @@ pub fn served_translations<'a>(
             .filter(|plugin| plugin.plugin_id == *pack)
             .flat_map(|plugin| plugin.packs)
             .filter(|(lang, _)| lang == locale)
-            .flat_map(|(_, map)| &map.0);
+            .flat_map(|(_, map)| &map.0)
+            // A language pack may supply a badge only as the checker's owner below.
+            .filter(|(key, _)| checker_badge(key).is_none());
         served.0.extend(texts.map(|(k, v)| (k.clone(), v.clone())));
     }
     for plugin in &plugins {
         let speaks = |key: &str| {
             is_manifest_text(plugin.plugin_id, key)
-                || plugin_identifier(key)
+                || checker_badge(key)
+                    .or_else(|| plugin_identifier(key))
                     .is_some_and(|identifier| owners.owns(plugin.plugin_id, identifier))
                 || (plugin.loaded && under(Some(key), plugin.plugin_id))
         };
@@ -418,12 +427,22 @@ mod tests {
             "en",
             &[
                 ("identifier.checker.lines", "Lines (a)"),
+                ("identifier.checker.lines.badge", "Badge (a)"),
+                ("identifier.checker.other.badge", "Unregistered"),
+                ("identifier.problemType.relay.badge", "Not a checker"),
                 ("identifier.contestType.alpha", "Renamed by a"),
             ],
         )];
-        let b = [pack("en", &[("identifier.checker.lines", "Lines (b)")])];
+        let b = [pack(
+            "en",
+            &[
+                ("identifier.checker.lines", "Lines (b)"),
+                ("identifier.checker.lines.badge", "Badge (b)"),
+            ],
+        )];
         let mut owners = IdentifierOwners::default();
         owners.insert(IdentifierKind::Checker, "lines", "b");
+        owners.insert(IdentifierKind::ProblemType, "relay", "a");
         owners.insert(IdentifierKind::ContestType, "alpha", "alpha");
         let forward = served_translations(
             [loaded("a", &a), loaded("b", &b)],
@@ -438,11 +457,30 @@ mod tests {
         assert_eq!(forward["en"].0, reverse["en"].0);
         assert_eq!(
             forward["en"].0,
-            HashMap::from([(
-                "identifier.checker.lines".to_string(),
-                "Lines (b)".to_string()
-            )])
+            HashMap::from([
+                (
+                    "identifier.checker.lines".to_string(),
+                    "Lines (b)".to_string()
+                ),
+                (
+                    "identifier.checker.lines.badge".to_string(),
+                    "Badge (b)".to_string()
+                ),
+            ])
         );
+    }
+
+    #[test]
+    fn a_language_pack_cannot_supply_another_plugins_checker_badge() {
+        let host = [pack("en", &[("identifier.checker.lines.badge", "Foreign")])];
+        let mut owners = IdentifierOwners::default();
+        owners.insert(IdentifierKind::Checker, "lines", "b");
+        let served = served_translations(
+            [language_pack("pack-en", "en", &host)],
+            &owners,
+            &RecordedNames::default(),
+        );
+        assert!(served["en"].0.is_empty());
     }
 
     /// One pack provides a locale's host text. Two loaded packs for one

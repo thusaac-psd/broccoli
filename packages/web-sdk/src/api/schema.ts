@@ -5612,6 +5612,8 @@ export interface components {
        * @example communication
        */
       problem_type: string;
+      /** @description Whether this evaluator checks output with the problem's checker. */
+      uses_checker: boolean;
     };
     /**
      * @description What an `account_event` row records. The wire name is what is stored.

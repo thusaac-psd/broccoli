@@ -1,5 +1,10 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
+import type { Registries } from '@broccoli/web-sdk/hooks';
+import {
+  identifierKey,
+  useIdentifierLabel,
+  useTranslation,
+} from '@broccoli/web-sdk/i18n';
 import { useProblemPresentation } from '@broccoli/web-sdk/problem';
 import { Slot } from '@broccoli/web-sdk/slot';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
@@ -15,10 +20,12 @@ interface ProblemViewHeaderProps {
         id: number;
         title: string;
         problem_type: string;
+        checker_format: string;
         time_limit: number;
         memory_limit: number;
       }
     | undefined;
+  registries?: Registries;
   headerId: string;
   contestId?: number;
   /**
@@ -30,17 +37,29 @@ interface ProblemViewHeaderProps {
 
 export function ProblemViewHeader({
   problem,
+  registries,
   headerId,
   contestId,
   withheld,
 }: ProblemViewHeaderProps) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
   const label = useIdentifierLabel();
   const { user } = useAuth();
   const { hideLabels } = useProblemPresentation(contestId, user?.id);
 
   const timeLimit = problem ? `${problem.time_limit} ms` : '—';
   const memoryLimit = problem ? formatKibibytes(problem.memory_limit) : '—';
+  const checkerBadge =
+    problem &&
+    registries?.evaluators.some(
+      (entry) =>
+        entry.problem_type === problem.problem_type && entry.uses_checker,
+    ) &&
+    registries.checker_formats.includes(problem.checker_format)
+      ? lookup(
+          `${identifierKey('checker', problem.checker_format)}.badge`,
+        )?.trim()
+      : undefined;
 
   return (
     <div className="shrink-0 px-4 pt-4 pb-4 md:px-6 md:pt-6">
@@ -60,6 +79,7 @@ export function ProblemViewHeader({
               id={hideLabels ? undefined : headerId}
               title={problem?.title ?? t('problem.title')}
               type={problem ? label('problemType', problem.problem_type) : '—'}
+              checkerBadge={checkerBadge}
               io={t('problem.standardIo')}
               timeLimit={timeLimit}
               memoryLimit={memoryLimit}

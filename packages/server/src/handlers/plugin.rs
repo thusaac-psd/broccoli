@@ -37,6 +37,7 @@ pub async fn list_registries(
                 };
                 EvaluatorEntry {
                     problem_type: problem_type.clone(),
+                    uses_checker: h.uses_checker,
                     plugin_id: h.plugin_id.clone(),
                     function_name,
                     interpret_function_name,

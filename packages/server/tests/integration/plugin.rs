@@ -13,6 +13,47 @@ async fn assert_plugin_status(app: &TestApp, token: &str, plugin_id: &str, expec
 mod plugin_management {
     use super::*;
 
+    #[tokio::test]
+    async fn the_registries_say_which_evaluators_use_a_checker() {
+        use broccoli_server_sdk::types::SampleCheck;
+        use server::registry::{EvaluatorFunctions, EvaluatorHandler};
+
+        let app = TestApp::spawn().await;
+        let token = app.create_authenticated_user("viewer", "securepass").await;
+        let types = [("checked", true), ("relayed", false)];
+        for (problem_type, uses_checker) in types {
+            app.state
+                .registries
+                .evaluator_registry
+                .write()
+                .await
+                .insert(
+                    problem_type.into(),
+                    EvaluatorHandler {
+                        plugin_id: "evaluator-x".into(),
+                        functions: EvaluatorFunctions::Direct {
+                            function: "noop".into(),
+                        },
+                        uses_checker,
+                        samples: SampleCheck::ServerOnly,
+                    },
+                );
+        }
+        let res = app
+            .get_with_token("/api/v1/plugins/registries", &token)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        for (problem_type, uses_checker) in types {
+            let entry = res.body["evaluators"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["problem_type"] == problem_type)
+                .unwrap();
+            assert_eq!(entry["uses_checker"], uses_checker, "{entry}");
+        }
+    }
+
     /// The registries listing says which contest types judge pass or fail,
     /// as their plugins registered them, so clients show no score for them.
     #[tokio::test]
