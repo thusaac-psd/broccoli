@@ -50,7 +50,6 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
     let creds = crate::commands::credentials()?;
     let client = Client::new(creds);
     let user_config = load_user_config();
-    let ctx = context::discover_context();
 
     let language = context::resolve_language(
         &args.files,
@@ -59,17 +58,18 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
         // The problem is resolved here only when detection fails, to say
         // which plugin closes a language; a run resolves it again below.
         || {
-            let problem_ref = args
-                .problem
-                .as_deref()
-                .or(ctx.as_ref().and_then(|c| c.problem.as_deref()));
-            let ids = problem_ref.zip(context::contest_ref(args.contest.as_deref()).ok());
-            ids.and_then(|(problem_ref, contest_ref)| {
-                let contest_id = resolve::contest_id(&client, &contest_ref).ok()?;
-                let problem = resolve::problem(&client, contest_id, problem_ref).ok()?;
-                Some(context::Closed::of(&client, Some(contest_id), problem.id))
-            })
-            .unwrap_or_default()
+            let contest_ref = context::contest_ref(args.contest.as_deref()).ok();
+            contest_ref
+                .and_then(|contest_ref| {
+                    let contest_id = resolve::contest_id(&client, &contest_ref).ok()?;
+                    let problem_ref =
+                        context::problem_ref(args.problem.as_deref(), &args.files, || {
+                            contest_labels(&client, contest_id)
+                        })?;
+                    let problem = resolve::problem(&client, contest_id, &problem_ref).ok()?;
+                    Some(context::Closed::of(&client, Some(contest_id), problem.id))
+                })
+                .unwrap_or_default()
         },
     )?;
 
@@ -96,11 +96,13 @@ pub fn run(args: TestArgs) -> anyhow::Result<()> {
 
     let contest_ref = context::contest_ref(args.contest.as_deref())?;
     let contest_ref = contest_ref.as_str();
-    let problem_ref = args
-        .problem
-        .as_deref()
-        .or(ctx.as_ref().and_then(|c| c.problem.as_deref()))
-        .context("No problem specified. Use -p <id|label> (e.g. -p A).")?;
+    let problem_ref = context::problem_ref(args.problem.as_deref(), &args.files, || {
+        resolve::contest_id(&client, contest_ref)
+            .map(|cid| contest_labels(&client, cid))
+            .unwrap_or_default()
+    })
+    .context("Which problem? Pass -p <label> (e.g. -p A), or name the file for it (c.cpp).")?;
+    let problem_ref = problem_ref.as_str();
 
     // --local works offline from the cached samples: a contest id and a
     // `#ID` problem reference need no server to resolve.
@@ -498,6 +500,14 @@ fn print_remote_result(run: &CodeRunResponse) -> anyhow::Result<()> {
     println!("  {}/{} passed.", passed, cases.len());
 
     samples_verdict(passed, cases.len())
+}
+
+/// The labels of `contest`'s problems, none when they cannot be read.
+fn contest_labels(client: &Client, contest: broccoli_cli_core::ids::ContestId) -> Vec<String> {
+    client
+        .list_contest_problems(contest)
+        .map(|ps| ps.into_iter().map(|p| p.label).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
