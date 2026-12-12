@@ -534,14 +534,19 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     );
   }
 
+  const header = (
+    <ProblemViewHeader
+      problem={error ? undefined : problem}
+      registries={loadedData(registries)}
+      headerId={headerId}
+      contestId={contestId}
+    />
+  );
+
   if (showEditPage) {
     return (
       <div className="flex flex-col flex-1 min-h-0">
-        <ProblemViewHeader
-          problem={error ? undefined : problem}
-          headerId={headerId}
-          contestId={contestId}
-        />
+        {header}
         <div className="flex-1 min-h-0">
           <ProblemEditTab
             problemId={problemId}
@@ -570,11 +575,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
           </div>
         )}
 
-        <ProblemViewHeader
-          problem={error ? undefined : problem}
-          headerId={headerId}
-          contestId={contestId}
-        />
+        {header}
         <SubmitClosureNotice closure={closure} className="mx-4 mb-4 md:mx-6" />
         {contestId && problem && (
           <ProblemClarifications
