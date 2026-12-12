@@ -179,8 +179,10 @@ async fn a_polygon_package_imports_with_its_checker_and_subtasks() {
     );
 }
 
+/// A testlib interactor would judge nothing until someone ported it, so the
+/// package is refused rather than imported as a problem that cannot judge.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_polygon_interactor_becomes_the_communication_evaluator_s_manager() {
+async fn a_polygon_interactor_is_refused_until_it_is_ported() {
     let app = E2eTestApp::start(crate::common::stack()).await;
     let token = admin(&app).await;
     let preview = stage(
@@ -192,25 +194,19 @@ async fn a_polygon_interactor_becomes_the_communication_evaluator_s_manager() {
         ),
     )
     .await;
-    // The interactor talks the testlib way, which the manager does not.
+    assert_eq!(preview["importable"], false, "{preview}");
     assert!(
         note_keys(&preview).contains(&"problem-importers.note.interactorProtocol".to_string()),
         "{preview}"
     );
-    let problem = import(&app, &token, &preview).await;
-    assert_eq!(problem["problem_type"], "communication");
-    let settings = config(
-        &app,
-        &token,
-        &problem,
-        "communication-evaluator",
-        "communication",
-    )
-    .await;
-    assert_eq!(settings["communication_mode"], "redirect");
-    let sources = settings["manager_sources"].as_array().unwrap();
-    assert_eq!(sources[0]["filename"], "interactor.cpp");
-    assert_eq!(sources[1]["filename"], "testlib.h");
+    let res = app
+        .post_with_token(
+            &routes::problem_package_import(preview["package"].as_str().unwrap()),
+            &json!({"default_contest_type": "icpc"}),
+            &token,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
 }
 
 #[tokio::test(flavor = "multi_thread")]

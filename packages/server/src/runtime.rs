@@ -433,6 +433,10 @@ impl ServerRuntime {
         let listener = tokio::net::TcpListener::bind(addr)
             .await
             .with_context(|| format!("Failed to bind to {}", addr))?;
+        {
+            let state = shutdown_state.clone();
+            tokio::spawn(async move { crate::plugin_lifecycle::recheck_after_start(&state).await });
+        }
 
         Ok(Self {
             listener,

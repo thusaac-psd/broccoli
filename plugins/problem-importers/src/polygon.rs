@@ -448,10 +448,10 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
             },
         ));
         plan.notes.push(
-            warning(
+            error(
                 "interactorProtocol",
                 format!(
-                    "The interactor {path} talks to solutions the testlib way; the manager here reads the test on standard input, talks over the channels it is given as arguments and prints a score from 0 to 1, so adapt it in the editor"
+                    "The interactor {path} talks to solutions the testlib way; the manager here reads the test on standard input, talks over the channels it is given as arguments and prints a score from 0 to 1, so port it and import the package again"
                 ),
             )
             .with("file", &path),
@@ -513,9 +513,9 @@ fn read_assets(input: &PackageAnalyzeInput, root: Node, plan: &mut PackagePlan) 
         Some((path, kind)) => {
             plan.checker_format = Some(stack::TESTLIB.into());
             plan.notes.push(
-                warning(
+                error(
                     "checkerLanguage",
-                    format!("The checker {path} is written in {kind}; checkers here compile from C or C++, so set its source in the editor"),
+                    format!("The checker {path} is written in {kind}; checkers here compile from C or C++, so port it and import the package again"),
                 )
                 .with("file", path)
                 .with("language", kind),
@@ -861,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn an_interactive_problem_runs_its_interactor() {
+    fn a_testlib_interactor_is_planned_but_cannot_be_imported() {
         let xml = XML.replace(
             "<checker name",
             "<interactor><source path=\"files/interactor.cpp\" type=\"cpp.g++17\"/></interactor><checker name",
@@ -878,10 +878,13 @@ mod tests {
             .find(|c| c.plugin == "communication-evaluator")
             .expect("the interactor's settings");
         assert_eq!(config.config["communication_mode"], "redirect");
+        // The manager speaks another protocol than a testlib interactor, so
+        // the problem would judge nothing until someone ports it.
         assert!(
             plan.notes
                 .iter()
-                .any(|n| n.key == "problem-importers.note.interactorProtocol")
+                .any(|n| n.key == "problem-importers.note.interactorProtocol"
+                    && n.level == PackageNoteLevel::Error)
         );
         assert_eq!(
             config.config["manager_sources"][0]["hash"]["$package_blob"],
@@ -891,6 +894,25 @@ mod tests {
             plan.notes
                 .iter()
                 .any(|n| n.key == "problem-importers.note.interactorChecker")
+        );
+    }
+
+    #[test]
+    fn a_checker_that_does_not_compile_here_is_an_error() {
+        let xml = XML.replace(
+            "<source path=\"files/check.cpp\" type=\"cpp.g++17\"/>",
+            "<source path=\"files/check.py\" type=\"python.3\"/>",
+        );
+        let mut files = full_package();
+        files[0] = ("problem.xml", Box::leak(xml.into_boxed_str()));
+        let plan = analyze(&input(&files));
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.key == "problem-importers.note.checkerLanguage"
+                    && n.level == PackageNoteLevel::Error),
+            "{:?}",
+            plan.notes
         );
     }
 

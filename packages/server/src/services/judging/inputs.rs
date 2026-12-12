@@ -111,6 +111,9 @@ END $$";
     /// A contest's problems are locked by id before they are counted, here
     /// and in [`CONTEST_FUNCTION`], so two statements that count on
     /// overlapping contests take their rows in one order and never deadlock.
+    /// The lock is the one the count's own update takes (`FOR NO KEY
+    /// UPDATE`), which leaves a submission's foreign key check free to share
+    /// the row while the change is open.
     const ROW_FUNCTION: &str =
         "CREATE OR REPLACE FUNCTION public.broccoli_inputs_changed() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -169,7 +172,7 @@ BEGIN
                         JOIN public.contest_problem cp ON cp.problem_id = p.id
                        WHERE cp.contest_id
                              = substring(changed->>'ref_id' FROM '^([0-9]+)$')::integer
-                       ORDER BY p.id FOR UPDATE OF p);
+                       ORDER BY p.id FOR NO KEY UPDATE OF p);
       WHEN 'plugin' THEN
         UPDATE public.plugin SET inputs_epoch = inputs_epoch + 1 WHERE id = config_plugin;
       ELSE
@@ -193,7 +196,7 @@ BEGIN
      WHERE id IN (SELECT p.id FROM public.problem p
                     JOIN public.contest_problem cp ON cp.problem_id = p.id
                    WHERE cp.contest_id = NEW.id
-                   ORDER BY p.id FOR UPDATE OF p);
+                   ORDER BY p.id FOR NO KEY UPDATE OF p);
   END IF;
   RETURN NULL;
 END $$";

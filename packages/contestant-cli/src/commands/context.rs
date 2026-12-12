@@ -9,11 +9,31 @@ use std::path::Path;
 
 const CONTEXT_FILE: &str = ".broccoli";
 
+/// What a folder remembers between commands: its contest and language. Never
+/// its problem: a folder holds solutions to every problem, and a remembered
+/// one silently takes a submit meant for another.
 #[derive(Serialize, Deserialize, Default)]
 pub struct ProjectContext {
     pub contest: Option<String>,
-    pub problem: Option<String>,
     pub language: Option<String>,
+}
+
+/// The problem a command names: `arg` (`-p`), else the label one source
+/// file is named for among the contest's `labels` (`c.cpp` or `C.py` for
+/// problem C). `labels` is asked only when no `-p` was given.
+pub fn problem_ref(
+    arg: Option<&str>,
+    files: &[String],
+    labels: impl FnOnce() -> Vec<String>,
+) -> Option<String> {
+    if let Some(arg) = arg {
+        return Some(arg.to_string());
+    }
+    let [file] = files else { return None };
+    let stem = Path::new(file).file_stem()?.to_str()?.trim();
+    labels()
+        .into_iter()
+        .find(|label| !label.trim().is_empty() && label.trim().eq_ignore_ascii_case(stem))
 }
 
 /// Walk up from cwd looking for a .broccoli file
@@ -476,5 +496,27 @@ mod tests {
         );
         assert!(!err.contains("--language"), "{err}");
         assert_eq!(err.matches("language-kit").count(), 1, "{err}");
+    }
+
+    #[test]
+    fn the_problem_is_the_flag_or_the_label_the_file_is_named_for() {
+        let labels = || ["A", "B", "C"].map(String::from).to_vec();
+        let files = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::problem_ref(Some("B"), &files(&["c.cpp"]), labels).as_deref(),
+            Some("B")
+        );
+        assert_eq!(
+            super::problem_ref(None, &files(&["dir/c.cpp"]), labels).as_deref(),
+            Some("C")
+        );
+        assert_eq!(
+            super::problem_ref(None, &files(&["main.cpp"]), labels),
+            None
+        );
+        assert_eq!(
+            super::problem_ref(None, &files(&["a.cpp", "b.h"]), labels),
+            None
+        );
     }
 }

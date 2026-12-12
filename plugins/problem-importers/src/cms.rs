@@ -359,9 +359,9 @@ fn read_judging(input: &PackageAnalyzeInput, task: &Value, plan: &mut PackagePla
         Some(path) => {
             plan.checker_format = Some(stack::TESTLIB.into());
             plan.notes.push(
-                warning(
+                error(
                     "cmsChecker",
-                    format!("The checker {path} follows the CMS protocol, which testlib checkers do not; port it to a testlib checker in the editor"),
+                    format!("The checker {path} follows the CMS protocol, which testlib checkers do not; port it to a testlib checker and import the package again"),
                 )
                 .with("file", path),
             );
@@ -566,6 +566,21 @@ mod tests {
                 ("cpp", "grader.cpp"),
                 ("cpp", "t.h")
             ]
+        );
+    }
+
+    #[test]
+    fn a_cms_checker_is_an_error() {
+        let mut files = package("name: t\n");
+        files.push(("check/checker.cpp", "int main() {}\n"));
+        let plan = analyze(&input(&files));
+        assert!(
+            plan.notes
+                .iter()
+                .any(|n| n.key == "problem-importers.note.cmsChecker"
+                    && n.level == PackageNoteLevel::Error),
+            "{:?}",
+            plan.notes
         );
     }
 
