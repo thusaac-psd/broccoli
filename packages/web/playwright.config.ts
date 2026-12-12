@@ -12,6 +12,13 @@ export default defineConfig({
     'plugins/*/frontend/e2e/**/*.spec.ts',
   ],
   fullyParallel: true,
+  // A hosted CI runner can stall every browser for 15 to 20 seconds: on Dec
+  // 12 two first loads of a problem page missed the default 5 s while the
+  // check beside them took 16 s to load the home page. A waiting assertion
+  // still passes the moment the page shows what it waits for, so only a
+  // failing check waits longer. A check that bounds how fast something
+  // happens passes its own timeout.
+  expect: { timeout: process.env.CI ? 15_000 : 5_000 },
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? 'list' : 'line',
   use: { baseURL: 'http://127.0.0.1:4173', trace: 'off' },

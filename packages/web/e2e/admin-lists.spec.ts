@@ -253,8 +253,13 @@ test('a pick is dropped when the list shows other problems, and a failed bulk ac
     .getByRole('button', { name: 'Delete 1 problem' })
     .click();
   await expect.poll(() => reads).toBeGreaterThan(before);
+  // The list refreshes before the failure settles, and the dialog ignores
+  // Escape while its action runs: wait for the failure it shows.
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toBeVisible();
 
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: 'Any visibility' }).click();
   await page.getByRole('menuitem', { name: 'Hidden' }).click();
   await expect(page).toHaveURL(/visibility=hidden/);

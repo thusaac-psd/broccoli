@@ -418,13 +418,20 @@ jobs:
   # The downloads (stress-test, print client, contestant CLI) ship for
   # Windows and macOS, and nothing else in CI builds there, so a Unix-only
   # call would otherwise surface only on a release tag.
+  #
+  # macOS checks only on master: GitHub's macOS arm64 runners are short of
+  # capacity ("Due to capacity constraints, jobs targeting macOS arm64 runners
+  # may experience longer queue times"), and a job no runner picks up within
+  # about 15 minutes is cancelled ("not acquired by Runner of type hosted"),
+  # which failed pull requests and the release run's own CI. A release builds
+  # the same clients on macOS itself, so a tag is still checked there.
   release-clients:
     name: Release / clients (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(github.ref == 'refs/heads/master' && '["windows-latest", "macos-latest"]' || '["windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
 
