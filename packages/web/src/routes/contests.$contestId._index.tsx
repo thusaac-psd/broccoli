@@ -1,7 +1,7 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { QueryErrorState } from '@broccoli/web-sdk/ui';
 import { useParams } from 'react-router';
 
@@ -26,6 +26,10 @@ export default function ContestOverviewPage() {
   const { contest, query: contestQuery } = useContestInfo(id);
   const contestState = useQueryState(contestQuery);
   const canManageContest = !!user?.permissions.includes(CONTEST_MANAGE);
+  // Runners work the contest without reading its problems or files, so
+  // their overview leaves those sections out rather than showing them empty.
+  const assistsOnly =
+    !canManageContest && !!user?.permissions.includes(CONTEST_ASSIST);
   const enrollState = useContestEnroll({
     contestId: id,
     contest,
@@ -62,8 +66,12 @@ export default function ContestOverviewPage() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-4">
           <PluginOutageNotice outage={contest?.plugin_outage} />
-          <ContestProblemsCard contestId={id} />
-          <ContestAttachmentsCard contestId={id} />
+          {!assistsOnly && (
+            <>
+              <ContestProblemsCard contestId={id} />
+              <ContestAttachmentsCard contestId={id} />
+            </>
+          )}
         </div>
         <div className="space-y-4 md:sticky md:top-6 h-fit">
           <ContestCountdown />
