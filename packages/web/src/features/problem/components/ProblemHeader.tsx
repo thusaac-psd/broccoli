@@ -4,6 +4,7 @@ interface ProblemHeaderProps {
   id?: string;
   title: string;
   type: string;
+  checkerBadge?: string;
   io: string;
   timeLimit: string;
   memoryLimit: string;
@@ -13,6 +14,7 @@ export function ProblemHeader({
   id,
   title,
   type,
+  checkerBadge,
   timeLimit,
   memoryLimit,
 }: ProblemHeaderProps) {
@@ -27,6 +29,11 @@ export function ProblemHeader({
           <FileText className="size-3" />
           {type}
         </span>
+        {checkerBadge && (
+          <span className="inline-flex items-center rounded-full bg-violet-500/10 px-2.5 py-0.5 text-xs font-medium text-violet-700 ring-1 ring-violet-500/25 dark:text-violet-400">
+            {checkerBadge}
+          </span>
+        )}
         <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-500/10 text-amber-800 dark:text-amber-400 ring-1 ring-amber-500/25">
           <Clock className="size-3" />
           {timeLimit}

@@ -58,6 +58,8 @@ pub struct EvaluatorEntry {
     /// Problem type this evaluator handles (e.g. "batch", "communication").
     #[schema(example = "communication")]
     pub problem_type: String,
+    /// Whether this evaluator checks output with the problem's checker.
+    pub uses_checker: bool,
     /// Plugin that registered this evaluator.
     #[schema(example = "my-evaluator")]
     pub plugin_id: String,

@@ -30,12 +30,14 @@
   "evaluators": [
     {
       "problem_type": "batch",
+      "uses_checker": true,
       "plugin_id": "alpha-evaluator",
       "function_name": "prepare_evaluate_case",
       "interpret_function_name": "on_operation_results"
     },
     {
       "problem_type": "communication",
+      "uses_checker": false,
       "plugin_id": "beta-evaluator",
       "function_name": "evaluate_communication",
       "interpret_function_name": null

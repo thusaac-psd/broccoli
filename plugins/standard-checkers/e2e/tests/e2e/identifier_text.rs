@@ -10,3 +10,28 @@ async fn every_key_it_provides_is_named_in_every_pack_it_ships() {
     let app = E2eTestApp::start(crate::common::stack()).await;
     assert_provided_keys_named(&app, "standard-checkers").await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_testlib_has_a_special_judge_badge() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    for (locale, name) in [("en", "Testlib checker"), ("zh-CN", "Testlib 校验器")] {
+        let res = app
+            .get_without_token(&format!("/api/v1/i18n/translations/{locale}"))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["identifier.checker.testlib"], name);
+        let badges: Vec<_> = res
+            .body
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(key, _)| key.starts_with("identifier.checker.") && key.ends_with(".badge"))
+            .map(|(key, value)| (key.as_str(), value.as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            badges,
+            [("identifier.checker.testlib.badge", "Special Judge")],
+            "{locale}"
+        );
+    }
+}
