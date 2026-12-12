@@ -821,6 +821,7 @@ impl E2eTestApp {
             .expect("restart_plugins needs the in-process server");
         let failures = sync_plugins(state).await.expect("sync the plugins");
         assert!(failures.is_empty(), "a plugin failed to load");
+        server::plugin_lifecycle::recheck_after_start(state).await;
     }
 
     /// The problem's `config_issues` flag, as stored: what judging copies
