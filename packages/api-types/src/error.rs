@@ -318,6 +318,11 @@ host_codes! {
     /// A program the problem supplies besides its checker (an interactor or
     /// a manager) failed: every attempt fails the same way.
     ProblemFailed = "PROBLEM_FAILED";
+    /// A program the problem supplies (an interactor or a manager) failed on
+    /// a code run's custom input. Nothing checks a custom input before it
+    /// reaches that program, so the likely cause is an input the problem's
+    /// format does not allow, not a broken problem.
+    CustomInputRejected = "CUSTOM_INPUT_REJECTED";
     /// A contest-type plugin refused the submission deterministically
     /// (`OnSubmissionOutput::refused`). Terminal: never re-judged
     /// automatically.
