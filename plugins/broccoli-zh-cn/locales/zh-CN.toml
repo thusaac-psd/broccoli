@@ -2308,7 +2308,7 @@
 'integrity.flag.showOnTimeline' = "定位"
 'integrity.list.separator' = "、"
 'integrity.shared.title' = "共用 IP"
-'integrity.shared.description' = "被 2 至 {max} 名选手共用的 IP。"
+'integrity.shared.description' = "被 2 至 {max} 名选手共用的 IP。互不相识的选手也可能共用同一个 VPN 或代理出口。"
 'integrity.shared.none' = "无"
 'integrity.shared.accounts' = "{count} 个账号"
 'integrity.shared.more' = "另有 {count} 人"

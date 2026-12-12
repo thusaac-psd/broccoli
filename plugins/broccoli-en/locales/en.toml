@@ -2307,7 +2307,7 @@
 'integrity.flag.showOnTimeline' = "Show"
 'integrity.list.separator' = ", "
 'integrity.shared.title' = "Shared IPs"
-'integrity.shared.description' = "IPs used by 2 to {max} contestants."
+'integrity.shared.description' = "IPs used by 2 to {max} contestants. A VPN or proxy exit can be shared by contestants who do not know each other."
 'integrity.shared.none' = "None"
 'integrity.shared.accounts' = "{count, plural, one {# account} other {# accounts}}"
 'integrity.shared.more' = "and {count} more"

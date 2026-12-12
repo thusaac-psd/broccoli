@@ -1054,8 +1054,9 @@ impl Flag {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Flag {
     /// Two sessions of the account were active at the same time from two
-    /// different addresses: two devices in two places, or an account shared.
-    /// Two sessions from one address (a browser and the CLI) are not flagged.
+    /// different networks: two devices in two places, or an account shared.
+    /// Two sessions seen on one network (a browser and the CLI, behind one
+    /// address or one VPN) are not flagged; see [`concurrent_addresses`].
     ConcurrentAddresses {
         addresses: Vec<String>,
         /// When the overlap began and ended.
@@ -1297,24 +1298,53 @@ GROUP BY e.user_id, e.kind
     Ok(review)
 }
 
+/// The network an address belongs to, for telling places apart: its /24 for
+/// IPv4 and its /64 for IPv6, the blocks a VPN or proxy pool, a carrier NAT
+/// or a venue hands its exits out of. Anything that is not an address is its
+/// own network.
+pub fn network_of(addr: &str) -> String {
+    match addr.parse::<IpAddr>().map(|ip| ip.to_canonical()) {
+        Ok(IpAddr::V4(v4)) => {
+            let [a, b, c, _] = v4.octets();
+            format!("{a}.{b}.{c}.0/24")
+        }
+        Ok(IpAddr::V6(v6)) => {
+            let [a, b, c, d, ..] = v6.segments();
+            format!("{a:x}:{b:x}:{c:x}:{d:x}::/64")
+        }
+        Err(_) => addr.to_owned(),
+    }
+}
+
 /// For each account, the first time two of its sessions were active at once
-/// from different addresses, as one flag naming every address involved in
+/// from different networks, as one flag naming every address involved in
 /// such overlaps. A session's activity at an address spans its first to last
-/// moment seen there; two such spans of different sessions and addresses
-/// that meet are an overlap. Sessions at the same address (a browser and the
-/// CLI on one machine) never are.
+/// moment seen there; two such spans of different sessions on different
+/// networks that meet are an overlap.
+///
+/// Contestants reach the server through VPNs and proxies whose exits change
+/// from one connection to the next, so two sessions on one machine (a browser
+/// and the CLI) can show different addresses at the same moment. Addresses
+/// are therefore compared by [`network_of`], and two sessions that were ever
+/// seen on a common network are taken to be in one place and never flagged.
 pub fn concurrent_addresses(segments: &[Segment]) -> Vec<(i32, Flag)> {
     let mut by_user: HashMap<i32, Vec<&Segment>> = HashMap::new();
+    let mut networks: HashMap<i64, BTreeSet<String>> = HashMap::new();
     for segment in segments {
         by_user.entry(segment.user_id).or_default().push(segment);
+        networks
+            .entry(segment.session_id)
+            .or_default()
+            .insert(network_of(&segment.client_addr));
     }
+    let apart = |a: i64, b: i64| networks[&a].is_disjoint(&networks[&b]);
     let mut flags = Vec::new();
     for (user_id, segments) in by_user {
         let mut addresses = BTreeSet::new();
         let mut first: Option<(DateTime<Utc>, DateTime<Utc>)> = None;
         for (i, a) in segments.iter().enumerate() {
             for b in &segments[i + 1..] {
-                if a.session_id == b.session_id || a.client_addr == b.client_addr {
+                if a.session_id == b.session_id || !apart(a.session_id, b.session_id) {
                     continue;
                 }
                 if a.first_at > b.last_at || b.first_at > a.last_at {
@@ -1408,6 +1438,34 @@ mod tests {
                 }
             )]
         );
+    }
+
+    #[test]
+    fn a_browser_and_the_cli_behind_one_rotating_vpn_are_not_flagged() {
+        // A VPN or proxy pool hands each connection an exit from one block.
+        let segments = [
+            seg(1, 10, "203.0.113.5", 0, 120),
+            seg(1, 11, "203.0.113.77", 30, 90),
+        ];
+        assert!(concurrent_addresses(&segments).is_empty());
+        let segments = [
+            seg(1, 10, "2001:db8:1:2::5", 0, 120),
+            seg(1, 11, "2001:db8:1:2:aaaa::9", 30, 90),
+        ];
+        assert!(concurrent_addresses(&segments).is_empty());
+    }
+
+    #[test]
+    fn two_sessions_that_shared_a_network_are_not_flagged_where_their_exits_differ() {
+        // The browser hopped between two VPN exits; the CLI on the same
+        // machine was seen at one of them, then at the other.
+        let segments = [
+            seg(1, 10, "198.51.100.7", 0, 120),
+            seg(1, 10, "203.0.113.5", 30, 60),
+            seg(1, 11, "203.0.113.9", 40, 50),
+            seg(1, 11, "192.0.2.1", 70, 80),
+        ];
+        assert!(concurrent_addresses(&segments).is_empty());
     }
 
     #[test]

@@ -240,17 +240,31 @@ fn validator_matches(presented: &str, stored: &str) -> bool {
 }
 
 /// Seconds after a refresh token is rotated during which presenting it again
-/// is a benign race rather than theft: two tabs refreshing with the same
-/// cookie, or a client retrying after the response carrying its new cookie
-/// was lost in a network blip or gateway failover. Such a replay is answered
-/// like a normal rotation (a sibling token), so the client stays logged in,
-/// but at most once per rotated row and only while its successor is unused;
-/// see [`TokenState::Rotated`]. Past the window, a replay is treated as a
-/// stolen refresh chain. The window
-/// stays far below the web client's renewal, at nine tenths of an access
-/// token's 4 to 6 minutes (`jwt::access_token_ttl`), so a token
-/// stolen and replayed later is still detected.
-const REFRESH_REUSE_GRACE_SECS: i32 = 30;
+/// is a lost response or a benign race rather than theft: two tabs refreshing
+/// with the same cookie, or a client retrying after the response carrying its
+/// new cookie never arrived. Contestants reach the server through VPNs,
+/// proxies and venue links that drop connections, and a client whose refresh
+/// timed out keeps presenting the old cookie through its backoff (up to 30
+/// seconds between tries, each try allowed 20) until one response gets
+/// through, which can be minutes after the server rotated it. Such a replay
+/// is answered like a normal rotation (a sibling token), so the client stays
+/// signed in, but only while no successor of the token has been used; see
+/// [`TokenState::Rotated`].
+///
+/// A client that received a successor uses it at its next renewal, at nine
+/// tenths of an access token's 4 to 6 minutes (`jwt::access_token_ttl`), and
+/// from then on any replay of the old token is reuse whatever the window. So
+/// the window decides only for a client that has not renewed since: long
+/// enough to outlast a reconnecting link, and bounded so a token replayed
+/// from a browser that was closed for good is still taken as stolen.
+const REFRESH_REUSE_GRACE_SECS: i32 = 10 * 60;
+
+/// How many replays of one rotated token are answered with a sibling. One
+/// lost response is the common case; a link that keeps failing can lose a few
+/// in a row. A replay past the cap is refused without ending the session.
+/// The cap bounds the rows one token can fork, not what a thief gains: one
+/// sibling is already a live chain.
+pub const REFRESH_REPLAY_ANSWERS: i64 = 5;
 
 /// Insert a new refresh-token row for `$3` in sign-in session `$6` and, when
 /// `$1` names a live row, retire it in the same statement. Expired rows of the
@@ -339,13 +353,13 @@ enum TokenState {
 
 /// How a replay of a rotated token is answered.
 enum Replay {
-    /// Inside the grace window, with exactly one unused successor: issue one
-    /// sibling.
+    /// Inside the grace window, and none of its successors has been used:
+    /// the client never received one. Issue one more sibling.
     Sibling,
-    /// Inside the grace window, but a sibling was already issued: refuse
-    /// without side effects. The client's other request holds a valid cookie.
+    /// Inside the grace window, but [`REFRESH_REPLAY_ANSWERS`] siblings were
+    /// already issued: refuse without side effects.
     AlreadyAnswered,
-    /// Past the grace window, or the successor was itself rotated: the chain
+    /// Past the grace window, or a successor was itself rotated: the chain
     /// moved on without this token, so treat it as stolen.
     Reuse,
 }
@@ -399,9 +413,10 @@ async fn find_presented<C: ConnectionTrait>(
         let in_grace: bool = row.try_get("", "in_grace")?;
         let children: i64 = row.try_get("", "children")?;
         let live_children: i64 = row.try_get("", "live_children")?;
+        // The first child is the rotation itself; the rest are siblings.
         TokenState::Rotated(if !in_grace || live_children < children {
             Replay::Reuse
-        } else if children == 1 {
+        } else if (1..=REFRESH_REPLAY_ANSWERS).contains(&children) {
             Replay::Sibling
         } else {
             Replay::AlreadyAnswered
