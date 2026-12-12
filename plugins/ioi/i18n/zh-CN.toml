@@ -63,7 +63,7 @@
 'ioi.submission.status.SystemError' = '系统错误'
 'ioi.submission.status.CompilationError' = '编译错误'
 'ioi.submission.status.Rejected' = '已拒绝'
-'ioi.submission.detail.checkerOutput' = '检查器输出'
+'ioi.submission.detail.checkerOutput' = '校验器输出'
 'ioi.submission.detail.stdout' = '标准输出'
 'ioi.submission.detail.stderr' = '标准错误'
 'ioi.submission.detail.input' = '输入'
