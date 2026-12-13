@@ -17,7 +17,7 @@ pub struct BoardFeed {
     /// [`CellStatus::Pending`].
     pub held_back: bool,
     /// Where the board holds results back from, in whole seconds of
-    /// contest time, while a hold is on or still to come: an ICPC freeze
+    /// contest time, while a hold is on or still to come: a scoreboard freeze
     /// before its reveal. An overlay counts down to it, and names it while
     /// [`held_back`](Self::held_back) is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
