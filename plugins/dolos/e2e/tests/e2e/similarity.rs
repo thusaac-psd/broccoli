@@ -560,3 +560,176 @@ async fn a_late_starter_keeps_the_contest_from_ending() {
     .await;
     assert_eq!(contest_ended(&app, s.contest_id, &s.admin).await, false);
 }
+
+/// An AI reference staff add before checking: the contestants who handed in
+/// its program, disguised or not, match it; the one who wrote their own does
+/// not, and the Python solution is never compared with C++.
+#[tokio::test(flavor = "multi_thread")]
+async fn contestants_who_hand_in_a_reference_solution_match_it() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    let url = |path: &str| format!("{}/{path}", base(s.contest_id));
+
+    // The generator's brief carries the statement.
+    let res = app.get_with_token(&url("reference-brief"), &s.admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let brief = &res.body["data"];
+    assert_eq!(brief["problems"][0]["problem_id"], s.problem_id);
+    assert!(brief["problems"][0]["statement"].is_string(), "{brief}");
+    let languages = brief["languages"].as_array().unwrap();
+    assert_eq!(languages[0], "cpp", "most used first: {brief}");
+
+    // A reference for another contest's problem is refused.
+    let res = app
+        .post_with_token(
+            &url("references"),
+            &json!({ "references": [{
+                "problem_id": s.problem_id + 1000, "language": "cpp", "source": CPP_ORIGINAL,
+            }] }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "dolos.PROBLEM_NOT_IN_CONTEST");
+
+    let res = app
+        .post_with_token(
+            &url("references"),
+            &json!({ "references": [
+                { "problem_id": s.problem_id, "language": "cpp",
+                  "label": "claude-opus-5-5 · direct #1", "source": CPP_ORIGINAL },
+                { "problem_id": s.problem_id, "language": "cpp",
+                  "label": "unrelated", "source": PYTHON_SOLUTION },
+            ] }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["added"], 2);
+
+    let res = app
+        .get_with_token(
+            &url(&format!("references?problem_id={}", s.problem_id)),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let references = res.body["data"].as_array().unwrap().clone();
+    assert_eq!(references.len(), 2, "{}", res.text);
+    assert!(references[0]["lines"].as_i64().unwrap() > 17);
+    assert!(
+        references[0].get("source").is_none(),
+        "the list leaves sources out"
+    );
+
+    app.post_with_token(&url("runs"), &json!({}), &s.admin)
+        .await;
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    let problem = &overview["problems"][0];
+    assert_eq!(problem["reference_count"], 2, "{overview}");
+    assert_eq!(problem["reference_flagged"], 2, "{overview}");
+    // References never pair with each other or count as contestants.
+    assert_eq!(problem["submissions"], 4);
+    assert_eq!(problem["flagged"], 1, "{overview}");
+
+    let res = app
+        .get_with_token(&url("reference-matches?min_similarity=65"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let matches = res.body["data"].as_array().unwrap().clone();
+    let names: Vec<&str> = matches
+        .iter()
+        .map(|m| m["username"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{}", res.text);
+    assert!(
+        names.contains(&"alice") && names.contains(&"bob"),
+        "{names:?}"
+    );
+    assert!(
+        matches
+            .iter()
+            .all(|m| m["reference_label"] == "claude-opus-5-5 · direct #1")
+    );
+    let res = app
+        .get_with_token(
+            &url("reference-matches?min_similarity=0&search=dave"),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(
+        res.body["data"].as_array().unwrap().len(),
+        0,
+        "{}",
+        res.text
+    );
+
+    let match_id = matches[0]["id"].as_i64().unwrap();
+    let res = app
+        .get_with_token(&url(&format!("reference-matches/{match_id}")), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let detail = &res.body["data"];
+    assert_eq!(detail["right"]["source"], CPP_ORIGINAL);
+    assert!(
+        !detail["fragments"].as_array().unwrap().is_empty(),
+        "{detail}"
+    );
+
+    let res = app
+        .post_with_token(
+            &url("reference-reviews"),
+            &json!({ "match_ids": [match_id], "status": "confirmed", "note": "ai" }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["updated"], 1);
+
+    // Deleting the references keeps what was found until the next check,
+    // and a review survives the re-check that clears the match.
+    let res = app
+        .post_with_token(
+            &url("references/delete"),
+            &json!({ "problem_id": s.problem_id }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["deleted"], 2);
+    let res = app
+        .get_with_token(&url(&format!("reference-matches/{match_id}")), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.post_with_token(&url("runs"), &json!({}), &s.admin)
+        .await;
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(overview["problems"][0]["reference_count"], 0, "{overview}");
+    let res = app
+        .get_with_token(&url("reference-matches"), &s.admin)
+        .await;
+    assert_eq!(res.body["pagination"]["total"], 0, "{}", res.text);
+}
+
+/// Contestants cannot read or add references, nor read what they match.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_staff_reach_references() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    for (method, path) in [
+        ("GET", "reference-brief"),
+        ("GET", "references"),
+        ("POST", "references"),
+        ("POST", "references/delete"),
+        ("GET", "reference-matches"),
+        ("POST", "reference-reviews"),
+    ] {
+        let url = format!("{}/{path}", base(s.contest_id));
+        let res = if method == "GET" {
+            app.get_with_token(&url, &s.contestant).await
+        } else {
+            app.post_with_token(&url, &json!({}), &s.contestant).await
+        };
+        assert_eq!(res.status, 403, "{method} {path}: {}", res.text);
+    }
+}

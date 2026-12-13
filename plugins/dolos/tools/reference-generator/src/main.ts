@@ -6,6 +6,7 @@
 // run this, and upload the file it writes on the same page.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
 import Anthropic from '@anthropic-ai/sdk';
@@ -61,7 +62,10 @@ interface Options {
 }
 
 function options(): Options {
+  // `pnpm ... generate -- --flag` passes the `--` on.
+  const args = process.argv.slice(2);
   const { values } = parseArgs({
+    args: args[0] === '--' ? args.slice(1) : args,
     options: {
       problems: { type: 'string' },
       out: { type: 'string' },
@@ -103,9 +107,11 @@ function options(): Options {
     fail(`Unknown effort ${effort}.`);
   }
   const list = (v?: string) => (v ? v.split(',') : undefined);
+  // pnpm runs the script in its package; paths are the caller's.
+  const path = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
   return {
-    problems: values.problems as string,
-    out: values.out as string,
+    problems: path(values.problems as string),
+    out: path(values.out as string),
     provider: provider as Options['provider'],
     model:
       values.model ?? (provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-5'),
