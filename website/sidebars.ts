@@ -45,6 +45,7 @@ const sidebars: SidebarsConfig = {
         'building-plugins/getting-started',
         'building-plugins/routes',
         'building-plugins/run-feeds',
+        'building-plugins/board-feeds',
         'building-plugins/configuration',
         'building-plugins/translations',
         'building-plugins/package-formats',

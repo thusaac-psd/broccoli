@@ -3059,6 +3059,58 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
                 board.text
             );
 
+            // The neutral board says the same, cell for cell.
+            let neutral = read_on_air(app, key, &format!("{base}/board")).await;
+            assert_eq!(neutral.status, 200, "{when}: {}", neutral.text);
+            assert_eq!(neutral.body["held_back"], true, "{when}: {}", neutral.text);
+            assert_eq!(
+                neutral.body["held_since_seconds"],
+                240 * 60,
+                "{when}: {}",
+                neutral.text
+            );
+            assert_eq!(
+                neutral.body["problems"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p["label"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["A", "B"],
+                "{when}: {}",
+                neutral.text
+            );
+            let neutral_row = |name: &str| {
+                neutral.body["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["username"] == name)
+                    .unwrap_or_else(|| panic!("{when}: {name}'s row: {}", neutral.text))
+                    .clone()
+            };
+            let ana = neutral_row("icpc_air_ana");
+            assert_eq!(ana["rank"], ana_row["rank"], "{when}: {}", neutral.text);
+            assert_eq!(ana["solved"], 1, "{when}: {}", neutral.text);
+            assert_eq!(
+                ana["cells"],
+                json!([
+                    { "status": "solved", "first_solve": true, "solved_minute": 230 },
+                    { "status": "pending", "pending": 1 },
+                ]),
+                "{when}: {}",
+                neutral.text
+            );
+            assert_eq!(
+                neutral_row("icpc_air_ben")["cells"],
+                json!([
+                    { "status": "untried" },
+                    { "status": "pending", "rejected": 1, "pending": 1 },
+                ]),
+                "{when}: {}",
+                neutral.text
+            );
+
             let runs = read_on_air(app, key, &format!("{base}/runs")).await;
             assert_eq!(runs.status, 200, "{when}: {}", runs.text);
             assert_eq!(runs.body["held_back"], true, "{when}: {}", runs.text);
