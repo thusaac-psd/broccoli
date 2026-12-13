@@ -224,7 +224,7 @@ test('AI references add from code files', async ({ page }) => {
   await page.getByRole('tab', { name: 'AI references' }).click();
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox').click();
+  await dialog.getByRole('combobox', { name: 'Problem' }).click();
   await page.getByRole('option', { name: /Maximum subarray/ }).click();
   await dialog.getByLabel('Choose code files').setInputFiles([
     {
@@ -259,4 +259,128 @@ test('AI references add from code files', async ({ page }) => {
       source: 'print(1)',
     },
   ]);
+});
+
+for (const tab of ['history', 'matches', 'common', 'references']) {
+  test('review ' + tab + ' on the similarity page', async ({ page }, info) => {
+    await checkPage(page, info, {
+      viewer: 'admin',
+      path: PATH + '?tab=' + tab,
+      theme: 'light',
+      served: { plugins: ['dolos'] },
+    });
+  });
+}
+
+test('compare submissions and reference fragments without pair review controls', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH + '?tab=history&user=2');
+  await expect(page.getByText('+00:01:43')).toBeVisible();
+  await page.getByRole('button', { name: 'Set baseline' }).first().click();
+  await expect(
+    page.getByRole('button', { name: 'Compare with 1' }),
+  ).toBeVisible();
+  await page.getByRole('tab', { name: 'Pairs', exact: true }).click();
+  await expect(
+    page.getByText('Reviewed on #12 / #17 · Review again'),
+  ).toBeVisible();
+  await page.getByRole('tab', { name: 'History', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear baseline' }).click();
+  await page.getByRole('button', { name: 'Compare with previous' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Earlier version retained 90%');
+  await expect(dialog).toContainText('answer = max(answer, running);');
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: /AI matches/ }).click();
+  await page
+    .getByRole('row', { name: /Grace Wu/ })
+    .getByRole('button', { name: 'Compare', exact: true })
+    .click();
+  await expect(dialog).toContainText('Reference covered 55%');
+  await expect(
+    dialog.getByRole('region', { name: /claude-opus/ }),
+  ).toContainText('cur = max(a[i], cur + a[i]);');
+  await expect(dialog.getByRole('button', { name: 'Mark copied' })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Shared code' }).click();
+  await page.getByRole('button', { name: 'View code' }).click();
+  await expect(dialog).toContainText('int main()');
+  await expect(dialog).not.toContainText('helper29');
+  await dialog.getByRole('link', { name: 'Bob Li' }).click();
+  await expect(page.getByRole('tab', { name: 'History' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+});
+
+test('ZIP size comes from the plugin and a selected source maps to a known language', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH + '?tab=references');
+  await page.getByRole('button', { name: 'Import ZIP' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'large.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.alloc(1400 * 1024 + 1),
+  });
+  await expect(dialog.getByRole('alert')).toContainText('KiB');
+  await expect(
+    dialog.getByRole('button', { name: 'Import', exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await dialog.getByLabel('Choose code files').setInputFiles({
+    name: 'solution.py',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('print(42)'),
+  });
+  await expect(dialog.getByRole('combobox', { name: 'Language' })).toHaveText(
+    'Python',
+  );
+});
+
+test('edit a stored reference with Chinese labels', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('broccoli-locale', 'zh-CN'),
+  );
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH + '?tab=references');
+  await page.getByRole('button', { name: /Maximum subarray/ }).click();
+  await page.getByRole('button', { name: '查看', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '编辑参考题解' }).click();
+  await dialog.getByLabel('模型或来源').fill('sample');
+  const edited = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/edit'),
+  );
+  await dialog.getByRole('button', { name: '保存' }).click();
+  expect((await edited).postDataJSON()).toMatchObject({
+    label: 'sample',
+    problem_id: 1,
+  });
+});
+test('integrity review links the top reference match to this contestant', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto('/contests/1/integrity/2');
+  await expect(
+    page.getByRole('link', { name: 'History', exact: true }),
+  ).toHaveAttribute('href', /similarity\?tab=history&user=2$/);
+  const link = page.getByRole('link', { name: /Top AI reference match/ });
+  await expect(link).toContainText('93%');
+  await link.click();
+  await expect(page.getByRole('tab', { name: /AI matches/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Reset', exact: true }),
+  ).toBeVisible();
 });

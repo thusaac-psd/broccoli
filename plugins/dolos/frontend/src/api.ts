@@ -7,7 +7,9 @@ import {
   pairQueryString,
 } from './lib/query';
 import type {
+  AnalysisRows,
   Cluster,
+  HistoryDetail,
   MatchFilters,
   NewReference,
   Overview,
@@ -21,6 +23,7 @@ import type {
   ReferenceMatchDetail,
   ReferenceSource,
   Review,
+  SharedUser,
 } from './types';
 
 export const PLUGIN_ID = 'dolos';
@@ -30,6 +33,31 @@ export function useSimilarityApi(contestId: number) {
   return useMemo(() => {
     const base = `/api/plugins/${PLUGIN_ID}/contests/${contestId}`;
     return {
+      list: <K extends keyof AnalysisRows>(
+        view: K,
+        filters: PairFilters,
+        page: PageParams,
+      ) =>
+        api.get<Paged<AnalysisRows[K]>>(
+          `${base}/${view}?${pairQueryString(filters, page)}`,
+        ),
+      versions: (id: number, other?: number) =>
+        api
+          .get<{
+            data: HistoryDetail;
+          }>(`${base}/history/${id}${other == null ? '' : '?with=' + other}`)
+          .then((r) => r.data),
+      sharedBy: (id: number, page: number) =>
+        api.get<Paged<SharedUser>>(
+          `${base}/common/${id}/users?page=${page}&per_page=12`,
+        ),
+      addArchive: (zip: string) =>
+        api.post<{ data: { added: number; skipped: number } }>(
+          `${base}/references`,
+          { zip },
+        ),
+      editReference: (id: number, input: NewReference) =>
+        api.post(`${base}/references/${id}/edit`, input),
       overview: () =>
         api.get<{ data: Overview }>(`${base}/overview`).then((r) => r.data),
       startRuns: (problemIds?: number[]) =>

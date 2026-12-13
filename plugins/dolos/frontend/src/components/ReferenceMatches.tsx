@@ -29,7 +29,7 @@ import {
 import { useCallback, useMemo, useState } from 'react';
 
 import { keys, useSimilarityApi } from '../api';
-import { personName } from '../lib/format';
+import { percent, personName } from '../lib/format';
 import { submissionPath } from '../lib/links';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
@@ -172,7 +172,8 @@ export function ReferenceMatchesTable({
             title={personName(row.original.username, row.original.display_name)}
             onClick={() => setOpen(row.original.id)}
           >
-            {personName(row.original.username, row.original.display_name)}
+            {personName(row.original.username, row.original.display_name)} ·{' '}
+            {t('dolos.analysis.version', { id: row.original.submission_id })}
           </button>
         ),
       },
@@ -209,7 +210,7 @@ export function ReferenceMatchesTable({
         cell: ({ row }) => (
           <SimilarityBar
             similarity={row.original.similarity}
-            flagThreshold={overview.flag_threshold}
+            flagThreshold={overview.reference_flag_threshold}
           />
         ),
       },
@@ -245,7 +246,7 @@ export function ReferenceMatchesTable({
         ),
       },
     ],
-    [overview.flag_threshold, selected, t, toggle],
+    [overview.reference_flag_threshold, selected, t, toggle],
   );
 
   const problemOptions = [
@@ -261,7 +262,7 @@ export function ReferenceMatchesTable({
     { value: 'confirmed', label: t('dolos.matches.review.confirmed') },
     { value: 'dismissed', label: t('dolos.matches.review.dismissed') },
   ];
-  const flag = overview.flag_threshold;
+  const flag = overview.reference_flag_threshold;
   const similarityOptions = [
     {
       value: String(flag),
@@ -349,6 +350,9 @@ export function ReferenceMatchesTable({
 
   return (
     <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        {t('dolos.analysis.matchesHint')}
+      </p>
       <BulkActionBar
         selectedCount={selected.size}
         onClear={() => setSelected(new Set())}
@@ -400,7 +404,7 @@ export function ReferenceMatchesTable({
       <ReferenceCompareDialog
         contestId={contestId}
         matchId={open}
-        flagThreshold={overview.flag_threshold}
+        flagThreshold={overview.reference_flag_threshold}
         onClose={() => setOpen(null)}
         onPrev={
           openIndex > 0 ? () => setOpen(rows[openIndex - 1].id) : undefined
@@ -514,6 +518,12 @@ function MatchBody({
               flagThreshold={flagThreshold}
             />
             <span>{match.title}</span>
+            <span>
+              {t('dolos.analysis.coverage', {
+                left: percent(match.submission_share),
+                right: percent(match.reference_share),
+              })}
+            </span>
             <span>{t('dolos.compare.longest', { count: match.longest })}</span>
             <span>{t('dolos.compare.overlap', { count: match.overlap })}</span>
           </div>

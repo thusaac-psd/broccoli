@@ -8,7 +8,7 @@ export interface ProblemStatus {
   title: string;
   run_id: number | null;
   run_status: RunStatus | null;
-  run_trigger: 'manual' | 'auto' | null;
+  run_trigger: 'manual' | 'auto' | 'library' | null;
   run_error: string | null;
   run_created_at: string | null;
   run_finished_at: string | null;
@@ -27,7 +27,17 @@ export interface ProblemStatus {
   reference_flagged_unreviewed: number;
 }
 
+export interface ImportOptions {
+  zip_bytes: number;
+  source_bytes: number;
+  expanded_bytes: number;
+  max_files: number;
+  languages: { id: string; name: string; extensions: string[] }[];
+}
+
 export interface Overview {
+  import_options: ImportOptions;
+  reference_flag_threshold: number;
   problems: ProblemStatus[];
   /** Percent. */
   flag_threshold: number;
@@ -48,6 +58,9 @@ export interface Pair {
   right_submission: number;
   left_user: number;
   right_user: number;
+  reviewed_left: number | null;
+  reviewed_right: number | null;
+  versions_changed: boolean;
   left_username: string;
   left_display_name: string | null;
   right_username: string;
@@ -113,7 +126,7 @@ export interface PairFilters {
   minSimilarity?: number;
 }
 
-/** A contestant's closest reference solution in the current results. */
+/** A submission's closest reference solution in the current results. */
 export interface ReferenceMatch {
   id: number;
   problem_id: number;
@@ -127,6 +140,8 @@ export interface ReferenceMatch {
   reference_id: number;
   reference_label: string;
   reference_language: string;
+  submission_share: number;
+  reference_share: number;
   /** 0..1. */
   similarity: number;
   longest: number;
@@ -192,4 +207,52 @@ export interface ReferenceBrief {
   }[];
   /** Languages contestants submitted in, most used first. */
   languages: string[];
+}
+
+interface ProblemRow {
+  id: number;
+  problem_id: number;
+  label: string;
+  title: string;
+  language: string;
+}
+interface Author {
+  username: string;
+  display_name: string | null;
+}
+export interface Attempt extends ProblemRow, Author {
+  elapsed_ms: number;
+  user_id: number;
+  created_at: string;
+  bytes: number;
+  score: number | null;
+  verdict: import('@broccoli/web-sdk/submission').Verdict | null;
+  status: import('@broccoli/web-sdk/submission').SubmissionStatus;
+  previous_id: number | null;
+  attempt: number;
+}
+export interface Passage extends ProblemRow {
+  submission_id: number;
+  first_line: number;
+  last_line: number;
+  length: number;
+  holders: number;
+}
+export interface AnalysisRows {
+  history: Attempt;
+  common: Passage;
+}
+interface Version {
+  id: number;
+  source: string;
+  language: string;
+}
+export interface HistoryDetail {
+  left: Version;
+  right: Version;
+  coverage: { left: number; right: number; distinct: number } | null;
+}
+
+export interface SharedUser extends Author {
+  user_id: number;
 }

@@ -11,4 +11,5 @@ mod common {
     }
 }
 
+mod scale;
 mod similarity;

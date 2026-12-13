@@ -18,7 +18,7 @@ pub const MAX_BULK_REVIEW: usize = 1000;
 /// Review notes longer than this are refused.
 pub const MAX_NOTE_LEN: usize = 2000;
 
-fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
+pub(crate) fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(body),
@@ -35,7 +35,7 @@ fn bad_filter(name: &str) -> ApiError {
     .into()
 }
 
-fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
+pub(crate) fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
     let value = req.body.clone().unwrap_or(serde_json::Value::Null);
     let value = if value.is_null() {
         serde_json::json!({})
@@ -52,7 +52,7 @@ fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiErro
     })
 }
 
-fn query_opt<T: std::str::FromStr>(
+pub(crate) fn query_opt<T: std::str::FromStr>(
     req: &PluginHttpRequest,
     name: &str,
 ) -> Result<Option<T>, ApiError> {
@@ -95,7 +95,12 @@ pub fn handle_overview(
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest = req.contest()?;
     let cfg = config::load(host, contest.id)?;
-    let problems = store::problem_statuses(host, contest.id, cfg.flag_fraction())?;
+    let problems = store::problem_statuses(
+        host,
+        contest.id,
+        cfg.flag_fraction(),
+        f64::from(cfg.reference_flag_threshold) / 100.0,
+    )?;
     #[derive(Deserialize)]
     struct Ended {
         ended: bool,
@@ -119,6 +124,8 @@ pub fn handle_overview(
         "data": {
             "problems": problems,
             "flag_threshold": cfg.flag_threshold,
+            "reference_flag_threshold": cfg.reference_flag_threshold,
+            "import_options": crate::archive::options(),
             "min_similarity": cfg.min_similarity,
             "auto_check": cfg.auto_check,
             "contest_ended": ended,
@@ -333,8 +340,10 @@ pub fn handle_get_reference(
 }
 
 #[derive(Debug, Deserialize)]
-struct AddReferencesRequest {
-    references: Vec<NewReference>,
+#[serde(untagged)]
+enum AddReferencesRequest {
+    Sources { references: Vec<NewReference> },
+    Zip { zip: String },
 }
 
 /// Add references to the contest's problems, skipping any already held.
@@ -344,12 +353,15 @@ pub fn handle_add_references(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = req.contest()?.id;
-    let body: AddReferencesRequest = parse_body(req)?;
-    if body.references.is_empty() || body.references.len() > references::MAX_ADD {
+    let items = match parse_body(req)? {
+        AddReferencesRequest::Sources { references } => references,
+        AddReferencesRequest::Zip { zip } => crate::archive::import(host, contest_id, &zip)?,
+    };
+    if items.is_empty() || items.len() > references::MAX_ADD {
         return Err(invalid("Add between 1 and 500 references at a time"));
     }
     let problems = jobs::contest_problem_ids(host, contest_id)?;
-    for reference in &body.references {
+    for reference in &items {
         if !problems.contains(&reference.problem_id) {
             return Err(PluginHttpResponse::refuse(
                 400,
@@ -361,11 +373,11 @@ pub fn handle_add_references(
             )
             .into());
         }
-        if let Some(why) = references::invalid_reason(reference) {
-            return Err(invalid(why));
+        if references::invalid_reason(reference).is_some() {
+            return Err(crate::archive::invalid());
         }
     }
-    if let Some(problem) = references::over_limit(host, contest_id, &body.references)? {
+    if let Some(problem) = references::over_limit(host, contest_id, &items)? {
         return Err(PluginHttpResponse::refuse(
             400,
             Refusal::TooManyReferences,
@@ -376,9 +388,48 @@ pub fn handle_add_references(
         )
         .into());
     }
-    let added = references::add(host, contest_id, &body.references, req.user_id())?;
-    let skipped = body.references.len() as u64 - added;
+    let added = references::add(host, contest_id, &items, req.user_id())?;
+    if added > 0 {
+        let ids: Vec<_> = items.iter().map(|r| r.problem_id).collect();
+        jobs::queue_runs(host, contest_id, &ids, Trigger::Library, req.user_id())?;
+    }
+    let skipped = items.len() as u64 - added;
     ok(serde_json::json!({ "data": { "added": added, "skipped": skipped } }))
+}
+
+/// Editing keeps the reference on its problem and retires its old matches.
+pub fn handle_edit_reference(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let item: NewReference = parse_body(req)?;
+    if references::invalid_reason(&item).is_some() {
+        return Err(crate::archive::invalid());
+    }
+    let contest = req.contest()?.id;
+    let id = req.param::<i64>("reference_id")?;
+    let mut p = Params::new();
+    let sql = format!(
+        "UPDATE dolos_reference SET label={},language={},source={},revision=revision+1
+        WHERE contest_id={} AND problem_id={} AND id={}",
+        p.bind(item.label),
+        p.bind(item.language),
+        p.bind(item.source),
+        p.bind(contest),
+        p.bind(item.problem_id),
+        p.bind(id)
+    );
+    if host.db.execute_with_args(&sql, &p.into_args())? == 0 {
+        return Err(crate::analysis::missing());
+    }
+    jobs::queue_runs(
+        host,
+        contest,
+        &[item.problem_id],
+        Trigger::Library,
+        req.user_id(),
+    )?;
+    ok(serde_json::json!({"data":{"updated":1}}))
 }
 
 #[derive(Debug, Deserialize)]

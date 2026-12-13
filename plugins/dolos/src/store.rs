@@ -69,17 +69,25 @@ pub struct ProblemStatus {
     pub has_results: bool,
     /// Reference solutions the problem holds now.
     pub reference_count: i64,
-    /// Contestants whose closest reference in the shown run is at or above
+    /// Submissions whose closest reference in the shown run is at or above
     /// the flag threshold.
     pub reference_flagged: i64,
     pub reference_flagged_unreviewed: i64,
 }
+
+const NEEDS_REVIEW: &str = "(rv.status IS NULL OR evidence.versions_changed)";
+const REVIEW_JOIN: &str = "LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id
+    AND rv.problem_id = pr.problem_id AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user
+    CROSS JOIN LATERAL (SELECT rv.status IS NOT NULL AND
+      (rv.left_submission, rv.right_submission) <> (pr.left_submission, pr.right_submission)
+      AS versions_changed) evidence";
 
 /// Every problem of the contest with its newest run, finished or not.
 pub fn problem_statuses(
     host: &Host,
     contest_id: i32,
     flag_fraction: f64,
+    reference_fraction: f64,
 ) -> Result<Vec<ProblemStatus>, SdkError> {
     let mut p = Params::new();
     let c = p.bind(contest_id);
@@ -91,31 +99,30 @@ pub fn problem_statuses(
          counts AS ( \
            SELECT pr.problem_id, \
              COUNT(*) FILTER (WHERE pr.similarity >= {f}) AS flagged, \
-             COUNT(*) FILTER (WHERE pr.similarity >= {f} AND rv.status IS NULL) AS flagged_unreviewed, \
+             COUNT(*) FILTER (WHERE pr.similarity >= {f} AND {NEEDS_REVIEW}) AS flagged_unreviewed, \
              COUNT(*) FILTER (WHERE rv.status = 'confirmed') AS confirmed \
            FROM dolos_pair pr JOIN shown s ON s.id = pr.run_id \
-           LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id AND rv.problem_id = pr.problem_id \
-             AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user \
+           {REVIEW_JOIN} \
            GROUP BY pr.problem_id), \
          ref_counts AS ( \
            SELECT m.problem_id, \
-             COUNT(*) FILTER (WHERE m.similarity >= {f}) AS reference_flagged, \
-             COUNT(*) FILTER (WHERE m.similarity >= {f} AND rr.status IS NULL) \
+             COUNT(*) FILTER (WHERE m.similarity >= {rf}) AS reference_flagged, \
+             COUNT(*) FILTER (WHERE m.similarity >= {rf} AND rr.status IS NULL) \
                AS reference_flagged_unreviewed \
-           FROM dolos_reference_match m JOIN shown s ON s.id = m.run_id \
+           FROM dolos_published_match m JOIN shown s ON s.id = m.run_id \
            LEFT JOIN dolos_reference_review rr ON rr.contest_id = m.contest_id \
-             AND rr.problem_id = m.problem_id AND rr.user_id = m.user_id \
+             AND rr.problem_id = m.problem_id AND rr.submission_id = m.submission_id AND rr.reference_id = m.reference_id AND rr.revision = m.revision \
            GROUP BY m.problem_id), \
          refs AS (SELECT problem_id, COUNT(*) AS n FROM dolos_reference \
                   WHERE contest_id = {c} GROUP BY problem_id) \
          SELECT cp.problem_id, cp.label, p.title, \
-           d.id AS run_id, d.status AS run_status, d.trigger AS run_trigger, d.error AS run_error, \
+           d.id AS run_id, CASE WHEN j.status='failed' THEN 'failed' ELSE d.status END AS run_status, d.trigger AS run_trigger, COALESCE(d.error,j.error) AS run_error, \
            to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS run_created_at, \
            to_char(d.finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS run_finished_at, \
            d.submissions, d.pairs, \
            COALESCE(n.flagged, 0) AS flagged, COALESCE(n.flagged_unreviewed, 0) AS flagged_unreviewed, \
            COALESCE(n.confirmed, 0) AS confirmed, \
-           COALESCE(w.status IN ('queued', 'running'), false) AS pending, \
+           COALESCE(w.status IN ('queued', 'running') OR j.status IN ('queued','running'), false) AS pending, \
            EXISTS (SELECT 1 FROM shown s JOIN dolos_run sr ON sr.id = s.id \
                    WHERE sr.problem_id = cp.problem_id) AS has_results, \
            COALESCE(rf.n, 0) AS reference_count, \
@@ -127,11 +134,13 @@ pub fn problem_statuses(
              AND r.problem_id = cp.problem_id \
              AND (r.status IN ('done', 'failed') OR r.id = w.id) ORDER BY \
              (r.status = 'done' OR r.status = 'failed') DESC, r.id DESC LIMIT 1) d ON true \
+         LEFT JOIN dolos_reference_job j ON j.run_id=d.id \
          LEFT JOIN counts n ON n.problem_id = cp.problem_id \
          LEFT JOIN ref_counts rc ON rc.problem_id = cp.problem_id \
          LEFT JOIN refs rf ON rf.problem_id = cp.problem_id \
          WHERE cp.contest_id = {c} ORDER BY cp.position, cp.problem_id",
         f = p.bind(flag_fraction),
+        rf = p.bind(reference_fraction),
     );
     host.db.query_with_args(&sql, &p.into_args())
 }
@@ -171,6 +180,9 @@ pub struct PairRow {
     pub similarity: f64,
     pub longest: i32,
     pub overlap: i32,
+    pub reviewed_left: Option<i32>,
+    pub reviewed_right: Option<i32>,
+    pub versions_changed: bool,
     pub review: String,
     pub note: String,
 }
@@ -180,14 +192,13 @@ const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
     lu.username AS left_username, lu.display_name AS left_display_name, \
     ru.username AS right_username, ru.display_name AS right_display_name, \
     pr.similarity, pr.longest, pr.overlap, \
+    rv.left_submission AS reviewed_left, rv.right_submission AS reviewed_right, evidence.versions_changed, \
     COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
 
 const PAIR_JOINS: &str = "JOIN \"user\" lu ON lu.id = pr.left_user \
     JOIN \"user\" ru ON ru.id = pr.right_user \
     LEFT JOIN contest_problem cp ON cp.contest_id = pr.contest_id AND cp.problem_id = pr.problem_id \
-    LEFT JOIN problem p ON p.id = pr.problem_id \
-    LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id AND rv.problem_id = pr.problem_id \
-      AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user";
+    LEFT JOIN problem p ON p.id = pr.problem_id";
 
 /// `LIKE` text matching `needle` literally, case folded by `ILIKE`.
 pub fn like_pattern(needle: &str) -> String {
@@ -228,7 +239,7 @@ fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> String {
     }
     match q.review {
         None => {}
-        Some(Review::Unreviewed) => clauses.push("rv.status IS NULL".into()),
+        Some(Review::Unreviewed) => clauses.push(NEEDS_REVIEW.into()),
         Some(review) => clauses.push(format!("rv.status = {}", p.bind(review.as_str()))),
     }
     if let Some(min) = q.min_similarity {
@@ -257,8 +268,9 @@ pub fn list_pairs(
 ) -> Result<(Vec<PairRow>, i64), SdkError> {
     let mut pc = Params::new();
     let where_clause = pair_where(&mut pc, contest_id, q);
-    let count_sql =
-        format!("SELECT COUNT(*) AS count FROM dolos_pair pr {PAIR_JOINS} {where_clause}");
+    let count_sql = format!(
+        "SELECT COUNT(*) AS count FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause}"
+    );
     let total = host
         .db
         .query_one_with_args::<CountRow>(&count_sql, &pc.into_args())?
@@ -274,7 +286,7 @@ pub fn list_pairs(
         "DESC"
     };
     let sql = format!(
-        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {where_clause} \
+        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
          ORDER BY {} {direction}, pr.similarity DESC, pr.id LIMIT {} OFFSET {}",
         sort_column(&q.sort_by),
         pp.bind(per_page),
@@ -308,7 +320,7 @@ pub fn get_pair(
         "SELECT {PAIR_COLS}, pr.left_total, pr.right_total, pr.fragments, \
            ls.language AS left_language, rs.language AS right_language, \
            ls.files AS left_files, rs.files AS right_files \
-         FROM dolos_pair pr {PAIR_JOINS} \
+         FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} \
          JOIN submission ls ON ls.id = pr.left_submission \
          JOIN submission rs ON rs.id = pr.right_submission \
          {where_clause} AND pr.id = {}",
@@ -355,7 +367,7 @@ pub fn clusters(
     };
     let where_clause = pair_where(&mut p, contest_id, &q);
     let sql = format!(
-        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {where_clause} \
+        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
          ORDER BY pr.similarity DESC LIMIT {}",
         p.bind(CLUSTER_PAIR_LIMIT)
     );
@@ -371,7 +383,7 @@ pub fn build_clusters(rows: &[PairRow], threshold: f64) -> Vec<Cluster> {
     }
     let mut out = Vec::new();
     for (problem_id, rows) in by_problem {
-        // Node ids are user ids; one submission per user per problem.
+        // Each edge holds the strongest match between two contestants.
         let mut members: HashMap<i32, ClusterMember> = HashMap::new();
         let mut edges = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -449,7 +461,7 @@ pub fn set_reviews(
     let latest = LATEST_RUNS.replace("{c}", &c);
     let ids = p.bind(serde_json::json!(pair_ids));
     let targets = format!(
-        "SELECT pr.contest_id, pr.problem_id, pr.left_user, pr.right_user FROM dolos_pair pr \
+        "SELECT pr.contest_id, pr.problem_id, pr.left_user, pr.right_user, pr.left_submission, pr.right_submission FROM dolos_pair pr \
          WHERE pr.run_id IN ({latest}) \
            AND pr.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
     );
@@ -471,11 +483,12 @@ pub fn set_reviews(
                 None => ("''".to_string(), String::new()),
             };
             format!(
-                "INSERT INTO dolos_review (contest_id, problem_id, left_user, right_user, status, \
+                "INSERT INTO dolos_review (contest_id, problem_id, left_user, right_user, left_submission, right_submission, status, \
                    note, reviewed_by, reviewed_at) \
-                 SELECT t.contest_id, t.problem_id, t.left_user, t.right_user, {status}, \
+                 SELECT t.contest_id, t.problem_id, t.left_user, t.right_user, t.left_submission, t.right_submission, {status}, \
                    {note_value}, {by}::int, NOW() FROM ({targets}) t \
                  ON CONFLICT (contest_id, problem_id, left_user, right_user) DO UPDATE SET \
+                   left_submission = EXCLUDED.left_submission, right_submission = EXCLUDED.right_submission, \
                    status = EXCLUDED.status, {note_update} reviewed_by = EXCLUDED.reviewed_by, \
                    reviewed_at = NOW()"
             )
@@ -521,6 +534,9 @@ mod tests {
             longest: 1,
             overlap: 1,
             review: "unreviewed".into(),
+            reviewed_left: None,
+            reviewed_right: None,
+            versions_changed: false,
             note: String::new(),
         }
     }

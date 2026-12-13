@@ -1,8 +1,6 @@
-//! The check queue. A run is one contest problem; the timer runs the oldest
-//! queued run per delivery and reschedules itself while more wait, so each
-//! guest call analyses one problem within the background call timeout. A
-//! periodic sweep fails runs a lost call left running and queues the
-//! automatic check of contests that just ended.
+//! One timer delivery computes one problem's contestant pairs or advances
+//! a reference job by one batch. The sweep recovers lost calls and enqueues
+//! checks of contests that just ended.
 
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::db::Params;
@@ -30,6 +28,7 @@ pub const AUTO_CHECK_WINDOW_HOURS: i64 = 48;
 pub enum Trigger {
     Manual,
     Auto,
+    Library,
 }
 
 impl Trigger {
@@ -37,6 +36,7 @@ impl Trigger {
         match self {
             Self::Manual => "manual",
             Self::Auto => "auto",
+            Self::Library => "library",
         }
     }
 }
@@ -67,19 +67,21 @@ pub fn queue_runs(
     if problem_ids.is_empty() {
         return Ok(0);
     }
+    let conflict = if trigger == Trigger::Library {
+        "DO UPDATE SET recheck=true WHERE dolos_run.status='running'"
+    } else {
+        "DO NOTHING"
+    };
     let mut p = Params::new();
     let sql = format!(
         "INSERT INTO dolos_run (contest_id, problem_id, trigger, requested_by) \
          SELECT {c}, x.pid, {t}, {r}::int \
          FROM (SELECT DISTINCT jsonb_array_elements_text({ids}::jsonb)::int AS pid) x \
-         WHERE NOT EXISTS (SELECT 1 FROM dolos_run q WHERE q.contest_id = {c2} \
-                           AND q.problem_id = x.pid AND q.status IN ('queued', 'running')) \
-         ON CONFLICT (contest_id, problem_id) WHERE status IN ('queued', 'running') DO NOTHING",
+         ON CONFLICT (contest_id, problem_id) WHERE status IN ('queued', 'running') {conflict}",
         c = p.bind(contest_id),
         t = p.bind(trigger.as_str()),
         r = p.bind(requested_by),
         ids = p.bind(serde_json::json!(problem_ids)),
-        c2 = p.bind(contest_id),
     );
     let queued = host.db.execute_with_args(&sql, &p.into_args())?;
     wake(host)?;
@@ -128,11 +130,11 @@ struct ClaimedRun {
 }
 
 #[derive(Debug, Deserialize)]
-struct SubmissionRow {
-    id: i32,
-    user_id: i32,
-    language: String,
-    files: serde_json::Value,
+pub(crate) struct SubmissionRow {
+    pub id: i32,
+    pub user_id: i32,
+    pub language: String,
+    pub files: serde_json::Value,
 }
 
 /// Claim and run the oldest queued run. Returns whether more remain queued.
@@ -146,7 +148,8 @@ pub fn run_next(host: &Host) -> Result<bool, SdkError> {
     )?;
     let Some(run) = claimed else {
         tx.rollback()?;
-        return Ok(false);
+        crate::reference_job::run_next(host)?;
+        return queued(host);
     };
     let mut p = Params::new();
     let mark = format!(
@@ -170,34 +173,52 @@ pub fn run_next(host: &Host) -> Result<bool, SdkError> {
         host.log
             .info(&format!("dolos: run {} failed: {error}", run.id))?;
     }
+    queued(host)
+}
+
+fn queued(host: &Host) -> Result<bool, SdkError> {
     #[derive(Deserialize)]
     struct Remaining {
         remaining: bool,
     }
     let remaining: Option<Remaining> = host.db.query_one(
-        "SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') AS remaining",
+        "SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') OR EXISTS (SELECT 1 FROM dolos_reference_job WHERE status='queued') AS remaining",
     )?;
     Ok(remaining.is_some_and(|r| r.remaining))
 }
 
-/// The submission each contestant is judged on for plagiarism: their latest
-/// accepted submission to the problem, or their latest one when none is
-/// accepted.
-fn load_submissions(
-    host: &Host,
-    contest_id: i32,
-    problem_id: i32,
-) -> Result<Vec<SubmissionRow>, SdkError> {
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT DISTINCT ON (s.user_id) s.id, s.user_id, s.language, s.files \
-         FROM submission s \
-         WHERE s.contest_id = {} AND s.problem_id = {} \
-         ORDER BY s.user_id, (s.verdict = 'Accepted') DESC NULLS LAST, s.created_at DESC, s.id DESC",
-        p.bind(contest_id),
-        p.bind(problem_id),
-    );
-    host.db.query_with_args(&sql, &p.into_args())
+/// Keep the first AC, the first submission earning the highest score and
+/// the latest AC (or latest judged attempt when nothing passed). Every other
+/// version still gets a reference check. Only fetch source in batches.
+#[derive(Deserialize)]
+struct Attempt {
+    id: i32,
+}
+
+fn attempts(host: &Host, run: &ClaimedRun) -> Result<Vec<Attempt>, SdkError> {
+    host.db.query_with_args(
+        "WITH ranked AS (
+          SELECT id,user_id,verdict,score,
+            row_number() OVER (PARTITION BY user_id ORDER BY (verdict='Accepted') DESC NULLS LAST,created_at DESC,id DESC) AS latest,
+            row_number() OVER (PARTITION BY user_id ORDER BY (verdict='Accepted') DESC NULLS LAST,created_at,id) AS earliest,
+            row_number() OVER (PARTITION BY user_id ORDER BY score DESC NULLS LAST,created_at,id) AS best
+          FROM submission WHERE contest_id=$1 AND problem_id=$2
+         ), selected AS (
+          SELECT id,user_id,latest=1 OR (earliest=1 AND verdict IS NOT DISTINCT FROM 'Accepted')
+                OR (best=1 AND score > 0) AS peer FROM ranked
+         ) SELECT id FROM selected WHERE peer ORDER BY user_id,id",
+        &[serde_json::json!(run.contest_id), serde_json::json!(run.problem_id)],
+    )
+}
+
+#[derive(Serialize)]
+struct Sample {
+    submission_id: i32,
+    first_line: u32,
+    last_line: u32,
+    holders: u32,
+    shared_by: Vec<i32>,
+    length: u32,
 }
 
 /// A submission's files as one text, in the order they were submitted. The
@@ -269,101 +290,101 @@ fn oriented(pair: &engine::PairResult, subs: &[SubmissionRow], grammar: Grammar)
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct ReferenceRow {
-    id: i64,
-    language: String,
-    label: String,
-    source: String,
-}
-
-/// The problem's reference solutions, oldest first.
-fn load_references(
-    host: &Host,
-    contest_id: i32,
-    problem_id: i32,
-) -> Result<Vec<ReferenceRow>, SdkError> {
-    let mut p = Params::new();
-    let sql = format!(
-        "SELECT id, language, label, source FROM dolos_reference \
-         WHERE contest_id = {} AND problem_id = {} ORDER BY id",
-        p.bind(contest_id),
-        p.bind(problem_id),
-    );
-    host.db.query_with_args(&sql, &p.into_args())
-}
-
-#[derive(Debug, Serialize)]
-struct ReferenceMatchInsert {
-    grammar: &'static str,
-    submission_id: i32,
-    user_id: i32,
-    reference_id: i64,
-    reference_label: String,
-    reference_language: String,
-    reference_source: String,
-    similarity: f64,
-    longest: u32,
-    overlap: u32,
-    submission_total: u32,
-    reference_total: u32,
-    fragments: Vec<engine::Fragment>,
-}
-
 fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
     let cfg = config::load(host, run.contest_id)?;
-    let subs = load_submissions(host, run.contest_id, run.problem_id)?;
-    let references = load_references(host, run.contest_id, run.problem_id)?;
-    let mut documents = Vec::with_capacity(subs.len() + references.len());
-    for sub in &subs {
-        let grammar = Grammar::for_language(&sub.language);
-        let source = joined_source(&sub.files)?;
-        documents.push(Document::submission(
-            grammar,
-            engine::tokenize(grammar, &source),
-        ));
+    let opts = cfg.engine_options();
+    let mut contestants = 0usize;
+    let mut subs = Vec::new();
+    let mut documents: Vec<Document> = Vec::new();
+    let attempts = attempts(host, run)?;
+    for batch in attempts.chunks(64) {
+        let ids: Vec<_> = batch.iter().map(|a| a.id).collect();
+        let sources: Vec<SubmissionRow> = host.db.query_with_args(
+            "SELECT id,user_id,language,files FROM submission
+             WHERE contest_id=$1 AND problem_id=$2 AND id IN
+             (SELECT jsonb_array_elements_text($3::jsonb)::int) ORDER BY user_id,id",
+            &[
+                serde_json::json!(run.contest_id),
+                serde_json::json!(run.problem_id),
+                serde_json::json!(ids),
+            ],
+        )?;
+        // An attempt can disappear between selection and this page. Each
+        // row carries its own id, so missing entries cannot shift a match.
+        for mut sub in sources {
+            let grammar = Grammar::for_language(&sub.language);
+            let source = joined_source(&sub.files.take())?;
+            let doc = Document::parse(sub.user_id, grammar, &source, &opts);
+            // Consecutive rows of a contestant span at most three selected
+            // versions. Identical structural copies need one comparison.
+            let mut versions = documents
+                .iter()
+                .rev()
+                .take_while(|d| d.user_id == sub.user_id)
+                .peekable();
+            if versions.peek().is_none() {
+                contestants += 1;
+            } else if versions.any(|d| {
+                d.grammar == doc.grammar
+                    && d.prints
+                        .iter()
+                        .map(|f| f.hash)
+                        .eq(doc.prints.iter().map(|f| f.hash))
+            }) {
+                continue;
+            }
+            documents.push(doc);
+            subs.push(sub);
+        }
     }
-    for reference in &references {
-        let grammar = Grammar::for_language(&reference.language);
-        documents.push(Document::reference(
-            grammar,
-            engine::tokenize(grammar, &reference.source),
-        ));
-    }
-    let analysis = engine::analyze(&documents, &cfg.engine_options());
-    let rows: Vec<PairInsert> = analysis
-        .pairs
+
+    let engine::analyze::Analysis {
+        pairs,
+        shared,
+        ignored,
+    } = engine::analyze(&documents, &opts);
+    let examples: Vec<_> = shared
+        .into_iter()
+        .map(|s| Sample {
+            submission_id: subs[s.document].id,
+            first_line: s.first_line,
+            last_line: s.last_line,
+            holders: s.holders,
+            shared_by: s.shared_by,
+            length: s.length,
+        })
+        .collect();
+    let rows: Vec<PairInsert> = pairs
         .iter()
         .map(|pair| oriented(pair, &subs, documents[pair.left].grammar))
         .collect();
-    let matches: Vec<ReferenceMatchInsert> = analysis
-        .reference_matches
-        .iter()
-        .map(|m| {
-            let sub = &subs[m.left];
-            let reference = &references[m.right - subs.len()];
-            ReferenceMatchInsert {
-                grammar: documents[m.left].grammar.as_str(),
-                submission_id: sub.id,
-                user_id: sub.user_id,
-                reference_id: reference.id,
-                reference_label: reference.label.clone(),
-                reference_language: reference.language.clone(),
-                reference_source: reference.source.clone(),
-                similarity: m.similarity,
-                longest: m.longest,
-                overlap: m.overlap,
-                submission_total: m.left_total,
-                reference_total: m.right_total,
-                fragments: m.fragments.clone(),
-            }
-        })
-        .collect();
 
     let tx = host.db.begin()?;
-    let mut p = Params::new();
-    let insert = format!(
-        "INSERT INTO dolos_pair (run_id, contest_id, problem_id, grammar, left_submission, \
+    // Snapshot references only after the peer results have been computed.
+    // A library change that races a running check requests one further run.
+    let references=tx.execute_with_args(
+        "INSERT INTO dolos_run_reference(run_id,reference_id,revision,label,language,source)
+         SELECT $1,id,revision,label,language,source FROM dolos_reference WHERE contest_id=$2 AND problem_id=$3",
+        &[run.id,i64::from(run.contest_id),i64::from(run.problem_id)])?;
+    if references > 0 {
+        tx.execute_with_args(
+            "INSERT INTO dolos_reference_job(run_id,last_id,ignored,min_distinct,min_similarity)
+             SELECT $1,COALESCE(max(id),0),$2::jsonb,$3,$4 FROM submission WHERE contest_id=$5 AND problem_id=$6",
+            &[serde_json::json!(run.id),serde_json::to_value(ignored)?,serde_json::json!(opts.min_distinct),
+              serde_json::json!(opts.min_similarity),serde_json::json!(run.contest_id),serde_json::json!(run.problem_id)])?;
+    }
+    for chunk in examples.chunks(1000) {
+        tx.execute_with_args(
+            "INSERT INTO dolos_common(run_id,submission_id,first_line,last_line,holders,shared_by,length)
+             SELECT $1,x.* FROM jsonb_to_recordset($2::jsonb)
+             AS x(submission_id int,first_line int,last_line int,holders int,shared_by jsonb,length int)",
+            &[serde_json::json!(run.id), serde_json::to_value(chunk)?],
+        )?;
+    }
+    for chunk in rows.chunks(128) {
+        let mut p = Params::new();
+        let insert = format!(
+            "INSERT INTO dolos_pair (run_id, contest_id, problem_id, grammar, left_submission, \
            right_submission, left_user, right_user, similarity, longest, overlap, left_total, \
            right_total, fragments) \
          SELECT {run}, {contest}, {problem}, x.grammar, x.left_submission, x.right_submission, \
@@ -372,31 +393,10 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
          FROM jsonb_to_recordset({rows}::jsonb) AS x(grammar text, left_submission int, \
            right_submission int, left_user int, right_user int, similarity double precision, \
            longest int, overlap int, left_total int, right_total int, fragments jsonb)",
-        run = p.bind(run.id),
-        contest = p.bind(run.contest_id),
-        problem = p.bind(run.problem_id),
-        rows = p.bind(serde_json::to_value(&rows)?),
-    );
-    tx.execute_with_args(&insert, &p.into_args())?;
-    if !matches.is_empty() {
-        let mut p = Params::new();
-        let insert = format!(
-            "INSERT INTO dolos_reference_match (run_id, contest_id, problem_id, grammar, \
-               submission_id, user_id, reference_id, reference_label, reference_language, \
-               reference_source, similarity, longest, overlap, submission_total, \
-               reference_total, fragments) \
-             SELECT {run}, {contest}, {problem}, x.grammar, x.submission_id, x.user_id, \
-               x.reference_id, x.reference_label, x.reference_language, x.reference_source, \
-               x.similarity, x.longest, x.overlap, x.submission_total, x.reference_total, \
-               x.fragments \
-             FROM jsonb_to_recordset({rows}::jsonb) AS x(grammar text, submission_id int, \
-               user_id int, reference_id bigint, reference_label text, reference_language text, \
-               reference_source text, similarity double precision, longest int, overlap int, \
-               submission_total int, reference_total int, fragments jsonb)",
             run = p.bind(run.id),
             contest = p.bind(run.contest_id),
             problem = p.bind(run.problem_id),
-            rows = p.bind(serde_json::to_value(&matches)?),
+            rows = p.bind(serde_json::to_value(chunk)?),
         );
         tx.execute_with_args(&insert, &p.into_args())?;
     }
@@ -404,13 +404,16 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
     let finish = format!(
         "UPDATE dolos_run SET status = 'done', finished_at = NOW(), submissions = {}, pairs = {} \
          WHERE id = {}",
-        p.bind(subs.len() as i64),
+        p.bind(contestants as i64),
         p.bind(rows.len() as i64),
         p.bind(run.id),
     );
     tx.execute_with_args(&finish, &p.into_args())?;
+    tx.execute_with_args(
+        "INSERT INTO dolos_run(contest_id,problem_id,trigger) SELECT contest_id,problem_id,'library'
+         FROM dolos_run WHERE id=$1 AND recheck ON CONFLICT DO NOTHING",&[run.id])?;
     // Older finished runs of the problem are superseded; their pairs go with
-    // them. Reviews are keyed by contestants, so they stay.
+    // them. Reviews are independent of the lifetime of each run.
     let mut p = Params::new();
     let prune = format!(
         "DELETE FROM dolos_run WHERE contest_id = {} AND problem_id = {} AND id < {} \
@@ -489,14 +492,12 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
 
     // Queued runs whose work timer is gone (the plugin was disabled, or the
     // timer spent its deliveries) start again here.
-    #[derive(Deserialize)]
-    struct Queued {
-        queued: bool,
-    }
-    let queued: Option<Queued> = host
-        .db
-        .query_one("SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') AS queued")?;
-    if queued.is_some_and(|q| q.queued) {
+    host.db.execute_with_args(
+        "UPDATE dolos_reference_job SET status='queued'
+         WHERE status='running' AND started_at<NOW()-make_interval(mins=>$1::int)",
+        &[STALE_RUN_MINUTES],
+    )?;
+    if queued(host)? {
         wake(host)?;
     }
     Ok(())

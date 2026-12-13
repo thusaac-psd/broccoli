@@ -1,7 +1,7 @@
 //! Reference solutions and what checks find against them. Staff add
 //! solutions they expect contestants might hand in, such as ones AI models
 //! write for the contest's problems; every check of a problem then reports
-//! each contestant's closest reference, for staff to review like a pair.
+//! each submission's closest reference, for staff to review like a pair.
 
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::db::Params;
@@ -38,11 +38,14 @@ pub struct NewReference {
 
 /// Why a reference is refused, or `None` when it is fine.
 pub fn invalid_reason(reference: &NewReference) -> Option<&'static str> {
-    if reference.language.trim().is_empty() {
-        return Some("A reference needs a language");
+    if !crate::archive::supported(&reference.language) {
+        return Some("Unsupported reference language");
     }
     if reference.language.chars().count() > MAX_LANGUAGE_LEN {
         return Some("The language is too long");
+    }
+    if reference.source.contains('\0') || reference.label.contains('\0') {
+        return Some("Invalid reference text");
     }
     if reference.label.chars().count() > MAX_LABEL_LEN {
         return Some("The label is too long");
@@ -266,7 +269,11 @@ pub fn submitted_languages(host: &Host, contest_id: i32) -> Result<Vec<String>, 
         p.bind(contest_id)
     );
     let rows: Vec<LanguageRow> = host.db.query_with_args(&sql, &p.into_args())?;
-    Ok(rows.into_iter().map(|r| r.language).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| r.language)
+        .filter(|l| crate::archive::supported(l))
+        .collect())
 }
 
 /// The filters and page of the match list.
@@ -297,6 +304,8 @@ pub struct MatchRow {
     pub reference_label: String,
     pub reference_language: String,
     pub similarity: f64,
+    pub submission_share: f64,
+    pub reference_share: f64,
     pub longest: i32,
     pub overlap: i32,
     pub review: String,
@@ -305,14 +314,14 @@ pub struct MatchRow {
 
 const MATCH_COLS: &str = "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
     m.user_id, u.username, u.display_name, m.reference_id, m.reference_label, \
-    m.reference_language, m.similarity, m.longest, m.overlap, \
+    m.reference_language, m.similarity, m.submission_share, m.reference_share, m.longest, m.overlap, \
     COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
 
 const MATCH_JOINS: &str = "JOIN \"user\" u ON u.id = m.user_id \
     LEFT JOIN contest_problem cp ON cp.contest_id = m.contest_id AND cp.problem_id = m.problem_id \
     LEFT JOIN problem p ON p.id = m.problem_id \
     LEFT JOIN dolos_reference_review rv ON rv.contest_id = m.contest_id \
-      AND rv.problem_id = m.problem_id AND rv.user_id = m.user_id";
+      AND rv.problem_id=m.problem_id AND rv.submission_id=m.submission_id AND rv.reference_id=m.reference_id AND rv.revision=m.revision";
 
 pub fn match_where(p: &mut Params, contest_id: i32, q: &MatchQuery) -> String {
     let c = p.bind(contest_id);
@@ -351,7 +360,7 @@ pub fn list_matches(
     let mut pc = Params::new();
     let where_clause = match_where(&mut pc, contest_id, q);
     let count_sql = format!(
-        "SELECT COUNT(*) AS count FROM dolos_reference_match m {MATCH_JOINS} {where_clause}"
+        "SELECT COUNT(*) AS count FROM dolos_published_match m {MATCH_JOINS} {where_clause}"
     );
     let total = host
         .db
@@ -363,7 +372,7 @@ pub fn list_matches(
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let sql = format!(
-        "SELECT {MATCH_COLS} FROM dolos_reference_match m {MATCH_JOINS} {where_clause} \
+        "SELECT {MATCH_COLS} FROM dolos_published_match m {MATCH_JOINS} {where_clause} \
          ORDER BY m.similarity DESC, m.longest DESC, m.id LIMIT {} OFFSET {}",
         pp.bind(per_page),
         pp.bind(offset),
@@ -394,7 +403,7 @@ pub fn get_match(
     let sql = format!(
         "SELECT {MATCH_COLS}, m.submission_total, m.reference_total, m.fragments, \
            m.reference_source, s.language AS submission_language, s.files AS submission_files \
-         FROM dolos_reference_match m {MATCH_JOINS} \
+         FROM dolos_published_match m {MATCH_JOINS} \
          JOIN submission s ON s.id = m.submission_id \
          {where_clause} AND m.id = {}",
         p.bind(match_id)
@@ -420,7 +429,7 @@ pub fn set_reviews(
     let latest = LATEST_RUNS.replace("{c}", &c);
     let ids = p.bind(serde_json::json!(match_ids));
     let targets = format!(
-        "SELECT m.contest_id, m.problem_id, m.user_id FROM dolos_reference_match m \
+        "SELECT m.contest_id, m.problem_id, m.user_id, m.submission_id, m.reference_id, m.revision FROM dolos_published_match m \
          WHERE m.run_id IN ({latest}) \
            AND m.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
     );
@@ -428,7 +437,7 @@ pub fn set_reviews(
         Review::Unreviewed => format!(
             "DELETE FROM dolos_reference_review rv USING ({targets}) t \
              WHERE rv.contest_id = t.contest_id AND rv.problem_id = t.problem_id \
-               AND rv.user_id = t.user_id"
+               AND rv.submission_id=t.submission_id AND rv.reference_id=t.reference_id AND rv.revision=t.revision"
         ),
         _ => {
             let status = p.bind(review.as_str());
@@ -442,11 +451,11 @@ pub fn set_reviews(
                 None => ("''".to_string(), String::new()),
             };
             format!(
-                "INSERT INTO dolos_reference_review (contest_id, problem_id, user_id, status, \
+                "INSERT INTO dolos_reference_review (contest_id, problem_id, user_id, submission_id, reference_id, revision, status, \
                    note, reviewed_by, reviewed_at) \
-                 SELECT t.contest_id, t.problem_id, t.user_id, {status}, {note_value}, {by}::int, \
+                 SELECT t.contest_id, t.problem_id, t.user_id, t.submission_id, t.reference_id, t.revision, {status}, {note_value}, {by}::int, \
                    NOW() FROM ({targets}) t \
-                 ON CONFLICT (contest_id, problem_id, user_id) DO UPDATE SET \
+                 ON CONFLICT (contest_id, problem_id, submission_id, reference_id, revision) DO UPDATE SET \
                    status = EXCLUDED.status, {note_update} reviewed_by = EXCLUDED.reviewed_by, \
                    reviewed_at = NOW()"
             )
@@ -488,6 +497,10 @@ mod tests {
         let mut nameless = reference("int main() {}");
         nameless.language = " ".into();
         assert!(invalid_reason(&nameless).is_some());
+        for language in ["Java 17", "h", "hpp", "madeup"] {
+            nameless.language = language.into();
+            assert!(invalid_reason(&nameless).is_some(), "{language}");
+        }
         let mut long_label = reference("int main() {}");
         long_label.label = "l".repeat(MAX_LABEL_LEN + 1);
         assert!(invalid_reason(&long_label).is_some());

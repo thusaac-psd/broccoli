@@ -28,7 +28,7 @@ import { settled } from '../lib/settle';
 import type { Overview, Pair, PairFilters, Review } from '../types';
 import { BulkActionBar } from './BulkActionBar';
 import { CompareDialog } from './CompareDialog';
-import { ReviewPill } from './ReviewPill';
+import { PairReview } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
 const PER_PAGE = 25;
@@ -226,7 +226,7 @@ export function PairsTable({
       {
         id: 'review',
         header: t('dolos.pairs.col.review'),
-        cell: ({ row }) => <ReviewPill review={row.original.review} />,
+        cell: ({ row }) => <PairReview pair={row.original} />,
       },
       {
         id: 'actions',

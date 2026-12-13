@@ -40,7 +40,7 @@ export function useStartRuns(contestId: number) {
     } finally {
       setStarting(null);
       void queryClient.invalidateQueries({
-        queryKey: keys.overview(contestId),
+        queryKey: keys.all(contestId),
       });
     }
   };

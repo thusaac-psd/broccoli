@@ -65,6 +65,9 @@ const pair = (
   label,
   title: label === 'A' ? 'Maximum subarray' : 'Shortest path',
   grammar: 'cpp',
+  reviewed_left: id === 2 ? 12 : null,
+  reviewed_right: id === 2 ? 17 : null,
+  versions_changed: id === 2,
   left_submission: id * 10,
   right_submission: id * 10 + 1,
   left_user: left[0],
@@ -160,6 +163,8 @@ const match = (
   reference_id: id + 100,
   reference_label: reference,
   reference_language: 'cpp',
+  submission_share: similarity,
+  reference_share: 0.55,
   similarity,
   longest: Math.round(similarity * 40),
   overlap: Math.round(similarity * 55),
@@ -275,13 +280,105 @@ export const OVERVIEW = {
     },
   ],
   flag_threshold: 75,
+  reference_flag_threshold: 80,
+  import_options: {
+    zip_bytes: 1433600,
+    source_bytes: 65536,
+    max_files: 500,
+    expanded_bytes: 2097152,
+    languages: [
+      { id: 'cpp', name: 'C++', extensions: ['cpp', 'cc', 'hpp', 'h'] },
+      { id: 'python3', name: 'Python', extensions: ['py'] },
+    ],
+  },
   min_similarity: 30,
   auto_check: true,
   contest_ended: true,
   auto_queued: true,
 };
 
+const ATTEMPT = {
+  elapsed_ms: 32000,
+  id: 10,
+  problem_id: 1,
+  label: 'A',
+  title: 'Maximum subarray',
+  username: 'alice',
+  display_name: 'Alice Wang',
+  user_id: 2,
+  language: 'cpp',
+  created_at: HOUR_AGO,
+  bytes: 413,
+  score: 0,
+  status: 'Judged',
+  verdict: 'WrongAnswer',
+  attempt: 1,
+  previous_id: null,
+};
+const list = (data: unknown[]) => ({
+  data,
+  pagination: { page: 1, per_page: 25, total: data.length, total_pages: 1 },
+});
 export const ROUTES: MockRoute[] = [
+  [
+    'GET',
+    new RegExp(`^${BASE}/history$`),
+    () =>
+      list([
+        ATTEMPT,
+        {
+          ...ATTEMPT,
+          id: 11,
+          attempt: 2,
+          elapsed_ms: 103000,
+          previous_id: 10,
+          verdict: 'Accepted',
+          score: 100,
+        },
+      ]),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/history/11$`),
+    () => ({
+      data: {
+        left: { id: 10, language: 'cpp', source: SOURCE_A },
+        right: { id: 11, language: 'cpp', source: SOURCE_B },
+        coverage: { left: 0.9, right: 0.5, distinct: 23 },
+      },
+    }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/common$`),
+    () =>
+      list([
+        {
+          ...ATTEMPT,
+          attempt: undefined,
+          submission_id: 11,
+          first_line: 2,
+          last_line: 6,
+          holders: 15,
+          length: 3,
+        },
+      ]),
+  ],
+
+  [
+    'GET',
+    new RegExp('^' + BASE + '/common/10/users$'),
+    () =>
+      list([
+        { user_id: 2, username: 'alice', display_name: 'Alice Wang' },
+        { user_id: 3, username: 'bob', display_name: 'Bob Li' },
+      ]),
+  ],
+  [
+    'POST',
+    new RegExp('^' + BASE + '/references/[0-9]+/edit$'),
+    () => ({ data: { updated: 1 } }),
+  ],
   ['GET', new RegExp(`^${BASE}/overview$`), () => ({ data: OVERVIEW })],
   [
     'GET',

@@ -7,6 +7,10 @@ broccoli_server_sdk::refusal_codes! {
         InvalidRequestBody = "INVALID_REQUEST_BODY",
         /// A query filter has a value it does not take.
         InvalidFilter = "INVALID_FILTER",
+        /// The requested version, match or reference is unavailable.
+        RecordNotFound = "RECORD_NOT_FOUND",
+        /// A reference solution or its archive is malformed.
+        InvalidReference = "INVALID_REFERENCE",
         /// The pair does not exist in this contest's current results.
         PairNotFound = "PAIR_NOT_FOUND",
         /// A problem to check is not part of the contest.

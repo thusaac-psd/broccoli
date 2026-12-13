@@ -8,7 +8,7 @@ use crate::common::E2eTestApp;
 // short to judge (about 17 lines), since short solutions to one task look alike.
 
 /// Shortest paths from city 1, the program the copy is made from.
-const CPP_ORIGINAL: &str = r#"
+pub(super) const CPP_ORIGINAL: &str = r#"
 #include <iostream>
 #include <vector>
 #include <queue>
@@ -751,4 +751,345 @@ async fn only_staff_reach_references() {
         };
         assert_eq!(res.status, 403, "{method} {path}: {}", res.text);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let admin = &s.admin;
+    app.create_contest_submission(s.contest_id, s.problem_id, &s.contestant, "cpp", CPP_OTHER)
+        .await;
+    let history = app
+        .get_with_token(&format!("{url}/history?search=alice"), admin)
+        .await;
+    assert_eq!(history.status, 200, "{}", history.text);
+    assert_eq!(history.body["pagination"]["total"], 2);
+    let rows = history.body["data"].as_array().unwrap();
+    let first = rows[0]["id"].as_i64().unwrap();
+    let last = rows[1]["id"].as_i64().unwrap();
+    assert_eq!(rows[1]["previous_id"], first);
+    assert_eq!(rows[0]["bytes"], CPP_ORIGINAL.len());
+    let diff = app
+        .get_with_token(&format!("{url}/history/{last}?with={first}"), admin)
+        .await;
+    assert_eq!(diff.status, 200, "{}", diff.text);
+    assert_eq!(diff.body["data"]["left"]["source"], CPP_ORIGINAL);
+    assert_eq!(diff.body["data"]["right"]["source"], CPP_OTHER);
+    let second = app
+        .get_with_token(
+            &format!("{url}/history?search=alice&page=2&per_page=1"),
+            admin,
+        )
+        .await;
+    assert_eq!(second.body["data"][0]["previous_id"], first);
+    assert!(second.body["data"][0]["elapsed_ms"].is_number());
+    let before = app
+        .post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
+    assert_eq!(before.status, 200, "{}", before.text);
+    checks_finished(&app, s.contest_id, admin).await;
+    let peers = app.get_with_token(&format!("{url}/pairs"), admin).await;
+    let import = json!({"references":[{"problem_id":s.problem_id,"label":"Example 1","language":"cpp","source": CPP_ORIGINAL}]});
+    let refs = format!("{url}/references");
+    for path in ["history", "reference-matches", "references", "common"] {
+        assert_eq!(
+            app.get_with_token(&format!("{url}/{path}"), &s.contestant)
+                .await
+                .status,
+            403
+        );
+    }
+    assert_eq!(
+        app.post_with_token(&refs, &import, &s.contestant)
+            .await
+            .status,
+        403
+    );
+    let mixed = json!({"references":[import["references"][0],{"problem_id":-1,"label":"other","language":"cpp","source":"int main(){}"}]});
+    assert_eq!(app.post_with_token(&refs, &mixed, admin).await.status, 400);
+    let added = app.post_with_token(&refs, &import, admin).await;
+    assert_eq!(added.status, 200, "{}", added.text);
+    let list = app.get_with_token(&refs, admin).await;
+    assert_eq!(
+        list.body["data"].as_array().unwrap().len(),
+        1,
+        "{}",
+        list.text
+    );
+    let id = list.body["data"][0]["id"].as_i64().unwrap();
+    let queued = app.get_with_token(&format!("{url}/overview"), admin).await;
+    assert_eq!(queued.body["data"]["problems"][0]["pending"], true);
+    let overview = checks_finished(&app, s.contest_id, admin).await;
+    assert_eq!(overview["problems"][0]["run_status"], "done", "{overview}");
+    let after = app.get_with_token(&format!("{url}/pairs"), admin).await;
+    let evidence = |body: &Value| {
+        body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| json!([p["left_submission"], p["right_submission"], p["similarity"]]))
+            .collect::<Vec<_>>()
+    };
+    assert!(!evidence(&peers.body).is_empty());
+    assert_eq!(evidence(&peers.body), evidence(&after.body));
+    let found = app
+        .get_with_token(&format!("{url}/reference-matches?search=alice"), admin)
+        .await;
+    assert_eq!(found.status, 200, "{}", found.text);
+    let hit = &found.body["data"][0];
+    assert_eq!(hit["submission_id"], first, "{}", found.text);
+    assert_eq!(hit["reference_id"], id);
+    assert_eq!(hit["similarity"], 1.0);
+    let details = app
+        .get_with_token(&format!("{url}/reference-matches/{}", hit["id"]), admin)
+        .await;
+    assert_eq!(details.status, 200, "{}", details.text);
+    assert!(
+        !details.body["data"]["fragments"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(details.body["data"]["right"]["source"], CPP_ORIGINAL);
+    let other = app.create_contest(admin, "Other cup", true, false).await;
+    for path in [
+        format!("references/{id}"),
+        format!("reference-matches/{}", hit["id"]),
+        format!("history/{last}?with={first}"),
+    ] {
+        assert_eq!(
+            app.get_with_token(&format!("{}/{path}", base(other)), admin)
+                .await
+                .status,
+            404
+        );
+    }
+    let foreign = app
+        .post_with_token(
+            &format!("{}/references/delete", base(other)),
+            &json!({"ids":[id]}),
+            admin,
+        )
+        .await;
+    assert_eq!(foreign.body["data"]["deleted"], 0);
+    let edit = app.post_with_token(&format!("{refs}/{id}/edit"),&json!({"problem_id":s.problem_id,"label":"Example 2","language":"cpp","source":CPP_OTHER}),admin).await;
+    assert_eq!(edit.status, 200, "{}", edit.text);
+    assert_eq!(
+        app.get_with_token(&format!("{url}/reference-matches/{}", hit["id"]), admin)
+            .await
+            .status,
+        404
+    );
+    let changed = app.get_with_token(&format!("{refs}/{id}"), admin).await;
+    assert_eq!(changed.body["data"]["source"], CPP_OTHER);
+    checks_finished(&app, s.contest_id, admin).await;
+    let rerun = app
+        .get_with_token(&format!("{url}/reference-matches?search=alice"), admin)
+        .await;
+    assert_eq!(rerun.body["data"][0]["submission_id"], last);
+    let remove = app
+        .post_with_token(&format!("{refs}/delete"), &json!({"ids":[id]}), admin)
+        .await;
+    assert_eq!(remove.status, 200, "{}", remove.text);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
+    checks_finished(&app, s.contest_id, admin).await;
+    assert_eq!(
+        app.get_with_token(&format!("{url}/reference-matches"), admin)
+            .await
+            .body["pagination"]["total"],
+        0
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_pair_keeps_its_decision_and_returns_to_review() {
+    // No worker can replace the verdicts that drive each selection.
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let admin = &s.admin;
+    let history = app
+        .get_with_token(&format!("{url}/history?search=alice"), admin)
+        .await;
+    let first = history.body["data"][0]["id"].as_i64().unwrap();
+    let last = app
+        .create_contest_submission(s.contest_id, s.problem_id, &s.contestant, "cpp", CPP_OTHER)
+        .await;
+    sql(
+        &app,
+        &format!("UPDATE submission SET verdict='Accepted',score=100 WHERE id IN ({first},{last})"),
+    )
+    .await;
+
+    async fn check(app: &E2eTestApp, s: &Setup) -> Vec<Value> {
+        let url = base(s.contest_id);
+        let start = app
+            .post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+            .await;
+        assert_eq!(start.status, 200, "{}", start.text);
+        let result = checks_finished(app, s.contest_id, &s.admin).await;
+        assert_eq!(result["problems"][0]["run_status"], "done", "{result}");
+        let pairs = app
+            .get_with_token(
+                &format!("{url}/pairs?search=alice&min_similarity=90"),
+                &s.admin,
+            )
+            .await;
+        pairs.body["data"].as_array().unwrap().clone()
+    }
+    let pairs = check(&app, &s).await;
+    assert_eq!(pairs.len(), 2, "{pairs:?}");
+    let pair = pairs
+        .iter()
+        .find(|p| p["left_submission"] == first)
+        .unwrap()
+        .clone();
+    assert!(pairs.iter().any(|p| p["left_submission"] == last));
+    let mismatch = app
+        .get_with_token(
+            &format!("{url}/history/{first}?with={}", pair["right_submission"]),
+            admin,
+        )
+        .await;
+    assert_eq!(mismatch.status, 404);
+    let reviewed = app
+        .post_with_token(
+            &format!("{url}/reviews"),
+            &json!({"pair_ids":[pair["id"]],"status":"confirmed","note":"checked"}),
+            admin,
+        )
+        .await;
+    assert_eq!(reviewed.status, 200, "{}", reviewed.text);
+
+    sql(&app,&format!("UPDATE submission SET verdict='WrongAnswer',score=CASE WHEN id={first} THEN 80 ELSE 20 END WHERE id IN ({first},{last})")).await;
+    let pairs = check(&app, &s).await;
+    assert_eq!(pairs.len(), 2);
+    assert!(
+        pairs
+            .iter()
+            .any(|p| p["left_submission"] == first && p["note"] == "checked")
+    );
+
+    let new_id = app
+        .create_contest_submission(
+            s.contest_id,
+            s.problem_id,
+            &s.contestant,
+            "cpp",
+            CPP_DISGUISED,
+        )
+        .await;
+    sql(
+        &app,
+        &format!("UPDATE submission SET verdict='Accepted',score=100 WHERE id={new_id}"),
+    )
+    .await;
+    let pairs = check(&app, &s).await;
+    let replaced = pairs
+        .iter()
+        .find(|p| p["left_submission"] == new_id)
+        .unwrap();
+    assert_eq!(replaced["review"], "confirmed");
+    assert_eq!(replaced["note"], "checked");
+    assert_eq!(replaced["reviewed_left"], first);
+    assert_eq!(replaced["reviewed_right"], pair["right_submission"]);
+    assert_eq!(replaced["versions_changed"], true);
+    let pending = app
+        .get_with_token(&format!("{url}/pairs?review=unreviewed"), admin)
+        .await;
+    assert!(
+        pending.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == replaced["id"])
+    );
+    let overview = checks_finished(&app, s.contest_id, admin).await;
+    assert_eq!(overview["problems"][0]["confirmed"], 1);
+    assert_eq!(overview["problems"][0]["flagged_unreviewed"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_reference_batch_resumes_without_hiding_pairs_or_replaying_matches() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let admin = &s.admin;
+    // The earlier, zero-point attempts match Bob. Only the latest attempt
+    // matches Carol. Reference screening must still see every earlier one.
+    sql(&app,&format!(
+      "INSERT INTO submission (user_id,contest_id,problem_id,contest_type,language,files,status)
+       SELECT user_id,contest_id,problem_id,contest_type,language,files,status
+       FROM submission CROSS JOIN generate_series(1,515)
+       WHERE contest_id={} AND user_id=(SELECT id FROM \"user\" WHERE username='alice')",s.contest_id)).await;
+    let last = app
+        .create_contest_submission(s.contest_id, s.problem_id, &s.contestant, "cpp", CPP_OTHER)
+        .await;
+    sql(&app,&format!("UPDATE submission SET score=0,verdict='WrongAnswer',created_at=now()+id*interval '1 second' WHERE contest_id={}",s.contest_id)).await;
+    let add=app.post_with_token(&format!("{url}/references"),&json!({"references":[{"problem_id":s.problem_id,"language":"cpp","source":CPP_ORIGINAL}]}),admin).await;
+    assert_eq!(add.status, 200, "{}", add.text);
+    for _ in 0..2 {
+        tick_once(app.state(), &TimerConfig::default())
+            .await
+            .unwrap();
+    }
+    let peers = app
+        .get_with_token(
+            &format!("{url}/pairs?search=alice&min_similarity=90"),
+            admin,
+        )
+        .await;
+    assert_eq!(peers.body["pagination"]["total"], 1, "{}", peers.text);
+    assert_eq!(peers.body["data"][0]["left_submission"], last);
+    let matches = format!("{url}/reference-matches?search=alice&min_similarity=90");
+    assert_eq!(
+        app.get_with_token(&matches, admin).await.body["pagination"]["total"],
+        0
+    );
+    let interrupted=sql(&app,"UPDATE plugin_dolos.dolos_reference_job SET status='running',started_at=now()-interval '1 hour' WHERE processed>0 AND status='queued'").await;
+    assert_eq!(interrupted, 1);
+    sql(&app,"UPDATE plugin_timer SET fire_at=now()-interval '1 second' WHERE plugin_id='dolos' AND key='sweep'").await;
+    let result = checks_finished(&app, s.contest_id, admin).await;
+    assert_eq!(result["problems"][0]["run_status"], "done", "{result}");
+    let matches = app.get_with_token(&matches, admin).await;
+    assert_eq!(matches.body["pagination"]["total"], 516);
+    let review=app.post_with_token(&format!("{url}/reference-reviews"),&json!({
+        "status":"dismissed","match_ids":[matches.body["data"][0]["id"],matches.body["data"][1]["id"]]
+    }),admin).await;
+    assert_eq!(review.body["data"]["updated"], 2, "{}", review.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn common_examples_page_through_distinct_contestants() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let admin = &s.admin;
+    sql(
+        &app,
+        r#"INSERT INTO "user" (username,display_name,password)
+       SELECT 'extra'||i,'Seat '||i,'unused' FROM generate_series(1,12) i"#,
+    )
+    .await;
+    sql(&app,&format!(
+        "INSERT INTO submission(user_id,contest_id,problem_id,contest_type,language,files,status)
+         SELECT u.id,s.contest_id,s.problem_id,s.contest_type,s.language,s.files,s.status
+         FROM submission s CROSS JOIN \"user\" u WHERE u.username LIKE 'extra%'
+         AND s.contest_id={} AND s.user_id=(SELECT id FROM \"user\" WHERE username='alice')",s.contest_id)).await;
+    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
+    checks_finished(&app, s.contest_id, admin).await;
+    let examples = app.get_with_token(&format!("{url}/common"), admin).await;
+    let sample = &examples.body["data"][0];
+    assert!(sample["holders"].as_i64().unwrap() >= 12);
+    assert!(sample.get("username").is_none());
+    let path = format!("{url}/common/{}/users?per_page=3", sample["id"]);
+    let users = app.get_with_token(&path, admin).await;
+    assert_eq!(users.status, 200, "{}", users.text);
+    assert!(users.body["pagination"]["total"].as_i64().unwrap() >= 12);
+    assert_eq!(users.body["data"].as_array().unwrap().len(), 3);
+    assert_eq!(app.get_with_token(&path, &s.contestant).await.status, 403);
 }

@@ -17,6 +17,7 @@ const STATEMENTS: &[&str] = &[
         requested_by  INTEGER,
         submissions   INTEGER NOT NULL DEFAULT 0,
         pairs         INTEGER NOT NULL DEFAULT 0,
+        recheck       BOOLEAN NOT NULL DEFAULT false,
         error         TEXT,
         created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         started_at    TIMESTAMPTZ,
@@ -60,6 +61,8 @@ const STATEMENTS: &[&str] = &[
         problem_id   INTEGER NOT NULL,
         left_user    INTEGER NOT NULL,
         right_user   INTEGER NOT NULL,
+        left_submission INTEGER NOT NULL,
+        right_submission INTEGER NOT NULL,
         status       TEXT    NOT NULL,
         note         TEXT    NOT NULL DEFAULT '',
         reviewed_by  INTEGER,
@@ -78,14 +81,36 @@ const STATEMENTS: &[&str] = &[
         language    TEXT    NOT NULL,
         label       TEXT    NOT NULL,
         source      TEXT    NOT NULL,
+        revision    INTEGER NOT NULL DEFAULT 1,
         added_by    INTEGER,
         added_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     "#,
     "CREATE INDEX IF NOT EXISTS dolos_reference_problem_idx ON dolos_reference (contest_id, problem_id, id)",
-    // A contestant's closest reference in a run: at most one per contestant
-    // and run. The reference is kept by value, so deleting it later leaves
-    // the match readable until the next check.
+    // Publish contestant pairs before the separate reference pass. Each
+    // batch advances its cursor in the same transaction as the matches.
+    "CREATE TABLE IF NOT EXISTS dolos_reference_job (
+         run_id BIGINT PRIMARY KEY REFERENCES dolos_run(id) ON DELETE CASCADE,
+         last_id INTEGER NOT NULL,
+         processed INTEGER NOT NULL DEFAULT 0,
+         attempt INTEGER NOT NULL DEFAULT 0,
+         ignored JSONB NOT NULL,
+         min_distinct INTEGER NOT NULL,
+         min_similarity DOUBLE PRECISION NOT NULL,
+         status TEXT NOT NULL DEFAULT 'queued',
+         started_at TIMESTAMPTZ,
+         error TEXT
+    )",
+    // One snapshot per reference per check, even when many versions match it.
+    "CREATE TABLE IF NOT EXISTS dolos_run_reference (
+         run_id BIGINT NOT NULL REFERENCES dolos_run(id) ON DELETE CASCADE,
+         reference_id BIGINT NOT NULL,
+         revision INTEGER NOT NULL,
+         label TEXT NOT NULL,
+         language TEXT NOT NULL,
+         source TEXT NOT NULL,
+         PRIMARY KEY (run_id, reference_id)
+    )",
     r#"
     CREATE TABLE IF NOT EXISTS dolos_reference_match (
         id               BIGSERIAL PRIMARY KEY,
@@ -96,9 +121,9 @@ const STATEMENTS: &[&str] = &[
         submission_id    INTEGER NOT NULL,
         user_id          INTEGER NOT NULL,
         reference_id     BIGINT  NOT NULL,
-        reference_label  TEXT    NOT NULL,
-        reference_language TEXT  NOT NULL,
-        reference_source TEXT    NOT NULL,
+        submission_share DOUBLE PRECISION NOT NULL,
+        reference_share DOUBLE PRECISION NOT NULL,
+        UNIQUE (run_id, submission_id),
         similarity       DOUBLE PRECISION NOT NULL,
         longest          INTEGER NOT NULL,
         overlap          INTEGER NOT NULL,
@@ -109,20 +134,45 @@ const STATEMENTS: &[&str] = &[
     "#,
     "CREATE INDEX IF NOT EXISTS dolos_reference_match_run_idx ON dolos_reference_match (run_id, similarity DESC)",
     "CREATE INDEX IF NOT EXISTS dolos_reference_match_user_idx ON dolos_reference_match (contest_id, user_id)",
-    // A reviewer's decision on a contestant's reference match for a problem.
-    // Like pair reviews it outlives runs.
+    // Publish a complete pass only. An edit invalidates the old snapshot.
+    // Deletion leaves its snapshot available until the next check.
+    "CREATE OR REPLACE VIEW dolos_published_match AS
+       SELECT m.*,r.label AS reference_label,r.language AS reference_language,
+              r.source AS reference_source,r.revision
+       FROM dolos_reference_match m
+       JOIN dolos_reference_job j ON j.run_id=m.run_id AND j.status='done'
+       JOIN dolos_run_reference r ON r.run_id=m.run_id AND r.reference_id=m.reference_id
+       LEFT JOIN dolos_reference live ON live.id=r.reference_id
+       WHERE live.id IS NULL OR live.revision=r.revision",
+    // A reference review applies to the exact evidence seen by staff.
     r#"
     CREATE TABLE IF NOT EXISTS dolos_reference_review (
         contest_id   INTEGER NOT NULL,
         problem_id   INTEGER NOT NULL,
         user_id      INTEGER NOT NULL,
+        submission_id INTEGER NOT NULL,
+        reference_id BIGINT NOT NULL,
+        revision INTEGER NOT NULL,
         status       TEXT    NOT NULL,
         note         TEXT    NOT NULL DEFAULT '',
         reviewed_by  INTEGER,
         reviewed_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (contest_id, problem_id, user_id)
+        PRIMARY KEY (contest_id, problem_id, submission_id, reference_id, revision)
     )
     "#,
+    r#"
+    CREATE TABLE IF NOT EXISTS dolos_common (
+        id BIGSERIAL PRIMARY KEY,
+        run_id BIGINT NOT NULL REFERENCES dolos_run(id) ON DELETE CASCADE,
+        submission_id INTEGER NOT NULL,
+        first_line INTEGER NOT NULL,
+        last_line INTEGER NOT NULL,
+        holders INTEGER NOT NULL,
+        shared_by JSONB NOT NULL,
+        length INTEGER NOT NULL
+    )
+    "#,
+    "CREATE INDEX IF NOT EXISTS dolos_common_run ON dolos_common(run_id)",
     // Contests whose automatic after-contest check was queued.
     r#"
     CREATE TABLE IF NOT EXISTS dolos_auto (
