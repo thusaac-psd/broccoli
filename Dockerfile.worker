@@ -28,6 +28,12 @@ ARG USE_CN_MIRRORS=false
 ARG CARGO_BUILD_PROFILE=release
 ARG CARGO_BUILD_RUSTFLAGS=
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+# The binaries are stripped below, so the line tables [profile.release] keeps
+# for local flame graphs would only cost compile time here (about a tenth of
+# it). Set for the cook and the build alike: a profile setting that differs
+# between them would compile every dependency again. The profiling profile
+# sets its own.
+ENV CARGO_PROFILE_RELEASE_DEBUG=false
 WORKDIR /app
 
 ARG MUSL_TARGET=x86_64-unknown-linux-musl
