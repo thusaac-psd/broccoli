@@ -1,4 +1,4 @@
-import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { type IdempotentResult, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
@@ -40,7 +40,7 @@ import {
 import { integrityPairPath, submissionPath } from '../lib/links';
 import { settled } from '../lib/settle';
 import type { Fragment, PairDetail, Review } from '../types';
-import { ReviewPill } from './ReviewPill';
+import { type ReviewKind, ReviewPill, reviewWords } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
 export interface CompareDialogProps {
@@ -116,11 +116,136 @@ function CompareBody({
   onNext?: () => void;
 }) {
   const { t } = useTranslation();
+  const api = useSimilarityApi(contestId);
   const { pair } = detail;
-  const fragments = useMemo(
-    () => orderedFragments(detail.fragments),
-    [detail.fragments],
+  const leftName = personName(pair.left_username, pair.left_display_name);
+  const rightName = personName(pair.right_username, pair.right_display_name);
+
+  return (
+    <>
+      <DialogHeader className="space-y-1 text-left">
+        <div className="flex flex-wrap items-center gap-2 pr-8">
+          <ProblemLabel label={pair.label} />
+          <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
+            <span>{leftName}</span>
+            <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
+            <span>{rightName}</span>
+          </DialogTitle>
+          <ReviewPill review={pair.review} />
+          <StepButtons onPrev={onPrev} onNext={onNext} />
+        </div>
+        <DialogDescription asChild>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            <SimilarityBar
+              similarity={pair.similarity}
+              flagThreshold={flagThreshold}
+            />
+            <span>{pair.title}</span>
+            <span>{t('dolos.compare.longest', { count: pair.longest })}</span>
+            <span>{t('dolos.compare.overlap', { count: pair.overlap })}</span>
+            <Link
+              to={integrityPairPath(contestId, pair.left_user, pair.right_user)}
+              className="inline-flex items-center gap-1 text-primary hover:underline"
+            >
+              <History className="h-3.5 w-3.5" />
+              {t('dolos.compare.timeline')}
+            </Link>
+          </div>
+        </DialogDescription>
+      </DialogHeader>
+
+      <ReviewControls
+        contestId={contestId}
+        review={pair.review}
+        note={pair.note}
+        save={(status, note) => api.review([pair.id], status, note)}
+      />
+
+      <ComparePanes
+        fragments={detail.fragments}
+        left={{
+          title: leftName,
+          language: detail.left.language,
+          href: submissionPath(contestId, pair.left_submission),
+          source: detail.left.source,
+        }}
+        right={{
+          title: rightName,
+          language: detail.right.language,
+          href: submissionPath(contestId, pair.right_submission),
+          source: detail.right.source,
+        }}
+      />
+    </>
   );
+}
+
+/** A problem's label, as a small badge. */
+export function ProblemLabel({ label }: { label: string | null }) {
+  if (!label) return null;
+  return (
+    <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
+      {label}
+    </span>
+  );
+}
+
+/** Previous and next, through the list the dialog was opened from. */
+export function StepButtons({
+  onPrev,
+  onNext,
+}: {
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="ml-auto flex items-center gap-1">
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 w-8 p-0"
+        disabled={!onPrev}
+        onClick={onPrev}
+        aria-label={t('dolos.compare.prev')}
+        title={t('dolos.compare.prev')}
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-8 w-8 p-0"
+        disabled={!onNext}
+        onClick={onNext}
+        aria-label={t('dolos.compare.next')}
+        title={t('dolos.compare.next')}
+      >
+        <ChevronRight className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+}
+
+export interface PaneProgram {
+  title: string;
+  language: string;
+  /** Where the program opens in full; none for a program with no page. */
+  href?: string;
+  source: string;
+}
+
+/** The matched fragments, and both programs with them highlighted. */
+export function ComparePanes({
+  fragments: raw,
+  left,
+  right,
+}: {
+  fragments: Fragment[];
+  left: PaneProgram;
+  right: PaneProgram;
+}) {
+  const fragments = useMemo(() => orderedFragments(raw), [raw]);
   const [selected, setSelected] = useState<number | null>(
     fragments.length > 0 ? 0 : null,
   );
@@ -149,142 +274,78 @@ function CompareBody({
   );
 
   // The dialog opens on the longest match, which can sit below the fold on
-  // either side: bring both panes to it. The body is keyed by pair, so this
-  // runs once per pair.
+  // either side: bring both panes to it. The panes are keyed by what they
+  // compare, so this runs once per comparison.
   useEffect(() => {
     if (fragments.length > 0) select(0);
   }, [fragments, select]);
 
-  const leftName = personName(pair.left_username, pair.left_display_name);
-  const rightName = personName(pair.right_username, pair.right_display_name);
-
   return (
-    <>
-      <DialogHeader className="space-y-1 text-left">
-        <div className="flex flex-wrap items-center gap-2 pr-8">
-          {pair.label && (
-            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
-              {pair.label}
-            </span>
-          )}
-          <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
-            <span>{leftName}</span>
-            <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
-            <span>{rightName}</span>
-          </DialogTitle>
-          <ReviewPill review={pair.review} />
-          <div className="ml-auto flex items-center gap-1">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0"
-              disabled={!onPrev}
-              onClick={onPrev}
-              aria-label={t('dolos.compare.prev')}
-              title={t('dolos.compare.prev')}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 w-8 p-0"
-              disabled={!onNext}
-              onClick={onNext}
-              aria-label={t('dolos.compare.next')}
-              title={t('dolos.compare.next')}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-        <DialogDescription asChild>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
-            <SimilarityBar
-              similarity={pair.similarity}
-              flagThreshold={flagThreshold}
-            />
-            <span>{pair.title}</span>
-            <span>{t('dolos.compare.longest', { count: pair.longest })}</span>
-            <span>{t('dolos.compare.overlap', { count: pair.overlap })}</span>
-            <Link
-              to={integrityPairPath(contestId, pair.left_user, pair.right_user)}
-              className="inline-flex items-center gap-1 text-primary hover:underline"
-            >
-              <History className="h-3.5 w-3.5" />
-              {t('dolos.compare.timeline')}
-            </Link>
-          </div>
-        </DialogDescription>
-      </DialogHeader>
-
-      <ReviewControls contestId={contestId} detail={detail} />
-
-      {/* max-lg: rather than flex-col plus lg:flex-row: the host emits
-          flex-col in a higher cascade layer, which would beat a plugin's
-          lg:flex-row. */}
-      <div className="flex min-h-0 flex-1 gap-3 max-lg:flex-col">
-        <FragmentList
+    // max-lg: rather than flex-col plus lg:flex-row: the host emits
+    // flex-col in a higher cascade layer, which would beat a plugin's
+    // lg:flex-row.
+    <div className="flex min-h-0 flex-1 gap-3 max-lg:flex-col">
+      <FragmentList
+        fragments={fragments}
+        selected={selected}
+        onSelect={select}
+      />
+      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2">
+        <CodePane
+          paneRef={leftPane}
+          program={left}
           fragments={fragments}
+          side="left"
           selected={selected}
-          onSelect={select}
+          onSelect={(index) => {
+            setSelected(index);
+            const fragment = fragments[index];
+            if (fragment) scrollTo(rightPane.current, fragment.right[0]);
+          }}
         />
-        <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2">
-          <CodePane
-            paneRef={leftPane}
-            title={leftName}
-            language={detail.left.language}
-            href={submissionPath(contestId, pair.left_submission)}
-            source={detail.left.source}
-            fragments={fragments}
-            side="left"
-            selected={selected}
-            onSelect={(index) => {
-              setSelected(index);
-              const fragment = fragments[index];
-              if (fragment) scrollTo(rightPane.current, fragment.right[0]);
-            }}
-          />
-          <CodePane
-            paneRef={rightPane}
-            title={rightName}
-            language={detail.right.language}
-            href={submissionPath(contestId, pair.right_submission)}
-            source={detail.right.source}
-            fragments={fragments}
-            side="right"
-            selected={selected}
-            onSelect={(index) => {
-              setSelected(index);
-              const fragment = fragments[index];
-              if (fragment) scrollTo(leftPane.current, fragment.left[0]);
-            }}
-          />
-        </div>
+        <CodePane
+          paneRef={rightPane}
+          program={right}
+          fragments={fragments}
+          side="right"
+          selected={selected}
+          onSelect={(index) => {
+            setSelected(index);
+            const fragment = fragments[index];
+            if (fragment) scrollTo(leftPane.current, fragment.left[0]);
+          }}
+        />
       </div>
-    </>
+    </div>
   );
 }
 
-function ReviewControls({
+/** The note and the review buttons of one pair or match. */
+export function ReviewControls({
   contestId,
-  detail,
+  review: current,
+  note: savedNote,
+  save,
+  kind = 'pair',
 }: {
   contestId: number;
-  detail: PairDetail;
+  review: Review;
+  note: string;
+  save: (status: Review, note: string) => Promise<IdempotentResult<unknown>>;
+  kind?: ReviewKind;
 }) {
+  const words = reviewWords(kind);
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const api = useSimilarityApi(contestId);
   const queryClient = useQueryClient();
-  const [note, setNote] = useState(detail.pair.note);
+  const [note, setNote] = useState(savedNote);
   const [busy, setBusy] = useState<Review | null>(null);
 
   const review = async (status: Review) => {
     setBusy(status);
     try {
-      await settled(api.review([detail.pair.id], status, note), t);
-      toast.success(t(`dolos.review.done.${status}`));
+      await settled(save(status, note), t);
+      toast.success(t(`${words}.done.${status}`));
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.review.failed')));
     } finally {
@@ -293,7 +354,6 @@ function ReviewControls({
     }
   };
 
-  const current = detail.pair.review;
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Textarea
@@ -314,7 +374,7 @@ function ReviewControls({
           onClick={() => review('confirmed')}
         >
           <XCircle className="h-4 w-4" />
-          {t('dolos.review.confirm')}
+          {t(`${words}.confirm`)}
         </Button>
         <Button
           size="sm"
@@ -324,7 +384,7 @@ function ReviewControls({
           onClick={() => review('dismissed')}
         >
           <CheckCircle2 className="h-4 w-4" />
-          {t('dolos.review.dismiss')}
+          {t(`${words}.dismiss`)}
         </Button>
         {current !== 'unreviewed' && (
           <Button
@@ -406,20 +466,14 @@ function rangeText([from, to]: [number, number]): string {
 
 function CodePane({
   paneRef,
-  title,
-  language,
-  href,
-  source,
+  program: { title, language, href, source },
   fragments,
   side,
   selected,
   onSelect,
 }: {
   paneRef: React.RefObject<HTMLDivElement | null>;
-  title: string;
-  language: string;
-  href: string;
-  source: string;
+  program: PaneProgram;
   fragments: Fragment[];
   side: 'left' | 'right';
   selected: number | null;
@@ -475,13 +529,15 @@ function CodePane({
         <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           {language}
         </span>
-        <Link
-          to={href}
-          className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-primary hover:underline"
-        >
-          {t('dolos.compare.openSubmission')}
-          <ExternalLink className="h-3 w-3" />
-        </Link>
+        {href && (
+          <Link
+            to={href}
+            className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-primary hover:underline"
+          >
+            {t('dolos.compare.openSubmission')}
+            <ExternalLink className="h-3 w-3" />
+          </Link>
+        )}
       </header>
       <div
         ref={paneRef}

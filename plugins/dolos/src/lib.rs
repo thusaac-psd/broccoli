@@ -5,6 +5,7 @@ pub mod config;
 pub mod engine;
 pub mod handlers;
 pub mod jobs;
+pub mod references;
 pub mod refusal;
 pub mod schema;
 pub mod store;
@@ -55,4 +56,12 @@ mod entry {
     http_entry!(api_get_pair => handlers::handle_get_pair);
     http_entry!(api_clusters => handlers::handle_clusters);
     http_entry!(api_review => handlers::handle_review);
+    http_entry!(api_reference_brief => handlers::handle_reference_brief);
+    http_entry!(api_list_references => handlers::handle_list_references);
+    http_entry!(api_get_reference => handlers::handle_get_reference);
+    http_entry!(api_add_references => handlers::handle_add_references);
+    http_entry!(api_delete_references => handlers::handle_delete_references);
+    http_entry!(api_list_matches => handlers::handle_list_matches);
+    http_entry!(api_get_match => handlers::handle_get_match);
+    http_entry!(api_review_matches => handlers::handle_review_matches);
 }

@@ -23,8 +23,10 @@ import {
   ProblemsList,
   useStartRuns,
 } from './components/ProblemsPanel';
+import { ReferenceMatchesTable } from './components/ReferenceMatches';
+import { ReferencesPanel } from './components/ReferencesPanel';
 import { SIMILARITY_ROUTE } from './lib/links';
-import type { Overview, PairFilters } from './types';
+import type { MatchFilters, Overview, PairFilters } from './types';
 
 /**
  * Tabs stay mounted while hidden, so a tab keeps its page, filters and
@@ -140,14 +142,35 @@ function Loaded({
         };
   });
 
+  const [matchFilters, setMatchFilters] = useState<MatchFilters>(() => ({
+    minSimilarity: overview.flag_threshold,
+    review: 'unreviewed',
+    problemId: idParam('problem'),
+  }));
+  const aiToReview = overview.problems.reduce(
+    (n, p) => n + p.reference_flagged_unreviewed,
+    0,
+  );
+
   return (
     <div className="space-y-3">
       <CheckBar overview={overview} runs={runs} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="pairs">{t('dolos.tab.pairs')}</TabsTrigger>
+          <TabsTrigger value="matches" className="gap-1.5">
+            {t('dolos.tab.matches')}
+            {aiToReview > 0 && (
+              <span className="rounded-full bg-amber-500/15 px-1.5 text-xs font-medium tabular-nums text-amber-800 dark:text-amber-300">
+                {aiToReview}
+              </span>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="clusters">{t('dolos.tab.clusters')}</TabsTrigger>
           <TabsTrigger value="problems">{t('dolos.tab.problems')}</TabsTrigger>
+          <TabsTrigger value="references">
+            {t('dolos.tab.references')}
+          </TabsTrigger>
         </TabsList>
         <TabsContent value="pairs" forceMount className={KEEP_MOUNTED}>
           <PairsTable
@@ -155,6 +178,14 @@ function Loaded({
             overview={overview}
             filters={filters}
             onFiltersChange={setFilters}
+          />
+        </TabsContent>
+        <TabsContent value="matches" forceMount className={KEEP_MOUNTED}>
+          <ReferenceMatchesTable
+            contestId={contestId}
+            overview={overview}
+            filters={matchFilters}
+            onFiltersChange={setMatchFilters}
           />
         </TabsContent>
         <TabsContent value="clusters" forceMount className={KEEP_MOUNTED}>
@@ -181,6 +212,9 @@ function Loaded({
               setTab('pairs');
             }}
           />
+        </TabsContent>
+        <TabsContent value="references" forceMount className={KEEP_MOUNTED}>
+          <ReferencesPanel contestId={contestId} overview={overview} />
         </TabsContent>
       </Tabs>
     </div>

@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 
 use crate::config;
 use crate::jobs::{self, Trigger};
+use crate::references::{self, MatchQuery, NewReference};
 use crate::refusal::Refusal;
 use crate::store::{self, PairQuery, Review};
 
@@ -260,6 +261,235 @@ pub fn handle_review(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpR
         host,
         contest_id,
         &body.pair_ids,
+        review,
+        body.note.as_deref(),
+        reviewer,
+    )?;
+    ok(serde_json::json!({ "data": { "updated": updated } }))
+}
+
+/// The match list's filters, from the query string.
+pub fn match_query(req: &PluginHttpRequest) -> Result<MatchQuery, ApiError> {
+    let pairs = pair_query(req)?;
+    Ok(MatchQuery {
+        problem_id: pairs.problem_id,
+        user_id: pairs.user_id,
+        review: pairs.review,
+        min_similarity: pairs.min_similarity,
+        search: pairs.search,
+        page: pairs.page,
+        per_page: pairs.per_page,
+    })
+}
+
+fn invalid(why: &str) -> ApiError {
+    PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, why.to_string()).into()
+}
+
+/// What a reference generator needs: every problem with its statement, and
+/// the languages contestants submit in.
+pub fn handle_reference_brief(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest = req.contest()?;
+    let problems = references::problem_briefs(host, contest.id)?;
+    let languages = references::submitted_languages(host, contest.id)?;
+    ok(serde_json::json!({
+        "data": {
+            "contest_id": contest.id,
+            "problems": problems,
+            "languages": languages,
+        }
+    }))
+}
+
+/// The contest's references, without their source.
+pub fn handle_list_references(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let rows = references::list(host, contest_id, query_opt(req, "problem_id")?)?;
+    ok(serde_json::json!({ "data": rows }))
+}
+
+/// One reference with its source.
+pub fn handle_get_reference(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let id: i64 = req.param("reference_id")?;
+    let Some(row) = references::get(host, contest_id, id)? else {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::ReferenceNotFound,
+            "Reference not found",
+        )
+        .into());
+    };
+    ok(serde_json::json!({ "data": row }))
+}
+
+#[derive(Debug, Deserialize)]
+struct AddReferencesRequest {
+    references: Vec<NewReference>,
+}
+
+/// Add references to the contest's problems, skipping any already held.
+/// They count from the next check of each problem.
+pub fn handle_add_references(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let body: AddReferencesRequest = parse_body(req)?;
+    if body.references.is_empty() || body.references.len() > references::MAX_ADD {
+        return Err(invalid("Add between 1 and 500 references at a time"));
+    }
+    let problems = jobs::contest_problem_ids(host, contest_id)?;
+    for reference in &body.references {
+        if !problems.contains(&reference.problem_id) {
+            return Err(PluginHttpResponse::refuse(
+                400,
+                Refusal::ProblemNotInContest,
+                format!(
+                    "Problem {} is not part of this contest",
+                    reference.problem_id
+                ),
+            )
+            .into());
+        }
+        if let Some(why) = references::invalid_reason(reference) {
+            return Err(invalid(why));
+        }
+    }
+    if let Some(problem) = references::over_limit(host, contest_id, &body.references)? {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::TooManyReferences,
+            format!(
+                "Problem {problem} would hold more than {} references",
+                references::MAX_PER_PROBLEM
+            ),
+        )
+        .into());
+    }
+    let added = references::add(host, contest_id, &body.references, req.user_id())?;
+    let skipped = body.references.len() as u64 - added;
+    ok(serde_json::json!({ "data": { "added": added, "skipped": skipped } }))
+}
+
+#[derive(Debug, Deserialize)]
+struct DeleteReferencesRequest {
+    #[serde(default)]
+    ids: Option<Vec<i64>>,
+    #[serde(default)]
+    problem_id: Option<i32>,
+}
+
+/// Delete references by id, or every reference of a problem.
+pub fn handle_delete_references(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let body: DeleteReferencesRequest = parse_body(req)?;
+    if body.ids.is_none() && body.problem_id.is_none() {
+        return Err(invalid("Name the references or the problem to delete"));
+    }
+    if body
+        .ids
+        .as_ref()
+        .is_some_and(|ids| ids.is_empty() || ids.len() > references::MAX_ADD)
+    {
+        return Err(invalid("Delete between 1 and 500 references at a time"));
+    }
+    let deleted = references::delete(host, contest_id, body.ids.as_deref(), body.problem_id)?;
+    ok(serde_json::json!({ "data": { "deleted": deleted } }))
+}
+
+/// A page of contestants' closest references, most similar first.
+pub fn handle_list_matches(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let q = match_query(req)?;
+    let (rows, total) = references::list_matches(host, contest_id, &q)?;
+    let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
+    ok(serde_json::json!({
+        "data": rows,
+        "pagination": {
+            "page": q.page,
+            "per_page": q.per_page,
+            "total": total,
+            "total_pages": total_pages,
+        }
+    }))
+}
+
+/// One match with the submission, the reference and the matched fragments,
+/// in the shape of a pair: the submission on the left.
+pub fn handle_get_match(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let match_id: i64 = req.param("match_id")?;
+    let Some(row) = references::get_match(host, contest_id, match_id)? else {
+        return Err(
+            PluginHttpResponse::refuse(404, Refusal::MatchNotFound, "Match not found").into(),
+        );
+    };
+    let source = jobs::joined_source(&row.submission_files)?;
+    ok(serde_json::json!({
+        "data": {
+            "match": row.r#match,
+            "left_total": row.submission_total,
+            "right_total": row.reference_total,
+            "fragments": row.fragments,
+            "left": { "language": row.submission_language, "source": source },
+            "right": {
+                "language": row.r#match.reference_language,
+                "source": row.reference_source,
+            },
+        }
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct MatchReviewRequest {
+    match_ids: Vec<i64>,
+    status: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// Mark matches confirmed, dismissed or back to unreviewed.
+pub fn handle_review_matches(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let reviewer = req.require_user_id()?;
+    let body: MatchReviewRequest = parse_body(req)?;
+    let review = Review::parse(&body.status).ok_or_else(|| invalid("Unknown review status"))?;
+    if body.match_ids.is_empty() || body.match_ids.len() > MAX_BULK_REVIEW {
+        return Err(invalid("Review between 1 and 1000 matches at a time"));
+    }
+    if body
+        .note
+        .as_ref()
+        .is_some_and(|n| n.chars().count() > MAX_NOTE_LEN)
+    {
+        return Err(invalid("The note is too long"));
+    }
+    let updated = references::set_reviews(
+        host,
+        contest_id,
+        &body.match_ids,
         review,
         body.note.as_deref(),
         reviewer,

@@ -1,4 +1,4 @@
-import type { PairFilters } from '../types.ts';
+import type { MatchFilters, PairFilters } from '../types.ts';
 
 export interface PageParams {
   page: number;
@@ -29,4 +29,20 @@ export function pairQueryString(
     q.set('min_similarity', String(filters.minSimilarity));
   }
   return q.toString();
+}
+
+/** The reference match list's query string. */
+export function matchQueryString(
+  filters: MatchFilters,
+  page: PageParams,
+): string {
+  return pairQueryString(
+    {
+      problemId: filters.problemId,
+      userId: filters.userId,
+      review: filters.review,
+      minSimilarity: filters.minSimilarity,
+    },
+    { ...page, sort_by: undefined, sort_order: undefined },
+  );
 }

@@ -1,0 +1,22 @@
+{
+  "name": "@broccoli/dolos-reference-generator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "dolos-generate-references": "./src/main.ts"
+  },
+  "scripts": {
+    "generate": "node --experimental-strip-types src/main.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "openai": "^7.74.0",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

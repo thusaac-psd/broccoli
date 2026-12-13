@@ -121,6 +121,93 @@ const group = (
   mean_similarity: 0.8,
 });
 
+const SOURCE_AI = `#include <bits/stdc++.h>
+using namespace std;
+
+int main() {
+    ios::sync_with_stdio(false);
+    cin.tie(nullptr);
+    int n;
+    cin >> n;
+    vector<long long> a(n);
+    for (auto &x : a) cin >> x;
+    long long best = LLONG_MIN, cur = 0;
+    for (int i = 0; i < n; i++) {
+        cur = max(a[i], cur + a[i]);
+        best = max(best, cur);
+    }
+    cout << best << "\\n";
+    return 0;
+}`;
+
+const match = (
+  id: number,
+  user: [number, string, string],
+  reference: string,
+  similarity: number,
+  review: string,
+  label = 'A',
+) => ({
+  id,
+  problem_id: label === 'A' ? 1 : 2,
+  label,
+  title: label === 'A' ? 'Maximum subarray' : 'Shortest path',
+  grammar: 'cpp',
+  submission_id: id * 10,
+  user_id: user[0],
+  username: user[1],
+  display_name: user[2],
+  reference_id: id + 100,
+  reference_label: reference,
+  reference_language: 'cpp',
+  similarity,
+  longest: Math.round(similarity * 40),
+  overlap: Math.round(similarity * 55),
+  review,
+  note: '',
+});
+
+const MATCHES = [
+  match(
+    1,
+    [8, 'grace', 'Grace Wu'],
+    'claude-opus-5-5 · direct #1',
+    0.93,
+    'unreviewed',
+  ),
+  match(
+    2,
+    [9, 'heidi', 'Heidi Xu'],
+    'deepseek-chat · student #2',
+    0.81,
+    'unreviewed',
+  ),
+  match(
+    3,
+    [10, 'ivan', 'Ivan Zhou'],
+    'deepseek-chat · direct #1',
+    0.77,
+    'confirmed',
+    'B',
+  ),
+];
+
+const REFERENCES = [
+  ['claude-opus-5-5 · direct #1', 'cpp', 19],
+  ['claude-opus-5-5 · student #2', 'cpp', 24],
+  ['claude-opus-5-5 · explained #3', 'python3', 12],
+  ['deepseek-chat · direct #1', 'cpp', 21],
+  ['deepseek-chat · student #2', 'cpp', 27],
+  ['deepseek-chat · explained #3', 'python3', 14],
+].map(([label, language, lines], i) => ({
+  id: 101 + i,
+  problem_id: 1,
+  label,
+  language,
+  lines,
+  added_at: HOUR_AGO,
+}));
+
 export const OVERVIEW = {
   problems: [
     {
@@ -140,6 +227,9 @@ export const OVERVIEW = {
       confirmed: 0,
       pending: false,
       has_results: true,
+      reference_count: 6,
+      reference_flagged: 2,
+      reference_flagged_unreviewed: 2,
     },
     {
       problem_id: 2,
@@ -158,6 +248,9 @@ export const OVERVIEW = {
       confirmed: 1,
       pending: false,
       has_results: true,
+      reference_count: 3,
+      reference_flagged: 1,
+      reference_flagged_unreviewed: 0,
     },
     {
       problem_id: 3,
@@ -176,6 +269,9 @@ export const OVERVIEW = {
       confirmed: 0,
       pending: false,
       has_results: false,
+      reference_count: 0,
+      reference_flagged: 0,
+      reference_flagged_unreviewed: 0,
     },
   ],
   flag_threshold: 75,
@@ -274,6 +370,79 @@ export const ROUTES: MockRoute[] = [
         ),
       ],
     }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/reference-matches$`),
+    () => ({
+      data: MATCHES,
+      pagination: {
+        page: 1,
+        per_page: 25,
+        total: MATCHES.length,
+        total_pages: 1,
+      },
+    }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/reference-matches/\\d+$`),
+    () => ({
+      data: {
+        match: MATCHES[0],
+        left_total: 31,
+        right_total: 33,
+        fragments: [{ left: [6, 13], right: [7, 13], length: 14 }],
+        left: { language: 'cpp', source: SOURCE_A },
+        right: { language: 'cpp', source: SOURCE_AI },
+      },
+    }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/references$`),
+    (url) => ({
+      data: REFERENCES.filter(
+        (r) => String(r.problem_id) === url.searchParams.get('problem_id'),
+      ),
+    }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/references/\\d+$`),
+    () => ({
+      data: { ...REFERENCES[0], source: SOURCE_AI },
+    }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/reference-brief$`),
+    () => ({
+      data: {
+        contest_id: 1,
+        problems: OVERVIEW.problems.map((p) => ({
+          problem_id: p.problem_id,
+          label: p.label,
+          title: p.title,
+          statement: 'Statement',
+          time_limit: 1000,
+          memory_limit: 262144,
+        })),
+        languages: ['cpp', 'python3'],
+      },
+    }),
+  ],
+  [
+    'POST',
+    new RegExp(`^${BASE}/references$`),
+    () => ({
+      data: { added: 2, skipped: 1 },
+    }),
+  ],
+  [
+    'POST',
+    new RegExp(`^${BASE}/reference-reviews$`),
+    () => ({ data: { updated: 1 } }),
   ],
   ['POST', new RegExp(`^${BASE}/runs$`), () => ({ data: { queued: 3 } })],
   ['POST', new RegExp(`^${BASE}/reviews$`), () => ({ data: { updated: 2 } })],
