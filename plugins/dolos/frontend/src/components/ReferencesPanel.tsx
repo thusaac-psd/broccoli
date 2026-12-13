@@ -25,18 +25,27 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Download,
   Eye,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { keys, useSimilarityApi } from '../api';
-import { ADD_BATCH, batches, parseReferences } from '../lib/references';
+import {
+  ADD_BATCH,
+  batches,
+  generatorCommands,
+  languageForFile,
+  parseReferences,
+} from '../lib/references';
 import { settled } from '../lib/settle';
 import type { NewReference, Overview, ProblemStatus } from '../types';
 import { ProblemLabel } from './CompareDialog';
@@ -61,6 +70,7 @@ export function ReferencesPanel({
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [generating, setGenerating] = useState(false);
 
   const total = overview.problems.reduce((n, p) => n + p.reference_count, 0);
 
@@ -86,12 +96,18 @@ export function ReferencesPanel({
 
   const add = async (references: NewReference[]) => {
     let added = 0;
+    let skipped = 0;
     try {
       for (const batch of batches(references, ADD_BATCH)) {
         const data = await settled(api.addReferences(batch), t);
         added += data?.data.added ?? batch.length;
+        skipped += data?.data.skipped ?? 0;
       }
-      toast.success(t('dolos.references.added', { count: added }));
+      toast.success(
+        skipped > 0
+          ? t('dolos.references.addedSkipped', { added, skipped })
+          : t('dolos.references.added', { count: added }),
+      );
       return true;
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.references.addFailed')));
@@ -140,11 +156,10 @@ export function ReferencesPanel({
             variant="outline"
             size="sm"
             className="gap-1.5"
-            disabled={busy}
-            onClick={() => void download()}
+            onClick={() => setGenerating(true)}
           >
-            <Download className="h-4 w-4" />
-            {t('dolos.references.download')}
+            <Sparkles className="h-4 w-4" />
+            {t('dolos.references.generate')}
           </Button>
           <Button
             variant="outline"
@@ -190,6 +205,18 @@ export function ReferencesPanel({
           </ul>
         )}
       </PaginatedList>
+
+      <GenerateDialog
+        open={generating}
+        contestId={contestId}
+        busy={busy}
+        onClose={() => setGenerating(false)}
+        onDownload={() => void download()}
+        onUpload={() => {
+          setGenerating(false);
+          fileInput.current?.click();
+        }}
+      />
 
       <AddReferenceDialog
         open={adding}
@@ -397,25 +424,62 @@ function AddReferenceDialog({
   const [language, setLanguage] = useState('cpp');
   const [label, setLabel] = useState('');
   const [source, setSource] = useState('');
+  const [files, setFiles] = useState<CodeFile[]>([]);
   const [saving, setSaving] = useState(false);
+  const filePicker = useRef<HTMLInputElement>(null);
 
-  const ready = problemId !== '' && language.trim() !== '' && source.trim();
+  const ready =
+    problemId !== '' &&
+    language.trim() !== '' &&
+    (files.length > 0 || source.trim() !== '');
+
+  const pick = async (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    const read = await Promise.all(
+      Array.from(list, async (file) => ({
+        name: file.name,
+        language: languageForFile(file.name),
+        source: await file.text(),
+      })),
+    );
+    const usable = read.filter((f) => f.source.trim() !== '');
+    if (usable.length === 1 && files.length === 0) {
+      // One file reads like a paste, so its language and code can be checked.
+      setSource(usable[0].source);
+      if (usable[0].language) setLanguage(usable[0].language);
+      if (!label.trim()) setLabel(usable[0].name);
+    } else {
+      setFiles((held) => [...held, ...usable]);
+    }
+    if (filePicker.current) filePicker.current.value = '';
+  };
 
   const submit = async () => {
     if (!ready) return;
     setSaving(true);
-    const done = await onAdd([
-      {
-        problem_id: Number(problemId),
-        language: language.trim(),
-        label: label.trim(),
-        source,
-      },
-    ]);
+    const problem_id = Number(problemId);
+    const done = await onAdd(
+      files.length > 0
+        ? files.map((f) => ({
+            problem_id,
+            language: f.language ?? language.trim(),
+            label: label.trim() || f.name,
+            source: f.source,
+          }))
+        : [
+            {
+              problem_id,
+              language: language.trim(),
+              label: label.trim(),
+              source,
+            },
+          ],
+    );
     setSaving(false);
     if (done) {
       setSource('');
       setLabel('');
+      setFiles([]);
       onClose();
     }
   };
@@ -470,16 +534,68 @@ function AddReferenceDialog({
           </div>
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="dolos-ref-source">
-            {t('dolos.references.source')}
-          </Label>
-          <Textarea
-            id="dolos-ref-source"
-            value={source}
-            onChange={(e) => setSource(e.target.value)}
-            rows={14}
-            className="font-mono text-xs"
-          />
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="dolos-ref-source">
+              {files.length > 0
+                ? t('dolos.references.files', { count: files.length })
+                : t('dolos.references.source')}
+            </Label>
+            <div className="flex gap-2">
+              {files.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={() => setFiles([])}>
+                  {t('dolos.references.clearFiles')}
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5"
+                onClick={() => filePicker.current?.click()}
+              >
+                <Upload className="h-4 w-4" />
+                {t('dolos.references.chooseFiles')}
+              </Button>
+              <input
+                ref={filePicker}
+                type="file"
+                multiple
+                hidden
+                aria-label={t('dolos.references.chooseFiles')}
+                onChange={(e) => void pick(e.target.files)}
+              />
+            </div>
+          </div>
+          {files.length > 0 ? (
+            <>
+              <ul
+                id="dolos-ref-source"
+                className="max-h-72 divide-y overflow-y-auto rounded-md border"
+              >
+                {files.map((f, i) => (
+                  <li
+                    key={`${f.name}-${i}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-sm"
+                  >
+                    <span className="min-w-0 truncate">{f.name}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                      {f.language ?? language.trim()}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-muted-foreground">
+                {t('dolos.references.filesHint')}
+              </p>
+            </>
+          ) : (
+            <Textarea
+              id="dolos-ref-source"
+              value={source}
+              onChange={(e) => setSource(e.target.value)}
+              rows={14}
+              className="font-mono text-xs"
+            />
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -489,6 +605,145 @@ function AddReferenceDialog({
             {t('dolos.references.add')}
           </Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface CodeFile {
+  name: string;
+  /** From the extension; the dialog's language when it names none. */
+  language: string | undefined;
+  source: string;
+}
+
+const SHELLS = ['posix', 'powershell'] as const;
+
+/** The key variables the generator's shipped providers file reads. */
+const GENERATOR_KEYS = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'DASHSCOPE_API_KEY',
+  'MOONSHOT_API_KEY',
+  'ZHIPU_API_KEY',
+  'GEMINI_API_KEY',
+];
+
+/** The three steps of generating references, with the commands to copy. */
+function GenerateDialog({
+  open,
+  contestId,
+  busy,
+  onClose,
+  onDownload,
+  onUpload,
+}: {
+  open: boolean;
+  contestId: number;
+  busy: boolean;
+  onClose: () => void;
+  onDownload: () => void;
+  onUpload: () => void;
+}) {
+  const { t } = useTranslation();
+  const [shell, setShell] = useState<'posix' | 'powershell'>('posix');
+  const [copied, setCopied] = useState(false);
+  const commands = generatorCommands(contestId, shell);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(commands);
+      setCopied(true);
+      toast.success(t('dolos.references.copied'));
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const step = (n: number) => (
+    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold">
+      {n}
+    </span>
+  );
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle>{t('dolos.references.generateTitle')}</DialogTitle>
+        </DialogHeader>
+        <ol className="space-y-4 text-sm">
+          <li className="flex items-center gap-3">
+            {step(1)}
+            <span className="grow">{t('dolos.references.generateStep1')}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              disabled={busy}
+              onClick={onDownload}
+            >
+              <Download className="h-4 w-4" />
+              {t('dolos.references.download')}
+            </Button>
+          </li>
+          <li className="flex gap-3">
+            {step(2)}
+            <div className="min-w-0 grow space-y-2">
+              <p>{t('dolos.references.generateStep2')}</p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex gap-1">
+                  {SHELLS.map((s) => (
+                    <Button
+                      key={s}
+                      variant={shell === s ? 'secondary' : 'ghost'}
+                      size="sm"
+                      onClick={() => {
+                        setShell(s);
+                        setCopied(false);
+                      }}
+                    >
+                      {t(`dolos.references.shell.${s}`)}
+                    </Button>
+                  ))}
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="gap-1.5"
+                  onClick={() => void copy()}
+                >
+                  {copied ? (
+                    <Check className="h-4 w-4" />
+                  ) : (
+                    <Copy className="h-4 w-4" />
+                  )}
+                  {t('dolos.references.copy')}
+                </Button>
+              </div>
+              <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 font-mono text-xs leading-relaxed">
+                {commands}
+              </pre>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                <span>{t('dolos.references.generateKeys')}</span>
+                {GENERATOR_KEYS.map((key) => (
+                  <code key={key} className="rounded bg-muted px-1 font-mono">
+                    {key}
+                  </code>
+                ))}
+              </div>
+            </div>
+          </li>
+          <li className="flex items-center gap-3">
+            {step(3)}
+            <span className="grow">{t('dolos.references.generateStep3')}</span>
+            <Button size="sm" className="gap-1.5" onClick={onUpload}>
+              <Upload className="h-4 w-4" />
+              {t('dolos.references.upload')}
+            </Button>
+          </li>
+        </ol>
       </DialogContent>
     </Dialog>
   );

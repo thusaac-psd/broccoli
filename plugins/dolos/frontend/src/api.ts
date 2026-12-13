@@ -89,9 +89,12 @@ export function useSimilarityApi(contestId: number) {
           .get<{ data: ReferenceBrief }>(`${base}/reference-brief`)
           .then((r) => r.data),
       addReferences: (references: NewReference[]) =>
-        api.post<{ data: { added: number } }>(`${base}/references`, {
-          references,
-        }),
+        api.post<{ data: { added: number; skipped: number } }>(
+          `${base}/references`,
+          {
+            references,
+          },
+        ),
       deleteReferences: (target: { ids?: number[]; problemId?: number }) =>
         api.post<{ data: { deleted: number } }>(`${base}/references/delete`, {
           ...(target.ids ? { ids: target.ids } : {}),

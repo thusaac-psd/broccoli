@@ -189,5 +189,74 @@ test('AI references upload from the generator file', async ({ page }) => {
   });
   const body = (await added).postDataJSON() as { references: unknown[] };
   expect(body.references).toHaveLength(2);
-  await expect(page.getByText('2 references added')).toBeVisible();
+  await expect(
+    page.getByText('2 references added, 1 already there'),
+  ).toBeVisible();
+});
+
+test('AI references show the commands that generate them', async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: 'AI references' }).click();
+  await page.getByRole('button', { name: 'Generate with AI' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(
+    dialog.getByText('--problems ~/Downloads/contest-1-problems.json'),
+  ).toBeVisible();
+  await expect(dialog.getByText('export DEEPSEEK_API_KEY=...')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Windows' }).click();
+  await expect(dialog.getByText('$env:DEEPSEEK_API_KEY = "..."')).toBeVisible();
+
+  const brief = page.waitForRequest((r) =>
+    r.url().endsWith('/reference-brief'),
+  );
+  await dialog
+    .getByRole('button', { name: 'Problems for the generator' })
+    .click();
+  await brief;
+});
+
+test('AI references add from code files', async ({ page }) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: 'AI references' }).click();
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('combobox').click();
+  await page.getByRole('option', { name: /Maximum subarray/ }).click();
+  await dialog.getByLabel('Choose code files').setInputFiles([
+    {
+      name: 'gpt.cpp',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('int main() {}'),
+    },
+    {
+      name: 'kimi.py',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('print(1)'),
+    },
+  ]);
+  await expect(dialog.getByText('2 files to add')).toBeVisible();
+
+  const added = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/contests/1/references'),
+  );
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  const body = (await added).postDataJSON() as { references: unknown[] };
+  expect(body.references).toEqual([
+    {
+      problem_id: 1,
+      language: 'cpp',
+      label: 'gpt.cpp',
+      source: 'int main() {}',
+    },
+    {
+      problem_id: 1,
+      language: 'python3',
+      label: 'kimi.py',
+      source: 'print(1)',
+    },
+  ]);
 });

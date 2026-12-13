@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { batches, parseReferences } from './references.ts';
+import {
+  batches,
+  generatorCommands,
+  languageForFile,
+  parseReferences,
+} from './references.ts';
 
 const entry = {
   problem_id: 4,
@@ -44,4 +49,23 @@ test('a missing label reads as empty, a bad entry names its place', () => {
 test('batches never exceed their size', () => {
   assert.deepEqual(batches([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
   assert.deepEqual(batches([], 2), []);
+});
+
+test('a code file is read in the language its extension names', () => {
+  assert.equal(languageForFile('sol.CPP'), 'cpp');
+  assert.equal(languageForFile('a.b.cc'), 'cpp');
+  assert.equal(languageForFile('main.py'), 'python3');
+  assert.equal(languageForFile('Main.java'), 'java');
+  assert.equal(languageForFile('notes.txt'), undefined);
+  assert.equal(languageForFile('Makefile'), undefined);
+});
+
+test('the generator commands name the contest files, in both shells', () => {
+  for (const shell of ['posix', 'powershell'] as const) {
+    const commands = generatorCommands(5, shell);
+    assert.match(commands, /contest-5-problems\.json/);
+    assert.match(commands, /--out .*contest-5-references\.json/);
+    assert.match(commands, /pnpm install/);
+  }
+  assert.match(generatorCommands(5, 'powershell'), /\$env:DEEPSEEK_API_KEY/);
 });

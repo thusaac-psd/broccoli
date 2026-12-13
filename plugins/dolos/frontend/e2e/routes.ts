@@ -432,7 +432,13 @@ export const ROUTES: MockRoute[] = [
       },
     }),
   ],
-  ['POST', new RegExp(`^${BASE}/references$`), () => ({ data: { added: 2 } })],
+  [
+    'POST',
+    new RegExp(`^${BASE}/references$`),
+    () => ({
+      data: { added: 2, skipped: 1 },
+    }),
+  ],
   [
     'POST',
     new RegExp(`^${BASE}/reference-reviews$`),

@@ -67,3 +67,64 @@ export function batches<T>(items: readonly T[], size: number): T[][] {
   }
   return out;
 }
+
+/** Submission language ids by file extension, as the standard languages name them. */
+const LANGUAGE_BY_EXTENSION: Record<string, string> = {
+  c: 'c',
+  cpp: 'cpp',
+  cc: 'cpp',
+  cxx: 'cpp',
+  'c++': 'cpp',
+  h: 'cpp',
+  hpp: 'cpp',
+  py: 'python3',
+  java: 'java',
+  kt: 'kotlin',
+  rs: 'rust',
+  go: 'go',
+  pas: 'pascal',
+  pp: 'pascal',
+  js: 'javascript',
+};
+
+/** The submission language a code file is written in, from its name. */
+export function languageForFile(name: string): string | undefined {
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) return undefined;
+  return LANGUAGE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()];
+}
+
+/** The commands that run the generator for a contest, for a shell. */
+export function generatorCommands(
+  contestId: number,
+  shell: 'posix' | 'powershell',
+): string {
+  const problems = `contest-${contestId}-problems.json`;
+  const out = `contest-${contestId}-references.json`;
+  if (shell === 'powershell') {
+    return [
+      'git clone https://github.com/thusaac-psd/broccoli.git',
+      'cd broccoli; pnpm install',
+      '',
+      '$env:ANTHROPIC_API_KEY = "..."',
+      '$env:DEEPSEEK_API_KEY = "..."',
+      '',
+      'pnpm --filter @broccoli/dolos-reference-generator generate -- `',
+      `  --problems "$HOME\\Downloads\\${problems}" \``,
+      '  --pdf "$HOME\\Downloads\\statements.pdf" --pdf-password "PASSWORD" `',
+      `  --out "$HOME\\Downloads\\${out}"`,
+    ].join('\n');
+  }
+  return [
+    'git clone https://github.com/thusaac-psd/broccoli.git',
+    'cd broccoli && pnpm install',
+    '',
+    'export ANTHROPIC_API_KEY=...',
+    'export DEEPSEEK_API_KEY=...',
+    '',
+    'pnpm --filter @broccoli/dolos-reference-generator generate -- \\',
+    `  --problems ~/Downloads/${problems} \\`,
+    '  --pdf ~/Downloads/statements.pdf --pdf-password "PASSWORD" \\',
+    `  --out ~/Downloads/${out}`,
+  ].join('\n');
+}
