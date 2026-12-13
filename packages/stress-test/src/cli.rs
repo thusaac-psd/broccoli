@@ -58,6 +58,9 @@ pub enum Command {
     /// A whole contest day from a scenario's data: its problems, contests,
     /// contestants, solution mix and arrivals, every verdict checked.
     Workload(crate::workload::WorkloadArgs),
+    /// A past contest played again through judging, the boards and the
+    /// overlays, 1 to 20 times faster: a broadcast rehearsal.
+    Replay(crate::replay::ReplayArgs),
 }
 
 #[derive(Parser, Debug, Clone)]

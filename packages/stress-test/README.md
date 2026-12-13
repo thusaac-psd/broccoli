@@ -108,6 +108,41 @@ The phase auto-skips with a clear reason in any of:
 Skipping is **not** a failure. Pass `--problem-id <id>` to target a specific
 problem within the contest; otherwise the lowest-position problem is chosen.
 
+### Replaying a past contest
+
+`replay` plays a past contest again through the whole chain, judging, boards,
+live updates and broadcast overlays, 1 to 20 times faster: a rehearsal of the
+broadcast on real data.
+
+```sh
+broccoli-stress-test replay --url ... --admin-username ... --admin-password ... \
+    --contest 12 --speed 20 --start-in 120
+```
+
+It creates a private contest of the same type, with the same problems and the
+contest and contest-problem configs that were set, enrolls one new user per
+participant under that participant's display name, and prints the new contest's
+id. Open the overlays on it before `--start-in` runs out. From the start, every
+submission the participants made goes in again from its new user, with the same
+files and language, at its contest time divided by `--speed`; the contest lasts
+the past one's length divided by `--speed`.
+
+- A config that counts contest time is copied as it is, so at 20× a one-hour
+  freeze covers the whole replay. Give the scaled value with
+  `--config <plugin>/<namespace>=<JSON>`, which replaces that contest config
+  whole and may be given more than once.
+- A config that holds a secret, or one this server cannot read, is not copied;
+  the summary lists it to set by hand.
+- Pauses are not replayed: a submission's contest time is its distance from the
+  past contest's start.
+- A contest the replay cannot finish setting up (a refused `--config`) is
+  deleted again.
+
+The summary gives how late submissions went out against their schedule, the time
+from each submission to its verdict, and how many verdicts differ from the past
+ones. It exits `0` when every submission was made and judged, `1` otherwise, and
+`2` when it could not set the replay up.
+
 ### Exit codes
 
 | Code | Meaning                                              |
@@ -377,6 +412,7 @@ src/
 ├── bootstrap.rs      # registry resolution + problem creation
 ├── correctness.rs    # phase 1 runner
 ├── live.rs           # workload live event streams + announcement latency
+├── replay.rs         # `replay`: a past contest played again, faster
 ├── load.rs           # phase 2 runner (rate limiter + hdrhistogram)
 ├── passthrough.rs    # phase 3 runner (sample-echo + liveness + determinism)
 ├── cleanup.rs        # best-effort delete of created resources
