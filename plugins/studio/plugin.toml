@@ -73,6 +73,20 @@ css = ["styles.css", "fonts.css"]
 
 [web.components]
 ProgramScreen = "ProgramScreen"
+StudioConsole = "StudioConsole"
+StudioNavItem = "StudioNavItem"
+
+# The director console, in the contest sidebar's Staff section.
+[[web.slots]]
+name = "sidebar.contest.staff"
+position = "append"
+component = "StudioNavItem"
+permission = "contest:manage"
+
+[[web.routes]]
+path = "/contests/:contestId/studio"
+component = "StudioConsole"
+title = "studio.console.title"
 
 # The program overlay OBS lays over the broadcast: what the director has on
 # air. Opened with the contest's broadcast key in the address's fragment

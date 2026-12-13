@@ -26,7 +26,15 @@ export interface Shot {
 export interface Show {
   version: number;
   program: Shot;
+  /** What the director has ready to take. */
+  preview: Shot;
+  /** What undo puts back on air. */
+  previous?: Shot | null;
   held: boolean;
+  /** Epoch milliseconds of the last move; absent before the first. */
+  changed_at_ms?: number | null;
+  /** Who made the last move: read by staff only. */
+  changed_by?: string | null;
 }
 
 export type CellStatus =
@@ -62,7 +70,7 @@ export interface BoardFeed {
   held_back: boolean;
   holds_from_seconds?: number;
   full: boolean;
-  problems: { id: number; label: string }[];
+  problems: { id: number; label: string; max_score?: number }[];
   rows: BoardRow[];
 }
 
