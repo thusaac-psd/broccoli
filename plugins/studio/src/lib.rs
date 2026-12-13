@@ -1,0 +1,43 @@
+//! A contest's broadcast, held on the server: what is on air (`program`), what
+//! the director has ready (`preview`), whether the overlays hold their frame,
+//! and a log of every move. Overlays read the show with a broadcast key and
+//! follow `studio.show`; a reloaded overlay or console picks up where the
+//! show is. The show never holds contest data: overlays read that through the
+//! contest plugin's own spectator routes, whatever the contest type.
+
+pub mod handlers;
+pub mod refusal;
+pub mod schema;
+pub mod show;
+pub mod store;
+
+#[cfg(target_arch = "wasm32")]
+mod entry {
+    use broccoli_server_sdk::prelude::*;
+    use extism_pdk::{FnResult, plugin_fn};
+
+    use crate::{handlers, schema};
+
+    #[plugin_fn]
+    pub fn init() -> FnResult<String> {
+        let host = Host::new();
+        schema::create_tables(&host)?;
+        Ok("ok".into())
+    }
+
+    macro_rules! http_entry {
+        ($name:ident => $handler:path) => {
+            #[plugin_fn]
+            pub fn $name(input: String) -> FnResult<String> {
+                run_api_handler(&input, $handler)
+            }
+        };
+    }
+
+    http_entry!(api_show => handlers::handle_show);
+    http_entry!(api_preview => handlers::handle_preview);
+    http_entry!(api_take => handlers::handle_take);
+    http_entry!(api_undo => handlers::handle_undo);
+    http_entry!(api_hold => handlers::handle_hold);
+    http_entry!(api_log => handlers::handle_log);
+}
