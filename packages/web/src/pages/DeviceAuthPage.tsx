@@ -171,7 +171,7 @@ export function DeviceAuthPage() {
 
   if (isLoading || !user) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div className="flex flex-1 items-center justify-center bg-background px-4">
         <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
       </div>
     );
@@ -284,7 +284,7 @@ export function DeviceAuthPage() {
 
   if (isAuthorized) {
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4">
+      <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-background px-4">
         <style>{SUCCESS_KEYFRAMES}</style>
 
         {/* Subtle radial glow */}
@@ -335,7 +335,7 @@ export function DeviceAuthPage() {
   if (step === 'confirm') {
     const permissions = user.permissions ?? [];
     return (
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4">
+      <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-background px-4">
         <div
           className="pointer-events-none absolute inset-0"
           style={{
@@ -454,7 +454,7 @@ export function DeviceAuthPage() {
   }
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background px-4">
+    <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-background px-4">
       <style>{PAGE_KEYFRAMES}</style>
 
       {/* Background grid texture */}

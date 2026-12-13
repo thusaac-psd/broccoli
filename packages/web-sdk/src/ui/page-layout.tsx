@@ -67,10 +67,12 @@ export function PageLayout({
         className={contentClassName ?? 'flex flex-col gap-4'}
       >
         {children}
+        {/* Hidden while no plugin fills it, so it adds no gap below the
+            page's content. */}
         <Slot
           name={`${pageId}.content.sidebar`}
           as="div"
-          className="space-y-4"
+          className="space-y-4 empty:hidden"
         />
       </Slot>
     </Slot>

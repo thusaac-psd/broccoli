@@ -6,6 +6,8 @@ import { MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import { useFillHeight } from '@/hooks/use-fill-height';
+
 import {
   useAnswerClarifications,
   useClaimClarification,
@@ -13,7 +15,6 @@ import {
   useResolveClarification,
   useSetReplyPublic,
 } from '../../hooks/use-clarifications';
-import { useFillHeight } from '../../hooks/use-fill-height';
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
