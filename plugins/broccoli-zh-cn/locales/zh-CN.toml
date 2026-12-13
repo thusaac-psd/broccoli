@@ -385,6 +385,16 @@
 'submissionCompare.list.unpick' = "移除 #{id}"
 'submissionCompare.list.open' = "开始对比"
 
+# Source views (formatted, macros expanded) in code review
+'sourceView.label' = "代码显示方式"
+'sourceView.original' = "原样"
+'sourceView.formatted' = "格式化"
+'sourceView.expanded' = "展开宏"
+'sourceView.originalHint' = "选手提交的原始代码"
+'sourceView.formattedHint' = "用 clang-format 按统一风格重新排版，压成一行的代码也能正常阅读"
+'sourceView.expandedHint' = "把 #define 宏替换成实际内容后再格式化"
+'sourceView.failed' = "这份代码无法按此方式显示，已显示原始代码。"
+
 # Problems
 'problems.title' = "题目列表"
 'problems.titleColumn' = "标题"

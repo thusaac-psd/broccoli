@@ -384,6 +384,16 @@
 'submissionCompare.list.unpick' = "Remove #{id}"
 'submissionCompare.list.open' = "Compare"
 
+# Source views (formatted, macros expanded) in code review
+'sourceView.label' = "Show code"
+'sourceView.original' = "As submitted"
+'sourceView.formatted' = "Formatted"
+'sourceView.expanded' = "Macros expanded"
+'sourceView.originalHint' = "The code exactly as the contestant submitted it"
+'sourceView.formattedHint' = "Reformatted with clang-format in one style, so code squeezed onto one line reads normally"
+'sourceView.expandedHint' = "#define macros replaced by what they stand for, then formatted"
+'sourceView.failed' = "This code could not be shown that way, so it is shown as submitted."
+
 # Problems
 'problems.title' = "Problems"
 'problems.titleColumn' = "Title"
