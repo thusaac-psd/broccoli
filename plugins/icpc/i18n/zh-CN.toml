@@ -72,6 +72,7 @@
 'icpc.apiError.REVEAL_BEFORE_END' = '比赛结束后才能揭晓排行榜。'
 'icpc.apiError.NO_FREEZE_TO_REVEAL' = '本场比赛没有可揭晓的封榜。'
 'icpc.apiError.TRIES_HIDDEN' = '队伍的提交记录仅对组织者和公开榜单开放。'
+'icpc.apiError.RUNS_HIDDEN' = '提交动态仅对组织者和公开榜单开放。'
 'icpc.apiError.NOT_ON_BOARD' = '该队伍或题目不在此榜单上。'
 'icpc.apiError.INVALID_PATH_PARAMETER' = '此链接无效。'
 'icpc.apiError.SIGN_IN_REQUIRED' = '请先登录。'

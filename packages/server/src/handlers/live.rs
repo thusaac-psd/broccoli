@@ -20,14 +20,20 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
+use crate::services::broadcast_key;
 use crate::services::live_events::{self, Delivered, EntryId, Listener, Signal};
 use crate::state::AppState;
+use crate::utils::contest::find_contest;
 use crate::utils::jwt;
 use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 /// How often an idle stream sends a comment, so proxies (nginx, Cloudflare
 /// tunnels) and the browser keep the connection open.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// How often a stream opened with a broadcast key checks that the key still
+/// stands: a revoked key's stream ends within this.
+pub const KEY_RECHECK: Duration = Duration::from_secs(10);
 
 /// The body of a `change` event: what changed, never its content.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -55,14 +61,15 @@ pub struct LiveReady {
     tag = "Contests",
     operation_id = "streamContestEvents",
     summary = "Hear when a contest page's data changes",
-    description = "A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.",
+    description = "A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. With a broadcast key for the contest (`X-Broadcast-Key`, see `createBroadcastKey`) instead of a token, the stream hears what the whole contest hears, whatever the contest publishes, and ends with `reauth` within 10 seconds of the key's revocation (the reconnect is answered 401 BROADCAST_KEY_INVALID). An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("Last-Event-ID" = Option<String>, Header, description = "The id of the last event the page heard, to replay what it missed"),
+        ("X-Broadcast-Key" = Option<String>, Header, description = "A broadcast key for this contest, in place of a token"),
     ),
     responses(
         (status = 200, description = "The event stream", content_type = "text/event-stream", body = String),
-        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID, BROADCAST_KEY_INVALID)", body = ErrorBody),
         (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
         (status = 503, description = "Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After", body = ErrorBody),
     ),
@@ -70,7 +77,7 @@ pub struct LiveReady {
 )]
 #[instrument(skip(state, auth_user, headers), fields(contest_id))]
 pub async fn stream_contest_events(
-    auth_user: AuthUser,
+    auth_user: Result<AuthUser, AppError>,
     State(state): State<AppState>,
     AppPath(contest_id): AppPath<i32>,
     headers: HeaderMap,
@@ -91,25 +98,46 @@ pub async fn stream_contest_events(
     if !state.live.is_on() {
         return Err(AppError::QueueUnavailable);
     }
-    let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
-    if kernel
-        .decide(Action::Read, Resource::Contest(contest_id))
-        .await?
-        .is_denied()
-    {
-        return Err(AppError::NotFound("Contest not found".into()));
-    }
-    let listener = Listener {
-        contest_id,
-        user_id: auth_user.user_id,
-        // Staff hear what only staff may read: private clarification
-        // threads, which only a contest manager reads.
-        staff: auth_user.has_permission(perm::CONTEST_MANAGE),
+    // A stream opened with a broadcast key is the key's, as a plugin
+    // request is: it hears what the whole contest hears, never a user's or
+    // staff's events, whoever's token rides beside it.
+    let pass = broadcast_key::authenticate(&state.db, &headers, state.clock.now()).await?;
+    let (listener, expires_in, recheck) = match pass {
+        Some(pass) => {
+            if pass.contest_id != contest_id {
+                return Err(AppError::NotFound("Contest not found".into()));
+            }
+            find_contest(&state.db, contest_id).await?;
+            let listener = Listener {
+                contest_id,
+                user_id: None,
+                staff: false,
+            };
+            (listener, KEY_RECHECK, Some(state.clone()))
+        }
+        None => {
+            let auth_user = auth_user?;
+            let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
+            if kernel
+                .decide(Action::Read, Resource::Contest(contest_id))
+                .await?
+                .is_denied()
+            {
+                return Err(AppError::NotFound("Contest not found".into()));
+            }
+            let listener = Listener {
+                contest_id,
+                user_id: Some(auth_user.user_id),
+                // Staff hear what only staff may read: private clarification
+                // threads, which only a contest manager reads.
+                staff: auth_user.has_permission(perm::CONTEST_MANAGE),
+            };
+            // The stream lasts as long as the token that opened it: a role
+            // or a contest it no longer may see takes effect at the next
+            // reconnect, as for every read (`jwt::ACCESS_TOKEN_TTL`).
+            (listener, token_expires_in(&state, &headers)?, None)
+        }
     };
-    // The stream lasts as long as the token that opened it: a role or a
-    // contest it no longer may see takes effect at the next reconnect, as
-    // for every read (`jwt::ACCESS_TOKEN_TTL`).
-    let expires_in = token_expires_in(&state, &headers)?;
 
     // The receiver is subscribed before the replay is read, so nothing
     // published between the two is lost; what both hold is sent once.
@@ -147,6 +175,7 @@ pub async fn stream_contest_events(
         listener,
         sent_through,
         expires: Box::pin(tokio::time::sleep(expires_in)),
+        recheck: recheck.map(|state| KeyRecheck { state, headers }),
         ended: false,
     };
     let stream = futures::stream::iter(opening)
@@ -176,7 +205,29 @@ struct LiveStream {
     /// The last event id sent or replayed: one heard again is skipped.
     sent_through: Option<EntryId>,
     expires: std::pin::Pin<Box<tokio::time::Sleep>>,
+    /// For a stream opened with a broadcast key: what to check the key
+    /// with each time `expires` fires.
+    recheck: Option<KeyRecheck>,
     ended: bool,
+}
+
+/// A broadcast key's stream checks its key again every [`KEY_RECHECK`].
+struct KeyRecheck {
+    state: AppState,
+    headers: HeaderMap,
+}
+
+impl KeyRecheck {
+    /// Whether the key still reads `contest_id`. A failed check (the
+    /// database not answering) keeps the stream: the next check decides.
+    async fn stands(&self, contest_id: i32) -> bool {
+        let now = self.state.clock.now();
+        match broadcast_key::authenticate(&self.state.db, &self.headers, now).await {
+            Ok(pass) => pass.is_some_and(|pass| pass.contest_id == contest_id),
+            Err(AppError::BroadcastKeyInvalid) => false,
+            Err(_) => true,
+        }
+    }
 }
 
 impl LiveStream {
@@ -187,6 +238,14 @@ impl LiveStream {
         loop {
             let event = tokio::select! {
                 () = &mut self.expires => {
+                    if let Some(recheck) = &self.recheck
+                        && recheck.stands(self.listener.contest_id).await
+                    {
+                        self.expires
+                            .as_mut()
+                            .reset(tokio::time::Instant::now() + KEY_RECHECK);
+                        continue;
+                    }
                     self.ended = true;
                     Event::default().event("reauth").data("{}")
                 }

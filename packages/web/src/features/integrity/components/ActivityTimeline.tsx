@@ -58,6 +58,9 @@ export function ActivityTimeline({
   filters,
   onFilters,
   focusEntry,
+  focusKey,
+  highlighted,
+  submissionExtras,
 }: {
   contestId: number;
   rows: TimelineRow[];
@@ -74,6 +77,12 @@ export function ActivityTimeline({
   onFilters: (next: ReadonlySet<EntryFilter>) => void;
   /** The entry a jump landed on, to scroll to and mark. */
   focusEntry: ApiEntry | null;
+  /** Changes when the same entry is asked for again, to scroll to it again. */
+  focusKey?: number;
+  /** Submissions to mark while something beside the timeline points at them. */
+  highlighted?: ReadonlySet<number>;
+  /** What other parts of the page add under a submission. */
+  submissionExtras?: (entry: SubmissionEntry) => ReactNode;
 }) {
   const { t } = useTranslation();
   const deviceOf = useMemo(() => {
@@ -91,13 +100,13 @@ export function ActivityTimeline({
     setMarked(focusEntry);
     const timer = setTimeout(() => setMarked(null), 2500);
     return () => clearTimeout(timer);
-  }, [focusEntry]);
+  }, [focusEntry, focusKey]);
   useEffect(() => {
     if (!marked) return;
     listRef.current
       ?.querySelector<HTMLElement>(`[data-key="${entryKey(marked)}"]`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [marked]);
+  }, [marked, focusKey]);
 
   const toggle = (filter: EntryFilter) => {
     const next = new Set(filters);
@@ -213,6 +222,9 @@ export function ActivityTimeline({
                   const device = deviceOf(person, entry);
                   const addr = addressOf(entry);
                   const key = entryKey(entry);
+                  const pointed =
+                    entry.type === 'submission' &&
+                    (highlighted?.has(entry.id) ?? false);
                   return (
                     <li key={key} data-key={key}>
                       {newDay && <DayHeader at={row.at} />}
@@ -221,6 +233,7 @@ export function ActivityTimeline({
                           'flex gap-3 rounded-md px-2 py-1.5 transition-colors',
                           names && PERSON_TONES[person].bg,
                           names && 'my-0.5',
+                          pointed && 'ring-2 ring-inset ring-primary/70',
                           marked &&
                             entryKey(marked) === key &&
                             'bg-amber-500/20',
@@ -285,6 +298,8 @@ export function ActivityTimeline({
                                 )}
                             </div>
                           )}
+                          {entry.type === 'submission' &&
+                            submissionExtras?.(entry)}
                         </div>
                         {entry.type === 'submission' && (
                           <div className="shrink-0 pt-0.5">
@@ -313,6 +328,7 @@ function DayHeader({ at }: { at: number }) {
 }
 
 type Pagination = ApiSchemas['Pagination'];
+type SubmissionEntry = Extract<ApiEntry, { type: 'submission' }>;
 
 function entryKey(entry: ApiEntry): string {
   return `${entry.type}-${entry.user_id}-${entry.id}`;

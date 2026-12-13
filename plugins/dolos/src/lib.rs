@@ -66,6 +66,7 @@ mod entry {
     http_entry!(api_start_runs => handlers::handle_start_runs);
     http_entry!(api_list_pairs => handlers::handle_list_pairs);
     http_entry!(api_get_pair => handlers::handle_get_pair);
+    http_entry!(api_submission_links => handlers::handle_submission_links);
     http_entry!(api_clusters => handlers::handle_clusters);
     http_entry!(api_review => handlers::handle_review);
     http_entry!(api_reference_brief => handlers::handle_reference_brief);

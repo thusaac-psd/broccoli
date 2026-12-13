@@ -209,6 +209,41 @@ pub fn handle_list_pairs(
     }))
 }
 
+/// What the current results say about each of the submissions in `ids` (a
+/// comma-separated list, at most a timeline page): the strongest pairs that
+/// hold it, with when both sides were submitted, and its closest reference.
+pub fn handle_submission_links(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let ids = submission_ids(req.query.get("ids").map_or("", String::as_str))?;
+    let pairs = store::pairs_of_submissions(host, contest_id, &ids)?;
+    let matches = references::matches_of_submissions(host, contest_id, &ids)?;
+    ok(serde_json::json!({
+        "data": {
+            "pairs": pairs,
+            "matches": matches,
+        }
+    }))
+}
+
+/// The submission ids of a `ids` filter: positive, at most
+/// [`store::MAX_LINKED_SUBMISSIONS`] of them.
+pub fn submission_ids(raw: &str) -> Result<Vec<i32>, ApiError> {
+    let ids = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<i32>().ok().filter(|id| *id > 0))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| bad_filter("ids"))?;
+    if ids.len() > store::MAX_LINKED_SUBMISSIONS {
+        return Err(bad_filter("ids"));
+    }
+    Ok(ids)
+}
+
 /// One pair with both sources and the matched fragments.
 pub fn handle_get_pair(
     host: &Host,
@@ -596,6 +631,18 @@ mod tests {
         let far = pair_query(&req(&[("page", "2147483647"), ("per_page", "200")])).unwrap();
         assert_eq!(far.page, 1_000_000);
         assert_eq!((q.page, q.per_page), (2, 200));
+    }
+
+    #[test]
+    fn submission_ids_take_a_page_of_positive_ids() {
+        assert_eq!(submission_ids("").unwrap(), Vec::<i32>::new());
+        assert_eq!(submission_ids("3, 1,2,").unwrap(), vec![3, 1, 2]);
+        for bad in ["1,x", "0", "-4", "99999999999"] {
+            assert!(submission_ids(bad).is_err(), "{bad}");
+        }
+        let page = vec!["7"; store::MAX_LINKED_SUBMISSIONS].join(",");
+        assert!(submission_ids(&page).is_ok());
+        assert!(submission_ids(&format!("{page},7")).is_err());
     }
 
     #[test]

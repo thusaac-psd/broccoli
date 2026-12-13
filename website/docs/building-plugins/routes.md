@@ -89,6 +89,9 @@ route. Your handler sees such a caller as a spectator with no `auth`, and
 contest's results are public. The server never forwards the key itself, and a
 plugin request that carries one has no `auth` even when it also carries a
 user's token, so an organizer previewing an overlay sees what goes on air.
+The key also opens the contest's live stream, which then hears every
+[live update](./live-updates.md) published to the whole contest, so an
+overlay reads your route again as soon as you announce a change.
 
 ```toml
 [[server.routes]]
@@ -270,6 +273,10 @@ viewer sees it up to `max_age_ms` late. Pick the longest delay your page can
 show. A write one of your routes accepts, such as an organizer revealing a
 frozen board, makes the server that took it compute your shared answers again
 at once; other servers catch up within `max_age_ms`.
+A [live update](./live-updates.md) your plugin publishes about a contest does
+the same for your shared answers about that contest to broadcast keys, on every
+server as it hears the event, so an overlay that reads again when it hears the
+event gets the change. Every other viewer keeps the `max_age_ms` copy.
 
 When the server is too busy to compute a shared answer in time (your handler
 misses its deadline, or the database is busy or unreachable), it serves the last

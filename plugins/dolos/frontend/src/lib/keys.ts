@@ -55,6 +55,12 @@ export const keys = {
     'reference',
     String(referenceId),
   ],
+  /** Keyed by the page's submissions, so every row of a page shares one request. */
+  submissionLinks: (contestId: number, ids: readonly number[]) => [
+    ...keys.all(contestId),
+    'submission-links',
+    ids.join(','),
+  ],
   between: (contestId: number, userId: number, withUserId?: number) => [
     ...keys.all(contestId),
     'between',
