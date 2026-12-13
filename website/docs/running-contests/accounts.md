@@ -93,9 +93,11 @@ broadcast overlays show:
 
 Add any of these columns to the seat plan or the CSV roster. A blank cell
 clears it, and a column the file leaves out keeps what each team has. To edit
-one team, click its **Members** or **School** cell in the participant list.
-Only people who manage the contest see the pronunciation; a contest's format
-decides whether its scoreboard shows the school and short name.
+one team, click its members, or the school under its display name, in the
+participant list.
+Members, school and short name are public wherever the contest's board is
+public: on its scoreboard and on the broadcast feeds overlays read. Only
+people who manage the contest ever see the pronunciation.
 
 ## Self-registration
 

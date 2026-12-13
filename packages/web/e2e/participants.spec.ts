@@ -247,9 +247,20 @@ test('a team’s school, short name and pronunciation are edited from the list',
     saved = route.request().postDataJSON();
     return route.fulfill({ json: {} });
   });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/contests/1?manage=participants');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Tsinghua University (THU-1)')).toBeVisible();
+  // The school sits under the name, so the roster fits a laptop's width.
+  expect(
+    await dialog.evaluate((root) =>
+      [root, ...root.querySelectorAll('*')].some(
+        (el) =>
+          el.scrollWidth > el.clientWidth + 1 &&
+          ['auto', 'scroll'].includes(getComputedStyle(el).overflowX),
+      ),
+    ),
+  ).toBe(false);
 
   await dialog
     .getByRole('button', { name: 'Edit the school and names of team_1' })

@@ -1002,6 +1002,7 @@
 'admin.participants.saveMembers' = "Save members"
 'admin.participants.membersSaveError' = "Could not save the members."
 'admin.participants.organization' = "School"
+'admin.participants.nameAndSchool' = "Display name and school"
 'admin.participants.shortName' = "Short name"
 'admin.participants.pronunciation' = "Pronunciation"
 'admin.participants.profileValue' = "{organization} ({shortName})"

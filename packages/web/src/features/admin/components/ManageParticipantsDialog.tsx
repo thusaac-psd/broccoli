@@ -339,16 +339,23 @@ function EnrolledTab({
     },
     {
       accessorKey: 'display_name',
-      header: t('auth.displayName'),
+      header: t('admin.participants.nameAndSchool'),
+      // The team's name, and under it where it comes from: one column, so
+      // the roster fits a laptop without scrolling sideways.
       cell: ({ row }) => (
-        <span
-          className="block truncate text-muted-foreground"
-          title={
-            row.original.is_deleted ? undefined : row.original.display_name
-          }
-        >
-          {row.original.is_deleted ? '—' : row.original.display_name}
-        </span>
+        <div className="min-w-0">
+          <span
+            className="block truncate text-muted-foreground"
+            title={
+              row.original.is_deleted ? undefined : row.original.display_name
+            }
+          >
+            {row.original.is_deleted ? '—' : row.original.display_name}
+          </span>
+          {row.original.is_deleted ? null : (
+            <ProfileCell contestId={contest.id} participant={row.original} />
+          )}
+        </div>
       ),
     },
     {
@@ -365,14 +372,6 @@ function EnrolledTab({
       size: 160,
       cell: ({ row }) => (
         <MembersCell contestId={contest.id} participant={row.original} />
-      ),
-    },
-    {
-      id: 'organization',
-      header: t('admin.participants.organization'),
-      size: 176,
-      cell: ({ row }) => (
-        <ProfileCell contestId={contest.id} participant={row.original} />
       ),
     },
     {
@@ -943,6 +942,7 @@ function ProfileCell({
       label={label}
       title={label}
       saveLabel={t('admin.participants.saveProfile')}
+      className="h-6 text-xs"
       open={editing}
       onOpenChange={openChange}
       saving={saving}
