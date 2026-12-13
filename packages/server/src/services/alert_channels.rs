@@ -250,7 +250,7 @@ fn texts_for(state: &AppState, locale: &str) -> impl Fn(&str) -> Option<String> 
 /// under the questions and reports alerts, what arrived: the text itself as
 /// a quote, the only quote in the message, over who sent it, each linked
 /// from `site` when it is known. The questions alert says how long the
-/// oldest has waited only once that is worth saying ([`WAIT_SHOWN_SECS`]).
+/// oldest has waited only once that is worth saying (`WAIT_SHOWN_SECS`).
 pub fn markdown(
     texts: &dyn Fn(&str) -> Option<String>,
     alerts: &[&OpsAlert],
