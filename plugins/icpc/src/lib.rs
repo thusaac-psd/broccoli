@@ -1600,7 +1600,7 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         .iter()
         .map(|p| (p.identity.user_id, &p.identity))
         .collect();
-    let feed = run_feed(
+    let mut feed = run_feed(
         &submissions,
         fview.freeze_start_ms,
         &first_solvers,
@@ -1608,6 +1608,11 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         &labels,
         RUN_FEED_LENGTH,
     );
+    // A disqualified team's runs stay on the feed, marked, as its row stays
+    // on the board.
+    for run in &mut feed.runs {
+        run.disqualified = disqualified.contains(&run.user_id);
+    }
 
     Ok(PluginHttpResponse {
         status: 200,

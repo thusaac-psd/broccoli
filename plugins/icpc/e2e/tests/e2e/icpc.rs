@@ -2850,6 +2850,39 @@ async fn a_disqualified_team_is_shown_unranked_and_counted_nowhere() {
         res.text
     );
 
+    // The run feed keeps the copier's run, marked, and leaves the honest
+    // team's unmarked.
+    let res = app
+        .get_with_token(
+            &format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/runs"),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let runs = res.body["runs"].as_array().expect("runs");
+    let run_of = |name: &str| {
+        runs.iter()
+            .find(|r| r["username"] == name)
+            .unwrap_or_else(|| panic!("{name}'s run: {}", res.text))
+    };
+    assert_eq!(
+        run_of("icpc_dq_copier")["disqualified"],
+        true,
+        "{}",
+        res.text
+    );
+    assert!(
+        run_of("icpc_dq_honest").get("disqualified").is_none(),
+        "{}",
+        res.text
+    );
+    assert_eq!(
+        run_of("icpc_dq_honest")["first_solve"],
+        true,
+        "{}",
+        res.text
+    );
+
     // Reinstated, the copier ranks first again.
     let res = app
         .post_with_token(

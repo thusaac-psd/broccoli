@@ -46,6 +46,7 @@ sidebar_position: 3
 | `verdict` | string，可选 | 评测结果，出现在显示评测结果的比赛的已评测提交上。 |
 | `score` | number，可选 | 这次提交计入后该题在排行榜上的分数，出现在按题目计分的比赛的已评测提交上。 |
 | `first_solve` | bool，可选 | 该提交是这道题的一血。为 false 时省略。 |
+| `disqualified` | bool，可选 | 该选手已被取消资格：提交照常显示并加以标记，不计入榜单。为 false 时省略。 |
 
 `pending` 的提交从不带有 `accepted`、`verdict`、`score` 或 `first_solve`，所以叠加层照提交所带的字段绘制，就不会显示排行榜隐藏的结果。
 
@@ -72,6 +73,7 @@ let feed = RunFeed {
         verdict: Some(Verdict::Accepted),
         score: None,
         first_solve: true,
+        disqualified: false,
     }],
 };
 Ok(PluginHttpResponse {

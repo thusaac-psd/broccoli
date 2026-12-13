@@ -538,6 +538,7 @@ pub fn run_feed(
                 score: None,
                 first_solve: first_solve_runs.get(&row.problem_id)
                     == Some(&(row.elapsed_ms, row.submission_id)),
+                disqualified: false,
             }
         })
         .collect();

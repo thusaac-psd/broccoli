@@ -216,6 +216,7 @@ pub(crate) fn run_feed(
                 verdict: None,
                 score: cell.map(|(score, _)| score),
                 first_solve: false,
+                disqualified: false,
             }
         })
         .collect();

@@ -54,6 +54,7 @@ not see, is left out of the JSON, never sent as `null`.
 | `verdict` | string, optional | The judged verdict, on a judged run of a contest that shows one. |
 | `score` | number, optional | The problem's score on the board once this run counted, on a judged run of a contest that scores problems. |
 | `first_solve` | bool, optional | The run is the problem's first solve. Left out when false. |
+| `disqualified` | bool, optional | The contestant stands disqualified: the run is shown, marked, and counts for nothing on the board. Left out when false. |
 
 A pending run never carries `accepted`, `verdict`, `score` or `first_solve`,
 so an overlay that draws whatever the run carries never shows a result the
@@ -82,6 +83,7 @@ let feed = RunFeed {
         verdict: Some(Verdict::Accepted),
         score: None,
         first_solve: true,
+        disqualified: false,
     }],
 };
 Ok(PluginHttpResponse {

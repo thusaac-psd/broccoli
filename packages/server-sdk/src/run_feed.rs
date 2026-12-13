@@ -63,6 +63,10 @@ pub struct FeedRun {
     /// The run is the problem's first solve in the contest.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub first_solve: bool,
+    /// The contestant stands disqualified: the run is shown, marked, and
+    /// counts for nothing on the board.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disqualified: bool,
 }
 
 #[cfg(test)]
@@ -86,6 +90,7 @@ mod tests {
             verdict: None,
             score: None,
             first_solve: false,
+            disqualified: false,
         };
         let feed = RunFeed {
             held_back: true,
@@ -107,6 +112,7 @@ mod tests {
             accepted: Some(true),
             verdict: Some(Verdict::Accepted),
             first_solve: true,
+            disqualified: true,
             ..run
         };
         let value = serde_json::to_value(&judged).unwrap();
@@ -114,6 +120,7 @@ mod tests {
         assert_eq!(value["accepted"], true);
         assert_eq!(value["verdict"], "Accepted");
         assert_eq!(value["first_solve"], true);
+        assert_eq!(value["disqualified"], true);
         assert!(value.get("score").is_none());
         let back: FeedRun = serde_json::from_value(value).unwrap();
         assert_eq!(back, judged);
