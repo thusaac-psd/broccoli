@@ -10,6 +10,8 @@ broccoli_server_sdk::refusal_codes! {
         /// A cell's tries are shown to organizers, and to viewers who are
         /// no contestant while the contest publishes its results.
         TriesHidden = "TRIES_HIDDEN",
+        /// The run feed is shown to whoever may open a cell's tries.
+        RunsHidden = "RUNS_HIDDEN",
         /// The team or the problem a cell names is not on the board.
         NotOnBoard = "NOT_ON_BOARD",
     }

@@ -418,8 +418,10 @@ impl<A: Kept> SharedReads<A> {
         let Some(generation) = generation else {
             return compute().await.map_err(Unserved::Failed);
         };
+        let live = request.contest.as_ref().map(|c| live_owner(plugin, c.id));
+        let owners: Vec<&str> = std::iter::once(plugin).chain(live.as_deref()).collect();
         self.get_or_compute_keyed(
-            plugin,
+            &owners,
             key(plugin, handler, request),
             max_age,
             generation,
@@ -429,7 +431,7 @@ impl<A: Kept> SharedReads<A> {
         .await
     }
 
-    /// The answer kept under `key`, owned by `owner` (whose
+    /// The answer kept under `key`, owned by each of `owners` (whose
     /// [`Self::forget`] retires it): the cached one while it is younger
     /// than `max_age` and from generation `generation`, else what `compute`
     /// answers, cached unless it is an error, with the same one computation
@@ -437,7 +439,7 @@ impl<A: Kept> SharedReads<A> {
     /// whether those callers are served the aged answer meanwhile.
     pub async fn get_or_compute_keyed<E: Failure, F>(
         &self,
-        owner: &str,
+        owners: &[&str],
         key: [u8; 32],
         max_age: Duration,
         generation: u64,
@@ -448,7 +450,9 @@ impl<A: Kept> SharedReads<A> {
         F: AsyncFnOnce() -> Result<A, E>,
     {
         let slot = self.slot(key);
-        let epoch = self.write_epoch(owner);
+        // Every owner's count only grows, so their sum changes exactly when
+        // one of them is forgotten.
+        let epoch = owners.iter().map(|owner| self.write_epoch(owner)).sum();
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
         }
@@ -647,6 +651,42 @@ impl SharedReads<Answer> {
                     && matches!(c.answer, Answer::Shared { .. })
             })
             .map(|c| (c.answer.clone(), now.saturating_duration_since(c.computed)))
+    }
+}
+
+/// What a plugin's live event in contest `contest_id` retires
+/// ([`SharedReads::forget`]): the plugin's shared answers about that contest,
+/// and nothing else of the plugin's (its answers about other contests, its
+/// visibility answers). A plugin announces an event when what its pages show
+/// has changed, so a page that hears it reads the change at once, never a
+/// copy made before it. Every replica hears every event
+/// ([`forget_on_live_events`]).
+pub fn live_owner(plugin: &str, contest_id: i32) -> String {
+    format!("{plugin}#live:{contest_id}")
+}
+
+/// Forget, as each event arrives, the shared answers a plugin's live event
+/// retires ([`live_owner`]): `<plugin>.<name>` in a contest retires the
+/// plugin's answers about that contest on this replica. Runs for as long as
+/// the server does.
+pub async fn forget_on_live_events(
+    mut signals: tokio::sync::broadcast::Receiver<crate::services::live_events::Signal>,
+    reads: SharedReads,
+) {
+    use crate::services::live_events::Signal;
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match signals.recv().await {
+            Ok(Signal::Event(delivered)) => {
+                if let Some((plugin, _)) = delivered.event.topic.split_once('.') {
+                    reads.forget(&live_owner(plugin, delivered.event.contest_id));
+                }
+            }
+            // Events may have been missed: any answer may predate one.
+            Ok(Signal::Reset) | Err(RecvError::Lagged(_)) => reads.clear(),
+            Ok(_) => {}
+            Err(RecvError::Closed) => return,
+        }
     }
 }
 
@@ -903,6 +943,73 @@ mod tests {
         assert_eq!(read("plugin-b").await, b);
     }
 
+    /// A plugin's live event in a contest retires the plugin's answers
+    /// about that contest, and none about another contest or of another
+    /// plugin.
+    #[tokio::test]
+    async fn a_live_event_forgets_the_plugins_answers_about_its_contest_alone() {
+        let reads: SharedReads = SharedReads::default();
+        let in_contest = |id: i32| {
+            let mut request = full_request(None);
+            request.contest = Some(broccoli_server_sdk::types::RouteContest {
+                id,
+                contest_type: None,
+                is_public: true,
+                phase: broccoli_server_sdk::types::ContestPhase::Running,
+                participant: false,
+                broadcast: false,
+            });
+            shared_request(&request, &[])
+        };
+        let (seven, eight) = (in_contest(7), in_contest(8));
+        let calls = AtomicUsize::new(0);
+        let read = |plugin: &'static str, request: &PluginHttpRequest| {
+            let (reads, request, calls) = (&reads, request.clone(), &calls);
+            async move {
+                reads
+                    .get_or_compute::<(), _>(
+                        plugin,
+                        "h",
+                        &request,
+                        Duration::from_secs(60),
+                        Some(0),
+                        async || {
+                            Ok(Answer::shared(
+                                200,
+                                format!("{}", calls.fetch_add(1, Ordering::SeqCst)).into_bytes(),
+                            ))
+                        },
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let a7 = read("plugin-a", &seven).await;
+        let a8 = read("plugin-a", &eight).await;
+        let b7 = read("plugin-b", &seven).await;
+
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        let forgetting = tokio::spawn(forget_on_live_events(rx, reads.clone()));
+        tx.send(crate::services::live_events::Signal::Event(
+            std::sync::Arc::new(crate::services::live_events::Delivered {
+                id: crate::services::live_events::EntryId::parse("1-0").unwrap(),
+                event: crate::services::live_events::LiveEvent {
+                    topic: "plugin-a.board".into(),
+                    contest_id: 7,
+                    audience: crate::services::live_events::Audience::Contest,
+                    subject: None,
+                },
+            }),
+        ))
+        .unwrap();
+        drop(tx);
+        forgetting.await.unwrap();
+
+        assert_ne!(read("plugin-a", &seven).await, a7);
+        assert_eq!(read("plugin-a", &eight).await, a8);
+        assert_eq!(read("plugin-b", &seven).await, b7);
+    }
+
     /// While an answer that has only aged out is recomputed, every other
     /// request gets it as it was, at once; an answer a config change made
     /// out of date is never served so: requests wait for the new one.
@@ -975,7 +1082,7 @@ mod tests {
             tokio::spawn(async move {
                 reads
                     .get_or_compute_keyed::<(), _>(
-                        "owner",
+                        &["owner"],
                         [7; 32],
                         Duration::from_secs(2),
                         0,

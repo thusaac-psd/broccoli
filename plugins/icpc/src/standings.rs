@@ -430,34 +430,112 @@ pub fn cell_attempts(
     let mut solved = false;
     rows.into_iter()
         .map(|row| {
-            let minute = row.elapsed_ms.max(0).div_euclid(60_000) as i32;
-            if !counts_as_live(row, freeze_start_ms) || row.awaits_result() {
-                return Attempt {
-                    minute,
-                    result: AttemptResult::Pending,
-                    verdict: None,
-                    counts: false,
-                    submission_id: row.submission_id,
-                };
-            }
-            let verdict = row
-                .verdict
-                .clone()
-                .or_else(|| is_compile_error(row).then_some(Verdict::CompileError))
-                .or_else(|| (row.status == "SystemError").then_some(Verdict::SystemError));
-            let accepted = row.verdict == Some(Verdict::Accepted);
-            let counts = !solved && (accepted || is_penalty_attempt(row, count_compile_error));
-            solved |= accepted;
+            let (result, verdict) = shown_result(row, freeze_start_ms);
+            let counts = match result {
+                AttemptResult::Pending => false,
+                AttemptResult::Accepted => !solved,
+                AttemptResult::Rejected => !solved && is_penalty_attempt(row, count_compile_error),
+            };
+            solved |= result == AttemptResult::Accepted;
             Attempt {
-                minute,
-                result: if accepted {
-                    AttemptResult::Accepted
-                } else {
-                    AttemptResult::Rejected
-                },
+                minute: contest_minute(row),
+                result,
                 verdict,
                 counts,
                 submission_id: row.submission_id,
+            }
+        })
+        .collect()
+}
+
+/// The minute a submission was made in, on its team's own clock.
+fn contest_minute(row: &StandingsSubmission) -> i32 {
+    row.elapsed_ms.max(0).div_euclid(60_000) as i32
+}
+
+/// What a board split at `freeze_start_ms` shows of one submission: pending
+/// with no verdict when it was made at or after the split or is still being
+/// judged, else its result and verdict. The one rule both a cell's tries and
+/// the run feed draw, so neither tells more than the cell's "?".
+fn shown_result(
+    row: &StandingsSubmission,
+    freeze_start_ms: i64,
+) -> (AttemptResult, Option<Verdict>) {
+    if !counts_as_live(row, freeze_start_ms) || row.awaits_result() {
+        return (AttemptResult::Pending, None);
+    }
+    let verdict = row
+        .verdict
+        .clone()
+        .or_else(|| is_compile_error(row).then_some(Verdict::CompileError))
+        .or_else(|| (row.status == "SystemError").then_some(Verdict::SystemError));
+    if row.verdict == Some(Verdict::Accepted) {
+        (AttemptResult::Accepted, verdict)
+    } else {
+        (AttemptResult::Rejected, verdict)
+    }
+}
+
+/// One run in the contest's run feed, as a board split at the same freeze
+/// shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    /// The submission's id: a key to tell one run from another as its
+    /// result arrives, never a page to open.
+    pub id: i32,
+    pub user_id: i32,
+    pub problem_id: i32,
+    /// The contest minute it was made in, on the team's own clock.
+    pub minute: i32,
+    pub result: AttemptResult,
+    /// The judged verdict; absent while the result is pending.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    /// The run is the problem's first solve, as the board's balloon marks it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub first_solve: bool,
+}
+
+/// The `limit` latest runs of every team, latest first, each shown as a
+/// board split at `freeze_start_ms` shows it ([`shown_result`]): a run made
+/// in the freeze stays pending, whatever its result, until the board is
+/// revealed. `first_solvers` is the board's ([`compute_first_solvers`]):
+/// the first solver's earliest accepted run on the problem is its first
+/// solve.
+pub fn recent_runs(
+    submissions: &[StandingsSubmission],
+    freeze_start_ms: i64,
+    first_solvers: &HashMap<i32, i32>,
+    limit: usize,
+) -> Vec<Run> {
+    let mut first_solve_runs: HashMap<i32, (i64, i32)> = HashMap::new();
+    for row in submissions {
+        if first_solvers.get(&row.problem_id) != Some(&row.user_id)
+            || shown_result(row, freeze_start_ms).0 != AttemptResult::Accepted
+        {
+            continue;
+        }
+        let at = (row.elapsed_ms, row.submission_id);
+        first_solve_runs
+            .entry(row.problem_id)
+            .and_modify(|first| *first = (*first).min(at))
+            .or_insert(at);
+    }
+    let mut rows: Vec<&StandingsSubmission> = submissions.iter().collect();
+    rows.sort_by_key(|row| std::cmp::Reverse((row.elapsed_ms, row.submission_id)));
+    rows.into_iter()
+        .take(limit)
+        .map(|row| {
+            let (result, verdict) = shown_result(row, freeze_start_ms);
+            Run {
+                id: row.submission_id,
+                user_id: row.user_id,
+                problem_id: row.problem_id,
+                minute: contest_minute(row),
+                result,
+                verdict,
+                first_solve: first_solve_runs.get(&row.problem_id)
+                    == Some(&(row.elapsed_ms, row.submission_id)),
             }
         })
         .collect()
@@ -500,6 +578,103 @@ mod tests {
             status: "Judged".into(),
             elapsed_ms: minute * 60_000,
         }
+    }
+
+    fn by(user_id: i32, problem_id: i32, row: StandingsSubmission) -> StandingsSubmission {
+        StandingsSubmission {
+            user_id,
+            problem_id,
+            ..row
+        }
+    }
+
+    fn feed(runs: &[Run]) -> Vec<(i32, AttemptResult, Option<Verdict>, bool)> {
+        runs.iter()
+            .map(|r| (r.id, r.result, r.verdict.clone(), r.first_solve))
+            .collect()
+    }
+
+    /// The feed is latest first, and a run made in the freeze shows pending
+    /// with no verdict, a solve as much as a wrong answer, so a frozen board's
+    /// feed never tells more than its cells' "?".
+    #[test]
+    fn the_run_feed_hides_every_result_made_in_the_freeze() {
+        let judging = StandingsSubmission {
+            status: "Running".into(),
+            verdict: None,
+            ..tried(4, 100, Verdict::WrongAnswer)
+        };
+        let subs = vec![
+            by(1, 10, tried(1, 10, Verdict::WrongAnswer)),
+            by(2, 10, tried(2, 20, Verdict::Accepted)),
+            by(1, 10, tried(3, 30, Verdict::Accepted)),
+            by(3, 11, judging),
+            by(3, 11, tried(5, 250, Verdict::Accepted)),
+            by(1, 11, tried(6, 260, Verdict::WrongAnswer)),
+        ];
+        let freeze = 240 * 60_000;
+        let first = compute_first_solvers(&subs, freeze, i64::MAX, false, false);
+        let runs = recent_runs(&subs, freeze, &first, 100);
+        assert_eq!(
+            feed(&runs),
+            vec![
+                (6, AttemptResult::Pending, None, false),
+                (5, AttemptResult::Pending, None, false),
+                (4, AttemptResult::Pending, None, false),
+                (3, AttemptResult::Accepted, Some(Verdict::Accepted), false),
+                (2, AttemptResult::Accepted, Some(Verdict::Accepted), true),
+                (
+                    1,
+                    AttemptResult::Rejected,
+                    Some(Verdict::WrongAnswer),
+                    false
+                ),
+            ]
+        );
+        assert_eq!(
+            (runs[0].minute, runs[0].user_id, runs[0].problem_id),
+            (260, 1, 11)
+        );
+
+        // Revealed, the freeze's results show, and the solve in it is the
+        // problem's first.
+        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
+        let runs = recent_runs(&subs, i64::MAX, &first, 3);
+        assert_eq!(
+            feed(&runs),
+            vec![
+                (
+                    6,
+                    AttemptResult::Rejected,
+                    Some(Verdict::WrongAnswer),
+                    false
+                ),
+                (5, AttemptResult::Accepted, Some(Verdict::Accepted), true),
+                (4, AttemptResult::Pending, None, false),
+            ]
+        );
+    }
+
+    /// Only the first solver's earliest solve carries the balloon: a second
+    /// accepted run of the same team does not.
+    #[test]
+    fn a_first_solve_is_marked_on_one_run() {
+        let subs = vec![
+            tried(1, 10, Verdict::Accepted),
+            tried(2, 12, Verdict::Accepted),
+        ];
+        let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
+        let marked: Vec<i32> = recent_runs(&subs, i64::MAX, &first, 10)
+            .iter()
+            .filter(|r| r.first_solve)
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(marked, vec![1]);
+        assert!(
+            recent_runs(&subs, i64::MAX, &HashMap::new(), 10)
+                .iter()
+                .all(|r| !r.first_solve)
+        );
     }
 
     fn results(attempts: &[Attempt]) -> Vec<(i32, AttemptResult, bool)> {

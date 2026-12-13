@@ -133,7 +133,9 @@ pub struct LiveEvent {
 #[derive(Debug, Clone, Copy)]
 pub struct Listener {
     pub contest_id: i32,
-    pub user_id: i32,
+    /// The viewer; `None` for a broadcast key, which is no user and hears
+    /// only what the whole contest hears.
+    pub user_id: Option<i32>,
     pub staff: bool,
 }
 
@@ -144,7 +146,7 @@ impl Listener {
             && match event.audience {
                 Audience::Contest => true,
                 Audience::Staff => self.staff,
-                Audience::User { user_id } => user_id == self.user_id,
+                Audience::User { user_id } => self.user_id == Some(user_id),
             }
     }
 }
@@ -796,14 +798,22 @@ mod tests {
     fn a_viewer_hears_only_its_contest_and_its_audience() {
         let contestant = Listener {
             contest_id: 7,
-            user_id: 3,
+            user_id: Some(3),
             staff: false,
         };
         let staff = Listener {
             staff: true,
-            user_id: 9,
+            user_id: Some(9),
             ..contestant
         };
+        // A broadcast key: no user, not staff.
+        let broadcast = Listener {
+            user_id: None,
+            ..contestant
+        };
+        assert!(broadcast.hears(&event(Audience::Contest)));
+        assert!(!broadcast.hears(&event(Audience::Staff)));
+        assert!(!broadcast.hears(&event(Audience::User { user_id: 3 })));
         assert!(contestant.hears(&event(Audience::Contest)));
         assert!(!contestant.hears(&event(Audience::Staff)));
         assert!(staff.hears(&event(Audience::Staff)));

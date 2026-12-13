@@ -28,6 +28,13 @@ topic = "after_judging"
 function = "announce_board"
 mode = "notify"
 
+# And as each submission arrives: the board shows it pending, and the run
+# feed shows a new run.
+[[server.hooks]]
+topic = "after_submission"
+function = "announce_submission"
+mode = "notify"
+
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/icpc/contests/{contest_id}/standings"
@@ -60,6 +67,19 @@ contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_attempts"
 access = "spectator"
+
+# The contest's latest runs, latest first, each as the board shows it: on a
+# frozen board a run made in the freeze stays pending until the reveal. Open
+# to whoever may open a cell's tries; every viewer of one class shares one
+# answer, as the board's.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/runs"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_runs"
+access = "spectator"
+shared = { max_age_ms = 2000 }
 
 [[server.routes]]
 method = "GET"

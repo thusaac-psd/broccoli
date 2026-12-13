@@ -1094,6 +1094,10 @@ impl TestApp {
                 .worker_slots
                 .observe(&[worker_heartbeat(common::worker::Intake::Accepting)], 1);
         }
+        tokio::spawn(server::services::shared_reads::forget_on_live_events(
+            state.live.subscribe(),
+            state.shared_reads.clone(),
+        ));
         let dispatcher = options.start_dispatcher.then(|| {
             server::dispatcher::Dispatcher::spawn(server::dispatcher::DispatcherDeps {
                 state: state.clone(),

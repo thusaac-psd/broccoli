@@ -1162,6 +1162,10 @@ impl E2eTestApp {
         });
 
         let mut result_consumer_handle_opt = None;
+        tokio::spawn(server::services::shared_reads::forget_on_live_events(
+            state.live.subscribe(),
+            state.shared_reads.clone(),
+        ));
         let mut claim_cancel_opt = None;
         let mut claim_handle_opt = None;
         let mut worker_handles = Vec::new();

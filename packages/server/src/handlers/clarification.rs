@@ -463,7 +463,7 @@ async fn public_threads(
     state
         .clarification_reads
         .get_or_compute_keyed(
-            &public_threads_owner(contest_id),
+            &[&public_threads_owner(contest_id)],
             key,
             PUBLIC_THREADS_MAX_AGE,
             // No plugin configuration shapes what rule 10 shows.
