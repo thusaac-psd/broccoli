@@ -589,7 +589,10 @@ fn build_frontend(dev: &ResolvedDevConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn package_plugin(plugin_dir: &Path, manifest: &PluginManifest) -> anyhow::Result<Vec<u8>> {
+pub(super) fn package_plugin(
+    plugin_dir: &Path,
+    manifest: &PluginManifest,
+) -> anyhow::Result<Vec<u8>> {
     let plugin_id = plugin_dir
         .file_name()
         .and_then(|n| n.to_str())
@@ -668,7 +671,7 @@ fn fingerprint_bytes(bytes: &[u8]) -> u64 {
     hasher.finish()
 }
 
-fn upload_plugin(
+pub(super) fn upload_plugin(
     archive: &[u8],
     client: &Client,
     last_uploaded_archive_fingerprint: &mut Option<u64>,

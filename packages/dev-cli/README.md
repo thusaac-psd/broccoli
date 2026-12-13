@@ -29,6 +29,7 @@ The CLI currently covers four jobs:
 - Scaffold a new plugin directory with backend, frontend, or full templates.
 - Build a plugin's backend WASM and frontend bundle from `plugin.toml`.
 - Watch a plugin directory, rebuild on changes, and upload the result.
+- Build a plugin once and publish it to a running server.
 
 ## Commands
 
@@ -158,6 +159,28 @@ frontend_dev_cmd = "pnpm dev"
 ```
 
 Built-in ignores are always active for `target/`, `.git/`, and `node_modules/`.
+
+### `broccoli-dev plugin publish`
+
+Builds a plugin once (release WASM and frontend) and publishes it to a server:
+every server replica loads it within a few seconds, with no restart. It is the
+hotfix path for a change that touches only a plugin.
+
+```bash
+broccoli-dev plugin publish plugins/ioi --server https://judge.example.org --token <TOKEN>
+```
+
+The token needs the `plugin:manage` permission. Like `watch`, it states what it
+replaces, as the server reports it, so it never replaces a change made
+meanwhile. An uploaded plugin takes precedence over the copy bundled with the
+servers until the upload is removed on the admin Plugins page.
+
+Useful flags:
+
+- `--no-build` publishes the files already built, for example CI's plugin
+  assets, and refuses a plugin whose WASM module is missing.
+- `--out <FILE>` writes the archive to a file and publishes nothing, to upload
+  it later or from another machine.
 
 ## Typical workflow
 
