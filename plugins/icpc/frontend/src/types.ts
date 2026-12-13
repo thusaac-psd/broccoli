@@ -19,6 +19,11 @@ export interface ProblemCell {
   pending?: number;
 }
 
+export interface ProblemStat {
+  solved: number;
+  attempted: number;
+}
+
 export interface StandingsEntry extends UserDisplayIdentity {
   /** `null` when the board shows only the viewer's own row. */
   rank: number | null;
@@ -48,6 +53,13 @@ export interface StandingsResponse extends ScoreboardPageBody<StandingsEntry> {
   problem_labels: string[];
   /** False when `rows` holds only the viewer's own row, or nothing. */
   full_board: boolean;
+  /**
+   * Per problem label, the teams that solved it and the teams that tried it,
+   * over the whole board as this viewer sees it (a frozen board counts its
+   * frozen tries as tries, not solves). Absent on a board of the viewer's
+   * own row only, and from a server that predates it.
+   */
+  problem_stats?: Record<string, ProblemStat> | null;
   /** The page's rows, in board order. */
   rows: StandingsEntry[];
 }

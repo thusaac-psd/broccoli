@@ -70,6 +70,39 @@ test('a signed-out visitor reads a public ranking', async ({ page }) => {
   await expect(page.getByText(NO_SCOREBOARD)).toHaveCount(0);
 });
 
+test("the board counts each problem's solved and attempted teams", async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await page.goto('/contests/1/rankings');
+  const summary = page.getByRole('row', { name: /Solved \/ tried/ });
+  await expect(summary).toBeVisible();
+  await expect(summary.getByRole('cell')).toHaveText(['1/1', '0/1', '0/1']);
+  await expect(
+    summary.getByTitle('A: 1 teams solved, 1 teams tried'),
+  ).toBeVisible();
+});
+
+test('a board without problem counts draws no summary row', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  // A server from before the counts: the board answers without them.
+  await page.route(`${ICPC}/standings?**`, async (route) => {
+    const body = (await STANDINGS[2](new URL(route.request().url()))) as Record<
+      string,
+      unknown
+    >;
+    delete body.problem_stats;
+    await route.fulfill({ json: body });
+  });
+  await page.goto('/contests/1/rankings');
+  await expect(page.getByRole('cell', { name: 'Alice' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /Solved \/ tried/ })).toHaveCount(
+    0,
+  );
+});
+
 test('a contest whose results are not public says so', async ({ page }) => {
   await mockApi(page, 'guest', { plugins: ['icpc'], contestType: 'icpc' });
   await page.goto('/public/contests/2/ranking');
