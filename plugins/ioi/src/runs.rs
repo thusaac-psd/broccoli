@@ -1,50 +1,77 @@
 //! The contest's run feed: its latest runs, latest first, for an overlay's
-//! "latest runs" ticker. A run shows its score only as the scoreboard the
-//! same viewer reads shows it ([`BoardView`]): the problem's score on the
-//! board once the run counted, never the run's own score, which the board
-//! never shows (a run below the contestant's best leaves the board as it was).
+//! "latest runs" ticker, in the run-feed shape every contest plugin serves
+//! (`broccoli_server_sdk::run_feed`). A run shows its score only as the
+//! scoreboard the same viewer reads shows it ([`BoardView`]): the problem's
+//! score on the board once the run counted, never the run's own score, which
+//! the board never shows (a run below the contestant's best leaves the board
+//! as it was).
+//!
+//! Its cost is bounded by the feed's length, not the contest's size: it reads
+//! the latest runs first, then only the history of the cells those runs
+//! touch, through the board's own rule for which runs a cell reads
+//! (`scoreboard::counted_runs_sql`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use broccoli_server_sdk::types::TestCaseRow;
-use serde::{Deserialize, Serialize};
+use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
+use broccoli_server_sdk::types::{ParticipantTime, TestCaseRow, UserIdentity};
+use serde::Deserialize;
 
 use crate::case_ratios::CaseRatios;
 use crate::config::{SubtaskDef, round_score};
-use crate::scoreboard::BoardView;
+use crate::scoreboard::{BoardView, SCORE_EPSILON};
 use crate::scoring::{score_best_tokened_or_last, score_max_submission};
 
 #[cfg(target_arch = "wasm32")]
 use broccoli_server_sdk::prelude::*;
 
-/// One contest submission as the feed reads it: when it was made, whether it
-/// holds its standing result, and what its current judgement scored.
+/// One of the contest's latest runs, as the feed lists it.
 #[derive(Debug, Clone, Deserialize)]
-pub(crate) struct RunRow {
+pub(crate) struct LatestRun {
     pub(crate) id: i32,
-    pub(crate) user_id: i32,
     pub(crate) problem_id: i32,
     /// When it was made, in epoch ms.
     pub(crate) created_ms: i64,
     /// It holds its standing result (`contest::standing_result`).
     pub(crate) standing: bool,
-    /// Its current judgement is of the submission's current epoch.
-    pub(crate) epoch_current: bool,
-    /// The current judgement's score.
-    pub(crate) score: Option<f64>,
-    /// The current judgement's case ratios, read only for sum-best-subtask
-    /// scoring.
-    pub(crate) ratios: Option<CaseRatios>,
+    #[serde(flatten)]
+    pub(crate) who: UserIdentity,
+    /// Its contestant's own time (`contest::participant_time_sql`), which
+    /// the handler places the run on.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub(crate) participant_time: ParticipantTime,
 }
 
-impl RunRow {
+impl LatestRun {
     fn at(&self) -> (i64, i32) {
         (self.created_ms, self.id)
     }
 }
 
-/// How the board scores a problem's cell from its contestant's runs, by the
-/// contest's scoring mode.
+/// A run a board cell reads (`scoreboard::counted_runs_sql`), with what the
+/// cell's scoring reads of it.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct CountedRun {
+    pub(crate) id: i32,
+    pub(crate) user_id: i32,
+    pub(crate) problem_id: i32,
+    pub(crate) created_ms: i64,
+    /// Its judgement's score.
+    pub(crate) score: f64,
+    /// Its judgement's case ratios, read only for sum-best-subtask scoring.
+    pub(crate) ratios: Option<CaseRatios>,
+    /// The maximum its judgement was scored against (`JUDGED_MAX_SCORE`).
+    pub(crate) max_score: Option<f64>,
+}
+
+impl CountedRun {
+    fn at(&self) -> (i64, i32) {
+        (self.created_ms, self.id)
+    }
+}
+
+/// How the board scores a problem's cell from the runs it reads, by the
+/// contest's scoring mode, with the same arithmetic as the board's loaders.
 pub(crate) enum CellRule<'a> {
     /// The best score of any run.
     MaxSubmission,
@@ -57,24 +84,13 @@ pub(crate) enum CellRule<'a> {
 }
 
 impl CellRule<'_> {
-    /// Whether the board's cell reads `row`, as its loader's query does
-    /// (`scoreboard::load_scoreboard_cells`): only a standing result counts.
-    fn counts(&self, row: &RunRow) -> bool {
-        row.standing
-            && match self {
-                CellRule::MaxSubmission => row.epoch_current && row.score.is_some(),
-                CellRule::SumBestSubtask(_) => row.ratios.is_some(),
-                CellRule::BestTokenedOrLast(_) => row.epoch_current,
-            }
-    }
-
-    /// The cell's score from `runs`, its runs that count, oldest first, by
-    /// the board's scoring. A cell with no run scores 0.
-    fn score(&self, problem_id: i32, runs: &[&RunRow]) -> f64 {
+    /// The cell's score from `runs`, the runs it reads, oldest first. A cell
+    /// with no run scores 0.
+    fn score(&self, problem_id: i32, runs: &[&CountedRun]) -> f64 {
         match self {
-            CellRule::MaxSubmission => runs.iter().fold(0.0, |best, row| {
-                score_max_submission(row.score.unwrap_or(0.0), best)
-            }),
+            CellRule::MaxSubmission => runs
+                .iter()
+                .fold(0.0, |best, row| score_max_submission(row.score, best)),
             CellRule::SumBestSubtask(subtasks) => match subtasks.get(&problem_id) {
                 Some((test_cases, defs)) => crate::score::sum_best_subtask_score(
                     defs,
@@ -87,151 +103,228 @@ impl CellRule<'_> {
                 let tokened_best = runs
                     .iter()
                     .filter(|row| tokened.contains(&row.id))
-                    .map(|row| row.score.unwrap_or(0.0))
+                    .map(|row| row.score)
                     .reduce(f64::max)
                     .unwrap_or(0.0);
-                let last = runs.last().map_or(0.0, |row| row.score.unwrap_or(0.0));
+                let last = runs.last().map_or(0.0, |row| row.score);
                 score_best_tokened_or_last(tokened_best, last)
             }
         }
     }
-}
 
-/// A run's result: still being judged, or holding its standing result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum RunResult {
-    Pending,
-    Scored,
-}
-
-/// One run of the feed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(crate) struct Run {
-    /// The submission's id: a key to tell one run from another as its result
-    /// arrives. It tells nothing of the result, only that the run exists,
-    /// which the feed shows anyway.
-    pub(crate) id: i32,
-    pub(crate) user_id: i32,
-    pub(crate) problem_id: i32,
-    /// When it was made, in whole seconds on its contestant's own contest
-    /// clock, as the board times a score.
-    pub(crate) elapsed_seconds: i64,
-    pub(crate) result: RunResult,
-    /// The problem's score on the board once this run counted. Absent while
-    /// the run is pending, and wherever the viewer's board shows no problem
-    /// score: a feedback level that shows a total alone or nothing, or a
-    /// contestant whose board row shows no score.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) score: Option<f64>,
-}
-
-/// The `limit` latest runs of `rows`, latest first, each with the score the
-/// board `view` shows for its problem once it counted ([`Run::score`]).
-/// `undecided` are the contestants whose board row shows no score.
-pub(crate) fn recent_runs(
-    rows: &[RunRow],
-    rule: &CellRule,
-    view: BoardView,
-    undecided: &BTreeSet<i32>,
-    elapsed_seconds: impl Fn(&RunRow) -> i64,
-    limit: usize,
-) -> Vec<Run> {
-    let mut cells: HashMap<(i32, i32), Vec<&RunRow>> = HashMap::new();
-    if view.shows_problem_scores() {
-        for row in rows.iter().filter(|row| rule.counts(row)) {
-            cells
-                .entry((row.user_id, row.problem_id))
-                .or_default()
-                .push(row);
-        }
-        for runs in cells.values_mut() {
-            runs.sort_by_key(|row| row.at());
-        }
+    /// The maximum the board shows the cell against, as its loaders pick
+    /// it: the one the earliest run holding the cell's `score` was judged
+    /// against, else (and always for the sum of best subtasks, scored now)
+    /// the problem's current maximum, `None` when that is unknown.
+    fn max_score(&self, runs: &[&CountedRun], score: f64, problem_max: Option<f64>) -> Option<f64> {
+        let holds = |row: &&&CountedRun| row.score >= score - SCORE_EPSILON;
+        let holder = match self {
+            CellRule::MaxSubmission => runs.iter().find(holds),
+            CellRule::BestTokenedOrLast(tokened) => {
+                let last = runs.len().checked_sub(1);
+                runs.iter()
+                    .enumerate()
+                    .filter(|(i, row)| tokened.contains(&row.id) || Some(*i) == last)
+                    .map(|(_, row)| row)
+                    .find(holds)
+            }
+            CellRule::SumBestSubtask(_) => None,
+        };
+        holder.and_then(|row| row.max_score).or(problem_max)
     }
-    let mut latest: Vec<&RunRow> = rows.iter().collect();
-    latest.sort_by_key(|row| std::cmp::Reverse(row.at()));
-    latest
+
+    /// Whether the cell's judged maximum may be missing, so the problem's
+    /// current maximum is needed for `run`'s problem.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn needs_problem_max(&self, run: &CountedRun) -> bool {
+        matches!(self, CellRule::SumBestSubtask(_)) || run.max_score.is_none()
+    }
+}
+
+/// What the feed shows of each run, besides its runs.
+pub(crate) struct FeedView<'a> {
+    /// The board the viewer reads.
+    pub(crate) view: BoardView,
+    pub(crate) rule: CellRule<'a>,
+    /// The contestants whose board row shows no score.
+    pub(crate) undecided: &'a BTreeSet<i32>,
+    /// Each problem's current maximum, where a cell may need it.
+    pub(crate) problem_max: &'a HashMap<i32, f64>,
+    /// Each problem's label in the contest.
+    pub(crate) labels: &'a HashMap<i32, String>,
+}
+
+/// The run feed of `latest`, latest first, each run with the score the
+/// board shows for its problem once it counted ([`FeedRun::score`]), from
+/// `counted`, the runs the cells of `latest` read. A run is pending while it
+/// is judged and wherever the viewer's board holds problem scores back
+/// (`held_back`): a feedback level that shows a total alone or nothing.
+pub(crate) fn run_feed(
+    latest: &[LatestRun],
+    counted: &[CountedRun],
+    feed: &FeedView,
+    contest_seconds: impl Fn(&LatestRun) -> i64,
+) -> RunFeed {
+    let held_back = !feed.view.shows_problem_scores();
+    let mut cells: HashMap<(i32, i32), Vec<&CountedRun>> = HashMap::new();
+    for row in counted {
+        cells
+            .entry((row.user_id, row.problem_id))
+            .or_default()
+            .push(row);
+    }
+    for runs in cells.values_mut() {
+        runs.sort_by_key(|row| row.at());
+    }
+    let mut rows: Vec<&LatestRun> = latest.iter().collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.at()));
+    let runs = rows
         .into_iter()
-        .take(limit)
         .map(|row| {
-            let score =
-                (row.standing && view.shows_problem_scores() && !undecided.contains(&row.user_id))
-                    .then(|| {
-                        let runs = cells
-                            .get(&(row.user_id, row.problem_id))
-                            .map_or(&[][..], Vec::as_slice);
-                        let upto = runs.partition_point(|counted| counted.at() <= row.at());
-                        round_score(rule.score(row.problem_id, &runs[..upto]))
-                    });
-            Run {
+            let judged = row.standing && !held_back;
+            let cell = (judged && !feed.undecided.contains(&row.who.user_id)).then(|| {
+                let runs = cells
+                    .get(&(row.who.user_id, row.problem_id))
+                    .map_or(&[][..], Vec::as_slice);
+                let upto = &runs[..runs.partition_point(|counted| counted.at() <= row.at())];
+                let score = round_score(feed.rule.score(row.problem_id, upto));
+                let max = feed
+                    .rule
+                    .max_score(upto, score, feed.problem_max.get(&row.problem_id).copied())
+                    .map(round_score);
+                let accepted = max.map(|max| max > 0.0 && score >= max - SCORE_EPSILON);
+                (score, accepted)
+            });
+            FeedRun {
                 id: row.id,
-                user_id: row.user_id,
+                user_id: row.who.user_id,
+                username: row.who.username.clone(),
+                display_name: row.who.display_label().to_owned(),
                 problem_id: row.problem_id,
-                elapsed_seconds: elapsed_seconds(row),
-                result: if row.standing {
-                    RunResult::Scored
+                label: feed
+                    .labels
+                    .get(&row.problem_id)
+                    .cloned()
+                    .unwrap_or_default(),
+                contest_seconds: contest_seconds(row),
+                status: if judged {
+                    RunStatus::Judged
                 } else {
-                    RunResult::Pending
+                    RunStatus::Pending
                 },
-                score,
+                accepted: cell.and_then(|(_, accepted)| accepted),
+                verdict: None,
+                score: cell.map(|(score, _)| score),
+                first_solve: false,
             }
         })
-        .collect()
+        .collect();
+    RunFeed { held_back, runs }
 }
 
 // -- API: GET /contests/{contest_id}/runs --------------------------------
 
 /// How many runs the feed holds.
 #[cfg(target_arch = "wasm32")]
-const RUN_FEED_LENGTH: usize = 100;
+const RUN_FEED_LENGTH: i64 = 100;
 
-/// Every participant's submission on a contest problem, oldest first.
+/// The contest's `RUN_FEED_LENGTH` latest runs on `problem_ids`, latest
+/// first, each with its contestant's name and own time: one statement. A
+/// removed contestant's runs and staff's stay off, as off the board.
 #[cfg(target_arch = "wasm32")]
-fn load_runs(
+fn load_latest_runs(
     host: &Host,
     contest_id: i32,
     problem_ids: &[i32],
-    with_ratios: bool,
-) -> Result<Vec<RunRow>, SdkError> {
+) -> Result<Vec<LatestRun>, SdkError> {
     if problem_ids.is_empty() {
         return Ok(Vec::new());
     }
     let mut p = Params::new();
     let contest_placeholder = p.bind(contest_id);
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
-    let ratios = if with_ratios {
+    let limit_placeholder = p.bind(RUN_FEED_LENGTH);
+    let sql = format!(
+        "SELECT s.id, s.user_id, s.problem_id, \
+                {created} AS created_ms, \
+                ({standing}) AS standing, \
+                u.username, u.display_name, \
+                {participant_time} AS participant_time \
+         FROM submission s \
+         JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
+         JOIN \"user\" u ON u.id = s.user_id \
+         WHERE s.contest_id = {contest_placeholder} \
+           AND s.problem_id IN ({problems}) \
+         ORDER BY s.created_at DESC, s.id DESC \
+         LIMIT {limit_placeholder}",
+        created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
+        standing = broccoli_server_sdk::contest::standing_result("s"),
+        participant_time = broccoli_server_sdk::contest::participant_time_sql("cu"),
+        problems = problem_placeholders.join(","),
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
+/// Every run the board's cells of `latest` read under `mode`
+/// (`scoreboard::counted_runs_sql`): one statement, over those cells only.
+/// The feed holds the contest's latest runs, so no run of a cell it shows is
+/// newer than the cell's latest run in it: each cell's whole history is the
+/// history up to its runs in the feed.
+#[cfg(target_arch = "wasm32")]
+fn load_counted_runs(
+    host: &Host,
+    contest_id: i32,
+    mode: crate::config::ScoringMode,
+    latest: &[LatestRun],
+) -> Result<Vec<CountedRun>, SdkError> {
+    use crate::case_ratios::JUDGED_MAX_SCORE;
+    use crate::config::ScoringMode;
+
+    let cells: BTreeSet<(i32, i32)> = latest
+        .iter()
+        .map(|row| (row.who.user_id, row.problem_id))
+        .collect();
+    if cells.is_empty() {
+        return Ok(Vec::new());
+    }
+    let users: BTreeSet<i32> = cells.iter().map(|(user_id, _)| *user_id).collect();
+    let problems: BTreeSet<i32> = cells.iter().map(|(_, problem_id)| *problem_id).collect();
+    let mut p = Params::new();
+    let contest_placeholder = p.bind(contest_id);
+    let user_placeholders: Vec<String> = users.iter().map(|id| p.bind(*id)).collect();
+    let problem_placeholders: Vec<String> = problems.iter().map(|id| p.bind(*id)).collect();
+    let cell_placeholders: Vec<String> = cells
+        .iter()
+        .map(|(user_id, problem_id)| format!("({}, {})", p.bind(*user_id), p.bind(*problem_id)))
+        .collect();
+    let ratios = if mode == ScoringMode::SumBestSubtask {
         "cr.ratios"
     } else {
         "NULL::jsonb"
     };
     let sql = format!(
-        // A removed contestant's runs and staff's stay off, as off the board.
         "SELECT s.id, s.user_id, s.problem_id, \
                 {created} AS created_ms, \
-                ({standing}) AS standing, \
-                COALESCE(sj.judge_epoch = s.judge_epoch, FALSE) AS epoch_current, \
-                sj.score AS score, \
-                {ratios} AS ratios \
-         FROM submission s \
-         JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
-         LEFT JOIN submission_judgement sj \
-           ON sj.submission_id = s.id AND sj.is_current = TRUE \
-         LEFT {join_ratios} \
-         WHERE s.contest_id = {contest_placeholder} \
+                COALESCE(sj.score, 0.0) AS score, \
+                {ratios} AS ratios, \
+                {JUDGED_MAX_SCORE} AS max_score \
+         FROM {counted} \
+           AND s.contest_id = {contest_placeholder} \
+           AND s.user_id IN ({users}) \
            AND s.problem_id IN ({problems}) \
-         ORDER BY s.created_at, s.id",
+           AND (s.user_id, s.problem_id) IN ({cells})",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
-        standing = broccoli_server_sdk::contest::standing_result("s"),
-        join_ratios = crate::case_ratios::JOIN_JUDGED_RATIOS,
+        counted = crate::scoreboard::counted_runs_sql(mode),
+        users = user_placeholders.join(","),
         problems = problem_placeholders.join(","),
+        cells = cell_placeholders.join(","),
     );
     host.db.query_with_args(&sql, &p.into_args())
 }
 
 /// The contest's latest runs, latest first, for whoever reads the full
 /// scoreboard: each with its problem's score as that viewer's board shows
-/// it, or none where the board shows none.
+/// it, or pending where the board holds scores back.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn handle_runs(
     host: &Host,
@@ -251,7 +344,9 @@ pub(crate) fn handle_runs(
         config.feedback_level,
     );
     // A viewer whose board holds only their own row, or none, reads no
-    // feed: it would name every contestant who submitted.
+    // feed: it would name every contestant who submitted. With the board
+    // shown to organizers only, that is every viewer but staff, a broadcast
+    // key included, until the contest ends.
     if !view.full {
         return Err(PluginHttpResponse::refuse(
             403,
@@ -263,22 +358,29 @@ pub(crate) fn handle_runs(
 
     let problems = contest::problems(host, contest_id)?;
     let problem_ids: Vec<i32> = problems.iter().map(|p| p.problem_id).collect();
-    let labels: HashMap<i32, &str> = problems
-        .iter()
-        .map(|p| (p.problem_id, p.label.as_str()))
+    let labels: HashMap<i32, String> = problems
+        .into_iter()
+        .map(|p| (p.problem_id, p.label))
         .collect();
-    let participants = crate::api::load_participants(host, contest_id, None)?;
-    let user_ids: Vec<i32> = participants.iter().map(|p| p.user_id).collect();
+    let latest = load_latest_runs(host, contest_id, &problem_ids)?;
 
-    // What the board's cells read, only where the board shows them.
-    let scores = view.shows_problem_scores();
+    // What the board's cells read, only where the board shows them, and only
+    // for the cells, contestants and problems of the latest runs.
+    let scores = view.shows_problem_scores() && !latest.is_empty();
+    let touched_problems: BTreeSet<i32> = latest.iter().map(|row| row.problem_id).collect();
+    let touched_users: Vec<i32> = latest
+        .iter()
+        .map(|row| row.who.user_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let mut subtasks = HashMap::new();
     let mut tokened = HashSet::new();
     let mut undecided = BTreeSet::new();
     if scores {
         match config.scoring_mode {
             ScoringMode::SumBestSubtask => {
-                for &problem_id in &problem_ids {
+                for &problem_id in &touched_problems {
                     let task_config = crate::load_task_config(host, contest_id, problem_id)?;
                     subtasks.insert(
                         problem_id,
@@ -287,7 +389,7 @@ pub(crate) fn handle_runs(
                 }
             }
             ScoringMode::BestTokenedOrLast => {
-                let (ids, broken) = load_tokened(host, contest_id, &user_ids)?;
+                let (ids, broken) = load_tokened(host, contest_id, &touched_users)?;
                 tokened = ids.into_iter().collect();
                 undecided = broken;
             }
@@ -299,58 +401,55 @@ pub(crate) fn handle_runs(
         ScoringMode::SumBestSubtask => CellRule::SumBestSubtask(&subtasks),
         ScoringMode::BestTokenedOrLast => CellRule::BestTokenedOrLast(&tokened),
     };
-    let rows = load_runs(
-        host,
-        contest_id,
-        &problem_ids,
-        scores && config.scoring_mode == ScoringMode::SumBestSubtask,
-    )?;
-    let clocks = OwnClocks::read(host, contest_id)?;
-    let names: HashMap<i32, &UserIdentity> = participants.iter().map(|p| (p.user_id, p)).collect();
+    let counted = if scores {
+        load_counted_runs(host, contest_id, config.scoring_mode, &latest)?
+    } else {
+        Vec::new()
+    };
+    // A problem's current maximum, only where a cell may be shown against
+    // it: under the sum of best subtasks (its subtasks are loaded), or a
+    // judgement that stored no maximum of its own.
+    let mut problem_max = HashMap::new();
+    let needs_max: BTreeSet<i32> = counted
+        .iter()
+        .filter(|row| rule.needs_problem_max(row))
+        .map(|row| row.problem_id)
+        .collect();
+    for problem_id in needs_max {
+        let max = match subtasks.get(&problem_id) {
+            Some((test_cases, defs)) => crate::subtasks::problem_max_score(defs, test_cases),
+            None => {
+                let task_config = crate::load_task_config(host, contest_id, problem_id)?;
+                let (test_cases, defs) =
+                    crate::load_effective_subtasks(host, problem_id, &task_config)?;
+                crate::subtasks::problem_max_score(&defs, &test_cases)
+            }
+        };
+        problem_max.insert(problem_id, max);
+    }
 
-    let runs: Vec<serde_json::Value> = recent_runs(
-        &rows,
-        &rule,
-        view,
-        &undecided,
-        |row| elapsed_seconds(&clocks, row.user_id, row.created_ms),
-        RUN_FEED_LENGTH,
-    )
-    .into_iter()
-    .map(|run| {
-        let who = names.get(&run.user_id);
-        let mut value = serde_json::to_value(&run)?;
-        if let Some(object) = value.as_object_mut() {
-            object.insert(
-                "label".into(),
-                labels
-                    .get(&run.problem_id)
-                    .copied()
-                    .unwrap_or_default()
-                    .into(),
-            );
-            object.insert(
-                "username".into(),
-                who.map(|p| p.username.as_str()).unwrap_or_default().into(),
-            );
-            object.insert(
-                "display_name".into(),
-                who.map(|p| p.display_label()).unwrap_or_default().into(),
-            );
-        }
-        Ok(value)
-    })
-    .collect::<Result<_, serde_json::Error>>()?;
+    let clock = contest::clock(host, contest_id)?.clock;
+    let times: HashMap<i32, ParticipantTime> = latest
+        .iter()
+        .map(|row| (row.who.user_id, row.participant_time.clone()))
+        .collect();
+    let clocks = OwnClocks::new(clock, &times);
+    let feed = run_feed(
+        &latest,
+        &counted,
+        &FeedView {
+            view,
+            rule,
+            undecided: &undecided,
+            problem_max: &problem_max,
+            labels: &labels,
+        },
+        |row| elapsed_seconds(&clocks, row.who.user_id, row.created_ms),
+    );
 
     Ok(PluginHttpResponse {
         status: 200,
-        body: Some(serde_json::json!({
-            "phase": phase,
-            // Whether a scored run carries its problem's score: the viewer's
-            // board shows each problem's score.
-            "scores_shown": scores,
-            "runs": runs,
-        })),
+        body: Some(serde_json::to_value(&feed)?),
         per_viewer: false,
     })
 }
@@ -360,24 +459,37 @@ mod tests {
     use super::*;
     use crate::config::{FeedbackLevel, ScoreboardVisibility};
 
-    fn run(id: i32, user_id: i32, problem_id: i32, score: f64) -> RunRow {
-        RunRow {
+    fn latest(id: i32, user_id: i32, problem_id: i32) -> LatestRun {
+        LatestRun {
+            id,
+            problem_id,
+            created_ms: i64::from(id) * 1_000,
+            standing: true,
+            who: UserIdentity {
+                user_id,
+                username: format!("u{user_id}"),
+                display_name: None,
+            },
+            participant_time: ParticipantTime::default(),
+        }
+    }
+
+    fn pending(row: LatestRun) -> LatestRun {
+        LatestRun {
+            standing: false,
+            ..row
+        }
+    }
+
+    fn counted(id: i32, user_id: i32, problem_id: i32, score: f64) -> CountedRun {
+        CountedRun {
             id,
             user_id,
             problem_id,
             created_ms: i64::from(id) * 1_000,
-            standing: true,
-            epoch_current: true,
-            score: Some(score),
+            score,
             ratios: None,
-        }
-    }
-
-    fn pending(row: RunRow) -> RunRow {
-        RunRow {
-            standing: false,
-            score: None,
-            ..row
+            max_score: Some(100.0),
         }
     }
 
@@ -390,18 +502,42 @@ mod tests {
         BoardView::for_viewer(phase, staff, visibility, level)
     }
 
-    fn feed(runs: &[Run]) -> Vec<(i32, RunResult, Option<f64>)> {
-        runs.iter().map(|r| (r.id, r.result, r.score)).collect()
+    fn open() -> BoardView {
+        view(
+            "after",
+            false,
+            ScoreboardVisibility::AdminsOnly,
+            FeedbackLevel::Full,
+        )
     }
 
-    fn latest(rows: &[RunRow], rule: &CellRule, view: BoardView) -> Vec<Run> {
-        recent_runs(
-            rows,
-            rule,
-            view,
-            &BTreeSet::new(),
+    fn shown(feed: &RunFeed) -> Vec<(i32, RunStatus, Option<f64>, Option<bool>)> {
+        feed.runs
+            .iter()
+            .map(|r| (r.id, r.status, r.score, r.accepted))
+            .collect()
+    }
+
+    fn feed_of(
+        latest: &[LatestRun],
+        counted: &[CountedRun],
+        rule: CellRule,
+        view: BoardView,
+        undecided: &BTreeSet<i32>,
+    ) -> RunFeed {
+        let labels = HashMap::from([(10, "A".to_owned())]);
+        let problem_max = HashMap::from([(10, 100.0)]);
+        run_feed(
+            latest,
+            counted,
+            &FeedView {
+                view,
+                rule,
+                undecided,
+                problem_max: &problem_max,
+                labels: &labels,
+            },
             |row| row.created_ms / 1_000,
-            100,
         )
     }
 
@@ -426,40 +562,61 @@ mod tests {
     #[test]
     fn a_run_shows_its_problems_board_score_not_its_own() {
         let rows = vec![
-            run(1, 7, 10, 40.0),
-            run(2, 7, 10, 70.0),
-            run(3, 7, 10, 30.0),
-            run(4, 8, 10, 20.0),
-            pending(run(5, 7, 10, 0.0)),
+            latest(1, 7, 10),
+            latest(2, 7, 10),
+            latest(3, 7, 10),
+            latest(4, 8, 10),
+            pending(latest(5, 7, 10)),
         ];
-        let open = view(
+        let cells = vec![
+            counted(1, 7, 10, 40.0),
+            counted(2, 7, 10, 100.0),
+            counted(3, 7, 10, 30.0),
+            counted(4, 8, 10, 20.0),
+        ];
+        let during = view(
             "during",
             false,
             ScoreboardVisibility::AllContestViewers,
             FeedbackLevel::Full,
         );
+        let feed = feed_of(
+            &rows,
+            &cells,
+            CellRule::MaxSubmission,
+            during,
+            &BTreeSet::new(),
+        );
+        assert!(!feed.held_back);
         assert_eq!(
-            feed(&latest(&rows, &CellRule::MaxSubmission, open)),
+            shown(&feed),
             vec![
-                (5, RunResult::Pending, None),
-                (4, RunResult::Scored, Some(20.0)),
-                (3, RunResult::Scored, Some(70.0)),
-                (2, RunResult::Scored, Some(70.0)),
-                (1, RunResult::Scored, Some(40.0)),
+                (5, RunStatus::Pending, None, None),
+                (4, RunStatus::Judged, Some(20.0), Some(false)),
+                (3, RunStatus::Judged, Some(100.0), Some(true)),
+                (2, RunStatus::Judged, Some(100.0), Some(true)),
+                (1, RunStatus::Judged, Some(40.0), Some(false)),
             ]
         );
-        let runs = latest(&rows, &CellRule::MaxSubmission, open);
+        let run = &feed.runs[1];
         assert_eq!(
-            (runs[1].user_id, runs[1].problem_id, runs[1].elapsed_seconds),
-            (8, 10, 4)
+            (
+                run.user_id,
+                run.username.as_str(),
+                run.label.as_str(),
+                run.contest_seconds
+            ),
+            (8, "u8", "A", 4)
         );
     }
 
     /// At a feedback level whose board shows no problem's score, the feed
-    /// shows none either, until the contest ends; staff always read them.
+    /// holds every result back: each run pending, without a score, until
+    /// the contest ends; staff always read them.
     #[test]
-    fn a_level_that_hides_the_boards_problem_scores_hides_every_runs() {
-        let rows = vec![run(1, 7, 10, 40.0), pending(run(2, 7, 10, 0.0))];
+    fn a_level_that_hides_the_boards_problem_scores_holds_every_run_back() {
+        let rows = vec![latest(1, 7, 10), pending(latest(2, 7, 10))];
+        let cells = vec![counted(1, 7, 10, 40.0)];
         for level in [FeedbackLevel::TotalOnly, FeedbackLevel::None] {
             let spectator = view(
                 "during",
@@ -467,60 +624,68 @@ mod tests {
                 ScoreboardVisibility::AllContestViewers,
                 level,
             );
-            assert!(!spectator.shows_problem_scores());
+            let feed = feed_of(
+                &rows,
+                &cells,
+                CellRule::MaxSubmission,
+                spectator,
+                &BTreeSet::new(),
+            );
+            assert!(feed.held_back, "{level:?}");
             assert_eq!(
-                feed(&latest(&rows, &CellRule::MaxSubmission, spectator)),
-                vec![(2, RunResult::Pending, None), (1, RunResult::Scored, None)],
+                shown(&feed),
+                vec![
+                    (2, RunStatus::Pending, None, None),
+                    (1, RunStatus::Pending, None, None)
+                ],
                 "{level:?}"
             );
             for open in [
                 view("after", false, ScoreboardVisibility::AdminsOnly, level),
                 view("during", true, ScoreboardVisibility::AdminsOnly, level),
             ] {
+                let feed = feed_of(
+                    &rows,
+                    &cells,
+                    CellRule::MaxSubmission,
+                    open,
+                    &BTreeSet::new(),
+                );
+                assert!(!feed.held_back, "{level:?}");
                 assert_eq!(
-                    feed(&latest(&rows, &CellRule::MaxSubmission, open)),
+                    shown(&feed),
                     vec![
-                        (2, RunResult::Pending, None),
-                        (1, RunResult::Scored, Some(40.0))
+                        (2, RunStatus::Pending, None, None),
+                        (1, RunStatus::Judged, Some(40.0), Some(false))
                     ],
                     "{level:?}"
                 );
             }
         }
-        let subtasks = view(
-            "during",
-            false,
-            ScoreboardVisibility::AllContestViewers,
-            FeedbackLevel::SubtaskScores,
-        );
-        assert!(subtasks.shows_problem_scores());
     }
 
-    /// The board's cell reads only standing results of the current epoch: a
-    /// run still being judged, or one whose judgement is of an older epoch,
-    /// leaves the later runs' scores as if it were not there.
+    /// A run the board's cell does not read (still judged, or no counted
+    /// row) moves no score: the later runs score as if it were not there.
     #[test]
     fn a_run_the_board_does_not_read_moves_no_score() {
         let rows = vec![
-            pending(run(1, 7, 10, 0.0)),
-            RunRow {
-                epoch_current: false,
-                ..run(2, 7, 10, 90.0)
-            },
-            run(3, 7, 10, 30.0),
+            pending(latest(1, 7, 10)),
+            latest(2, 7, 10),
+            latest(3, 7, 10),
         ];
-        let open = view(
-            "after",
-            false,
-            ScoreboardVisibility::AdminsOnly,
-            FeedbackLevel::Full,
-        );
+        let cells = vec![counted(3, 7, 10, 30.0)];
         assert_eq!(
-            feed(&latest(&rows, &CellRule::MaxSubmission, open)),
+            shown(&feed_of(
+                &rows,
+                &cells,
+                CellRule::MaxSubmission,
+                open(),
+                &BTreeSet::new()
+            )),
             vec![
-                (3, RunResult::Scored, Some(30.0)),
-                (2, RunResult::Scored, Some(0.0)),
-                (1, RunResult::Pending, None),
+                (3, RunStatus::Judged, Some(30.0), Some(false)),
+                (2, RunStatus::Judged, Some(0.0), Some(false)),
+                (1, RunStatus::Pending, None, None),
             ]
         );
     }
@@ -531,43 +696,86 @@ mod tests {
     /// none in the feed.
     #[test]
     fn best_tokened_or_last_follows_the_last_run_and_the_tokens() {
-        let rows = vec![
-            run(1, 7, 10, 80.0),
-            run(2, 7, 10, 30.0),
-            run(3, 8, 10, 50.0),
+        let rows = vec![latest(1, 7, 10), latest(2, 7, 10), latest(3, 8, 10)];
+        let cells = vec![
+            counted(1, 7, 10, 100.0),
+            counted(2, 7, 10, 30.0),
+            counted(3, 8, 10, 50.0),
         ];
-        let open = view(
-            "after",
-            false,
-            ScoreboardVisibility::AdminsOnly,
-            FeedbackLevel::Full,
-        );
         let none = HashSet::new();
         assert_eq!(
-            feed(&latest(&rows, &CellRule::BestTokenedOrLast(&none), open)),
+            shown(&feed_of(
+                &rows,
+                &cells,
+                CellRule::BestTokenedOrLast(&none),
+                open(),
+                &BTreeSet::new()
+            )),
             vec![
-                (3, RunResult::Scored, Some(50.0)),
-                (2, RunResult::Scored, Some(30.0)),
-                (1, RunResult::Scored, Some(80.0)),
+                (3, RunStatus::Judged, Some(50.0), Some(false)),
+                (2, RunStatus::Judged, Some(30.0), Some(false)),
+                (1, RunStatus::Judged, Some(100.0), Some(true)),
             ]
         );
         let tokened = HashSet::from([1]);
         let undecided = BTreeSet::from([8]);
-        let runs = recent_runs(
-            &rows,
-            &CellRule::BestTokenedOrLast(&tokened),
-            open,
-            &undecided,
-            |_| 0,
-            100,
-        );
         assert_eq!(
-            feed(&runs),
+            shown(&feed_of(
+                &rows,
+                &cells,
+                CellRule::BestTokenedOrLast(&tokened),
+                open(),
+                &undecided
+            )),
             vec![
-                (3, RunResult::Scored, None),
-                (2, RunResult::Scored, Some(80.0)),
-                (1, RunResult::Scored, Some(80.0)),
+                (3, RunStatus::Judged, None, None),
+                (2, RunStatus::Judged, Some(100.0), Some(true)),
+                (1, RunStatus::Judged, Some(100.0), Some(true)),
             ]
+        );
+    }
+
+    /// A cell is full against the maximum its holding judgement was scored
+    /// against, else the problem's current one.
+    #[test]
+    fn a_full_cell_is_accepted_against_the_boards_maximum() {
+        let rows = vec![latest(1, 7, 10), latest(2, 7, 10)];
+        let cells = vec![
+            CountedRun {
+                max_score: Some(60.0),
+                ..counted(1, 7, 10, 60.0)
+            },
+            CountedRun {
+                max_score: None,
+                ..counted(2, 7, 10, 60.0)
+            },
+        ];
+        assert_eq!(
+            shown(&feed_of(
+                &rows,
+                &cells,
+                CellRule::MaxSubmission,
+                open(),
+                &BTreeSet::new()
+            )),
+            vec![
+                (2, RunStatus::Judged, Some(60.0), Some(true)),
+                (1, RunStatus::Judged, Some(60.0), Some(true)),
+            ]
+        );
+        let unknown = vec![CountedRun {
+            max_score: None,
+            ..counted(1, 7, 10, 60.0)
+        }];
+        assert_eq!(
+            shown(&feed_of(
+                &rows[..1],
+                &unknown,
+                CellRule::MaxSubmission,
+                open(),
+                &BTreeSet::new()
+            )),
+            vec![(1, RunStatus::Judged, Some(60.0), Some(false))]
         );
     }
 
@@ -601,64 +809,53 @@ mod tests {
                 vec![subtask("s1", "a"), subtask("s2", "b")],
             ),
         )]);
-        let scored = |id: i32, ratios: &[(i32, f64)]| RunRow {
+        let scored = |id: i32, ratios: &[(i32, f64)]| CountedRun {
             ratios: Some(ratios.iter().copied().collect()),
-            ..run(id, 7, 10, 0.0)
+            max_score: None,
+            ..counted(id, 7, 10, 0.0)
         };
-        let rows = vec![
+        let rows = vec![latest(1, 7, 10), latest(2, 7, 10), latest(3, 7, 10)];
+        // Run 3 stored no ratios: the board reads no row of it.
+        let cells = vec![
             scored(1, &[(1, 1.0), (2, 0.0)]),
             scored(2, &[(1, 0.0), (2, 1.0)]),
-            // Its ratios were never stored: the board reads it as no run.
-            run(3, 7, 10, 100.0),
         ];
-        let open = view(
-            "after",
-            false,
-            ScoreboardVisibility::AdminsOnly,
-            FeedbackLevel::Full,
-        );
         assert_eq!(
-            feed(&latest(&rows, &CellRule::SumBestSubtask(&problems), open)),
+            shown(&feed_of(
+                &rows,
+                &cells,
+                CellRule::SumBestSubtask(&problems),
+                open(),
+                &BTreeSet::new()
+            )),
             vec![
-                (3, RunResult::Scored, Some(100.0)),
-                (2, RunResult::Scored, Some(100.0)),
-                (1, RunResult::Scored, Some(50.0)),
+                (3, RunStatus::Judged, Some(100.0), Some(true)),
+                (2, RunStatus::Judged, Some(100.0), Some(true)),
+                (1, RunStatus::Judged, Some(50.0), Some(false)),
             ]
         );
     }
 
-    /// The feed holds the `limit` latest runs, a later id first among runs
-    /// made at the same instant.
+    /// The feed is latest first, a later id first among runs made at the
+    /// same instant.
     #[test]
-    fn the_feed_holds_the_latest_runs() {
+    fn the_feed_is_latest_first() {
         let rows = vec![
-            run(1, 7, 10, 10.0),
-            RunRow {
-                created_ms: 1_000,
-                ..run(2, 8, 10, 20.0)
+            latest(1, 7, 10),
+            LatestRun {
+                created_ms: 3_000,
+                ..latest(2, 8, 10)
             },
-            run(3, 7, 10, 30.0),
+            latest(3, 7, 10),
         ];
-        let open = view(
-            "after",
-            false,
-            ScoreboardVisibility::AdminsOnly,
-            FeedbackLevel::Full,
-        );
-        let runs = recent_runs(
+        let feed = feed_of(
             &rows,
-            &CellRule::MaxSubmission,
-            open,
+            &[],
+            CellRule::MaxSubmission,
+            open(),
             &BTreeSet::new(),
-            |_| 0,
-            2,
         );
-        assert_eq!(
-            feed(&runs),
-            vec![
-                (3, RunResult::Scored, Some(30.0)),
-                (2, RunResult::Scored, Some(20.0)),
-            ]
-        );
+        let ids: Vec<i32> = feed.runs.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![3, 2, 1]);
     }
 }

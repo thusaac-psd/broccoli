@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use common::{SubmissionStatus, Verdict};
-use sea_orm::{ActiveModelTrait, EntityTrait, Set};
+use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter, Set};
 use serde_json::{Value, json};
 
 use crate::common::{CPP_SUM, E2eTestApp, TestResponse};
@@ -37,7 +37,7 @@ async fn broadcast_key(app: &E2eTestApp, contest_id: i32, admin: &str) -> String
     res.body["key"].as_str().unwrap().to_string()
 }
 
-/// Each run of a feed as `(username, label, result, score)`, latest first.
+/// Each run of a feed as `(username, label, status, score)`, latest first.
 fn feed(body: &Value) -> Vec<(String, String, String, Value)> {
     body["runs"]
         .as_array()
@@ -47,7 +47,7 @@ fn feed(body: &Value) -> Vec<(String, String, String, Value)> {
             (
                 run["username"].as_str().unwrap().to_owned(),
                 run["label"].as_str().unwrap().to_owned(),
-                run["result"].as_str().unwrap().to_owned(),
+                run["status"].as_str().unwrap().to_owned(),
                 run.get("score").cloned().unwrap_or(Value::Null),
             )
         })
@@ -120,16 +120,17 @@ fn scored_feed(prefix: &str) -> Vec<(String, String, String, Value)> {
     let ana = format!("{prefix}_ana");
     vec![
         (format!("{prefix}_ben"), s("A"), s("pending"), Value::Null),
-        (ana.clone(), s("A"), s("scored"), json!(70.0)),
-        (ana.clone(), s("A"), s("scored"), json!(70.0)),
-        (ana, s("A"), s("scored"), json!(40.0)),
+        (ana.clone(), s("A"), s("judged"), json!(70.0)),
+        (ana.clone(), s("A"), s("judged"), json!(70.0)),
+        (ana, s("A"), s("judged"), json!(40.0)),
     ]
 }
 
 /// Nothing on air shows a score the IOI board hides from the same viewer.
 /// A board shown only to organizers during the contest shows no feed on
 /// air or to a contestant; one shown to every viewer at a feedback level
-/// that shows no problem's score lists the runs without a score; once the
+/// that shows no problem's score holds every result back, each run pending
+/// without a score; once the
 /// contest ends every score shows, as the board's. Organizers read every
 /// score throughout. No run shows its own score, only its problem's on the
 /// board, which a run below the best leaves as it was.
@@ -161,14 +162,21 @@ async fn nothing_on_air_shows_a_score_the_board_hides() {
     assert_ne!(res.status, 200, "{}", res.text);
     let res = app.get_with_token(&runs, &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["scores_shown"], true, "{}", res.text);
+    assert_eq!(res.body["held_back"], false, "{}", res.text);
     assert_eq!(feed(&res.body), scored_feed("air_hidden"), "{}", res.text);
     assert!(res.body["runs"][0]["id"].is_number(), "{}", res.text);
     assert!(
-        res.body["runs"][0]["elapsed_seconds"].is_number(),
+        res.body["runs"][1]["contest_seconds"].is_number(),
         "{}",
         res.text
     );
+    assert_eq!(res.body["runs"][1]["accepted"], false, "{}", res.text);
+    assert!(
+        res.body["runs"][1]["display_name"].is_string(),
+        "{}",
+        res.text
+    );
+    assert!(res.body.get("phase").is_none(), "{}", res.text);
 
     // Shown to every viewer, at levels whose board shows no problem score.
     for level in ["total_only", "none"] {
@@ -193,11 +201,14 @@ async fn nothing_on_air_shows_a_score_the_board_hides() {
         let key = broadcast_key(&app, contest, &admin).await;
         let res = read_on_air(&app, &key, &format!("{IOI}/{contest}/runs")).await;
         assert_eq!(res.status, 200, "{level}: {}", res.text);
-        assert_eq!(res.body["scores_shown"], false, "{level}: {}", res.text);
+        assert_eq!(res.body["held_back"], true, "{level}: {}", res.text);
         let shown: Vec<_> = scored_feed(&prefix)
             .into_iter()
-            .map(|(who, label, result, _)| (who, label, result, Value::Null))
+            .map(|(who, label, _, _)| (who, label, "pending".to_owned(), Value::Null))
             .collect();
+        for run in res.body["runs"].as_array().unwrap() {
+            assert!(run.get("accepted").is_none(), "{level}: {}", res.text);
+        }
         assert_eq!(feed(&res.body), shown, "{level}: {}", res.text);
         let res = app
             .get_with_token(&format!("{IOI}/{contest}/runs"), &admin)
@@ -256,7 +267,6 @@ async fn nothing_on_air_shows_a_score_the_board_hides() {
     let key = broadcast_key(&app, ended, &admin).await;
     let res = read_on_air(&app, &key, &format!("{IOI}/{ended}/runs")).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["phase"], "after", "{}", res.text);
     assert_eq!(feed(&res.body), scored_feed("air_ended"), "{}", res.text);
 }
 
@@ -371,7 +381,360 @@ async fn a_submission_is_heard_on_air_before_it_is_judged() {
         "{}",
         res.text
     );
-    assert_eq!(res.body["runs"][0]["result"], "pending", "{}", res.text);
+    assert_eq!(res.body["runs"][0]["status"], "pending", "{}", res.text);
     assert!(res.body["runs"][0].get("score").is_none(), "{}", res.text);
     app.resume_worker();
+}
+
+/// Checks the feed against the board `viewer` reads, both read once: for
+/// each cell, the newest judged run's score in the feed is the cell's score
+/// on the board, and the run is accepted exactly when the cell is full.
+/// Returns each compared cell's score by `(username, label)`.
+async fn feed_matches_board(
+    app: &E2eTestApp,
+    contest: i32,
+    viewer: &str,
+) -> std::collections::BTreeMap<(String, String), f64> {
+    let board = app
+        .get_with_token(&format!("{IOI}/{contest}/scoreboard"), viewer)
+        .await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    let feed = app
+        .get_with_token(&format!("{IOI}/{contest}/runs"), viewer)
+        .await;
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    assert_eq!(feed.body["held_back"], false, "{}", feed.text);
+    let runs = feed.body["runs"].as_array().unwrap();
+    let mut compared = std::collections::BTreeMap::new();
+    for row in board.body["rankings"].as_array().unwrap() {
+        for cell in row["problems"].as_array().unwrap() {
+            let Some(newest) = runs.iter().find(|run| {
+                run["user_id"] == row["user_id"]
+                    && run["problem_id"] == cell["problem_id"]
+                    && run["status"] == "judged"
+            }) else {
+                continue;
+            };
+            let score = cell["score"].as_f64().unwrap();
+            assert_eq!(
+                newest["score"].as_f64(),
+                Some(score),
+                "{} on {}: board {}, feed {}",
+                row["username"],
+                newest["label"],
+                board.text,
+                feed.text
+            );
+            let full = cell["max_score"]
+                .as_f64()
+                .is_some_and(|max| max > 0.0 && score >= max);
+            assert_eq!(newest["accepted"], full, "{}", feed.text);
+            compared.insert(
+                (
+                    newest["username"].as_str().unwrap().to_owned(),
+                    newest["label"].as_str().unwrap().to_owned(),
+                ),
+                score,
+            );
+        }
+    }
+    compared
+}
+
+/// A contest of `mode` with contestants `{prefix}_ana` and `{prefix}_ben`
+/// and one problem `A` of two test cases, labelled `a` (40 points) and `b`
+/// (60), each its own subtask. Returns the contest, the problem and Ana's
+/// token.
+async fn contest_of_mode(
+    app: &E2eTestApp,
+    admin: &str,
+    prefix: &str,
+    config: Value,
+) -> (i32, i32, String) {
+    let ana = app
+        .create_authenticated_user(&format!("{prefix}_ana"), "password")
+        .await;
+    let ben = app
+        .create_authenticated_user(&format!("{prefix}_ben"), "password")
+        .await;
+    let problem = app.create_problem(admin, &format!("{prefix} A")).await;
+    for (label, input, output, score) in [("a", "2\n1 2", "3\n", 40), ("b", "3\n1 2 3", "6\n", 60)]
+    {
+        let res = app
+            .post_with_token(
+                &format!("/api/v1/problems/{problem}/test-cases"),
+                &json!({
+                    "input": input,
+                    "expected_output": output,
+                    "score": score,
+                    "is_sample": false,
+                    "label": label,
+                }),
+                admin,
+            )
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+    }
+    let contest = app
+        .create_typed_contest(admin, &format!("{prefix} contest"), "ioi", true, true)
+        .await;
+    set_ioi_contest_config(app, contest, admin, config).await;
+    app.add_problem_to_contest_with_label(contest, problem, "A", admin)
+        .await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest}/problems/{problem}/config/ioi/task"),
+            &json!({ "config": { "subtasks": [
+                { "name": "S1", "max_score": 40, "test_cases": ["a"] },
+                { "name": "S2", "max_score": 60, "test_cases": ["b"] },
+            ]}}),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.register_for_contest(contest, &ana).await;
+    app.register_for_contest(contest, &ben).await;
+    (contest, problem, ana)
+}
+
+/// A judged run of `username` scoring `score`, whose judgement stored the
+/// case ratios `ratios` (test case label to ratio) as live judging does.
+async fn judged_with_ratios(
+    app: &E2eTestApp,
+    username: &str,
+    problem: i32,
+    contest: i32,
+    score: f64,
+    ratios: &[(&str, f64)],
+) -> i32 {
+    use sea_orm::ConnectionTrait;
+    let sub = seed_ioi_submission(
+        app,
+        username,
+        problem,
+        contest,
+        SubmissionStatus::Judged,
+        Verdict::WrongAnswer,
+        score,
+    )
+    .await;
+    let mut by_id = serde_json::Map::new();
+    for (label, ratio) in ratios {
+        let case = server::entity::test_case::Entity::find()
+            .filter(server::entity::test_case::Column::ProblemId.eq(problem))
+            .filter(server::entity::test_case::Column::Label.eq(*label))
+            .one(&app.db)
+            .await
+            .expect("query test case")
+            .expect("the test case exists");
+        by_id.insert(case.id.to_string(), json!(ratio));
+    }
+    let judgement = server::entity::submission_judgement::Entity::find()
+        .filter(server::entity::submission_judgement::Column::SubmissionId.eq(sub))
+        .one(&app.db)
+        .await
+        .expect("query judgement")
+        .expect("the judgement exists");
+    let subtasks = json!([
+        { "name": "S1", "scoring_method": "group_min", "score": 0.0, "max_score": 40.0, "gated": false },
+        { "name": "S2", "scoring_method": "group_min", "score": 0.0, "max_score": 60.0, "gated": false },
+    ]);
+    app.db
+        .execute_raw(sea_orm::Statement::from_sql_and_values(
+            sea_orm::DatabaseBackend::Postgres,
+            "INSERT INTO plugin_ioi.case_ratio (judgement_id, judge_epoch, ratios, subtasks) \
+             VALUES ($1, 1, $2, $3)",
+            [
+                judgement.id.into(),
+                Value::Object(by_id).into(),
+                subtasks.into(),
+            ],
+        ))
+        .await
+        .expect("store the case ratios");
+    sub
+}
+
+/// Best submission: each cell's newest judged run shows the board's cell,
+/// a lower run after a higher one included.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_feed_scores_a_cell_as_the_board_under_the_best_submission() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_max_admin", "password", "admin")
+        .await;
+    let (contest, problem, _) = contest_of_mode(
+        &app,
+        &admin,
+        "ioi_max",
+        json!({ "scoring_mode": "max_submission" }),
+    )
+    .await;
+    for (who, score, ratios) in [
+        ("ioi_max_ana", 40.0, [("a", 1.0), ("b", 0.0)]),
+        ("ioi_max_ana", 100.0, [("a", 1.0), ("b", 1.0)]),
+        ("ioi_max_ana", 60.0, [("a", 0.0), ("b", 1.0)]),
+        ("ioi_max_ben", 60.0, [("a", 0.0), ("b", 1.0)]),
+    ] {
+        judged_with_ratios(&app, who, problem, contest, score, &ratios).await;
+    }
+    let compared = feed_matches_board(&app, contest, &admin).await;
+    assert_eq!(
+        compared.into_values().collect::<Vec<_>>(),
+        vec![100.0, 60.0]
+    );
+}
+
+/// Sum of best subtasks: a cell adds each subtask's best over every run
+/// whose judgement stored its ratios, so two partial runs make a full cell;
+/// a run whose judgement stored none moves nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_feed_scores_a_cell_as_the_board_under_the_sum_of_best_subtasks() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_sum_admin", "password", "admin")
+        .await;
+    let (contest, problem, _) = contest_of_mode(
+        &app,
+        &admin,
+        "ioi_sum",
+        json!({ "scoring_mode": "sum_best_subtask" }),
+    )
+    .await;
+    for (who, ratios) in [
+        ("ioi_sum_ana", [("a", 1.0), ("b", 0.0)]),
+        ("ioi_sum_ana", [("a", 0.0), ("b", 1.0)]),
+        ("ioi_sum_ben", [("a", 1.0), ("b", 0.0)]),
+    ] {
+        judged_with_ratios(&app, who, problem, contest, 0.0, &ratios).await;
+    }
+    // Judged, with no ratios stored: the board reads no row of it.
+    seed_ioi_submission(
+        &app,
+        "ioi_sum_ben",
+        problem,
+        contest,
+        SubmissionStatus::Judged,
+        Verdict::Accepted,
+        100.0,
+    )
+    .await;
+    let compared = feed_matches_board(&app, contest, &admin).await;
+    assert_eq!(
+        compared,
+        [
+            (("ioi_sum_ana".to_owned(), "A".to_owned()), 100.0),
+            (("ioi_sum_ben".to_owned(), "A".to_owned()), 40.0),
+        ]
+        .into(),
+    );
+}
+
+/// Best tokened or last: a token holds a cell up above a lower last run,
+/// and a rejudge of the last run moves the cell in the feed as on the
+/// board.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_feed_scores_a_cell_as_the_board_under_best_tokened_or_last_with_a_token_and_a_rejudge()
+{
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_tok_admin", "password", "admin")
+        .await;
+    let (contest, problem, ana) = contest_of_mode(
+        &app,
+        &admin,
+        "ioi_tok",
+        json!({
+            "scoring_mode": "best_tokened_or_last",
+            "tokens": { "mode": "fixed_budget", "initial": 2 },
+        }),
+    )
+    .await;
+    let tokened = judged_with_ratios(
+        &app,
+        "ioi_tok_ana",
+        problem,
+        contest,
+        40.0,
+        &[("a", 1.0), ("b", 0.0)],
+    )
+    .await;
+    let last = judged_with_ratios(&app, "ioi_tok_ana", problem, contest, 0.0, &[]).await;
+    for score in [100.0, 60.0] {
+        judged_with_ratios(&app, "ioi_tok_ben", problem, contest, score, &[]).await;
+    }
+    let res = app
+        .post_with_token(
+            &format!("{IOI}/{contest}/submissions/{tokened}/token"),
+            &json!({}),
+            &ana,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // Ana's last run is judged again: a correct program, so it scores full.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/submissions/{last}/rejudge"),
+            &json!({ "apply_immediately": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let judged = app.wait_for_rejudge_applied(last, &admin, 60).await;
+    assert_eq!(judged.body["status"], "Judged", "{}", judged.text);
+    app.judging_idle().await;
+
+    let compared = feed_matches_board(&app, contest, &admin).await;
+    assert_eq!(
+        compared,
+        [
+            (("ioi_tok_ana".to_owned(), "A".to_owned()), 100.0),
+            (("ioi_tok_ben".to_owned(), "A".to_owned()), 60.0),
+        ]
+        .into(),
+    );
+}
+
+/// Best tokened or last, before the rejudge: the token holds Ana's cell at
+/// her tokened 40 above her last run's 0.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_holds_a_cell_above_the_last_run_in_the_feed_as_on_the_board() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_held_admin", "password", "admin")
+        .await;
+    let (contest, problem, ana) = contest_of_mode(
+        &app,
+        &admin,
+        "ioi_held",
+        json!({
+            "scoring_mode": "best_tokened_or_last",
+            "tokens": { "mode": "fixed_budget", "initial": 2 },
+        }),
+    )
+    .await;
+    let tokened = judged_with_ratios(
+        &app,
+        "ioi_held_ana",
+        problem,
+        contest,
+        40.0,
+        &[("a", 1.0), ("b", 0.0)],
+    )
+    .await;
+    judged_with_ratios(&app, "ioi_held_ana", problem, contest, 0.0, &[]).await;
+    let res = app
+        .post_with_token(
+            &format!("{IOI}/{contest}/submissions/{tokened}/token"),
+            &json!({}),
+            &ana,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let compared = feed_matches_board(&app, contest, &admin).await;
+    assert_eq!(
+        compared,
+        [(("ioi_held_ana".to_owned(), "A".to_owned()), 40.0)].into(),
+    );
 }

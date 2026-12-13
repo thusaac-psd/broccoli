@@ -50,9 +50,13 @@ shared = { max_age_ms = 2000 }
 # their search, and their own row (`pin`).
 list = { field = "rankings", key = "user_id", search = ["username", "display_name"] }
 
-# The contest's latest runs, latest first, each with its problem's score as
-# the viewer's scoreboard shows it. Open to whoever reads the full board; every
-# viewer of one class shares one answer, as the board's.
+# The contest's run feed for broadcast overlays, in the shape every contest
+# plugin serves (`broccoli_server_sdk::run_feed`): the latest runs, latest
+# first, each with its problem's score as the viewer's scoreboard shows it.
+# Open to whoever reads the full board; every viewer of one class shares one
+# answer, as the board's. With `scoreboard_visibility = admins_only` a
+# broadcast key reads no full board until the contest ends, so it gets 403
+# here, and an IOI broadcast shows nothing during such a contest.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/ioi/contests/{contest_id}/runs"
