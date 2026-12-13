@@ -54,3 +54,43 @@ test('a node’s log reads coloured, with what the search found marked', async (
   await expect(log).toContainText('2026-06-01T09:58:01.004000Z  WARN sandbox');
   expect(asked.at(-1)).toBe('BOX');
 });
+
+test('picking a worker or a server from the picker reads its log', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const asked: { role: string | null; node: string | null }[] = [];
+  await page.route('**/api/v1/admin/system/logs?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const role = params.get('role');
+    const node = params.get('node');
+    asked.push({ role, node });
+    return route.fulfill({
+      json: {
+        role,
+        node,
+        answered: true,
+        lines: LINES,
+        latest_seq: 3,
+        oldest_seq: 1,
+        truncated: false,
+      },
+    });
+  });
+  await page.goto('/admin/system?tab=logs');
+
+  await page.getByRole('button', { name: 'Pick a server or worker' }).click();
+  await page.getByRole('button', { name: /lab-pc-07/ }).click();
+  await expect(page).toHaveURL(/node=worker%3Alab-pc-07/);
+  await expect(page.getByRole('log')).toContainText('Box busy');
+  expect(asked.at(-1)).toEqual({ role: 'worker', node: 'lab-pc-07' });
+
+  await page.getByRole('button', { name: 'Worker lab-pc-07' }).click();
+  await page
+    .getByRole('button', { name: 'Server server-8f3a2c1d9e7b4a6f' })
+    .click();
+  await expect(page).toHaveURL(/node=server%3Aserver-8f3a2c1d9e7b4a6f/);
+  await expect
+    .poll(() => asked.at(-1))
+    .toEqual({ role: 'server', node: 'server-8f3a2c1d9e7b4a6f' });
+});
