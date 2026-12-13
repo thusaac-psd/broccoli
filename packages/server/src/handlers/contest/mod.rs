@@ -62,6 +62,7 @@ use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 mod activity;
 mod attachments;
+mod broadcast_keys;
 mod disqualification;
 mod participant_batch;
 mod participants;
@@ -71,6 +72,7 @@ mod samples;
 
 pub use activity::*;
 pub use attachments::*;
+pub use broadcast_keys::*;
 pub use disqualification::*;
 pub use participant_batch::*;
 pub use participants::*;
@@ -360,20 +362,28 @@ pub async fn get_contest(
     tag = "Contests",
     operation_id = "spectateContest",
     summary = "Read a contest that publishes its results, without signing in",
-    description = "Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = \"spectator\"`) needs to show them. Any other contest answers 404, whether or not it exists.",
-    params(("id" = i32, Path, description = "Contest ID")),
+    description = "Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = \"spectator\"`) needs to show them. With a broadcast key for the contest (the `X-Broadcast-Key` header, see `createBroadcastKey`) it answers whatever the contest publishes. Any other contest answers 404, whether or not it exists.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("X-Broadcast-Key" = Option<String>, Header, description = "A broadcast key for this contest"),
+    ),
     responses(
         (status = 200, description = "The contest, without its description", body = ContestResponse),
+        (status = 401, description = "The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID)", body = ErrorBody),
         (status = 404, description = "No such contest publishes its results (NOT_FOUND)", body = ErrorBody),
     ),
 )]
-#[instrument(skip(state), fields(id))]
+#[instrument(skip(state, headers), fields(id))]
 pub async fn spectate_contest(
     State(state): State<AppState>,
     AppPath(id): AppPath<i32>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<ContestResponse>, AppError> {
+    let now = state.clock.now();
+    let pass = crate::services::broadcast_key::authenticate(&state.db, &headers, now).await?;
     let model = find_contest(&state.db, id).await?;
-    if !publishes_results(&model, state.clock.now()) {
+    let broadcast = pass.is_some_and(|pass| pass.contest_id == model.id);
+    if !broadcast && !publishes_results(&model, now) {
         return Err(AppError::NotFound("Contest not found".into()));
     }
     // A spectator reads the contest's results, never what it tells its

@@ -102,6 +102,8 @@ pub enum AppError {
     PayloadTooLarge(String),
     TokenMissing,
     TokenInvalid,
+    /// A broadcast key that is malformed, unknown or revoked.
+    BroadcastKeyInvalid,
     InvalidCredentials,
     PermissionDenied,
     /// The caller may see a public contest but has not registered for it, so
@@ -374,6 +376,13 @@ impl AppError {
             AppError::TokenInvalid => (
                 StatusCode::UNAUTHORIZED,
                 simple(HostCode::TokenInvalid, "Invalid or expired token".into()),
+            ),
+            AppError::BroadcastKeyInvalid => (
+                StatusCode::UNAUTHORIZED,
+                simple(
+                    HostCode::BroadcastKeyInvalid,
+                    "Invalid or revoked broadcast key".into(),
+                ),
             ),
             AppError::InvalidCredentials => (
                 StatusCode::UNAUTHORIZED,

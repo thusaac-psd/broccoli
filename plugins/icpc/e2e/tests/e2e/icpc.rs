@@ -2662,6 +2662,58 @@ async fn a_cells_tries_open_to_organizers_and_the_external_ranklist_only() {
         .unwrap();
     assert_eq!(alice_row["members"], json!(["Ann", "Bo"]), "{alice_row}");
 
+    // The external ranklist: the frozen board's tries, the solve pending.
+    let frozen = json!([
+        { "minute": 2, "result": "rejected", "verdict": "WrongAnswer", "counts": true },
+        { "minute": 7, "result": "pending", "counts": false },
+    ]);
+
+    // A broadcast key reads the external ranklist before the contest
+    // publishes it, frozen, even beside an organizer's token: what goes on
+    // air never holds a result from the freeze.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/broadcast-keys"),
+            &json!({ "label": "OBS" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+    for bearer in [None, Some(&admin)] {
+        let with_key = |path: &str| {
+            let mut req = app
+                .client
+                .get(format!("{}{path}", app.base_url))
+                .header("X-Broadcast-Key", &key);
+            if let Some(token) = bearer {
+                req = req.header("Authorization", format!("Bearer {token}"));
+            }
+            req
+        };
+        let res =
+            test_support::TestResponse::from_response(with_key(&tries).send().await.unwrap()).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["frozen"], true, "{}", res.text);
+        assert_eq!(res.body["attempts"], frozen, "{}", res.text);
+        let board = test_support::TestResponse::from_response(
+            with_key(&format!("{base}/standings")).send().await.unwrap(),
+        )
+        .await;
+        assert_eq!(board.status, 200, "{}", board.text);
+        assert_eq!(board.body["frozen"], true, "{}", board.text);
+        assert_eq!(board.body["tries_shown"], true, "{}", board.text);
+        let row = board.body["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["user_id"] == alice_id)
+            .cloned()
+            .unwrap();
+        assert_eq!(row["solved"], 0, "{row}");
+        assert_eq!(row["problems"]["A"]["pending"], 1, "{row}");
+    }
+
     let res = app
         .patch_with_token(
             &format!("/api/v1/contests/{contest_id}"),
@@ -2671,11 +2723,6 @@ async fn a_cells_tries_open_to_organizers_and_the_external_ranklist_only() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
-    // The external ranklist: the frozen board's tries, the solve pending.
-    let frozen = json!([
-        { "minute": 2, "result": "rejected", "verdict": "WrongAnswer", "counts": true },
-        { "minute": 7, "result": "pending", "counts": false },
-    ]);
     for res in [
         app.get_without_token(&tries).await,
         app.get_with_token(&tries, &outsider).await,

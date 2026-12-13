@@ -53,7 +53,7 @@ either, so a route's access is never replaced by a later declaration.
 | `public` | Anyone, signed in or not. Use it for routes that authenticate their own callers, like the print plugin's station endpoints. |
 | `user` | A signed-in user. |
 | `participant` | A signed-in user registered in the route's contest, or one holding `contest:manage`. |
-| `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. Only a `GET` route that names a contest and no problem or permission. |
+| `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. A broadcast key for the contest reads it either way. Only a `GET` route that names a contest and no problem or permission. |
 
 A request with an invalid, expired or stale access token is answered `401` on
 every route, `public` ones included, so the web client refreshes the token. A
@@ -80,6 +80,15 @@ for a signed-in viewer who is neither a participant nor staff: a scoreboard
 that is hidden during the contest or frozen near its end stays hidden or frozen
 for spectators too. Only declare `spectator` on a route whose answer you would
 show anyone who reads the contest; never on one that reads its problems.
+
+A broadcast key is a read-only key an organizer makes for one contest's
+broadcast: overlays send it in the `X-Broadcast-Key` header and read the
+contest's spectator routes whether or not its results are public, and no other
+route. Your handler sees such a caller as a spectator with no `auth`, and
+`contest.broadcast` is `true`. Show them what you show a spectator while the
+contest's results are public. The server never forwards the key itself, and a
+plugin request that carries one has no `auth` even when it also carries a
+user's token, so an organizer previewing an overlay sees what goes on air.
 
 ```toml
 [[server.routes]]
