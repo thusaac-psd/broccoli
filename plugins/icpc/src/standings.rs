@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
-use broccoli_server_sdk::prelude::{SubmissionLifecycle, Verdict};
+use broccoli_server_sdk::prelude::{SubmissionLifecycle, UserIdentity, Verdict};
+use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
 use serde::Serialize;
 
 use crate::config::ProblemState;
@@ -476,41 +477,22 @@ fn shown_result(
     }
 }
 
-/// One run in the contest's run feed, as a board split at the same freeze
-/// shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Run {
-    /// The submission's id: a key to tell one run from another as its
-    /// result arrives, never a page to open. Unlike a cell's tries, which
-    /// name it to staff only, the feed sends it to every viewer: an overlay
-    /// needs a key that stays put, and the id tells nothing of the result,
-    /// only that the run exists, which the feed shows anyway.
-    pub id: i32,
-    pub user_id: i32,
-    pub problem_id: i32,
-    /// The contest minute it was made in, on the team's own clock.
-    pub minute: i32,
-    pub result: AttemptResult,
-    /// The judged verdict; absent while the result is pending.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<Verdict>,
-    /// The run is the problem's first solve, as the board's balloon marks it.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub first_solve: bool,
-}
-
-/// The `limit` latest runs of every team, latest first, each shown as a
-/// board split at `freeze_start_ms` shows it, as a cell's tries do: a run made
-/// in the freeze stays pending, whatever its result, until the board is
-/// revealed. `first_solvers` is the board's ([`compute_first_solvers`]):
-/// the first solver's earliest accepted run on the problem is its first
-/// solve.
-pub fn recent_runs(
+/// The contest's run feed (`broccoli_server_sdk::run_feed`): the `limit`
+/// latest runs of every team, latest first, each shown as a board split at
+/// `freeze_start_ms` shows it, as a cell's tries do. A run made in the
+/// freeze stays pending, whatever its result, until the board is revealed,
+/// and the feed says it holds results back (`held_back`) while it does.
+/// `first_solvers` is the board's ([`compute_first_solvers`]): the first
+/// solver's earliest accepted run on the problem is its first solve.
+/// `teams` names each team and `labels` each problem.
+pub fn run_feed(
     submissions: &[StandingsSubmission],
     freeze_start_ms: i64,
     first_solvers: &HashMap<i32, i32>,
+    teams: &HashMap<i32, &UserIdentity>,
+    labels: &HashMap<i32, String>,
     limit: usize,
-) -> Vec<Run> {
+) -> RunFeed {
     let mut first_solve_runs: HashMap<i32, (i64, i32)> = HashMap::new();
     for row in submissions {
         if first_solvers.get(&row.problem_id) != Some(&row.user_id)
@@ -524,24 +506,42 @@ pub fn recent_runs(
             .and_modify(|first| *first = (*first).min(at))
             .or_insert(at);
     }
+    let held_back = submissions
+        .iter()
+        .any(|row| !counts_as_live(row, freeze_start_ms));
     let mut rows: Vec<&StandingsSubmission> = submissions.iter().collect();
     rows.sort_by_key(|row| std::cmp::Reverse((row.elapsed_ms, row.submission_id)));
-    rows.into_iter()
+    let runs = rows
+        .into_iter()
         .take(limit)
         .map(|row| {
             let (result, verdict) = shown_result(row, freeze_start_ms);
-            Run {
+            let team = teams.get(&row.user_id);
+            FeedRun {
                 id: row.submission_id,
                 user_id: row.user_id,
+                username: team.map(|t| t.username.clone()).unwrap_or_default(),
+                display_name: team
+                    .map(|t| t.display_label().to_owned())
+                    .unwrap_or_default(),
                 problem_id: row.problem_id,
-                minute: contest_minute(row),
-                result,
+                label: labels.get(&row.problem_id).cloned().unwrap_or_default(),
+                contest_seconds: row.elapsed_ms.max(0).div_euclid(1_000),
+                status: if result == AttemptResult::Pending {
+                    RunStatus::Pending
+                } else {
+                    RunStatus::Judged
+                },
+                accepted: (result != AttemptResult::Pending)
+                    .then_some(result == AttemptResult::Accepted),
                 verdict,
+                score: None,
                 first_solve: first_solve_runs.get(&row.problem_id)
                     == Some(&(row.elapsed_ms, row.submission_id)),
             }
         })
-        .collect()
+        .collect();
+    RunFeed { held_back, runs }
 }
 
 fn is_compile_error(row: &StandingsSubmission) -> bool {
@@ -591,17 +591,39 @@ mod tests {
         }
     }
 
-    fn feed(runs: &[Run]) -> Vec<(i32, AttemptResult, Option<Verdict>, bool)> {
-        runs.iter()
-            .map(|r| (r.id, r.result, r.verdict.clone(), r.first_solve))
+    /// A run as `(id, status, accepted, verdict, first solve)`.
+    type Shown = (i32, RunStatus, Option<bool>, Option<Verdict>, bool);
+
+    fn feed(feed: &RunFeed) -> Vec<Shown> {
+        feed.runs
+            .iter()
+            .map(|r| (r.id, r.status, r.accepted, r.verdict.clone(), r.first_solve))
             .collect()
+    }
+
+    fn feed_of(
+        subs: &[StandingsSubmission],
+        freeze: i64,
+        first: &HashMap<i32, i32>,
+        limit: usize,
+    ) -> RunFeed {
+        let team = UserIdentity {
+            user_id: 1,
+            username: "team_one".into(),
+            display_name: Some("Team One".into()),
+        };
+        let teams = HashMap::from([(1, &team)]);
+        let labels = HashMap::from([(10, "A".to_owned()), (11, "B".to_owned())]);
+        run_feed(subs, freeze, first, &teams, &labels, limit)
     }
 
     /// The feed is latest first, and a run made in the freeze shows pending
     /// with no verdict, a solve as much as a wrong answer, so a frozen board's
-    /// feed never tells more than its cells' "?".
+    /// feed never tells more than its cells' "?". It says it holds results
+    /// back while it does.
     #[test]
     fn the_run_feed_hides_every_result_made_in_the_freeze() {
+        use RunStatus::{Judged, Pending};
         let judging = StandingsSubmission {
             status: "Running".into(),
             verdict: None,
@@ -617,43 +639,46 @@ mod tests {
         ];
         let freeze = 240 * 60_000;
         let first = compute_first_solvers(&subs, freeze, i64::MAX, false, false);
-        let runs = recent_runs(&subs, freeze, &first, 100);
+        let frozen = feed_of(&subs, freeze, &first, 100);
+        assert!(frozen.held_back);
+        let accepted = Some(Verdict::Accepted);
+        let wrong = Some(Verdict::WrongAnswer);
         assert_eq!(
-            feed(&runs),
+            feed(&frozen),
             vec![
-                (6, AttemptResult::Pending, None, false),
-                (5, AttemptResult::Pending, None, false),
-                (4, AttemptResult::Pending, None, false),
-                (3, AttemptResult::Accepted, Some(Verdict::Accepted), false),
-                (2, AttemptResult::Accepted, Some(Verdict::Accepted), true),
-                (
-                    1,
-                    AttemptResult::Rejected,
-                    Some(Verdict::WrongAnswer),
-                    false
-                ),
+                (6, Pending, None, None, false),
+                (5, Pending, None, None, false),
+                (4, Pending, None, None, false),
+                (3, Judged, Some(true), accepted.clone(), false),
+                (2, Judged, Some(true), accepted.clone(), true),
+                (1, Judged, Some(false), wrong.clone(), false),
             ]
         );
+        let run = &frozen.runs[0];
         assert_eq!(
-            (runs[0].minute, runs[0].user_id, runs[0].problem_id),
-            (260, 1, 11)
+            (
+                run.contest_seconds,
+                run.user_id,
+                run.username.as_str(),
+                run.display_name.as_str(),
+                run.problem_id,
+                run.label.as_str(),
+            ),
+            (260 * 60, 1, "team_one", "Team One", 11, "B")
         );
 
         // Revealed, the freeze's results show, and the solve in it is the
-        // problem's first.
+        // problem's first. A run still judged is pending, and holds nothing
+        // back.
         let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
-        let runs = recent_runs(&subs, i64::MAX, &first, 3);
+        let revealed = feed_of(&subs, i64::MAX, &first, 3);
+        assert!(!revealed.held_back);
         assert_eq!(
-            feed(&runs),
+            feed(&revealed),
             vec![
-                (
-                    6,
-                    AttemptResult::Rejected,
-                    Some(Verdict::WrongAnswer),
-                    false
-                ),
-                (5, AttemptResult::Accepted, Some(Verdict::Accepted), true),
-                (4, AttemptResult::Pending, None, false),
+                (6, Judged, Some(false), wrong, false),
+                (5, Judged, Some(true), accepted, true),
+                (4, Pending, None, None, false),
             ]
         );
     }
@@ -667,14 +692,16 @@ mod tests {
             tried(2, 12, Verdict::Accepted),
         ];
         let first = compute_first_solvers(&subs, i64::MAX, i64::MAX, false, false);
-        let marked: Vec<i32> = recent_runs(&subs, i64::MAX, &first, 10)
+        let marked: Vec<i32> = feed_of(&subs, i64::MAX, &first, 10)
+            .runs
             .iter()
             .filter(|r| r.first_solve)
             .map(|r| r.id)
             .collect();
         assert_eq!(marked, vec![1]);
         assert!(
-            recent_runs(&subs, i64::MAX, &HashMap::new(), 10)
+            feed_of(&subs, i64::MAX, &HashMap::new(), 10)
+                .runs
                 .iter()
                 .all(|r| !r.first_solve)
         );

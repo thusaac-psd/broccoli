@@ -923,7 +923,7 @@ use crate::resolver::{ResolverInput, ResolverTeam, resolve};
 #[cfg(target_arch = "wasm32")]
 use crate::standings::{
     ProblemCell, Score, StandingsSubmission, cell_attempts, compute_first_solvers, compute_pending,
-    compute_problem_states, counts_as_live, problem_cell, problem_stats, recent_runs,
+    compute_problem_states, counts_as_live, problem_cell, problem_stats, run_feed,
     shared_board_ranks,
 };
 
@@ -1537,7 +1537,7 @@ pub fn api_runs(input: String) -> FnResult<String> {
 
 /// The contest's latest runs, latest first, for a viewer who may open a
 /// cell's tries (`tries_shown`): each as the board this viewer reads shows
-/// it (`recent_runs`), so on a frozen board a run made in the freeze stays
+/// it (`run_feed`), so on a frozen board a run made in the freeze stays
 /// pending until the reveal, as its cell's "?" does.
 #[cfg(target_arch = "wasm32")]
 fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
@@ -1596,56 +1596,22 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         config.count_compile_error,
         false,
     );
-    let teams: HashMap<i32, &Team> = participants
+    let teams: HashMap<i32, &UserIdentity> = participants
         .iter()
-        .map(|p| (p.identity.user_id, p))
+        .map(|p| (p.identity.user_id, &p.identity))
         .collect();
-    let runs: Vec<serde_json::Value> = recent_runs(
+    let feed = run_feed(
         &submissions,
         fview.freeze_start_ms,
         &first_solvers,
+        &teams,
+        &labels,
         RUN_FEED_LENGTH,
-    )
-    .into_iter()
-    .map(|run| {
-        let team = teams.get(&run.user_id);
-        let mut value = serde_json::to_value(&run)?;
-        if let Some(object) = value.as_object_mut() {
-            object.insert(
-                "label".into(),
-                labels
-                    .get(&run.problem_id)
-                    .cloned()
-                    .unwrap_or_default()
-                    .into(),
-            );
-            object.insert(
-                "username".into(),
-                team.map(|t| t.identity.username.clone())
-                    .unwrap_or_default()
-                    .into(),
-            );
-            object.insert(
-                "display_name".into(),
-                team.map(|t| t.identity.display_label().to_owned())
-                    .unwrap_or_default()
-                    .into(),
-            );
-            if team.is_some_and(|t| t.disqualified) {
-                object.insert("disqualified".into(), true.into());
-            }
-        }
-        Ok(value)
-    })
-    .collect::<Result<_, serde_json::Error>>()?;
+    );
 
     Ok(PluginHttpResponse {
         status: 200,
-        body: Some(serde_json::json!({
-            "phase": phase,
-            "frozen": fview.frozen,
-            "runs": runs,
-        })),
+        body: Some(serde_json::to_value(&feed)?),
         per_viewer: false,
     })
 }

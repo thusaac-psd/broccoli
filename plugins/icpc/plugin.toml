@@ -68,10 +68,11 @@ contest_type = "icpc"
 handler = "api_attempts"
 access = "spectator"
 
-# The contest's latest runs, latest first, each as the board shows it: on a
-# frozen board a run made in the freeze stays pending until the reveal. Open
-# to whoever may open a cell's tries; every viewer of one class shares one
-# answer, as the board's.
+# The contest's run feed for broadcast overlays, in the shape every contest
+# plugin serves (`broccoli_server_sdk::run_feed`): the latest runs, latest
+# first, each as the board shows it. On a frozen board a run made in the
+# freeze stays pending until the reveal. Open to whoever may open a cell's
+# tries; every viewer of one class shares one answer, as the board's.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/icpc/contests/{contest_id}/runs"
