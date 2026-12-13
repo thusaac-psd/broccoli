@@ -3,7 +3,7 @@ use broccoli_server_sdk::types::{FileRef, OutputSpec, ResolveLanguageInput};
 use broccoli_server_sdk::types::ResolveLanguageOutput;
 
 use crate::EntryPointConfig;
-use crate::resolve::{self, Tools};
+use crate::resolve::{self, Pragmas, SOURCE_GUARD_PATH, Tools};
 
 fn resolve_with(
     language: &str,
@@ -27,6 +27,7 @@ fn resolve_cpp(
         tool: compiler,
         flags,
         extra_flags,
+        pragmas: Pragmas::Off,
         ..Tools::default()
     };
     resolve_with("cpp", req, entry_point, tools)
@@ -43,6 +44,7 @@ fn resolve_c(
         tool: compiler,
         flags,
         extra_flags,
+        pragmas: Pragmas::Off,
         ..Tools::default()
     };
     resolve_with("c", req, entry_point, tools)
@@ -73,6 +75,7 @@ fn resolve_java(
         runner,
         flags,
         extra_flags,
+        ..Tools::default()
     };
     resolve_with("java", req, entry_point, tools)
 }
@@ -141,6 +144,7 @@ fn resolve_default(language: &str, files: Vec<&str>) -> ResolveLanguageOutput {
         runner: &runner,
         flags: &flags,
         extra_flags: &[],
+        ..Tools::default()
     };
     meta.resolve(&req(language, files), None, &tools)
 }
@@ -153,6 +157,112 @@ fn req(lang: &str, files: Vec<&str>) -> ResolveLanguageInput {
         problem_id: None,
         contest_id: None,
         overrides: None,
+        trusted: false,
+    }
+}
+
+// Pragmas
+
+/// C++ resolved with the default flags and `pragmas`.
+fn resolve_cpp_refusing(req: &ResolveLanguageInput, pragmas: Pragmas) -> ResolveLanguageOutput {
+    let flags = default_cpp_flags();
+    let extra = vec!["-DONLINE_JUDGE".to_string()];
+    let tools = Tools {
+        tool: "/usr/bin/g++",
+        flags: &flags,
+        extra_flags: &extra,
+        pragmas,
+        ..Tools::default()
+    };
+    resolve_with("cpp", req, None, tools)
+}
+
+#[test]
+fn a_contestants_compile_runs_under_the_source_guard_by_default() {
+    let mut input = req("cpp", vec!["solution.cpp", "helper.h"]);
+    input.additional_files = vec![FileRef {
+        filename: "grader.h".into(),
+        content_type: None,
+        blob_hash: "h".into(),
+        read_token: None,
+    }];
+    let compile = resolve_cpp_refusing(&input, Pragmas::default())
+        .compile
+        .unwrap();
+    let guard_end = compile.command.iter().position(|a| a == "--").unwrap();
+    assert_eq!(
+        compile.command[..guard_end],
+        [
+            SOURCE_GUARD_PATH,
+            "--pragmas",
+            "all",
+            "--flags",
+            "2",
+            "--check",
+            "./solution.cpp",
+            "--check",
+            "./helper.h",
+            "--trust",
+            "grader.h",
+        ]
+    );
+    // The configured flags follow the compiler, as `--flags` counts them.
+    assert_eq!(
+        compile.command[guard_end + 1..guard_end + 4],
+        ["/usr/bin/g++", "-O2", "-DONLINE_JUDGE"]
+    );
+    assert_eq!(compile.mounts.len(), 1);
+    assert_eq!(compile.mounts[0].inside_path, SOURCE_GUARD_PATH);
+    assert!(matches!(
+        &compile.mounts[0].source,
+        broccoli_server_sdk::types::MountSource::PlatformTool { name }
+            if name == broccoli_server_sdk::types::SOURCE_GUARD_TOOL
+    ));
+    // The guard's failures to start are the compiler's: it runs it by name.
+    assert!(compile.start_failure.signs[0].starts_with("g++: "));
+    let probe = compile.start_failure.probe.unwrap();
+    assert_eq!(probe.command[0], SOURCE_GUARD_PATH);
+}
+
+#[test]
+fn the_optimize_setting_refuses_only_optimization_pragmas() {
+    let compile = resolve_cpp_refusing(&req("cpp", vec!["solution.cpp"]), Pragmas::Optimize)
+        .compile
+        .unwrap();
+    assert_eq!(
+        compile.command[..3],
+        [SOURCE_GUARD_PATH, "--pragmas", "optimize"]
+    );
+}
+
+#[test]
+fn trusted_sources_and_the_off_setting_compile_without_the_guard() {
+    let mut trusted = req("cpp", vec!["checker.cpp"]);
+    trusted.trusted = true;
+    for (input, pragmas) in [
+        (trusted, Pragmas::All),
+        (req("cpp", vec!["solution.cpp"]), Pragmas::Off),
+    ] {
+        let compile = resolve_cpp_refusing(&input, pragmas).compile.unwrap();
+        assert_eq!(compile.command[0], "/usr/bin/g++");
+        assert!(compile.mounts.is_empty());
+    }
+}
+
+#[test]
+fn only_c_and_cpp_compile_under_the_guard() {
+    for language in resolve::LANGUAGES {
+        let file = format!("main.{}", language.extensions[0]);
+        let result = resolve_default(language.id, vec![&file]);
+        let guarded = result
+            .compile
+            .is_some_and(|c| c.command[0] == SOURCE_GUARD_PATH && c.mounts.len() == 1);
+        assert_eq!(
+            guarded,
+            matches!(language.id, "c" | "cpp"),
+            "{}",
+            language.id
+        );
     }
 }
 
@@ -593,6 +703,7 @@ mod compilation_config {
     use broccoli_server_sdk::Host;
     use serde_json::json;
 
+    use crate::resolve::Pragmas;
     use crate::{CONFIG_COMPILATION, CompilerOverrides, load_lang_config};
 
     #[test]
@@ -625,6 +736,37 @@ mod compilation_config {
         let tools = config.tools(&overrides, &[]);
         assert_eq!(tools.tool, "/usr/bin/g++");
         assert_eq!(tools.flags, ["-O2"]);
+    }
+
+    #[test]
+    fn every_pragma_is_refused_unless_a_scope_allows_more() {
+        let host = Host::mock();
+        let config = load_lang_config(&host, "cpp", Some(7), Some(3)).unwrap();
+        let overrides = CompilerOverrides::default();
+        assert_eq!(config.tools(&overrides, &[]).pragmas, Pragmas::All);
+
+        host.config.seed(
+            "contest",
+            "3",
+            CONFIG_COMPILATION,
+            json!({"cpp": {"pragmas": "optimize"}}),
+        );
+        let config = load_lang_config(&host, "cpp", Some(7), Some(3)).unwrap();
+        assert_eq!(config.tools(&overrides, &[]).pragmas, Pragmas::Optimize);
+        let config = load_lang_config(&host, "c", Some(7), Some(3)).unwrap();
+        assert_eq!(config.tools(&overrides, &[]).pragmas, Pragmas::All);
+    }
+
+    #[test]
+    fn an_unknown_pragmas_setting_is_an_error() {
+        let host = Host::mock();
+        host.config.seed(
+            "plugin",
+            "",
+            CONFIG_COMPILATION,
+            json!({"cpp": {"pragmas": "some"}}),
+        );
+        assert!(load_lang_config(&host, "cpp", Some(7), None).is_err());
     }
 
     #[test]
