@@ -75,7 +75,10 @@ pub async fn disqualify_participants(
     let actors = actors_of(&txn, &done.rows).await?;
     txn.commit().await?;
     if done.changed > 0 {
-        // Open pages read the contest again, its boards too.
+        // Every board this server keeps is computed again on its next read,
+        // so the change shows at once here; other servers' copies age out
+        // within their routes' `max_age`. Open pages read the contest again.
+        state.shared_reads.clear();
         state.live.contest_changed(contest_id);
         tracing::info!(
             contest_id,
