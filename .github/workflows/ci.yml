@@ -535,3 +535,104 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+
+  # This commit's server, started on the database the latest release set up
+  # with every plugin it bundles: a migration or a plugin's schema that
+  # cannot upgrade a released database fails here, not on a contest host.
+  upgrade:
+    name: Upgrade from the latest release
+    needs: plugins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/plugin-assets
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Name the layer cache
+        id: cache
+        env:
+          REPO: ${{ github.repository }}
+        run: echo "ref=ghcr.io/${REPO,,}/broccoli-build-cache:server" >> "$GITHUB_OUTPUT"
+
+      # The release's server image, with this run's plugins. Master's image
+      # builds keep their layers in the registry, so this compiles only the
+      # workspace's own crates.
+      - name: Build the server image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.server
+          target: runtime
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: broccoli-server:upgrade-check
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
+
+      # The newest published release, prereleases included: the build a
+      # contest host runs before it upgrades to this one.
+      - name: Find the latest release
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$REPO/releases?per_page=20" --jq '[.[] | select(.draft | not)][0].tag_name')"
+          test -n "$tag" && test "$tag" != null
+          echo "image=ghcr.io/${REPO,,}/broccoli-server:$tag" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Upgrade the latest release's database
+        run: scripts/upgrade-check.sh "${{ steps.latest.outputs.image }}" broccoli-server:upgrade-check
+
+  # The one check master's branch rules require: it passes only when every
+  # job above passed or was skipped, so the rules need no edit when a job or
+  # a matrix entry changes. A job missing from `needs` fails it.
+  passed:
+    name: CI passed
+    needs:
+      [
+        plugins,
+        rust,
+        rust-lint,
+        plugin-e2e-crates,
+        plugin-e2e,
+        sandbox,
+        frontend,
+        browser,
+        release-bundled-feature,
+        release-clients,
+        release-scripts,
+        upgrade,
+      ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/workflows/ci.yml
+          sparse-checkout-cone-mode: false
+
+      - name: Every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, yaml
+
+          needs = json.loads(os.environ["NEEDS"])
+          jobs = set(yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]) - {"passed"}
+          ok = True
+          for job in sorted(jobs - set(needs)):
+              print(f"::error::job {job} is missing from the needs of CI passed")
+              ok = False
+          for job, need in sorted(needs.items()):
+              result = need["result"]
+              print(f"{job}: {result}")
+              if result not in ("success", "skipped"):
+                  print(f"::error::job {job} ended {result}")
+                  ok = False
+          sys.exit(0 if ok else 1)
+          PY
