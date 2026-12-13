@@ -1,8 +1,51 @@
-use crate::common::TestApp;
+use std::path::PathBuf;
+
+use server::routes::downloads::StressTestDownloads;
+
+use crate::common::{SpawnOptions, TestApp};
+
+fn fixture_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/embedded-stress-test")
+}
+
+async fn spawn_with_downloads() -> TestApp {
+    TestApp::spawn_with_options(SpawnOptions {
+        downloads_dir: Some(fixture_dir()),
+        ..Default::default()
+    })
+    .await
+}
+
+#[tokio::test]
+async fn no_downloads_dir_serves_no_downloads() {
+    let app = TestApp::spawn().await;
+    let resp = app
+        .get_without_token("/downloads/stress-test/linux-x86_64")
+        .await;
+    assert_eq!(resp.status, 404);
+}
+
+#[test]
+fn a_dir_without_a_manifest_holds_no_downloads() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(StressTestDownloads::load(dir.path()).unwrap().is_none());
+}
+
+#[test]
+fn a_manifest_without_every_binary_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::copy(
+        fixture_dir().join("manifest.json"),
+        dir.path().join("manifest.json"),
+    )
+    .unwrap();
+    let err = StressTestDownloads::load(dir.path()).err().unwrap();
+    assert!(format!("{err:#}").contains("linux-x86_64"), "{err:#}");
+}
 
 #[tokio::test]
 async fn downloads_serves_linux_x86_64_binary() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app
         .get_without_token("/downloads/stress-test/linux-x86_64")
         .await;
@@ -24,7 +67,7 @@ async fn downloads_serves_linux_x86_64_binary() {
 
 #[tokio::test]
 async fn downloads_serves_windows_binary_with_exe_filename() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app
         .get_without_token("/downloads/stress-test/windows-x86_64")
         .await;
@@ -40,7 +83,7 @@ async fn downloads_serves_windows_binary_with_exe_filename() {
 
 #[tokio::test]
 async fn downloads_unknown_platform_returns_404() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app
         .get_without_token("/downloads/stress-test/freebsd-x86_64")
         .await;
@@ -49,7 +92,7 @@ async fn downloads_unknown_platform_returns_404() {
 
 #[tokio::test]
 async fn downloads_serves_sha256_file() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app
         .get_without_token("/downloads/stress-test/linux-x86_64.sha256")
         .await;
@@ -64,7 +107,7 @@ async fn downloads_serves_sha256_file() {
 
 #[tokio::test]
 async fn manifest_endpoint_returns_json_with_all_platforms() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app.get_without_token("/downloads/manifest.json").await;
     assert_eq!(resp.status, 200);
     let platforms = resp
@@ -88,7 +131,7 @@ async fn manifest_endpoint_returns_json_with_all_platforms() {
 
 #[tokio::test]
 async fn manifest_rewrites_urls_to_relative_server_paths() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app.get_without_token("/downloads/manifest.json").await;
     let url = resp
         .body
@@ -104,7 +147,7 @@ async fn manifest_rewrites_urls_to_relative_server_paths() {
 
 #[tokio::test]
 async fn discovery_page_renders_with_all_platforms() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app.get_without_token("/downloads").await;
     assert_eq!(resp.status, 200);
     assert_eq!(
@@ -127,7 +170,7 @@ async fn discovery_page_renders_with_all_platforms() {
 
 #[tokio::test]
 async fn help_page_documents_macos_workaround() {
-    let app = TestApp::spawn().await;
+    let app = spawn_with_downloads().await;
     let resp = app.get_without_token("/downloads/help").await;
     assert_eq!(resp.status, 200);
     assert!(resp.text.contains("xattr"));

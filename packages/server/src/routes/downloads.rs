@@ -1,33 +1,101 @@
-//! Server-bundled stress-test binary downloads.
+//! The stress-test downloads a server hands out at `/downloads`.
 //!
-//! Compiled only when the `bundled-stress-test` cargo feature is enabled.
+//! The binaries and their manifest are read from `server.downloads_dir` at
+//! startup, so the server binary builds without them and an image adds them
+//! as files.
+
+use std::path::Path;
+use std::sync::Arc;
 
 use crate::extractors::path::AppPath;
+use anyhow::Context;
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
+    extract::State,
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::get,
 };
 use sha2::{Digest, Sha256};
 
-use crate::state::AppState;
+/// The file in the downloads directory for each platform identifier, and the
+/// name a browser saves it under.
+const FILES: &[(&str, &str, &str)] = &[
+    (
+        "linux-x86_64",
+        "linux-x86_64",
+        "broccoli-stress-test-linux-x86_64",
+    ),
+    (
+        "linux-aarch64",
+        "linux-aarch64",
+        "broccoli-stress-test-linux-aarch64",
+    ),
+    (
+        "windows-x86_64",
+        "windows-x86_64.exe",
+        "broccoli-stress-test-windows-x86_64.exe",
+    ),
+    (
+        "macos-universal",
+        "macos-universal",
+        "broccoli-stress-test-macos-universal",
+    ),
+];
 
-const LINUX_X86_64: &[u8] = include_bytes!("../../embedded/stress-test/linux-x86_64");
-const LINUX_AARCH64: &[u8] = include_bytes!("../../embedded/stress-test/linux-aarch64");
-const WINDOWS_X86_64: &[u8] = include_bytes!("../../embedded/stress-test/windows-x86_64.exe");
-const MACOS_UNIVERSAL: &[u8] = include_bytes!("../../embedded/stress-test/macos-universal");
-const MANIFEST_JSON: &[u8] = include_bytes!("../../embedded/stress-test/manifest.json");
+const MANIFEST: &str = "manifest.json";
 
-/// Returns `(bytes, download_filename)` for a known platform identifier, or `None`.
-fn binary_for(platform: &str) -> Option<(&'static [u8], &'static str)> {
-    match platform {
-        "linux-x86_64" => Some((LINUX_X86_64, "broccoli-stress-test-linux-x86_64")),
-        "linux-aarch64" => Some((LINUX_AARCH64, "broccoli-stress-test-linux-aarch64")),
-        "windows-x86_64" => Some((WINDOWS_X86_64, "broccoli-stress-test-windows-x86_64.exe")),
-        "macos-universal" => Some((MACOS_UNIVERSAL, "broccoli-stress-test-macos-universal")),
-        _ => None,
+struct Binary {
+    platform: &'static str,
+    filename: &'static str,
+    bytes: Bytes,
+    sha256: String,
+}
+
+/// The downloads, held in memory for the life of the process.
+pub struct StressTestDownloads {
+    binaries: Vec<Binary>,
+    manifest: Bytes,
+}
+
+impl StressTestDownloads {
+    /// Reads the downloads from `dir`. A directory without `manifest.json`
+    /// holds no downloads (`Ok(None)`); one with it must hold every binary.
+    pub fn load(dir: &Path) -> anyhow::Result<Option<Self>> {
+        let manifest_path = dir.join(MANIFEST);
+        let raw = match std::fs::read(&manifest_path) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(e).with_context(|| format!("reading {}", manifest_path.display()));
+            }
+        };
+        let manifest = rewrite_manifest_urls(&raw)
+            .with_context(|| format!("parsing {}", manifest_path.display()))?;
+        let binaries = FILES
+            .iter()
+            .map(|&(platform, file, filename)| {
+                let path = dir.join(file);
+                let bytes =
+                    std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+                let sha256 = hex::encode(Sha256::digest(&bytes));
+                Ok(Binary {
+                    platform,
+                    filename,
+                    bytes: Bytes::from(bytes),
+                    sha256,
+                })
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(Some(Self {
+            binaries,
+            manifest: Bytes::from(manifest),
+        }))
+    }
+
+    fn binary(&self, platform: &str) -> Option<&Binary> {
+        self.binaries.iter().find(|b| b.platform == platform)
     }
 }
 
@@ -38,7 +106,7 @@ const PLATFORMS: &[&str] = &[
     "macos-universal",
 ];
 
-pub fn router() -> Router<AppState> {
+pub fn router(downloads: StressTestDownloads) -> Router {
     // axum/matchit forbids mixing a parameter with a literal in the same path
     // segment (`{platform}.sha256` is rejected). Instead we accept a single
     // `{file}` segment and dispatch on the optional `.sha256` suffix in code.
@@ -47,6 +115,7 @@ pub fn router() -> Router<AppState> {
         .route("/downloads/manifest.json", get(serve_manifest))
         .route("/downloads", get(serve_discovery))
         .route("/downloads/help", get(serve_help))
+        .with_state(Arc::new(downloads))
 }
 
 fn detect_platform(user_agent: &str) -> Option<&'static str> {
@@ -156,41 +225,42 @@ pre{padding:1em;overflow-x:auto;}</style></head><body>
         .unwrap()
 }
 
-async fn serve(AppPath(file): AppPath<String>) -> Response {
-    if let Some(platform) = file.strip_suffix(".sha256") {
-        serve_sha256(platform)
+async fn serve(
+    State(downloads): State<Arc<StressTestDownloads>>,
+    AppPath(file): AppPath<String>,
+) -> Response {
+    let (platform, checksum) = match file.strip_suffix(".sha256") {
+        Some(platform) => (platform, true),
+        None => (file.as_str(), false),
+    };
+    let Some(binary) = downloads.binary(platform) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if checksum {
+        serve_sha256(binary)
     } else {
-        serve_binary(&file)
+        serve_binary(binary)
     }
 }
 
-fn serve_binary(platform: &str) -> Response {
-    let Some((bytes, filename)) = binary_for(platform) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
+fn serve_binary(binary: &Binary) -> Response {
     let server_version = env!("CARGO_PKG_VERSION");
-    let etag = format!("\"{server_version}-{platform}\"");
+    let etag = format!("\"{server_version}-{}\"", binary.platform);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .header(
             header::CONTENT_DISPOSITION,
-            format!("attachment; filename=\"{filename}\""),
+            format!("attachment; filename=\"{}\"", binary.filename),
         )
         .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
         .header(header::ETAG, HeaderValue::from_str(&etag).unwrap())
-        .body(Body::from(bytes))
+        .body(Body::from(binary.bytes.clone()))
         .unwrap()
 }
 
-fn serve_sha256(platform: &str) -> Response {
-    let Some((bytes, filename)) = binary_for(platform) else {
-        return StatusCode::NOT_FOUND.into_response();
-    };
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hex::encode(hasher.finalize());
-    let body = format!("{digest}  {filename}\n");
+fn serve_sha256(binary: &Binary) -> Response {
+    let body = format!("{}  {}\n", binary.sha256, binary.filename);
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
@@ -198,20 +268,18 @@ fn serve_sha256(platform: &str) -> Response {
         .unwrap()
 }
 
-async fn serve_manifest() -> Response {
-    let manifest = rewrite_manifest_urls(MANIFEST_JSON);
+async fn serve_manifest(State(downloads): State<Arc<StressTestDownloads>>) -> Response {
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(manifest))
+        .body(Body::from(downloads.manifest.clone()))
         .unwrap()
 }
 
-/// Rewrite the GitHub Releases URLs in the embedded manifest to relative server paths,
+/// Rewrite the GitHub Releases URLs in the manifest to relative server paths,
 /// so air-gapped lab clients never get pointed back at github.com.
-fn rewrite_manifest_urls(raw: &[u8]) -> Vec<u8> {
-    let mut value: serde_json::Value =
-        serde_json::from_slice(raw).expect("embedded manifest.json must be valid JSON");
+fn rewrite_manifest_urls(raw: &[u8]) -> anyhow::Result<Vec<u8>> {
+    let mut value: serde_json::Value = serde_json::from_slice(raw)?;
 
     if let Some(platforms) = value.get_mut("platforms").and_then(|p| p.as_object_mut()) {
         for (platform, info) in platforms.iter_mut() {
@@ -224,5 +292,5 @@ fn rewrite_manifest_urls(raw: &[u8]) -> Vec<u8> {
         }
     }
 
-    serde_json::to_vec_pretty(&value).expect("re-serialize manifest")
+    Ok(serde_json::to_vec_pretty(&value)?)
 }

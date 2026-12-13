@@ -192,6 +192,47 @@ create the same users twice). When the release notes say a release adds
 idempotency key states, upgrade every server node in one step outside contest
 hours instead of one at a time.
 
+## Hotfixes
+
+A fix merged to master can reach the servers without a release. CI builds the
+server image for every pull request and every master commit while the tests run,
+so the image of a merged commit is already in the registry as
+`ghcr.io/thusaac-psd/broccoli/broccoli-server:sha-<commit>`.
+
+A change to plugins only needs no restart. Publish the plugin to the running
+servers, and every replica loads it within seconds:
+
+```bash
+broccoli-dev plugin publish plugins/<plugin> --server https://<contest host> --token <admin token>
+```
+
+An uploaded plugin takes precedence over the copy bundled with the nodes until
+the upload is removed on the admin Plugins page; remove it once a release that
+bundles the fix is installed.
+
+A change to the server rolls the image onto the server nodes with
+`release/hotfix.sh`, from any machine that can SSH to them. Describe the nodes
+once per deployment in a `hotfix.env` (`release/examples/hotfix.env.example`),
+then:
+
+```bash
+export HOTFIX_ADMIN_TOKEN=<token with plugin:manage>
+release/hotfix.sh ghcr.io/thusaac-psd/broccoli/broccoli-server:sha-<commit>
+```
+
+It brings the image and its bundled plugins to every node first, checks the
+image is the one the registry holds, then restarts one node at a time and waits
+for each to be healthy and ready before the next. A node that does not come up
+goes back to what it ran and the roll stops. `release/hotfix.sh --rollback` puts
+every node back on what it ran before the last roll. On a lab network with no
+registry, set `HOTFIX_DELIVERY=copy`: the script sends the image from your
+machine over SSH, so only your machine needs the image (`docker pull` it, or
+`docker load` a tarball).
+
+The rules of this guide still hold: back up first when the image brings a
+migration, and pass `--stop-all` when a migration is not additive (see "Which
+Upgrades Can Roll").
+
 ## Rolling-Upgrade Rehearsal
 
 Rehearse a rolling upgrade, for a release whose migrations are all additive, on

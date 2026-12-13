@@ -513,8 +513,10 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
             HeaderValue::from_static(API_CONTENT_SECURITY_POLICY),
         ));
 
-    #[cfg(feature = "bundled-stress-test")]
-    let state_for_downloads = state.clone();
+    let downloads = match &state.config.server.downloads_dir {
+        Some(dir) => routes::downloads::StressTestDownloads::load(dir)?,
+        None => None,
+    };
 
     let assets_router = axum::Router::new()
         .route(
@@ -538,8 +540,10 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", api.clone()))
         .merge(Scalar::with_url("/scalar", api));
 
-    #[cfg(feature = "bundled-stress-test")]
-    let app = app.merge(routes::downloads::router().with_state(state_for_downloads));
+    let app = match downloads {
+        Some(downloads) => app.merge(routes::downloads::router(downloads)),
+        None => app,
+    };
 
     let cors = cors_layer(&state_cors)?;
     Ok(app

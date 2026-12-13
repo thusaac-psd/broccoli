@@ -678,6 +678,8 @@ pub struct SpawnOptions {
     pub shared_db: Option<TestDatabase>,
     /// Sets `plugin.uploads_enabled = false`.
     pub plugin_uploads_disabled: bool,
+    /// `server.downloads_dir`: the stress-test downloads to serve.
+    pub downloads_dir: Option<PathBuf>,
     /// Submissions and code runs per user per minute; `None` keeps the
     /// fixture default (no limit tested).
     pub rate_limit_per_minute: Option<u32>,
@@ -834,6 +836,7 @@ impl TestApp {
                 },
                 public_base_url: None,
                 frontend_dist: PathBuf::from("/srv/dist"),
+                downloads_dir: options.downloads_dir.clone(),
                 trusted_proxies: vec![],
                 // Unique per spawned app: replicas sharing a database
                 // (`spawn_replica`) must report under distinct server ids.

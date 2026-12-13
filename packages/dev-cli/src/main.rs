@@ -27,6 +27,9 @@ fn main() -> Result<()> {
             PluginCommand::Watch(watch_args) => {
                 broccoli_dev_cli::commands::plugin::watch::run(watch_args)
             }
+            PluginCommand::Publish(publish_args) => {
+                broccoli_dev_cli::commands::plugin::publish::run(publish_args)
+            }
         },
         Command::Login(login_args) => broccoli_dev_cli::commands::login::run(login_args),
     }

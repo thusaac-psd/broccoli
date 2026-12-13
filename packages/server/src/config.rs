@@ -81,6 +81,11 @@ pub struct ServerConfig {
     /// server in production.
     #[serde(default = "default_frontend_dist")]
     pub frontend_dist: PathBuf,
+    /// Directory holding the stress-test downloads served at `/downloads`:
+    /// one binary per platform and `manifest.json`. Unset, or a directory
+    /// without `manifest.json`, serves no downloads.
+    #[serde(default)]
+    pub downloads_dir: Option<PathBuf>,
     /// CIDR ranges for trusted L7 proxies. Empty means no proxy headers are
     /// trusted and client IP extraction falls back to the socket address.
     /// When the peer is trusted, `X-Forwarded-For` is walked right to left
@@ -192,6 +197,7 @@ impl Default for ServerConfig {
             cors: CorsConfig::default(),
             public_base_url: None,
             frontend_dist: default_frontend_dist(),
+            downloads_dir: None,
             trusted_proxies: Vec::new(),
             id: String::new(),
             dispatcher_lease_steal_enabled: true,

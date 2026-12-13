@@ -39,6 +39,107 @@ jobs:
 
       - uses: ./.github/actions/build-plugin-assets
 
+  # The server image a deploy pulls, built while the tests run, so a merge
+  # needs no build of its own. It is tagged by the source tree: a pull
+  # request's checkout is the merge of its head into master, which is the
+  # tree its squash merge produces as long as master has not moved, so the
+  # master commit finds its image already built and only adds its own tags.
+  # It serves the stress-test downloads of the newest release. Not run when
+  # release.yml calls this workflow, nor for pull requests from forks, which
+  # cannot push packages.
+  server-image:
+    name: Deployable server image
+    needs: plugins
+    if: >-
+      github.workflow == 'CI' && (github.event_name == 'push'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Name the image
+        id: names
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          {
+            echo "image=ghcr.io/${REPO,,}/broccoli-server"
+            echo "tree=tree-${tree}"
+            echo "version=tree-${tree:0:12}"
+            echo "cache=ghcr.io/${REPO,,}/broccoli-build-cache:server"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Look for an image of this tree
+        id: existing
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          TREE: ${{ steps.names.outputs.tree }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TREE" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TREE is already built"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: ./.github/actions/plugin-assets
+        if: steps.existing.outputs.found != 'true'
+
+      - name: Stage the newest release's stress-test downloads
+        if: steps.existing.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$REPO/releases?per_page=1" --jq '.[0].tag_name')"
+          gh release download "$tag" -R "$REPO" -D "$RUNNER_TEMP/stress" -p 'broccoli-stress-test-*'
+          ./scripts/stage-stress-test-downloads.sh "$RUNNER_TEMP/stress" "$tag" "$REPO" \
+            "$RUNNER_TEMP/stress-test-downloads"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: steps.existing.outputs.found != 'true'
+
+      - name: Build and push
+        if: steps.existing.outputs.found != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.server
+          target: runtime
+          build-contexts: |
+            stress-test-downloads=${{ runner.temp }}/stress-test-downloads
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            REVISION=${{ github.sha }}
+            VERSION=${{ steps.names.outputs.version }}
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tree }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.cache }}
+
+      # A deploy names a master commit; `master` is the newest one.
+      - name: Tag the master commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          TREE: ${{ steps.names.outputs.tree }}
+          SHA: ${{ github.sha }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE:sha-$SHA" -t "$IMAGE:master" "$IMAGE:$TREE"
+          echo "### Deployable: \`$IMAGE:sha-$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
   # Three jobs on their own runners, each about a third of the core's test
   # time: every crate but the server, the server's unit and e2e tests, and
   # the server's integration suite.
@@ -239,7 +340,8 @@ jobs:
         run: ./scripts/doc-plugins.sh
 
   # The plugins' end-to-end crates (`plugins/<plugin>/e2e`), listed from the
-  # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards: a
+  # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards (the
+  # contest-day scenarios in one of their own, as they alone take a shard): a
   # job's fixed cost (building the plugins and the test binaries) outweighs
   # most crates' tests, and a new plugin's crate joins a shard without a
   # workflow edit.
@@ -444,39 +546,6 @@ jobs:
 
       - name: Browser checks
         run: pnpm --filter @broccoli/web test:e2e --shard=${{ matrix.shard }}/3
-
-  release-bundled-feature:
-    name: Release / bundled-stress-test feature
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # Installs the toolchain rust-toolchain.toml pins, with its components
-      # and targets. Every cargo command in the repository, plugin builds
-      # included, resolves to it.
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: release-bundled-feature
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      - name: Stage fixture binaries as embedded
-        run: |
-          mkdir -p packages/server/embedded/stress-test
-          cp packages/server/tests/fixtures/embedded-stress-test/* \
-             packages/server/embedded/stress-test/
-
-      - name: Build (bundled feature)
-        run: cargo build -p server --features bundled-stress-test --locked
-
-      # The `Rust` jobs already run the full server test suite. Here we
-      # only re-run the tests that exercise the cfg-gated `/downloads` routes.
-      - name: Test downloads endpoint
-        run:
-          cargo test -p server --features bundled-stress-test --locked --test
-          integration -- downloads
 
   # The downloads (stress-test, print client, contestant CLI) ship for
   # Windows and macOS, and nothing else in CI builds there, so a Unix-only
