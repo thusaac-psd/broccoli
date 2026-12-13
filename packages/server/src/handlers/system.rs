@@ -658,19 +658,22 @@ pub async fn list_system_errors(
         problem_id: params.problem_id,
         since_minutes: since_minutes(params.since_minutes),
     };
-    let codes = crate::services::ops_pulse::system_error_codes(&state.db, &filter).await?;
+    // The code counts and the page read one snapshot, so they agree.
+    let snapshot = crate::services::read_snapshot::begin(&state.db).await?;
+    let codes = crate::services::ops_pulse::system_error_codes(&snapshot, &filter).await?;
     let total: i64 = codes
         .iter()
         .filter(|(code, _)| filter.code.as_deref().is_none_or(|c| c == code))
         .map(|(_, n)| n)
         .sum();
     let rows = crate::services::ops_pulse::list_system_errors(
-        &state.db,
+        &snapshot,
         &filter,
         window.limit(),
         window.offset(),
     )
     .await?;
+    snapshot.commit().await?;
     Ok(Json(SystemErrorsResponse {
         pagination: window.pagination(u64::try_from(total).unwrap_or(0)),
         codes: codes
@@ -902,7 +905,9 @@ pub async fn list_client_issues(
         open_only: params.open_only.unwrap_or(false),
         since_minutes: since_minutes(params.since_minutes),
     };
-    let counts = crate::services::client_issues::kind_counts(&state.db, &filter).await?;
+    // The kind counts and the page read one snapshot, so they agree.
+    let snapshot = crate::services::read_snapshot::begin(&state.db).await?;
+    let counts = crate::services::client_issues::kind_counts(&snapshot, &filter).await?;
     let kinds = counts
         .into_iter()
         .map(|c| {
@@ -921,8 +926,9 @@ pub async fn list_client_issues(
         .map(|k| k.issues)
         .sum();
     let rows =
-        crate::services::client_issues::list(&state.db, &filter, window.limit(), window.offset())
+        crate::services::client_issues::list(&snapshot, &filter, window.limit(), window.offset())
             .await?;
+    snapshot.commit().await?;
     let issues = rows
         .into_iter()
         .map(|r| {

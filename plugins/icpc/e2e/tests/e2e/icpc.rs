@@ -2703,3 +2703,122 @@ async fn a_cells_tries_open_to_organizers_and_the_external_ranklist_only() {
     assert_eq!(res.status, 404, "{}", res.text);
     assert_eq!(res.body["code"], "icpc.NOT_ON_BOARD", "{}", res.text);
 }
+
+/// A disqualified team stays on the board, last, marked and unranked: the
+/// teams below it move up, the first solve and each problem's counts pass it
+/// by, and only organizers read why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disqualified_team_is_shown_unranked_and_counted_nowhere() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_dq_admin", "password", "admin")
+        .await;
+    let copier = app
+        .create_authenticated_user("icpc_dq_copier", "password")
+        .await;
+    let honest = app
+        .create_authenticated_user("icpc_dq_honest", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "ICPC DQ Problem").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC DQ Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    app.register_for_contest(contest_id, &copier).await;
+    app.register_for_contest(contest_id, &honest).await;
+    let copier_id = user_id_by_username(&app, "icpc_dq_copier").await;
+    let honest_id = user_id_by_username(&app, "icpc_dq_honest").await;
+
+    let start = Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap();
+    // The copier solves first; the honest team solves later.
+    seed_current_icpc_submission(
+        &app,
+        copier_id,
+        problem_id,
+        contest_id,
+        Verdict::Accepted,
+        start + Duration::minutes(5),
+        1,
+    )
+    .await;
+    seed_current_icpc_submission(
+        &app,
+        honest_id,
+        problem_id,
+        contest_id,
+        Verdict::Accepted,
+        start + Duration::minutes(20),
+        1,
+    )
+    .await;
+
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/disqualification"),
+            &json!({
+                "user_ids": [copier_id],
+                "disqualified": true,
+                "reason": "Copied code on A",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    let standings_path = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/standings");
+    let res = app.get_with_token(&standings_path, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let rows = res.body["rows"].as_array().expect("rows");
+    let names: Vec<&str> = rows
+        .iter()
+        .map(|r| r["username"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["icpc_dq_honest", "icpc_dq_copier"], "{}", res.text);
+    let (honest_row, copier_row) = (&rows[0], &rows[1]);
+    assert_eq!(honest_row["rank"], 1, "{}", res.text);
+    assert_eq!(honest_row["problems"]["A"]["first_solve"], true);
+    assert!(honest_row.get("disqualified").is_none(), "{}", res.text);
+    assert!(copier_row["rank"].is_null(), "{}", res.text);
+    assert_eq!(copier_row["disqualified"], true);
+    assert_eq!(copier_row["disqualified_reason"], "Copied code on A");
+    assert_eq!(copier_row["solved"], 1, "its results stay on its row");
+    assert!(copier_row["problems"]["A"].get("first_solve").is_none());
+    assert_eq!(res.body["problem_stats"]["A"]["solved"], 1, "{}", res.text);
+    assert_eq!(res.body["problem_stats"]["A"]["attempted"], 1);
+
+    // A contestant sees the mark but not the reason.
+    let res = app.get_with_token(&standings_path, &honest).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let copier_row = res.body["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["username"] == "icpc_dq_copier")
+        .expect("the copier's row");
+    assert_eq!(copier_row["disqualified"], true);
+    assert!(
+        copier_row.get("disqualified_reason").is_none(),
+        "{}",
+        res.text
+    );
+
+    // Reinstated, the copier ranks first again.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/disqualification"),
+            &json!({
+                "user_ids": [copier_id],
+                "disqualified": false,
+                "reason": "Appeal upheld",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&standings_path, &admin).await;
+    let first = &res.body["rows"][0];
+    assert_eq!(first["username"], "icpc_dq_copier", "{}", res.text);
+    assert_eq!(first["rank"], 1);
+    assert_eq!(res.body["problem_stats"]["A"]["solved"], 2);
+}

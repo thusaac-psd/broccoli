@@ -34,6 +34,15 @@ pub struct Model {
     /// order (m0052).
     #[sea_orm(column_type = "JsonBinary")]
     pub members: ParticipantMembers,
+    /// When organizers disqualified this contestant, while they stand
+    /// disqualified (m0053): their contest's type leaves them off its
+    /// ranking. Set and cleared only by `services::disqualification`.
+    pub disqualified_at: Option<DateTimeUtc>,
+    /// Why, as the organizers gave it, while disqualified.
+    #[sea_orm(column_type = "Text", nullable)]
+    pub disqualified_reason: Option<String>,
+    /// Who disqualified them; `None` once that account is gone.
+    pub disqualified_by: Option<i32>,
 }
 
 /// The names of the people a contest account stands for, as stored: each

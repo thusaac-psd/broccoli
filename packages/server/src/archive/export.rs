@@ -1065,6 +1065,8 @@ async fn write_contest(
         "room",
         "seat",
         "members",
+        "disqualified_at",
+        "disqualified_reason",
         "registered_at",
         "roles",
         "account_deleted",
@@ -1092,6 +1094,8 @@ async fn write_contest(
                 cell(record.get("room")),
                 cell(record.get("seat")),
                 cell(record.get("members")),
+                cell(record.get("disqualified_at")),
+                cell(record.get("disqualified_reason")),
                 cell(record.get("registered_at")),
                 cell(record.get("roles")),
                 cell(record.get("account_deleted")),
@@ -1358,6 +1362,22 @@ async fn write_contest(
     )
     .await?;
 
+    let disqualifications = jsonl(
+        tx,
+        sink,
+        &format!("{dir}disqualifications.jsonl"),
+        "SELECT (to_jsonb(d) || jsonb_build_object( \
+             'username', u.username, 'actor_username', au.username))::text \
+         FROM contest_disqualification d \
+         LEFT JOIN \"user\" u ON u.id = d.user_id \
+         LEFT JOIN \"user\" au ON au.id = d.actor_id \
+         WHERE d.contest_id = $1 ORDER BY d.id",
+        id,
+        progress,
+        false,
+    )
+    .await?;
+
     let mut record = match &contest.row {
         Value::Object(map) => map.clone(),
         _ => Map::new(),
@@ -1382,6 +1402,7 @@ async fn write_contest(
             "pauses": pauses,
             "participant_pauses": participant_pauses,
             "time_adjustments": time_adjustments,
+            "disqualifications": disqualifications,
         }),
     );
     sink.file(

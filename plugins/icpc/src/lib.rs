@@ -1420,6 +1420,11 @@ struct Team {
     #[serde(flatten)]
     identity: UserIdentity,
     members: Vec<String>,
+    /// Why organizers disqualified the team, while they stand disqualified
+    /// (`contest_user.disqualified_at` set): the board shows the team
+    /// unranked and counts none of its results.
+    disqualified_reason: Option<String>,
+    disqualified: bool,
 }
 
 /// A contest's participants in registration order, or only `only_user`.
@@ -1440,7 +1445,8 @@ fn load_participants(
         String::new()
     };
     let sql = format!(
-        "SELECT cu.user_id, u.username, u.display_name, cu.members \
+        "SELECT cu.user_id, u.username, u.display_name, cu.members, \
+                cu.disqualified_at IS NOT NULL AS disqualified, cu.disqualified_reason \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
          WHERE cu.contest_id = {}{user_filter} \
@@ -1553,8 +1559,19 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
     let revealed = is_revealed(record.as_deref(), Some(window));
 
     let problems = contest::problems(host, contest_id)?;
-    let participants = load_participants(host, contest_id, None)?;
-    let submissions = load_submissions(host, contest_id, None, None, &times.time.clock)?;
+    // A disqualified team takes no part in the ceremony: it is ranked
+    // nowhere, so no step reveals it and no place or medal waits for it.
+    let participants: Vec<Team> = load_participants(host, contest_id, None)?
+        .into_iter()
+        .filter(|p| !p.disqualified)
+        .collect();
+    let ranked: std::collections::HashSet<i32> =
+        participants.iter().map(|p| p.identity.user_id).collect();
+    let submissions: Vec<StandingsSubmission> =
+        load_submissions(host, contest_id, None, None, &times.time.clock)?
+            .into_iter()
+            .filter(|s| ranked.contains(&s.user_id))
+            .collect();
     let teams: Vec<ResolverTeam> = participants
         .iter()
         .map(|p| ResolverTeam {
@@ -1768,8 +1785,20 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // Ranks come from the board every viewer shares, and only a board of
     // every team can place a team among the others: a view restricted to the
     // viewer's own row carries no rank.
+    // A disqualified team stays on the board, marked and unranked: it holds
+    // no rank, no first solve and no place in a problem's counts, so the
+    // teams below it move up as if it had not taken part.
+    let disqualified: std::collections::HashSet<i32> = participants
+        .iter()
+        .filter(|p| p.disqualified)
+        .map(|p| p.identity.user_id)
+        .collect();
     let ranks = restricted_user_id.is_none().then(|| {
-        let user_ids: Vec<i32> = participants.iter().map(|p| p.identity.user_id).collect();
+        let user_ids: Vec<i32> = participants
+            .iter()
+            .filter(|p| !p.disqualified)
+            .map(|p| p.identity.user_id)
+            .collect();
         shared_board_ranks(
             &standings_submissions,
             &user_ids,
@@ -1786,8 +1815,13 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let pending_map = compute_pending(&pre_freeze, &during_freeze, &all_states);
     // A late starter can still beat a solve their own clock has not reached,
     // so a first solve stands only once every contestant's clock passed it.
+    let ranked_pre_freeze: Vec<StandingsSubmission> = pre_freeze
+        .iter()
+        .filter(|s| !disqualified.contains(&s.user_id))
+        .cloned()
+        .collect();
     let first_solvers = compute_first_solvers(
-        &pre_freeze,
+        &ranked_pre_freeze,
         freeze_start_ms,
         time.settled_elapsed_ms(),
         config.count_compile_error,
@@ -1806,6 +1840,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         solved: i32,
         penalty: i32,
         problems: HashMap<String, ProblemCell>,
+        /// The team is disqualified: shown, unranked, counted nowhere.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        disqualified: bool,
+        /// Why, for organizers only.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        disqualified_reason: Option<String>,
     }
 
     // First solves: an empty map in the restricted view, so no balloons.
@@ -1839,6 +1879,11 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             solved: score.solved,
             penalty: score.penalty,
             problems: problem_cells,
+            disqualified: participant.disqualified,
+            disqualified_reason: participant
+                .disqualified_reason
+                .clone()
+                .filter(|_| participant.disqualified && can_view_all),
         });
     }
 
@@ -1846,14 +1891,24 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // this board shows (frozen ones included as the rows show them), over
     // the whole board whatever page or search a viewer reads. Only a board
     // of every team has them.
-    let problem_stats = restricted_user_id
-        .is_none()
-        .then(|| problem_stats(&problem_labels, entries.iter().map(|e| &e.problems)));
+    let problem_stats = restricted_user_id.is_none().then(|| {
+        problem_stats(
+            &problem_labels,
+            entries
+                .iter()
+                .filter(|e| !e.disqualified)
+                .map(|e| &e.problems),
+        )
+    });
 
-    // Board order: rank, then username.
+    // Board order: rank, then username; disqualified teams last, by their
+    // results.
     entries.sort_by(|a, b| {
-        a.rank
-            .cmp(&b.rank)
+        a.disqualified
+            .cmp(&b.disqualified)
+            .then_with(|| a.rank.cmp(&b.rank))
+            .then_with(|| b.solved.cmp(&a.solved))
+            .then_with(|| a.penalty.cmp(&b.penalty))
             .then_with(|| a.username.cmp(&b.username))
     });
 

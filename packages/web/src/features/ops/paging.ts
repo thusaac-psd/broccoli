@@ -1,3 +1,4 @@
+import { keepPreviousData } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 /** Rows a drill-down page shows. */
@@ -28,3 +29,20 @@ export function usePageInRange(
     if (outOfRange) setPage(last);
   });
 }
+
+/**
+ * Query options for a polled drill-down list whose answer also carries the
+ * counts its filters show. Each filter's answer is cached apart, and the
+ * counts come from the answer on screen, so a cached answer read when it
+ * was taken shows counts from another moment than the filter just left
+ * (a submission counted as judging on one tab, gone on the next). A change
+ * of filter therefore always asks the server (`staleTime: 0`) and drops an
+ * answer once its filter is left (`gcTime: 0`); while the new answer loads,
+ * the one on screen stays (`keepPreviousData`), so every figure shown is
+ * the latest the page read.
+ */
+export const LIVE_LIST = {
+  staleTime: 0,
+  gcTime: 0,
+  placeholderData: keepPreviousData,
+} as const;

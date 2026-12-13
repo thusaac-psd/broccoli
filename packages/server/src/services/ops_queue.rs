@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, Utc};
 use common::StatusPhase;
-use sea_orm::{ConnectionTrait, DbBackend, DbErr, FromQueryResult, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, DbErr, FromQueryResult, Statement};
 
 use crate::services::judging::Unit;
 
@@ -151,7 +151,9 @@ pub async fn list(
         Phase::Waiting => (true, "x.queued_at, x.kind, x.id"),
         Phase::Running => (false, "x.leased_at NULLS LAST, x.kind, x.id"),
     };
-    let txn = db.begin().await?;
+    // The counts and the page read one snapshot, so a unit that finishes
+    // between them is not counted on one and missing from the other.
+    let txn = crate::services::read_snapshot::begin(db).await?;
     let jit = crate::providers::jit_off(&txn).await?;
 
     let counts = txn
