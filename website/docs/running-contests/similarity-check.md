@@ -181,6 +181,33 @@ matches with changed evidence return to the review queue.
 failed. Three consecutive batch failures stop the comparison. The last
 completed results stay visible. Run **Check** on the problem to try again.
 
+### Read the coding habits
+
+A contestant who uses an AI model the references do not cover matches none of
+them. **AI habits** looks at how the code is written instead. People trained on
+contests and general-purpose models write the same algorithm with different
+habits: global arrays, `cin.tie(0)`, shorthand macros and commented-out code on
+one side, `cin.tie(nullptr)`, `.reserve()` and a guarded read such as
+`if (!(cin >> n)) return 0;` on the other.
+
+Each AI comparison reads these habits from the problem's references and from
+every C or C++ submission of some length. Once the contest's comparisons have
+read 30 references, the check learns which habits tell the two apart in this
+contest, and flags the submissions that look most like the references: one in
+200 by default. Renaming variables and reformatting do not change the result.
+
+Each row is one contestant's highest-scoring submission on one problem, with
+the habits behind the flag. A solid chip is a habit the submission shows. A
+dashed chip is a habit most contestants show and this submission lacks.
+Contestants flagged on several problems come first, and a row that also
+matches an AI reference opens that comparison.
+
+Treat a flag as a reason to read the code and talk to the team, never as a
+finding. A person with a tidy modern style can be flagged, and a model asked
+to write in contest style is not. On one contest of 9,000 submissions, the
+default setting caught about half of the answers three AI models wrote for
+its problems.
+
 ## Export results
 
 Choose **Export CSV** on **Pairs** or **AI matches**. **Filtered results**
@@ -206,6 +233,7 @@ set them for the whole server or for one contest, as described in
 | Set the flag threshold per problem | on | each problem's pairs are flagged from the similarity that unrelated programs for that problem reach about once by chance, worked out from its 200 most similar pairs. A problem with one natural solution gets a high threshold and a problem with many gets a low one. The problem list shows each threshold. It is never above 90%, so a near-identical pair is always flagged. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold |
 | Fixed flag threshold | 65% | pairs at least this similar are flagged for review where a problem has no threshold of its own, or when the setting above is off |
 | Flag reference matches at | 65% | flags a contestant’s strongest AI reference match for each problem |
+| Flag by coding habits: one submission in | 200 | flags the one submission in this many whose coding habits look most like the AI references. A larger number flags fewer |
 | Keep pairs from | 30% | pairs and reference matches below this similarity are discarded |
 | Ignore shared code above | 20% | code found in more than this share of contestants, and by more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off. AI references never count towards the share |
 | Short programs | 17 lines | programs shorter than about this are short. 0 makes no program short |

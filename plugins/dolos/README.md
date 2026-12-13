@@ -74,6 +74,13 @@ covers the submission, reference and revision shown at review time. When any of
 these changes, a flagged match returns to the review queue with the earlier
 decision and note visible.
 
+**AI habits** covers AI models the references do not: each AI comparison reads
+the coding habits of the references and of every C or C++ submission, the
+contest's profile is fitted from them once 30 references are read, and the
+submissions that look most like the references are listed with the habits behind
+each flag (`src/engine/habits.rs`). It is a reason to read the code, not a
+finding.
+
 The reference score is the larger of the two fingerprint coverage fractions.
 Both programs must meet the distinct fingerprint cutoff after excluding common
 code. References have their own review threshold and never contribute to
