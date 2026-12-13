@@ -20,7 +20,12 @@ import { Link } from 'react-router';
 
 import type { SystemErrorEntry } from '@/features/system/types';
 
-import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
+import {
+  LIVE_LIST,
+  PAGE_SIZE,
+  useFilteredPage,
+  usePageInRange,
+} from '../paging';
 import { useDebounced } from '../use-debounced';
 import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
 
@@ -138,7 +143,7 @@ function useSystemErrors(filter: {
   return useQuery({
     queryKey: ['ops', 'system-errors', { q, since, code, page }],
     refetchInterval: pollInterval(10_000),
-    placeholderData: (previous) => previous,
+    ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET(
         '/admin/system/system-errors',

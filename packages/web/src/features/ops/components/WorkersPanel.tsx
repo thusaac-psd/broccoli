@@ -26,7 +26,12 @@ import type {
 
 import { STATE_DOT, STATE_LABEL } from '../fleet-state';
 import { logsHref } from '../ops-links';
-import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
+import {
+  LIVE_LIST,
+  PAGE_SIZE,
+  useFilteredPage,
+  usePageInRange,
+} from '../paging';
 import { useDebounced } from '../use-debounced';
 import { SearchBox } from './OpsFilters';
 import { WorkersTable } from './WorkersTable';
@@ -58,7 +63,7 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
   const query = useQuery({
     queryKey: [...fleetKey, { q, page }],
     refetchInterval: pollInterval(5_000),
-    placeholderData: (previous) => previous,
+    ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/fleet', {
         params: { query: { q: q || undefined, page, per_page: PAGE_SIZE } },
