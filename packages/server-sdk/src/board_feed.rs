@@ -58,6 +58,14 @@ pub struct BoardRow {
     /// The people the team's account stands for, in roster order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub members: Vec<String>,
+    /// The school or organisation the team comes from
+    /// (`contest_user.organization`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    /// The team's name where its full one does not fit: a tight column, a
+    /// lower third (`contest_user.short_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub short_name: Option<String>,
     /// Problems solved, in a contest that counts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solved: Option<u32>,
@@ -161,6 +169,8 @@ mod tests {
                 username: "ana".into(),
                 display_name: "Ana".into(),
                 members: vec![],
+                organization: Some("Tsinghua University".into()),
+                short_name: None,
                 solved: Some(1),
                 penalty_minutes: Some(41),
                 score: None,
@@ -186,6 +196,7 @@ mod tests {
                 ],
                 "rows": [{
                     "rank": 1, "user_id": 3, "username": "ana", "display_name": "Ana",
+                    "organization": "Tsinghua University",
                     "solved": 1, "penalty_minutes": 41,
                     "cells": [{
                         "status": "solved", "first_solve": true, "rejected": 1,

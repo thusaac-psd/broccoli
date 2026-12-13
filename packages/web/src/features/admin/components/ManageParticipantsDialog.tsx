@@ -108,6 +108,9 @@ import {
   type ParsedBulkUser,
   parseEnrollmentRoster,
   parseSeatPlan,
+  PROFILE_FIELDS,
+  PROFILE_MAX_CHARS,
+  type ProfileField,
   type RosterEntry,
   type RosterRename,
   rosterRenames,
@@ -133,6 +136,10 @@ type ParticipantItem = {
   seat?: string | null;
   /** The team's members, in order; empty when none are listed. */
   members?: string[];
+  /** The team's profile: where it comes from, its short name, how to say it. */
+  organization?: string | null;
+  short_name?: string | null;
+  pronunciation?: string | null;
   /** Set while organizers have them disqualified. */
   disqualification?: ParticipantDisqualification | null;
 };
@@ -358,6 +365,14 @@ function EnrolledTab({
       size: 160,
       cell: ({ row }) => (
         <MembersCell contestId={contest.id} participant={row.original} />
+      ),
+    },
+    {
+      id: 'organization',
+      header: t('admin.participants.organization'),
+      size: 176,
+      cell: ({ row }) => (
+        <ProfileCell contestId={contest.id} participant={row.original} />
       ),
     },
     {
@@ -846,6 +861,111 @@ function MembersCell({
           placeholder={t('admin.participants.membersPlaceholder')}
           className="h-8"
         />
+      </div>
+    </CellEditor>
+  );
+}
+
+/**
+ * Where a team comes from, its short name and how to say it, edited in a
+ * popover; the cell shows the school with the short name beside it.
+ */
+function ProfileCell({
+  contestId,
+  participant,
+}: {
+  contestId: number;
+  participant: ParticipantItem;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const formId = useId();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState<Record<ProfileField, string>>({
+    organization: '',
+    short_name: '',
+    pronunciation: '',
+  });
+  const [saving, setSaving] = useState(false);
+
+  const openChange = (next: boolean) => {
+    if (next) {
+      setDraft({
+        organization: participant.organization ?? '',
+        short_name: participant.short_name ?? '',
+        pronunciation: participant.pronunciation ?? '',
+      });
+    }
+    setEditing(next);
+  };
+
+  async function save() {
+    setSaving(true);
+    const { error } = await apiClient.PUT(
+      '/contests/{id}/participants/{user_id}/profile',
+      {
+        params: { path: { id: contestId, user_id: participant.user_id } },
+        body: draft,
+      },
+    );
+    setSaving(false);
+    if (error) {
+      toast.error(
+        errorMessage(error, t('admin.participants.profileSaveError')),
+      );
+      return;
+    }
+    setEditing(false);
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-participants', contestId],
+    });
+  }
+
+  const { organization, short_name: shortName } = participant;
+  const shown =
+    organization && shortName
+      ? t('admin.participants.profileValue', { organization, shortName })
+      : (organization ?? shortName ?? null);
+  const label = t('admin.participants.editProfile', {
+    username: participant.username,
+  });
+  const labels: Record<ProfileField, string> = {
+    organization: t('admin.participants.organization'),
+    short_name: t('admin.participants.shortName'),
+    pronunciation: t('admin.participants.pronunciation'),
+  };
+  return (
+    <CellEditor
+      value={shown}
+      placeholder={t('admin.participants.setProfile')}
+      label={label}
+      title={label}
+      saveLabel={t('admin.participants.saveProfile')}
+      open={editing}
+      onOpenChange={openChange}
+      saving={saving}
+      onSave={() => void save()}
+    >
+      <div className="space-y-2">
+        {PROFILE_FIELDS.map((field, index) => (
+          <div key={field} className="space-y-1.5">
+            <Label htmlFor={`${formId}-${field}`} className="text-xs">
+              {labels[field]}
+            </Label>
+            <Input
+              id={`${formId}-${field}`}
+              autoFocus={index === 0}
+              value={draft[field]}
+              maxLength={PROFILE_MAX_CHARS[field]}
+              onChange={(e) =>
+                setDraft((d) => ({ ...d, [field]: e.target.value }))
+              }
+              className="h-8"
+            />
+          </div>
+        ))}
       </div>
     </CellEditor>
   );
@@ -1862,6 +1982,7 @@ function CsvEnrollTab({
     invalid: t('admin.csvEnroll.invalid'),
     invalidName: t('admin.csvEnroll.invalidName'),
     invalidMembers: t('admin.csvEnroll.invalidMembers'),
+    invalidProfile: t('admin.csvEnroll.invalidProfile'),
     duplicate: t('admin.csvEnroll.duplicate'),
   };
 
@@ -2123,7 +2244,7 @@ function SeatsTab({
   function downloadTemplate() {
     downloadCsv(
       {
-        columns: ['username', 'room', 'seat', 'members'],
+        columns: ['username', 'room', 'seat', 'members', ...PROFILE_FIELDS],
         rows: participants
           .filter((p) => !p.is_deleted)
           .map((p) => [
@@ -2131,6 +2252,7 @@ function SeatsTab({
             p.room ?? '',
             p.seat ?? '',
             joinMembers(p.members ?? []),
+            ...PROFILE_FIELDS.map((field) => p[field] ?? ''),
           ]),
       },
       `seats-contest-${contest.id}.csv`,
@@ -2141,6 +2263,7 @@ function SeatsTab({
     invalid: t('admin.csvEnroll.invalid'),
     invalidName: t('admin.csvEnroll.invalidName'),
     invalidMembers: t('admin.csvEnroll.invalidMembers'),
+    invalidProfile: t('admin.csvEnroll.invalidProfile'),
     duplicate: t('admin.csvEnroll.duplicate'),
   };
 

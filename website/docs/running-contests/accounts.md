@@ -79,6 +79,24 @@ The **CSV Roster** tab also reads optional `room` and `seat` columns, so one
 file can enrol and seat a whole contest. To fix a single seat, click it in the
 **Seat** column of the participant list.
 
+## Team details
+
+Each contestant can also carry its team's details, which scoreboards and
+broadcast overlays show:
+
+| Column          | What it is                                                     |
+| --------------- | -------------------------------------------------------------- |
+| `members`       | The team's members, separated by `;` or `、`.                  |
+| `organization`  | The school or organisation the team comes from.                |
+| `short_name`    | The team's name where its full one does not fit, at most 32 characters. |
+| `pronunciation` | How to say the team's name, for whoever announces it.          |
+
+Add any of these columns to the seat plan or the CSV roster. A blank cell
+clears it, and a column the file leaves out keeps what each team has. To edit
+one team, click its **Members** or **School** cell in the participant list.
+Only people who manage the contest see the pronunciation; a contest's format
+decides whether its scoreboard shows the school and short name.
+
 ## Self-registration
 
 Self-registration is closed on a fresh install. While it is closed, the sign-up

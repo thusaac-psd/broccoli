@@ -733,6 +733,30 @@ pub(crate) fn handle_scoreboard(
     })
 }
 
+/// A team's roster details a board row carries: who it stands for and where
+/// it comes from.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default, Deserialize)]
+struct TeamProfile {
+    user_id: i32,
+    members: Vec<String>,
+    organization: Option<String>,
+    short_name: Option<String>,
+}
+
+/// Every participant's [`TeamProfile`], by user id.
+#[cfg(target_arch = "wasm32")]
+fn load_team_profiles(host: &Host, contest_id: i32) -> Result<HashMap<i32, TeamProfile>, ApiError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT user_id, members, organization, short_name \
+         FROM contest_user WHERE contest_id = {}",
+        p.bind(contest_id)
+    );
+    let rows: Vec<TeamProfile> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.into_iter().map(|row| (row.user_id, row)).collect())
+}
+
 /// The board in the contest-neutral shape broadcast overlays read
 /// (`broccoli_server_sdk::board_feed`): the rows, ranks and scores
 /// `/scoreboard` gives the same viewer, so the two never disagree. An IOI
@@ -753,6 +777,7 @@ pub(crate) fn handle_board(
     };
     let columns = board.problems.len();
     let rows = if board.full {
+        let mut teams = load_team_profiles(host, req.contest()?.id)?;
         board
             .entries
             .into_iter()
@@ -764,12 +789,15 @@ pub(crate) fn handle_board(
                         .collect(),
                     None => vec![BoardCell::untried(); columns],
                 };
+                let team = teams.remove(&entry.user_id).unwrap_or_default();
                 BoardRow {
                     rank: entry.rank.map(|rank| rank as u32),
                     user_id: entry.user_id,
                     username: entry.username,
                     display_name: entry.display_name,
-                    members: Vec::new(),
+                    members: team.members,
+                    organization: team.organization,
+                    short_name: team.short_name,
                     solved: None,
                     penalty_minutes: None,
                     score: entry.score.as_ref().map(|s| s.total_score),

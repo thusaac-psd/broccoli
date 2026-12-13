@@ -792,9 +792,31 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
         json!({ "scoreboard_visibility": "all_contest_viewers" }),
     )
     .await;
+    // The roster's team details reach the board's rows.
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{open}/participants/seats"),
+            &json!({ "seats": [{
+                "username": "board_open_ana", "members": ["Ann", "Bo"],
+                "organization": "Tsinghua University", "short_name": "THU",
+            }] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
     let key = broadcast_key(&app, open, &admin).await;
     let res = read_on_air(&app, &key, &format!("{IOI}/{open}/board")).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    let ana = &res.body["rows"][0];
+    assert_eq!(ana["username"], "board_open_ana", "{}", res.text);
+    assert_eq!(ana["members"], json!(["Ann", "Bo"]), "{}", res.text);
+    assert_eq!(ana["organization"], "Tsinghua University", "{}", res.text);
+    assert_eq!(ana["short_name"], "THU", "{}", res.text);
+    assert!(
+        res.body["rows"][1].get("organization").is_none(),
+        "{}",
+        res.text
+    );
     assert_eq!(res.body["held_back"], false, "{}", res.text);
     assert!(res.body.get("holds_from_seconds").is_none(), "{}", res.text);
     assert_eq!(res.body["full"], true, "{}", res.text);

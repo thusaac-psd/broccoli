@@ -2989,6 +2989,14 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     let at = |m: i64| start + Duration::minutes(m);
     let ana_id = user_id_by_username(&app, "icpc_air_ana").await;
     let ben_id = user_id_by_username(&app, "icpc_air_ben").await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/{ana_id}/profile"),
+            &json!({ "organization": "Tsinghua University", "short_name": "THU" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
     // Before the freeze (contest minutes 220 and 230): on air as judged.
     for (user_id, problem_id, verdict, wall) in [
         (ben_id, problem_b, Verdict::WrongAnswer, 250),
@@ -3091,6 +3099,9 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
             };
             let ana = neutral_row("icpc_air_ana");
             assert_eq!(ana["rank"], ana_row["rank"], "{when}: {}", neutral.text);
+            assert_eq!(ana["organization"], "Tsinghua University", "{when}");
+            assert_eq!(ana["short_name"], "THU", "{when}");
+            assert_eq!(ana_row["organization"], "Tsinghua University", "{when}");
             assert_eq!(ana["solved"], 1, "{when}: {}", neutral.text);
             assert_eq!(
                 ana["cells"],

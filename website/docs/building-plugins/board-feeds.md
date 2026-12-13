@@ -55,6 +55,8 @@ route.
 | `rows`               | array             | Every team in board order: ranked teams by rank, then the unranked.                                                                     |
 | `rank`               | integer, optional | The team's place. Left out for a team the board does not rank, such as a disqualified one.                                              |
 | `members`            | array, optional   | The people the team stands for, in roster order. Left out when empty.                                                                   |
+| `organization`       | string, optional  | The school or organisation the team comes from (`contest_user.organization`).                                                           |
+| `short_name`         | string, optional  | The team's name where its full one does not fit, such as a tight column or a lower third (`contest_user.short_name`).                   |
 | `solved`             | integer, optional | Problems solved, in a contest that counts them.                                                                                         |
 | `penalty_minutes`    | integer, optional | Penalty time, in a contest that charges it.                                                                                             |
 | `score`              | number, optional  | The total score, in a contest that scores problems.                                                                                     |
