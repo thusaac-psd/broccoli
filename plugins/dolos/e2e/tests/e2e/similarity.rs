@@ -1436,3 +1436,143 @@ async fn a_failed_comparison_keeps_both_published_results_and_recovers_on_edit()
     assert_ne!(row["reference_pass_id"], problem["reference_pass_id"]);
     assert!(row["reference_error"].is_null());
 }
+
+/// A database the release with reference solutions set up, rows included,
+/// upgrades when the plugin loads: the plugin starts, every staff decision
+/// keeps its evidence, and the next check rebuilds the reference matches in
+/// the new shape.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_an_earlier_release_set_up_upgrades_and_keeps_its_decisions() {
+    use sea_orm::FromQueryResult;
+
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    let url = |path: &str| format!("{}/{path}", base(s.contest_id));
+
+    // alice and bob hand in the same program; their submissions, by user.
+    #[derive(Debug, sea_orm::FromQueryResult)]
+    struct Row {
+        user_id: i32,
+        id: i32,
+        username: String,
+    }
+    let rows = Row::find_by_statement(Statement::from_string(
+        DbBackend::Postgres,
+        format!(
+            "SELECT s.user_id, s.id, u.username FROM submission s JOIN \"user\" u \
+             ON u.id = s.user_id WHERE s.contest_id = {} ORDER BY s.user_id",
+            s.contest_id
+        ),
+    ))
+    .all(&app.db)
+    .await
+    .unwrap();
+    let of = |name: &str| rows.iter().find(|r| r.username == name).unwrap();
+    let (alice, bob) = (of("alice"), of("bob"));
+    let (left, right) = if alice.user_id < bob.user_id {
+        (alice, bob)
+    } else {
+        (bob, alice)
+    };
+
+    // The plugin's tables, replaced by the earlier release's, owned by the
+    // plugin's role as the plugin created them.
+    #[derive(Debug, sea_orm::FromQueryResult)]
+    struct Owner {
+        tableowner: String,
+    }
+    let owner = Owner::find_by_statement(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT tableowner FROM pg_tables WHERE schemaname = 'plugin_dolos' \
+         AND tablename = 'dolos_run'",
+    ))
+    .one(&app.db)
+    .await
+    .unwrap()
+    .expect("the plugin created its tables")
+    .tableowner;
+    let (c, p) = (s.contest_id, s.problem_id);
+    let old = format!(
+        "BEGIN;
+         SET LOCAL ROLE \"{owner}\";
+         SET LOCAL search_path TO plugin_dolos;
+         DROP VIEW IF EXISTS dolos_published_match;
+         DROP TABLE dolos_run, dolos_pair, dolos_review, dolos_reference,
+           dolos_reference_pass, dolos_pass_reference, dolos_reference_match,
+           dolos_reference_review, dolos_common, dolos_export_page, dolos_auto CASCADE;
+         {schema}
+         INSERT INTO dolos_run (id, contest_id, problem_id, status, submissions, pairs)
+           VALUES (1, {c}, {p}, 'done', 4, 1);
+         SELECT setval('dolos_run_id_seq', 1);
+         INSERT INTO dolos_pair (run_id, contest_id, problem_id, grammar, left_submission,
+           right_submission, left_user, right_user, similarity, longest, overlap,
+           left_total, right_total)
+           VALUES (1, {c}, {p}, 'cpp', {ls}, {rs}, {lu}, {ru}, 0.95, 10, 40, 42, 44);
+         INSERT INTO dolos_review (contest_id, problem_id, left_user, right_user, status, note)
+           VALUES ({c}, {p}, {lu}, {ru}, 'confirmed', 'same loop');
+         INSERT INTO dolos_reference (id, contest_id, problem_id, language, label, source)
+           VALUES (1, {c}, {p}, 'cpp', 'model', {source});
+         SELECT setval('dolos_reference_id_seq', 1);
+         INSERT INTO dolos_reference_match (run_id, contest_id, problem_id, grammar,
+           submission_id, user_id, reference_id, reference_label, reference_language,
+           reference_source, similarity, longest, overlap, submission_total, reference_total)
+           VALUES (1, {c}, {p}, 'cpp', {as_}, {au}, 1, 'model', 'cpp', {source},
+             1.0, 10, 40, 42, 42);
+         INSERT INTO dolos_reference_review (contest_id, problem_id, user_id, status, note)
+           VALUES ({c}, {p}, {au}, 'confirmed', 'ai');
+         COMMIT;",
+        schema = include_str!("fixtures/schema_rc13.sql"),
+        ls = left.id,
+        rs = right.id,
+        lu = left.user_id,
+        ru = right.user_id,
+        as_ = alice.id,
+        au = alice.user_id,
+        source = format!("'{}'", CPP_ORIGINAL.replace('\'', "''")),
+    );
+    app.db
+        .execute_unprepared(&old)
+        .await
+        .expect("the earlier schema");
+
+    // The next start loads the plugin on it.
+    app.restart_plugins().await;
+
+    let res = app
+        .get_with_token(&url("pairs?review=confirmed"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let pairs = res.body["data"].as_array().unwrap();
+    assert_eq!(pairs.len(), 1, "the decision is current: {}", res.text);
+    assert_eq!(pairs[0]["note"], "same loop");
+
+    let res = app.get_with_token(&url("references"), &s.admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["data"].as_array().unwrap().len(),
+        1,
+        "{}",
+        res.text
+    );
+
+    // A check by the new engine keeps the pair's decision and rebuilds the
+    // reference matches, where alice's decision is still current.
+    let res = app
+        .post_with_token(&url("runs"), &json!({}), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    let problem = &overview["problems"][0];
+    assert_eq!(problem["run_status"], "done", "{overview}");
+    assert_eq!(problem["confirmed"], 1, "{overview}");
+    assert_eq!(problem["flagged_unreviewed"], 0, "{overview}");
+
+    let res = app
+        .get_with_token(&url("reference-matches?search=alice"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let matches = res.body["data"].as_array().unwrap();
+    assert_eq!(matches.len(), 1, "{}", res.text);
+    assert_eq!(matches[0]["review"], "confirmed", "{}", res.text);
+    assert_eq!(matches[0]["note"], "ai");
+}
