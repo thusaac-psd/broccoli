@@ -261,6 +261,25 @@ test('a team’s school, short name and pronunciation are edited from the list',
       ),
     ),
   ).toBe(false);
+  // Every header fits its column.
+  expect(
+    await dialog
+      .locator('thead th')
+      .evaluateAll((cells) =>
+        cells
+          .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+          .map((cell) => cell.textContent),
+      ),
+  ).toEqual([]);
+  // A typical school name shows whole.
+  await expect(
+    dialog.getByText('Tsinghua University (THU-1)'),
+  ).toHaveJSProperty(
+    'scrollWidth',
+    await dialog
+      .getByText('Tsinghua University (THU-1)')
+      .evaluate((el) => el.clientWidth),
+  );
 
   await dialog
     .getByRole('button', { name: 'Edit the school and names of team_1' })

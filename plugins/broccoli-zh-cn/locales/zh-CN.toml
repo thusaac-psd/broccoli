@@ -1003,7 +1003,7 @@
 'admin.participants.saveMembers' = "保存队员"
 'admin.participants.membersSaveError' = "无法保存队员。"
 'admin.participants.organization' = "学校"
-'admin.participants.nameAndSchool' = "显示名和学校"
+'admin.participants.nameAndSchool' = "显示名 / 学校"
 'admin.participants.shortName' = "简称"
 'admin.participants.pronunciation' = "读音"
 'admin.participants.profileValue' = "{organization}（{shortName}）"

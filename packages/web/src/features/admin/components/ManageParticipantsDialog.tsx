@@ -340,6 +340,7 @@ function EnrolledTab({
     {
       accessorKey: 'display_name',
       header: t('admin.participants.nameAndSchool'),
+      size: 240,
       // The team's name, and under it where it comes from: one column, so
       // the roster fits a laptop without scrolling sideways.
       cell: ({ row }) => (
@@ -361,7 +362,7 @@ function EnrolledTab({
     {
       id: 'seat',
       header: t('admin.participants.seat'),
-      size: 152,
+      size: 136,
       cell: ({ row }) => (
         <SeatCell contestId={contest.id} participant={row.original} />
       ),
@@ -369,7 +370,7 @@ function EnrolledTab({
     {
       id: 'members',
       header: t('admin.participants.members'),
-      size: 160,
+      size: 152,
       cell: ({ row }) => (
         <MembersCell contestId={contest.id} participant={row.original} />
       ),
@@ -378,7 +379,7 @@ function EnrolledTab({
       id: 'time',
       header: t('admin.participants.time.column'),
       sortKey: 'extra_seconds',
-      size: 116,
+      size: 92,
       cell: ({ row }) => (
         <ParticipantTimeCell
           participant={row.original}
@@ -390,7 +391,7 @@ function EnrolledTab({
       accessorKey: 'registered_at',
       header: t('admin.participants.registeredAt'),
       sortKey: 'registered_at',
-      size: 212,
+      size: 176,
       cell: ({ row }) => (
         <span className="text-muted-foreground">
           <Timestamp value={row.original.registered_at} />
