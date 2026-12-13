@@ -89,8 +89,11 @@ jobs:
     needs: ci-gate
     if: needs.ci-gate.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
+    # CI pushes a deployable server image only when it runs as its own
+    # workflow, but a called workflow can never hold more than its caller grants.
     permissions:
       contents: read
+      packages: write
 
   # The plugins' wasm and web assets, built once for the server image and the
   # bundle, while the clients and the server binary build. A tag on a master
