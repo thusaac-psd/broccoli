@@ -229,7 +229,11 @@ export default defineConfig([
     },
   },
   {
-    files: ['packages/web/src/**/*.tsx', 'packages/web-sdk/src/**/*.tsx'],
+    files: [
+      'packages/web/src/**/*.tsx',
+      'packages/web-sdk/src/**/*.tsx',
+      'plugins/*/frontend/src/**/*.tsx',
+    ],
     plugins: { a11y },
     rules: {
       'a11y/label-case': 'error',

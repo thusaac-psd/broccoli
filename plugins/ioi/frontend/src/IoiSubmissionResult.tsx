@@ -449,7 +449,7 @@ function TotalScoreSummary({
   return (
     <div className="flex items-center justify-center rounded-lg border border-border bg-muted px-5 py-4">
       <div className="flex w-full flex-col items-center justify-center text-center">
-        <div className="mb-1.5 flex items-center justify-center gap-1.5 text-2xs font-semibold uppercase tracking-widest text-muted-foreground">
+        <div className="mb-1.5 flex items-center justify-center gap-1.5 text-2xs font-semibold text-muted-foreground">
           {t('ioi.submission.totalScore')}
           {tokened && <TokenedBadge />}
         </div>
@@ -551,7 +551,7 @@ function SubtaskCard({
           </div>
           <span
             className={cn(
-              'rounded font-mono tabular-nums px-1.5 py-px text-2xs font-bold tracking-wide',
+              'rounded font-mono tabular-nums px-1.5 py-px text-2xs font-bold',
               method.text,
             )}
             style={{ background: `${method.fill}14` }}
@@ -871,7 +871,7 @@ export function IoiSubmissionResult({
       {/* Total score summary bar */}
       <div className="flex items-center justify-between rounded-lg border border-border bg-muted px-3.5 py-2">
         <div className="flex items-center gap-2.5 ml-2">
-          <span className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <span className="flex items-center gap-1.5 text-2xs font-semibold text-muted-foreground">
             {t('ioi.submission.total')}
             {visibility.usesTokenMode && isTokened && <TokenedBadge />}
           </span>

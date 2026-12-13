@@ -200,7 +200,7 @@ export function PresenterConsole({
     >
       <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-white/10 px-5 py-3">
         <div className="min-w-0 flex-1 basis-48">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-300/80">
+          <p className="text-xs font-semibold text-sky-300/80">
             {t('icpc.results.console.kicker')}
           </p>
           <h1 className="truncate text-lg font-semibold">{title}</h1>
@@ -390,7 +390,7 @@ function Lookahead({
   return (
     <aside className="flex min-h-0 flex-col gap-4 overflow-y-auto">
       <section className="rounded-xl bg-white/[0.04] p-4 ring-1 ring-white/10">
-        <h2 className="text-xs font-semibold uppercase tracking-[0.2em] text-white/50">
+        <h2 className="text-xs font-semibold text-white/50">
           {t('icpc.results.console.next')}
         </h2>
         <p
@@ -404,7 +404,7 @@ function Lookahead({
       </section>
       {rest.length > 0 && (
         <section>
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-[0.2em] text-white/50">
+          <h2 className="mb-2 text-xs font-semibold text-white/50">
             {t('icpc.results.console.then')}
           </h2>
           <ol className="space-y-1.5 text-sm">

@@ -105,9 +105,7 @@ export function CooldownStatus({ submission, contestId, problemId }: Props) {
 
   return (
     <div className="rounded-lg border border-border p-4 bg-card">
-      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
-        {t('cooldown.cooldown')}
-      </div>
+      <div className="text-sm font-semibold mb-3">{t('cooldown.cooldown')}</div>
 
       <div className="flex items-center gap-2">
         {/* Status dot */}
