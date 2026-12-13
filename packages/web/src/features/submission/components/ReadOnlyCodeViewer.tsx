@@ -6,34 +6,16 @@ import { ChevronDown, FileText, GripHorizontal } from 'lucide-react';
 import { Suspense, useCallback, useRef, useState } from 'react';
 
 import { lazyImpl } from '@/components/lazy-impl';
+import {
+  LANG_DISPLAY,
+  LANG_TO_MONACO,
+} from '@/features/submission/utils/source-language';
 
 // Monaco loads when the source is first opened, not with the page.
 const SourceEditor = lazyImpl(
   () => import('./ReadOnlySourceEditor.impl'),
   'ReadOnlySourceEditor',
 );
-
-const LANG_TO_MONACO: Record<string, string> = {
-  cpp: 'cpp',
-  c: 'c',
-  python3: 'python',
-  java: 'java',
-  rust: 'rust',
-  go: 'go',
-  javascript: 'javascript',
-  typescript: 'typescript',
-};
-
-const LANG_DISPLAY: Record<string, string> = {
-  cpp: 'C++',
-  c: 'C',
-  python3: 'Python',
-  java: 'Java',
-  rust: 'Rust',
-  go: 'Go',
-  javascript: 'JS',
-  typescript: 'TS',
-};
 
 interface ReadOnlyCodeViewerProps {
   files: { filename: string; content: string }[];
