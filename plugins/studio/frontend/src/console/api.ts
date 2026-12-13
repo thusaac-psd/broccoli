@@ -55,6 +55,17 @@ export interface LogEntry {
   by: string;
 }
 
+/** A broadcast key as the host lists it; the key itself is never listed. */
+export interface BroadcastKey {
+  id: number;
+  label: string;
+  hint: string;
+  created_by?: string | null;
+  created_at: string;
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+}
+
 /** The contest's broadcast sources and broadcast keys, through the host. */
 export function useBroadcastApi(contestId: number) {
   const client = useApiClient();
@@ -67,6 +78,21 @@ export function useBroadcastApi(contestId: number) {
         );
         if (error) throw error;
         return data.sources as Source[];
+      },
+      keys: async (): Promise<BroadcastKey[]> => {
+        const { data, error } = await client.GET(
+          '/contests/{id}/broadcast-keys',
+          { params: { path: { id: contestId } } },
+        );
+        if (error) throw error;
+        return data.keys;
+      },
+      revokeKey: async (keyId: number): Promise<void> => {
+        const { error } = await client.POST(
+          '/contests/{id}/broadcast-keys/{key_id}/revoke',
+          { params: { path: { id: contestId, key_id: keyId } } },
+        );
+        if (error) throw error;
       },
       makeKey: async (label: string): Promise<string> => {
         const { data, error } = await client.POST(

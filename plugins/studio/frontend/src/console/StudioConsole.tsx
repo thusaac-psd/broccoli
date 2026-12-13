@@ -14,7 +14,7 @@ import {
   toast,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { Pause, Play, Undo2 } from 'lucide-react';
+import { Pause, Play, Settings2, Undo2 } from 'lucide-react';
 import {
   type SetStateAction,
   useCallback,
@@ -23,7 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useLocation } from 'react-router';
+import { Link, useLocation } from 'react-router';
 
 import { contestClock } from '../clock.ts';
 import type { BoardFeed, RunFeed, Shot, Show } from '../feed/types.ts';
@@ -84,7 +84,18 @@ function ConsoleKeyGate({ contestId }: { contestId: number }) {
   const { key, renew } = useConsoleKey(contestId, label, broadcast.makeKey);
 
   return (
-    <PageLayout pageId="studio-console" title={t('studio.console.title')}>
+    <PageLayout
+      pageId="studio-console"
+      title={t('studio.console.title')}
+      actions={
+        <Button asChild variant="outline" size="sm">
+          <Link to={`/contests/${contestId}/studio/setup`}>
+            <Settings2 />
+            {t('studio.console.setup')}
+          </Link>
+        </Button>
+      }
+    >
       {key.state === 'ready' ? (
         <Desk contestId={contestId} consoleKey={key.key} renewKey={renew} />
       ) : key.state === 'failed' ? (

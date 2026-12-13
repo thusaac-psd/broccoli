@@ -4,6 +4,9 @@ import { useEffect, useRef } from 'react';
 
 import pkg from '../package.json' with { type: 'json' };
 
+/** The release a screen reports: what the studio's list compares. */
+export const RELEASE = `studio@${pkg.version}`;
+
 /** How often a screen tells the studio how it stands. The studio calls a
     screen silent after 10 s, so three beats can be lost first. */
 const BEAT_MS = 3_000;
@@ -44,7 +47,7 @@ export function useHeartbeat(beat: Beat) {
           showing: now.showing,
           show_version: now.showVersion ?? undefined,
           data_age_ms: now.dataAgeMs() ?? undefined,
-          release: `studio@${pkg.version}`,
+          release: RELEASE,
         };
         try {
           await apiFetch(`${base}/contests/${contestId}/broadcast/heartbeat`, {
