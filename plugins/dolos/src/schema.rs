@@ -172,6 +172,35 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (pass_id, reference_id)
     )
     "#,
+    // The coding habits a pass read: of each reference, and of every
+    // submission long enough to weigh, as the bits of `engine::habits`.
+    "ALTER TABLE dolos_pass_reference ADD COLUMN IF NOT EXISTS habits BIGINT",
+    r#"
+    CREATE TABLE IF NOT EXISTS dolos_pass_habit (
+        pass_id       BIGINT  NOT NULL REFERENCES dolos_reference_pass (id) ON DELETE CASCADE,
+        contest_id    INTEGER NOT NULL,
+        problem_id    INTEGER NOT NULL,
+        submission_id INTEGER NOT NULL,
+        user_id       INTEGER NOT NULL,
+        habits        BIGINT  NOT NULL,
+        PRIMARY KEY (pass_id, submission_id)
+    )
+    "#,
+    "CREATE INDEX IF NOT EXISTS dolos_pass_habit_contest_idx \
+     ON dolos_pass_habit (contest_id, user_id)",
+    // How a contest's references and its submissions differ in habits: the
+    // weight of each habit when shown and when absent, fitted from the
+    // contest's finished passes each time one finishes.
+    r#"
+    CREATE TABLE IF NOT EXISTS dolos_habit_profile (
+        contest_id     INTEGER PRIMARY KEY,
+        shown          JSONB   NOT NULL,
+        absent         JSONB   NOT NULL,
+        model_programs INTEGER NOT NULL,
+        field_programs INTEGER NOT NULL,
+        fitted_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    "#,
     // A submission's closest reference in a pass. `best` marks each
     // contestant's strongest match, the row the review queue lists, and
     // `versions` counts the contestant's matched versions.

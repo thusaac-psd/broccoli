@@ -108,6 +108,13 @@ handler = "api_list_matches"
 
 [[server.routes]]
 method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/habits"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_list_habits"
+
+[[server.routes]]
+method = "GET"
 path = "/api/plugins/dolos/contests/{contest_id}/reference-matches/{match_id}"
 contest = "{contest_id}"
 permission = "contest:manage"
@@ -204,6 +211,14 @@ default = 65
 min = 1
 max = 100
 unit = "%"
+
+[config.similarity.properties.habit_flag_one_in]
+type = "integer"
+title = "Flag by coding habits: one submission in"
+description = "How many submissions it takes to flag the one whose habits look most like the AI references. A larger number flags fewer."
+default = 200
+min = 20
+max = 5000
 
 [config.similarity.properties.min_similarity]
 type = "integer"

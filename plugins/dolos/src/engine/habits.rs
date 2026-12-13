@@ -10,13 +10,100 @@
 //! layout of the code, so renaming and reformatting leave the score unchanged.
 //! The score is a reason to read a program and never a finding.
 
-use super::signals::split;
 use super::tokenize::Grammar;
 
 /// Programs with less code than this show too few habits to weigh.
 pub const WEIGHED_CHARS: usize = 300;
 /// A profile needs this many model programs, or its weights are noise.
 pub const FIT_PROGRAMS: usize = 30;
+
+/// One comment and the line it starts on, zero-based.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comment {
+    pub line: u32,
+    pub text: String,
+}
+
+/// Splits a source into its code and its comments. Strings and character
+/// literals stay in the code, so a comment marker inside one is not a
+/// comment.
+fn split(grammar: Grammar, source: &str) -> (String, Vec<Comment>) {
+    let hash_comments = grammar == Grammar::Python;
+    let chars: Vec<char> = source.chars().collect();
+    let mut code = String::with_capacity(source.len());
+    let mut comments = Vec::new();
+    let mut line = 0u32;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if !hash_comments && c == '/' && next == Some('/') {
+            let start = i + 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            comments.push(Comment {
+                line,
+                text: chars[start..i].iter().collect(),
+            });
+        } else if !hash_comments && c == '/' && next == Some('*') {
+            let from = line;
+            let start = i + 2;
+            i = start;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                if chars[i] == '\n' {
+                    line += 1;
+                    code.push('\n');
+                }
+                i += 1;
+            }
+            comments.push(Comment {
+                line: from,
+                text: chars[start..i.min(chars.len())].iter().collect(),
+            });
+            i = (i + 2).min(chars.len());
+        } else if hash_comments && c == '#' {
+            let start = i + 1;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            comments.push(Comment {
+                line,
+                text: chars[start..i].iter().collect(),
+            });
+        } else if c == '"' || (c == '\'' && !separates_digits(grammar, &chars, i)) {
+            code.push(c);
+            i += 1;
+            while i < chars.len() && chars[i] != c && chars[i] != '\n' {
+                if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1] != '\n' {
+                    code.push(chars[i]);
+                    i += 1;
+                }
+                code.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == c {
+                code.push(c);
+                i += 1;
+            }
+        } else {
+            if c == '\n' {
+                line += 1;
+            }
+            code.push(c);
+            i += 1;
+        }
+    }
+    (code, comments)
+}
+
+/// Whether the `'` at `at` sits inside a number, as in `1'000'000`.
+fn separates_digits(grammar: Grammar, chars: &[char], at: usize) -> bool {
+    grammar == Grammar::Cpp
+        && at > 0
+        && chars[at - 1].is_ascii_alphanumeric()
+        && chars.get(at + 1).is_some_and(|c| c.is_ascii_alphanumeric())
+}
 
 /// One habit. The order is the bit each takes in [`Habits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -132,7 +219,8 @@ impl Habit {
         Habit::ALL.into_iter().find(|habit| habit.as_str() == text)
     }
 
-    fn bit(self) -> u64 {
+    /// The bit the habit takes in [`Habits::bits`].
+    pub fn bit(self) -> u64 {
         1 << (self as u8)
     }
 }
@@ -424,6 +512,14 @@ pub fn habits(grammar: Grammar, source: &str) -> Option<(Habits, usize)> {
     Some((shown, chars))
 }
 
+/// How many of a set of programs show each habit, in the order of
+/// [`Habit::ALL`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tally {
+    pub programs: usize,
+    pub showing: [usize; Habit::ALL.len()],
+}
+
 /// What each habit says about where a program comes from: the log of how much
 /// more often a model's programs show it, and of how much more often they
 /// lack it.
@@ -437,21 +533,42 @@ impl Profile {
     /// The profile that tells `model` programs from the `field`. `None` with
     /// too few model programs to count habits in.
     pub fn fit(model: &[Habits], field: &[Habits]) -> Option<Self> {
-        if model.len() < FIT_PROGRAMS || field.is_empty() {
+        let count = |programs: &[Habits]| Tally {
+            programs: programs.len(),
+            showing: Habit::ALL.map(|habit| programs.iter().filter(|p| p.has(habit)).count()),
+        };
+        Self::from_tallies(&count(model), &count(field))
+    }
+
+    /// [`Profile::fit`] from how many programs of each side show each habit.
+    pub fn from_tallies(model: &Tally, field: &Tally) -> Option<Self> {
+        if model.programs < FIT_PROGRAMS || field.programs == 0 {
             return None;
         }
         let mut shown = [0.0; Habit::ALL.len()];
         let mut absent = [0.0; Habit::ALL.len()];
-        for (at, habit) in Habit::ALL.into_iter().enumerate() {
-            let share = |programs: &[Habits]| {
-                let with = programs.iter().filter(|p| p.has(habit)).count();
-                (with as f64 + 1.0) / (programs.len() as f64 + 2.0)
-            };
+        for at in 0..Habit::ALL.len() {
+            let share =
+                |tally: &Tally| (tally.showing[at] as f64 + 1.0) / (tally.programs as f64 + 2.0);
             let (in_model, in_field) = (share(model), share(field));
             shown[at] = (in_model / in_field).ln();
             absent[at] = ((1.0 - in_model) / (1.0 - in_field)).ln();
         }
         Some(Self { shown, absent })
+    }
+
+    /// A stored profile. `None` unless both lists hold a weight per habit.
+    pub fn from_weights(shown: &[f64], absent: &[f64]) -> Option<Self> {
+        Some(Self {
+            shown: shown.try_into().ok()?,
+            absent: absent.try_into().ok()?,
+        })
+    }
+
+    /// The weight of each habit when shown and when absent, in the order of
+    /// [`Habit::ALL`].
+    pub fn weights(&self) -> (&[f64], &[f64]) {
+        (&self.shown, &self.absent)
     }
 
     /// How much more `program` looks like a model's than like the field's.
@@ -554,6 +671,17 @@ int main() {
 
     fn of(source: &str) -> Habits {
         habits(Grammar::Cpp, source).expect("C++ has habits").0
+    }
+
+    #[test]
+    fn comments_are_split_from_code_and_strings_are_not() {
+        let source = "int a = 1'000; // one\nchar* s = \"// two\"; /* three\nfour */ int b;\n";
+        let (code, comments) = split(Grammar::Cpp, source);
+        let texts: Vec<&str> = comments.iter().map(|c| c.text.trim()).collect();
+        assert_eq!(texts, vec!["one", "three\nfour"]);
+        assert_eq!(comments[1].line, 1);
+        assert!(code.contains("\"// two\""));
+        assert!(code.contains("1'000"));
     }
 
     #[test]

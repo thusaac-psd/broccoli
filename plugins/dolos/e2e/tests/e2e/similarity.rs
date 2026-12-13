@@ -1660,3 +1660,155 @@ async fn a_database_an_earlier_release_set_up_upgrades_and_keeps_its_decisions()
     assert_eq!(matches[0]["review"], "confirmed", "{}", res.text);
     assert_eq!(matches[0]["note"], "ai");
 }
+
+/// A program in the habits of a general-purpose model. `seed` makes each
+/// one a different file.
+fn model_program(seed: usize) -> String {
+    format!(
+        r#"#include <iostream>
+#include <vector>
+#include <array>
+// Reads the values and prints the answer for case {seed}.
+static std::vector<long long> solve(const std::vector<long long>& values) {{
+    std::vector<long long> out;
+    out.reserve(values.size());
+    auto add = [&](long long v) {{ out.emplace_back(v + {seed}); }};
+    for (std::size_t i = 0; i < values.size(); ++i) add(static_cast<long long>(values[i]));
+    return out;
+}}
+int main() {{
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+    int n;
+    if (!(std::cin >> n)) return 0;
+    constexpr int limit = {seed};
+    std::array<int, 4> q{{n, 0, 0, limit}};
+    std::vector<long long> values(static_cast<std::size_t>(n), q[3]);
+    for (const long long v : solve(values)) std::cout << v << '\n';
+    return 0;
+}}
+"#
+    )
+}
+
+/// A program in the habits of a contest-trained person.
+fn native_program(seed: usize) -> String {
+    format!(
+        r#"#include <bits/stdc++.h>
+#define int long long
+#define pb push_back
+using namespace std;
+const int N = 2e5 + {seed};
+int a[N], n;
+vector<int> g[N];
+// int old(int x){{return x+{seed};}}
+signed main() {{
+    ios::sync_with_stdio(0); cin.tie(0);
+#ifdef LOCAL
+    freopen("in.txt", "r", stdin);
+#endif
+    scanf("%lld", &n);
+    for (int i = 1; i <= n; i++) g[i].pb(a[i] + {seed});
+    cerr << n << endl;
+    assert(n > 0);
+    printf("%lld\n", n + {seed});
+    return 0;
+}}
+"#
+    )
+}
+
+/// A contest's profile is fitted from its AI references, and the one
+/// contestant who writes like them is flagged with the habits behind it.
+#[tokio::test]
+async fn a_submission_in_the_habits_of_the_references_is_flagged() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("habit_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "Sum").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app.create_contest(&admin, "Habit Cup", true, false).await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    let url = |path: &str| format!("{}/{path}", base(contest_id));
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/dolos/similarity"),
+            &json!({ "config": { "habit_flag_one_in": 20 } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    for seed in 0..20 {
+        let name = format!("habit{seed}");
+        let token = app.create_authenticated_user(&name, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        let code = if seed == 7 {
+            model_program(1000)
+        } else {
+            native_program(seed)
+        };
+        app.create_contest_submission(contest_id, problem_id, &token, "cpp", &code)
+            .await;
+    }
+
+    // Before any reference there is no profile, and the list says why.
+    app.post_with_token(&url("runs"), &json!({}), &admin).await;
+    checks_finished(&app, contest_id, &admin).await;
+    let res = app.get_with_token(&url("habits"), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["profile"]["fitted"], false, "{}", res.text);
+    assert_eq!(res.body["profile"]["model_programs"], 0);
+    assert_eq!(res.body["profile"]["needed_programs"], 30);
+    assert_eq!(res.body["pagination"]["total"], 0);
+
+    let references: Vec<Value> = (0..30)
+        .map(|seed| {
+            json!({ "problem_id": problem_id, "language": "cpp",
+                    "label": format!("model #{seed}"), "source": model_program(seed) })
+        })
+        .collect();
+    let res = app
+        .post_with_token(
+            &url("references"),
+            &json!({ "references": references }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["added"], 30);
+    checks_finished(&app, contest_id, &admin).await;
+
+    let res = app.get_with_token(&url("habits"), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["profile"]["fitted"], true, "{}", res.text);
+    assert_eq!(res.body["profile"]["model_programs"], 30);
+    assert_eq!(res.body["profile"]["field_programs"], 20);
+    assert_eq!(res.body["flag_one_in"], 20);
+    let flagged = res.body["data"].as_array().unwrap();
+    assert_eq!(flagged.len(), 1, "{}", res.text);
+    assert_eq!(flagged[0]["username"], "habit7");
+    assert_eq!(flagged[0]["problems"], 1);
+    assert_eq!(flagged[0]["versions"], 1);
+    assert!(flagged[0]["score"].as_f64().unwrap() > 0.0);
+    let reasons = flagged[0]["reasons"].as_array().unwrap();
+    assert!(!reasons.is_empty(), "{}", res.text);
+    assert!(
+        reasons
+            .iter()
+            .all(|r| r["habit"].is_string() && r["shown"].is_boolean()),
+        "{}",
+        res.text
+    );
+
+    // The filters narrow the list, and a contestant never reaches it.
+    let res = app
+        .get_with_token(&url("habits?search=habit3"), &admin)
+        .await;
+    assert_eq!(res.body["pagination"]["total"], 0, "{}", res.text);
+    let contestant = app.create_authenticated_user("outsider", "password").await;
+    let res = app.get_with_token(&url("habits"), &contestant).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+}

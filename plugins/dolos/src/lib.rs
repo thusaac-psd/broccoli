@@ -6,6 +6,7 @@ pub mod archive;
 pub mod config;
 pub mod engine;
 pub mod exports;
+pub mod habits;
 pub mod handlers;
 pub mod jobs;
 pub mod reference_pass;
@@ -73,6 +74,7 @@ mod entry {
     http_entry!(api_add_references => handlers::handle_add_references);
     http_entry!(api_delete_references => handlers::handle_delete_references);
     http_entry!(api_list_matches => handlers::handle_list_matches);
+    http_entry!(api_list_habits => handlers::handle_list_habits);
     http_entry!(api_get_match => handlers::handle_get_match);
     http_entry!(api_review_matches => handlers::handle_review_matches);
 }

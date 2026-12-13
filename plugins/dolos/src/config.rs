@@ -19,6 +19,9 @@ pub struct SimilarityConfig {
     pub flag_threshold: u32,
     /// Minimum match shown in the reference review queue, in percent.
     pub reference_flag_threshold: u32,
+    /// One submission in this many, those whose coding habits look most like
+    /// the AI references', is flagged for a read.
+    pub habit_flag_one_in: u32,
     /// Pairs below this similarity, in percent, are not kept at all.
     pub min_similarity: u32,
     /// Code shared by more than this percent of contestants is boilerplate.

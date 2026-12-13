@@ -287,6 +287,8 @@
 'dolos.analysis.example' = 'Shared code example · {label}'
 'dolos.review.previous' = 'Reviewed on #{left} / #{right} · Review again'
 'dolos.library.sourceLimit' = 'Each file must be at most {kib} KiB.'
+'config.dolos.similarity.habit_flag_one_in.title' = 'Flag by coding habits: one submission in'
+'config.dolos.similarity.habit_flag_one_in.description' = 'How many submissions it takes to flag the one whose habits look most like the AI references. A larger number flags fewer.'
 'config.dolos.similarity.reference_flag_threshold.title' = 'Flag reference matches at'
 'config.dolos.similarity.reference_flag_threshold.description' = 'Minimum coverage for the reference review queue.'
 'config.dolos.similarity.reference_flag_threshold.unit' = '%'
