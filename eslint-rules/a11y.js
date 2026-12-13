@@ -350,12 +350,51 @@ const textTokenOpacity = {
   },
 };
 
+const SHOUTED_LABEL =
+  /(^|[\s:])(uppercase(?=$|\s)|tracking-(wide|wider|widest)(?=$|\s)|tracking-\[)/;
+
+/**
+ * Chinese has no letter case and reads letter-spaced text as broken, so a
+ * label set apart with `uppercase` or wide tracking looks wrong in zh-CN. Set
+ * it apart with size and weight (`text-sm font-semibold`) instead.
+ *
+ * @type {import('eslint').Rule.RuleModule}
+ */
+const labelCase = {
+  meta: {
+    type: 'problem',
+    docs: {
+      description: 'Forbid uppercase and wide letter spacing on text',
+    },
+    messages: {
+      shouted:
+        'Set a label apart with size and weight (text-sm font-semibold), not uppercase or wide letter spacing, which read as broken in Chinese.',
+    },
+    schema: [],
+  },
+  create(context) {
+    const check = (node, text) => {
+      if (SHOUTED_LABEL.test(text))
+        context.report({ node, messageId: 'shouted' });
+    };
+    return {
+      Literal(node) {
+        if (typeof node.value === 'string') check(node, node.value);
+      },
+      TemplateElement(node) {
+        check(node, node.value.raw);
+      },
+    };
+  },
+};
+
 /** Accessibility rules for the web app, the SDK and plugin frontends. */
 export default {
   rules: {
     'icon-button-label': iconButtonLabel,
     'icon-button-tooltip': iconButtonTooltip,
     'img-alt': imgAlt,
+    'label-case': labelCase,
     'input-label': inputLabel,
     'select-label': selectLabel,
     'text-token-opacity': textTokenOpacity,

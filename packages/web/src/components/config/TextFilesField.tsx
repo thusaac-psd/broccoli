@@ -97,9 +97,7 @@ export function TextFilesField({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
-        <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-          {label}
-        </Label>
+        <Label className="text-sm font-medium">{label}</Label>
         {badge}
       </div>
       {description && (

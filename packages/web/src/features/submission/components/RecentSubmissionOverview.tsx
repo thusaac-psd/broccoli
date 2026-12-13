@@ -328,7 +328,7 @@ export function RecentSubmissionOverview({
                       <span className="text-2xl font-extrabold leading-none tracking-tight">
                         {scoreDisplay.value}
                       </span>{' '}
-                      <span className="pb-0.5 text-xs font-semibold tracking-wide opacity-85">
+                      <span className="pb-0.5 text-xs font-semibold opacity-85">
                         {t('result.pointsUnit')}
                       </span>
                     </div>

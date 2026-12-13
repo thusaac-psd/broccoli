@@ -269,7 +269,7 @@ export function AdditionalFilesSection({
       {staged.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-sm font-semibold">
               {t('admin.additionalFiles.staged', {
                 count: String(staged.length),
               })}
@@ -403,7 +403,7 @@ export function AdditionalFilesSection({
             const langFiles = grouped[lang];
             return (
               <div key={lang}>
-                <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
+                <div className="text-sm font-semibold mb-1.5">
                   {lang} (
                   {t('admin.additionalFiles.fileCount', {
                     count: String(langFiles.length),
