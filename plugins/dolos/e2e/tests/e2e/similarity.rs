@@ -742,6 +742,8 @@ async fn only_staff_reach_references() {
         ("POST", "references/delete"),
         ("GET", "reference-matches"),
         ("POST", "reference-reviews"),
+        ("POST", "exports"),
+        ("GET", "exports/example/1"),
     ] {
         let url = format!("{}/{path}", base(s.contest_id));
         let res = if method == "GET" {
@@ -1060,6 +1062,38 @@ async fn a_lost_reference_batch_resumes_without_hiding_pairs_or_replaying_matche
         "status":"dismissed","match_ids":[matches.body["data"][0]["id"],matches.body["data"][1]["id"]]
     }),admin).await;
     assert_eq!(review.body["data"]["updated"], 2, "{}", review.text);
+
+    // An export spans the entire filtered list, including the short last page.
+    let export = app
+        .post_with_token(
+            &format!("{url}/exports?search=alice&min_similarity=90"),
+            &json!({"kind":"matches"}),
+            admin,
+        )
+        .await;
+    assert_eq!(export.status, 200, "{}", export.text);
+    let meta = &export.body["data"];
+    let id = meta["id"].as_str().unwrap();
+    let pages = meta["pages"].as_u64().unwrap();
+    assert!(pages > 1);
+    let mut ids = std::collections::HashSet::new();
+    let mut dismissed = 0;
+    for page in 1..=pages {
+        let result = app
+            .get_with_token(&format!("{url}/exports/{id}/{page}"), admin)
+            .await;
+        assert_eq!(result.status, 200, "{}", result.text);
+        for row in result.body["data"].as_array().unwrap() {
+            assert_eq!(row["username"], "alice");
+            assert!(ids.insert(row["id"].as_i64().unwrap()));
+            if row["review"] == "dismissed" {
+                assert_eq!(row["reviewer"], "dolos_admin");
+                dismissed += 1;
+            }
+        }
+    }
+    assert_eq!(ids.len(), 516);
+    assert_eq!(dismissed, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1092,4 +1126,144 @@ async fn common_examples_page_through_distinct_contestants() {
     assert!(users.body["pagination"]["total"].as_i64().unwrap() >= 12);
     assert_eq!(users.body["data"].as_array().unwrap().len(), 3);
     assert_eq!(app.get_with_token(&path, &s.contestant).await.status, 403);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn exports_freeze_the_filtered_and_selected_evidence_for_one_reviewer() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    let admin = &s.admin;
+    let add = app
+        .post_with_token(
+            &format!("{url}/references"),
+            &json!({"references":[{
+                "problem_id":s.problem_id, "language":"cpp", "source":CPP_ORIGINAL, "label":"sample"
+            }]}),
+            admin,
+        )
+        .await;
+    assert_eq!(add.status, 200, "{}", add.text);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
+    let overview = checks_finished(&app, s.contest_id, admin).await;
+
+    let filters = "search=ALI&min_similarity=75&review=unreviewed&sort_by=longest&sort_order=asc";
+    let pairs = app
+        .get_with_token(&format!("{url}/pairs?{filters}"), admin)
+        .await;
+    let pair = &pairs.body["data"][0];
+    let id = pair["id"].as_i64().unwrap();
+    let export = app
+        .post_with_token(
+            &format!("{url}/exports?{filters}"),
+            &json!({"kind":"pairs"}),
+            admin,
+        )
+        .await;
+    assert_eq!(export.status, 200, "{}", export.text);
+    let meta = &export.body["data"];
+    assert_eq!(meta["pages"], 1);
+    assert_eq!(meta["threshold"], overview["flag_threshold"]);
+    let page = format!("{url}/exports/{}/1", meta["id"].as_str().unwrap());
+    let other = app
+        .create_user_with_role("second_staff", "password", "admin")
+        .await;
+    assert_eq!(app.get_with_token(&page, &other).await.status, 404);
+    let other_contest = app.create_contest(admin, "Other Cup", true, false).await;
+    assert_eq!(
+        app.get_with_token(&page.replace(&url, &base(other_contest)), admin)
+            .await
+            .status,
+        404
+    );
+
+    let review = app
+        .post_with_token(
+            &format!("{url}/reviews"),
+            &json!({
+                "pair_ids":[id],"status":"confirmed","note":"same loop"
+            }),
+            admin,
+        )
+        .await;
+    assert_eq!(review.status, 200, "{}", review.text);
+    for (ids, status) in [(json!([]), 400), (json!([id, id + 10000]), 409)] {
+        let res = app
+            .post_with_token(
+                &format!("{url}/exports"),
+                &json!({"kind":"pairs","ids":ids}),
+                admin,
+            )
+            .await;
+        assert_eq!(res.status, status, "{}", res.text);
+    }
+    let selected = app
+        .post_with_token(
+            &format!("{url}/exports"),
+            &json!({"kind":"pairs","ids":[id]}),
+            admin,
+        )
+        .await;
+    assert_eq!(selected.status, 200, "{}", selected.text);
+    let reviewed = app
+        .get_with_token(
+            &format!(
+                "{url}/exports/{}/1",
+                selected.body["data"]["id"].as_str().unwrap()
+            ),
+            admin,
+        )
+        .await;
+    let row = &reviewed.body["data"][0];
+    assert_eq!(row["note"], "same loop");
+    assert_eq!(row["reviewer"], "dolos_admin");
+    assert!(row["reviewed_at_utc"].as_str().unwrap().ends_with('Z'));
+    assert_eq!(row["reviewed_left"], pair["left_submission"]);
+
+    let matches = app
+        .post_with_token(
+            &format!("{url}/exports?search=sample&min_similarity=65"),
+            &json!({"kind":"matches"}),
+            admin,
+        )
+        .await;
+    assert_eq!(matches.status, 200, "{}", matches.text);
+    let meta = &matches.body["data"];
+    assert_eq!(meta["threshold"], overview["reference_flag_threshold"]);
+    let result = app
+        .get_with_token(
+            &format!("{url}/exports/{}/1", meta["id"].as_str().unwrap()),
+            admin,
+        )
+        .await;
+    assert_eq!(result.status, 200, "{}", result.text);
+    let rows = result.body["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["reference_label"], "sample");
+    assert_eq!(rows[0]["reference_revision"], 1);
+    assert_eq!(rows[0]["language"], "cpp");
+    assert!(rows[0]["submission_share"].is_number());
+    assert!(!result.text.contains("source"));
+
+    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
+    checks_finished(&app, s.contest_id, admin).await;
+    let frozen = app.get_with_token(&page, admin).await;
+    assert_eq!(frozen.status, 200, "{}", frozen.text);
+    let rows = frozen.body["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], id);
+    assert_eq!(rows[0]["run_id"], overview["problems"][0]["run_id"]);
+    assert_eq!(rows[0]["left_language"], "cpp");
+    assert_eq!(rows[0]["review"], "unreviewed");
+    assert!(rows[0]["reviewer"].is_null());
+    assert!(!frozen.text.contains("source"));
+    assert!(!frozen.text.contains("files"));
+    sql(
+        &app,
+        "UPDATE plugin_dolos.dolos_export_page SET expires_at=now() - interval '1 second'",
+    )
+    .await;
+    assert_eq!(app.get_with_token(&page, admin).await.status, 404);
 }

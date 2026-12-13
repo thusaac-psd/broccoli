@@ -173,6 +173,17 @@ const STATEMENTS: &[&str] = &[
     )
     "#,
     "CREATE INDEX IF NOT EXISTS dolos_common_run ON dolos_common(run_id)",
+    // A short-lived snapshot survives a re-check while the reviewer downloads it.
+    "CREATE TABLE IF NOT EXISTS dolos_export_page (
+        export_id TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        contest_id INTEGER NOT NULL,
+        owner_id INTEGER NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL DEFAULT NOW() + INTERVAL '15 minutes',
+        data JSONB NOT NULL,
+        PRIMARY KEY (export_id, page)
+    )",
+    "CREATE INDEX IF NOT EXISTS dolos_export_expiry ON dolos_export_page (expires_at)",
     // Contests whose automatic after-contest check was queued.
     r#"
     CREATE TABLE IF NOT EXISTS dolos_auto (

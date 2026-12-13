@@ -69,6 +69,25 @@ code. References have their own review threshold and never contribute to
 contestant pairs, groups or common code counts. A match alone cannot establish
 AI use.
 
+## Export review results
+
+On **Pairs** or **AI matches**, choose **Export CSV**. **Filtered results**
+includes every page matching the filters, search and sort. **Selected rows**
+uses the checked rows across pages. **All results** includes all retained
+results from the latest completed checks, including those below the flag
+threshold.
+
+The UTF-8 files use English headers. The pairs file has one row per problem and
+contestant pair. The AI matches file has one row per submission with a
+qualifying reference match. Percentages range from 0 to 100. The `needs_review`
+column marks flagged results still awaiting review, including pairs whose
+submissions changed after review. The files include review notes and links to
+submissions. They omit source code, IP addresses and sessions.
+
+Dolos freezes the results when the export starts. Only the requesting staff
+member can read the snapshot, which expires after 15 minutes. If selected
+results have changed during a re-check, refresh and select the rows again.
+
 ## Measure a check
 
 With the test stack and Dolos built, run the opt-in WASM benchmark from the
@@ -93,6 +112,7 @@ delays are excluded.
 | `src/reference_job.rs` | Resumable reference comparison                              |
 | `src/jobs.rs`          | The check queue, run on timers one problem at a time        |
 | `src/store.rs`         | Pair list, pair detail, groups and reviews                  |
+| `src/exports.rs`       | Review snapshots for CSV downloads                          |
 | `src/analysis.rs`      | Submission history, reference matches and shared passages   |
 | `src/references.rs`    | Reference imports and library management                    |
 | `frontend/`            | Similarity page, compare view and the contest admin entries |

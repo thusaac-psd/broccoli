@@ -9,6 +9,10 @@ broccoli_server_sdk::refusal_codes! {
         InvalidFilter = "INVALID_FILTER",
         /// The requested version, match or reference is unavailable.
         RecordNotFound = "RECORD_NOT_FOUND",
+        /// The selected results no longer belong to the latest checks.
+        SelectionChanged = "SELECTION_CHANGED",
+        /// An export page expired or is unavailable to this reviewer.
+        ExportNotFound = "EXPORT_NOT_FOUND",
         /// A reference solution or its archive is malformed.
         InvalidReference = "INVALID_REFERENCE",
         /// The pair does not exist in this contest's current results.

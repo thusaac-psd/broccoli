@@ -459,6 +459,12 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
         p.bind(STALE_RUN_MINUTES)
     );
     host.db.execute_with_args(&stale, &p.into_args())?;
+    host.db.execute(
+        "DELETE FROM dolos_export_page WHERE (export_id, page) IN (
+            SELECT export_id, page FROM dolos_export_page WHERE expires_at <= NOW()
+            ORDER BY expires_at LIMIT 1000
+        )",
+    )?;
 
     // Each contest closes on its clock: a pause moves its end later, and it
     // runs until its latest starter has had the full length.

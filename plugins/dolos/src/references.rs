@@ -312,16 +312,18 @@ pub struct MatchRow {
     pub note: String,
 }
 
-const MATCH_COLS: &str = "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
+pub(crate) const MATCH_COLS: &str = "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
     m.user_id, u.username, u.display_name, m.reference_id, m.reference_label, \
     m.reference_language, m.similarity, m.submission_share, m.reference_share, m.longest, m.overlap, \
     COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
 
-const MATCH_JOINS: &str = "JOIN \"user\" u ON u.id = m.user_id \
+pub(crate) const MATCH_JOINS: &str = "JOIN \"user\" u ON u.id = m.user_id \
     LEFT JOIN contest_problem cp ON cp.contest_id = m.contest_id AND cp.problem_id = m.problem_id \
     LEFT JOIN problem p ON p.id = m.problem_id \
     LEFT JOIN dolos_reference_review rv ON rv.contest_id = m.contest_id \
       AND rv.problem_id=m.problem_id AND rv.submission_id=m.submission_id AND rv.reference_id=m.reference_id AND rv.revision=m.revision";
+
+pub(crate) const MATCH_ORDER: &str = "m.similarity DESC, m.longest DESC, m.id";
 
 pub fn match_where(p: &mut Params, contest_id: i32, q: &MatchQuery) -> String {
     let c = p.bind(contest_id);
@@ -373,7 +375,7 @@ pub fn list_matches(
     let offset = (q.page.max(1) - 1) * per_page;
     let sql = format!(
         "SELECT {MATCH_COLS} FROM dolos_published_match m {MATCH_JOINS} {where_clause} \
-         ORDER BY m.similarity DESC, m.longest DESC, m.id LIMIT {} OFFSET {}",
+         ORDER BY {MATCH_ORDER} LIMIT {} OFFSET {}",
         pp.bind(per_page),
         pp.bind(offset),
     );

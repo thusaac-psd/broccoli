@@ -1,5 +1,14 @@
-import { expect, mockApi, NOW, test } from '../../../../packages/web/e2e/api';
+import { readFile } from 'node:fs/promises';
+
+import {
+  expect,
+  mockApi,
+  NOW,
+  type Page,
+  test,
+} from '../../../../packages/web/e2e/api';
 import { checkPage } from '../../../../packages/web/e2e/page-check';
+import { MATCHES, PAIRS } from './routes';
 
 const PATH = '/contests/1/similarity';
 
@@ -383,4 +392,145 @@ test('integrity review links the top reference match to this contestant', async 
   await expect(
     page.getByRole('button', { name: 'Reset', exact: true }),
   ).toBeVisible();
+});
+
+async function exportCsv(page: Page, scope: string) {
+  const request = page.waitForRequest(
+    (r) =>
+      r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/exports'),
+  );
+  const download = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: scope }).click();
+  const response = await download;
+  const csv = await readFile(await response.path(), 'utf8');
+  expect(csv.startsWith('\uFEFFproblem_label,problem_title,')).toBe(true);
+  return {
+    filename: response.suggestedFilename(),
+    rows: csv.trimEnd().split('\r\n').slice(1),
+    body: (await request).postDataJSON() as { kind: string; ids?: number[] },
+    query: new URL((await request).url()).searchParams,
+  };
+}
+
+test('pair exports include search and sort, or just the selection across pages', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'GET',
+        /\/contests\/1\/pairs$/,
+        (url) => {
+          const page = Number(url.searchParams.get('page'));
+          return {
+            data: [PAIRS[page - 1]],
+            pagination: { page, per_page: 1, total: 2, total_pages: 2 },
+          };
+        },
+      ],
+      [
+        'POST',
+        /\/contests\/1\/exports$/,
+        () => ({ data: { id: 'batch', pages: 2, threshold: 75 } }),
+      ],
+      [
+        'GET',
+        /\/exports\/batch\/[12]$/,
+        (url) => ({
+          data: [
+            {
+              ...PAIRS[url.pathname.endsWith('1') ? 0 : 1],
+              left_language: 'cpp',
+              right_language: 'cpp',
+              run_id: 123,
+              reviewed_at_utc: null,
+              reviewer: null,
+            },
+          ],
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH);
+  const button = page.getByRole('button', { name: 'Export CSV' });
+  await page
+    .getByRole('textbox', { name: 'Contestant or problem' })
+    .fill(' bob ');
+  await page.getByRole('columnheader', { name: 'Longest' }).click();
+  await button.click();
+  await expect(
+    page.getByRole('menuitem', { name: /Selected rows/ }),
+  ).toBeDisabled();
+  const filtered = await exportCsv(page, 'Filtered results');
+  expect(filtered.filename).toBe('dolos-1-code-similarity.csv');
+  expect(filtered.rows).toHaveLength(2);
+  expect(filtered.rows[0]).toContain('alice,bob,97.00,true,unreviewed,true');
+  expect(filtered.rows[1]).toContain('bob,carol,91.00');
+  expect(filtered.body).toEqual({ kind: 'pairs' });
+  expect(Object.fromEntries(filtered.query)).toEqual({
+    review: 'unreviewed',
+    min_similarity: '75',
+    search: 'bob',
+    sort_by: 'longest',
+    sort_order: 'asc',
+  });
+
+  await page.getByRole('checkbox', { name: 'Select page' }).check();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(
+    page.getByRole('row', { name: /Bob Li.*Carol Chen/ }),
+  ).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Select page' }).check();
+  await button.click();
+  const selected = await exportCsv(page, 'Selected rows (2)');
+  expect(selected.body).toEqual({ kind: 'pairs', ids: [1, 2] });
+  expect(selected.query.size).toBe(0);
+});
+
+test('all AI matches ignore filters and use the reference threshold', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'POST',
+        /\/contests\/1\/exports$/,
+        () => ({ data: { id: 'ai', pages: 1, threshold: 95 } }),
+      ],
+      [
+        'GET',
+        /\/exports\/ai\/1$/,
+        () => ({
+          data: [
+            {
+              ...MATCHES[0],
+              language: 'cpp',
+              reference_revision: 2,
+              run_id: 124,
+              reviewer: null,
+              reviewed_at_utc: null,
+            },
+          ],
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: /AI matches/ }).click();
+  await page
+    .getByRole('textbox', { name: 'Contestant, problem or reference' })
+    .fill('other');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const all = await exportCsv(page, 'All results');
+  expect(all.filename).toBe('dolos-1-ai-matches.csv');
+  expect(all.query.size).toBe(0);
+  expect(all.body).toEqual({ kind: 'matches' });
+  expect(all.rows[0]).toContain(
+    'grace,Grace Wu,10,claude-opus-5-5 · direct #1,93.00,false,unreviewed,false,93.00,55.00',
+  );
+  expect(all.rows[0]).toContain('/contests/1/submissions/10');
 });

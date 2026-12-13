@@ -33,6 +33,7 @@ import { percent, personName } from '../lib/format';
 import { submissionPath } from '../lib/links';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
+import { useResultTable } from '../lib/useResultTable';
 import type {
   MatchFilters,
   Overview,
@@ -47,6 +48,7 @@ import {
   ReviewControls,
   StepButtons,
 } from './CompareDialog';
+import { ExportCsv } from './ExportCsv';
 import { ReviewPill } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
@@ -67,6 +69,7 @@ export function ReferenceMatchesTable({
   const { t } = useTranslation();
   const api = useSimilarityApi(contestId);
   const queryClient = useQueryClient();
+  const table = useResultTable(filters, 'matches');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<ReferenceMatch[]>([]);
   const [open, setOpen] = useState<number | null>(null);
@@ -331,6 +334,12 @@ export function ReferenceMatchesTable({
         }
         className="w-auto"
       />
+      <ExportCsv
+        contestId={contestId}
+        kind="matches"
+        query={table.query}
+        selected={selected}
+      />
       {active && (
         <Button
           variant="ghost"
@@ -387,6 +396,7 @@ export function ReferenceMatchesTable({
       </BulkActionBar>
 
       <DataTable<ReferenceMatch>
+        {...table.controls}
         columns={columns}
         queryKey={keys.matches(contestId, filters)}
         fetchFn={fetchMatches}

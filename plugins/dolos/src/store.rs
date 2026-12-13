@@ -76,7 +76,7 @@ pub struct ProblemStatus {
 }
 
 const NEEDS_REVIEW: &str = "(rv.status IS NULL OR evidence.versions_changed)";
-const REVIEW_JOIN: &str = "LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id
+pub(crate) const REVIEW_JOIN: &str = "LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id
     AND rv.problem_id = pr.problem_id AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user
     CROSS JOIN LATERAL (SELECT rv.status IS NOT NULL AND
       (rv.left_submission, rv.right_submission) <> (pr.left_submission, pr.right_submission)
@@ -187,7 +187,7 @@ pub struct PairRow {
     pub note: String,
 }
 
-const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
+pub(crate) const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
     pr.left_submission, pr.right_submission, pr.left_user, pr.right_user, \
     lu.username AS left_username, lu.display_name AS left_display_name, \
     ru.username AS right_username, ru.display_name AS right_display_name, \
@@ -195,7 +195,7 @@ const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
     rv.left_submission AS reviewed_left, rv.right_submission AS reviewed_right, evidence.versions_changed, \
     COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
 
-const PAIR_JOINS: &str = "JOIN \"user\" lu ON lu.id = pr.left_user \
+pub(crate) const PAIR_JOINS: &str = "JOIN \"user\" lu ON lu.id = pr.left_user \
     JOIN \"user\" ru ON ru.id = pr.right_user \
     LEFT JOIN contest_problem cp ON cp.contest_id = pr.contest_id AND cp.problem_id = pr.problem_id \
     LEFT JOIN problem p ON p.id = pr.problem_id";
@@ -222,7 +222,19 @@ fn sort_column(sort_by: &str) -> &'static str {
     }
 }
 
-fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> String {
+pub(crate) fn pair_order(q: &PairQuery) -> String {
+    let direction = if q.sort_order.eq_ignore_ascii_case("asc") {
+        "ASC"
+    } else {
+        "DESC"
+    };
+    format!(
+        "{} {direction}, pr.similarity DESC, pr.id",
+        sort_column(&q.sort_by)
+    )
+}
+
+pub(crate) fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> String {
     let c = p.bind(contest_id);
     let latest = LATEST_RUNS.replace("{c}", &c);
     let mut clauses = vec![format!("pr.run_id IN ({latest})")];
@@ -280,15 +292,10 @@ pub fn list_pairs(
     let where_clause = pair_where(&mut pp, contest_id, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
-    let direction = if q.sort_order.eq_ignore_ascii_case("asc") {
-        "ASC"
-    } else {
-        "DESC"
-    };
     let sql = format!(
         "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
-         ORDER BY {} {direction}, pr.similarity DESC, pr.id LIMIT {} OFFSET {}",
-        sort_column(&q.sort_by),
+         ORDER BY {} LIMIT {} OFFSET {}",
+        pair_order(q),
         pp.bind(per_page),
         pp.bind(offset),
     );

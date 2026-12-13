@@ -83,7 +83,7 @@ const pair = (
   note: '',
 });
 
-const PAIRS = [
+export const PAIRS = [
   pair(1, [2, 'alice', 'Alice Wang'], [3, 'bob', 'Bob Li'], 0.97, 'unreviewed'),
   pair(2, [3, 'bob', 'Bob Li'], [4, 'carol', 'Carol Chen'], 0.91, 'unreviewed'),
   pair(
@@ -172,7 +172,7 @@ const match = (
   note: '',
 });
 
-const MATCHES = [
+export const MATCHES = [
   match(
     1,
     [8, 'grace', 'Grace Wu'],

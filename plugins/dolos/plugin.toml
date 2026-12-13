@@ -155,6 +155,20 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_edit_reference"
 
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/exports"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_create_export"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/exports/{export_id}/{page}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_export_page"
+
 # -- Configuration --
 [config.similarity]
 title = "Similarity check"

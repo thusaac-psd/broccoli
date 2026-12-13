@@ -5,6 +5,7 @@ pub mod analysis;
 pub mod archive;
 pub mod config;
 pub mod engine;
+pub mod exports;
 pub mod handlers;
 pub mod jobs;
 mod reference_job;
@@ -19,7 +20,7 @@ mod entry {
     use extism_pdk::{FnResult, plugin_fn};
     use serde::Deserialize;
 
-    use crate::{analysis, handlers, jobs, schema};
+    use crate::{analysis, exports, handlers, jobs, schema};
 
     #[plugin_fn]
     pub fn init() -> FnResult<String> {
@@ -58,6 +59,8 @@ mod entry {
     http_entry!(api_analysis_users => analysis::shared_by);
     http_entry!(api_analysis_common => analysis::common);
     http_entry!(api_edit_reference => handlers::handle_edit_reference);
+    http_entry!(api_create_export => exports::create);
+    http_entry!(api_export_page => exports::page);
     http_entry!(api_overview => handlers::handle_overview);
     http_entry!(api_start_runs => handlers::handle_start_runs);
     http_entry!(api_list_pairs => handlers::handle_list_pairs);
