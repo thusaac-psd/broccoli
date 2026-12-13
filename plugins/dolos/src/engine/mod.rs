@@ -6,6 +6,7 @@
 pub mod analyze;
 pub mod coverage;
 pub mod expand;
+pub mod habits;
 pub mod signals;
 pub mod tokenize;
 

@@ -203,7 +203,7 @@ impl Traits {
 /// Splits a source into its code and its comments. Strings and character
 /// literals stay in the code, so a comment marker inside one is not a
 /// comment.
-fn split(grammar: Grammar, source: &str) -> (String, Vec<Comment>) {
+pub(crate) fn split(grammar: Grammar, source: &str) -> (String, Vec<Comment>) {
     let hash_comments = grammar == Grammar::Python;
     let chars: Vec<char> = source.chars().collect();
     let mut code = String::with_capacity(source.len());
