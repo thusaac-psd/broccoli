@@ -202,6 +202,7 @@ test('AI habits list the habits behind each flag and open the AI match', async (
   ).toHaveAttribute('href', '/contests/1/similarity?tab=habits&user=8');
   const quoted = panel.getByRole('row', { name: /heidi · Submission #31/ });
   await expect(quoted).toContainText('Assistant comment');
+  await expect(quoted).toContainText('Statement marker zephyrTally');
   await expect(quoted).toContainText(
     'Fixed: the prefix sums now start at index one, as requested',
   );

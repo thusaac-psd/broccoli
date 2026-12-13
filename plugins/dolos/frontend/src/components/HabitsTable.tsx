@@ -225,9 +225,9 @@ export function HabitsTable({
 }
 
 /**
- * What a person can check by eye in a flagged submission: a comment an
- * assistant wrote to the person it answered, and the earlier copy whose
- * comments this one is stripped of.
+ * What a person can check by eye in a flagged submission: a word hidden in
+ * the statement that it repeats, a comment an assistant wrote to the person
+ * it answered, and the earlier copy whose comments this one is stripped of.
  */
 function Direct({
   contestId,
@@ -237,10 +237,18 @@ function Direct({
   flagged: FlaggedHabits;
 }) {
   const { t } = useTranslation();
-  const { note, stripped_from: strippedFrom } = flagged;
-  if (note == null && strippedFrom == null) return null;
+  const { marker, note, stripped_from: strippedFrom } = flagged;
+  if (marker == null && note == null && strippedFrom == null) return null;
   return (
     <ul className="flex flex-col items-start gap-1 text-xs">
+      {marker != null && (
+        <li className="font-medium text-destructive">
+          {t('dolos.habits.marker')}{' '}
+          <code className="break-all font-normal text-foreground">
+            {marker}
+          </code>
+        </li>
+      )}
       {note != null && (
         <li className="flex max-w-full flex-col gap-0.5">
           <span className="font-medium text-destructive">

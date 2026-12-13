@@ -230,6 +230,8 @@ export interface FlaggedHabits {
   note: string | null;
   /** The earlier submission with the same code and its comments. */
   stripped_from: number | null;
+  /** The word hidden in a statement that it repeats. */
+  marker: string | null;
   versions: number;
   problems: number;
   match_id: number | null;

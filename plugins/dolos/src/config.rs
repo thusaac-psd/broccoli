@@ -22,6 +22,9 @@ pub struct SimilarityConfig {
     /// One submission in this many, those whose coding habits look most like
     /// the AI references', is flagged for a read.
     pub habit_flag_one_in: u32,
+    /// Words hidden in the problem statements for a model to repeat, apart
+    /// by spaces or commas.
+    pub statement_markers: String,
     /// Pairs below this similarity, in percent, are not kept at all.
     pub min_similarity: u32,
     /// Code shared by more than this percent of contestants is boilerplate.
@@ -76,6 +79,19 @@ impl Flagging {
 }
 
 impl SimilarityConfig {
+    /// The statement markers, each once.
+    pub fn markers(&self) -> Vec<String> {
+        let mut markers: Vec<String> = self
+            .statement_markers
+            .split(|c: char| c.is_whitespace() || c == ',' || c == '，')
+            .filter(|word| !word.is_empty())
+            .map(str::to_string)
+            .collect();
+        markers.sort();
+        markers.dedup();
+        markers
+    }
+
     pub fn flag_fraction(&self) -> f64 {
         f64::from(self.flag_threshold.min(100)) / 100.0
     }
@@ -110,6 +126,19 @@ pub fn min_distinct_for_lines(lines: u32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statement_markers_are_split_at_spaces_and_commas() {
+        let config: SimilarityConfig = serde_json::from_value(serde_json::json!({
+            "auto_check": true, "flag_per_problem": true, "flag_threshold": 65,
+            "reference_flag_threshold": 30, "habit_flag_one_in": 200,
+            "statement_markers": " zephyrTally, 暗记词，quillSum\nzephyrTally ",
+            "min_similarity": 30, "common_code_percent": 40, "short_lines": 17,
+            "short_flag_threshold": 90,
+        }))
+        .unwrap();
+        assert_eq!(config.markers(), ["quillSum", "zephyrTally", "暗记词"]);
+    }
 
     #[test]
     fn the_default_cutoff_is_the_engines() {

@@ -509,7 +509,8 @@ pub fn handle_list_habits(
         page: pairs.page,
         per_page: pairs.per_page,
     };
-    let (rows, total, profile) = crate::habits::list(host, contest_id, cfg.habit_flag_one_in, &q)?;
+    let (rows, total, profile) =
+        crate::habits::list(host, contest_id, cfg.habit_flag_one_in, &cfg.markers(), &q)?;
     let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
     ok(serde_json::json!({
         "data": rows,

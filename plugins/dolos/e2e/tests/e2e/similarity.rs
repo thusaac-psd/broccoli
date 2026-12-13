@@ -1830,7 +1830,8 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     let res = app
         .put_with_token(
             &format!("/api/v1/contests/{contest_id}/config/dolos/similarity"),
-            &json!({ "config": { "habit_flag_one_in": 20 } }),
+            &json!({ "config": { "habit_flag_one_in": 20,
+                                 "statement_markers": "zephyrTally, 暗记词" } }),
             &admin,
         )
         .await;
@@ -1875,7 +1876,21 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
         }
     }
 
-    // Before any reference there is no profile, and the list says why.
+    // A short Python program repeats a word hidden in the statement.
+    let pasted = app.create_authenticated_user("pasted", "password").await;
+    app.register_for_contest(contest_id, &pasted).await;
+    let marked_id = app
+        .create_contest_submission(
+            contest_id,
+            problem_id,
+            &pasted,
+            "python3",
+            "zephyrTally = int(input())\nprint(zephyrTally)\n",
+        )
+        .await;
+
+    // Before any reference there is no profile, and the list says why. A
+    // statement marker needs neither.
     app.post_with_token(&url("runs"), &json!({}), &admin).await;
     checks_finished(&app, contest_id, &admin).await;
     let res = app.get_with_token(&url("habits"), &admin).await;
@@ -1883,7 +1898,11 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     assert_eq!(res.body["profile"]["fitted"], false, "{}", res.text);
     assert_eq!(res.body["profile"]["model_programs"], 0);
     assert_eq!(res.body["profile"]["needed_programs"], 30);
-    assert_eq!(res.body["pagination"]["total"], 0);
+    assert_eq!(res.body["pagination"]["total"], 1, "{}", res.text);
+    assert_eq!(res.body["data"][0]["submission_id"], marked_id);
+    assert_eq!(res.body["data"][0]["marker"], "zephyrTally");
+    assert_eq!(res.body["data"][0]["score"], Value::Null);
+    assert_eq!(res.body["data"][0]["reasons"], json!([]));
 
     let references: Vec<Value> = (0..30)
         .map(|seed| {
@@ -1909,7 +1928,7 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     assert_eq!(res.body["profile"]["field_programs"], 21);
     assert_eq!(res.body["flag_one_in"], 20);
     let rows = res.body["data"].as_array().unwrap();
-    assert_eq!(rows.len(), 3, "{}", res.text);
+    assert_eq!(rows.len(), 4, "{}", res.text);
 
     // What a person can check by eye is listed first, whatever the score.
     let by_name = |name: &str| {
@@ -1917,7 +1936,8 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
             .position(|row| row["username"] == name)
             .unwrap_or_else(|| panic!("{name} is not listed: {}", res.text))
     };
-    assert_eq!(by_name("habit7"), 2, "{}", res.text);
+    assert_eq!(by_name("habit7"), 3, "{}", res.text);
+    assert_eq!(rows[by_name("pasted")]["marker"], "zephyrTally");
     let stripped = &rows[by_name("habit3")];
     assert_eq!(stripped["stripped_from"], commented_id, "{}", res.text);
     assert_eq!(stripped["note"], Value::Null);
@@ -1929,7 +1949,7 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     );
     assert_eq!(quoted["stripped_from"], Value::Null);
 
-    let flagged = &rows[2..];
+    let flagged = &rows[3..];
     assert_eq!(flagged[0]["note"], Value::Null);
     assert_eq!(flagged[0]["problems"], 1);
     assert_eq!(flagged[0]["versions"], 1);

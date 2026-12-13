@@ -5,9 +5,12 @@
 //! its score is among the highest of the contest, one in a configured number.
 //! The profile is a reason to read a contestant's code, never a finding.
 //!
-//! Two things a pass reads are listed whatever the score, because a person
-//! can check them by eye: a comment an assistant wrote to the person it
-//! answered, and a copy resubmitted with its comments stripped.
+//! Three things are listed whatever the score, because a person can check
+//! them by eye: a comment an assistant wrote to the person it answered, a copy
+//! resubmitted with its comments stripped, and a statement marker. A marker is
+//! a word the staff hid in a problem statement where only a model pasted the
+//! whole statement reads it, asking for that word in the code. Markers are
+//! looked for in every submission of the contest, in any language.
 
 use broccoli_server_sdk::db::Params;
 use broccoli_server_sdk::{Host, Transaction, error::SdkError};
@@ -203,6 +206,7 @@ struct FlaggedRow {
     score: Option<f64>,
     note: Option<String>,
     stripped_from: Option<i32>,
+    marker: Option<String>,
     versions: i64,
     problems: i64,
     match_id: Option<i64>,
@@ -234,6 +238,8 @@ pub struct Flagged {
     /// The contestant's earlier submission with the same code, whose
     /// comments this one is stripped of.
     pub stripped_from: Option<i32>,
+    /// The statement marker it holds.
+    pub marker: Option<String>,
     /// The contestant's flagged versions on this problem.
     pub versions: i64,
     /// The problems this contestant is flagged on, within the list's filters.
@@ -246,13 +252,15 @@ pub struct Flagged {
 
 /// The flagged submissions under the list's filters: one in `one_in` of the
 /// contest's weighed submissions, the highest scores first, and every one
-/// with a note or stripped comments, kept as each contestant's best per
-/// problem. Without a profile only the latter are flagged.
+/// with a note, stripped comments or one of `markers`, kept as each
+/// contestant's best per problem. Without a profile only the latter are
+/// flagged.
 fn flagged_sql(
     p: &mut Params,
     profile: Option<&Profile>,
     contest: i32,
     one_in: u32,
+    markers: &[String],
     q: &HabitQuery,
 ) -> String {
     let score = profile.map_or("NULL::float8".to_string(), |profile| {
@@ -260,6 +268,26 @@ fn flagged_sql(
     });
     let contest_arg = p.bind(contest);
     let one_in = p.bind(i64::from(one_in.max(1)));
+    let marked = if markers.is_empty() {
+        "SELECT NULL::int AS submission_id, NULL::int AS problem_id, NULL::int AS user_id, \
+           NULL::text AS marker WHERE false"
+            .to_string()
+    } else {
+        let tokens: Vec<String> = markers
+            .iter()
+            .map(|marker| format!("({}::text)", p.bind(marker.as_str())))
+            .collect();
+        format!(
+            "SELECT * FROM (
+               SELECT s.id AS submission_id, s.problem_id, s.user_id,
+                 (SELECT min(t.token) FROM (VALUES {}) AS t(token)
+                  WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(s.files) f
+                                WHERE strpos(f->>'content', t.token) > 0)) AS marker
+               FROM submission s WHERE s.contest_id = {contest_arg}) x
+             WHERE x.marker IS NOT NULL",
+            tokens.join(", ")
+        )
+    };
     let mut clauses = vec!["true".to_string()];
     if let Some(problem) = q.problem_id {
         clauses.push(format!("b.problem_id = {}", p.bind(problem)));
@@ -275,26 +303,38 @@ fn flagged_sql(
         ));
     }
     format!(
-        "WITH scored AS (
+        "WITH marked AS ({marked}),
+         scored AS (
            SELECT h.problem_id, h.user_id, h.submission_id, h.habits, h.note,
              {score} AS score,
              (SELECT min(e.submission_id) FROM dolos_pass_habit e
               WHERE e.pass_id = h.pass_id AND e.user_id = h.user_id
                 AND e.submission_id < h.submission_id AND e.code_hash = h.code_hash
                 AND e.comment_chars >= {STRIP_CHARS}
-                AND h.comment_chars * {STRIP_KEEPS_ONE_IN} <= e.comment_chars) AS stripped_from
-           FROM {FIELD} WHERE h.contest_id = {contest_arg}),
+                AND h.comment_chars * {STRIP_KEEPS_ONE_IN} <= e.comment_chars) AS stripped_from,
+             m.marker, true AS weighed
+           FROM {FIELD} LEFT JOIN marked m ON m.submission_id = h.submission_id
+           WHERE h.contest_id = {contest_arg}
+           UNION ALL
+           SELECT m.problem_id, m.user_id, m.submission_id, 0::bigint, NULL::text,
+             NULL::float8, NULL::int, m.marker, false
+           FROM marked m
+           WHERE NOT EXISTS (SELECT 1 FROM {FIELD}
+                             WHERE h.contest_id = {contest_arg}
+                               AND h.submission_id = m.submission_id)),
          placed AS (
-           SELECT s.*, (s.note IS NOT NULL OR s.stripped_from IS NOT NULL) AS direct,
+           SELECT s.*,
+             (s.note IS NOT NULL OR s.stripped_from IS NOT NULL OR s.marker IS NOT NULL)
+               AS direct,
              row_number() OVER (ORDER BY s.score DESC NULLS LAST, s.submission_id) AS place,
-             count(*) OVER () AS weighed
+             count(*) FILTER (WHERE s.weighed) OVER () AS weighed_all
            FROM scored s),
          best AS (
            SELECT DISTINCT ON (user_id, problem_id) problem_id, user_id, submission_id, habits,
-             score, note, stripped_from, direct,
+             score, note, stripped_from, marker, direct,
              count(*) OVER (PARTITION BY user_id, problem_id) AS versions
            FROM placed
-           WHERE direct OR (score IS NOT NULL AND place <= weighed / {one_in})
+           WHERE direct OR (score IS NOT NULL AND place <= weighed_all / {one_in})
            ORDER BY user_id, problem_id, direct DESC, score DESC NULLS LAST, submission_id),
          listed AS (
            SELECT b.*, cp.label, p.title, u.username, u.display_name,
@@ -321,6 +361,7 @@ pub fn list(
     host: &Host,
     contest: i32,
     one_in: u32,
+    markers: &[String],
     q: &HabitQuery,
 ) -> Result<(Vec<Flagged>, i64, ProfileStatus), SdkError> {
     let (profile, status) = match stored(host, contest)? {
@@ -329,7 +370,7 @@ pub fn list(
     };
     let profile = profile.as_ref();
     let mut pc = Params::new();
-    let cte = flagged_sql(&mut pc, profile, contest, one_in, q);
+    let cte = flagged_sql(&mut pc, profile, contest, one_in, markers, q);
     let total = host
         .db
         .query_one_with_args::<CountRow>(
@@ -339,13 +380,14 @@ pub fn list(
         .map_or(0, |r| r.count);
 
     let mut pp = Params::new();
-    let cte = flagged_sql(&mut pp, profile, contest, one_in, q);
+    let cte = flagged_sql(&mut pp, profile, contest, one_in, markers, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let rows: Vec<FlaggedRow> = host.db.query_with_args(
         &format!(
             "{cte} SELECT problem_id, label, title, user_id, username, display_name, \
-               submission_id, habits, score, note, stripped_from, versions, problems, \
+               submission_id, habits, score, note, stripped_from, marker, versions, \
+               problems, \
                match_id, reference_similarity \
              FROM listed ORDER BY quotable DESC, problems DESC, top DESC NULLS LAST, user_id, \
                direct DESC, score DESC NULLS LAST, problem_id \
@@ -370,20 +412,23 @@ pub fn list(
                 score: row.score,
                 note: row.note,
                 stripped_from: row.stripped_from,
+                marker: row.marker,
                 versions: row.versions,
                 problems: row.problems,
                 match_id: row.match_id,
                 reference_similarity: row.reference_similarity,
-                reasons: profile.map_or_else(Vec::new, |profile| {
-                    profile
-                        .reasons(habits, REASONS)
-                        .into_iter()
-                        .map(|(habit, shown, _)| Reason {
-                            habit: habit.as_str(),
-                            shown,
-                        })
-                        .collect()
-                }),
+                reasons: profile
+                    .filter(|_| row.score.is_some())
+                    .map_or_else(Vec::new, |profile| {
+                        profile
+                            .reasons(habits, REASONS)
+                            .into_iter()
+                            .map(|(habit, shown, _)| Reason {
+                                habit: habit.as_str(),
+                                shown,
+                            })
+                            .collect()
+                    }),
             }
         })
         .collect();

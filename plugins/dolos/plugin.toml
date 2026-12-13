@@ -228,6 +228,12 @@ default = 200
 min = 20
 max = 5000
 
+[config.similarity.properties.statement_markers]
+type = "string"
+title = "Statement markers"
+description = "Words hidden in the problem statements that only a model pasted the whole statement would repeat, apart by spaces or commas. A submission holding one is listed under AI habits."
+default = ""
+
 [config.similarity.properties.min_similarity]
 type = "integer"
 title = "Keep pairs from"
