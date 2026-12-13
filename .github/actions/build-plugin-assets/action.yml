@@ -31,7 +31,12 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       if: steps.assets.outputs.cache-hit != 'true'
       with:
-        key: plugins
+        # shared-key, not key: rust-cache adds the job's id to a key, and
+        # this action runs in CI's `plugins` job and the release's
+        # `build-plugin-assets` job. With the id in it, a release looked for
+        # a cache only its own job saves, which a tag never does, and so
+        # compiled every plugin dependency from scratch.
+        shared-key: plugins
         # Only master saves: a pull request restores master's cache, and
         # its own copies would crowd the repository's cache quota.
         save-if: ${{ github.ref == 'refs/heads/master' }}

@@ -88,6 +88,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     fi && \
     rm -rf target
 
+# The server binary alone. A release compiles it in a job of its own, which
+# starts before the plugins are built, and hands it to the image build in
+# place of the rust-builder stage (a named build context).
+FROM scratch AS server-binary
+COPY --from=rust-builder /out/broccoli-server /out/broccoli-server
+
 FROM ${NODE_IMAGE} AS web-builder
 
 ARG USE_CN_MIRRORS=false
