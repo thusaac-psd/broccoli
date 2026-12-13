@@ -57,6 +57,7 @@ import { useContestTypeScoring } from '@/features/submission/hooks/use-contest-t
 import { useSubmissionDetail } from '@/features/submission/hooks/use-submission-detail';
 import { getSubmissionScoreDisplay } from '@/features/submission/utils/score-display';
 import { monacoLanguage } from '@/features/submission/utils/source-language';
+import { useFillHeight } from '@/hooks/use-fill-height';
 
 import { ComparePicker, type PickerBase } from './ComparePicker';
 import type { DiffNavigator } from './SourceDiffEditor.impl';
@@ -243,6 +244,7 @@ function ComparePair({
   const [fileIndex, setFileIndex] = useState(0);
   const [count, setCount] = useState<ChangeCount | null>(null);
   const [navigator, setNavigator] = useState<DiffNavigator | null>(null);
+  const editorRef = useFillHeight();
 
   const leftData = left.status === 'data' ? left.data : null;
   const rightData = right.status === 'data' ? right.data : null;
@@ -441,7 +443,10 @@ function ComparePair({
           </div>
         )}
 
-        <div className="h-[calc(100dvh-18rem)] min-h-[360px] max-md:h-[70dvh]">
+        <div
+          ref={editorRef}
+          className="h-[var(--fill-height,calc(100dvh-18rem))] min-h-[360px] max-md:h-[70dvh]"
+        >
           {left.status === 'error' || right.status === 'error' ? (
             <p className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
               {t('submissionCompare.sideFailed')}

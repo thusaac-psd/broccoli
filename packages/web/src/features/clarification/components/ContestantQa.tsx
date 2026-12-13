@@ -20,7 +20,6 @@ import {
   useReplyClarification,
   useResolveClarification,
 } from '@/features/clarification/hooks/use-clarifications';
-import { useFillHeight } from '@/features/clarification/hooks/use-fill-height';
 import { useLockBodyScroll } from '@/features/clarification/hooks/use-lock-body-scroll';
 import { loadNoticeRecord } from '@/features/clarification/notice-store';
 import { noticesFor } from '@/features/clarification/notices';
@@ -32,6 +31,7 @@ import {
   parseContestantView,
   type ProblemFilter,
 } from '@/features/clarification/queue';
+import { useFillHeight } from '@/hooks/use-fill-height';
 
 const VIEW_LABEL = {
   all: 'clarification.contestant.view.all',

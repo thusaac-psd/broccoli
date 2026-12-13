@@ -77,7 +77,7 @@ export default function CliAuthPage() {
 
   if (isLoading || !isAuthenticated) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex flex-1 items-center justify-center px-4">
         <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
       </div>
     );
@@ -85,7 +85,7 @@ export default function CliAuthPage() {
 
   if (authorized && !redirectUri && accessToken) {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex flex-1 items-center justify-center px-4">
         <Card className="w-full max-w-md">
           <CardHeader>
             <CardTitle>{t('cliAuth.authorized')}</CardTitle>
@@ -111,7 +111,7 @@ export default function CliAuthPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <div className="flex flex-1 items-center justify-center px-4">
       <Card className="w-full max-w-md">
         <CardHeader>
           <CardTitle className="text-2xl">{t('cliAuth.title')}</CardTitle>
