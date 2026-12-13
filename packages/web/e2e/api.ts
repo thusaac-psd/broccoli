@@ -499,6 +499,20 @@ const ACTIVITY_ROUTES: MockRoute[] = [
   ['GET', /^\/contests\/1\/activity\/search$/, () => ACTIVITY_PEOPLE],
   [
     'GET',
+    /^\/contests\/1\/participants\/(\d+)\/disqualification$/,
+    (url) => {
+      const id = Number(url.pathname.split('/').at(-2));
+      const who = ACTIVITY_PEOPLE.find((p) => p.id === id);
+      return {
+        user_id: id,
+        username: who?.username ?? '',
+        display_name: who?.display_name ?? '',
+        disqualification: null,
+      };
+    },
+  ],
+  [
+    'GET',
     /^\/contests\/1\/activity\/timeline$/,
     (url) => ({
       ...pageOf(ACTIVITY_TIMELINE, url, 100),
