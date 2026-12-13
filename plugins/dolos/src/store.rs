@@ -213,7 +213,21 @@ pub struct PairRow {
     pub versions_changed: bool,
     pub review: String,
     pub note: String,
+    /// When each side was submitted, read only where a view places the pair
+    /// on a timeline ([`PAIR_TIMES`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_at: Option<String>,
 }
+
+/// [`PairRow::left_at`] and [`PairRow::right_at`], after [`PAIR_COLS`]: UTC,
+/// to the microsecond, so a timeline finds the submission's own entry.
+pub(crate) const PAIR_TIMES: &str = "\
+    (SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+       FROM submission s WHERE s.id = pr.left_submission) AS left_at, \
+    (SELECT to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+       FROM submission s WHERE s.id = pr.right_submission) AS right_at";
 
 pub(crate) const PAIR_COLS: &str = "pr.id, pr.problem_id, cp.label, p.title, pr.grammar, \
     pr.left_submission, pr.right_submission, pr.left_user, pr.right_user, \
@@ -319,13 +333,56 @@ pub fn list_pairs(
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let sql = format!(
-        "SELECT {PAIR_COLS} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
+        "SELECT {PAIR_COLS}, {PAIR_TIMES} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} {where_clause} \
          ORDER BY {} LIMIT {} OFFSET {}",
         pair_order(q),
         pp.bind(per_page),
         pp.bind(offset),
     );
     Ok((host.db.query_with_args(&sql, &pp.into_args())?, total))
+}
+
+/// At most this many submissions are looked up at once: a timeline page.
+pub const MAX_LINKED_SUBMISSIONS: usize = 200;
+/// The strongest pairs read for each submission.
+pub const PAIRS_PER_SUBMISSION: i64 = 5;
+
+/// The strongest pairs in the current results that hold each of
+/// `submissions`, with when both sides were submitted, most similar first.
+/// A pair whose two sides are both asked for appears once.
+pub fn pairs_of_submissions(
+    host: &Host,
+    contest_id: i32,
+    submissions: &[i32],
+) -> Result<Vec<PairRow>, SdkError> {
+    if submissions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut p = Params::new();
+    let c = p.bind(contest_id);
+    let latest = LATEST_RUNS.replace("{c}", &c);
+    let ids = p.bind(serde_json::json!(submissions));
+    let limit = p.bind(PAIRS_PER_SUBMISSION);
+    let side = |column: &str| {
+        format!(
+            "SELECT pr.id, pr.similarity FROM dolos_pair pr \
+             WHERE pr.run_id IN ({latest}) AND pr.{column} = asked.sid"
+        )
+    };
+    let sql = format!(
+        "SELECT {PAIR_COLS}, {PAIR_TIMES} FROM dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN} \
+         WHERE pr.id IN ( \
+           SELECT top.id FROM (SELECT DISTINCT jsonb_array_elements_text({ids}::jsonb)::int AS sid) asked \
+           CROSS JOIN LATERAL ( \
+             SELECT id FROM ({left} UNION ALL {right}) side \
+             ORDER BY similarity DESC, id LIMIT {limit} \
+           ) top \
+         ) \
+         ORDER BY pr.similarity DESC, pr.id",
+        left = side("left_submission"),
+        right = side("right_submission"),
+    );
+    host.db.query_with_args(&sql, &p.into_args())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -579,6 +636,8 @@ mod tests {
             reviewed_right: None,
             versions_changed: false,
             note: String::new(),
+            left_at: None,
+            right_at: None,
         }
     }
 

@@ -1,10 +1,11 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
+import type { IntegrityTimelineLinks } from '@broccoli/web-sdk/slot';
 import { PaginatedList, QueryView } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { Columns2, ScanSearch } from 'lucide-react';
+import { Columns2, LocateFixed, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -14,6 +15,7 @@ import { PairReview } from './components/ReviewPill';
 import { SimilarityBar } from './components/SimilarityBar';
 import { percent, personName } from './lib/format';
 import { similarityPath } from './lib/links';
+import { ownSide, partnerOf } from './lib/partner';
 import type { Pair } from './types';
 
 /** Pairs per page in the narrow side panel. */
@@ -23,16 +25,19 @@ const links = ['history', 'matches'] as const;
 /**
  * The similar pairs that involve one contestant, on their integrity
  * timeline, five at a time, most similar first. With `withUserId`, the pairs
- * of the two contestants are pinned on top.
+ * of the two contestants are pinned on top. Pointing at a pair marks its
+ * submissions on the timeline, and each pair can show its own there.
  */
 export function SimilarityContestantPanel({
   contestId,
   userId,
   withUserId,
+  timeline,
 }: {
   contestId?: number;
   userId?: number;
   withUserId?: number | null;
+  timeline?: IntegrityTimelineLinks;
 }) {
   const { user } = useAuth();
   if (!contestId || !userId || !user?.permissions.includes(CONTEST_MANAGE))
@@ -42,6 +47,7 @@ export function SimilarityContestantPanel({
       contestId={contestId}
       userId={userId}
       withUserId={withUserId ?? undefined}
+      timeline={timeline}
     />
   );
 }
@@ -66,10 +72,12 @@ function Panel({
   contestId,
   userId,
   withUserId,
+  timeline,
 }: {
   contestId: number;
   userId: number;
   withUserId?: number;
+  timeline?: IntegrityTimelineLinks;
 }) {
   const { t } = useTranslation();
   const api = useSimilarityApi(contestId);
@@ -106,29 +114,59 @@ function Panel({
   const pinnedIds = new Set(pinned.map((p) => p.id));
 
   const row = (pair: Pair, flag: number, highlighted: boolean) => {
-    const other =
-      pair.left_user === userId
-        ? personName(pair.right_username, pair.right_display_name)
-        : personName(pair.left_username, pair.left_display_name);
+    const own = ownSide(pair, userId);
+    const partner = partnerOf(pair, own.submissionId);
+    const other = personName(partner.username, partner.displayName);
+    const point = timeline
+      ? () =>
+          timeline.highlightSubmissions([
+            own.submissionId,
+            partner.submissionId,
+          ])
+      : undefined;
+    const leave = timeline
+      ? () => timeline.highlightSubmissions(null)
+      : undefined;
     return (
       <li
         key={pair.id}
-        className={cn('px-2 py-1.5', highlighted && 'bg-primary/5')}
+        className={cn(
+          'px-2 py-1.5',
+          highlighted && 'bg-primary/5',
+          timeline && 'hover:bg-accent/40',
+        )}
+        onPointerEnter={point}
+        onPointerLeave={leave}
+        onFocus={point}
+        onBlur={leave}
       >
-        <button
-          type="button"
-          onClick={() => setOpen(pair.id)}
-          className="flex w-full min-w-0 items-center gap-2 text-left text-sm hover:text-primary"
-          title={t('dolos.pairs.compare')}
-        >
-          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-2xs font-semibold">
-            {pair.label ?? '?'}
-          </span>
-          <span className="min-w-0 flex-1 truncate">
-            {t('dolos.contestant.with', { name: other })}
-          </span>
-          <Columns2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-        </button>
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOpen(pair.id)}
+            className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm hover:text-primary"
+            title={t('dolos.pairs.compare')}
+          >
+            <span className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-mono text-2xs font-semibold">
+              {pair.label ?? '?'}
+            </span>
+            <span className="min-w-0 flex-1 truncate">
+              {t('dolos.contestant.with', { name: other })}
+            </span>
+            <Columns2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          </button>
+          {timeline && own.at && (
+            <button
+              type="button"
+              onClick={() => timeline.showSubmission(own.submissionId, own.at!)}
+              title={t('dolos.timeline.show')}
+              aria-label={t('dolos.timeline.show')}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <LocateFixed className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          )}
+        </div>
         <div className="mt-1 flex items-center gap-2 pl-7">
           <SimilarityBar similarity={pair.similarity} flagThreshold={flag} />
           <PairReview pair={pair} />

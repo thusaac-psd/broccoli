@@ -369,6 +369,100 @@ async fn a_disguised_copy_is_flagged_and_its_review_survives_a_recheck() {
     assert_eq!(clusters[0]["members"].as_array().unwrap().len(), 2);
 }
 
+/// A timeline page asks once what the results say about its submissions:
+/// the pairs that hold each, with when both sides were submitted, and each
+/// one's closest reference.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_timeline_page_reads_the_pairs_and_matches_of_its_submissions() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    let url = |path: &str| format!("{}/{path}", base(s.contest_id));
+    let res = app
+        .post_with_token(
+            &url("references"),
+            &json!({ "references": [{ "problem_id": s.problem_id, "language": "cpp",
+                "label": "model", "source": CPP_ORIGINAL }] }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.post_with_token(&url("runs"), &json!({}), &s.admin)
+        .await;
+    checks_finished(&app, s.contest_id, &s.admin).await;
+
+    let res = app
+        .get_with_token(&url("pairs?min_similarity=75"), &s.admin)
+        .await;
+    let copied = res.body["data"][0].clone();
+    let (left, right) = (
+        copied["left_submission"].as_i64().unwrap(),
+        copied["right_submission"].as_i64().unwrap(),
+    );
+    // The pair list places each side in time too.
+    for side in ["left_at", "right_at"] {
+        let at = copied[side].as_str().unwrap_or_default();
+        assert!(at.ends_with('Z') && at.contains('T'), "{copied}");
+    }
+
+    // Both sides asked for: the pair once, and both matches.
+    let res = app
+        .get_with_token(
+            &url(&format!("submission-links?ids={left},{right}")),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let data = &res.body["data"];
+    assert_eq!(data["flag_threshold"], 65, "{data}");
+    let pairs = data["pairs"].as_array().unwrap();
+    let ids: Vec<&Value> = pairs.iter().map(|p| &p["id"]).collect();
+    assert_eq!(
+        ids.iter().filter(|id| **id == &copied["id"]).count(),
+        1,
+        "{data}"
+    );
+    assert_eq!(pairs[0]["id"], copied["id"], "most similar first: {data}");
+    assert_eq!(pairs[0]["left_at"], copied["left_at"]);
+    for pair in pairs {
+        assert!(
+            [
+                pair["left_submission"].as_i64(),
+                pair["right_submission"].as_i64()
+            ]
+            .iter()
+            .any(|id| *id == Some(left) || *id == Some(right)),
+            "{pair}"
+        );
+    }
+    let matched: Vec<i64> = data["matches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["submission_id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(matched.len(), 2, "{data}");
+    assert!(
+        matched.contains(&left) && matched.contains(&right),
+        "{data}"
+    );
+
+    // Nothing asked, nothing read; a bad list is refused; only staff ask.
+    let res = app
+        .get_with_token(&url("submission-links?ids="), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["pairs"], json!([]));
+    let res = app
+        .get_with_token(&url("submission-links?ids=1,x"), &s.admin)
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "dolos.INVALID_FILTER");
+    let res = app
+        .get_with_token(&url(&format!("submission-links?ids={left}")), &s.contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+}
+
 /// A queued run whose work timer is gone (the plugin was disabled mid-check,
 /// or the timer spent its deliveries) is started by the periodic sweep.
 #[tokio::test(flavor = "multi_thread")]

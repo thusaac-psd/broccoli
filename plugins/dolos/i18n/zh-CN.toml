@@ -130,6 +130,17 @@
 'dolos.contestant.with' = '{name}'
 'dolos.contestant.seeAll' = '全部'
 
+# 活动时间线上，提交记录下方
+'dolos.timeline.similarTo' = '≈ {name}'
+'dolos.timeline.compare' = '对比代码'
+'dolos.timeline.show' = '在时间线中定位'
+'dolos.timeline.showOther' = '在时间线中定位 {name} 的提交'
+'dolos.timeline.compareActivity' = '对比活动记录'
+'dolos.timeline.compareActivityWith' = '与 {name} 对比活动记录'
+'dolos.timeline.reference' = 'AI 参考解'
+'dolos.timeline.more' = '更多'
+'dolos.timeline.loadFailed' = '查重结果加载失败。'
+
 # AI matches
 'dolos.tab.matches' = 'AI 代码'
 'dolos.tab.references' = 'AI 参考解'

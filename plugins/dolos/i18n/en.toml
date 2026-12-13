@@ -130,6 +130,17 @@
 'dolos.contestant.with' = '{name}'
 'dolos.contestant.seeAll' = 'All'
 
+# On the integrity timeline, under a submission
+'dolos.timeline.similarTo' = '≈ {name}'
+'dolos.timeline.compare' = 'Compare the code'
+'dolos.timeline.show' = 'Show on the timeline'
+'dolos.timeline.showOther' = 'Show {name}’s submission on the timeline'
+'dolos.timeline.compareActivity' = 'Compare activity'
+'dolos.timeline.compareActivityWith' = 'Compare activity with {name}'
+'dolos.timeline.reference' = 'AI reference'
+'dolos.timeline.more' = 'More'
+'dolos.timeline.loadFailed' = 'Could not load similar code.'
+
 # AI matches
 'dolos.tab.matches' = 'AI matches'
 'dolos.tab.references' = 'AI references'

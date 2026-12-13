@@ -66,6 +66,11 @@ const STATEMENTS: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS dolos_pair_run_idx ON dolos_pair (run_id, similarity DESC)",
     "CREATE INDEX IF NOT EXISTS dolos_pair_users_idx \
      ON dolos_pair (contest_id, left_user, right_user)",
+    // A timeline looks up the pairs that hold its submissions.
+    "CREATE INDEX IF NOT EXISTS dolos_pair_left_submission_idx \
+     ON dolos_pair (run_id, left_submission)",
+    "CREATE INDEX IF NOT EXISTS dolos_pair_right_submission_idx \
+     ON dolos_pair (run_id, right_submission)",
     // A reviewer's decision on a pair of contestants for a problem. It
     // outlives runs, so a re-check keeps what was decided.
     r#"

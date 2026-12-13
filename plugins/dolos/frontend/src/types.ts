@@ -75,6 +75,21 @@ export interface Pair {
   overlap: number;
   review: Review;
   note: string;
+  /** When each side was submitted (ISO 8601), where a list places the pair in time. */
+  left_at?: string;
+  right_at?: string;
+}
+
+/** What the current results say about the submissions on a timeline page. */
+export interface SubmissionLinks {
+  /** Percent. */
+  flag_threshold: number;
+  /** Percent. */
+  reference_flag_threshold: number;
+  /** The strongest pairs holding each submission, most similar first. */
+  pairs: Pair[];
+  /** Each submission's closest reference, most similar first. */
+  matches: ReferenceMatch[];
 }
 
 /** `[start row, start column, end row, end column]`: zero-based, columns in UTF-8 bytes, the end inclusive. */
