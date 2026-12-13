@@ -211,6 +211,7 @@ install_infra_server(){
   # binaries
   install -m755 "$BUNDLE/bin/server" "$DATA_DIR/target/release/server"
   install -m755 "$BUNDLE/bin/broccoli-compare" "$DATA_DIR/tools/broccoli-compare"
+  install -m755 "$BUNDLE/bin/broccoli-source-guard" "$DATA_DIR/tools/broccoli-source-guard"
   install -m755 "$BUNDLE/bin/weed" /usr/local/bin/weed
   # plugins + web frontend. Optional plugins named in BROCCOLI_PLUGINS (or
   # enabled earlier with ./enable-plugin.sh) are in the bundle's plugins/.
@@ -359,6 +360,7 @@ install_worker(){
   # binaries
   install -m755 "$BUNDLE/bin/worker" "$DATA_DIR/target/release/worker"
   install -m755 "$BUNDLE/bin/broccoli-compare" "$DATA_DIR/tools/broccoli-compare"
+  install -m755 "$BUNDLE/bin/broccoli-source-guard" "$DATA_DIR/tools/broccoli-source-guard"
   chown -R "$SVC_USER":"$SVC_USER" "$DATA_DIR/tools"
 
   # Worker config goes to its OWN file (config/worker.toml), NOT config.toml.

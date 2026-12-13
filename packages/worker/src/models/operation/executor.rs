@@ -617,6 +617,7 @@ fn running_in_container() -> bool {
 mod platform_tool_validation_tests {
     use super::*;
     use crate::models::operation::models::{IOConfig, MountSpec, RunOptions, Step, StepKind};
+    use broccoli_types::types::SOURCE_GUARD_TOOL;
 
     fn executor_with_tools_dir(tools_dir: Option<PathBuf>) -> OperationTaskExecutor {
         // Use a LOCAL meter provider (not the global one): these tests do not
@@ -864,6 +865,7 @@ mod platform_tool_validation_tests {
         let tmp = tempfile::tempdir().unwrap();
         for file in [
             "broccoli-compare",
+            "broccoli-source-guard",
             "server",
             "worker",
             "libcommon.rlib",
@@ -893,10 +895,16 @@ mod platform_tool_validation_tests {
     fn missing_platform_tools_lists_the_declared_tools_a_dir_lacks() {
         let tmp = tempfile::tempdir().unwrap();
         let tools = PlatformTools::new(Some(tmp.path().into()));
-        assert_eq!(tools.missing(), vec![COMPARE_TOOL]);
-        assert_eq!(PlatformTools::new(None).missing(), vec![COMPARE_TOOL]);
+        assert_eq!(tools.missing(), PLATFORM_TOOLS);
+        assert_eq!(PlatformTools::new(None).missing(), PLATFORM_TOOLS);
         std::fs::write(tmp.path().join(COMPARE_TOOL), "").unwrap();
-        assert!(tools.missing().is_empty(), "read again on every call");
+        assert_eq!(
+            tools.missing(),
+            vec![SOURCE_GUARD_TOOL],
+            "read again on every call"
+        );
+        std::fs::write(tmp.path().join(SOURCE_GUARD_TOOL), "").unwrap();
+        assert!(tools.missing().is_empty());
     }
 
     #[test]

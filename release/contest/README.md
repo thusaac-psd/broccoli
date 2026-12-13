@@ -79,7 +79,7 @@ alongside).
 ## (B) Ship
 
 Copy the bundle `.tar` (images + `install.sh` + compose templates + plugins +
-`broccoli-compare` + this `contest/` dir + the problem archive) onto every
+`broccoli-compare` + `broccoli-source-guard` + this `contest/` dir + the problem archive) onto every
 contest box over USB or LAN scp. Extract to the same directory on each.
 
 ## (C) Deploy on the LAN — offline

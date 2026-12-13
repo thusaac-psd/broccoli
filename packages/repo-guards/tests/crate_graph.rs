@@ -75,6 +75,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("broccoli-compare", &[]),
+    ("broccoli-source-guard", &[]),
     // Clients of the server's API.
     ("broccoli-cli-core", &["broccoli-api-types"]),
     ("broccoli-contestant-cli", &["broccoli-cli-core"]),
