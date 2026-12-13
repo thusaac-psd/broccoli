@@ -20,6 +20,11 @@ export interface ProblemStatus {
   pending: boolean;
   /** Whether a finished check's pairs are shown. */
   has_results: boolean;
+  /** Reference solutions the problem holds now. */
+  reference_count: number;
+  /** Contestants whose closest reference is flagged in the shown check. */
+  reference_flagged: number;
+  reference_flagged_unreviewed: number;
 }
 
 export interface Overview {
@@ -106,4 +111,85 @@ export interface PairFilters {
   review?: Review;
   /** Percent. */
   minSimilarity?: number;
+}
+
+/** A contestant's closest reference solution in the current results. */
+export interface ReferenceMatch {
+  id: number;
+  problem_id: number;
+  label: string | null;
+  title: string | null;
+  grammar: string;
+  submission_id: number;
+  user_id: number;
+  username: string;
+  display_name: string | null;
+  reference_id: number;
+  reference_label: string;
+  reference_language: string;
+  /** 0..1. */
+  similarity: number;
+  longest: number;
+  overlap: number;
+  review: Review;
+  note: string;
+}
+
+/** A match with both programs: the submission left, the reference right. */
+export interface ReferenceMatchDetail {
+  match: ReferenceMatch;
+  left_total: number;
+  right_total: number;
+  fragments: Fragment[];
+  left: { language: string; source: string };
+  right: { language: string; source: string };
+}
+
+export interface MatchFilters {
+  problemId?: number;
+  userId?: number;
+  review?: Review;
+  /** Percent. */
+  minSimilarity?: number;
+}
+
+/** A stored reference solution, without its source. */
+export interface Reference {
+  id: number;
+  problem_id: number;
+  label: string;
+  language: string;
+  lines: number;
+  added_at: string;
+}
+
+export interface ReferenceSource {
+  id: number;
+  problem_id: number;
+  label: string;
+  language: string;
+  source: string;
+}
+
+/** One reference as it is added, and as the generator writes it. */
+export interface NewReference {
+  problem_id: number;
+  language: string;
+  label: string;
+  source: string;
+}
+
+/** What the reference generator reads: the contest's problems. */
+export interface ReferenceBrief {
+  contest_id: number;
+  problems: {
+    problem_id: number;
+    label: string;
+    title: string;
+    statement: string;
+    time_limit: number;
+    memory_limit: number;
+  }[];
+  /** Languages contestants submitted in, most used first. */
+  languages: string[];
 }

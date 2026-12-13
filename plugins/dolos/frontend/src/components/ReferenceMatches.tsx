@@ -1,0 +1,547 @@
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  Button,
+  Checkbox,
+  DataTable,
+  type DataTableColumn,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  FilterDropdown,
+  QueryView,
+  toast,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeftRight,
+  Bot,
+  CheckCircle2,
+  CircleDashed,
+  Columns2,
+  Filter,
+  Gauge,
+  ListChecks,
+  XCircle,
+} from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+
+import { keys, useSimilarityApi } from '../api';
+import { personName } from '../lib/format';
+import { submissionPath } from '../lib/links';
+import type { PageParams } from '../lib/query';
+import { settled } from '../lib/settle';
+import type {
+  MatchFilters,
+  Overview,
+  ReferenceMatch,
+  ReferenceMatchDetail,
+  Review,
+} from '../types';
+import { BulkActionBar } from './BulkActionBar';
+import {
+  ComparePanes,
+  ProblemLabel,
+  ReviewControls,
+  StepButtons,
+} from './CompareDialog';
+import { ReviewPill } from './ReviewPill';
+import { SimilarityBar } from './SimilarityBar';
+
+const PER_PAGE = 25;
+
+/** Contestants whose code matches a reference solution, most similar first. */
+export function ReferenceMatchesTable({
+  contestId,
+  overview,
+  filters,
+  onFiltersChange,
+}: {
+  contestId: number;
+  overview: Overview;
+  filters: MatchFilters;
+  onFiltersChange: (next: MatchFilters) => void;
+}) {
+  const { t } = useTranslation();
+  const api = useSimilarityApi(contestId);
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [rows, setRows] = useState<ReferenceMatch[]>([]);
+  const [open, setOpen] = useState<number | null>(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
+
+  const fetchMatches = useCallback(
+    async (_api: unknown, page: PageParams) => {
+      const result = await api.matches(filters, page);
+      setRows(result.data);
+      return result;
+    },
+    [api, filters],
+  );
+
+  const toggle = useCallback((id: number, on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+
+  const reviewSelected = useCallback(
+    async (status: Review) => {
+      const ids = [...selected];
+      try {
+        const data = await settled(api.reviewMatches(ids, status), t);
+        toast.success(
+          t(`dolos.matches.bulkDone.${status}`, {
+            count: data?.data.updated ?? ids.length,
+          }),
+        );
+        setSelected(new Set());
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
+      }
+    },
+    [api, contestId, queryClient, selected, t],
+  );
+
+  const askReview = (status: Review) =>
+    confirm({
+      title: t(`dolos.matches.bulkTitle.${status}`),
+      description: t(`dolos.matches.bulkConfirm.${status}`, {
+        count: selected.size,
+      }),
+      confirmLabel: t(`dolos.matches.action.${status}`),
+      destructive: status === 'confirmed',
+      failureMessage: t('dolos.review.failed'),
+      onConfirm: () => reviewSelected(status),
+    });
+
+  const columns = useMemo<DataTableColumn<ReferenceMatch>[]>(
+    () => [
+      {
+        id: 'select',
+        header: ({ table }) => {
+          const ids = table
+            .getRowModel()
+            .rows.map((r) => (r.original as ReferenceMatch).id);
+          const all = ids.length > 0 && ids.every((id) => selected.has(id));
+          const some = ids.some((id) => selected.has(id));
+          return (
+            <Checkbox
+              aria-label={t('dolos.pairs.selectPage')}
+              checked={all ? true : some ? 'indeterminate' : false}
+              onCheckedChange={() =>
+                setSelected((prev) => {
+                  const next = new Set(prev);
+                  for (const id of ids) {
+                    if (all) next.delete(id);
+                    else next.add(id);
+                  }
+                  return next;
+                })
+              }
+            />
+          );
+        },
+        cell: ({ row }) => (
+          <Checkbox
+            aria-label={t('dolos.matches.select', {
+              name: personName(
+                row.original.username,
+                row.original.display_name,
+              ),
+            })}
+            checked={selected.has(row.original.id)}
+            onCheckedChange={(checked) =>
+              toggle(row.original.id, checked === true)
+            }
+          />
+        ),
+      },
+      {
+        id: 'contestant',
+        header: t('dolos.matches.col.contestant'),
+        cell: ({ row }) => (
+          <button
+            type="button"
+            className="max-w-52 truncate whitespace-nowrap text-left font-medium text-foreground hover:text-primary"
+            title={personName(row.original.username, row.original.display_name)}
+            onClick={() => setOpen(row.original.id)}
+          >
+            {personName(row.original.username, row.original.display_name)}
+          </button>
+        ),
+      },
+      {
+        id: 'problem',
+        header: t('dolos.pairs.col.problem'),
+        cell: ({ row }) => (
+          <span className="flex items-center gap-2">
+            <ProblemLabel label={row.original.label ?? '?'} />
+            <span className="max-w-48 truncate text-xs text-muted-foreground max-xl:hidden">
+              {row.original.title}
+            </span>
+          </span>
+        ),
+      },
+      {
+        id: 'reference',
+        header: t('dolos.matches.col.reference'),
+        cell: ({ row }) => (
+          <span
+            className="flex max-w-64 items-center gap-1.5 truncate text-xs text-muted-foreground"
+            title={row.original.reference_label}
+          >
+            <Bot className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {row.original.reference_label || t('dolos.references.unlabelled')}
+            </span>
+          </span>
+        ),
+      },
+      {
+        id: 'similarity',
+        header: t('dolos.pairs.col.similarity'),
+        cell: ({ row }) => (
+          <SimilarityBar
+            similarity={row.original.similarity}
+            flagThreshold={overview.flag_threshold}
+          />
+        ),
+      },
+      {
+        id: 'longest',
+        header: t('dolos.pairs.col.longest'),
+        cell: ({ row }) => (
+          <span className="tabular-nums text-sm">{row.original.longest}</span>
+        ),
+      },
+      {
+        id: 'review',
+        header: t('dolos.pairs.col.review'),
+        cell: ({ row }) => (
+          <ReviewPill review={row.original.review} kind="reference" />
+        ),
+      },
+      {
+        id: 'actions',
+        header: '',
+        cell: ({ row }) => (
+          <div className="flex justify-end">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 text-xs"
+              onClick={() => setOpen(row.original.id)}
+            >
+              <Columns2 className="h-3.5 w-3.5" />
+              {t('dolos.pairs.compare')}
+            </Button>
+          </div>
+        ),
+      },
+    ],
+    [overview.flag_threshold, selected, t, toggle],
+  );
+
+  const problemOptions = [
+    { value: 'all', label: t('dolos.filter.allProblems') },
+    ...overview.problems.map((p) => ({
+      value: String(p.problem_id),
+      label: `${p.label} · ${p.title}`,
+    })),
+  ];
+  const reviewOptions = [
+    { value: 'all', label: t('dolos.filter.anyReview') },
+    { value: 'unreviewed', label: t('dolos.review.unreviewed') },
+    { value: 'confirmed', label: t('dolos.matches.review.confirmed') },
+    { value: 'dismissed', label: t('dolos.matches.review.dismissed') },
+  ];
+  const flag = overview.flag_threshold;
+  const similarityOptions = [
+    {
+      value: String(flag),
+      label: t('dolos.filter.flagged', { percent: flag }),
+    },
+    ...[90, 50]
+      .filter((p) => p !== flag)
+      .map((p) => ({
+        value: String(p),
+        label: t('dolos.filter.atLeast', { percent: p }),
+      })),
+    {
+      value: 'all',
+      label: t('dolos.filter.allKept', { percent: overview.min_similarity }),
+    },
+  ];
+
+  const setFilter = (next: MatchFilters) => {
+    setSelected(new Set());
+    onFiltersChange(next);
+  };
+
+  const active =
+    filters.problemId != null ||
+    filters.review !== 'unreviewed' ||
+    filters.minSimilarity !== flag ||
+    filters.userId != null;
+
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+      <FilterDropdown
+        icon={<ListChecks className="h-4 w-4" />}
+        value={filters.problemId == null ? 'all' : String(filters.problemId)}
+        options={problemOptions}
+        onChange={(v) =>
+          setFilter({
+            ...filters,
+            problemId: v === 'all' ? undefined : Number(v),
+          })
+        }
+        className="w-auto max-w-72"
+      />
+      <FilterDropdown
+        icon={<Filter className="h-4 w-4" />}
+        value={filters.review ?? 'all'}
+        options={reviewOptions}
+        onChange={(v) =>
+          setFilter({
+            ...filters,
+            review: v === 'all' ? undefined : (v as Review),
+          })
+        }
+        className="w-auto"
+      />
+      <FilterDropdown
+        icon={<Gauge className="h-4 w-4" />}
+        value={
+          filters.minSimilarity == null ? 'all' : String(filters.minSimilarity)
+        }
+        options={similarityOptions}
+        onChange={(v) =>
+          setFilter({
+            ...filters,
+            minSimilarity: v === 'all' ? undefined : Number(v),
+          })
+        }
+        className="w-auto"
+      />
+      {active && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-9 text-xs"
+          onClick={() =>
+            setFilter({ minSimilarity: flag, review: 'unreviewed' })
+          }
+        >
+          {t('dolos.filter.reset')}
+        </Button>
+      )}
+    </div>
+  );
+
+  const openIndex = rows.findIndex((r) => r.id === open);
+
+  return (
+    <div className="space-y-3">
+      <BulkActionBar
+        selectedCount={selected.size}
+        onClear={() => setSelected(new Set())}
+      >
+        <Button
+          variant="destructive"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onClick={() => askReview('confirmed')}
+        >
+          <XCircle className="h-3.5 w-3.5" />
+          {t('dolos.matches.action.confirmed')}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onClick={() => askReview('dismissed')}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          {t('dolos.matches.action.dismissed')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onClick={() => askReview('unreviewed')}
+        >
+          <CircleDashed className="h-3.5 w-3.5" />
+          {t('dolos.bulk.action.unreviewed')}
+        </Button>
+      </BulkActionBar>
+
+      <DataTable<ReferenceMatch>
+        columns={columns}
+        queryKey={keys.matches(contestId, filters)}
+        fetchFn={fetchMatches}
+        searchable
+        searchPlaceholder={t('dolos.matches.search')}
+        defaultPerPage={PER_PAGE}
+        emptyMessage={
+          overview.problems.some((p) => p.reference_count > 0)
+            ? t('dolos.matches.empty')
+            : t('dolos.matches.noReferences')
+        }
+        toolbar={toolbar}
+      />
+
+      <ReferenceCompareDialog
+        contestId={contestId}
+        matchId={open}
+        flagThreshold={overview.flag_threshold}
+        onClose={() => setOpen(null)}
+        onPrev={
+          openIndex > 0 ? () => setOpen(rows[openIndex - 1].id) : undefined
+        }
+        onNext={
+          openIndex >= 0 && openIndex < rows.length - 1
+            ? () => setOpen(rows[openIndex + 1].id)
+            : undefined
+        }
+      />
+      {confirmDialog}
+    </div>
+  );
+}
+
+/** A submission beside the reference it matches. */
+function ReferenceCompareDialog({
+  contestId,
+  matchId,
+  flagThreshold,
+  onClose,
+  onPrev,
+  onNext,
+}: {
+  contestId: number;
+  matchId: number | null;
+  flagThreshold: number;
+  onClose: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  const { t } = useTranslation();
+  const api = useSimilarityApi(contestId);
+  const query = useQuery({
+    queryKey: keys.match(contestId, matchId ?? 0),
+    queryFn: () => api.match(matchId ?? 0),
+    enabled: matchId != null,
+  });
+
+  return (
+    <Dialog open={matchId != null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="flex h-[92vh] w-[96vw] max-w-[1400px] flex-col gap-3 p-5 max-sm:p-4 sm:max-w-[1400px]">
+        <QueryView
+          query={query}
+          failure={t('dolos.matches.loadFailed')}
+          notFound={t('dolos.matches.notFound')}
+        >
+          {(detail) => (
+            <MatchBody
+              key={detail.match.id}
+              contestId={contestId}
+              detail={detail}
+              flagThreshold={flagThreshold}
+              onPrev={onPrev}
+              onNext={onNext}
+            />
+          )}
+        </QueryView>
+        {query.data === undefined && (
+          <DialogHeader className="sr-only">
+            <DialogTitle>{t('dolos.compare.title')}</DialogTitle>
+            <DialogDescription>
+              {t('dolos.matches.description')}
+            </DialogDescription>
+          </DialogHeader>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MatchBody({
+  contestId,
+  detail,
+  flagThreshold,
+  onPrev,
+  onNext,
+}: {
+  contestId: number;
+  detail: ReferenceMatchDetail;
+  flagThreshold: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+}) {
+  const { t } = useTranslation();
+  const api = useSimilarityApi(contestId);
+  const { match } = detail;
+  const name = personName(match.username, match.display_name);
+  const reference = match.reference_label || t('dolos.references.unlabelled');
+
+  return (
+    <>
+      <DialogHeader className="space-y-1 text-left">
+        <div className="flex flex-wrap items-center gap-2 pr-8">
+          <ProblemLabel label={match.label} />
+          <DialogTitle className="flex flex-wrap items-center gap-2 text-base">
+            <span>{name}</span>
+            <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
+            <span className="inline-flex items-center gap-1.5">
+              <Bot className="h-4 w-4 text-muted-foreground" />
+              {reference}
+            </span>
+          </DialogTitle>
+          <ReviewPill review={match.review} kind="reference" />
+          <StepButtons onPrev={onPrev} onNext={onNext} />
+        </div>
+        <DialogDescription asChild>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            <SimilarityBar
+              similarity={match.similarity}
+              flagThreshold={flagThreshold}
+            />
+            <span>{match.title}</span>
+            <span>{t('dolos.compare.longest', { count: match.longest })}</span>
+            <span>{t('dolos.compare.overlap', { count: match.overlap })}</span>
+          </div>
+        </DialogDescription>
+      </DialogHeader>
+
+      <ReviewControls
+        contestId={contestId}
+        review={match.review}
+        note={match.note}
+        save={(status, note) => api.reviewMatches([match.id], status, note)}
+        kind="reference"
+      />
+
+      <ComparePanes
+        fragments={detail.fragments}
+        left={{
+          title: name,
+          language: detail.left.language,
+          href: submissionPath(contestId, match.submission_id),
+          source: detail.left.source,
+        }}
+        right={{
+          title: reference,
+          language: detail.right.language,
+          source: detail.right.source,
+        }}
+      />
+    </>
+  );
+}

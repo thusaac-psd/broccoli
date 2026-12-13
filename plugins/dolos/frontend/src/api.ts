@@ -1,14 +1,25 @@
 import { usePluginApi } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
-import { type PageParams, pairQueryString } from './lib/query';
+import {
+  matchQueryString,
+  type PageParams,
+  pairQueryString,
+} from './lib/query';
 import type {
   Cluster,
+  MatchFilters,
+  NewReference,
   Overview,
   Paged,
   Pair,
   PairDetail,
   PairFilters,
+  Reference,
+  ReferenceBrief,
+  ReferenceMatch,
+  ReferenceMatchDetail,
+  ReferenceSource,
   Review,
 } from './types';
 
@@ -46,6 +57,45 @@ export function useSimilarityApi(contestId: number) {
           pair_ids: pairIds,
           status,
           ...(note === undefined ? {} : { note }),
+        }),
+      matches: (filters: MatchFilters, page: PageParams) =>
+        api.get<Paged<ReferenceMatch>>(
+          `${base}/reference-matches?${matchQueryString(filters, page)}`,
+        ),
+      match: (matchId: number) =>
+        api
+          .get<{
+            data: ReferenceMatchDetail;
+          }>(`${base}/reference-matches/${matchId}`)
+          .then((r) => r.data),
+      reviewMatches: (matchIds: number[], status: Review, note?: string) =>
+        api.post<{ data: { updated: number } }>(`${base}/reference-reviews`, {
+          match_ids: matchIds,
+          status,
+          ...(note === undefined ? {} : { note }),
+        }),
+      references: (problemId: number) =>
+        api
+          .get<{
+            data: Reference[];
+          }>(`${base}/references?problem_id=${problemId}`)
+          .then((r) => r.data),
+      reference: (referenceId: number) =>
+        api
+          .get<{ data: ReferenceSource }>(`${base}/references/${referenceId}`)
+          .then((r) => r.data),
+      referenceBrief: () =>
+        api
+          .get<{ data: ReferenceBrief }>(`${base}/reference-brief`)
+          .then((r) => r.data),
+      addReferences: (references: NewReference[]) =>
+        api.post<{ data: { added: number } }>(`${base}/references`, {
+          references,
+        }),
+      deleteReferences: (target: { ids?: number[]; problemId?: number }) =>
+        api.post<{ data: { deleted: number } }>(`${base}/references/delete`, {
+          ...(target.ids ? { ids: target.ids } : {}),
+          ...(target.problemId == null ? {} : { problem_id: target.problemId }),
         }),
     };
   }, [api, contestId]);

@@ -1,4 +1,4 @@
-import type { PairFilters } from '../types.ts';
+import type { MatchFilters, PairFilters } from '../types.ts';
 
 /**
  * Query keys. Every key starts with `all(contestId)`, element for element and
@@ -29,6 +29,26 @@ export const keys = {
     'contestant',
     String(userId),
     String(page),
+  ],
+  matches: (contestId: number, filters: MatchFilters) => [
+    ...keys.all(contestId),
+    'matches',
+    JSON.stringify(filters),
+  ],
+  match: (contestId: number, matchId: number) => [
+    ...keys.all(contestId),
+    'match',
+    String(matchId),
+  ],
+  references: (contestId: number, problemId: number) => [
+    ...keys.all(contestId),
+    'references',
+    String(problemId),
+  ],
+  reference: (contestId: number, referenceId: number) => [
+    ...keys.all(contestId),
+    'reference',
+    String(referenceId),
   ],
   between: (contestId: number, userId: number, withUserId?: number) => [
     ...keys.all(contestId),

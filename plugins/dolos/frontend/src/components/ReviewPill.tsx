@@ -11,7 +11,21 @@ const STYLE: Record<Review, string> = {
     'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
 };
 
-export function ReviewPill({ review }: { review: Review }) {
+/** What a review decides: whether a pair was copied, or a match is AI code. */
+export type ReviewKind = 'pair' | 'reference';
+
+/** The translation key prefix of a review kind's words. */
+export function reviewWords(kind: ReviewKind): string {
+  return kind === 'pair' ? 'dolos.review' : 'dolos.matches.review';
+}
+
+export function ReviewPill({
+  review,
+  kind = 'pair',
+}: {
+  review: Review;
+  kind?: ReviewKind;
+}) {
   const { t } = useTranslation();
   const Icon =
     review === 'confirmed'
@@ -27,7 +41,7 @@ export function ReviewPill({ review }: { review: Review }) {
       )}
     >
       <Icon className="h-3 w-3" />
-      {t(`dolos.review.${review}`)}
+      {t(`${reviewWords(kind)}.${review}`)}
     </span>
   );
 }
