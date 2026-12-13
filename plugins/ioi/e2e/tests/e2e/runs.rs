@@ -739,9 +739,12 @@ async fn a_token_holds_a_cell_above_the_last_run_in_the_feed_as_on_the_board() {
     );
 }
 
-/// Each row of a board feed as `(username, rank, score, cells)`, each cell
+/// A row of a board feed as `(username, rank, score, cells)`, each cell
 /// `(status, score)`.
-fn board_rows(body: &Value) -> Vec<(String, Value, Value, Vec<(String, Value)>)> {
+type BoardRowSeen = (String, Value, Value, Vec<(String, Value)>);
+
+/// Each row of a board feed.
+fn board_rows(body: &Value) -> Vec<BoardRowSeen> {
     body["rows"]
         .as_array()
         .unwrap_or_else(|| panic!("a board feed: {body}"))
