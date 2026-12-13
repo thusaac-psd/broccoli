@@ -39,6 +39,105 @@ jobs:
 
       - uses: ./.github/actions/build-plugin-assets
 
+  # The server image a deploy pulls, built while the tests run, so a merge
+  # needs no build of its own. It is tagged by the source tree: a pull
+  # request's checkout is the merge of its head into master, which is the
+  # tree its squash merge produces as long as master has not moved, so the
+  # master commit finds its image already built and only adds its own tags.
+  # It embeds the stress-test downloads of the newest release. Not run when
+  # release.yml calls this workflow, nor for pull requests from forks, which
+  # cannot push packages.
+  server-image:
+    name: Deployable server image
+    needs: plugins
+    if: >-
+      github.workflow == 'CI' && (github.event_name == 'push'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Name the image
+        id: names
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          {
+            echo "image=ghcr.io/${REPO,,}/broccoli-server"
+            echo "tree=tree-${tree}"
+            echo "version=tree-${tree:0:12}"
+            echo "cache=ghcr.io/${REPO,,}/broccoli-build-cache:server"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Look for an image of this tree
+        id: existing
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          TREE: ${{ steps.names.outputs.tree }}
+        run: |
+          if docker buildx imagetools inspect "$IMAGE:$TREE" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "$IMAGE:$TREE is already built"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: ./.github/actions/plugin-assets
+        if: steps.existing.outputs.found != 'true'
+
+      - name: Stage the newest release's stress-test downloads
+        if: steps.existing.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api "repos/$REPO/releases?per_page=1" --jq '.[0].tag_name')"
+          gh release download "$tag" -R "$REPO" -D "$RUNNER_TEMP/stress" -p 'broccoli-stress-test-*'
+          ./scripts/stage-embedded-stress-test.sh "$RUNNER_TEMP/stress" "$tag" "$REPO"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: steps.existing.outputs.found != 'true'
+
+      - name: Build and push
+        if: steps.existing.outputs.found != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.server
+          target: runtime
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          build-args: |
+            REVISION=${{ github.sha }}
+            VERSION=${{ steps.names.outputs.version }}
+            SERVER_FEATURES=bundled-stress-test
+          tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tree }}
+          cache-from: type=registry,ref=${{ steps.names.outputs.cache }}
+
+      # A deploy names a master commit; `master` is the newest one.
+      - name: Tag the master commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          IMAGE: ${{ steps.names.outputs.image }}
+          TREE: ${{ steps.names.outputs.tree }}
+          SHA: ${{ github.sha }}
+        run: |
+          docker buildx imagetools create -t "$IMAGE:sha-$SHA" -t "$IMAGE:master" "$IMAGE:$TREE"
+          echo "### Deployable: \`$IMAGE:sha-$SHA\`" >> "$GITHUB_STEP_SUMMARY"
+
   # Three jobs on their own runners, each about a third of the core's test
   # time: every crate but the server, the server's unit and e2e tests, and
   # the server's integration suite.
