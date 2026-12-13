@@ -214,7 +214,7 @@ pub struct PairRow {
     pub review: String,
     pub note: String,
     /// When each side was submitted, read only where a view places the pair
-    /// on a timeline ([`PAIR_TIMES`]).
+    /// in time: the pair list and the timeline lookup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
