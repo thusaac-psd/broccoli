@@ -25,6 +25,7 @@ import {
 } from '@/features/submission/utils/navigation';
 import { getSubmissionScoreDisplay } from '@/features/submission/utils/score-display';
 
+import { CompareWithButton } from './CompareWithButton';
 import { JudgementConfigIssuesNotice } from './JudgementConfigIssuesNotice';
 import { SubmissionJudgementHistory } from './SubmissionJudgementHistory';
 import { SubmissionResult } from './SubmissionResult';
@@ -109,7 +110,10 @@ export function SubmissionDetailView({
 
   return (
     <div className="min-w-0 space-y-4">
-      <BackLink target={returnTarget} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <BackLink target={returnTarget} />
+        <CompareWithButton submission={submission} contestId={contestId} />
+      </div>
       {detail.refreshError != null && (
         <RefreshFailedNotice retry={detail.retry} />
       )}
