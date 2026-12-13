@@ -8,7 +8,7 @@ mod common {
     /// The plugins these tests boot the server with: an IOI contest, so the
     /// show is seen to need no ICPC.
     pub fn stack() -> E2eOptions {
-        plugin_e2e_support::stack_with(&["broadcast", "ioi"])
+        plugin_e2e_support::stack_with(&["studio", "ioi"])
     }
 }
 

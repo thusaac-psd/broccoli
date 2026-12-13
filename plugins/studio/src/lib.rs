@@ -1,7 +1,7 @@
 //! A contest's broadcast, held on the server: what is on air (`program`), what
 //! the director has ready (`preview`), whether the overlays hold their frame,
 //! and a log of every move. Overlays read the show with a broadcast key and
-//! follow `broadcast.show`; a reloaded overlay or console picks up where the
+//! follow `studio.show`; a reloaded overlay or console picks up where the
 //! show is. The show never holds contest data: overlays read that through the
 //! contest plugin's own spectator routes, whatever the contest type.
 

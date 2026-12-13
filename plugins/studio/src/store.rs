@@ -50,7 +50,7 @@ const COLUMNS: &str = "version, program, preview, previous, held, \
 /// `contest_id`'s show; the blank one while nothing was ever moved.
 pub fn read(host: &Host, contest_id: i32) -> Result<Stored, SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
-        &format!("SELECT {COLUMNS} FROM broadcast_show WHERE contest_id = $1"),
+        &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
         &[Value::from(contest_id)],
     )?;
     Ok(row.map(Stored::from).unwrap_or_else(|| Stored {
@@ -80,14 +80,14 @@ pub fn make_move<R>(
     let txn = host.db.begin()?;
     let blank = serde_json::to_value(Shot::blank()).unwrap_or(Value::Null);
     txn.execute_with_args(
-        "INSERT INTO broadcast_show \
+        "INSERT INTO studio_show \
            (contest_id, version, program, preview, previous, held, changed_at, changed_by) \
          VALUES ($1, 0, $2::jsonb, $2::jsonb, NULL, false, now(), '') \
          ON CONFLICT (contest_id) DO NOTHING",
         &[Value::from(contest_id), blank],
     )?;
     let row: Option<Row> = txn.query_one_with_args(
-        &format!("SELECT {COLUMNS} FROM broadcast_show WHERE contest_id = $1 FOR UPDATE"),
+        &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1 FOR UPDATE"),
         &[Value::from(contest_id)],
     )?;
     let current = row.map(|r| Stored::from(r).show).unwrap_or_default();
@@ -101,7 +101,7 @@ pub fn make_move<R>(
     let json = |shot: &Shot| serde_json::to_value(shot).unwrap_or(Value::Null);
     // A read answers SELECTs only: write, then read the row back.
     txn.execute_with_args(
-        "UPDATE broadcast_show SET version = $2, program = $3::jsonb, preview = $4::jsonb, \
+        "UPDATE studio_show SET version = $2, program = $3::jsonb, preview = $4::jsonb, \
            previous = $5::jsonb, held = $6, changed_at = now(), changed_by = $7 \
          WHERE contest_id = $1",
         &[
@@ -115,7 +115,7 @@ pub fn make_move<R>(
         ],
     )?;
     let updated: Option<Row> = txn.query_one_with_args(
-        &format!("SELECT {COLUMNS} FROM broadcast_show WHERE contest_id = $1"),
+        &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
         &[Value::from(contest_id)],
     )?;
     let logged = match mv {
@@ -124,7 +124,7 @@ pub fn make_move<R>(
         Move::Hold(_) => None,
     };
     txn.execute_with_args(
-        "INSERT INTO broadcast_show_log \
+        "INSERT INTO studio_show_log \
            (contest_id, version, action, shot, held, at, by_user, by_name) \
          VALUES ($1, $2, $3, $4::jsonb, $5, now(), $6, $7)",
         &[
@@ -163,7 +163,7 @@ pub fn log(host: &Host, contest_id: i32, limit: i64) -> Result<Vec<LogEntry>, Sd
     host.db.query_with_args(
         "SELECT id, version, action, shot, held, \
                 (extract(epoch FROM at) * 1000)::bigint AS at_ms, by_name AS by \
-         FROM broadcast_show_log WHERE contest_id = $1 ORDER BY id DESC LIMIT $2",
+         FROM studio_show_log WHERE contest_id = $1 ORDER BY id DESC LIMIT $2",
         &[Value::from(contest_id), Value::from(limit)],
     )
 }

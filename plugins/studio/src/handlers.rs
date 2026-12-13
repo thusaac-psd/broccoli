@@ -11,10 +11,10 @@ use crate::show::{self, Move, Shot};
 use crate::store::{self, Mover, Stored};
 
 /// The live topic a move of what is on air announces (take, undo, hold):
-/// pages hear `broadcast.show`.
+/// pages hear `studio.show`.
 pub const ON_AIR_TOPIC: &str = "show";
 
-/// The live topic a change of preview announces: `broadcast.preview`. Apart
+/// The live topic a change of preview announces: `studio.preview`. Apart
 /// from [`ON_AIR_TOPIC`], so a take right after a preview is not held back
 /// behind it (the host sends an identical event at most every 250 ms).
 pub const PREVIEW_TOPIC: &str = "preview";
@@ -140,7 +140,7 @@ fn moved(
     // The move stands whether or not the hint goes out: overlays also poll.
     // A broadcast key's stream hears only what the whole contest hears, so
     // the hint goes to the whole contest: every contestant page hears a
-    // content-free `broadcast.*` it does not follow, and reads nothing for it
+    // content-free `studio.*` it does not follow, and reads nothing for it
     // (the show answers keys and staff only).
     let topic = match mv_kind {
         MoveKind::Preview => PREVIEW_TOPIC,

@@ -7,7 +7,7 @@ use broccoli_server_sdk::error::SdkError;
 const STATEMENTS: &[&str] = &[
     // Each contest's show (`show::Show`): one row, written by every move.
     r#"
-    CREATE TABLE IF NOT EXISTS broadcast_show (
+    CREATE TABLE IF NOT EXISTS studio_show (
         contest_id  INTEGER PRIMARY KEY,
         version     BIGINT      NOT NULL,
         program     JSONB       NOT NULL,
@@ -21,7 +21,7 @@ const STATEMENTS: &[&str] = &[
     // Every move, so the log answers what was on air when, and who put it
     // there. `shot` is what went on air (take, undo) or into preview.
     r#"
-    CREATE TABLE IF NOT EXISTS broadcast_show_log (
+    CREATE TABLE IF NOT EXISTS studio_show_log (
         id          BIGSERIAL PRIMARY KEY,
         contest_id  INTEGER     NOT NULL,
         version     BIGINT      NOT NULL,
@@ -34,11 +34,11 @@ const STATEMENTS: &[&str] = &[
     )
     "#,
     r#"
-    CREATE INDEX IF NOT EXISTS broadcast_show_log_contest
-        ON broadcast_show_log (contest_id, id DESC)
+    CREATE INDEX IF NOT EXISTS studio_show_log_contest
+        ON studio_show_log (contest_id, id DESC)
     "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {
-    host.db.ensure_schema("broadcast", STATEMENTS)
+    host.db.ensure_schema("studio", STATEMENTS)
 }

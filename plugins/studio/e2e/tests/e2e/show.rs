@@ -44,7 +44,7 @@ async fn setup() -> Setup {
 }
 
 fn route(contest: i32, name: &str) -> String {
-    format!("/api/v1/p/broadcast/api/plugins/broadcast/contests/{contest}/{name}")
+    format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/{name}")
 }
 
 async fn on_air(s: &Setup) -> Value {
@@ -112,7 +112,7 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
     // A second console on the old version is told the show changed.
     let res = director(&s, "take", json!({ "version": 1 })).await;
     assert_eq!(res.status, 409, "{}", res.text);
-    assert_eq!(res.body["code"], "broadcast.SHOW_CHANGED", "{}", res.text);
+    assert_eq!(res.body["code"], "studio.SHOW_CHANGED", "{}", res.text);
 
     let res = director(&s, "undo", json!({ "version": 2 })).await;
     assert_eq!(res.status, 200, "{}", res.text);
@@ -128,7 +128,7 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
     )
     .await;
     assert_eq!(res.status, 400, "{}", res.text);
-    assert_eq!(res.body["code"], "broadcast.INVALID_SCENE", "{}", res.text);
+    assert_eq!(res.body["code"], "studio.INVALID_SCENE", "{}", res.text);
 
     // The log: every move, newest first, with who made it.
     let res = s
@@ -157,7 +157,7 @@ async fn a_contestant_never_reads_or_moves_the_show() {
         .get_with_token(&route(s.contest, "show"), &s.contestant)
         .await;
     assert_eq!(res.status, 403, "{}", res.text);
-    assert_eq!(res.body["code"], "broadcast.SHOW_HIDDEN", "{}", res.text);
+    assert_eq!(res.body["code"], "studio.SHOW_HIDDEN", "{}", res.text);
     let res = s.app.get_without_token(&route(s.contest, "show")).await;
     assert_ne!(res.status, 200, "{}", res.text);
     let res = s
@@ -221,11 +221,11 @@ async fn a_take_is_heard_on_the_keys_stream() {
     )
     .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    hear(&mut stream, &mut buffer, "\"broadcast.preview\"").await;
+    hear(&mut stream, &mut buffer, "\"studio.preview\"").await;
     let took = Instant::now();
     let res = director(&s, "take", json!({ "version": 1 })).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    hear(&mut stream, &mut buffer, "\"broadcast.show\"").await;
+    hear(&mut stream, &mut buffer, "\"studio.show\"").await;
     assert_eq!(on_air(&s).await["program"]["scene"], "board");
     println!("take to on-air read: {:?}", took.elapsed());
 }
