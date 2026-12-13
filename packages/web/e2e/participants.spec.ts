@@ -57,52 +57,78 @@ test('the list, the time log and the batch changes are the views, and adding or 
   ).toBeVisible();
 });
 
-test('a batch change is previewed before it is applied, and the applied one can be undone', async ({
+test('contestants picked from a pasted list are removed after a preview, and the list offers to undo it', async ({
   page,
 }) => {
-  const sent: { dry_run?: boolean; targets: unknown; action: unknown }[] = [];
+  const sent: { url: string; body: Record<string, unknown> }[] = [];
+  const outcome = (applied: boolean) => ({
+    applied,
+    batch_id: applied ? 7 : null,
+    changes: [
+      {
+        user_id: people[0]!.user_id,
+        username: people[0]!.username,
+        display_name: people[0]!.display_name,
+        before: { room: null, seat: null },
+        after: null,
+      },
+    ],
+    unchanged: [],
+    kept: [],
+    not_found: [],
+  });
   await page.route('**/api/v1/contests/1/participants/batch', (route) => {
     const body = route.request().postDataJSON();
-    sent.push(body);
-    route.fulfill({
-      json: {
-        applied: !body.dry_run,
-        batch_id: body.dry_run ? null : 7,
-        changes: [
-          {
-            user_id: 900,
-            username: 'newcomer',
-            display_name: 'Newcomer',
-            before: null,
-            after: { room: null, seat: null },
-          },
-        ],
-        unchanged: [{ user_id: 1, username: 'team_0', display_name: 'Team 0' }],
-        kept: [],
-        not_found: ['ghost'],
-      },
-    });
+    sent.push({ url: 'batch', body });
+    route.fulfill({ json: outcome(!body.dry_run) });
   });
+  await page.route(
+    '**/api/v1/contests/1/participants/batches/7/undo',
+    (route) => {
+      const body = route.request().postDataJSON();
+      sent.push({ url: 'undo', body });
+      route.fulfill({ json: outcome(!body.dry_run) });
+    },
+  );
   await page.goto('/contests/1?manage=participants');
   const manage = page.getByRole('dialog');
-  await manage.getByRole('button', { name: 'Batch change' }).click();
-  const batch = page.getByRole('dialog', { name: 'Change many contestants' });
-  await batch.getByLabel('Usernames').fill('newcomer\nteam_0\nghost');
-  await expect(batch.getByText('3 usernames')).toBeVisible();
-  await batch.getByRole('button', { name: 'Preview' }).click();
-  await expect(batch.getByText('newcomer', { exact: true })).toBeVisible();
-  await expect(batch.getByText('ghost', { exact: true })).toBeVisible();
+  await manage.getByRole('button', { name: 'Select from list' }).click();
+  const list = page.getByRole('dialog', { name: 'Select from list' });
+  await list.getByLabel('Usernames').fill(`${people[0]!.username}\nghost`);
+  await expect(list.getByText('1 of 2 found in this contest')).toBeVisible();
+  await list.getByRole('button', { name: 'Select 1 contestant' }).click();
+
+  await manage.getByRole('button', { name: 'Remove from contest' }).click();
+  const remove = page.getByRole('dialog', { name: 'Remove from contest' });
+  await expect(
+    remove.getByRole('button', { name: 'Remove 1 contestant' }),
+  ).toBeEnabled();
   expect(sent).toEqual([
     {
-      targets: { by: 'usernames', usernames: ['newcomer', 'team_0', 'ghost'] },
-      action: { kind: 'enroll' },
-      dry_run: true,
+      url: 'batch',
+      body: {
+        targets: { by: 'user_ids', user_ids: [people[0]!.user_id] },
+        action: { kind: 'unenroll' },
+        dry_run: true,
+      },
     },
   ]);
+  await remove.getByRole('button', { name: 'Remove 1 contestant' }).click();
+  await expect(remove).toBeHidden();
+  expect(sent[1]?.body.dry_run).toBe(false);
 
-  await batch.getByRole('button', { name: 'Apply to 1 contestant' }).click();
-  await expect(batch.getByRole('button', { name: 'Undo' })).toBeVisible();
-  expect(sent[1]?.dry_run).toBe(false);
+  await manage
+    .getByRole('status')
+    .getByRole('button', { name: 'Undo' })
+    .click();
+  const undo = page.getByRole('dialog', { name: 'Undo this batch change?' });
+  await undo.getByRole('button', { name: 'Undo for 1 contestant' }).click();
+  await expect(undo).toBeHidden();
+  await expect(manage.getByRole('status')).toBeHidden();
+  expect(sent.slice(2).map((s) => [s.url, s.body.dry_run])).toEqual([
+    ['undo', true],
+    ['undo', false],
+  ]);
 });
 
 test('a link to the seats opens the seat plan import', async ({ page }) => {

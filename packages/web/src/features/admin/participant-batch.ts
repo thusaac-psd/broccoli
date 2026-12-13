@@ -8,13 +8,6 @@ export type BatchSummary = ApiSchemas['ParticipantBatchSummary'];
 export type BatchKeptReason = ApiSchemas['ParticipantBatchKeptReason'];
 export type Placement = ApiSchemas['ParticipantPlacement'];
 
-export const BATCH_ACTIONS = [
-  'enroll',
-  'unenroll',
-  'set_seat',
-  'move_room',
-] as const satisfies readonly BatchActionKind[];
-
 /** The most usernames one batch names, as the server allows. */
 export const BATCH_MAX = 10_000;
 

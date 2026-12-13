@@ -10,31 +10,24 @@ import {
   type DataTableColumn,
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
   Input,
   Label,
   PaginatedList,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   TABLE_HEAD_CELL,
   TABLE_HEAD_ROW,
   Textarea,
   Timestamp,
-  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
-  BATCH_ACTIONS,
   BATCH_MAX,
   batchAction,
   type BatchActionKind,
@@ -45,14 +38,6 @@ import {
   parseUsernameList,
   type Placement,
 } from '@/features/admin/participant-batch';
-
-/** Who a batch reaches when it is opened from the roster's selection. */
-export type BatchPreset =
-  | { by: 'user_ids'; user_ids: number[] }
-  | { by: 'search'; search: string; count: number };
-
-/** How a batch opened from the toolbar picks its contestants. */
-type FreeTargets = 'list' | 'search';
 
 const PAGE = 50;
 
@@ -137,9 +122,17 @@ function BatchCounts({ result }: { result: BatchResult }) {
     [t('admin.batch.keptCount'), result.kept.length],
     [t('admin.batch.notFound'), result.not_found.length],
   ] as const;
+  // Picked rows always name an account, so "not found" shows only when a
+  // batch named usernames that have none.
+  const shown = result.not_found.length > 0 ? cells : cells.slice(0, 3);
   return (
-    <div className="grid grid-cols-2 divide-x divide-y rounded-md border sm:grid-cols-4 sm:divide-y-0">
-      {cells.map(([label, value]) => (
+    <div
+      className={cn(
+        'grid grid-cols-2 divide-x divide-y rounded-md border sm:divide-y-0',
+        shown.length === 4 ? 'sm:grid-cols-4' : 'sm:grid-cols-3',
+      )}
+    >
+      {shown.map(([label, value]) => (
         <div key={label} className="px-3 py-2">
           <p className="text-xs text-muted-foreground">{label}</p>
           <p className="text-lg font-semibold tabular-nums">{value}</p>
@@ -248,16 +241,19 @@ export function BatchOutcome({ result }: { result: BatchResult }) {
 }
 
 /**
- * Undoes batch `batchId`: previews the undo, asks, and applies it. Shown
- * after a batch is applied and on every batch in the history.
+ * Undoes batch `batchId` once it is set: previews the undo, and applies it
+ * from the preview.
  */
-function UndoBatchButton({
+export function UndoBatchDialog({
   contestId,
   batchId,
+  onClose,
   onUndone,
 }: {
   contestId: number;
-  batchId: number;
+  /** The batch to undo; `null` keeps the dialog closed. */
+  batchId: number | null;
+  onClose: () => void;
   onUndone?: () => void;
 }) {
   const { t } = useTranslation();
@@ -267,23 +263,30 @@ function UndoBatchButton({
   const [preview, setPreview] = useState<BatchResult | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function open() {
-    setBusy(true);
-    const { data, error } = await undoBatch(
-      apiClient,
-      contestId,
-      batchId,
-      true,
+  useEffect(() => {
+    setPreview(null);
+    if (batchId === null) return;
+    let live = true;
+    void undoBatch(apiClient, contestId, batchId, true).then(
+      ({ data, error }) => {
+        if (!live) return;
+        if (error || !data) {
+          toast.error(errorMessage(error, t('admin.batch.undoError')));
+          onClose();
+          return;
+        }
+        setPreview(data);
+      },
     );
-    setBusy(false);
-    if (error || !data) {
-      toast.error(errorMessage(error, t('admin.batch.undoError')));
-      return;
-    }
-    setPreview(data);
-  }
+    return () => {
+      live = false;
+    };
+    // The preview is read again only for another batch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batchId]);
 
   async function apply() {
+    if (batchId === null) return;
     setBusy(true);
     const { data, error } = await undoBatch(
       apiClient,
@@ -297,358 +300,327 @@ function UndoBatchButton({
       return;
     }
     toast.success(t('admin.batch.undone', { count: data.changes.length }));
-    setPreview(null);
     refresh();
     onUndone?.();
+    onClose();
   }
 
   return (
+    <Dialog
+      open={batchId !== null && preview !== null}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col">
+        <DialogHeader>
+          <DialogTitle>{t('admin.batch.undoTitle')}</DialogTitle>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {preview && <BatchOutcome result={preview} />}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            disabled={busy || (preview?.changes.length ?? 0) === 0}
+            onClick={() => void apply()}
+          >
+            {t('admin.batch.undoConfirm', {
+              count: preview?.changes.length ?? 0,
+            })}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The history's Undo for one batch. */
+function UndoBatchButton({
+  contestId,
+  batchId,
+}: {
+  contestId: number;
+  batchId: number;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={() => void open()}
-      >
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
         <Undo2 className="mr-1.5 h-3.5 w-3.5" />
         {t('admin.batch.undo')}
       </Button>
-      <Dialog
-        open={preview !== null}
-        onOpenChange={(next) => {
-          if (!next) setPreview(null);
-        }}
-      >
-        <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col">
-          <DialogHeader>
-            <DialogTitle>{t('admin.batch.undoTitle')}</DialogTitle>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {preview && <BatchOutcome result={preview} />}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setPreview(null)}>
-              {t('common.cancel')}
-            </Button>
-            <Button disabled={busy} onClick={() => void apply()}>
-              {t('admin.batch.undoConfirm', {
-                count: preview?.changes.length ?? 0,
-              })}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <UndoBatchDialog
+        contestId={contestId}
+        batchId={open ? batchId : null}
+        onClose={() => setOpen(false)}
+      />
     </>
   );
 }
 
+/** What the roster's bulk bar does to the contestants picked. */
+export type BulkKind = 'move_room' | 'clear_seats' | 'unenroll';
+
 /**
- * One change to many contestants: enrol, remove, seat or move them. It
- * previews first and is applied only from the preview; once applied it can
- * be undone here or from the history.
+ * One bulk action on the contestants picked in the roster: a room move asks
+ * for the room first; every action shows what it changes before it is
+ * applied. Once applied, the toast offers to undo it.
  */
-export function BatchChangeDialog({
+export function BulkActionDialog({
   contestId,
-  open,
-  onOpenChange,
-  preset,
+  targets,
+  kind,
+  onClose,
   onApplied,
 }: {
   contestId: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  /** The roster's selection, or `null` to name contestants here. */
-  preset: BatchPreset | null;
-  onApplied?: () => void;
+  targets: BatchTargets;
+  /** The action; `null` keeps the dialog closed. */
+  kind: BulkKind | null;
+  onClose: () => void;
+  /** Called with the applied batch and how many it changed, to offer its undo. */
+  onApplied: (batchId: number | null, count: number) => void;
 }) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const errorMessage = useErrorMessage();
   const refresh = useRefreshRoster(contestId);
-  const [confirm, confirmDialog] = useConfirmDialog();
-  const [kind, setKind] = useState<BatchActionKind>(
-    preset ? 'set_seat' : 'enroll',
-  );
-  const [who, setWho] = useState<FreeTargets>('list');
-  const [list, setList] = useState('');
-  const [search, setSearch] = useState('');
   const [room, setRoom] = useState('');
-  const [seat, setSeat] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [result, setResult] = useState<BatchResult | null>(null);
+  const [preview, setPreview] = useState<BatchResult | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setKind(preset ? 'set_seat' : 'enroll');
-    setWho('list');
-    setList('');
-    setSearch('');
-    setRoom('');
-    setSeat('');
-    setErrorMsg('');
-    setResult(null);
-  }, [open, preset]);
-
-  const pasted = parseUsernameList(list);
-  const targets: BatchTargets | null = preset
-    ? preset
-    : who === 'list'
-      ? pasted.length > 0
-        ? { by: 'usernames', usernames: pasted }
-        : null
-      : kind === 'enroll' && !search.trim()
-        ? null
-        : { by: 'search', search };
-  const tooMany = !preset && who === 'list' && pasted.length > BATCH_MAX;
-
-  const clearResult = () => {
-    setResult(null);
-    setErrorMsg('');
+  const action = (dryRun: boolean) => {
+    switch (kind) {
+      case 'move_room':
+        return runBatch(
+          apiClient,
+          contestId,
+          targets,
+          'move_room',
+          room,
+          '',
+          dryRun,
+        );
+      case 'clear_seats':
+        return runBatch(
+          apiClient,
+          contestId,
+          targets,
+          'set_seat',
+          '',
+          '',
+          dryRun,
+        );
+      case 'unenroll':
+      case null:
+        return runBatch(
+          apiClient,
+          contestId,
+          targets,
+          'unenroll',
+          '',
+          '',
+          dryRun,
+        );
+    }
   };
 
   async function send(dryRun: boolean) {
-    if (!targets) return;
     setBusy(true);
     setErrorMsg('');
-    const { data, error } = await runBatch(
-      apiClient,
-      contestId,
-      targets,
-      kind,
-      room,
-      seat,
-      dryRun,
-    );
+    const { data, error } = await action(dryRun);
     setBusy(false);
     if (error || !data) {
       setErrorMsg(errorMessage(error, t('admin.batch.error')));
       return;
     }
-    setResult(data);
-    if (!dryRun) {
-      toast.success(t('admin.batch.applied', { count: data.changes.length }));
-      refresh();
-      onApplied?.();
-    }
-  }
-
-  function apply() {
-    if (!result) return;
-    if (kind === 'unenroll') {
-      confirm({
-        title: t('admin.batch.unenrollConfirm', {
-          count: result.changes.length,
-        }),
-        description: t('admin.batch.unenrollConfirmDesc'),
-        confirmLabel: t('admin.batch.action.unenroll'),
-        destructive: true,
-        onConfirm: () => send(false),
-      });
+    if (dryRun) {
+      setPreview(data);
       return;
     }
-    void send(false);
+    refresh();
+    onApplied(data.batch_id ?? null, data.changes.length);
+    onClose();
   }
 
-  const scope = preset
-    ? preset.by === 'user_ids'
-      ? t('admin.batch.scope.picked', { count: preset.user_ids.length })
-      : t('admin.batch.scope.matching', { count: preset.count })
-    : null;
-  const applied = result?.applied ?? false;
-  const actions = preset
-    ? BATCH_ACTIONS.filter((a) => a !== 'enroll')
-    : BATCH_ACTIONS;
+  useEffect(() => {
+    setRoom('');
+    setErrorMsg('');
+    setPreview(null);
+    // Nothing to ask first: what it changes shows straight away.
+    if (kind === 'clear_seats' || kind === 'unenroll') void send(true);
+    // A new action reads its own preview.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kind]);
+
+  if (kind === null) return null;
+  const title = {
+    move_room: t('admin.batch.action.move_room'),
+    clear_seats: t('admin.batch.action.clear_seats'),
+    unenroll: t('admin.batch.action.unenroll'),
+  }[kind];
+  const count = preview?.changes.length ?? 0;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
       <DialogContent className="flex max-h-[90vh] max-w-3xl flex-col">
         <DialogHeader>
-          <DialogTitle>{t('admin.batch.title')}</DialogTitle>
-          {scope && <DialogDescription>{scope}</DialogDescription>}
+          <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-0.5">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="batch-action">
-                {t('admin.batch.actionLabel')}
-              </Label>
-              <Select
-                value={kind}
-                disabled={applied}
-                onValueChange={(next) => {
-                  setKind(next as BatchActionKind);
-                  clearResult();
-                }}
-              >
-                <SelectTrigger id="batch-action">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {actions.map((a) => (
-                    <SelectItem key={a} value={a}>
-                      {t(`admin.batch.action.${a}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {!preset && (
-              <div className="space-y-1.5">
-                <Label htmlFor="batch-who">{t('admin.batch.whoLabel')}</Label>
-                <Select
-                  value={who}
-                  disabled={applied}
-                  onValueChange={(next) => {
-                    setWho(next as FreeTargets);
-                    clearResult();
-                  }}
-                >
-                  <SelectTrigger id="batch-who">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="list">
-                      {t('admin.batch.who.list')}
-                    </SelectItem>
-                    <SelectItem value="search">
-                      {kind === 'enroll'
-                        ? t('admin.batch.who.searchAccounts')
-                        : t('admin.batch.who.searchEnrolled')}
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-          </div>
-
-          {!preset && who === 'list' && (
-            <div className="space-y-1.5">
-              <Label htmlFor="batch-list">{t('admin.batch.listLabel')}</Label>
-              <Textarea
-                id="batch-list"
-                rows={6}
-                value={list}
-                disabled={applied}
-                placeholder={t('admin.batch.listPlaceholder')}
-                onChange={(e) => {
-                  setList(e.target.value);
-                  clearResult();
-                }}
-              />
-              <p className="text-xs text-muted-foreground">
-                {tooMany
-                  ? t('admin.batch.tooMany', { max: BATCH_MAX })
-                  : t('admin.batch.listCount', { count: pasted.length })}
-              </p>
-            </div>
-          )}
-          {!preset && who === 'search' && (
-            <div className="space-y-1.5">
-              <Label htmlFor="batch-search">
-                {t('admin.batch.searchLabel')}
-              </Label>
-              <Input
-                id="batch-search"
-                value={search}
-                disabled={applied}
-                placeholder={
-                  kind === 'enroll'
-                    ? t('admin.batch.searchAccountsPlaceholder')
-                    : t('admin.batch.searchEnrolledPlaceholder')
-                }
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                  clearResult();
-                }}
-              />
-            </div>
-          )}
-
-          {(kind === 'set_seat' || kind === 'move_room') && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
+          {kind === 'move_room' && (
+            <form
+              className="flex flex-wrap items-end gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void send(true);
+              }}
+            >
+              <div className="min-w-48 flex-1 space-y-1.5">
                 <Label htmlFor="batch-room">
                   {t('admin.participants.room')}
                 </Label>
                 <Input
                   id="batch-room"
+                  autoFocus
                   value={room}
                   maxLength={64}
-                  disabled={applied}
                   onChange={(e) => {
                     setRoom(e.target.value);
-                    clearResult();
+                    setPreview(null);
                   }}
                 />
               </div>
-              {kind === 'set_seat' && (
-                <div className="space-y-1.5">
-                  <Label htmlFor="batch-seat">
-                    {t('admin.participants.seat')}
-                  </Label>
-                  <Input
-                    id="batch-seat"
-                    value={seat}
-                    maxLength={64}
-                    disabled={applied}
-                    onChange={(e) => {
-                      setSeat(e.target.value);
-                      clearResult();
-                    }}
-                  />
-                </div>
-              )}
-              <p className="text-xs text-muted-foreground sm:col-span-2">
-                {kind === 'set_seat'
-                  ? t('admin.batch.hint.set_seat')
-                  : t('admin.batch.hint.move_room')}
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={busy || !room.trim()}
+              >
+                {t('admin.batch.preview')}
+              </Button>
+              <p className="w-full text-xs text-muted-foreground">
+                {t('admin.batch.hint.move_room')}
               </p>
-            </div>
+            </form>
           )}
           {kind === 'unenroll' && (
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               {t('admin.batch.hint.unenroll')}
             </p>
           )}
-
           {errorMsg && (
             <div className="rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
               {errorMsg}
             </div>
           )}
-          {result && <BatchOutcome result={result} />}
+          {preview && <BatchOutcome result={preview} />}
         </div>
-        <DialogFooter className="gap-2">
-          {applied && result?.batch_id != null ? (
-            <UndoBatchButton
-              contestId={contestId}
-              batchId={result.batch_id}
-              onUndone={() => onOpenChange(false)}
-            />
-          ) : null}
-          {applied ? (
-            <Button onClick={() => onOpenChange(false)}>
-              {t('admin.batch.done')}
-            </Button>
-          ) : result ? (
-            <Button
-              disabled={busy || result.changes.length === 0}
-              variant={kind === 'unenroll' ? 'destructive' : 'default'}
-              onClick={apply}
-            >
-              {t('admin.batch.apply', { count: result.changes.length })}
-            </Button>
-          ) : (
-            <Button
-              disabled={busy || !targets || tooMany}
-              onClick={() => void send(true)}
-            >
-              {t('admin.batch.preview')}
-            </Button>
-          )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            disabled={busy || count === 0}
+            variant={kind === 'unenroll' ? 'destructive' : 'default'}
+            onClick={() => void send(false)}
+          >
+            {kind === 'unenroll'
+              ? t('admin.batch.applyRemove', { count })
+              : t('admin.batch.apply', { count })}
+          </Button>
         </DialogFooter>
-        {confirmDialog}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Picks contestants by pasting their usernames (or a CSV whose first column
+ * names them), so a list from a spreadsheet becomes a selection in the
+ * roster.
+ */
+export function SelectFromListDialog<P extends { username: string }>({
+  open,
+  onOpenChange,
+  participants,
+  onSelect,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** Everyone enrolled. */
+  participants: readonly P[];
+  onSelect: (picked: P[]) => void;
+}) {
+  const { t } = useTranslation();
+  const format = useFormat();
+  const [text, setText] = useState('');
+  useEffect(() => {
+    if (open) setText('');
+  }, [open]);
+
+  const names = parseUsernameList(text);
+  const byName = new Map(
+    participants.map((p) => [p.username.toLowerCase(), p]),
+  );
+  const picked = names.flatMap((n) => byName.get(n.toLowerCase()) ?? []);
+  const missing = names.filter((n) => !byName.has(n.toLowerCase()));
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{t('admin.batch.selectFromList')}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-1.5">
+          <Label htmlFor="batch-list">{t('admin.batch.listLabel')}</Label>
+          <Textarea
+            id="batch-list"
+            rows={8}
+            value={text}
+            placeholder={t('admin.batch.listPlaceholder')}
+            onChange={(e) => setText(e.target.value)}
+          />
+          {names.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t('admin.batch.listMatched', {
+                count: picked.length,
+                total: names.length,
+              })}
+            </p>
+          )}
+          {missing.length > 0 && (
+            <p className="max-h-24 overflow-y-auto break-words text-xs text-muted-foreground">
+              {t('admin.batch.listMissing', {
+                names: format.list(missing.slice(0, 20)),
+                count: missing.length,
+              })}
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            disabled={picked.length === 0 || names.length > BATCH_MAX}
+            onClick={() => {
+              onSelect(picked);
+              onOpenChange(false);
+            }}
+          >
+            {t('admin.batch.selectCount', { count: picked.length })}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );
