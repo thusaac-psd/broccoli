@@ -254,7 +254,7 @@ test('a team’s school, short name and pronunciation are edited from the list',
   // The school sits under the name, so the roster fits a laptop's width.
   expect(
     await dialog.evaluate((root) =>
-      [root, ...root.querySelectorAll('*')].some(
+      [root, ...Array.from(root.querySelectorAll('*'))].some(
         (el) =>
           el.scrollWidth > el.clientWidth + 1 &&
           ['auto', 'scroll'].includes(getComputedStyle(el).overflowX),
