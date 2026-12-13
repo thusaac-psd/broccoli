@@ -15,6 +15,7 @@ pub mod load;
 pub mod mixed;
 pub mod passthrough;
 pub mod perf;
+pub mod replay;
 pub mod report;
 pub mod runner;
 pub mod scenarios;
