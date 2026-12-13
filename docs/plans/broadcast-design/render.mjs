@@ -25,17 +25,6 @@ const args = Object.fromEntries(
 const here = dirname(fileURLToPath(import.meta.url));
 const fonts = resolve(args.fonts ?? 'node_modules');
 const out = resolve(args.out ?? join(here, 'out'));
-const frames = [
-  'main',
-  'frozen',
-  'focus',
-  'split',
-  'lower-third',
-  'first-solve',
-  'stats',
-  'hold',
-];
-
 const faces = [
   ['barlow-condensed', ['400', '600']],
   ['noto-sans-sc', ['400', '600']],
@@ -92,6 +81,8 @@ try {
   const page = await browser.newPage({
     viewport: { width: 1920, height: 1080 },
   });
+  await page.goto(`${base}/keyframes.html`);
+  const frames = await page.evaluate(() => window.FRAMES);
   for (const frame of frames) {
     await page.goto(`${base}/keyframes.html#${frame}`);
     await page.evaluate(async () => {
@@ -124,4 +115,4 @@ try {
   await browser.close();
   server.close();
 }
-console.log(`rendered ${frames.length} frames to ${out}`);
+console.log(`rendered to ${out}`);

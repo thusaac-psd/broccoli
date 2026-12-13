@@ -9,13 +9,15 @@
   --bc-face: 'Barlow Condensed', 'Noto Sans SC', sans-serif;
   --bc-figures: 'tnum' 1, 'lnum' 1;
 
-  /* Four sizes, nothing between them, nothing smaller. 28 px at 1080p is
-     12.3 CSS px on a 844 px-wide phone in landscape, the platform's floor
-     for Han text. */
+  /* Four text sizes, nothing between them, nothing smaller. 28 px at 1080p
+     is 12.3 CSS px on a 844 px-wide phone in landscape, the platform's floor
+     for Han text. A fifth, display size sets the one problem letter or medal
+     glyph of a full-screen card and nothing else. */
   --bc-size-s: 28px; /* cells, labels, ticker detail, members */
   --bc-size-m: 36px; /* team names, ticker team, bottom bar */
   --bc-size-l: 48px; /* clock, card titles, lower-third name */
   --bc-size-xl: 72px; /* full-screen card headline, rank on a team card */
+  --bc-size-display: 144px; /* the single glyph of a full-screen card */
   --bc-weight: 400;
   --bc-weight-strong: 600; /* the heaviest Han weight the web SDK allows */
   --bc-leading: 1.2;
@@ -36,11 +38,16 @@
   /* The one brand colour, used flat on blocks, never as a glow or text. */
   --bc-brand: #7b2d8e;
 
-  /* Verdicts: the same meaning on every surface. White text on each passes
-     4.5:1; solved and rejected also differ in their sign (+ / -), so the
-     board reads without colour. */
-  --bc-solved: #23854b;
-  --bc-first: #145c38;
+  /* Verdicts: the same meaning on every surface. --bc-paper on solved,
+     rejected and pending passes 4.5:1 (4.74, 5.10, 4.68); solved and
+     rejected also differ in their sign (+ / -), so the board reads without
+     colour. First to solve is the loudest state: a pale fill with dark
+     green ink (7.2:1), the brightest thing on a dark board (16:1 against the
+     panel) and clearly apart from solved (4.6:1), so it survives a 720p
+     downscale. */
+  --bc-solved: #1e7a44;
+  --bc-first: #dff3e5;
+  --bc-first-ink: #0b5a31;
   --bc-rejected: #b8382f;
   --bc-pending: #2f6db5; /* frozen: submitted, result hidden */
   --bc-judging: var(--bc-ink-3);
@@ -67,19 +74,14 @@
   --bc-hairline: 2px;
   --bc-radius: 2px;
 
-  /* Motion: transform and opacity only. */
+  /* Motion: transform and opacity only. A colour that seems to change (a
+     solve lighting its cell) is a --bc-paper layer over the cell whose
+     opacity fades. Overlays do not follow the OS's reduced-motion setting:
+     an OBS machine with it on would silently change the show. The console
+     and the MC page, which people look at for hours, do. */
   --bc-ease: cubic-bezier(0.2, 0, 0, 1);
   --bc-fast: 200ms; /* a ticker entry, a lower third's text */
   --bc-base: 300ms; /* a row moving, a panel entering or leaving */
   --bc-flash: 900ms; /* a solve: the cell lights once and settles */
   --bc-ceremony: 1200ms; /* a medal moment, the ceremony only */
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --bc-fast: 0ms;
-    --bc-base: 0ms;
-    --bc-flash: 0ms;
-    --bc-ceremony: 0ms;
-  }
 }
