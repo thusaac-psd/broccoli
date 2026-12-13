@@ -31,6 +31,25 @@
 'icpc.export.penalty' = 'Penalty'
 'icpc.export.attempts' = '{label} attempts'
 'icpc.export.time' = '{label} time (min)'
+'icpc.export.members' = 'Members'
+
+# Team and its tries, opened from the board
+'icpc.team.members' = 'Members'
+'icpc.team.noMembers' = 'No members listed'
+'icpc.team.rank' = 'Rank'
+'icpc.team.solved' = 'Solved'
+'icpc.team.penalty' = 'Penalty'
+'icpc.attempts.open' = 'Show the tries of {team} on {label}'
+'icpc.attempts.title' = '{team} · {label}'
+'icpc.attempts.list' = 'Tries'
+'icpc.attempts.minute' = '{minute} min'
+'icpc.attempts.pending' = 'Pending'
+'icpc.attempts.notCounted' = 'Not counted'
+'icpc.attempts.openSubmission' = 'Open submission {id}'
+'icpc.attempts.empty' = 'No tries'
+'icpc.attempts.loading' = 'Loading tries…'
+'icpc.attempts.loadError' = 'Could not load the tries.'
+'icpc.attempts.frozenHint' = 'The board is frozen: tries since the freeze stay pending until the reveal.'
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = 'Could not load the ICPC rules of this contest.'
@@ -49,6 +68,8 @@
 'icpc.apiError.NO_TEST_CASES' = 'This problem has no test cases yet. Ask the contest staff.'
 'icpc.apiError.REVEAL_BEFORE_END' = 'The board can be revealed only after the contest ends.'
 'icpc.apiError.NO_FREEZE_TO_REVEAL' = 'This contest has no scoreboard freeze to reveal.'
+'icpc.apiError.TRIES_HIDDEN' = 'A team’s tries are shown to organizers and on the public ranklist only.'
+'icpc.apiError.NOT_ON_BOARD' = 'That team or problem is not on this board.'
 'icpc.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'icpc.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
 

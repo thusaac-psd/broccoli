@@ -3469,6 +3469,133 @@ mod participant_seats {
         assert_eq!(a["seat"], "A1");
     }
 
+    fn members_route(contest_id: i32, uid: i32) -> String {
+        format!("{}/members", routes::contest_participant(contest_id, uid))
+    }
+
+    #[tokio::test]
+    async fn manager_sets_a_teams_members_and_an_empty_list_clears_them() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("members_admin", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Members", true).await;
+        let uid = enroll(&app, &admin, contest_id, "members_team1").await;
+
+        let res = app
+            .put_with_token(
+                &members_route(contest_id, uid),
+                &json!({"members": ["  Alice Wang ", "", "李明"]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["members"], json!(["Alice Wang", "李明"]));
+
+        let res = app
+            .put_with_token(
+                &members_route(contest_id, uid),
+                &json!({"members": ["A\nB"]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+
+        let res = app
+            .put_with_token(
+                &members_route(contest_id, uid),
+                &json!({"members": []}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["members"], json!([]));
+    }
+
+    /// A seat plan row carries the team's members with its seat, and a row
+    /// without them clears them, as a blank room or seat clears that.
+    #[tokio::test]
+    async fn seat_plan_sets_members_and_a_row_without_them_clears_them() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("members_admin2", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Members 2", true).await;
+        enroll(&app, &admin, contest_id, "mplan_a").await;
+        enroll(&app, &admin, contest_id, "mplan_b").await;
+
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [
+                    {"username": "mplan_a", "room": null, "seat": "A1",
+                     "members": ["Alice", "Bob"]},
+                    {"username": "mplan_b", "room": null, "seat": "B1",
+                     "members": ["Carol"]},
+                ]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [{"username": "mplan_b", "room": null, "seat": "B2"}]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let list = app
+            .get_with_token(&routes::contest_participants(contest_id), &admin)
+            .await;
+        let rows = list.body.as_array().unwrap();
+        let member_list =
+            |name: &str| rows.iter().find(|r| r["username"] == name).unwrap()["members"].clone();
+        assert_eq!(member_list("mplan_a"), json!(["Alice", "Bob"]));
+        assert_eq!(member_list("mplan_b"), json!([]));
+    }
+
+    #[tokio::test]
+    async fn contestants_neither_set_nor_list_members() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("members_admin3", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Members 3", true).await;
+        let user = app
+            .create_user_with_role("members_peek", "pass1234", "contestant")
+            .await;
+        app.post_with_token(&routes::contest_register(contest_id), &json!({}), &user)
+            .await;
+        let uid = app.get_with_token(routes::ME, &user).await.id();
+        let res = app
+            .put_with_token(
+                &members_route(contest_id, uid),
+                &json!({"members": ["Alice"]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let res = app
+            .put_with_token(
+                &members_route(contest_id, uid),
+                &json!({"members": ["Eve"]}),
+                &user,
+            )
+            .await;
+        assert_eq!(res.status, 403, "{}", res.text);
+
+        let list = app
+            .get_with_token(&routes::contest_participants(contest_id), &user)
+            .await;
+        assert_eq!(list.status, 200, "{}", list.text);
+        let row = &list.body.as_array().unwrap()[0];
+        assert_eq!(row["members"], json!([]), "members leaked: {row}");
+    }
+
     #[tokio::test]
     async fn seat_plan_with_a_duplicate_row_is_refused() {
         let app = TestApp::spawn().await;

@@ -385,6 +385,84 @@ pub fn compute_first_solvers(
         .collect()
 }
 
+/// What one try on a problem shows in a team's cell's list of tries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptResult {
+    Accepted,
+    /// Judged and not accepted (a compile or system error too: its
+    /// `verdict` says which, and `penalty` whether it cost a try).
+    Rejected,
+    /// No result the viewer is shown: still being judged, or made during a
+    /// freeze the viewer's board is under.
+    Pending,
+}
+
+/// One try in a team's cell, as the cell's list of tries draws it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Attempt {
+    /// The contest minute it was made in, on the team's own clock, as a
+    /// solve's time on the board.
+    pub minute: i32,
+    pub result: AttemptResult,
+    /// The judged verdict; absent while the result is pending.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    /// Whether the try counts toward the cell: a rejected try before the
+    /// first solve that the contest counts ([`is_penalty_attempt`]), or the
+    /// first solve itself. Always false while pending.
+    pub counts: bool,
+    pub submission_id: i32,
+}
+
+/// Every try one team made on one problem, oldest first, with what a viewer
+/// whose board splits at `freeze_start_ms` (`i64::MAX` for a live board) may
+/// see of it: a try made at or after the split, or still being judged, is
+/// pending, whatever its result, exactly as the cell counts it
+/// ([`compute_pending`]). `submissions` are one team's on one problem.
+pub fn cell_attempts(
+    submissions: &[StandingsSubmission],
+    freeze_start_ms: i64,
+    count_compile_error: bool,
+) -> Vec<Attempt> {
+    let mut rows: Vec<&StandingsSubmission> = submissions.iter().collect();
+    rows.sort_by_key(|row| (row.elapsed_ms, row.submission_id));
+    let mut solved = false;
+    rows.into_iter()
+        .map(|row| {
+            let minute = row.elapsed_ms.max(0).div_euclid(60_000) as i32;
+            if !counts_as_live(row, freeze_start_ms) || row.awaits_result() {
+                return Attempt {
+                    minute,
+                    result: AttemptResult::Pending,
+                    verdict: None,
+                    counts: false,
+                    submission_id: row.submission_id,
+                };
+            }
+            let verdict = row
+                .verdict
+                .clone()
+                .or_else(|| is_compile_error(row).then_some(Verdict::CompileError))
+                .or_else(|| (row.status == "SystemError").then_some(Verdict::SystemError));
+            let accepted = row.verdict == Some(Verdict::Accepted);
+            let counts = !solved && (accepted || is_penalty_attempt(row, count_compile_error));
+            solved |= accepted;
+            Attempt {
+                minute,
+                result: if accepted {
+                    AttemptResult::Accepted
+                } else {
+                    AttemptResult::Rejected
+                },
+                verdict,
+                counts,
+                submission_id: row.submission_id,
+            }
+        })
+        .collect()
+}
+
 fn is_compile_error(row: &StandingsSubmission) -> bool {
     row.status == "CompilationError" || row.verdict == Some(Verdict::CompileError)
 }
@@ -412,6 +490,85 @@ fn is_penalty_attempt(row: &StandingsSubmission, count_compile_error: bool) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tried(id: i32, minute: i64, verdict: Verdict) -> StandingsSubmission {
+        StandingsSubmission {
+            submission_id: id,
+            user_id: 1,
+            problem_id: 10,
+            verdict: Some(verdict),
+            status: "Judged".into(),
+            elapsed_ms: minute * 60_000,
+        }
+    }
+
+    fn results(attempts: &[Attempt]) -> Vec<(i32, AttemptResult, bool)> {
+        attempts
+            .iter()
+            .map(|a| (a.minute, a.result, a.counts))
+            .collect()
+    }
+
+    #[test]
+    fn a_cells_tries_count_as_the_cell_counts_them() {
+        let compile_error = StandingsSubmission {
+            status: "CompilationError".into(),
+            verdict: None,
+            ..tried(2, 5, Verdict::WrongAnswer)
+        };
+        let subs = vec![
+            tried(4, 30, Verdict::Accepted),
+            tried(1, 3, Verdict::WrongAnswer),
+            compile_error,
+            tried(5, 40, Verdict::WrongAnswer),
+        ];
+        let attempts = cell_attempts(&subs, i64::MAX, false);
+        assert_eq!(
+            results(&attempts),
+            vec![
+                (3, AttemptResult::Rejected, true),
+                // A compile error the contest does not count.
+                (5, AttemptResult::Rejected, false),
+                (30, AttemptResult::Accepted, true),
+                // After the solve, nothing counts.
+                (40, AttemptResult::Rejected, false),
+            ]
+        );
+        assert_eq!(attempts[1].verdict, Some(Verdict::CompileError));
+        assert!(cell_attempts(&subs, i64::MAX, true)[1].counts);
+    }
+
+    /// A frozen board's list shows a try made in the freeze as pending,
+    /// solve or not, with no verdict: the list never tells more than the
+    /// cell's "?".
+    #[test]
+    fn a_frozen_cells_tries_hide_their_results() {
+        let still_judging = StandingsSubmission {
+            status: "Running".into(),
+            verdict: None,
+            ..tried(3, 20, Verdict::WrongAnswer)
+        };
+        let subs = vec![
+            tried(1, 10, Verdict::WrongAnswer),
+            still_judging,
+            tried(7, 250, Verdict::Accepted),
+        ];
+        let attempts = cell_attempts(&subs, 240 * 60_000, false);
+        assert_eq!(
+            results(&attempts),
+            vec![
+                (10, AttemptResult::Rejected, true),
+                (20, AttemptResult::Pending, false),
+                (250, AttemptResult::Pending, false),
+            ]
+        );
+        assert!(attempts[1..].iter().all(|a| a.verdict.is_none()));
+        // The live board shows the solve.
+        assert_eq!(
+            cell_attempts(&subs, i64::MAX, false)[2].result,
+            AttemptResult::Accepted
+        );
+    }
 
     fn accepted(
         submission_id: i32,

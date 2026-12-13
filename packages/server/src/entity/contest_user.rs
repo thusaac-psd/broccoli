@@ -30,7 +30,19 @@ pub struct Model {
     /// `contest_participant_pause`, rewritten by its trigger (m0042).
     #[sea_orm(column_type = "JsonBinary")]
     pub pauses: broccoli_server_sdk::types::ContestPauses,
+    /// The people this account stands for, a team's members, in roster
+    /// order (m0052).
+    #[sea_orm(column_type = "JsonBinary")]
+    pub members: ParticipantMembers,
 }
+
+/// The names of the people a contest account stands for, as stored: each
+/// trimmed and non-blank (`models::contest::normalize_members`).
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sea_orm::FromJsonQueryResult,
+)]
+#[serde(transparent)]
+pub struct ParticipantMembers(pub Vec<String>);
 
 impl Model {
     /// This contestant's own time on top of the contest's clock.

@@ -1,4 +1,5 @@
 import type { ScoreboardPageBody } from '@broccoli/web-sdk/contest';
+import type { Verdict } from '@broccoli/web-sdk/submission';
 import type { UserDisplayIdentity } from '@broccoli/web-sdk/utils';
 
 export interface IcpcContestInfoResponse {
@@ -28,6 +29,8 @@ export interface StandingsEntry extends UserDisplayIdentity {
   /** `null` when the board shows only the viewer's own row. */
   rank: number | null;
   user_id: number;
+  /** The people the team's account stands for, in roster order; absent when none are listed. */
+  members?: string[];
   solved: number;
   penalty: number;
   problems: Record<string, ProblemCell>;
@@ -60,6 +63,40 @@ export interface StandingsResponse extends ScoreboardPageBody<StandingsEntry> {
    * own row only, and from a server that predates it.
    */
   problem_stats?: Record<string, ProblemStat> | null;
+  /**
+   * Whether this viewer may open a cell's list of tries: organizers, and
+   * viewers who are not contestants while the contest publishes its results.
+   */
+  tries_shown?: boolean;
   /** The page's rows, in board order. */
   rows: StandingsEntry[];
+}
+
+/** What one try in a cell's list shows. */
+export type AttemptResult = 'accepted' | 'rejected' | 'pending';
+
+/** One try a team made on a problem, oldest first. */
+export interface Attempt {
+  /** The contest minute it was made in, on the team's own clock. */
+  minute: number;
+  result: AttemptResult;
+  /** The judged verdict; absent while pending. */
+  verdict?: Verdict;
+  /** Whether it counts toward the cell (a penalty try, or the solve). */
+  counts: boolean;
+  /** Sent to organizers only, who may open the submission. */
+  submission_id?: number;
+}
+
+/** Every try one team made on one problem, as this viewer's board shows them. */
+export interface AttemptsResponse {
+  user_id: number;
+  username: string;
+  display_name: string;
+  members: string[];
+  label: string;
+  /** Whether the viewer's board is frozen, so tries since the freeze are pending. */
+  frozen: boolean;
+  penalty_minutes: number;
+  attempts: Attempt[];
 }

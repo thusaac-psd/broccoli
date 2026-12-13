@@ -304,10 +304,50 @@ test('a column the plan leaves out keeps what each contestant has', () => {
       { username: 'bob', room: 'Hall B', seat: 'B2' },
     ]),
     [
-      { username: 'Alice', room: 'Hall A', seat: '7' },
-      { username: 'bob', room: 'Hall B', seat: null },
-      { username: 'cara', room: null, seat: '9' },
+      { username: 'Alice', room: 'Hall A', seat: '7', members: [] },
+      { username: 'bob', room: 'Hall B', seat: null, members: [] },
+      { username: 'cara', room: null, seat: '9', members: [] },
     ],
+  );
+});
+
+test('a roster may list each team’s members, split on ; 、 or |', () => {
+  const roster = parseEnrollmentRoster(
+    'username,display_name,members\n' +
+      'alice,Team A,"张三、李四; Wang, Wu | "\n' +
+      'bob,Team B,\n',
+  );
+  assert.equal(roster.hasSeats, true);
+  assert.deepEqual(roster.entries, [
+    {
+      row: 2,
+      username: 'alice',
+      display_name: 'Team A',
+      members: ['张三', '李四', 'Wang, Wu'],
+    },
+    { row: 3, username: 'bob', display_name: 'Team B', members: [] },
+  ]);
+});
+
+test('a roster row with more members than a team may list is skipped', () => {
+  const eleven = Array.from({ length: 11 }, (_, i) => `m${i}`).join(';');
+  const roster = parseEnrollmentRoster(
+    `username,members\nalice,${eleven}\nbob,Bob\n`,
+  );
+  assert.deepEqual(
+    roster.skipped.map((s) => [s.username, s.reason]),
+    [['alice', 'invalidMembers']],
+  );
+  assert.deepEqual(roster.entries[0]!.members, ['Bob']);
+});
+
+test('members the plan leaves out keep what each team has', () => {
+  const plan = parseSeatPlan('username,seat\nalice,7\n');
+  assert.deepEqual(
+    seatsToAssign(plan.entries, [
+      { username: 'alice', room: null, seat: 'A1', members: ['Ann', 'Bo'] },
+    ]),
+    [{ username: 'alice', room: null, seat: '7', members: ['Ann', 'Bo'] }],
   );
 });
 

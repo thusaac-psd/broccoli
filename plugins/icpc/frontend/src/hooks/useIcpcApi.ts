@@ -2,7 +2,11 @@ import { usePluginApi } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
 import type { ResolverResponse } from '../results/board';
-import type { IcpcContestInfoResponse, StandingsResponse } from '../types';
+import type {
+  AttemptsResponse,
+  IcpcContestInfoResponse,
+  StandingsResponse,
+} from '../types';
 
 const ROUTES = '/api/plugins/icpc';
 
@@ -20,6 +24,12 @@ export function useIcpcApi() {
       getStandings: (contestId: number, params: string) =>
         api.get<StandingsResponse>(
           `${ROUTES}/contests/${contestId}/standings?${params}`,
+        ),
+
+      /** Every try one team made on the problem labelled `label`. */
+      getAttempts: (contestId: number, userId: number, label: string) =>
+        api.get<AttemptsResponse>(
+          `${ROUTES}/contests/${contestId}/attempts/${userId}/${encodeURIComponent(label)}`,
         ),
 
       getResolver: (contestId: number) =>

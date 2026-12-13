@@ -894,6 +894,7 @@ mod tests {
             pauses: Default::default(),
             room: None,
             seat: None,
+            members: Default::default(),
         }
     }
 

@@ -8,6 +8,7 @@ const HEADERS = {
   rank: 'Rank',
   username: 'Username',
   displayName: 'Display name',
+  members: 'Members',
   solved: 'Solved',
   penalty: 'Penalty',
   attempts: (label: string) => `${label} attempts`,
@@ -24,6 +25,7 @@ test('the export table holds the real values, one problem column pair each', () 
           user_id: 2,
           username: 'alice',
           display_name: 'Alice',
+          members: ['Ann', 'Bo'],
           solved: 1,
           penalty: 23,
           problems: { A: { attempts: 2, solved: true, time: 3 } },
@@ -44,6 +46,7 @@ test('the export table holds the real values, one problem column pair each', () 
     'Rank',
     'Username',
     'Display name',
+    'Members',
     'Solved',
     'Penalty',
     'A attempts',
@@ -52,8 +55,8 @@ test('the export table holds the real values, one problem column pair each', () 
     'B time',
   ]);
   assert.deepEqual(table.rows, [
-    [1, 'alice', 'Alice', 1, 23, 2, 3, 0, null],
-    [null, 'bob', null, 0, 0, 0, null, 1, null],
+    [1, 'alice', 'Alice', 'Ann; Bo', 1, 23, 2, 3, 0, null],
+    [null, 'bob', null, null, 0, 0, 0, null, 1, null],
   ]);
 });
 

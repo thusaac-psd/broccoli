@@ -75,6 +75,17 @@ pub(crate) fn standings_restriction(
     }
 }
 
+/// Whether a viewer may open the list of a team's tries on a problem, the
+/// cell's own submissions: staff always, and, while the contest publishes its
+/// results (an onsite contest's external ranklist, `public_results`), anyone
+/// who is not one of its contestants, signed in or not. A contestant never:
+/// their board shows each cell's counts, as an ICPC board does, and the
+/// tries of other teams stay theirs.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn tries_shown(staff: bool, participant: bool, publishes_results: bool) -> bool {
+    staff || (!participant && publishes_results)
+}
+
 /// Every contest submission on a contest problem, read off the submission
 /// row: the host's projection of its current judgement, which keeps a
 /// result that may still change at a status that is not terminal (see
@@ -104,6 +115,24 @@ fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> Str
          WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
     )
+}
+
+#[cfg(test)]
+mod tries_tests {
+    use super::tries_shown;
+
+    #[test]
+    fn a_cells_tries_open_to_staff_and_the_external_ranklist_only() {
+        // Staff, contestant or not, whatever the contest publishes.
+        assert!(tries_shown(true, false, false));
+        assert!(tries_shown(true, true, false));
+        // A viewer who is no contestant, while the contest publishes results.
+        assert!(tries_shown(false, false, true));
+        assert!(!tries_shown(false, false, false));
+        // A contestant never, even on the external ranklist.
+        assert!(!tries_shown(false, true, true));
+        assert!(!tries_shown(false, true, false));
+    }
 }
 
 #[cfg(test)]
@@ -893,7 +922,7 @@ use crate::evaluate::{
 use crate::resolver::{ResolverInput, ResolverTeam, resolve};
 #[cfg(target_arch = "wasm32")]
 use crate::standings::{
-    ProblemCell, Score, StandingsSubmission, compute_first_solvers, compute_pending,
+    ProblemCell, Score, StandingsSubmission, cell_attempts, compute_first_solvers, compute_pending,
     compute_problem_states, counts_as_live, problem_cell, problem_stats, shared_board_ranks,
 };
 
@@ -1383,6 +1412,16 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     })
 }
 
+/// A team on the board: its account, and the people it stands for
+/// (`contest_user.members`, in roster order).
+#[cfg(target_arch = "wasm32")]
+#[derive(Deserialize)]
+struct Team {
+    #[serde(flatten)]
+    identity: UserIdentity,
+    members: Vec<String>,
+}
+
 /// A contest's participants in registration order, or only `only_user`.
 ///
 /// The same query is in `plugins/ioi/src/api.rs` (`load_participants`) and
@@ -1393,7 +1432,7 @@ fn load_participants(
     host: &Host,
     contest_id: i32,
     only_user: Option<i32>,
-) -> Result<Vec<UserIdentity>, ApiError> {
+) -> Result<Vec<Team>, ApiError> {
     let mut p = Params::new();
     let user_filter = if let Some(uid) = only_user {
         format!(" AND cu.user_id = {}", p.bind(uid))
@@ -1401,7 +1440,7 @@ fn load_participants(
         String::new()
     };
     let sql = format!(
-        "SELECT cu.user_id, u.username, u.display_name \
+        "SELECT cu.user_id, u.username, u.display_name, cu.members \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
          WHERE cu.contest_id = {}{user_filter} \
@@ -1420,6 +1459,7 @@ fn load_submissions(
     host: &Host,
     contest_id: i32,
     only_user: Option<i32>,
+    only_problem: Option<i32>,
     clock: &broccoli_server_sdk::types::ContestClock,
 ) -> Result<Vec<StandingsSubmission>, ApiError> {
     #[derive(Deserialize)]
@@ -1433,11 +1473,13 @@ fn load_submissions(
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
-    let submission_user_filter = if let Some(uid) = only_user {
-        format!(" AND s.user_id = {}", p.bind(uid))
-    } else {
-        String::new()
-    };
+    let mut submission_user_filter = String::new();
+    if let Some(uid) = only_user {
+        submission_user_filter.push_str(&format!(" AND s.user_id = {}", p.bind(uid)));
+    }
+    if let Some(problem_id) = only_problem {
+        submission_user_filter.push_str(&format!(" AND s.problem_id = {}", p.bind(problem_id)));
+    }
     let sql = board_submissions_sql(&contest_id_placeholder, &submission_user_filter);
     let rows: Vec<CurrentSubmission> = host.db.query_with_args(&sql, &p.into_args())?;
     let own_times = broccoli_server_sdk::contest::participant_times(host, contest_id)?;
@@ -1512,12 +1554,12 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 
     let problems = contest::problems(host, contest_id)?;
     let participants = load_participants(host, contest_id, None)?;
-    let submissions = load_submissions(host, contest_id, None, &times.time.clock)?;
+    let submissions = load_submissions(host, contest_id, None, None, &times.time.clock)?;
     let teams: Vec<ResolverTeam> = participants
         .iter()
         .map(|p| ResolverTeam {
-            user_id: p.user_id,
-            username: p.username.clone(),
+            user_id: p.identity.user_id,
+            username: p.identity.username.clone(),
         })
         .collect();
     let problem_ids: Vec<i32> = problems.iter().map(|p| p.problem_id).collect();
@@ -1547,9 +1589,9 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             "penalty_minutes": config.penalty_minutes,
             "problem_labels": problems.iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
             "teams": participants.iter().map(|p| serde_json::json!({
-                "user_id": p.user_id,
-                "username": p.username,
-                "display_name": p.display_label(),
+                "user_id": p.identity.user_id,
+                "username": p.identity.username,
+                "display_name": p.identity.display_label(),
             })).collect::<Vec<_>>(),
             "initial": resolution.initial,
             "steps": resolution.steps,
@@ -1558,47 +1600,29 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
     })
 }
 
-/// What a standings request reads.
+/// The freeze a board of `contest_id` is under for a viewer: whether it is
+/// revealed, the contest's clock when the freeze read it, the freeze's length
+/// and minutes, and the viewer's view of it (`freeze_view`).
 #[cfg(target_arch = "wasm32")]
-fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let info = req.contest()?;
-    let contest_id = info.id;
-    let config = ContestConfig::load(host, contest_id)?;
+struct BoardFreeze {
+    revealed: bool,
+    time: Option<contest::ContestTime>,
+    freeze_minutes: i32,
+    freeze_duration: i64,
+    view: crate::config::FreezeView,
+}
 
-    let problems = contest::problems(host, contest_id)?;
-    let problem_labels: Vec<String> = problems.iter().map(|p| p.label.clone()).collect();
-    let problem_ids: Vec<i32> = problems.iter().map(|p| p.problem_id).collect();
-
-    // Fetch participants (during before/during phase, only fetch the requesting user
-    // unless they have contest:manage so organizers can supervise live scoring).
-    let phase = info.phase.stage();
-    let can_view_all = req.is_staff();
-    let restriction =
-        standings_restriction(phase, can_view_all, config.public_standings, req.user_id());
-    let restricted_user_id = match restriction {
-        StandingsRestriction::Unrestricted => None,
-        StandingsRestriction::RestrictedTo(uid) => Some(uid),
-        // A shared read names no viewer: a signed-in viewer's own row
-        // needs their own request.
-        StandingsRestriction::RestrictedAnonymous if req.is_signed_in() => {
-            return Ok(PluginHttpResponse::per_viewer());
-        }
-        StandingsRestriction::RestrictedAnonymous => {
-            return Ok(PluginHttpResponse {
-                status: 200,
-                body: Some(serde_json::json!({
-                    "phase": phase,
-                    "live": contest::results_may_change(host, contest_id, info.phase)?,
-                    "penalty_minutes": config.penalty_minutes,
-                    "problem_labels": problem_labels,
-                    "full_board": false,
-                    "rows": [],
-                })),
-                per_viewer: false,
-            });
-        }
-    };
-
+/// Reads the freeze a board is under, as `handle_standings` and the tries of
+/// a cell (`handle_attempts`) both draw it, so the two never disagree on
+/// what a viewer may see.
+#[cfg(target_arch = "wasm32")]
+fn board_freeze(
+    host: &Host,
+    contest_id: i32,
+    phase: &str,
+    can_view_all: bool,
+    config: &ContestConfig,
+) -> Result<BoardFreeze, ApiError> {
     // Freeze: in the final `freeze_minutes` a contestant's board stops updating and
     // submissions during the window show as pending "?". Organizers always see the
     // real board. Once an organizer reveals the current window after the contest
@@ -1662,7 +1686,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     } else {
         (false, None, 0, 0, 0)
     };
-    let fview = freeze_view(
+    let view = freeze_view(
         freeze_minutes,
         phase,
         can_view_all,
@@ -1670,6 +1694,63 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         freeze_duration,
         now_elapsed_ms,
     );
+    Ok(BoardFreeze {
+        revealed,
+        time,
+        freeze_minutes,
+        freeze_duration,
+        view,
+    })
+}
+
+/// What a standings request reads.
+#[cfg(target_arch = "wasm32")]
+fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest()?;
+    let contest_id = info.id;
+    let config = ContestConfig::load(host, contest_id)?;
+
+    let problems = contest::problems(host, contest_id)?;
+    let problem_labels: Vec<String> = problems.iter().map(|p| p.label.clone()).collect();
+    let problem_ids: Vec<i32> = problems.iter().map(|p| p.problem_id).collect();
+
+    // Fetch participants (during before/during phase, only fetch the requesting user
+    // unless they have contest:manage so organizers can supervise live scoring).
+    let phase = info.phase.stage();
+    let can_view_all = req.is_staff();
+    let restriction =
+        standings_restriction(phase, can_view_all, config.public_standings, req.user_id());
+    let restricted_user_id = match restriction {
+        StandingsRestriction::Unrestricted => None,
+        StandingsRestriction::RestrictedTo(uid) => Some(uid),
+        // A shared read names no viewer: a signed-in viewer's own row
+        // needs their own request.
+        StandingsRestriction::RestrictedAnonymous if req.is_signed_in() => {
+            return Ok(PluginHttpResponse::per_viewer());
+        }
+        StandingsRestriction::RestrictedAnonymous => {
+            return Ok(PluginHttpResponse {
+                status: 200,
+                body: Some(serde_json::json!({
+                    "phase": phase,
+                    "live": contest::results_may_change(host, contest_id, info.phase)?,
+                    "penalty_minutes": config.penalty_minutes,
+                    "problem_labels": problem_labels,
+                    "full_board": false,
+                    "rows": [],
+                })),
+                per_viewer: false,
+            });
+        }
+    };
+
+    let BoardFreeze {
+        revealed,
+        time,
+        freeze_minutes,
+        freeze_duration,
+        view: fview,
+    } = board_freeze(host, contest_id, phase, can_view_all, &config)?;
     let freeze_start_ms = fview.freeze_start_ms;
     let frozen = fview.frozen;
     let participants = load_participants(host, contest_id, restricted_user_id)?;
@@ -1679,7 +1760,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         None => contest::clock(host, contest_id)?,
     };
     let standings_submissions =
-        load_submissions(host, contest_id, restricted_user_id, &time.clock)?;
+        load_submissions(host, contest_id, restricted_user_id, None, &time.clock)?;
     // Freeze split: rank, solved and penalty come from the submissions made
     // before the freeze only, and every team's frozen-window submissions,
     // the viewer's own too, become pending markers (`counts_as_live`). When
@@ -1688,7 +1769,7 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     // every team can place a team among the others: a view restricted to the
     // viewer's own row carries no rank.
     let ranks = restricted_user_id.is_none().then(|| {
-        let user_ids: Vec<i32> = participants.iter().map(|p| p.user_id).collect();
+        let user_ids: Vec<i32> = participants.iter().map(|p| p.identity.user_id).collect();
         shared_board_ranks(
             &standings_submissions,
             &user_ids,
@@ -1719,6 +1800,9 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         user_id: i32,
         username: String,
         display_name: String,
+        /// The people the team's account stands for, in roster order.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        members: Vec<String>,
         solved: i32,
         penalty: i32,
         problems: HashMap<String, ProblemCell>,
@@ -1730,12 +1814,12 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         let mut problem_cells = HashMap::new();
         let mut states = Vec::new();
         for (label, &pid) in problem_labels.iter().zip(&problem_ids) {
-            let key = (participant.user_id, pid);
+            let key = (participant.identity.user_id, pid);
             let state: ProblemState = all_states.get(&key).cloned().unwrap_or_default();
             if let Some(cell) = problem_cell(
                 &state,
                 pending_map.get(&key).copied(),
-                first_solvers.get(&pid) == Some(&participant.user_id),
+                first_solvers.get(&pid) == Some(&participant.identity.user_id),
                 config.penalty_minutes,
             ) {
                 problem_cells.insert(label.clone(), cell);
@@ -1747,10 +1831,11 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         entries.push(StandingsEntry {
             rank: ranks
                 .as_ref()
-                .and_then(|ranks| ranks.get(&participant.user_id).copied()),
-            user_id: participant.user_id,
-            username: participant.username.clone(),
-            display_name: participant.display_label().to_owned(),
+                .and_then(|ranks| ranks.get(&participant.identity.user_id).copied()),
+            user_id: participant.identity.user_id,
+            username: participant.identity.username.clone(),
+            display_name: participant.identity.display_label().to_owned(),
+            members: participant.members.clone(),
             solved: score.solved,
             penalty: score.penalty,
             problems: problem_cells,
@@ -1799,7 +1884,131 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             "full_board": restricted_user_id.is_none(),
             // Per problem label: `{ solved, attempted }` team counts.
             "problem_stats": problem_stats,
+            // Whether this viewer may open a cell's tries (`tries_shown`).
+            "tries_shown": restricted_user_id.is_none()
+                && tries_shown(can_view_all, info.participant, publishes_results(host, info)?),
             "rows": entries,
+        })),
+        per_viewer: false,
+    })
+}
+
+/// Whether the contest publishes its results now (`public_results` while it
+/// is active), as the host decides who may read a spectator route.
+#[cfg(target_arch = "wasm32")]
+fn publishes_results(host: &Host, info: &RouteContest) -> Result<bool, ApiError> {
+    if !info.phase.is_active() {
+        return Ok(false);
+    }
+    #[derive(Deserialize)]
+    struct Row {
+        public_results: bool,
+    }
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT public_results FROM contest WHERE id = {}",
+        p.bind(info.id)
+    );
+    let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.first().is_some_and(|row| row.public_results))
+}
+
+// -- API: GET /contests/{contest_id}/attempts/{user_id}/{label} ----------
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_attempts(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_attempts)
+}
+
+/// Every try one team made on one problem, for a viewer who may open a
+/// cell's tries (`tries_shown`): what the board this viewer reads shows of
+/// each, so a frozen board's list shows a try made in the freeze as pending,
+/// as its cell shows "?". Staff also get each try's submission to open.
+#[cfg(target_arch = "wasm32")]
+fn handle_attempts(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest()?;
+    let contest_id = info.id;
+    let phase = info.phase.stage();
+    let can_view_all = req.is_staff();
+    let config = ContestConfig::load(host, contest_id)?;
+    let unrestricted = matches!(
+        standings_restriction(phase, can_view_all, config.public_standings, req.user_id()),
+        StandingsRestriction::Unrestricted
+    );
+    if !unrestricted
+        || !tries_shown(
+            can_view_all,
+            info.participant,
+            publishes_results(host, info)?,
+        )
+    {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            crate::refusal::Refusal::TriesHidden,
+            "A cell's tries are shown to organizers and on the public ranklist",
+        )
+        .into());
+    }
+    let user_id: i32 = req.param("user_id")?;
+    let label = req.params.get("label").cloned().unwrap_or_default();
+    let not_on_board = || {
+        ApiError::from(PluginHttpResponse::refuse(
+            404,
+            crate::refusal::Refusal::NotOnBoard,
+            "No such team or problem on this board",
+        ))
+    };
+    let problem = contest::problems(host, contest_id)?
+        .into_iter()
+        .find(|p| p.label == label)
+        .ok_or_else(not_on_board)?;
+    let team = load_participants(host, contest_id, Some(user_id))?
+        .into_iter()
+        .next()
+        .ok_or_else(not_on_board)?;
+
+    let BoardFreeze {
+        time, view: fview, ..
+    } = board_freeze(host, contest_id, phase, can_view_all, &config)?;
+    let time = match time {
+        Some(time) => time,
+        None => contest::clock(host, contest_id)?,
+    };
+    let submissions = load_submissions(
+        host,
+        contest_id,
+        Some(user_id),
+        Some(problem.problem_id),
+        &time.clock,
+    )?;
+    let attempts: Vec<serde_json::Value> = cell_attempts(
+        &submissions,
+        fview.freeze_start_ms,
+        config.count_compile_error,
+    )
+    .into_iter()
+    .map(|attempt| {
+        let mut value = serde_json::to_value(&attempt)?;
+        // A submission's page is staff's to open; the list names it for them only.
+        if !can_view_all && let Some(object) = value.as_object_mut() {
+            object.remove("submission_id");
+        }
+        Ok(value)
+    })
+    .collect::<Result<_, serde_json::Error>>()?;
+
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({
+            "user_id": team.identity.user_id,
+            "username": team.identity.username,
+            "display_name": team.identity.display_label(),
+            "members": team.members,
+            "label": label,
+            "frozen": fview.frozen,
+            "penalty_minutes": config.penalty_minutes,
+            "attempts": attempts,
         })),
         per_viewer: false,
     })
