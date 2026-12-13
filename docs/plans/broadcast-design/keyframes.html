@@ -1,0 +1,692 @@
+<!doctype html>
+<!-- The broadcast's key frames, drawn from the tokens with sample data at
+     finals size (200 teams, 13 problems, the longest school names in the
+     2026 roster style). Open with #main, #frozen, #focus, #split,
+     #lower-third, #first-solve, #stats or #hold; render.mjs screenshots
+     each. Grey blocks stand for video OBS lays under the overlay. -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="fonts.css" />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        font-family: var(--bc-face);
+        font-feature-settings: var(--bc-figures);
+        font-size: var(--bc-size-s);
+        line-height: var(--bc-leading);
+        color: var(--bc-paper);
+        background: #4a4f57;
+        position: relative;
+      }
+      .video {
+        position: absolute;
+        background: #5b616b;
+        color: #9aa1ab;
+        display: grid;
+        place-items: center;
+        font-size: var(--bc-size-s);
+      }
+      .panel {
+        position: absolute;
+        background: var(--bc-ink);
+      }
+
+      /* Bottom bar */
+      .bar {
+        left: var(--bc-safe-x);
+        right: var(--bc-safe-x);
+        bottom: var(--bc-safe-y);
+        height: var(--bc-bar);
+        display: flex;
+        align-items: stretch;
+      }
+      .bar .brand {
+        background: var(--bc-brand);
+        padding: 0 var(--bc-3);
+        display: flex;
+        align-items: center;
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+      }
+      .bar .clock {
+        padding: 0 var(--bc-3);
+        display: flex;
+        align-items: center;
+        font-size: var(--bc-size-l);
+        font-weight: var(--bc-weight-strong);
+        min-width: 216px;
+      }
+      .bar .freeze {
+        padding: 0 var(--bc-3);
+        display: flex;
+        align-items: center;
+        gap: var(--bc-2);
+        font-size: var(--bc-size-m);
+        border-left: var(--bc-hairline) solid var(--bc-rule);
+        color: var(--bc-paper-2);
+      }
+      .bar .freeze b {
+        color: var(--bc-paper);
+        font-weight: var(--bc-weight-strong);
+      }
+      .bar .freeze.on {
+        background: var(--bc-pending);
+        color: var(--bc-paper);
+        border: 0;
+      }
+      .bar .news {
+        flex: 1;
+        padding: 0 var(--bc-3);
+        display: flex;
+        align-items: center;
+        font-size: var(--bc-size-m);
+        border-left: var(--bc-hairline) solid var(--bc-rule);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .bar .news .tag {
+        color: var(--bc-paper-3);
+        margin-right: var(--bc-2);
+      }
+
+      /* Scoreboard */
+      .board {
+        left: var(--bc-safe-x);
+        top: var(--bc-safe-y);
+        width: 1280px;
+      }
+      .board .head,
+      .board .row {
+        display: grid;
+        grid-template-columns: 72px 440px 56px 88px repeat(13, 48px);
+        align-items: center;
+        height: var(--bc-row);
+      }
+      .board .head {
+        height: var(--bc-6);
+        background: var(--bc-ink-3);
+        color: var(--bc-paper-2);
+      }
+      .board .head > div {
+        text-align: center;
+      }
+      .board .head .t {
+        text-align: left;
+        padding-left: var(--bc-2);
+        display: flex;
+        gap: var(--bc-2);
+        align-items: baseline;
+      }
+      .board .head .t .frozen {
+        background: var(--bc-pending);
+        color: var(--bc-paper);
+        padding: 0 var(--bc-1);
+      }
+      .board .row:nth-child(odd) {
+        background: var(--bc-ink-2);
+      }
+      .board .row.medal-gold {
+        box-shadow: inset 0 calc(-1 * var(--bc-hairline)) 0 var(--bc-gold);
+      }
+      .board .row.medal-silver {
+        box-shadow: inset 0 calc(-1 * var(--bc-hairline)) 0 var(--bc-silver);
+      }
+      .board .rank {
+        text-align: center;
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+      }
+      .board .team {
+        display: flex;
+        align-items: baseline;
+        gap: var(--bc-2);
+        padding-left: var(--bc-2);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .board .team .name {
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .board .team .school {
+        color: var(--bc-paper-2);
+        flex: none;
+      }
+      .board .num {
+        text-align: center;
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+      }
+      .board .pen {
+        text-align: center;
+        color: var(--bc-paper-2);
+      }
+      .cell {
+        height: 48px;
+        margin: 0 2px;
+        display: grid;
+        place-items: center;
+        font-weight: var(--bc-weight-strong);
+        border-radius: var(--bc-radius);
+      }
+      .cell.ok {
+        background: var(--bc-solved);
+      }
+      .cell.first {
+        background: var(--bc-first);
+        box-shadow: inset 0 4px 0 var(--bc-paper);
+      }
+      .cell.no {
+        background: var(--bc-rejected);
+      }
+      .cell.wait {
+        background: var(--bc-pending);
+      }
+
+      /* Run ticker */
+      .ticker {
+        left: 1376px;
+        top: var(--bc-safe-y);
+        width: 480px;
+      }
+      .ticker .head {
+        height: var(--bc-6);
+        background: var(--bc-ink-3);
+        color: var(--bc-paper-2);
+        display: flex;
+        align-items: center;
+        padding: 0 var(--bc-2);
+      }
+      .ticker .item {
+        height: var(--bc-row);
+        display: grid;
+        grid-template-columns: 48px 1fr auto;
+        gap: var(--bc-2);
+        align-items: center;
+        padding: 0 var(--bc-2);
+        border-top: var(--bc-hairline) solid var(--bc-ink-2);
+      }
+      .ticker .item .who {
+        font-size: var(--bc-size-m);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ticker .item .what {
+        color: var(--bc-paper-2);
+      }
+      .ticker .item .what.ok {
+        color: var(--bc-paper);
+      }
+      .ticker .item.judging .cell {
+        background: var(--bc-judging);
+        color: var(--bc-paper-2);
+      }
+
+      /* Team card */
+      .card {
+        left: 1376px;
+        top: 342px;
+        width: 480px;
+        height: 578px;
+        padding: var(--bc-3);
+        display: flex;
+        flex-direction: column;
+        gap: var(--bc-2);
+        border-top: 8px solid var(--bc-brand);
+      }
+      .card .school {
+        color: var(--bc-paper-2);
+        font-size: var(--bc-size-m);
+      }
+      .card .name {
+        font-size: var(--bc-size-l);
+        font-weight: var(--bc-weight-strong);
+        line-height: 1.1;
+      }
+      .card .members {
+        color: var(--bc-paper-2);
+      }
+      .card .stand {
+        display: flex;
+        gap: var(--bc-4);
+        align-items: baseline;
+        border-top: var(--bc-hairline) solid var(--bc-rule);
+        padding-top: var(--bc-2);
+      }
+      .card .stand .big {
+        font-size: var(--bc-size-xl);
+        font-weight: var(--bc-weight-strong);
+        line-height: 1;
+      }
+      .card .stand .lbl {
+        color: var(--bc-paper-3);
+      }
+      .card .probs {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: var(--bc-1);
+      }
+      .card .probs .cell {
+        margin: 0;
+        height: 56px;
+        background: var(--bc-ink-3);
+        color: var(--bc-paper-2);
+      }
+      .card .probs .cell.ok,
+      .card .probs .cell.first,
+      .card .probs .cell.no,
+      .card .probs .cell.wait {
+        color: var(--bc-paper);
+      }
+      .card .runs {
+        display: grid;
+        gap: var(--bc-1);
+        color: var(--bc-paper-2);
+      }
+      .card .runs > div {
+        display: flex;
+        align-items: center;
+        gap: var(--bc-2);
+      }
+      .card .runs .cell {
+        width: 40px;
+        height: 40px;
+        margin: 0;
+        color: var(--bc-paper);
+      }
+      .namebar {
+        position: absolute;
+        height: 56px;
+        display: flex;
+        align-items: center;
+        gap: var(--bc-2);
+        padding: 0 var(--bc-2);
+        background: var(--bc-ink);
+        white-space: nowrap;
+      }
+      .namebar .rk {
+        background: var(--bc-brand);
+        align-self: stretch;
+        display: grid;
+        place-items: center;
+        padding: 0 var(--bc-2);
+        margin-left: calc(-1 * var(--bc-2));
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+      }
+      .namebar .n {
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+      }
+      .namebar .s {
+        color: var(--bc-paper-2);
+      }
+
+      /* Lower third */
+      .l3 {
+        left: var(--bc-safe-x);
+        bottom: calc(var(--bc-safe-y) + var(--bc-bar) + var(--bc-3));
+        display: flex;
+        align-items: stretch;
+      }
+      .l3 .bar-b {
+        width: 16px;
+        background: var(--bc-brand);
+      }
+      .l3 .txt {
+        padding: var(--bc-2) var(--bc-3);
+      }
+      .l3 .n {
+        font-size: var(--bc-size-l);
+        font-weight: var(--bc-weight-strong);
+        line-height: 1.1;
+      }
+      .l3 .r {
+        color: var(--bc-paper-2);
+      }
+
+      /* Full-screen cards */
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: var(--bc-scrim);
+      }
+      .fs {
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        width: 1200px;
+        display: grid;
+        grid-template-columns: 200px 1fr;
+      }
+      .fs .letter {
+        background: var(--bc-first);
+        display: grid;
+        place-items: center;
+        font-size: 144px;
+        font-weight: var(--bc-weight-strong);
+        line-height: 1;
+        box-shadow: inset 0 8px 0 var(--bc-paper);
+      }
+      .fs .body {
+        padding: var(--bc-4) var(--bc-6);
+        display: flex;
+        flex-direction: column;
+        gap: var(--bc-1);
+      }
+      .fs .kicker {
+        color: var(--bc-paper-2);
+        font-size: var(--bc-size-m);
+      }
+      .fs .head {
+        font-size: var(--bc-size-xl);
+        font-weight: var(--bc-weight-strong);
+        line-height: 1.1;
+      }
+      .fs .sub {
+        color: var(--bc-paper-2);
+        font-size: var(--bc-size-m);
+      }
+
+      /* Problem stats */
+      .stats {
+        left: var(--bc-safe-x);
+        top: var(--bc-safe-y);
+        width: 1180px;
+      }
+      .stats .head,
+      .stats .row {
+        display: grid;
+        grid-template-columns: 72px 1fr 120px 120px 360px 96px;
+        align-items: center;
+        height: 60px;
+        padding-right: var(--bc-2);
+      }
+      .stats .head {
+        height: var(--bc-6);
+        background: var(--bc-ink-3);
+        color: var(--bc-paper-2);
+      }
+      .stats .row:nth-child(odd) {
+        background: var(--bc-ink-2);
+      }
+      .stats .l {
+        text-align: center;
+        font-size: var(--bc-size-m);
+        font-weight: var(--bc-weight-strong);
+      }
+      .stats .ratio {
+        height: 16px;
+        background: var(--bc-ink-3);
+        margin-right: var(--bc-3);
+        position: relative;
+      }
+      .stats .ratio i {
+        position: absolute;
+        inset: 0 auto 0 0;
+        background: var(--bc-solved);
+      }
+      .stats .c {
+        text-align: right;
+        padding-right: var(--bc-3);
+      }
+      .stats .f {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        padding-right: var(--bc-2);
+      }
+
+      /* Hold */
+      .hold {
+        position: absolute;
+        inset: 0;
+        background: var(--bc-ink);
+        display: grid;
+        place-content: center;
+        justify-items: start;
+        gap: var(--bc-2);
+        padding-left: 240px;
+      }
+      .hold .h {
+        font-size: var(--bc-size-xl);
+        font-weight: var(--bc-weight-strong);
+        border-left: 16px solid var(--bc-brand);
+        padding-left: var(--bc-4);
+      }
+      .hold .c {
+        font-size: var(--bc-size-l);
+        color: var(--bc-paper-2);
+        padding-left: calc(16px + var(--bc-4));
+      }
+    </style>
+  </head>
+  <body>
+    <script>
+      const P = 'ABCDEFGHIJKLM'.split('');
+      // Long real-style school names: the board must hold the longest.
+      const schools = [
+        ['清华大学', '清华'],
+        ['北京大学', '北大'],
+        ['上海交通大学', '上交'],
+        ['中国科学技术大学', '中科大'],
+        ['哈尔滨工业大学（深圳）', '哈工深'],
+        ['北京航空航天大学', '北航'],
+        ['浙江大学', '浙大'],
+        ['南京大学', '南大'],
+        ['香港中文大学（深圳）', '港中深'],
+        ['电子科技大学', '电子科大'],
+        ['华中科技大学', '华科'],
+        ['中国人民大学', '人大'],
+      ];
+      const teams = [
+        ['炸鸡块不加辣', '张子涵 / 李沐阳 / 王思远'],
+        ['Accepted on First Try', 'Chen Yuxuan / Liu Haoran / Zhou Yifan'],
+        ['我们都是红太阳', '赵一鸣 / 孙嘉怡 / 周天宇'],
+        ['今天也要AC', '吴昊天 / 郑雨桐 / 冯子墨'],
+        ['三个臭皮匠顶个诸葛亮队', '陈欣怡 / 杨浩然 / 黄梓轩'],
+        ['Segment Tree Beats', 'Lin Zihan / Xu Mingyu / He Ruoxi'],
+        ['睡醒再说', '徐子豪 / 马语桐 / 朱一航'],
+        ['不开O2不改名', '胡宇轩 / 郭思琪 / 何俊杰'],
+        ['暴力出奇迹', '高子轩 / 林诗涵 / 罗浩宇'],
+        ['QwQ', '梁晨曦 / 宋雨萱 / 谢明哲'],
+        ['小绿瓶', '韩天佑 / 唐梓萱 / 曹宇航'],
+        ['你说得对但是', '许嘉豪 / 邓欣妍 / 冯博文'],
+      ];
+      // 1 solved, 2 first to solve, -n rejected n tries, +n solved after n rejected, ? pending
+      const grid = [
+        ['+', '+1', 'F', '+', '+', '', '+2', '+', 'F', '-1', '+', '', '+'],
+        ['F', '+', '+', '+3', '+', '-2', '+', '+', '+', '', 'F', '', '+'],
+        ['+', '+', '+1', '+', 'F', '', '+', '+1', '+', '-3', '+', '', ''],
+        ['+', '+2', '+', '+', '+', '', '+', '+', '+', '', '+', '-1', ''],
+        ['+', '+', '+', '+1', '+', '', '+', 'F', '-4', '', '+', '', ''],
+        ['+1', '+', '+', '+', '+', '', '+', '+', '', '', '+', '', '-2'],
+        ['+', '+', '+', '+', '+3', '', '+', '+', '', '-1', '', '', ''],
+        ['+', '+', '+1', '+', '+', '', '+', '', '', '', '+', '', ''],
+        ['+', '+', '+', '+', '+', '', '+1', '-2', '', '', '', '', ''],
+        ['+', '+2', '+', '+', '', '', '+', '+', '', '', '', '', ''],
+        ['+', '+', '+', '-5', '+', '', '+', '', '', '', '', '', ''],
+        ['+', '+', '+', '+', '', '', '+', '', '-1', '', '', '', ''],
+      ];
+      const solvedOf = (r) =>
+        r.filter((c) => c.startsWith('+') || c === 'F').length;
+      const pens = [
+        1187, 1342, 1105, 1276, 1398, 1460, 1013, 1122, 1201, 1356, 1477, 1508,
+      ];
+
+      const h = (s) => {
+        const t = document.createElement('template');
+        t.innerHTML = s.trim();
+        return t.content.firstChild;
+      };
+      const cell = (c, frozen, i) => {
+        if (frozen && i % 4 === 0 && c === '')
+          return '<div class="cell wait">?</div>';
+        if (frozen && c.startsWith('-') && i % 3 === 0)
+          return `<div class="cell wait">${c.slice(1)}?</div>`;
+        if (c === '') return '<div></div>';
+        if (c === 'F') return '<div class="cell first">+</div>';
+        if (c.startsWith('+')) return `<div class="cell ok">${c}</div>`;
+        return `<div class="cell no">${c.replace('-', '−')}</div>`;
+      };
+      const bar = (frozen) =>
+        `<div class="panel bar"><div class="brand">THUPC 2027 决赛</div><div class="clock">${frozen ? '04:12:08' : '03:42:17'}</div>` +
+        (frozen
+          ? '<div class="freeze on">封榜中 · 结果在颁奖典礼揭晓</div>'
+          : '<div class="freeze">距封榜 <b>17:43</b></div>') +
+        '<div class="news"><span class="tag">公告</span>E 题样例 2 输出末尾的空格不影响评测</div></div>';
+      const board = (frozen) => {
+        const rows = grid
+          .map((r, i) => {
+            const [school, short] = schools[i % schools.length];
+            const medal =
+              i === 3 ? 'medal-gold' : i === 11 ? 'medal-silver' : '';
+            return `<div class="row ${medal}"><div class="rank">${i + 1}</div><div class="team"><span class="school">${short}</span><span class="name">${teams[i][0]}</span></div><div class="num">${solvedOf(r)}</div><div class="pen">${pens[i]}</div>${r
+              .map((c, j) => cell(c, frozen, i + j))
+              .join('')}</div>`;
+          })
+          .join('');
+        return `<div class="panel board"><div class="head"><div>排名</div><div class="t">队伍${frozen ? '<span class="frozen">封榜 16:00</span>' : ''}</div><div>题数</div><div>罚时</div>${P.map((p) => `<div>${p}</div>`).join('')}</div>${rows}</div>`;
+      };
+      // The ticker names a team by its school's and its own short names
+      // (roster fields), so a row never truncates.
+      const tickerItems = (frozen) =>
+        frozen
+          ? [
+              ['人大', '但是', 'J', 'wait', '已提交'],
+              ['清华', '炸鸡块', 'L', 'wait', '已提交'],
+              ['港中深', 'QwQ', 'D', 'wait', '已提交'],
+              ['上交', '红太阳', 'J', 'wait', '已提交'],
+              ['中科大', '要AC', 'F', 'wait', '已提交'],
+              ['北航', 'STB', 'M', 'wait', '已提交'],
+              ['浙大', '睡醒再说', 'J', 'wait', '已提交'],
+              ['南大', '不开O2', 'I', 'wait', '已提交'],
+            ]
+          : [
+              ['清华', '炸鸡块', 'J', 'judging', '评测中'],
+              ['北大', 'AoFT', 'F', 'no', '答案错误'],
+              ['上交', '红太阳', 'J', 'ok', '通过'],
+              ['港中深', 'QwQ', 'D', 'no', '运行超时'],
+              ['哈工深', '臭皮匠', 'H', 'first', '首个通过'],
+              ['北航', 'STB', 'M', 'no', '答案错误'],
+              ['浙大', '睡醒再说', 'E', 'ok', '通过'],
+              ['人大', '但是', 'C', 'ok', '通过'],
+            ];
+      const ticker = (frozen) =>
+        `<div class="panel ticker"><div class="head">${frozen ? '封榜后的提交' : '最新提交'}</div>${tickerItems(
+          frozen,
+        )
+          .map(
+            ([s, t, p, k, v]) =>
+              `<div class="item ${k}"><div class="cell ${k === 'judging' ? '' : k}">${p}</div><div class="who">${s} ${t}</div><div class="what ${k === 'ok' || k === 'first' ? 'ok' : ''}">${v}</div></div>`,
+          )
+          .join('')}</div>`;
+      const pip =
+        '<div class="video" style="left:1376px;top:632px;width:480px;height:270px">主持人画中画</div>';
+
+      const frames = {
+        main: () =>
+          '<div class="video" style="inset:0">（大厅机位，被记分牌遮住）</div>' +
+          board(false) +
+          ticker(false) +
+          pip +
+          bar(false),
+        frozen: () =>
+          '<div class="video" style="inset:0">（大厅机位）</div>' +
+          board(true) +
+          ticker(true) +
+          pip +
+          bar(true),
+        focus: () =>
+          '<div class="video" style="left:64px;top:48px;width:1280px;height:720px">选手屏幕 1920×1080 @ 5 fps</div>' +
+          '<div class="video" style="left:1376px;top:48px;width:480px;height:270px">选手摄像头</div>' +
+          '<div class="namebar" style="left:64px;top:784px;width:1280px"><span class="rk">5</span><span class="n">三个臭皮匠顶个诸葛亮队</span><span class="s">哈尔滨工业大学（深圳）</span></div>' +
+          // The name bar under the screen carries the school, so the card
+          // does not repeat it. Cells name their problem; colour gives the
+          // verdict, the recent runs give the tries.
+          `<div class="panel card"><div class="name">三个臭皮匠顶个诸葛亮队</div><div class="members">陈欣怡 / 杨浩然 / 黄梓轩</div>
+            <div class="stand"><div><div class="big">5</div><div class="lbl">排名</div></div><div><div class="big">8</div><div class="lbl">题数</div></div><div><div class="big">1398</div><div class="lbl">罚时</div></div></div>
+            <div class="probs">${grid[4]
+              .map((c, j) => {
+                const k =
+                  c === 'F'
+                    ? 'first'
+                    : c.startsWith('+')
+                      ? 'ok'
+                      : c.startsWith('-')
+                        ? 'no'
+                        : '';
+                return `<div class="cell ${k}">${P[j]}</div>`;
+              })
+              .join('')}</div>
+            <div class="runs"><div><span class="cell first">H</span>通过 · 第 1 次 · 167 分钟</div><div><span class="cell no">I</span>答案错误 · 第 4 次 · 159 分钟</div></div></div>` +
+          bar(false),
+        split: () => {
+          const slots = [
+            [170, 48, '1', '炸鸡块不加辣', '清华大学'],
+            [968, 48, '2', 'Accepted on First Try', '北京大学'],
+            [170, 504, '3', '我们都是红太阳', '上海交通大学'],
+            [968, 504, '4', '今天也要AC', '中国科学技术大学'],
+          ];
+          return (
+            slots
+              .map(
+                ([x, y, r, n, s]) =>
+                  `<div class="video" style="left:${x}px;top:${y}px;width:782px;height:440px">选手屏幕</div><div class="namebar" style="left:${x}px;top:${y + 384}px;width:782px"><span class="rk">${r}</span><span class="n">${n}</span><span class="s">${s}</span></div>`,
+              )
+              .join('') + bar(false)
+          );
+        },
+        'lower-third': () =>
+          '<div class="video" style="inset:0">演播室机位</div>' +
+          '<div class="panel l3"><div class="bar-b"></div><div class="txt"><div class="n">王建国</div><div class="r">命题人 · E 题「回文划分」</div></div></div>' +
+          bar(false),
+        'first-solve': () =>
+          '<div class="video" style="inset:0">大厅机位</div><div class="scrim"></div>' +
+          '<div class="panel fs"><div class="letter">H</div><div class="body"><div class="kicker">首个通过 · 比赛第 167 分钟</div><div class="head">三个臭皮匠顶个诸葛亮队</div><div class="sub">哈尔滨工业大学（深圳） · 第 1 次提交</div></div></div>' +
+          bar(false),
+        stats: () => {
+          const rows = P.map((p, i) => {
+            const solved = [
+              192, 171, 160, 133, 118, 4, 104, 71, 39, 12, 88, 0, 21,
+            ][i];
+            const tried = [
+              198, 190, 181, 172, 160, 55, 150, 120, 98, 60, 130, 14, 70,
+            ][i];
+            const first = solved
+              ? `${schools[i % 12][1]} ${teams[i % 12][0]}`
+              : '—';
+            const at = solved
+              ? [6, 11, 19, 25, 31, 241, 44, 167, 120, 198, 52, '', 160][i]
+              : '';
+            return `<div class="row"><div class="l">${p}</div><div class="ratio"><i style="width:${(100 * solved) / 200}%"></i></div><div class="c">${solved}</div><div class="c">${tried}</div><div class="f">${first}</div><div class="c">${at}</div></div>`;
+          }).join('');
+          return (
+            '<div class="video" style="left:1276px;top:48px;width:580px;height:326px">解说机位</div>' +
+            `<div class="panel stats"><div class="head"><div></div><div>通过队伍（共 200 队）</div><div class="c">通过</div><div class="c">尝试</div><div>首个通过</div><div class="c">分钟</div></div>${rows}</div>` +
+            bar(false)
+          );
+        },
+        hold: () =>
+          '<div class="hold"><div class="h">马上回来</div><div class="c">比赛进行中 · 03:42:17</div></div>',
+      };
+      const render = () => {
+        const frame = frames[location.hash.slice(1)] ?? frames.main;
+        document.body.replaceChildren(...h(`<div>${frame()}</div>`).childNodes);
+      };
+      window.addEventListener('hashchange', render);
+      render();
+    </script>
+  </body>
+</html>
