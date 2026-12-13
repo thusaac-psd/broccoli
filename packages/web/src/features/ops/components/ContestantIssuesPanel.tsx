@@ -43,7 +43,12 @@ import type {
 } from '@/features/system/types';
 
 import { queueHref } from '../ops-links';
-import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
+import {
+  LIVE_LIST,
+  PAGE_SIZE,
+  useFilteredPage,
+  usePageInRange,
+} from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
 import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
@@ -179,7 +184,7 @@ function useClientIssues(filter: {
   return useQuery({
     queryKey: [...clientIssuesKey, { q, openOnly, since, kind, page }],
     refetchInterval: pollInterval(10_000),
-    placeholderData: (previous) => previous,
+    ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET(
         '/admin/system/client-issues',

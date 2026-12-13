@@ -27,7 +27,12 @@ import type { QueueEntry, QueuePhase } from '@/features/system/types';
 
 import type { LogNode } from '../log-node';
 import { logsHref } from '../ops-links';
-import { PAGE_SIZE, useFilteredPage, usePageInRange } from '../paging';
+import {
+  LIVE_LIST,
+  PAGE_SIZE,
+  useFilteredPage,
+  usePageInRange,
+} from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
 import { Chip, SearchBox } from './OpsFilters';
@@ -185,7 +190,7 @@ function useJudgingQueue(filter: {
   return useQuery({
     queryKey: ['ops', 'queue', { q, phase, problem, page }],
     refetchInterval: pollInterval(5_000),
-    placeholderData: (previous) => previous,
+    ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/queue', {
         params: {
