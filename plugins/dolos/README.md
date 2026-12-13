@@ -79,8 +79,10 @@ the coding habits of the references and of every C or C++ submission, the
 contest's profile is fitted from them once 30 references are read, and the
 submissions that look most like the references are listed with the habits behind
 each flag (`src/engine/habits.rs`). A comment in an assistant's voice and a copy
-resubmitted with its comments stripped are listed whatever the score. It is a
-reason to read the code, not a finding.
+resubmitted with its comments stripped are listed whatever the score, and so is
+any submission that holds a statement marker: a word from the
+`statement_markers` setting, which the staff hide in a statement for a model to
+repeat. It is a reason to read the code, not a finding.
 
 The reference score is the larger of the two fingerprint coverage fractions.
 Both programs must meet the distinct fingerprint cutoff after excluding common
