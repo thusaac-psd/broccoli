@@ -54,6 +54,26 @@ int main() {
 
 const CPP_COMPILE_ERROR: &str = "this is definitely not valid c++ code {{{";
 
+/// A correct program that asks the compiler for more optimization, through a
+/// macro so only the preprocessed source shows the pragma.
+const CPP_PRAGMA: &str = r#"
+#define FAST _Pragma("GCC optimize(\"Ofast\")")
+FAST
+#include <iostream>
+int main() {
+    int n;
+    std::cin >> n;
+    long long sum = 0;
+    for (int i = 0; i < n; i++) {
+        int x;
+        std::cin >> x;
+        sum += x;
+    }
+    std::cout << sum << std::endl;
+    return 0;
+}
+"#;
+
 const PY_ACCEPTED: &str = r#"
 n = int(input())
 nums = list(map(int, input().split()))
@@ -235,6 +255,38 @@ mod cpp_verdicts {
         assert_eq!(
             res.body["status"], "CompilationError",
             "Invalid syntax should get CompilationError: {}",
+            res.text
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "judges real programs in isolate; the sandbox CI job runs it (see common::require_real_sandbox)"]
+    async fn a_pragma_gets_a_compilation_error_naming_its_line() {
+        require_real_sandbox();
+
+        let app = E2eTestApp::start(crate::common::stack()).await;
+        let admin = app
+            .create_user_with_role("v_cpp_pragma", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&admin, "Verdict pragma").await;
+        app.create_test_case(problem_id, &admin).await;
+
+        let sub_id = app
+            .create_submission(problem_id, &admin, "cpp", CPP_PRAGMA)
+            .await;
+        let res = app.wait_for_submission_terminal(sub_id, &admin, 60).await;
+
+        assert_eq!(
+            res.body["status"], "CompilationError",
+            "A pragma should get CompilationError: {}",
+            res.text
+        );
+        let output = res.body["result"]["compile_output"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            output.contains(":3: error: '#pragma GCC optimize(\"Ofast\")' is not allowed"),
+            "the compile output names the pragma's line: {}",
             res.text
         );
     }

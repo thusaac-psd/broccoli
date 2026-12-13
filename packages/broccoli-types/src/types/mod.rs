@@ -61,8 +61,8 @@ pub use lifecycle::{ParseStatusError, StatusPhase, SubmissionLifecycle};
 pub use operation::{
     COMPARE_TOOL, Channel, DirectoryOptions, DirectoryRule, EnvRule, Environment, ExecutionResult,
     IOConfig, IOTarget, MountSource, MountSpec, OperationResult, OperationTask, PLATFORM_TOOLS,
-    ResourceLimits, RunOptions, SandboxResult, SandboxStatus, SessionFile, StartFailureFinding,
-    Step, StepCacheConfig, StepKind, TaskExecutionResult,
+    ResourceLimits, RunOptions, SOURCE_GUARD_TOOL, SandboxResult, SandboxStatus, SessionFile,
+    StartFailureFinding, Step, StepCacheConfig, StepKind, TaskExecutionResult,
 };
 pub use package::{
     PACKAGE_BLOB, PACKAGE_LINK_SCHEME, PACKAGE_TEXT, PackageAdditionalFile, PackageAnalyzeInput,

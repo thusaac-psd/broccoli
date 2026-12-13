@@ -452,7 +452,7 @@ async fn a_lone_worker_without_platform_tools_leaves_submissions_queued_until_it
     assert_eq!(worker["accepting_work"], false, "{}", res.text);
     assert_eq!(
         worker["missing_platform_tools"],
-        json!(["broccoli-compare"]),
+        json!(broccoli_server_sdk::types::PLATFORM_TOOLS),
         "{}",
         res.text
     );

@@ -134,6 +134,7 @@ struct LanguageCompilationConfig {
     interpreter: Option<String>,
     runner: Option<String>,
     flags: Option<Vec<String>>,
+    pragmas: Option<resolve::Pragmas>,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -159,6 +160,7 @@ impl LanguageCompilationConfig {
                 .or(self.flags.as_deref())
                 .unwrap_or(&[]),
             extra_flags,
+            pragmas: self.pragmas.unwrap_or_default(),
         }
     }
 }

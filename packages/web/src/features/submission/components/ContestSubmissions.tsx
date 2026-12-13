@@ -369,7 +369,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
         />
       </FilterBar>
 
-      <BulkRejudgeBar bulk={bulk} />
+      <BulkRejudgeBar bulk={bulk} contestId={contestId} />
       <CompareSelectionBar compare={compare} contestId={contestId} />
 
       {/* Table */}

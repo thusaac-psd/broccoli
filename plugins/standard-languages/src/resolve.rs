@@ -1,7 +1,8 @@
 use broccoli_server_sdk::types::{
-    CompileSpec, OutputSpec, ResolveLanguageInput, ResolveLanguageOutput, RunSpec, SourceFile,
-    StartFailureSigns, StartProbe,
+    CompileSpec, MountSource, MountSpec, OutputSpec, ResolveLanguageInput, ResolveLanguageOutput,
+    RunSpec, SOURCE_GUARD_TOOL, SourceFile, StartFailureSigns, StartProbe,
 };
+use serde::Deserialize;
 use std::path::Path;
 
 use crate::EntryPointConfig;
@@ -273,6 +274,37 @@ pub fn language(id: &str) -> Option<&'static LanguageMeta> {
     LANGUAGES.iter().find(|language| language.id == id)
 }
 
+/// Which pragmas a contestant's C or C++ source may use, the `pragmas`
+/// setting of the compilation config. NOI's rules forbid setting any compile
+/// option in the source, so the default refuses every pragma.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pragmas {
+    /// Every pragma but `#pragma once`, and the `optimize`, `target` and
+    /// `target_clones` attributes.
+    #[default]
+    All,
+    /// Only `#pragma GCC optimize` and `#pragma GCC target`, and the same
+    /// attributes.
+    Optimize,
+    /// Anything the compiler accepts.
+    Off,
+}
+
+impl Pragmas {
+    /// The guard's `--pragmas` value, or `None` when nothing is refused.
+    fn guard_policy(self) -> Option<&'static str> {
+        match self {
+            Pragmas::All => Some("all"),
+            Pragmas::Optimize => Some("optimize"),
+            Pragmas::Off => None,
+        }
+    }
+}
+
+/// Where the compile's box sees the source guard (see [`SOURCE_GUARD_TOOL`]).
+pub const SOURCE_GUARD_PATH: &str = "/tools/broccoli-source-guard";
+
 /// The configured toolchain for one resolution: the plugin config cascade,
 /// with a caller's overrides on top.
 #[derive(Default)]
@@ -284,6 +316,8 @@ pub struct Tools<'a> {
     pub flags: &'a [String],
     /// Per-problem flags appended after `flags`.
     pub extra_flags: &'a [String],
+    /// What a contestant's C or C++ source may not use.
+    pub pragmas: Pragmas,
 }
 
 impl LanguageMeta {
@@ -315,6 +349,7 @@ impl LanguageMeta {
             problem_id: req.problem_id,
             contest_id: req.contest_id,
             overrides: None,
+            trusted: req.trusted,
         };
         let compile = self.resolve_files(&probe_req, None, tools).compile?;
         Some(StartProbe {
@@ -370,7 +405,8 @@ impl LanguageMeta {
                 };
             }
             Kind::Gcc { libs } => {
-                let mut command = vec![tools.tool.to_string()];
+                let mut command = guard(req, tools);
+                command.push(tools.tool.to_string());
                 command.extend(configured());
                 command.push(as_path(primary));
                 command.extend(others());
@@ -452,6 +488,17 @@ impl LanguageMeta {
             Kind::Gcc { .. } | Kind::Rustc | Kind::Fpc | Kind::Interpreter { .. } => None,
         };
 
+        let mounts = if command.first().map(String::as_str) == Some(SOURCE_GUARD_PATH) {
+            vec![MountSpec {
+                inside_path: SOURCE_GUARD_PATH.to_string(),
+                source: MountSource::PlatformTool {
+                    name: SOURCE_GUARD_TOOL.to_string(),
+                },
+            }]
+        } else {
+            vec![]
+        };
+
         ResolveLanguageOutput {
             compile: Some(CompileSpec {
                 command,
@@ -460,10 +507,36 @@ impl LanguageMeta {
                 resource_limits: None,
                 min_process_limit: compile_floor,
                 start_failure: StartFailureSigns::default(),
+                mounts,
             }),
             run,
         }
     }
+}
+
+/// The source guard's arguments in front of a C or C++ compile, when the
+/// sources are a contestant's and the config refuses pragmas: it checks each
+/// submitted file, trusts the problem's own files (a grader header) and
+/// preprocesses with the configured flags, which follow the compiler.
+fn guard(req: &ResolveLanguageInput, tools: &Tools<'_>) -> Vec<String> {
+    let Some(policy) = tools.pragmas.guard_policy().filter(|_| !req.trusted) else {
+        return vec![];
+    };
+    let mut args = vec![
+        SOURCE_GUARD_PATH.to_string(),
+        "--pragmas".to_string(),
+        policy.to_string(),
+        "--flags".to_string(),
+        (tools.flags.len() + tools.extra_flags.len()).to_string(),
+    ];
+    for file in &req.submitted_files {
+        args.extend(["--check".to_string(), as_path(file)]);
+    }
+    for file in &req.additional_files {
+        args.extend(["--trust".to_string(), file.filename.clone()]);
+    }
+    args.push("--".to_string());
+    args
 }
 
 /// Source files are passed as `./name`, so a name is always read as a path:

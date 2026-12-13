@@ -32,9 +32,10 @@ WORKDIR /app
 
 ARG MUSL_TARGET=x86_64-unknown-linux-musl
 
-# musl-static worker + broccoli-compare: built on glibc 2.36 they fail on the
-# focal (glibc 2.31) runtime base, and broccoli-compare runs INSIDE the isolate
-# sandbox on the judged userland. Static musl makes both glibc-independent.
+# musl-static worker and platform tools: built on glibc 2.36 they fail on the
+# focal (glibc 2.31) runtime base, and the tools (broccoli-compare,
+# broccoli-source-guard) run INSIDE the isolate sandbox on the judged userland.
+# Static musl makes them glibc-independent.
 # (bookworm base here uses deb822 sources; runtime stages below are focal.)
 # cmake + clang/libclang are for aws-lc-sys (worker's rustls/aws-lc-rs TLS
 # provider) which compiles C/asm crypto under the musl target.
@@ -66,7 +67,7 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && install_pinned_toolchain "$MUSL_T
 # dependency again.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    cargo chef cook --release --locked --recipe-path recipe.json --target "$MUSL_TARGET" --package worker --package broccoli-compare
+    cargo chef cook --release --locked --recipe-path recipe.json --target "$MUSL_TARGET" --package worker --package broccoli-compare --package broccoli-source-guard
 
 COPY . .
 # target/ is removed once the binaries are out, so this layer, which changes
@@ -77,14 +78,15 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     if [ -n "$CARGO_BUILD_RUSTFLAGS" ]; then \
       export RUSTFLAGS="$CARGO_BUILD_RUSTFLAGS"; \
     fi && \
-    cargo build --profile "$CARGO_BUILD_PROFILE" --locked --target "$MUSL_TARGET" --package worker --package broccoli-compare && \
+    cargo build --profile "$CARGO_BUILD_PROFILE" --locked --target "$MUSL_TARGET" --package worker --package broccoli-compare --package broccoli-source-guard && \
     mkdir -p /out && \
     cp "target/$MUSL_TARGET/$CARGO_BUILD_PROFILE/worker" /out/broccoli-worker && \
     cp "target/$MUSL_TARGET/$CARGO_BUILD_PROFILE/broccoli-compare" /out/broccoli-compare && \
+    cp "target/$MUSL_TARGET/$CARGO_BUILD_PROFILE/broccoli-source-guard" /out/broccoli-source-guard && \
     if [ "$CARGO_BUILD_PROFILE" != "profiling" ]; then \
-      strip /out/broccoli-worker /out/broccoli-compare; \
+      strip /out/broccoli-worker /out/broccoli-compare /out/broccoli-source-guard; \
     fi && \
-    for b in /out/broccoli-worker /out/broccoli-compare; do \
+    for b in /out/broccoli-worker /out/broccoli-compare /out/broccoli-source-guard; do \
       file "$b" | grep -Eq "statically linked|static-pie linked" || { echo "NOT STATIC: $b"; file "$b"; exit 1; }; \
     done && \
     rm -rf target
@@ -197,10 +199,13 @@ COPY --from=rust-builder --chown=root:root /out/broccoli-worker /usr/local/bin/b
 # into the isolate sandbox as a MountSource::PlatformTool. Ship it in a stable
 # tools dir and point the worker at it so judging resolves the tool by name.
 COPY --from=rust-builder --chown=root:root /out/broccoli-compare /opt/broccoli/tools/broccoli-compare
+# broccoli-source-guard is the wrapper a C or C++ compile runs under to refuse
+# the pragmas a contest does not allow, mounted the same way.
+COPY --from=rust-builder --chown=root:root /out/broccoli-source-guard /opt/broccoli/tools/broccoli-source-guard
 COPY --from=isolate-builder --chown=root:root /out/isolate/ /
 COPY --chown=root:root docker-entrypoint-worker.sh /usr/local/bin/docker-entrypoint-worker.sh
 
-RUN chmod 0755 /usr/local/bin/broccoli-worker /usr/local/bin/docker-entrypoint-worker.sh /opt/broccoli/tools/broccoli-compare
+RUN chmod 0755 /usr/local/bin/broccoli-worker /usr/local/bin/docker-entrypoint-worker.sh /opt/broccoli/tools/broccoli-compare /opt/broccoli/tools/broccoli-source-guard
 
 ENV BROCCOLI__WORKER__SANDBOX_BACKEND=isolate \
     BROCCOLI__WORKER__ISOLATE_BIN=/usr/local/bin/isolate \

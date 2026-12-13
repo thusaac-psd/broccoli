@@ -101,7 +101,7 @@ pub async fn age_entry(
 }
 
 /// The cargo profile directory that holds the worker's platform tools
-/// (`broccoli-compare`), built once per test process. A test that runs an
+/// (`broccoli-compare`, `broccoli-source-guard`), built once per test process. A test that runs an
 /// operation through a real sandbox needs them, so it builds them itself
 /// rather than relying on an earlier `cargo build`. They build into
 /// `target/test-tools`, a target directory of their own, so the build does not
@@ -114,14 +114,15 @@ pub fn platform_tools_build_dir() -> std::path::PathBuf {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| env!("CARGO").to_string());
         let status = std::process::Command::new(cargo)
             .current_dir(&root)
-            .args(["build", "--offline", "--locked", "-p", "broccoli-compare"])
+            .args(["build", "--offline", "--locked"])
+            .args(["-p", "broccoli-compare", "-p", "broccoli-source-guard"])
             .arg("--target-dir")
             .arg(&target)
             .status()
             .expect("run cargo to build the platform tools");
         assert!(
             status.success(),
-            "building broccoli-compare failed: {status}"
+            "building the platform tools failed: {status}"
         );
         target.join("debug")
     })

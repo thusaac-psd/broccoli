@@ -19,7 +19,7 @@ have no Docker / no Docker Hub access (typical in mainland China).
 ## (A) Build the bundle — on a built x86_64 Ubuntu box (e.g. staging)
 
 The box must already have: compiled
-`target/release/{server,worker,broccoli-compare}`, installed
+`target/release/{server,worker,broccoli-compare,broccoli-source-guard}`, installed
 `/usr/local/bin/{weed,isolate}`, built plugin `.wasm` under `plugins/*/`, and
 the server web build under `packages/web/build/client`.
 

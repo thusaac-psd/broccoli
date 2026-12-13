@@ -82,8 +82,10 @@ Members of the root `Cargo.toml` workspace:
   create with come from the test (`JudgingProfile`).
 - `packages/contestant-cli` (`broccoli-contestant-cli`, the `broccoli` binary)
   and `packages/dev-cli` (`broccoli-dev-cli`, the `broccoli-dev` plugin tool).
-- `packages/stress-test` and `packages/broccoli-compare`: members but not
-  `default-members`, so build them with `-p <name>`.
+- `packages/stress-test`, `packages/broccoli-compare` and
+  `packages/source-guard` (`broccoli-source-guard`): members but not
+  `default-members`, so build them with `-p <name>`. The last two are the
+  worker's platform tools, static binaries judging mounts into the sandbox.
 - `packages/repo-guards`: repository-wide guards run by `cargo test` (source
   scans and the crate graph; see Guards).
 - `plugins/<plugin>/e2e` (`<plugin>-e2e`) and `plugins/e2e-support`
@@ -206,7 +208,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings   # just clippy
 cargo fmt --all -- --check
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 cargo run -p server               # just server
-cargo run -p worker               # just worker (builds broccoli-compare first)
+cargo run -p worker               # just worker (builds the platform tools first)
 ```
 
 ### JavaScript
@@ -651,18 +653,18 @@ on host and guest and nothing notices. Rules:
 - Server tests start Postgres and Redis through testcontainers, so they need
   Docker; plugin-loading tests need `just build-plugins` first. The e2e harness
   and the worker's sandbox suites build the worker's platform tools
-  (`broccoli-compare`) into `target/test-tools` themselves
-  (`common::test_util::platform_tools_build_dir`), so `E2E_SANDBOX_BACKEND=mock`
-  is all a mock run needs. Left unset, it selects isolate on Linux; on isolate
-  in a container the in-process workers refuse to start unless
-  `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` names a directory mounted into every
-  container on the host that judges on isolate (`broccoli-isolate-suites`). A
-  submission reads `Judged` before its after-judging hooks run, so an e2e test
-  that counts or inspects what judging did, its hooks' effects included, waits
-  for `E2eTestApp::judging_idle`, which completes once every judging session and
-  contest submission call on the server has finalized and run its hooks;
-  `pause_worker` holds operations queued, and `reconcile_plugins` applies a
-  change another replica published.
+  (`broccoli-compare`, `broccoli-source-guard`) into `target/test-tools`
+  themselves (`common::test_util::platform_tools_build_dir`), so
+  `E2E_SANDBOX_BACKEND=mock` is all a mock run needs. Left unset, it selects
+  isolate on Linux; on isolate in a container the in-process workers refuse to
+  start unless `BROCCOLI__WORKER__BOX_ID_LOCK_DIR` names a directory mounted
+  into every container on the host that judges on isolate
+  (`broccoli-isolate-suites`). A submission reads `Judged` before its
+  after-judging hooks run, so an e2e test that counts or inspects what judging
+  did, its hooks' effects included, waits for `E2eTestApp::judging_idle`, which
+  completes once every judging session and contest submission call on the server
+  has finalized and run its hooks; `pause_worker` holds operations queued, and
+  `reconcile_plugins` applies a change another replica published.
 - Release shell tests (`release/test`, `release/*/test`) put `release/test/bin`
   first on `PATH`: its `docker` answers an image's `--node-id` question and
   passes everything else to the real engine.
