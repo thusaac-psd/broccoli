@@ -1,0 +1,122 @@
+import { useApiClient, usePluginApi } from '@broccoli/web-sdk/api';
+import { useCallback, useMemo, useRef } from 'react';
+
+import type { Shot, Show } from '../feed/types.ts';
+import type { Source } from './model.ts';
+
+const ROUTES = '/api/plugins/studio/contests';
+
+/** A move the console makes on the show. */
+export type Move =
+  | { kind: 'preview'; shot: Shot }
+  | { kind: 'take' }
+  | { kind: 'undo' }
+  | { kind: 'hold'; held: boolean };
+
+/** A move's outcome: the show after it, or `unknown` when the answer was lost. */
+export type Moved = { show: Show } | { unknown: true };
+
+/**
+ * The studio's routes for one contest, as the signed-in director: the
+ * moves, the show as staff read it, and its log.
+ */
+export function useStudioApi(contestId: number) {
+  const api = usePluginApi('studio');
+  return useMemo(() => {
+    const base = `${ROUTES}/${contestId}`;
+    const move = async (version: number, mv: Move): Promise<Moved> => {
+      const [path, body] =
+        mv.kind === 'preview'
+          ? ['preview', { version, shot: mv.shot }]
+          : mv.kind === 'hold'
+            ? ['hold', { version, held: mv.held }]
+            : [mv.kind, { version }];
+      const result = await api.post<Show>(`${base}/${path}`, body);
+      if (result.settled && result.data) return { show: result.data };
+      return { unknown: true };
+    };
+    return {
+      move,
+      show: () => api.get<Show>(`${base}/show`),
+      log: (limit = 50) =>
+        api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
+    };
+  }, [api, contestId]);
+}
+
+/** One move in the show's log. */
+export interface LogEntry {
+  id: number;
+  version: number;
+  action: string;
+  shot?: Shot | null;
+  held: boolean;
+  at_ms: number;
+  by: string;
+}
+
+/** The contest's broadcast sources and broadcast keys, through the host. */
+export function useBroadcastApi(contestId: number) {
+  const client = useApiClient();
+  return useMemo(
+    () => ({
+      sources: async (): Promise<Source[]> => {
+        const { data, error } = await client.GET(
+          '/contests/{id}/broadcast/sources',
+          { params: { path: { id: contestId } } },
+        );
+        if (error) throw error;
+        return data.sources as Source[];
+      },
+      makeKey: async (label: string): Promise<string> => {
+        const { data, error } = await client.POST(
+          '/contests/{id}/broadcast-keys',
+          { params: { path: { id: contestId } }, body: { label } },
+        );
+        if (error) throw error;
+        return data.key;
+      },
+    }),
+    [client, contestId],
+  );
+}
+
+/**
+ * Runs moves one at a time, in the order asked, each on the newest show the
+ * console knows: the feed's read (`latest`) or the answer to the move before
+ * it, which a move queued behind it must build on before React renders it.
+ * Two quick presses never race each other to the server. `onShow` hears
+ * every show a move answers.
+ */
+export function useMoveQueue(
+  move: (version: number, mv: Move) => Promise<Moved>,
+  latest: () => Show | null,
+  onShow: (show: Show) => void,
+) {
+  const tail = useRef<Promise<unknown>>(Promise.resolve());
+  const answered = useRef<Show | null>(null);
+  return useCallback(
+    (mv: Move): Promise<Moved> => {
+      const run = async () => {
+        const read = latest();
+        const last = answered.current;
+        const show = !read
+          ? last
+          : last && last.version > read.version
+            ? last
+            : read;
+        if (!show) throw new Error('no show');
+        const moved = await move(show.version, mv);
+        if ('show' in moved) {
+          answered.current = moved.show;
+          onShow(moved.show);
+        }
+        return moved;
+      };
+      const next = tail.current.then(run, run);
+      tail.current = next.catch(() => undefined);
+      return next;
+    },
+    [latest, move, onShow],
+  );
+}

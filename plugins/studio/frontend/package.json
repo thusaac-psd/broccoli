@@ -37,7 +37,10 @@
         "@broccoli/web-sdk/i18n",
         "@broccoli/web-sdk/live",
         "@broccoli/web-sdk/screen",
-        "@broccoli/web-sdk/utils"
+        "@broccoli/web-sdk/utils",
+        "@broccoli/web-sdk/auth",
+        "@broccoli/web-sdk/hooks",
+        "@broccoli/web-sdk/ui"
       ]
     }
   },
@@ -50,12 +53,16 @@
   "devDependencies": {
     "@fontsource/barlow-condensed": "5.3.1",
     "@fontsource/noto-sans-sc": "5.3.2",
+    "@tailwindcss/postcss": "catalog:",
+    "@tanstack/react-query": "catalog:",
     "@tsdown/css": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
+    "lucide-react": "^1.7.0",
     "postcss": "catalog:",
     "postcss-import": "catalog:",
     "react-router": "catalog:",
+    "tailwindcss": "catalog:",
     "tsdown": "catalog:",
     "typescript": "catalog:"
   }

@@ -129,7 +129,7 @@ export function show(
   return {
     version,
     program: { scene, params },
-    preview: null,
+    preview: { scene: 'blank', params: {} },
     previous: null,
     held: false,
     changed_at_ms: NOW,
