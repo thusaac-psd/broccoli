@@ -8,7 +8,8 @@ import {
 } from '@broccoli/web-sdk/submission';
 import { Button } from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
-import { useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 
 /** The outputs a test case's details show, in order. */
 const DETAIL_FIELDS = [
@@ -25,12 +26,15 @@ export function TestCaseRow({
   submissionId,
   judgementId,
   status,
+  note,
 }: {
   testCase: TestCaseResult;
   index: number;
   submissionId: number;
   judgementId?: number | null;
   status: ShownStatus;
+  /** A badge after the verdict, such as how it changed between versions. */
+  note?: ReactNode;
 }) {
   const { t } = useTranslation();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -44,49 +48,67 @@ export function TestCaseRow({
   const style = verdictStyle(testCase.verdict, status);
   const Icon = style.icon;
 
+  const toggle = () => setDetailsOpen((open) => !open);
+
   return (
-    <div className={cn('rounded-lg border', style.surface)}>
-      <div className="flex items-center justify-between p-3">
-        <div className="flex items-center gap-3">
-          <Icon className={cn('h-5 w-5', style.text)} />
-          <div>
-            <div className="font-medium">
-              {t('result.testCase', { id: String(index) })}
-            </div>
-            {/* The verdict in words: TLE and pending share an icon and differ
-                only by colour. */}
-            {testCase.verdict && (
-              <div className={cn('text-sm', style.text)}>
-                {getVerdictLabel(testCase.verdict, t)}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="text-right text-sm text-muted-foreground">
-          {testCase.time_used != null && (
-            <div>
-              {t('result.timeValue', { value: String(testCase.time_used) })}
-            </div>
+    <div className={style.surface}>
+      {/* The whole row toggles the details for a pointer; the chevron is the
+          control for keyboards and screen readers. */}
+      <div
+        className={cn(
+          'flex min-h-9 items-center gap-2 px-3 py-1 text-sm',
+          hasDetails && 'cursor-pointer',
+        )}
+        onClick={hasDetails ? toggle : undefined}
+      >
+        <Icon className={cn('h-4 w-4 shrink-0', style.text)} aria-hidden />
+        <span className="shrink-0 font-medium tabular-nums">
+          {t('result.testCase', { id: String(index) })}
+        </span>
+        {/* The verdict in words: TLE and pending share an icon and differ
+            only by colour. */}
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span className={cn('truncate', style.text)}>
+            {testCase.verdict && getVerdictLabel(testCase.verdict, t)}
+          </span>
+          {note}
+        </span>
+        <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+          {testCase.time_used != null &&
+            t('result.timeValue', { value: String(testCase.time_used) })}
+        </span>
+        <span className="w-20 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+          {testCase.memory_used != null &&
+            formatKibibytes(testCase.memory_used)}
+        </span>
+        <span className="flex w-7 shrink-0 justify-end">
+          {hasDetails && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7"
+              aria-label={t(
+                detailsOpen ? 'result.hideDetails' : 'result.showDetails',
+              )}
+              aria-expanded={detailsOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                toggle();
+              }}
+            >
+              <ChevronDown
+                className={cn(
+                  'h-4 w-4 transition-transform',
+                  detailsOpen && 'rotate-180',
+                )}
+              />
+            </Button>
           )}
-          {testCase.memory_used != null && (
-            <div>{formatKibibytes(testCase.memory_used)}</div>
-          )}
-        </div>
+        </span>
       </div>
-      {hasDetails && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="mx-3 mb-2"
-          aria-expanded={detailsOpen}
-          onClick={() => setDetailsOpen((open) => !open)}
-        >
-          {t(detailsOpen ? 'result.hideDetails' : 'result.showDetails')}
-        </Button>
-      )}
       {hasDetails && detailsOpen && (
-        <div className="px-3 pb-3 space-y-2">
+        <div className="space-y-2 px-3 pb-3">
           {DETAIL_FIELDS.map((field) => (
             <TestCaseOutput
               key={field}
