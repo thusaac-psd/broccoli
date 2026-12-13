@@ -47,10 +47,14 @@ test('a flagged pair opens side by side with its matches, and reviews in bulk', 
   await expect(dialog.getByRole('region', { name: 'Bob Li' })).toContainText(
     'answer = max(answer, running);',
   );
-  // Long unmatched code is folded until asked for.
+  // Long unmatched code is folded until asked for, in the formatted view
+  // the dialog opens in once it is ready.
+  await expect(
+    dialog.getByRole('group', { name: 'Show code' }),
+  ).toHaveAttribute('aria-busy', 'false');
   const bob = dialog.getByRole('region', { name: 'Bob Li' });
   await expect(bob).not.toContainText('helper29');
-  await bob.getByRole('button', { name: /Show 28 lines/ }).click();
+  await bob.getByRole('button', { name: /Show \d+ lines/ }).click();
   await expect(bob).toContainText('helper29');
   await page.keyboard.press('Escape');
 

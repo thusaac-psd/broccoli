@@ -41,6 +41,7 @@ export function SourceViewToggle({
     <div
       role="group"
       aria-label={t('sourceView.label')}
+      aria-busy={busy}
       className={cn(
         'inline-flex items-center gap-0.5 rounded-md border bg-muted/40 p-0.5',
         className,
