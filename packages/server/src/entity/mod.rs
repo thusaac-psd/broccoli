@@ -4,6 +4,7 @@ pub mod alert_channel;
 pub mod alert_delivery;
 pub mod auth_session;
 pub mod broadcast_key;
+pub mod broadcast_source;
 pub mod clarification;
 pub mod clarification_reply;
 pub mod clarification_template;

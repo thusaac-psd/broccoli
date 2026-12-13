@@ -13,7 +13,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0055_clarification_pin"
+        "m0056_clarification_pin"
     }
 }
 

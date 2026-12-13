@@ -6,6 +6,9 @@ pub mod feedback;
 pub mod judge;
 pub mod persist;
 pub mod refusal;
+// The run feed's rule is pure and tested natively; its handler is wasm32 only.
+#[cfg(any(target_arch = "wasm32", test))]
+pub mod runs;
 pub mod score;
 pub mod scoreboard;
 pub mod scoring;
@@ -196,6 +199,22 @@ pub fn api_token_status(input: String) -> FnResult<String> {
 #[plugin_fn]
 pub fn announce_board(input: String) -> FnResult<String> {
     Ok(Host::new().live.announce_after_judging(&input, "board")?)
+}
+
+/// Tells the contest's pages, as each submission arrives, that the board may
+/// have changed (`ioi.board`): the run feed shows a new run, pending.
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn announce_submission(input: String) -> FnResult<String> {
+    Ok(Host::new()
+        .live
+        .announce_after_submission(&input, "board")?)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_runs(input: String) -> FnResult<String> {
+    run_api_handler(&input, runs::handle_runs)
 }
 
 #[cfg(target_arch = "wasm32")]

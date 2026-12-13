@@ -32,7 +32,7 @@ use broccoli_server_sdk::contest::{instant_ms_sql, standing_result};
 // Used by `scoreboard_entries_tied` (wasm32+test) and the wasm32-only cell
 // loaders below; gate broadly enough to cover both.
 #[cfg(any(target_arch = "wasm32", test))]
-const SCORE_EPSILON: f64 = 1e-9;
+pub(crate) const SCORE_EPSILON: f64 = 1e-9;
 
 // Called from the wasm32-gated `api.rs` scoreboard handler AND directly by
 // the #[cfg(test)] unit tests below; gate the same way.
@@ -45,6 +45,43 @@ pub(crate) fn full_scoreboard_visible_for_phase(
     can_view_all
         || phase == "after"
         || (phase == "during" && scoreboard_visibility == ScoreboardVisibility::AllContestViewers)
+}
+
+/// What a viewer's scoreboard shows them: every participant's row or only
+/// their own (`full`), and the feedback level its scores are shown at
+/// (`level`). The one rule the board and the run feed read, so the feed never
+/// shows a score the board withholds from the same viewer.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BoardView {
+    pub(crate) full: bool,
+    pub(crate) level: crate::config::FeedbackLevel,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl BoardView {
+    /// The board a viewer reads in `phase`: staff read every row and every
+    /// score; anyone else reads every row once the contest has ended, or
+    /// during it when the contest shows its board to every viewer
+    /// ([`full_scoreboard_visible_for_phase`]), at the contest's feedback
+    /// level until it ends (`FeedbackLevel::for_scores`).
+    pub(crate) fn for_viewer(
+        phase: &str,
+        staff: bool,
+        scoreboard_visibility: ScoreboardVisibility,
+        feedback_level: crate::config::FeedbackLevel,
+    ) -> Self {
+        BoardView {
+            full: full_scoreboard_visible_for_phase(phase, staff, scoreboard_visibility),
+            level: feedback_level.for_scores(staff, phase),
+        }
+    }
+
+    /// Whether the board shows each problem's score: a row's total alone
+    /// (`total_only`), or none (`none`), tells no problem's.
+    pub(crate) fn shows_problem_scores(self) -> bool {
+        self.level.shows_subtask_scores()
+    }
 }
 
 // Called from the wasm32-gated `api.rs` scoreboard handler AND directly by the
@@ -221,6 +258,53 @@ struct ScoreboardRatiosRow {
     created_ms: i64,
 }
 
+/// The runs a cell of the board reads under scoring `mode`: the FROM and
+/// WHERE of a query over submission `s`, its current judgement `sj` and the
+/// case ratios `cr` that judgement stored, every condition but which cells.
+/// The caller appends `AND` conditions that choose the cells. Only a
+/// standing result counts (`standing_result`): one in flight, or a system
+/// error the retry may still take back, would read as 0. The board's
+/// loaders and the run feed both read cells through it, so the feed counts
+/// exactly the runs the board does.
+///
+/// - Best submission: judgements of the submission's current epoch that
+///   hold a score.
+/// - Best tokened or last: judgements of the current epoch.
+/// - Sum of best subtasks: judgements whose attempt stored case ratios
+///   (`JOIN_JUDGED_RATIOS`, keyed by the judgement's epoch).
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn counted_runs_sql(mode: ScoringMode) -> String {
+    let standing = standing_result("s");
+    match mode {
+        ScoringMode::MaxSubmission => format!(
+            "submission s \
+             JOIN submission_judgement sj \
+               ON sj.submission_id = s.id \
+              AND sj.is_current = TRUE \
+              AND sj.judge_epoch = s.judge_epoch \
+             LEFT {JOIN_JUDGED_RATIOS} \
+             WHERE sj.score IS NOT NULL AND {standing}"
+        ),
+        ScoringMode::BestTokenedOrLast => format!(
+            "submission s \
+             JOIN submission_judgement sj \
+               ON sj.submission_id = s.id \
+              AND sj.is_current = TRUE \
+              AND sj.judge_epoch = s.judge_epoch \
+             LEFT {JOIN_JUDGED_RATIOS} \
+             WHERE {standing}"
+        ),
+        ScoringMode::SumBestSubtask => format!(
+            "submission s \
+             JOIN submission_judgement sj \
+               ON sj.submission_id = s.id \
+              AND sj.is_current = TRUE \
+             {JOIN_JUDGED_RATIOS} \
+             WHERE {standing}"
+        ),
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 fn load_max_submission_scoreboard_cells(
     host: &Host,
@@ -242,17 +326,10 @@ fn load_max_submission_scoreboard_cells(
              SELECT s.user_id, s.problem_id, sj.score as score, \
                     {created} as created_ms, \
                     {JUDGED_MAX_SCORE} as max_score, s.id \
-             FROM submission s \
-             JOIN submission_judgement sj \
-               ON sj.submission_id = s.id \
-              AND sj.is_current = TRUE \
-              AND sj.judge_epoch = s.judge_epoch \
-             LEFT {JOIN_JUDGED_RATIOS} \
-             WHERE s.contest_id = {} \
+             FROM {counted} \
+               AND s.contest_id = {} \
                AND s.user_id IN ({}) \
                AND s.problem_id IN ({}) \
-               AND sj.score IS NOT NULL \
-               AND {standing} \
          ), maxes AS ( \
              SELECT user_id, problem_id, MAX(score) as score \
              FROM scored \
@@ -271,7 +348,7 @@ fn load_max_submission_scoreboard_cells(
         user_placeholders.join(","),
         problem_placeholders.join(","),
         eps = score_epsilon_placeholder,
-        standing = standing_result("s"),
+        counted = counted_runs_sql(ScoringMode::MaxSubmission),
         created = instant_ms_sql("s.created_at"),
     );
     let rows: Vec<MaxSubmissionScoreboardRow> = host.db.query_with_args(&sql, &p.into_args())?;
@@ -293,17 +370,15 @@ fn load_max_submission_scoreboard_cells(
         .collect())
 }
 
+/// The submissions `user_ids` spent a token on in the contest, sorted, and
+/// the contestants whose token record does not decode (the plugin log names
+/// it): the board decides no cell of theirs.
 #[cfg(target_arch = "wasm32")]
-fn load_best_tokened_or_last_scoreboard_cells(
+pub(crate) fn load_tokened(
     host: &Host,
     contest_id: i32,
     user_ids: &[i32],
-    problem_ids: &[i32],
-) -> Result<ScoreboardCells, SdkError> {
-    if user_ids.is_empty() || problem_ids.is_empty() {
-        return Ok(ScoreboardCells::default());
-    }
-
+) -> Result<(Vec<i32>, BTreeSet<i32>), SdkError> {
     let token_keys: Vec<String> = user_ids
         .iter()
         .map(|user_id| format!("tokens:{contest_id}:{user_id}"))
@@ -321,6 +396,21 @@ fn load_best_tokened_or_last_scoreboard_cells(
     }
     tokened_submission_ids.sort_unstable();
     tokened_submission_ids.dedup();
+    Ok((tokened_submission_ids, undecided))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_best_tokened_or_last_scoreboard_cells(
+    host: &Host,
+    contest_id: i32,
+    user_ids: &[i32],
+    problem_ids: &[i32],
+) -> Result<ScoreboardCells, SdkError> {
+    if user_ids.is_empty() || problem_ids.is_empty() {
+        return Ok(ScoreboardCells::default());
+    }
+
+    let (tokened_submission_ids, undecided) = load_tokened(host, contest_id, user_ids)?;
 
     let mut p = Params::new();
     let contest_placeholder = p.bind(contest_id);
@@ -338,21 +428,15 @@ fn load_best_tokened_or_last_scoreboard_cells(
                 COALESCE(sj.score, 0.0) as score, \
                 {created} as created_ms, \
                 {JUDGED_MAX_SCORE} as max_score \
-         FROM submission s \
-         JOIN submission_judgement sj \
-           ON sj.submission_id = s.id \
-          AND sj.is_current = TRUE \
-          AND sj.judge_epoch = s.judge_epoch \
-         LEFT {JOIN_JUDGED_RATIOS} \
-         WHERE s.contest_id = {} \
+         FROM {counted} \
+           AND s.contest_id = {} \
            AND s.user_id IN ({}) \
            AND s.problem_id IN ({}) \
-           AND {standing} \
          ORDER BY s.user_id, s.problem_id, s.created_at DESC, s.id DESC",
         contest_placeholder,
         user_placeholders.join(","),
         problem_placeholders.join(","),
-        standing = standing_result("s"),
+        counted = counted_runs_sql(ScoringMode::BestTokenedOrLast),
         created = instant_ms_sql("s.created_at"),
     );
     let last_rows: Vec<ScoreboardSubmissionRow> = host.db.query_with_args(&sql, &p.into_args())?;
@@ -375,22 +459,16 @@ fn load_best_tokened_or_last_scoreboard_cells(
                     COALESCE(sj.score, 0.0) as score, \
                     {created} as created_ms, \
                     {JUDGED_MAX_SCORE} as max_score \
-             FROM submission s \
-             JOIN submission_judgement sj \
-               ON sj.submission_id = s.id \
-              AND sj.is_current = TRUE \
-              AND sj.judge_epoch = s.judge_epoch \
-             LEFT {JOIN_JUDGED_RATIOS} \
-             WHERE s.contest_id = {} \
+             FROM {counted} \
+               AND s.contest_id = {} \
                AND s.user_id IN ({}) \
                AND s.problem_id IN ({}) \
-               AND s.id IN ({}) \
-               AND {standing}",
+               AND s.id IN ({})",
             contest_placeholder,
             user_placeholders.join(","),
             problem_placeholders.join(","),
             tokened_placeholders.join(","),
-            standing = standing_result("s"),
+            counted = counted_runs_sql(ScoringMode::BestTokenedOrLast),
             created = instant_ms_sql("s.created_at"),
         );
         host.db
@@ -478,18 +556,15 @@ fn load_sum_best_subtask_scoreboard_cells(
     let sql = format!(
         "SELECT s.user_id, s.problem_id, cr.ratios, \
                 {created} as created_ms \
-         FROM submission s \
-         JOIN submission_judgement sj ON sj.submission_id = s.id \
-         {JOIN_JUDGED_RATIOS} \
-         WHERE s.contest_id = {} \
+         FROM {counted} \
+           AND s.contest_id = {} \
            AND s.user_id IN ({}) \
            AND s.problem_id IN ({}) \
-           AND sj.is_current = TRUE AND {standing} \
          ORDER BY s.created_at ASC",
         contest_placeholder,
         user_placeholders.join(","),
         problem_placeholders.join(","),
-        standing = standing_result("s"),
+        counted = counted_runs_sql(ScoringMode::SumBestSubtask),
         created = instant_ms_sql("s.created_at"),
     );
     let rows: Vec<ScoreboardRatiosRow> = host.db.query_with_args(&sql, &p.into_args())?;

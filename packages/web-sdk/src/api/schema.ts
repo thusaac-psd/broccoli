@@ -1345,6 +1345,66 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast/heartbeat': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Report a broadcast source's state
+     * @description An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). Only a key of this contest is taken; a user's token is not.
+     */
+    post: operations['reportBroadcastHeartbeat'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's broadcast sources
+     * @description Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.
+     */
+    get: operations['listBroadcastSources'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast/sources/{source}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Forget a broadcast source
+     * @description Removes a source from the list, such as an overlay no longer used. A source that reports again is listed again. Requires `contest:manage`.
+     */
+    delete: operations['forgetBroadcastSource'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications': {
     parameters: {
       query?: never;
@@ -4123,6 +4183,39 @@ export interface components {
        */
       size: number;
     };
+    /** @description What a broadcast source reports, every few seconds, with its broadcast key. */
+    BroadcastHeartbeatRequest: {
+      /**
+       * Format: int64
+       * @description How old the newest contest data it shows is, in milliseconds.
+       */
+      data_age_ms?: number | null;
+      /**
+       * @description What it is: 1 to 20 of `a-z`, `0-9`, `_` and `-`.
+       * @example overlay
+       */
+      kind: string;
+      /** @description The release it loaded; at most 64 characters. */
+      release?: string;
+      /**
+       * Format: int64
+       * @description The show state version it follows, so the console can tell a source
+       *     that has not caught up with the last Take.
+       */
+      show_version?: number | null;
+      /**
+       * @description What it shows now, in its own words; at most 200 characters.
+       * @example board
+       */
+      showing?: string;
+      /**
+       * @description The page's own name for itself, unique in the contest and the same
+       *     across reloads, so a reloaded overlay keeps its row: 1 to 64 of
+       *     letters, digits, `.`, `_`, `:`, `@` and `-`.
+       * @example program@obs-main
+       */
+      source: string;
+    };
     BroadcastKeyListResponse: {
       /** @description Every key of the contest, newest first, revoked ones included. */
       keys: components['schemas']['BroadcastKeyResponse'][];
@@ -4157,6 +4250,43 @@ export interface components {
        * @description When it was revoked; a revoked key reads nothing.
        */
       revoked_at?: string | null;
+    };
+    /**
+     * @description How a source stands by its reports alone. A source that reports on time
+     *     with fresh data but follows an older show version than the show's is
+     *     still `live` here: the console compares `show_version` with the show's
+     *     own version, which the host does not hold.
+     * @enum {string}
+     */
+    BroadcastSourceHealth: 'live' | 'behind' | 'silent';
+    BroadcastSourceListResponse: {
+      /** @description Every source that has reported, by name. */
+      sources: components['schemas']['BroadcastSourceResponse'][];
+    };
+    /** @description One source as it last reported. */
+    BroadcastSourceResponse: {
+      /** @description The address it reports from, when the server could tell it. */
+      address?: string | null;
+      /** Format: int32 */
+      data_age_ms?: number | null;
+      /** Format: date-time */
+      first_seen_at: string;
+      health: components['schemas']['BroadcastSourceHealth'];
+      /**
+       * @description The label of the key it reports with.
+       * @example OBS, production desk
+       */
+      key_label: string;
+      /** @example overlay */
+      kind: string;
+      /** Format: date-time */
+      last_seen_at: string;
+      release: string;
+      /** Format: int64 */
+      show_version?: number | null;
+      showing: string;
+      /** @example program@obs-main */
+      source: string;
     };
     /** @description The problems to add to a contest, in the order to add them. */
     BulkAddContestProblemsRequest: {
@@ -13574,6 +13704,167 @@ export interface operations {
         };
       };
       /** @description Contest or key not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  reportBroadcastHeartbeat: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A broadcast key of the contest */
+        'X-Broadcast-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BroadcastHeartbeatRequest'];
+      };
+    };
+    responses: {
+      /** @description Recorded */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A field is missing, malformed or too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No key, or an invalid or revoked one (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The key is another contest's (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A new source past the contest's 500 (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listBroadcastSources: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's sources */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastSourceListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  forgetBroadcastSource: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The source's name */
+        source: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Forgotten */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or source not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

@@ -1,0 +1,189 @@
+//! HTTP handler logic. The `#[plugin_fn]` wrappers in `lib.rs` adapt these
+//! to the WASM ABI.
+
+use broccoli_server_sdk::prelude::*;
+use broccoli_server_sdk::types::host_io::LiveAudience;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::refusal::Refusal;
+use crate::show::{self, Move, Shot};
+use crate::store::{self, Mover, Stored};
+
+/// The live topic a move of what is on air announces (take, undo, hold):
+/// pages hear `studio.show`.
+pub const ON_AIR_TOPIC: &str = "show";
+
+/// The live topic a change of preview announces: `studio.preview`. Apart
+/// from [`ON_AIR_TOPIC`], so a take right after a preview is not held back
+/// behind it (the host sends an identical event at most every 250 ms).
+pub const PREVIEW_TOPIC: &str = "preview";
+
+/// How many moves the log answers at most.
+pub const LOG_MAX: i64 = 500;
+
+fn ok(body: serde_json::Value) -> Result<PluginHttpResponse, ApiError> {
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(body),
+        per_viewer: false,
+    })
+}
+
+fn parse_body<T: DeserializeOwned>(req: &PluginHttpRequest) -> Result<T, ApiError> {
+    let value = req.body.clone().ok_or_else(|| {
+        PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, "Missing request body")
+    })?;
+    serde_json::from_value(value).map_err(|e| {
+        PluginHttpResponse::refuse(
+            400,
+            Refusal::InvalidRequestBody,
+            format!("Invalid request body: {e}"),
+        )
+        .into()
+    })
+}
+
+fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {
+    Ok(req.contest().map_err(ApiError::internal)?.id)
+}
+
+/// The show as a viewer reads it: who moved it last for staff only.
+fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError> {
+    let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
+    if !staff && let Some(object) = value.as_object_mut() {
+        object.remove("changed_by");
+    }
+    Ok(value)
+}
+
+/// The show, for a broadcast key or the contest's staff only. Preview and
+/// a shot's params are typed by a director who sees the live results (a
+/// medal card readied during the freeze), so no contestant or spectator reads
+/// them; overlays read the show with the key.
+pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let staff = req.is_staff();
+    if !info.broadcast && !staff {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::ShowHidden,
+            "The show is read with a broadcast key, or by the contest's staff",
+        )
+        .into());
+    }
+    let stored = store::read(host, info.id)?;
+    ok(show_body(stored, staff)?)
+}
+
+#[derive(Deserialize)]
+struct Versioned {
+    /// The show version the console read.
+    version: i64,
+}
+
+#[derive(Deserialize)]
+struct PreviewRequest {
+    version: i64,
+    shot: Shot,
+}
+
+#[derive(Deserialize)]
+struct HoldRequest {
+    version: i64,
+    held: bool,
+}
+
+enum MoveKind {
+    Preview,
+    OnAir,
+}
+
+/// Makes `mv` on the show read at `expected`, tells the contest's pages, and
+/// answers the show after it.
+fn moved(
+    host: &Host,
+    req: &PluginHttpRequest,
+    expected: i64,
+    mv: Move,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let mv_kind = if matches!(mv, Move::Preview(_)) {
+        MoveKind::Preview
+    } else {
+        MoveKind::OnAir
+    };
+    let name = req.auth.as_ref().map_or("", |a| a.username.as_str());
+    let by = Mover {
+        user_id: req.user_id(),
+        name,
+    };
+    let decided = store::make_move(host, contest_id, &mv.clone(), by, |current| {
+        show::apply(current, expected, mv)
+    })?;
+    let stored = decided.map_err(|(code, message)| {
+        let status = if code == Refusal::ShowChanged {
+            409
+        } else {
+            400
+        };
+        let mut refusal = PluginHttpResponse::refuse(status, code, message);
+        match code {
+            Refusal::InvalidScene => refusal = refusal.detail("max", show::SCENE_MAX as i64),
+            Refusal::InvalidParams => {
+                refusal = refusal.detail("max", show::PARAMS_MAX_BYTES as i64)
+            }
+            _ => {}
+        }
+        ApiError::from(refusal)
+    })?;
+    // The move stands whether or not the hint goes out: overlays also poll.
+    // A broadcast key's stream hears only what the whole contest hears, so
+    // the hint goes to the whole contest: every contestant page hears a
+    // content-free `studio.*` it does not follow, and reads nothing for it
+    // (the show answers keys and staff only).
+    let topic = match mv_kind {
+        MoveKind::Preview => PREVIEW_TOPIC,
+        MoveKind::OnAir => ON_AIR_TOPIC,
+    };
+    if let Err(error) = host.live.publish(contest_id, topic, LiveAudience::Contest) {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the show's move: {error}"));
+    }
+    ok(show_body(stored, true)?)
+}
+
+pub fn handle_preview(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: PreviewRequest = parse_body(req)?;
+    moved(host, req, body.version, Move::Preview(body.shot))
+}
+
+pub fn handle_take(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let body: Versioned = parse_body(req)?;
+    moved(host, req, body.version, Move::Take)
+}
+
+pub fn handle_undo(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let body: Versioned = parse_body(req)?;
+    moved(host, req, body.version, Move::Undo)
+}
+
+pub fn handle_hold(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let body: HoldRequest = parse_body(req)?;
+    moved(host, req, body.version, Move::Hold(body.held))
+}
+
+pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let limit = req
+        .query
+        .get("limit")
+        .and_then(|l| l.parse::<i64>().ok())
+        .unwrap_or(100)
+        .clamp(1, LOG_MAX);
+    let entries = store::log(host, contest_id(req)?, limit)?;
+    ok(serde_json::json!({ "entries": entries }))
+}
