@@ -29,6 +29,7 @@ pub mod plugin_route_access;
 pub mod plugin_storage;
 pub mod privileges;
 pub mod problem_package;
+pub mod read_snapshot;
 pub(crate) mod readiness;
 pub mod registration;
 pub mod shared_reads;
