@@ -607,6 +607,25 @@ async fn contestants_who_hand_in_a_reference_solution_match_it() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["data"]["added"], 2);
 
+    // The same file uploaded again, and a copy within one upload, add nothing.
+    let res = app
+        .post_with_token(
+            &url("references"),
+            &json!({ "references": [
+                { "problem_id": s.problem_id, "language": "cpp",
+                  "label": "uploaded again", "source": CPP_ORIGINAL },
+                { "problem_id": s.problem_id, "language": "cpp",
+                  "label": "new", "source": "int main() { return 0; }\n" },
+                { "problem_id": s.problem_id, "language": "cpp",
+                  "label": "new, twice", "source": "int main() { return 0; }\n" },
+            ] }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["added"], 1, "{}", res.text);
+    assert_eq!(res.body["data"]["skipped"], 2, "{}", res.text);
+
     let res = app
         .get_with_token(
             &url(&format!("references?problem_id={}", s.problem_id)),
@@ -615,7 +634,7 @@ async fn contestants_who_hand_in_a_reference_solution_match_it() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let references = res.body["data"].as_array().unwrap().clone();
-    assert_eq!(references.len(), 2, "{}", res.text);
+    assert_eq!(references.len(), 3, "{}", res.text);
     assert!(references[0]["lines"].as_i64().unwrap() > 17);
     assert!(
         references[0].get("source").is_none(),
@@ -626,7 +645,7 @@ async fn contestants_who_hand_in_a_reference_solution_match_it() {
         .await;
     let overview = checks_finished(&app, s.contest_id, &s.admin).await;
     let problem = &overview["problems"][0];
-    assert_eq!(problem["reference_count"], 2, "{overview}");
+    assert_eq!(problem["reference_count"], 3, "{overview}");
     assert_eq!(problem["reference_flagged"], 2, "{overview}");
     // References never pair with each other or count as contestants.
     assert_eq!(problem["submissions"], 4);
@@ -696,7 +715,7 @@ async fn contestants_who_hand_in_a_reference_solution_match_it() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["data"]["deleted"], 2);
+    assert_eq!(res.body["data"]["deleted"], 3);
     let res = app
         .get_with_token(&url(&format!("reference-matches/{match_id}")), &s.admin)
         .await;

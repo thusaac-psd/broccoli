@@ -337,8 +337,8 @@ struct AddReferencesRequest {
     references: Vec<NewReference>,
 }
 
-/// Add references to the contest's problems. They count from the next check
-/// of each problem.
+/// Add references to the contest's problems, skipping any already held.
+/// They count from the next check of each problem.
 pub fn handle_add_references(
     host: &Host,
     req: &PluginHttpRequest,
@@ -377,7 +377,8 @@ pub fn handle_add_references(
         .into());
     }
     let added = references::add(host, contest_id, &body.references, req.user_id())?;
-    ok(serde_json::json!({ "data": { "added": added } }))
+    let skipped = body.references.len() as u64 - added;
+    ok(serde_json::json!({ "data": { "added": added, "skipped": skipped } }))
 }
 
 #[derive(Debug, Deserialize)]

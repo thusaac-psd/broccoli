@@ -56,41 +56,69 @@ pub fn invalid_reason(reference: &NewReference) -> Option<&'static str> {
     None
 }
 
+/// The rows of `references` not already stored: one of each language and
+/// source per problem, leaving out any the problem already holds. A
+/// reference uploaded twice, or written twice by the same model, is one
+/// reference.
+fn fresh_sql(
+    p: &mut Params,
+    contest_id: i32,
+    references: &[NewReference],
+) -> Result<String, SdkError> {
+    Ok(format!(
+        "SELECT DISTINCT ON (x.problem_id, x.language, x.source) \
+           x.problem_id, x.language, x.label, x.source, x.n \
+         FROM ROWS FROM (jsonb_to_recordset({rows}::jsonb) \
+           AS (problem_id int, language text, label text, source text)) \
+           WITH ORDINALITY AS x(problem_id, language, label, source, n) \
+         WHERE NOT EXISTS (SELECT 1 FROM dolos_reference r WHERE r.contest_id = {c} \
+           AND r.problem_id = x.problem_id AND r.language = x.language AND r.source = x.source) \
+         ORDER BY x.problem_id, x.language, x.source, x.n",
+        rows = p.bind(serde_json::to_value(references)?),
+        c = p.bind(contest_id),
+    ))
+}
+
 #[derive(Deserialize)]
 struct CountRow {
     count: i64,
 }
 
-/// How many references a problem would hold after adding `adding`, for each
-/// problem that would pass [`MAX_PER_PROBLEM`].
+#[derive(Deserialize)]
+struct OverRow {
+    problem_id: i32,
+}
+
+/// A problem that would hold more than [`MAX_PER_PROBLEM`] references once
+/// the new ones among `adding` are stored, if any.
 pub fn over_limit(
     host: &Host,
     contest_id: i32,
     adding: &[NewReference],
 ) -> Result<Option<i32>, SdkError> {
-    let mut per_problem: std::collections::BTreeMap<i32, i64> = Default::default();
-    for r in adding {
-        *per_problem.entry(r.problem_id).or_default() += 1;
+    if adding.is_empty() {
+        return Ok(None);
     }
-    for (problem, added) in per_problem {
-        let mut p = Params::new();
-        let sql = format!(
-            "SELECT COUNT(*) AS count FROM dolos_reference WHERE contest_id = {} AND problem_id = {}",
-            p.bind(contest_id),
-            p.bind(problem),
-        );
-        let held = host
-            .db
-            .query_one_with_args::<CountRow>(&sql, &p.into_args())?
-            .map_or(0, |r| r.count);
-        if held + added > MAX_PER_PROBLEM {
-            return Ok(Some(problem));
-        }
-    }
-    Ok(None)
+    let mut p = Params::new();
+    let fresh = fresh_sql(&mut p, contest_id, adding)?;
+    let sql = format!(
+        "WITH fresh AS ({fresh}), added AS ( \
+           SELECT problem_id, COUNT(*) AS n FROM fresh GROUP BY problem_id) \
+         SELECT a.problem_id FROM added a \
+         WHERE a.n + (SELECT COUNT(*) FROM dolos_reference r \
+           WHERE r.contest_id = {c} AND r.problem_id = a.problem_id) > {max} \
+         ORDER BY a.problem_id LIMIT 1",
+        c = p.bind(contest_id),
+        max = p.bind(MAX_PER_PROBLEM),
+    );
+    Ok(host
+        .db
+        .query_one_with_args::<OverRow>(&sql, &p.into_args())?
+        .map(|r| r.problem_id))
 }
 
-/// Store `references`, all of the contest's problems. Returns how many.
+/// Store those of `references` the contest does not hold yet, all of the
+/// contest's problems. Returns how many were stored.
 pub fn add(
     host: &Host,
     contest_id: i32,
@@ -101,14 +129,13 @@ pub fn add(
         return Ok(0);
     }
     let mut p = Params::new();
+    let fresh = fresh_sql(&mut p, contest_id, references)?;
     let sql = format!(
         "INSERT INTO dolos_reference (contest_id, problem_id, language, label, source, added_by) \
-         SELECT {c}, x.problem_id, x.language, x.label, x.source, {by}::int \
-         FROM jsonb_to_recordset({rows}::jsonb) AS x(problem_id int, language text, label text, \
-           source text)",
+         SELECT {c}, f.problem_id, f.language, f.label, f.source, {by}::int \
+         FROM ({fresh}) f ORDER BY f.n",
         c = p.bind(contest_id),
         by = p.bind(added_by),
-        rows = p.bind(serde_json::to_value(references)?),
     );
     host.db.execute_with_args(&sql, &p.into_args())
 }
