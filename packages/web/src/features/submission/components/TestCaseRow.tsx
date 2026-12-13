@@ -53,8 +53,8 @@ export function TestCaseRow({
             <div className="font-medium">
               {t('result.testCase', { id: String(index) })}
             </div>
-            {/* The verdict in words: TLE, MLE and pending share an icon and
-                differ only by colour. */}
+            {/* The verdict in words: TLE and pending share an icon and differ
+                only by colour. */}
             {testCase.verdict && (
               <div className={cn('text-sm', style.text)}>
                 {getVerdictLabel(testCase.verdict, t)}
