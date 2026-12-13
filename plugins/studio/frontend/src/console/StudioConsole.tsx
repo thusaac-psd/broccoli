@@ -38,6 +38,7 @@ import {
 } from './api.ts';
 import { Composer, CONSOLE_SCENES } from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
+import { consoleKeyLabel } from './key-label.ts';
 import {
   bySeverity,
   cleanParams,
@@ -80,8 +81,12 @@ function ConsoleKeyGate({ contestId }: { contestId: number }) {
   const { user } = useAuth();
   const errorMessage = useErrorMessage();
   const broadcast = useBroadcastApi(contestId);
-  const label = t('studio.console.keyLabel', { name: user?.username ?? '' });
-  const { key, renew } = useConsoleKey(contestId, label, broadcast.makeKey);
+  const label = consoleKeyLabel(user?.username ?? '');
+  const { key, renew, retry } = useConsoleKey(
+    contestId,
+    label,
+    broadcast.makeKey,
+  );
 
   return (
     <PageLayout
@@ -99,9 +104,10 @@ function ConsoleKeyGate({ contestId }: { contestId: number }) {
       {key.state === 'ready' ? (
         <Desk contestId={contestId} consoleKey={key.key} renewKey={renew} />
       ) : key.state === 'failed' ? (
-        <EmptyState>
-          {errorMessage(key.error, t('studio.console.keyFailed'))}
-        </EmptyState>
+        <KeyFailed
+          message={errorMessage(key.error, t('studio.console.keyFailed'))}
+          onRetry={retry}
+        />
       ) : (
         <EmptyState>{t('studio.console.connecting')}</EmptyState>
       )}
@@ -512,6 +518,29 @@ function Desk({
           </TabsContent>
         </Tabs>
       </div>
+    </div>
+  );
+}
+
+/** The console's key could not be made: why, and a way to try again. */
+export function KeyFailed({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="flex flex-col items-start gap-2 rounded-md border px-3 py-2 text-sm"
+      role="alert"
+      data-testid="console-key-failed"
+    >
+      <span>{message}</span>
+      <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+        {t('studio.console.retry')}
+      </Button>
     </div>
   );
 }

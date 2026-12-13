@@ -16,7 +16,8 @@ import { ShotFrame, shotName } from './ShotFrame.tsx';
  * broadcast's video at 1920×1080 with a transparent background. OBS opens
  * it as a browser source at `/screen/contests/{id}/program#key=bk_…`;
  * `#lang=` picks its language, `#source=` names it in the studio's list of
- * sources, and `#check` shows what it found instead of the show.
+ * sources, and `#check` shows what it found instead of the show, reporting
+ * itself as a check card so it never stands in for a program overlay.
  */
 export function ProgramScreen() {
   // The host matches the page by its pattern but passes no params: the
@@ -49,17 +50,19 @@ export function ProgramScreen() {
   };
   const { board, runs } = pinned.current;
 
-  const showing = fontsReady ? shotName(shot) : 'loading';
+  const checking = params.has('check');
+  const showing = checking ? 'check' : fontsReady ? shotName(shot) : 'loading';
   useHeartbeat({
     contestId,
     key,
-    source: params.get('source')?.trim() || 'program',
+    kind: checking ? 'check' : 'overlay',
+    source: params.get('source')?.trim() || (checking ? 'check' : 'program'),
     showing,
     showVersion: feed.show.data?.version ?? null,
     dataAgeMs: () => dataAgeMs(feed, performance.now()),
   });
 
-  if (params.has('check')) {
+  if (checking) {
     return (
       <div className="bc-screen">
         <Check contestId={contestId} hasKey={key !== null} feed={feed} />

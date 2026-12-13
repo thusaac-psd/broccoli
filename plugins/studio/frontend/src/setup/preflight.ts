@@ -15,11 +15,21 @@ export interface Check {
     | 'release'
     | 'boardFeed'
     | 'boardTeams'
+    | 'runFeed'
     | 'onAir';
   state: CheckState;
+  /** Which of the line's fixes applies, when it has more than one. */
+  reason?: string;
   /** Values the line's text names. */
   values?: Record<string, string | number>;
 }
+
+/**
+ * How a read with the broadcast key stands: null while not answered yet,
+ * `{ failed }` with the status while it fails (0 when no server answered),
+ * or what it read.
+ */
+export type Read<T> = null | { failed: number } | { data: T };
 
 export interface PreflightInput {
   /** Keys that are live and not a console's own. */
@@ -28,12 +38,31 @@ export interface PreflightInput {
   sources: { standing: Standing; release: string }[] | null;
   /** The release this page loaded: what a fresh overlay loads. */
   release: string;
-  /**
-   * How the board reads with a broadcast key: `missing` when the contest
-   * type serves no board feed, null while not read.
-   */
-  board: { teams: number; full: boolean } | 'missing' | null;
-  show: Show | null;
+  board: Read<{ teams: number; full: boolean }>;
+  /** Whether the run feed reads; a contest type may serve none. */
+  runs: Read<unknown>;
+  show: Read<Show>;
+}
+
+/** A feed line: unknown while reading, its failure, or ok. A 404 is the
+    contest type serving no such feed, which `missing` rates. */
+function feedLine(
+  id: 'boardFeed' | 'runFeed',
+  read: Read<unknown>,
+  missing: CheckState,
+): Check {
+  if (read === null) return { id, state: 'unknown' };
+  if ('failed' in read) {
+    return read.failed === 404
+      ? { id, state: missing, reason: 'missing' }
+      : {
+          id,
+          state: 'fail',
+          reason: 'failed',
+          values: { status: read.failed },
+        };
+  }
+  return { id, state: 'ok' };
 }
 
 export function preflight(input: PreflightInput): Check[] {
@@ -71,28 +100,46 @@ export function preflight(input: PreflightInput): Check[] {
     });
   }
 
-  if (input.board === null) {
-    checks.push({ id: 'boardFeed', state: 'unknown' });
-  } else if (input.board === 'missing') {
-    checks.push({ id: 'boardFeed', state: 'fail' });
-  } else {
-    checks.push({ id: 'boardFeed', state: 'ok' });
-    checks.push({
-      id: 'boardTeams',
-      state: input.board.full && input.board.teams > 0 ? 'ok' : 'fail',
-      values: { count: input.board.teams },
-    });
+  checks.push(feedLine('boardFeed', input.board, 'fail'));
+  if (input.board !== null && 'data' in input.board) {
+    const { teams, full } = input.board.data;
+    checks.push(
+      !full
+        ? {
+            id: 'boardTeams',
+            state: 'fail',
+            reason: 'private',
+            values: { count: 0 },
+          }
+        : teams === 0
+          ? {
+              id: 'boardTeams',
+              state: 'fail',
+              reason: 'empty',
+              values: { count: 0 },
+            }
+          : { id: 'boardTeams', state: 'ok', values: { count: teams } },
+    );
   }
+  // Without runs the board still shows; only the first-solve and ticker
+  // scenes go without.
+  checks.push(feedLine('runFeed', input.runs, 'warn'));
 
-  checks.push({
-    id: 'onAir',
-    state:
-      input.show === null
-        ? 'unknown'
-        : input.show.program.scene === 'blank'
-          ? 'warn'
-          : 'ok',
-  });
+  const { show } = input;
+  checks.push(
+    show === null
+      ? { id: 'onAir', state: 'unknown' }
+      : 'failed' in show
+        ? {
+            id: 'onAir',
+            state: 'fail',
+            reason: 'failed',
+            values: { status: show.failed },
+          }
+        : show.data.program.scene === 'blank'
+          ? { id: 'onAir', state: 'warn', reason: 'blank' }
+          : { id: 'onAir', state: 'ok' },
+  );
   return checks;
 }
 

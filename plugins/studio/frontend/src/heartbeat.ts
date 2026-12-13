@@ -16,6 +16,12 @@ interface Beat {
   key: string | null;
   /** The screen's name in the studio's list of sources. */
   source: string;
+  /**
+   * What sort of screen it is: `overlay` for one that draws the show, which
+   * the studio holds to Program; `check` for a check card, which never
+   * draws it and so is never counted as an overlay.
+   */
+  kind: 'overlay' | 'check';
   /** What it draws now. */
   showing: string;
   showVersion: number | null;
@@ -43,7 +49,7 @@ export function useHeartbeat(beat: Beat) {
         const now = latest.current;
         const body = {
           source: now.source.slice(0, 64),
-          kind: 'overlay',
+          kind: now.kind,
           showing: now.showing,
           show_version: now.showVersion ?? undefined,
           data_age_ms: now.dataAgeMs() ?? undefined,

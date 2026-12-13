@@ -1,4 +1,4 @@
-import { useServerNow } from '@broccoli/web-sdk/api';
+import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
@@ -28,14 +28,17 @@ import { Link, useLocation } from 'react-router';
 
 import { type BroadcastKey, useBroadcastApi } from '../console/api.ts';
 import { useConsoleKey } from '../console/console-key.ts';
+import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import { bySeverity, type Source } from '../console/model.ts';
+import { KeyFailed } from '../console/StudioConsole.tsx';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { RELEASE } from '../heartbeat.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
+  CHECK_SOURCE,
   consoleAddress,
-  isConsoleKey,
+  isLoopback,
   OVERLAY_SOURCES,
   overlayAddress,
 } from './addresses.ts';
@@ -44,6 +47,7 @@ import {
   type Check as PreflightCheck,
   overall,
   preflight,
+  type Read as PreflightRead,
 } from './preflight.ts';
 import { Qr } from './Qr.tsx';
 
@@ -72,11 +76,9 @@ function Setup({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const broadcast = useBroadcastApi(contestId);
-  const consoleLabel = t('studio.console.keyLabel', {
-    name: user?.username ?? '',
-  });
-  const consolePrefix = t('studio.console.keyLabel', { name: '' });
-  const { key: consoleKey } = useConsoleKey(
+  const consoleLabel = consoleKeyLabel(user?.username ?? '');
+  const errorMessage = useErrorMessage();
+  const { key: consoleKey, retry } = useConsoleKey(
     contestId,
     consoleLabel,
     broadcast.makeKey,
@@ -92,7 +94,7 @@ function Setup({ contestId }: { contestId: number }) {
   const keys = keysState.status === 'data' ? keysState.data : null;
   const overlayKeys =
     keys?.filter(
-      (key) => !key.revoked_at && !isConsoleKey(key.label, consolePrefix),
+      (key) => !key.revoked_at && consoleKeyOwner(key.label) === null,
     ).length ?? 0;
 
   const [made, setMade] = useState<{ key: string; label: string } | null>(null);
@@ -122,6 +124,19 @@ function Setup({ contestId }: { contestId: number }) {
               consoleKey={consoleKey.key}
               overlayKeys={keys === null ? null : overlayKeys}
             />
+          ) : consoleKey.state === 'failed' ? (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold">
+                {t('studio.setup.preflight.title')}
+              </h2>
+              <KeyFailed
+                message={errorMessage(
+                  consoleKey.error,
+                  t('studio.console.keyFailed'),
+                )}
+                onRetry={retry}
+              />
+            </section>
           ) : null}
           <section
             className="flex flex-col gap-2"
@@ -131,13 +146,7 @@ function Setup({ contestId }: { contestId: number }) {
               {t('studio.setup.keys.title')}
             </h2>
             <QueryView query={keysQuery}>
-              {(list) => (
-                <KeyList
-                  contestId={contestId}
-                  keys={list}
-                  consolePrefix={consolePrefix}
-                />
-              )}
+              {(list) => <KeyList contestId={contestId} keys={list} />}
             </QueryView>
           </section>
         </div>
@@ -155,6 +164,7 @@ function Setup({ contestId }: { contestId: number }) {
           <p className="text-xs text-muted-foreground">
             {t('studio.setup.tablet.hint')}
           </p>
+          <LoopbackWarning origin={origin} />
         </section>
       </div>
       {made ? (
@@ -256,7 +266,7 @@ function MadeKeyDialog({
     source: backup,
   });
   const checkUrl = overlayAddress(origin, contestId, made.key, {
-    source: main,
+    source: CHECK_SOURCE,
     check: true,
   });
 
@@ -282,12 +292,19 @@ function MadeKeyDialog({
     link.href = URL.createObjectURL(blob);
     link.download = collectionFileName(contestId);
     link.click();
-    URL.revokeObjectURL(link.href);
+    // Revoked once the browser has long started the download, never before.
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
   };
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
-      <DialogContent className="max-w-3xl">
+      <DialogContent
+        className="max-w-3xl"
+        // The key is shown only here: only Done or the close button end it,
+        // never a stray Escape or click outside.
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+      >
         <DialogHeader>
           <DialogTitle>
             {t('studio.setup.made.title', { label: made.label })}
@@ -295,6 +312,7 @@ function MadeKeyDialog({
           <DialogDescription>{t('studio.setup.made.once')}</DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
+          <LoopbackWarning origin={origin} />
           <Address label={t('studio.setup.made.main')} value={mainUrl} />
           <Address label={t('studio.setup.made.backup')} value={backupUrl} />
           <Address label={t('studio.setup.made.check')} value={checkUrl} />
@@ -316,6 +334,21 @@ function MadeKeyDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Addresses built on this machine's own name reach nothing else. */
+function LoopbackWarning({ origin }: { origin: string }) {
+  const { t } = useTranslation();
+  if (!isLoopback(origin)) return null;
+  return (
+    <p
+      className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs"
+      role="note"
+      data-testid="loopback-warning"
+    >
+      {t('studio.setup.loopback')}
+    </p>
   );
 }
 
@@ -363,11 +396,9 @@ function Address({ label, value }: { label: string; value: string }) {
 function KeyList({
   contestId,
   keys,
-  consolePrefix,
 }: {
   contestId: number;
   keys: BroadcastKey[];
-  consolePrefix: string;
 }) {
   const { t } = useTranslation();
   const broadcast = useBroadcastApi(contestId);
@@ -375,10 +406,11 @@ function KeyList({
   const [confirm, confirmDialog] = useConfirmDialog();
   const [showRevoked, setShowRevoked] = useState(false);
   const switchId = useId();
+  const keyName = useKeyName();
   const shown = keys.filter((key) => showRevoked || !key.revoked_at);
   const revoke = (key: BroadcastKey) =>
     confirm({
-      title: t('studio.setup.keys.revokeTitle', { label: key.label }),
+      title: t('studio.setup.keys.revokeTitle', { label: keyName(key.label) }),
       description: t('studio.setup.keys.revokeHint'),
       confirmLabel: t('studio.setup.keys.revoke'),
       destructive: true,
@@ -418,9 +450,9 @@ function KeyList({
               data-key-id={key.id}
             >
               <span className="min-w-0 flex-1 truncate font-medium">
-                {key.label}
+                {keyName(key.label)}
               </span>
-              {isConsoleKey(key.label, consolePrefix) ? (
+              {consoleKeyOwner(key.label) !== null ? (
                 <Badge variant="secondary">
                   {t('studio.setup.keys.console')}
                 </Badge>
@@ -456,6 +488,27 @@ function KeyList({
       {confirmDialog}
     </div>
   );
+}
+
+/** A key's label for people: a console's own named in their language. */
+function useKeyName() {
+  const { t } = useTranslation();
+  return (label: string) => {
+    const owner = consoleKeyOwner(label);
+    return owner === null
+      ? label
+      : t('studio.console.keyLabel', { name: owner });
+  };
+}
+
+/** A feed source as the preflight reads it: failing, answered, or not yet. */
+function read<T>(
+  source: { failed: number | null },
+  data: () => T | null,
+): PreflightRead<T> {
+  if (source.failed !== null) return { failed: source.failed };
+  const value = data();
+  return value === null ? null : { data: value };
 }
 
 const MARK: Record<PreflightCheck['state'], string> = {
@@ -505,12 +558,7 @@ function Preflight({
       )
     : null;
 
-  const board =
-    feed.board.failed === 404
-      ? ('missing' as const)
-      : feed.board.data
-        ? { teams: feed.board.data.rows.length, full: feed.board.data.full }
-        : null;
+  const board = feed.board.data;
   const checks = preflight({
     overlayKeys: overlayKeys ?? 0,
     sources:
@@ -519,8 +567,11 @@ function Preflight({
         release: source.release,
       })) ?? null,
     release: RELEASE,
-    board,
-    show,
+    board: read(feed.board, () =>
+      board ? { teams: board.rows.length, full: board.full } : null,
+    ),
+    runs: read(feed.runs, () => feed.runs.data),
+    show: read(feed.show, () => show),
   }).map((check) =>
     check.id === 'key' && overlayKeys === null
       ? { ...check, state: 'unknown' as const }
@@ -564,9 +615,14 @@ function Preflight({
               <div className="font-medium">
                 {t(`studio.setup.preflight.${check.id}.label`, check.values)}
               </div>
-              {check.state !== 'ok' ? (
+              {check.state !== 'ok' && check.state !== 'unknown' ? (
                 <div className="text-xs text-muted-foreground">
-                  {t(`studio.setup.preflight.${check.id}.fix`, check.values)}
+                  {t(
+                    `studio.setup.preflight.${check.id}.fix${
+                      check.reason ? `.${check.reason}` : ''
+                    }`,
+                    check.values,
+                  )}
                 </div>
               ) : null}
             </div>

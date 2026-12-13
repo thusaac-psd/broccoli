@@ -13,6 +13,20 @@ export function overlayAddress(
   }`;
 }
 
+/**
+ * Whether `origin` names this machine only (localhost, 127.0.0.0/8, ::1):
+ * addresses built from it work on no OBS machine or tablet but this one.
+ */
+export function isLoopback(origin: string): boolean {
+  const host = new URL(origin).hostname;
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    /^127\.\d+\.\d+\.\d+$/.test(host)
+  );
+}
+
 /** The director console, for a tablet signed in as staff. */
 export function consoleAddress(origin: string, contestId: number): string {
   return `${origin}/contests/${contestId}/studio`;
@@ -25,9 +39,7 @@ export const OVERLAY_SOURCES = [
 ] as const;
 
 /**
- * Whether a key is one a director console made for itself, by the label it
- * gives it: those are listed apart, never offered for OBS.
+ * The check card's own source name: never an overlay's, so a live check card
+ * never hides a dead program overlay in the studio's list.
  */
-export function isConsoleKey(label: string, consolePrefix: string): boolean {
-  return label.startsWith(consolePrefix);
-}
+export const CHECK_SOURCE = 'check@obs-main';

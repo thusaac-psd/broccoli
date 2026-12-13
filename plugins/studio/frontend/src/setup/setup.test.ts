@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
-import { consoleAddress, overlayAddress } from './addresses.ts';
+import { consoleAddress, isLoopback, overlayAddress } from './addresses.ts';
 import { collectionFileName, sceneCollection } from './obs.ts';
 import { overall, preflight } from './preflight.ts';
 
@@ -89,8 +90,9 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     overlayKeys: 1,
     sources: [{ standing: 'live', release: 'studio@1' }],
     release: 'studio@1',
-    board: { teams: 200, full: true },
-    show: show('board'),
+    board: { data: { teams: 200, full: true } },
+    runs: { data: {} },
+    show: { data: show('board') },
   });
   assert.equal(overall(ready), 'ok');
 
@@ -98,8 +100,9 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     overlayKeys: 0,
     sources: [],
     release: 'studio@1',
-    board: 'missing',
-    show: show('blank'),
+    board: { failed: 404 },
+    runs: { failed: 404 },
+    show: { data: show('blank') },
   });
   const states = Object.fromEntries(nothing.map((c) => [c.id, c.state]));
   assert.deepEqual(states, {
@@ -108,10 +111,11 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     healthy: 'unknown',
     release: 'unknown',
     boardFeed: 'fail',
+    runFeed: 'warn',
     onAir: 'warn',
   });
 
-  // A board the key reads without teams: the contest hides it from spectators.
+  // A board the contest keeps to itself: its own reason, not missing teams.
   const hidden = preflight({
     overlayKeys: 1,
     sources: [
@@ -119,11 +123,13 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
       { standing: 'silent', release: 'studio@0' },
     ],
     release: 'studio@1',
-    board: { teams: 0, full: false },
-    show: show('board'),
+    board: { data: { teams: 1, full: false } },
+    runs: { data: {} },
+    show: { data: show('board') },
   });
   const byId = Object.fromEntries(hidden.map((c) => [c.id, c]));
   assert.equal(byId.boardTeams!.state, 'fail');
+  assert.equal(byId.boardTeams!.reason, 'private');
   assert.equal(byId.healthy!.state, 'fail');
   assert.deepEqual(byId.release, {
     id: 'release',
@@ -131,4 +137,40 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     values: { count: 1 },
   });
   assert.equal(overall(hidden), 'fail');
+});
+
+test('a read that fails is a failure with its status, never "checking" forever', () => {
+  const failed = preflight({
+    overlayKeys: 1,
+    sources: [{ standing: 'live', release: 'studio@1' }],
+    release: 'studio@1',
+    board: { failed: 503 },
+    runs: { failed: 0 },
+    show: { failed: 403 },
+  });
+  const byId = Object.fromEntries(failed.map((c) => [c.id, c]));
+  assert.deepEqual(byId.boardFeed, {
+    id: 'boardFeed',
+    state: 'fail',
+    reason: 'failed',
+    values: { status: 503 },
+  });
+  assert.equal(byId.boardTeams, undefined);
+  assert.equal(byId.runFeed!.state, 'fail');
+  assert.deepEqual(byId.onAir!.values, { status: 403 });
+  assert.equal(overall(failed), 'fail');
+});
+
+test('a console key is told from an OBS key in every language', () => {
+  assert.equal(consoleKeyOwner(consoleKeyLabel('lihua')), 'lihua');
+  assert.equal(consoleKeyOwner('OBS main'), null);
+  assert.equal(consoleKeyOwner('导播台 · lihua'), null);
+});
+
+test('a loopback origin is told from a venue address', () => {
+  assert.equal(isLoopback('http://localhost:3000'), true);
+  assert.equal(isLoopback('http://127.0.0.1:4173'), true);
+  assert.equal(isLoopback('http://[::1]:3000'), true);
+  assert.equal(isLoopback('http://10.0.3.7'), false);
+  assert.equal(isLoopback('https://oj.example'), false);
 });

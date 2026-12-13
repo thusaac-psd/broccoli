@@ -43,16 +43,31 @@ const source = (health: string, release = 'studio@0.1.0') => ({
 async function open(
   page: Page,
   {
-    keys = [key(1, 'Director console · admin')],
-    sources = [] as unknown[],
+    keys = [key(1, 'studio-console:admin')],
+    sources = [],
     onAir = 'board',
-    routes = [] as MockRoute[],
+    routes = [],
+    locale = 'en',
+    consoleKey = true,
+    before,
+  }: {
+    keys?: unknown[];
+    sources?: unknown[];
+    onAir?: string;
+    routes?: MockRoute[];
+    locale?: string;
+    consoleKey?: boolean;
+    /** Routes of the check's own, over the mocked API's. */
+    before?: (page: Page) => Promise<unknown>;
   } = {},
 ) {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(
-    (value) => localStorage.setItem('studio.console.key.1', value),
-    CONSOLE_KEY,
+    ([value, lang]) => {
+      if (value) localStorage.setItem('studio.console.key.1', value);
+      if (lang !== 'en') localStorage.setItem('broccoli-locale', lang!);
+    },
+    [consoleKey ? CONSOLE_KEY : null, locale] as const,
   );
   const unanswered = await mockApi(page, 'admin', {
     plugins: ['studio'],
@@ -64,6 +79,7 @@ async function open(
       ['GET', at(`${FEED}/board`), () => board(true)],
     ],
   });
+  await before?.(page);
   await page.goto('/contests/1/studio/setup');
   await expect(page.getByTestId('studio-setup')).toBeVisible();
   return { unanswered };
@@ -93,14 +109,14 @@ test.describe('broadcast setup', () => {
     page,
   }) => {
     await open(page, {
-      keys: [key(1, 'Director console · admin'), key(2, 'OBS main')],
+      keys: [key(1, 'studio-console:admin'), key(2, 'OBS main')],
       sources: [source('live')],
     });
     await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
       'data-state',
       'ok',
     );
-    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(7);
+    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(8);
   });
 
   test('warns of an overlay on an older release and flags a silent one', async ({
@@ -146,7 +162,12 @@ test.describe('broadcast setup', () => {
     );
     await expect(
       dialog.getByRole('textbox', { name: 'Check card address' }),
-    ).toHaveValue(/&check$/);
+    ).toHaveValue(/#key=bk_obs_e2e&source=check%40obs-main&check$/);
+    // These checks run at 127.0.0.1: the addresses reach no other machine.
+    await expect(dialog.getByTestId('loopback-warning')).toBeVisible();
+    // The key is shown only here: a stray Escape keeps it open.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
 
     const download = page.waitForEvent('download');
     await page.getByTestId('download-obs').click();
@@ -207,5 +228,95 @@ test.describe('broadcast setup', () => {
     await expect(
       page.getByRole('img', { name: 'QR code for the director console' }),
     ).toBeVisible();
+  });
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`tells a console's key from an OBS key in ${locale}`, async ({
+      page,
+    }) => {
+      // A console opened in another language made this key: it is still
+      // no key for OBS, and is named in this page's language.
+      await open(page, { keys: [key(1, 'studio-console:lihua')], locale });
+      await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
+      await expect(page.locator('[data-key-id="1"]')).toContainText(
+        locale === 'en' ? 'Director console · lihua' : '导播台 · lihua',
+      );
+    });
+  }
+
+  test('names a board read that fails instead of checking forever', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      before: (p: Page) =>
+        p.route(/\/contests\/1\/board$/, (route) =>
+          route.fulfill({
+            status: 503,
+            json: { code: 'DATABASE_UNAVAILABLE' },
+          }),
+        ),
+    });
+    await expect(check(page, 'boardFeed')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+    await expect(check(page, 'boardFeed')).toContainText('status 503');
+    await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+  });
+
+  test('says a board the contest keeps private is private', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      routes: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => ({ ...board(true), full: false, rows: [] }),
+        ],
+      ],
+    });
+    await expect(check(page, 'boardTeams')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+    await expect(check(page, 'boardTeams')).toContainText(
+      'does not show its board publicly',
+    );
+  });
+
+  test('offers a retry when the console key cannot be made', async ({
+    page,
+  }) => {
+    let tries = 0;
+    await open(page, {
+      consoleKey: false,
+      before: (p: Page) =>
+        p.route(/\/api\/v1\/contests\/1\/broadcast-keys$/, (route, request) => {
+          if (request.method() !== 'POST') return route.fallback();
+          tries += 1;
+          return tries === 1
+            ? route.fulfill({
+                status: 503,
+                json: { code: 'DATABASE_UNAVAILABLE' },
+              })
+            : route.fulfill({
+                json: {
+                  key: CONSOLE_KEY,
+                  broadcast_key: key(1, 'studio-console:admin'),
+                },
+              });
+        }),
+    });
+    await expect(page.getByTestId('console-key-failed')).toBeVisible();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByTestId('preflight-verdict')).toBeVisible();
+    expect(tries).toBe(2);
   });
 });
