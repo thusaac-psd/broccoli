@@ -1555,15 +1555,14 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
         Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
         Standings::Hidden(hidden) => BoardFeed {
             held_back: false,
-            held_since_seconds: None,
+            holds_from_seconds: None,
             full: false,
             problems: columns(&hidden.problems),
             rows: Vec::new(),
         },
         Standings::Board(board) => BoardFeed {
             held_back: board.frozen,
-            held_since_seconds: (board.frozen && board.freeze_start_ms != i64::MAX)
-                .then(|| board.freeze_start_ms.div_euclid(1000)),
+            holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
             full: board.full_board,
             problems: columns(&board.problems),
             rows: board
@@ -1999,9 +1998,9 @@ struct Board {
     revealed: bool,
     can_reveal: bool,
     contestants_frozen_since_ms: Option<i64>,
-    /// Contest time (ms, on each team's own clock) from which a try is
-    /// frozen; `i64::MAX` when nothing is.
-    freeze_start_ms: i64,
+    /// Contest time (ms) the freeze opens at, while it is open or still to
+    /// come and not revealed.
+    holds_from_ms: Option<i64>,
     penalty_minutes: i32,
     problem_labels: Vec<String>,
     problems: Vec<contest::ContestProblem>,
@@ -2190,7 +2189,8 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
         contestants_frozen_since_ms: fview
             .live_over_freeze
             .then(|| time.wall_ms(freeze_window_start_ms(freeze_minutes, freeze_duration))),
-        freeze_start_ms,
+        holds_from_ms: (freeze_minutes > 0 && !revealed)
+            .then(|| freeze_window_start_ms(freeze_minutes, freeze_duration)),
         penalty_minutes: config.penalty_minutes,
         problem_labels,
         problems,

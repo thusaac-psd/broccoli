@@ -17,7 +17,7 @@ type, as it reads a [run feed](./run-feeds.md). The shape is
 ```json
 {
   "held_back": true,
-  "held_since_seconds": 14400,
+  "holds_from_seconds": 14400,
   "full": true,
   "problems": [
     { "id": 12, "label": "A" },
@@ -44,8 +44,8 @@ type, as it reads a [run feed](./run-feeds.md). The shape is
 | Field                | Type                  | Meaning                                                                                                                           |
 | -------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `held_back`          | bool                  | The board holds results back from this viewer now, as a frozen board does.                                                        |
-| `held_since_seconds` | integer, optional     | Where the hold began, in seconds of contest time, while `held_back` is set.                                                       |
-| `full`               | bool                  | `rows` holds every team. When `false` the viewer may see no board, and `rows` is empty.                                           |
+| `holds_from_seconds` | integer, optional | Where the board holds results back from, in seconds of contest time, while a hold is on or still to come. An overlay counts down to it. |
+| `full`               | bool                  | `rows` holds every team. When `false` it holds at most the viewer's own row.                                           |
 | `problems`           | array                 | The problems in board order: `id` and `label`.                                                                                    |
 | `rows`               | array                 | Every team in board order: ranked teams by rank, then the unranked.                                                               |
 | `rank`               | integer, optional     | The team's place. Left out for a team the board does not rank, such as a disqualified one.                                        |
@@ -88,6 +88,6 @@ The ICPC plugin serves
 `GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`, built from
 the rows `/standings` gives the same viewer. A row carries `solved` and
 `penalty_minutes`, never `score`. On a frozen board `held_back` is `true`,
-`held_since_seconds` is where the freeze began, and a cell tried in the freeze
+`holds_from_seconds` is where the freeze opens, before it opens too, until the reveal, and a cell tried in the freeze
 is `pending`. With `public_standings` off a broadcast key reads `full: false`
 and no rows.

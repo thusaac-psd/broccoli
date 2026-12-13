@@ -16,13 +16,14 @@ pub struct BoardFeed {
     /// frozen, so a try made in the freeze shows only as
     /// [`CellStatus::Pending`].
     pub held_back: bool,
-    /// Where the hold began, in whole seconds of contest time, while
-    /// [`held_back`](Self::held_back) is set and the contest has such a
-    /// moment (an ICPC freeze).
+    /// Where the board holds results back from, in whole seconds of
+    /// contest time, while a hold is on or still to come: an ICPC freeze
+    /// before its reveal. An overlay counts down to it, and names it while
+    /// [`held_back`](Self::held_back) is set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub held_since_seconds: Option<i64>,
-    /// `rows` holds every team. When false the viewer may see no board
-    /// (the contest keeps its board to itself), and `rows` is empty.
+    pub holds_from_seconds: Option<i64>,
+    /// `rows` holds every team. When false `rows` holds at most the
+    /// viewer's own row: the contest keeps its board to itself.
     pub full: bool,
     /// The contest's problems, in board order. Every row's `cells` follows
     /// this order.
@@ -136,7 +137,7 @@ mod tests {
     fn a_board_leaves_out_what_it_does_not_show() {
         let feed = BoardFeed {
             held_back: true,
-            held_since_seconds: Some(14_400),
+            holds_from_seconds: Some(14_400),
             full: true,
             problems: vec![BoardProblem {
                 id: 10,
@@ -165,7 +166,7 @@ mod tests {
             serde_json::to_value(&feed).unwrap(),
             serde_json::json!({
                 "held_back": true,
-                "held_since_seconds": 14_400,
+                "holds_from_seconds": 14_400,
                 "full": true,
                 "problems": [{ "id": 10, "label": "A" }],
                 "rows": [{

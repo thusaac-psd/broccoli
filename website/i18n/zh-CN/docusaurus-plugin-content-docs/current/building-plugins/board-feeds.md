@@ -13,7 +13,7 @@ sidebar_position: 4
 ```json
 {
   "held_back": true,
-  "held_since_seconds": 14400,
+  "holds_from_seconds": 14400,
   "full": true,
   "problems": [
     { "id": 12, "label": "A" },
@@ -40,8 +40,8 @@ sidebar_position: 4
 | 字段                 | 类型           | 含义                                                                 |
 | -------------------- | -------------- | -------------------------------------------------------------------- |
 | `held_back`          | bool           | 榜单当前对该查看者隐藏了部分结果，比如封榜时。                       |
-| `held_since_seconds` | 整数，可选     | `held_back` 为真时，隐藏开始的比赛时间（秒）。                       |
-| `full`               | bool           | `rows` 包含所有队伍。为 false 时查看者看不到榜单，`rows` 为空。      |
+| `holds_from_seconds` | 整数，可选 | 榜单开始隐藏结果的比赛时间（秒），在隐藏进行中或即将开始时提供。叠加层据此倒计时。 |
+| `full`               | bool           | `rows` 包含所有队伍。为 false 时至多只包含查看者自己的一行。      |
 | `problems`           | 数组           | 按榜单顺序排列的题目：`id` 和 `label`。                              |
 | `rows`               | 数组           | 按榜单顺序排列的所有队伍：先按排名，再排未排名的队伍。               |
 | `rank`               | 整数，可选     | 队伍名次。榜单不排名的队伍（如被取消资格的队伍）省略。               |
@@ -70,4 +70,4 @@ sidebar_position: 4
 
 ## 内置的数据源
 
-ICPC 插件提供 `GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`，由 `/standings` 给同一查看者的行构建。行带有 `solved` 和 `penalty_minutes`，不带 `score`。封榜时 `held_back` 为 true，`held_since_seconds` 为封榜开始时间，封榜期间尝试的格子为 `pending`。`public_standings` 关闭时，直播密钥读到 `full: false`，没有任何行。
+ICPC 插件提供 `GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`，由 `/standings` 给同一查看者的行构建。行带有 `solved` 和 `penalty_minutes`，不带 `score`。封榜时 `held_back` 为 true，`holds_from_seconds` 为封榜开始时间（封榜前也提供，直到揭榜），封榜期间尝试的格子为 `pending`。`public_standings` 关闭时，直播密钥读到 `full: false`，没有任何行。
