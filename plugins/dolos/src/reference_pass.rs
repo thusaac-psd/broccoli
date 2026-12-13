@@ -182,7 +182,9 @@ pub fn run_next(host: &Host) -> Result<bool, SdkError> {
 }
 
 /// Marks the oldest startable pass running under a new attempt, binding a
-/// fresh one to the problem's newest finished check and its references.
+/// fresh one to the problem's newest finished check and its references. A
+/// check that recorded no ignored fingerprints was made by an earlier engine
+/// and is never bound: the problem's next check queues the pass again.
 fn claim(host: &Host) -> Result<Option<Pass>, SdkError> {
     let tx = host.db.begin()?;
     let claimed: Option<Claimed> = tx.query_one(&format!(
@@ -205,7 +207,7 @@ fn claim(host: &Host) -> Result<Option<Pass>, SdkError> {
              FROM dolos_run r \
              WHERE p.id = $1 AND r.id = (SELECT max(d.id) FROM dolos_run d \
                WHERE d.contest_id = p.contest_id AND d.problem_id = p.problem_id \
-                 AND d.status = 'done')",
+                 AND d.status = 'done' AND d.ignored IS NOT NULL)",
             &[claimed.id],
         )?;
         if bound == 0 {
