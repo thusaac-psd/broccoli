@@ -1548,6 +1548,7 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
             .map(|p| BoardProblem {
                 id: p.problem_id,
                 label: p.label.clone(),
+                max_score: None,
             })
             .collect()
     };

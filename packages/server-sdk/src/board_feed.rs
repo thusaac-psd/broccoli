@@ -33,11 +33,15 @@ pub struct BoardFeed {
 }
 
 /// One problem column of a [`BoardFeed`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardProblem {
     pub id: i32,
     /// The problem's label in the contest.
     pub label: String,
+    /// The most a cell of this problem can score, in a contest that scores
+    /// problems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_score: Option<f64>,
 }
 
 /// One team's row of a [`BoardFeed`].
@@ -139,10 +143,18 @@ mod tests {
             held_back: true,
             holds_from_seconds: Some(14_400),
             full: true,
-            problems: vec![BoardProblem {
-                id: 10,
-                label: "A".into(),
-            }],
+            problems: vec![
+                BoardProblem {
+                    id: 10,
+                    label: "A".into(),
+                    max_score: None,
+                },
+                BoardProblem {
+                    id: 11,
+                    label: "B".into(),
+                    max_score: Some(100.0),
+                },
+            ],
             rows: vec![BoardRow {
                 rank: Some(1),
                 user_id: 3,
@@ -168,7 +180,10 @@ mod tests {
                 "held_back": true,
                 "holds_from_seconds": 14_400,
                 "full": true,
-                "problems": [{ "id": 10, "label": "A" }],
+                "problems": [
+                    { "id": 10, "label": "A" },
+                    { "id": 11, "label": "B", "max_score": 100.0 },
+                ],
                 "rows": [{
                     "rank": 1, "user_id": 3, "username": "ana", "display_name": "Ana",
                     "solved": 1, "penalty_minutes": 41,
