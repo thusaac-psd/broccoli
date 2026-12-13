@@ -7,3 +7,4 @@
 'broadcast.apiError.NOTHING_TO_UNDO' = '尚未播出任何画面。'
 'broadcast.apiError.INVALID_PATH_PARAMETER' = '链接无效。'
 'broadcast.apiError.SIGN_IN_REQUIRED' = '请先登录。'
+'broadcast.apiError.SHOW_HIDDEN' = '直播画面仅供直播和比赛工作人员读取。'

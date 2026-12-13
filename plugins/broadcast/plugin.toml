@@ -15,8 +15,9 @@ permissions = ["logger", "sql", "live"]
 # overlays hold their frame. It never holds contest data; overlays read that
 # through the contest plugin's own spectator routes.
 
-# What is on air and in preview. Read by the overlays with a broadcast key,
-# and by anyone who may read the contest: it holds no results.
+# What is on air and in preview. Declared `spectator` so a broadcast key
+# reaches it; the handler answers only a key or the contest's staff, since
+# preview and a shot's params are typed by a director who sees live results.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/broadcast/contests/{contest_id}/show"

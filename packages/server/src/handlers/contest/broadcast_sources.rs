@@ -18,7 +18,9 @@ use tracing::instrument;
 // and writes only that contest's source row; it reads nothing back.
 // `list_broadcast_sources` requires perm::CONTEST_MANAGE (the
 // `Authorized<ContestManage>` extractor) and reads only the sources of the
-// contest in its path. Pinned by tests/integration/broadcast_source.rs.
+// contest in its path, and `forget_broadcast_source` likewise deletes only a
+// source of the contest in its path. Pinned by
+// tests/integration/broadcast_source.rs.
 use crate::entity::{broadcast_key as key_entity, broadcast_source};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::{Authorized, ContestManage};
@@ -35,6 +37,10 @@ pub const SILENT_AFTER: chrono::Duration = chrono::Duration::seconds(10);
 
 /// A source whose data is older than this is behind the feed.
 pub const BEHIND_AFTER_MS: i32 = 2_000;
+
+/// The most sources one contest keeps: room for an overlay page per OBS
+/// source and a capture agent per team of a 200-team final, with a margin.
+pub const SOURCES_PER_CONTEST: u64 = 500;
 
 const SOURCE_MAX: usize = 64;
 const KIND_MAX: usize = 20;
@@ -80,6 +86,7 @@ pub fn health(source: &broadcast_source::Model, now: DateTime<Utc>) -> Broadcast
         (status = 400, description = "A field is missing, malformed or too long (VALIDATION_ERROR)", body = ErrorBody),
         (status = 401, description = "No key, or an invalid or revoked one (BROADCAST_KEY_INVALID)", body = ErrorBody),
         (status = 404, description = "The key is another contest's (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "A new source past the contest's 500 (CONFLICT)", body = ErrorBody),
     ),
     params(("X-Broadcast-Key" = String, Header, description = "A broadcast key of the contest")),
 )]
@@ -116,6 +123,23 @@ pub async fn report_broadcast_heartbeat(
     if payload.release.chars().count() > RELEASE_MAX {
         return Err(AppError::Validation(format!(
             "A release is at most {RELEASE_MAX} characters"
+        )));
+    }
+    let known = broadcast_source::Entity::find()
+        .filter(broadcast_source::Column::ContestId.eq(contest_id))
+        .filter(broadcast_source::Column::Source.eq(payload.source.as_str()))
+        .count(&state.db)
+        .await?
+        > 0;
+    if !known
+        && broadcast_source::Entity::find()
+            .filter(broadcast_source::Column::ContestId.eq(contest_id))
+            .count(&state.db)
+            .await?
+            >= SOURCES_PER_CONTEST
+    {
+        return Err(AppError::Conflict(format!(
+            "The contest already has {SOURCES_PER_CONTEST} broadcast sources; forget the ones no longer used (forgetBroadcastSource)"
         )));
     }
     let data_age_ms = payload
@@ -212,4 +236,42 @@ pub async fn list_broadcast_sources(
             })
             .collect(),
     }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/sources/{source}",
+    tag = "Broadcast",
+    operation_id = "forgetBroadcastSource",
+    summary = "Forget a broadcast source",
+    description = "Removes a source from the list, such as an overlay no longer used. A source that reports again is listed again. Requires `contest:manage`.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("source" = String, Path, description = "The source's name"),
+    ),
+    responses(
+        (status = 204, description = "Forgotten"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest or source not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(_auth, state), fields(contest_id))]
+pub async fn forget_broadcast_source(
+    _auth: Authorized<ContestManage>,
+    State(state): State<AppState>,
+    AppPath((contest_id, source)): AppPath<(i32, String)>,
+) -> Result<StatusCode, AppError> {
+    find_contest(&state.db, contest_id).await?;
+    let removed = broadcast_source::Entity::delete_many()
+        .filter(broadcast_source::Column::ContestId.eq(contest_id))
+        .filter(broadcast_source::Column::Source.eq(source))
+        .exec(&state.db)
+        .await?
+        .rows_affected;
+    if removed == 0 {
+        return Err(AppError::NotFound("Broadcast source not found".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

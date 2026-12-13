@@ -28,7 +28,10 @@ pub struct BroadcastHeartbeatRequest {
     pub release: String,
 }
 
-/// How a source stands, as the console's dot shows it.
+/// How a source stands by its reports alone. A source that reports on time
+/// with fresh data but follows an older show version than the show's is
+/// still `live` here: the console compares `show_version` with the show's
+/// own version, which the host does not hold.
 #[derive(Serialize, utoipa::ToSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum BroadcastSourceHealth {

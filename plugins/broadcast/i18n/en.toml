@@ -7,3 +7,4 @@
 'broadcast.apiError.NOTHING_TO_UNDO' = 'Nothing has been taken to air yet.'
 'broadcast.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'broadcast.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
+'broadcast.apiError.SHOW_HIDDEN' = 'The show is read by the broadcast and the contest’s staff only.'

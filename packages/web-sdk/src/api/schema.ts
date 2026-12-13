@@ -1385,6 +1385,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast/sources/{source}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Forget a broadcast source
+     * @description Removes a source from the list, such as an overlay no longer used. A source that reports again is listed again. Requires `contest:manage`.
+     */
+    delete: operations['forgetBroadcastSource'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications': {
     parameters: {
       query?: never;
@@ -4212,7 +4232,10 @@ export interface components {
       revoked_at?: string | null;
     };
     /**
-     * @description How a source stands, as the console's dot shows it.
+     * @description How a source stands by its reports alone. A source that reports on time
+     *     with fresh data but follows an older show version than the show's is
+     *     still `live` here: the console compares `show_version` with the show's
+     *     own version, which the host does not hold.
      * @enum {string}
      */
     BroadcastSourceHealth: 'live' | 'behind' | 'silent';
@@ -13706,6 +13729,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description A new source past the contest's 500 (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
     };
   };
   listBroadcastSources: {
@@ -13748,6 +13780,56 @@ export interface operations {
         };
       };
       /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  forgetBroadcastSource: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The source's name */
+        source: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Forgotten */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or source not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

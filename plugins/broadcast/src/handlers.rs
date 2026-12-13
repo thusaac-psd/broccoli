@@ -57,9 +57,23 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
     Ok(value)
 }
 
+/// The show, for a broadcast key or the contest's staff only. Preview and
+/// a shot's params are typed by a director who sees the live results (a
+/// medal card readied during the freeze), so no contestant or spectator reads
+/// them; overlays read the show with the key.
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    let stored = store::read(host, contest_id(req)?)?;
-    ok(show_body(stored, req.is_staff())?)
+    let info = req.contest().map_err(ApiError::internal)?;
+    let staff = req.is_staff();
+    if !info.broadcast && !staff {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::ShowHidden,
+            "The show is read with a broadcast key, or by the contest's staff",
+        )
+        .into());
+    }
+    let stored = store::read(host, info.id)?;
+    ok(show_body(stored, staff)?)
 }
 
 #[derive(Deserialize)]
@@ -124,6 +138,10 @@ fn moved(
         ApiError::from(refusal)
     })?;
     // The move stands whether or not the hint goes out: overlays also poll.
+    // A broadcast key's stream hears only what the whole contest hears, so
+    // the hint goes to the whole contest: every contestant page hears a
+    // content-free `broadcast.*` it does not follow, and reads nothing for it
+    // (the show answers keys and staff only).
     let topic = match mv_kind {
         MoveKind::Preview => PREVIEW_TOPIC,
         MoveKind::OnAir => ON_AIR_TOPIC,

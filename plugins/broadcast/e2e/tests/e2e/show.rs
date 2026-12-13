@@ -148,11 +148,21 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_contestant_reads_the_show_but_never_moves_it() {
+async fn a_contestant_never_reads_or_moves_the_show() {
     let s = setup().await;
+    // A card readied in preview during the freeze is the director's, never
+    // a team's: the show answers a key or staff only.
     let res = s
         .app
         .get_with_token(&route(s.contest, "show"), &s.contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "broadcast.SHOW_HIDDEN", "{}", res.text);
+    let res = s.app.get_without_token(&route(s.contest, "show")).await;
+    assert_ne!(res.status, 200, "{}", res.text);
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "show"), &s.admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     for (name, body) in [

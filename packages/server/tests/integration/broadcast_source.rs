@@ -86,6 +86,59 @@ async fn an_overlay_reports_and_organizers_see_how_it_stands() {
         .unwrap();
     let res = app.get_with_token(&sources(contest), &admin).await;
     assert_eq!(res.body["sources"][0]["health"], "silent", "{}", res.text);
+
+    // Forgotten, it leaves the list until it reports again.
+    let forget = format!("{}/program@obs-main", sources(contest));
+    let res = app.delete_with_token(&forget, &admin).await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    assert_eq!(res.body["sources"], json!([]), "{}", res.text);
+    let res = app.delete_with_token(&forget, &admin).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+}
+
+/// A contest keeps at most `SOURCES_PER_CONTEST` sources: a new one past it
+/// is refused, while a known one still reports.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contest_keeps_a_bounded_number_of_sources() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bs_admin3", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &json!({ "source": "seed", "kind": "overlay" }),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    app.db
+        .execute_unprepared(&format!(
+            "INSERT INTO broadcast_source (contest_id, key_id, source, kind, showing, release, first_seen_at, last_seen_at) \
+             SELECT contest_id, key_id, 'agent-' || n, 'feed', '', '', now(), now() \
+             FROM broadcast_source, generate_series(1, 499) AS n WHERE source = 'seed' AND contest_id = {contest}"
+        ))
+        .await
+        .unwrap();
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &json!({ "source": "one-more", "kind": "overlay" }),
+    )
+    .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &json!({ "source": "agent-7", "kind": "feed" }),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
 }
 
 #[tokio::test(flavor = "multi_thread")]

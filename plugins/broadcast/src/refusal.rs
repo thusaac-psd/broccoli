@@ -14,6 +14,9 @@ broccoli_server_sdk::refusal_codes! {
         ShowChanged = "SHOW_CHANGED",
         /// Undo with nothing taken before.
         NothingToUndo = "NOTHING_TO_UNDO",
+        /// The show was read by neither a broadcast key nor the contest's
+        /// staff.
+        ShowHidden = "SHOW_HIDDEN",
     }
 }
 
