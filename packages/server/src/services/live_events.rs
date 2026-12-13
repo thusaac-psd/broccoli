@@ -247,7 +247,12 @@ struct Inner {
     /// When this server last published each event, and whether a repeat
     /// waits for the end of its [`COALESCE`] gap.
     recent: std::sync::Mutex<HashMap<LiveEvent, Recent>>,
+    /// What is told of each signal before any stream hears it
+    /// ([`LiveEvents::observe`]).
+    observers: std::sync::RwLock<Vec<Observer>>,
 }
+
+type Observer = Box<dyn Fn(&Signal) + Send + Sync>;
 
 impl LiveEvents {
     pub fn new(redis: Option<redis::Client>, key: String) -> Self {
@@ -269,7 +274,40 @@ impl LiveEvents {
             attached: tokio::sync::watch::Sender::new(false),
             wake: tokio::sync::Notify::new(),
             recent: Default::default(),
+            observers: Default::default(),
         }))
+    }
+
+    /// Tell `observer` of every signal this server reads, before any of its
+    /// streams is sent it: what a page reads after it hears an event must
+    /// already know of the event. `observer` runs on the reader, so it must
+    /// be quick and never block.
+    pub fn observe(&self, observer: impl Fn(&Signal) + Send + Sync + 'static) {
+        self.0
+            .observers
+            .write()
+            .expect("live observers are never poisoned")
+            .push(Box::new(observer));
+    }
+
+    /// Send `signal` as this server's reader would, observers first.
+    #[cfg(test)]
+    pub(crate) fn deliver_for_tests(&self, signal: Signal) {
+        self.send(signal);
+    }
+
+    /// Send `signal` to every stream, its observers told first.
+    fn send(&self, signal: Signal) {
+        for observer in self
+            .0
+            .observers
+            .read()
+            .expect("live observers are never poisoned")
+            .iter()
+        {
+            observer(&signal);
+        }
+        let _ = self.0.tx.send(signal);
     }
 
     /// Live updates with no Redis: always off. For states built without one.
@@ -307,7 +345,7 @@ impl LiveEvents {
         }
         if was && !on {
             self.0.attached.send_replace(false);
-            let _ = self.0.tx.send(Signal::Off);
+            self.send(Signal::Off);
         }
     }
 
@@ -316,7 +354,7 @@ impl LiveEvents {
     pub fn shut_down(&self) {
         self.0.stopping.store(true, Ordering::Relaxed);
         self.0.attached.send_replace(false);
-        let _ = self.0.tx.send(Signal::ShuttingDown);
+        self.send(Signal::ShuttingDown);
     }
 
     /// Where the stream ends now: the id of its last event (`0-0` while it
@@ -717,7 +755,7 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                     return Ok(());
                 }
                 if std::mem::take(&mut lost) {
-                    let _ = live.0.tx.send(Signal::Reset);
+                    live.send(Signal::Reset);
                 }
                 return Ok(());
             };
@@ -745,7 +783,7 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                 for entry in stream.ids {
                     if let Some(delivered) = decode(&entry) {
                         cursor = Some(delivered.id);
-                        let _ = live.0.tx.send(Signal::Event(Arc::new(delivered)));
+                        live.send(Signal::Event(Arc::new(delivered)));
                     } else if let Some(id) = EntryId::parse(&entry.id) {
                         cursor = Some(id);
                     }
@@ -773,7 +811,7 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                 cursor = None;
                 lost = true;
                 live.0.attached.send_replace(false);
-                let _ = live.0.tx.send(Signal::Down);
+                live.send(Signal::Down);
                 let wait = Duration::from_millis(500 * 2u64.pow(failures.min(6)));
                 tokio::time::sleep(wait.min(Duration::from_secs(30))).await;
             }

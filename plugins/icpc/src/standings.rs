@@ -481,7 +481,10 @@ fn shown_result(
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Run {
     /// The submission's id: a key to tell one run from another as its
-    /// result arrives, never a page to open.
+    /// result arrives, never a page to open. Unlike a cell's tries, which
+    /// name it to staff only, the feed sends it to every viewer: an overlay
+    /// needs a key that stays put, and the id tells nothing of the result,
+    /// only that the run exists, which the feed shows anyway.
     pub id: i32,
     pub user_id: i32,
     pub problem_id: i32,

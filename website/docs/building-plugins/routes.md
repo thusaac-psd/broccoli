@@ -274,9 +274,9 @@ show. A write one of your routes accepts, such as an organizer revealing a
 frozen board, makes the server that took it compute your shared answers again
 at once; other servers catch up within `max_age_ms`.
 A [live update](./live-updates.md) your plugin publishes about a contest does
-the same for your shared answers about that contest, on every server as it
-hears the event, so a page that reads again when it hears the event gets the
-change.
+the same for your shared answers about that contest to broadcast keys, on every
+server as it hears the event, so an overlay that reads again when it hears the
+event gets the change. Every other viewer keeps the `max_age_ms` copy.
 
 When the server is too busy to compute a shared answer in time (your handler
 misses its deadline, or the database is busy or unreachable), it serves the last

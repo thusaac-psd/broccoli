@@ -384,10 +384,12 @@ impl ServerRuntime {
             live,
         });
 
-        tokio::spawn(crate::services::shared_reads::forget_on_live_events(
-            state.live.subscribe(),
-            state.shared_reads.clone(),
-        ));
+        {
+            let reads = state.shared_reads.clone();
+            state.live.observe(move |signal| {
+                crate::services::shared_reads::forget_on_live_signal(&reads, signal)
+            });
+        }
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
         crate::memory_metrics::register(
             &opentelemetry::global::meter_with_scope(

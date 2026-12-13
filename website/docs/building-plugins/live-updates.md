@@ -110,12 +110,12 @@ the reads then arrive as evenly as polls would, where a short spread sends
 every seat at once after each result and slows the server for everyone.
 `minIntervalMs` caps how often it runs:
 events in between are taken together by the next run. `minDelayMs` waits
-before every run. A route declared `shared` needs no such wait: when a server
-hears one of a plugin's events, it drops the plugin's shared answers about
-that contest, so the next read is computed again. A read that reaches another
-server before it has heard the event can still get the copy from before, so
-keep a delay of a few hundred milliseconds when every reader must see the
-change on its first read.
+before every run, which a route declared `shared` needs: wait longer than its
+`max_age_ms`, or the read may return the copy cached before the change. A
+broadcast key's reads are the exception: when a server hears one of a
+plugin's events, it drops the plugin's shared answers about that contest to
+broadcast keys before any page hears the event, so an overlay reads the change
+at once (at most one computation every 250 ms).
 
 For a view that does not follow a board, slow its poll with `livePace`:
 
