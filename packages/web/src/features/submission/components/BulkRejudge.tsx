@@ -5,14 +5,24 @@ import { Loader2, RotateCcw } from 'lucide-react';
 import type { BulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
 
 /** Turns bulk mode on and off; nothing for a viewer who may not rejudge. */
-export function BulkRejudgeToggle({ bulk }: { bulk: BulkRejudge }) {
+export function BulkRejudgeToggle({
+  bulk,
+  onEnter,
+}: {
+  bulk: BulkRejudge;
+  /** Runs as the mode turns on, to leave any other selection mode. */
+  onEnter?: () => void;
+}) {
   const { t } = useTranslation();
   if (!bulk.allowed) return null;
   return (
     <Button
       className="h-9 shrink-0"
       variant={bulk.active ? 'secondary' : 'outline'}
-      onClick={bulk.toggle}
+      onClick={() => {
+        if (!bulk.active) onEnter?.();
+        bulk.toggle();
+      }}
     >
       <RotateCcw className="mr-1 h-4 w-4" />
       {bulk.active

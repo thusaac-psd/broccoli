@@ -204,18 +204,22 @@ export function SubmissionsTable({
         >
           {selectable && (
             <th className={`w-10 ${px} ${py}`}>
-              <SelectionCheckbox
-                checked={allVisibleSelected}
-                indeterminate={partiallyVisibleSelected}
-                disabled={!onToggleSelectVisible || submissions.length === 0}
-                onCheckedChange={(checked) =>
-                  onToggleSelectVisible?.(
-                    submissions.map((sub) => sub.id),
-                    checked,
-                  )
-                }
-                aria-label={t('submissions.selection.toggleVisible')}
-              />
+              {/* A selection of a fixed size (a pair to compare) has no
+                  select-all. */}
+              {onToggleSelectVisible && (
+                <SelectionCheckbox
+                  checked={allVisibleSelected}
+                  indeterminate={partiallyVisibleSelected}
+                  disabled={submissions.length === 0}
+                  onCheckedChange={(checked) =>
+                    onToggleSelectVisible(
+                      submissions.map((sub) => sub.id),
+                      checked,
+                    )
+                  }
+                  aria-label={t('submissions.selection.toggleVisible')}
+                />
+              )}
             </th>
           )}
           {expandable && <th className={`w-5 ${px} ${py}`} />}

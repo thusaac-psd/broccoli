@@ -37,10 +37,15 @@ import {
   type SubmissionPageParams,
 } from '@/features/submission/api/fetch-submissions';
 import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
+import { useCompareSelection } from '@/features/submission/hooks/use-compare-selection';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
 import { filterOptions } from '@/features/submission/utils/filter-options';
 
 import { BulkRejudgeBar, BulkRejudgeToggle } from './BulkRejudge';
+import {
+  CompareSelectionBar,
+  CompareSelectionToggle,
+} from './CompareSelection';
 import { SubmissionListPager } from './SubmissionListPager';
 import { SubmissionsTable } from './SubmissionsTable';
 
@@ -192,6 +197,8 @@ export function AllSubmissions() {
       ),
   });
 
+  const compare = useCompareSelection();
+
   const pagination = submissionsQuery.data?.pagination;
 
   const languageOptions = useMemo(
@@ -298,10 +305,18 @@ export function AllSubmissions() {
           onChange={(user) => updateSearchParams({ user })}
           className="w-full sm:w-52"
         />
-        <BulkRejudgeToggle bulk={bulk} />
+        <CompareSelectionToggle
+          compare={compare}
+          onEnter={() => bulk.active && bulk.toggle()}
+        />
+        <BulkRejudgeToggle
+          bulk={bulk}
+          onEnter={() => compare.active && compare.toggle()}
+        />
       </FilterBar>
 
       <BulkRejudgeBar bulk={bulk} />
+      <CompareSelectionBar compare={compare} />
 
       <div className="border rounded-lg overflow-hidden">
         <QueryView
@@ -322,7 +337,7 @@ export function AllSubmissions() {
             <SubmissionsTable
               submissions={result.data}
               columns={SubmissionsTable.peerColumns}
-              {...bulk.tableSelection}
+              {...(compare.tableSelection ?? bulk.tableSelection)}
               linkBuilder={(sub) =>
                 sub.contest_id
                   ? `/contests/${sub.contest_id}/submissions/${sub.id}`
