@@ -339,7 +339,8 @@ jobs:
         run: ./scripts/doc-plugins.sh
 
   # The plugins' end-to-end crates (`plugins/<plugin>/e2e`), listed from the
-  # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards: a
+  # workspace by scripts/plugin-e2e-crates.sh and dealt into a few shards (the
+  # contest-day scenarios in one of their own, as they alone take a shard): a
   # job's fixed cost (building the plugins and the test binaries) outweighs
   # most crates' tests, and a new plugin's crate joins a shard without a
   # workflow edit.
