@@ -2,6 +2,7 @@
 //! an admin narrows by, and act on many records at once, each refused record
 //! saying why without holding up the rest.
 
+use sea_orm::ConnectionTrait;
 use serde_json::json;
 
 use crate::common::{TestApp, routes};
@@ -366,6 +367,61 @@ mod submissions {
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(super::ids(&res.body), vec![ids[0]]);
+    }
+
+    #[tokio::test]
+    async fn submissions_are_filtered_by_verdict_in_a_contest_and_across_the_platform() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "password123", "admin")
+            .await;
+        let sums = app.create_problem(&admin, "Sums").await;
+        let contest = app.create_contest(&admin, "Round", true, true).await;
+        let added = app
+            .post_with_token(
+                &format!("/api/v1/contests/{contest}/problems/bulk"),
+                &json!({ "problem_ids": [sums] }),
+                &admin,
+            )
+            .await;
+        assert_eq!(added.body["done"], json!([sums]), "{}", added.text);
+        let mut ids = Vec::new();
+        for verdict in ["Accepted", "WrongAnswer", "WrongAnswer"] {
+            let res = app
+                .post_with_token(
+                    &routes::contest_problem_submissions(contest, sums),
+                    &json!({ "language": "cpp", "files": [{ "filename": "main.cpp", "content": "int main(){}" }] }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 201, "{}", res.text);
+            let id = res.body["id"].as_i64().unwrap();
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE submission SET verdict = '{verdict}' WHERE id = {id}"
+                ))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+
+        for list in [
+            format!("/api/v1/contests/{contest}/submissions"),
+            "/api/v1/submissions".to_string(),
+        ] {
+            let res = app
+                .get_with_token(&format!("{list}?verdict=WrongAnswer"), &admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(super::ids(&res.body), vec![ids[2], ids[1]], "{list}");
+            assert_eq!(res.body["pagination"]["total"], 2, "{list}");
+
+            let res = app
+                .get_with_token(&format!("{list}?verdict=TimeLimitExceeded"), &admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(super::ids(&res.body), Vec::<i64>::new(), "{list}");
+        }
     }
 }
 

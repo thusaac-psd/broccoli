@@ -35,11 +35,24 @@ pub fn public_status(can_view_all: bool) -> sea_orm::sea_query::Expr {
 
 /// [`public_status`] as SQL over the `submission` row aliased `row`.
 pub fn public_status_sql(can_view_all: bool, row: &str) -> String {
+    public_column_sql(can_view_all, row, "status")
+}
+
+/// The submission verdict a viewer sees, as a SQL expression over
+/// `submission`, for verdict filters: `NULL` while its feedback is withheld
+/// from the viewer, so no verdict filter matches it.
+pub fn public_verdict(can_view_all: bool) -> sea_orm::sea_query::Expr {
+    sea_orm::sea_query::Expr::cust(public_column_sql(can_view_all, "submission", "verdict"))
+}
+
+/// `column` of the `submission` row aliased `row`, or `NULL` while its
+/// feedback is withheld from a viewer who does not see withheld feedback.
+fn public_column_sql(can_view_all: bool, row: &str, column: &str) -> String {
     if can_view_all {
-        return format!("{row}.status");
+        return format!("{row}.{column}");
     }
     format!(
-        "CASE WHEN EXISTS (SELECT 1 FROM submission_feedback f WHERE f.submission_id = {row}.id AND {}) THEN NULL ELSE {row}.status END",
+        "CASE WHEN EXISTS (SELECT 1 FROM submission_feedback f WHERE f.submission_id = {row}.id AND {}) THEN NULL ELSE {row}.{column} END",
         withheld_sql("f")
     )
 }

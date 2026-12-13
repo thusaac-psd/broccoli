@@ -17373,6 +17373,13 @@ export interface operations {
         language?: string;
         status?: components['schemas']['SubmissionStatus'];
         /**
+         * @description Only submissions with this verdict, among those whose verdict the
+         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
+         *     a plugin's own.
+         * @example WrongAnswer
+         */
+        verdict?: string;
+        /**
          * @description Free-text search across username, problem title, and contest title (case-insensitive).
          * @example alice
          */
@@ -21398,6 +21405,13 @@ export interface operations {
         /** @example cpp */
         language?: string;
         status?: components['schemas']['SubmissionStatus'];
+        /**
+         * @description Only submissions with this verdict, among those whose verdict the
+         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
+         *     a plugin's own.
+         * @example WrongAnswer
+         */
+        verdict?: string;
         /**
          * @description Free-text search across username, problem title, and contest title (case-insensitive).
          * @example alice

@@ -15,6 +15,7 @@ export async function fetchContestSubmissions(
     q?: string | null;
     language?: string | null;
     status?: SubmissionStatus | null;
+    verdict?: string | null;
   },
 ): Promise<SubmissionListPage> {
   const { data, error } = await apiClient.GET('/contests/{id}/submissions', {
@@ -30,6 +31,7 @@ export async function fetchContestSubmissions(
         ...(params.q ? { q: params.q } : {}),
         ...(params.language ? { language: params.language } : {}),
         ...(params.status ? { status: params.status } : {}),
+        ...(params.verdict ? { verdict: params.verdict } : {}),
       },
     },
   });
