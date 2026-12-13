@@ -1,7 +1,12 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Checkbox, Input, WithTooltip } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Checkbox,
+  SearchInput,
+  WithTooltip,
+} from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import {
   CheckCircle2,
@@ -10,8 +15,6 @@ import {
   Inbox,
   Mail,
   Megaphone,
-  Search,
-  X,
 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef } from 'react';
 
@@ -138,67 +141,64 @@ export function DeskQueue({
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-2 border-b p-3">
         <div className="flex flex-col gap-2 sm:flex-row">
-          <div className="relative flex-1">
-            <Search
-              className="pointer-events-none absolute top-2.5 h-4 w-4 text-muted-foreground"
-              style={{ insetInlineStart: '0.625rem' }}
-            />
-            <Input
-              aria-label={t('clarification.desk.search')}
-              placeholder={t('clarification.desk.search')}
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              className="h-9"
-              style={{ paddingInlineStart: '2.25rem' }}
-            />
-          </div>
+          <SearchInput
+            placeholder={t('clarification.desk.search')}
+            value={search}
+            onChange={onSearchChange}
+            className="flex-1"
+          />
           {filters}
         </div>
-        {checked.size > 0 ? (
-          <div className="flex items-center gap-2 rounded-md bg-primary/10 px-2 py-1.5 text-sm">
-            <span className="font-medium">
-              {t('clarification.desk.selected', { count: checked.size })}
-              {full && (
-                <span className="ml-1 font-normal text-muted-foreground">
-                  {t('clarification.desk.selectedMax', {
-                    max: ANSWER_MANY_MAX,
-                  })}
+        {(checked.size > 0 || checkable.length > 1) && (
+          // The checkbox sits in the rows' checkbox column.
+          <div className="flex h-7 items-center gap-2 text-sm">
+            <Checkbox
+              aria-label={
+                allChecked
+                  ? t('clarification.desk.clearSelection')
+                  : t('clarification.desk.selectAll', {
+                      count: Math.min(checkable.length, ANSWER_MANY_MAX),
+                    })
+              }
+              checked={
+                allChecked ? true : checked.size > 0 ? 'indeterminate' : false
+              }
+              onCheckedChange={() =>
+                allChecked || checked.size > 0 ? onClearChecks() : onCheckAll()
+              }
+            />
+            {checked.size > 0 ? (
+              <>
+                <span className="font-medium">
+                  {t('clarification.desk.selected', { count: checked.size })}
+                  {full && (
+                    <span className="ml-1 font-normal text-muted-foreground">
+                      {t('clarification.desk.selectedMax', {
+                        max: ANSWER_MANY_MAX,
+                      })}
+                    </span>
+                  )}
                 </span>
-              )}
-            </span>
-            <Button size="sm" className="ml-auto h-7" onClick={onAnswerChecked}>
-              {t('clarification.desk.answerTogether')}
-            </Button>
-            <WithTooltip content={t('clarification.desk.clearSelection')}>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 p-0"
-                aria-label={t('clarification.desk.clearSelection')}
-                onClick={onClearChecks}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </WithTooltip>
-          </div>
-        ) : (
-          checkable.length > 1 && (
-            <button
-              type="button"
-              className="text-xs text-muted-foreground hover:text-foreground"
-              onClick={onCheckAll}
-            >
-              {allChecked
-                ? t('clarification.desk.clearSelection')
-                : checkable.length > ANSWER_MANY_MAX
+                <Button
+                  size="sm"
+                  className="ml-auto h-7"
+                  onClick={onAnswerChecked}
+                >
+                  {t('clarification.desk.answerTogether')}
+                </Button>
+              </>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {checkable.length > ANSWER_MANY_MAX
                   ? t('clarification.desk.selectFirst', {
                       count: ANSWER_MANY_MAX,
                     })
                   : t('clarification.desk.selectAll', {
                       count: checkable.length,
                     })}
-            </button>
-          )
+              </span>
+            )}
+          </div>
         )}
       </div>
 
