@@ -332,7 +332,7 @@ export const SYSTEM_ERROR_DETAIL = {
 };
 
 /** An error answer, in the server's error shape. */
-class ErrorReply {
+export class ErrorReply {
   readonly status: number;
   readonly json: { code: string; message: string };
   constructor(status: number, json: { code: string; message: string }) {
