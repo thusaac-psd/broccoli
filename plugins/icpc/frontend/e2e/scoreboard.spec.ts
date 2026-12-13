@@ -89,10 +89,12 @@ test('a board without problem counts draws no summary row', async ({
   await openScoreboardContest(page, 'icpc');
   // A server from before the counts: the board answers without them.
   await page.route(`${ICPC}/standings?**`, async (route) => {
-    const body = (await STANDINGS[2](new URL(route.request().url()))) as Record<
-      string,
-      unknown
-    >;
+    const body = (await STANDINGS[2](
+      new URL(route.request().url()),
+      'contestant',
+      [],
+      {},
+    )) as Record<string, unknown>;
     delete body.problem_stats;
     await route.fulfill({ json: body });
   });
