@@ -1050,8 +1050,8 @@ pub fn submission_body_limit(max_size: usize) -> usize {
 }
 
 /// What a submission list's search text `raw` matches: submissions whose
-/// user's username, problem's title or contest's title contains it (any
-/// case); `None` for blank text.
+/// user's username or display name, problem's title or contest's title
+/// contains it (any case); `None` for blank text.
 fn text_match(raw: &str) -> Option<Condition> {
     use sea_orm::prelude::Expr;
     use sea_orm::sea_query::{Func, LikeExpr, Query as SeaQuery};
@@ -1064,9 +1064,16 @@ fn text_match(raw: &str) -> Option<Condition> {
     let user_subq = SeaQuery::select()
         .column(user::Column::Id)
         .from(user::Entity)
-        .and_where(
-            Expr::expr(Func::lower(Expr::col(user::Column::Username)))
-                .like(LikeExpr::new(&pattern).escape('\\')),
+        .cond_where(
+            Condition::any()
+                .add(
+                    Expr::expr(Func::lower(Expr::col(user::Column::Username)))
+                        .like(LikeExpr::new(&pattern).escape('\\')),
+                )
+                .add(
+                    Expr::expr(Func::lower(Expr::col(user::Column::DisplayName)))
+                        .like(LikeExpr::new(&pattern).escape('\\')),
+                ),
         )
         .to_owned();
     let problem_subq = SeaQuery::select()
