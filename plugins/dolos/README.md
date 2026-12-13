@@ -7,7 +7,10 @@ staff guide is `website/docs/running-contests/similarity-check.md`.
 The engine is a Rust port of [Dolos](https://dolos.ugent.be) (MIT, Ghent
 University). It tokenizes each submission with tree-sitter, fingerprints the
 token stream with k-gram winnowing, and scores every pair of contestants by the
-share of fingerprints they have in common. Checks run locally inside the server
+share of fingerprints they have in common. A C or C++ program is compared with
+its own `#define` macros expanded (`src/engine/expand.rs`), so code hidden
+behind macros matches the plain code; headers are not read, and matched lines
+still point at the lines as submitted. Checks run locally inside the server
 and never call external AI services. Staff review the matches. No check changes
 a verdict or score.
 
