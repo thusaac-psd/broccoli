@@ -34,6 +34,7 @@ import {
   useSubmitGate,
 } from '@broccoli/web-sdk/submission';
 import { QueryErrorState, Timestamp } from '@broccoli/web-sdk/ui';
+import { saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -346,13 +347,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
       const ext = type === 'input' ? 'in' : 'out';
       const fileName = `sample${sampleIndex}.${ext}`;
       const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = fileName;
-      link.click();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, fileName);
     },
     [errorMessage, getSampleCaseData, t],
   );

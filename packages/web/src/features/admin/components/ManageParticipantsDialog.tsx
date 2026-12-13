@@ -46,7 +46,7 @@ import {
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import { cn, downloadCsv } from '@broccoli/web-sdk/utils';
 import {
   keepPreviousData,
   useQuery,
@@ -105,7 +105,6 @@ import {
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
 import type { ManagedUserRow } from '@/features/user-management/types';
-import { downloadCsv } from '@/lib/csv';
 import { toastUnsettled, unsettledMessage } from '@/lib/idempotency-feedback';
 import { readUtf8File } from '@/lib/utf8';
 

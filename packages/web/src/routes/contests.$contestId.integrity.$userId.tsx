@@ -11,7 +11,7 @@ import {
   ShowMoreList,
   Skeleton,
 } from '@broccoli/web-sdk/ui';
-import { cn } from '@broccoli/web-sdk/utils';
+import { cn, downloadCsv } from '@broccoli/web-sdk/utils';
 import {
   ArrowLeft,
   Download,
@@ -55,7 +55,6 @@ import {
   pageRows,
   type Person,
 } from '@/features/integrity/timeline-model';
-import { downloadCsv } from '@/lib/csv';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = contestPageTitle(

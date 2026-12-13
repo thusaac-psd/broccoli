@@ -4,6 +4,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import { Slot } from '@broccoli/web-sdk/slot';
 import { Button, QueryView, Skeleton } from '@broccoli/web-sdk/ui';
+import { downloadCsv } from '@broccoli/web-sdk/utils';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { useParams } from 'react-router';
@@ -12,7 +13,6 @@ import { toast } from 'sonner';
 import { PageLayout } from '@/components/PageLayout';
 import { PluginOutageNotice } from '@/features/contest/components/PluginOutageNotice';
 import { useContestInfo } from '@/features/contest/hooks/use-contest-info';
-import { downloadCsv } from '@/lib/csv';
 import { contestPageTitle, type RouteHandle } from '@/lib/route-title';
 
 export const handle: RouteHandle = contestPageTitle('ranking.title');
