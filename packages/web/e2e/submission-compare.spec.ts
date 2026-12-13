@@ -98,6 +98,15 @@ async function mockAttempts(page: Page) {
 test('staff compare a submission with the previous attempt and step through the rest', async ({
   page,
 }) => {
+  // Monaco reports an error from the diff editor's teardown if its models
+  // are disposed before it.
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error' && message.text().includes('TextModel')) {
+      errors.push(message.text());
+    }
+  });
   await mockApi(page, 'admin');
   const listed = await mockAttempts(page);
 
@@ -131,6 +140,16 @@ test('staff compare a submission with the previous attempt and step through the 
 
   await page.getByRole('button', { name: 'Swap sides' }).click();
   await expect(page).toHaveURL(/compare\?a=16&b=13$/);
+  await expect(page.getByText('No differences')).toBeVisible();
+
+  // Leaving takes the diff down for good.
+  await page.goBack();
+  await expect(page).toHaveURL(/compare\?a=13&b=16$/);
+  await page.goto('/contests/1/submissions/13');
+  await expect(
+    page.getByRole('button', { name: 'Compare code' }),
+  ).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test('staff pick two rows of the contest submissions to compare', async ({
