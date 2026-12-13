@@ -32,18 +32,21 @@ manifest that breaks it.
 
 On a screen page the host:
 
-- paints no background, so the page is see-through wherever your component
-  paints nothing;
+- paints no background and applies no light or dark theme, so the page is
+  see-through wherever your component paints nothing and sets its own colours;
 - loads your plugin and its translations, and names the browser tab after
   the route's `title`;
 - never signs anyone in and never shows a sign-in prompt;
 - never shows anything of its own on screen. While plugins load, it shows
   nothing. An address no plugin serves shows nothing and logs a warning to
-  the browser console. A page that crashes shows nothing, reports the crash
-  as any browser's crash is reported, and reloads by itself once the server
-  answers, at most once a minute.
+  the browser console. A page that crashes shows nothing, logs the crash
+  on the server, and reloads by itself once the server answers, at most once a
+  minute.
 
-Your component decides everything else, including what the screen shows
+With nobody signed in, a crash reaches the server's log but no operator's
+page. A screen that operators must watch reports its own health, as the
+broadcast overlays do with their heartbeats. Your component decides
+everything else, including what the screen shows
 while its data loads or while the server cannot be reached. A screen that
 goes on air should keep its last good frame rather than go blank.
 
@@ -52,7 +55,8 @@ goes on air should keep its last good frame rather than go blank.
 A screen page has no signed-in user, so it reads with a key it gets from its
 address. Put what the page needs in the address's fragment, after `#`. The
 browser never sends the fragment to a server, so it never lands in a server
-or proxy log:
+or proxy log, and the host leaves it out of every error report it sends.
+Leave the key in the address: a reload needs it. An address looks like this:
 
 ```text
 https://contest.example/screen/contests/12/board#key=bk_…&lang=zh-CN

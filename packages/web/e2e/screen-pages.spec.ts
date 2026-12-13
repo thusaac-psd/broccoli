@@ -89,23 +89,37 @@ test('a screen page shows the plugin page alone, see-through, in the language it
   expect(unanswered).toEqual([]);
 });
 
-test('a screen page that breaks shows nothing, never an error page', async ({
+test('a screen page that breaks shows nothing, never an error page, and reports no key', async ({
   page,
 }) => {
   const { unanswered } = await serveScreens(page);
+  const reports: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.endsWith('/telemetry/errors')) {
+      reports.push(request.postData() ?? '');
+    }
+  });
   // React reports what the route's error boundary caught.
   const crashed = page.waitForEvent(
     'console',
     (message) =>
       message.type() === 'error' && message.text().includes('the page broke'),
   );
-  await page.goto('/screen/contests/1/crash');
+  await page.goto('/screen/contests/1/crash#key=bk_secret&lang=zh-CN');
   await crashed;
   await expect(page.locator('html')).toHaveClass(/\bscreen\b/);
+  // A screen takes no theme from the browser it runs in.
+  await expect(page.locator('html')).not.toHaveClass(/\b(light|dark)\b/);
   await expect(page.locator('body')).toHaveText('');
   expect(await backgroundOf(page, 'body')).toBe('rgba(0, 0, 0, 0)');
-  // Operators hear of it the way they hear of any browser's crash.
-  await expect.poll(() => unanswered).toContain('POST /telemetry/errors');
+  // The crash is logged on the server, and nothing of the address's
+  // fragment goes with it.
+  await expect.poll(() => reports.length).toBeGreaterThan(0);
+  for (const report of reports) {
+    expect(report).toContain('the page broke');
+    expect(report).not.toContain('bk_secret');
+    expect(report).not.toContain('key=');
+  }
   expect(
     unanswered.filter((call) => call !== 'POST /telemetry/errors'),
   ).toEqual([]);

@@ -21,8 +21,9 @@ import { reportError } from '@/lib/telemetry';
 // A screen page: a plugin page with `frame = "none"`, which streaming
 // software or a venue display shows on its own. The host draws nothing
 // around it: no sidebar, no sign-in, no banners, a transparent background
-// (the boot script in `root.tsx` marks the document before the first frame,
-// so not even a white flash reaches a browser source). Whatever goes wrong,
+// and no theme (the boot script in `root.tsx` marks the document before the
+// first frame and gives it neither light nor dark, so not even a white flash
+// reaches a browser source, and the page sets its own colours). Whatever goes wrong,
 // the host shows nothing of its own on screen: no loading skeleton, no error
 // page. The page itself decides what a screen shows while it waits.
 
@@ -100,8 +101,10 @@ export default function Screen() {
 /**
  * A screen that crashed shows nothing, never an error page, and reloads by
  * itself once the server answers: at most once a minute, so a page that
- * crashes on load does not reload in a loop. Operators hear of the crash the
- * way they hear of any browser's.
+ * crashes on load does not reload in a loop. The crash is logged on the
+ * server, without the address's fragment (`telemetry.ts`); with nobody signed
+ * in it reaches no operator's page, so a screen's health is the page's own to
+ * report (a broadcast overlay's heartbeat).
  */
 export function ErrorBoundary() {
   useScreenDocument();

@@ -120,7 +120,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){var t=localStorage.getItem('${THEME_STORAGE_KEY}');if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.classList.add(t);if(location.pathname.indexOf('/screen/')===0)document.documentElement.classList.add('screen');var l=(${pickLocale.toString()})(localStorage.getItem('${LOCALE_STORAGE_KEY}'),navigator.languages||[navigator.language],${JSON.stringify(Object.keys(embeddedCatalogs))},'en');document.documentElement.lang=l;if(l!=='en')document.documentElement.style.opacity='0'})()`,
+            __html: `(function(){if(location.pathname.indexOf('/screen/')===0){document.documentElement.classList.add('screen')}else{var t=localStorage.getItem('${THEME_STORAGE_KEY}');if(!t)t=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';document.documentElement.classList.add(t)}var l=(${pickLocale.toString()})(localStorage.getItem('${LOCALE_STORAGE_KEY}'),navigator.languages||[navigator.language],${JSON.stringify(Object.keys(embeddedCatalogs))},'en');document.documentElement.lang=l;if(l!=='en')document.documentElement.style.opacity='0'})()`,
           }}
         />
       </head>
