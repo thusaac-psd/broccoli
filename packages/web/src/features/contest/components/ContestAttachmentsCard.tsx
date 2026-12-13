@@ -7,7 +7,7 @@ import {
   Skeleton,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { formatBytes } from '@broccoli/web-sdk/utils';
+import { formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { Download, FileText, Loader2, Trash2 } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -21,7 +21,6 @@ import {
 } from '@/features/contest/api/contest-attachments';
 import { useContestAttachments } from '@/features/contest/hooks/use-contest-attachments';
 import type { Attachment } from '@/features/problem/api/attachments';
-import { saveBlob } from '@/lib/save-blob';
 
 /**
  * Files attached to the contest as a whole, such as one PDF with every

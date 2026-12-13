@@ -10,14 +10,15 @@ import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from './api';
 import { CompareDialog } from './components/CompareDialog';
-import { ReviewPill } from './components/ReviewPill';
+import { PairReview } from './components/ReviewPill';
 import { SimilarityBar } from './components/SimilarityBar';
-import { personName } from './lib/format';
+import { percent, personName } from './lib/format';
 import { similarityPath } from './lib/links';
 import type { Pair } from './types';
 
 /** Pairs per page in the narrow side panel. */
 const PER_PAGE = 5;
+const links = ['history', 'matches'] as const;
 
 /**
  * The similar pairs that involve one contestant, on their integrity
@@ -86,6 +87,10 @@ function Panel({
       ),
     enabled: withUserId != null,
   });
+  const references = useQuery({
+    queryKey: [...keys.all(contestId), 'top-reference', userId],
+    queryFn: () => api.matches({ userId }, { page: 1, per_page: 1 }),
+  });
   const pairs = useQuery({
     queryKey: keys.contestant(contestId, userId, page),
     queryFn: async () => {
@@ -126,7 +131,7 @@ function Panel({
         </button>
         <div className="mt-1 flex items-center gap-2 pl-7">
           <SimilarityBar similarity={pair.similarity} flagThreshold={flag} />
-          <ReviewPill review={pair.review} />
+          <PairReview pair={pair} />
         </div>
       </li>
     );
@@ -144,6 +149,37 @@ function Panel({
           {t('dolos.contestant.seeAll')}
         </Link>
       </header>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-primary">
+        {links.map((tab) => (
+          <Link
+            className="hover:underline"
+            key={tab}
+            to={similarityPath(contestId, { userId, tab })}
+          >
+            {t(`dolos.tab.${tab}`)}
+          </Link>
+        ))}
+      </div>
+      <QueryView query={references} failure={t('dolos.page.loadFailed')}>
+        {({ data }) => {
+          const strongest = data[0];
+          return strongest ? (
+            <Link
+              className="block text-sm text-primary hover:underline"
+              to={similarityPath(contestId, {
+                userId,
+                tab: 'matches',
+                problemId: strongest.problem_id,
+              })}
+            >
+              {t('dolos.analysis.topMatch', {
+                label: strongest.label ?? '',
+                percent: percent(strongest.similarity),
+              })}
+            </Link>
+          ) : null;
+        }}
+      </QueryView>
       <QueryView
         query={pairs}
         failure={t('dolos.pairs.loadFailed')}

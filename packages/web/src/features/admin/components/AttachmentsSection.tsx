@@ -8,7 +8,7 @@ import {
   QueryErrorState,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { formatBytes } from '@broccoli/web-sdk/utils';
+import { formatBytes, saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Check,
@@ -226,15 +226,7 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
         );
         if (error) throw error;
 
-        const url = URL.createObjectURL(data as Blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = file.filename;
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        saveBlob(data as Blob, file.filename);
       } catch {
         toast.error(t('admin.attachments.downloadError'));
       }

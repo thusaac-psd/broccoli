@@ -120,6 +120,55 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_review_matches"
 
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/history"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_analysis_history"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/common/{sample_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_analysis_common_detail"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/common"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_analysis_common"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/common/{sample_id}/users"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_analysis_users"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/references/{reference_id}/edit"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_edit_reference"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/exports"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_create_export"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/exports/{export_id}/{page}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_export_page"
+
 # -- Configuration --
 [config.similarity]
 title = "Similarity check"
@@ -141,6 +190,15 @@ min = 1
 max = 100
 unit = "%"
 
+[config.similarity.properties.reference_flag_threshold]
+type = "integer"
+title = "Flag reference matches at"
+description = "Minimum coverage for the reference review queue."
+default = 65
+min = 1
+max = 100
+unit = "%"
+
 [config.similarity.properties.min_similarity]
 type = "integer"
 title = "Keep pairs from"
@@ -153,7 +211,7 @@ unit = "%"
 [config.similarity.properties.common_code_percent]
 type = "integer"
 title = "Ignore shared code above"
-description = "Code found in more than this share of submissions, and in more than 10 of them, is ignored, like starter code or a common template. 100 turns this off."
+description = "Ignore fingerprints shared by more than this share of contestants in the same language and by more than ten contestants. 100 disables filtering."
 default = 20
 min = 1
 max = 100

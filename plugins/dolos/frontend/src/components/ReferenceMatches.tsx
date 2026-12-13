@@ -27,12 +27,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from '../api';
-import { personName } from '../lib/format';
-import { submissionPath } from '../lib/links';
+import { percent, personName } from '../lib/format';
+import { similarityPath, submissionPath } from '../lib/links';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
+import { useResultTable } from '../lib/useResultTable';
 import type {
   MatchFilters,
   Overview,
@@ -47,6 +49,8 @@ import {
   ReviewControls,
   StepButtons,
 } from './CompareDialog';
+import { ExportCsv } from './ExportCsv';
+import { ReferenceStatus } from './ReferenceStatus';
 import { ReviewPill } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
@@ -67,6 +71,7 @@ export function ReferenceMatchesTable({
   const { t } = useTranslation();
   const api = useSimilarityApi(contestId);
   const queryClient = useQueryClient();
+  const table = useResultTable(filters, 'matches');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<ReferenceMatch[]>([]);
   const [open, setOpen] = useState<number | null>(null);
@@ -166,14 +171,30 @@ export function ReferenceMatchesTable({
         id: 'contestant',
         header: t('dolos.matches.col.contestant'),
         cell: ({ row }) => (
-          <button
-            type="button"
-            className="max-w-52 truncate whitespace-nowrap text-left font-medium text-foreground hover:text-primary"
-            title={personName(row.original.username, row.original.display_name)}
-            onClick={() => setOpen(row.original.id)}
-          >
-            {personName(row.original.username, row.original.display_name)}
-          </button>
+          <div className="flex flex-col items-start gap-0.5">
+            <button
+              type="button"
+              className="max-w-52 truncate whitespace-nowrap text-left font-medium text-foreground hover:text-primary"
+              title={personName(
+                row.original.username,
+                row.original.display_name,
+              )}
+              onClick={() => setOpen(row.original.id)}
+            >
+              {personName(row.original.username, row.original.display_name)} ·{' '}
+              {t('dolos.analysis.version', { id: row.original.submission_id })}
+            </button>
+            <Link
+              className="text-xs text-primary hover:underline"
+              to={similarityPath(contestId, {
+                tab: 'history',
+                problemId: row.original.problem_id,
+                userId: row.original.user_id,
+              })}
+            >
+              {t('dolos.matches.versions', { count: row.original.versions })}
+            </Link>
+          </div>
         ),
       },
       {
@@ -209,7 +230,7 @@ export function ReferenceMatchesTable({
         cell: ({ row }) => (
           <SimilarityBar
             similarity={row.original.similarity}
-            flagThreshold={overview.flag_threshold}
+            flagThreshold={overview.reference_flag_threshold}
           />
         ),
       },
@@ -223,9 +244,7 @@ export function ReferenceMatchesTable({
       {
         id: 'review',
         header: t('dolos.pairs.col.review'),
-        cell: ({ row }) => (
-          <ReviewPill review={row.original.review} kind="reference" />
-        ),
+        cell: ({ row }) => <MatchReview match={row.original} />,
       },
       {
         id: 'actions',
@@ -245,7 +264,7 @@ export function ReferenceMatchesTable({
         ),
       },
     ],
-    [overview.flag_threshold, selected, t, toggle],
+    [contestId, overview.reference_flag_threshold, selected, t, toggle],
   );
 
   const problemOptions = [
@@ -261,7 +280,7 @@ export function ReferenceMatchesTable({
     { value: 'confirmed', label: t('dolos.matches.review.confirmed') },
     { value: 'dismissed', label: t('dolos.matches.review.dismissed') },
   ];
-  const flag = overview.flag_threshold;
+  const flag = overview.reference_flag_threshold;
   const similarityOptions = [
     {
       value: String(flag),
@@ -330,6 +349,12 @@ export function ReferenceMatchesTable({
         }
         className="w-auto"
       />
+      <ExportCsv
+        contestId={contestId}
+        kind="matches"
+        query={table.query}
+        selected={selected}
+      />
       {active && (
         <Button
           variant="ghost"
@@ -349,6 +374,15 @@ export function ReferenceMatchesTable({
 
   return (
     <div className="space-y-3">
+      <p className="text-xs text-muted-foreground">
+        {t('dolos.analysis.matchesHint')}
+      </p>
+      <ReferenceStatus
+        problems={overview.problems.filter(
+          (p) =>
+            filters.problemId == null || p.problem_id === filters.problemId,
+        )}
+      />
       <BulkActionBar
         selectedCount={selected.size}
         onClear={() => setSelected(new Set())}
@@ -383,6 +417,7 @@ export function ReferenceMatchesTable({
       </BulkActionBar>
 
       <DataTable<ReferenceMatch>
+        {...table.controls}
         columns={columns}
         queryKey={keys.matches(contestId, filters)}
         fetchFn={fetchMatches}
@@ -400,7 +435,7 @@ export function ReferenceMatchesTable({
       <ReferenceCompareDialog
         contestId={contestId}
         matchId={open}
-        flagThreshold={overview.flag_threshold}
+        flagThreshold={overview.reference_flag_threshold}
         onClose={() => setOpen(null)}
         onPrev={
           openIndex > 0 ? () => setOpen(rows[openIndex - 1].id) : undefined
@@ -416,8 +451,26 @@ export function ReferenceMatchesTable({
   );
 }
 
+function MatchReview({ match }: { match: ReferenceMatch }) {
+  const { t } = useTranslation();
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <ReviewPill review={match.review} kind="reference" />
+      {match.versions_changed && (
+        <span className="text-xs text-muted-foreground">
+          {t('dolos.matches.previous', {
+            submission: match.reviewed_submission_id ?? '',
+            reference: match.reviewed_reference_id ?? '',
+            revision: match.reviewed_revision ?? '',
+          })}
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** A submission beside the reference it matches. */
-function ReferenceCompareDialog({
+export function ReferenceCompareDialog({
   contestId,
   matchId,
   flagThreshold,
@@ -504,7 +557,7 @@ function MatchBody({
               {reference}
             </span>
           </DialogTitle>
-          <ReviewPill review={match.review} kind="reference" />
+          {match.best && <MatchReview match={match} />}
           <StepButtons onPrev={onPrev} onNext={onNext} />
         </div>
         <DialogDescription asChild>
@@ -514,19 +567,38 @@ function MatchBody({
               flagThreshold={flagThreshold}
             />
             <span>{match.title}</span>
+            <span>
+              {t('dolos.analysis.coverage', {
+                left: percent(match.submission_share),
+                right: percent(match.reference_share),
+              })}
+            </span>
             <span>{t('dolos.compare.longest', { count: match.longest })}</span>
             <span>{t('dolos.compare.overlap', { count: match.overlap })}</span>
           </div>
         </DialogDescription>
       </DialogHeader>
 
-      <ReviewControls
-        contestId={contestId}
-        review={match.review}
-        note={match.note}
-        save={(status, note) => api.reviewMatches([match.id], status, note)}
-        kind="reference"
-      />
+      {match.best ? (
+        <ReviewControls
+          contestId={contestId}
+          review={match.review}
+          note={match.note}
+          save={(status, note) => api.reviewMatches([match.id], status, note)}
+          kind="reference"
+        />
+      ) : (
+        <Link
+          className="text-sm text-primary hover:underline"
+          to={similarityPath(contestId, {
+            tab: 'matches',
+            problemId: match.problem_id,
+            userId: match.user_id,
+          })}
+        >
+          {t('dolos.matches.reviewStrongest')}
+        </Link>
+      )}
 
       <ComparePanes
         fragments={detail.fragments}

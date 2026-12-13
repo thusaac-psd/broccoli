@@ -557,6 +557,10 @@ mod grants {
         // intervals (`contest_user.pauses`), not the audit record.
         "contest_participant_pause",
         "contest_time_adjustment",
+        // The log of disqualifications, with who made them and why: plugins
+        // read the registration's state (`contest_user.disqualified_at`),
+        // not the audit record.
+        "contest_disqualification",
         "dead_letter_message",
         "device_authorization",
         "hook_event",

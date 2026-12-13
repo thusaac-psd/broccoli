@@ -8,14 +8,14 @@ export interface PageParams {
   sort_order?: 'asc' | 'desc';
 }
 
-/** The pair list's query string: the filters set and the table's page. */
+/** Lists include pagination. Exports span every page of the same query. */
 export function pairQueryString(
   filters: PairFilters,
-  page: PageParams,
+  page: Partial<PageParams>,
 ): string {
   const q = new URLSearchParams();
-  q.set('page', String(page.page));
-  q.set('per_page', String(page.per_page));
+  if (page.page != null) q.set('page', String(page.page));
+  if (page.per_page != null) q.set('per_page', String(page.per_page));
   if (page.search?.trim()) q.set('search', page.search.trim());
   if (page.sort_by) q.set('sort_by', page.sort_by);
   if (page.sort_order) q.set('sort_order', page.sort_order);
@@ -34,7 +34,7 @@ export function pairQueryString(
 /** The reference match list's query string. */
 export function matchQueryString(
   filters: MatchFilters,
-  page: PageParams,
+  page: Partial<PageParams>,
 ): string {
   return pairQueryString(
     {

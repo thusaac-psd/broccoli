@@ -9,19 +9,7 @@ export interface Attempt {
   id: number;
 }
 
-/** The compare page's path for two submissions, older first unless asked. */
-export function comparePath(
-  a: number,
-  b: number | null,
-  contestId?: number | null,
-): string {
-  const base = contestId
-    ? `/contests/${contestId}/submissions/compare`
-    : '/submissions/compare';
-  const params = new URLSearchParams({ a: String(a) });
-  if (b !== null) params.set('b', String(b));
-  return `${base}?${params.toString()}`;
-}
+export { comparePath } from '@broccoli/web-sdk/submission';
 
 /** Two submission ids in reading order: the older one on the left. */
 export function orderPair(x: number, y: number): [number, number] {

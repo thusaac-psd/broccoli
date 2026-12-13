@@ -1,4 +1,11 @@
-import type { Fragment } from '../types.ts';
+import type { Fragment, ProblemStatus } from '../types.ts';
+
+export function comparingReferences(problem: ProblemStatus) {
+  return (
+    problem.reference_status === 'queued' ||
+    problem.reference_status === 'running'
+  );
+}
 
 /** A 0..1 similarity as a whole percent. */
 export function percent(similarity: number): number {
@@ -133,4 +140,15 @@ export function fragmentColor(index: number): string {
 
 export function fragmentSwatch(index: number): string {
   return FRAGMENT_SWATCHES[index % FRAGMENT_SWATCHES.length];
+}
+
+/** Elapsed time on the contestant's own clock. Long contests can exceed one day. */
+export function elapsedTime(ms: number): string {
+  const seconds = Math.floor(Math.abs(ms) / 1000);
+  return (
+    (ms < 0 ? '−' : '+') +
+    [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((n) => String(n).padStart(2, '0'))
+      .join(':')
+  );
 }

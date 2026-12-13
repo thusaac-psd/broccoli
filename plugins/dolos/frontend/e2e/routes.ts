@@ -65,6 +65,9 @@ const pair = (
   label,
   title: label === 'A' ? 'Maximum subarray' : 'Shortest path',
   grammar: 'cpp',
+  reviewed_left: id === 2 ? 12 : null,
+  reviewed_right: id === 2 ? 17 : null,
+  versions_changed: id === 2,
   left_submission: id * 10,
   right_submission: id * 10 + 1,
   left_user: left[0],
@@ -80,7 +83,7 @@ const pair = (
   note: '',
 });
 
-const PAIRS = [
+export const PAIRS = [
   pair(1, [2, 'alice', 'Alice Wang'], [3, 'bob', 'Bob Li'], 0.97, 'unreviewed'),
   pair(2, [3, 'bob', 'Bob Li'], [4, 'carol', 'Carol Chen'], 0.91, 'unreviewed'),
   pair(
@@ -158,8 +161,17 @@ const match = (
   username: user[1],
   display_name: user[2],
   reference_id: id + 100,
+  reference_revision: 2,
+  best: true,
+  versions: id === 1 ? 3 : 1,
+  reviewed_submission_id: id === 2 ? 19 : null,
+  reviewed_reference_id: id === 2 ? 102 : null,
+  reviewed_revision: id === 2 ? 1 : null,
+  versions_changed: id === 2,
   reference_label: reference,
   reference_language: 'cpp',
+  submission_share: similarity,
+  reference_share: 0.55,
   similarity,
   longest: Math.round(similarity * 40),
   overlap: Math.round(similarity * 55),
@@ -167,7 +179,7 @@ const match = (
   note: '',
 });
 
-const MATCHES = [
+export const MATCHES = [
   match(
     1,
     [8, 'grace', 'Grace Wu'],
@@ -180,7 +192,7 @@ const MATCHES = [
     [9, 'heidi', 'Heidi Xu'],
     'deepseek-chat · student #2',
     0.81,
-    'unreviewed',
+    'dismissed',
   ),
   match(
     3,
@@ -228,6 +240,9 @@ export const OVERVIEW = {
       pending: false,
       has_results: true,
       reference_count: 6,
+      reference_status: 'done',
+      reference_pass_id: 11,
+      reference_error: null,
       reference_flagged: 2,
       reference_flagged_unreviewed: 2,
     },
@@ -249,6 +264,9 @@ export const OVERVIEW = {
       pending: false,
       has_results: true,
       reference_count: 3,
+      reference_status: 'done',
+      reference_pass_id: 12,
+      reference_error: null,
       reference_flagged: 1,
       reference_flagged_unreviewed: 0,
     },
@@ -270,18 +288,109 @@ export const OVERVIEW = {
       pending: false,
       has_results: false,
       reference_count: 0,
+      reference_status: null,
+      reference_pass_id: null,
+      reference_error: null,
       reference_flagged: 0,
       reference_flagged_unreviewed: 0,
     },
   ],
   flag_threshold: 75,
+  reference_flag_threshold: 80,
+  import_options: {
+    zip_bytes: 1433600,
+    source_bytes: 65536,
+    max_files: 500,
+    expanded_bytes: 2097152,
+    languages: [
+      { id: 'cpp', name: 'C++', extensions: ['cpp', 'cc', 'hpp', 'h'] },
+      { id: 'python3', name: 'Python', extensions: ['py'] },
+    ],
+  },
   min_similarity: 30,
   auto_check: true,
   contest_ended: true,
   auto_queued: true,
 };
 
+const ATTEMPT = {
+  elapsed_ms: 32000,
+  id: 10,
+  problem_id: 1,
+  label: 'A',
+  title: 'Maximum subarray',
+  username: 'alice',
+  display_name: 'Alice Wang',
+  user_id: 2,
+  language: 'cpp',
+  created_at: HOUR_AGO,
+  bytes: 413,
+  score: 0,
+  status: 'Judged',
+  verdict: 'WrongAnswer',
+  attempt: 1,
+  previous_id: null,
+};
+const list = (data: unknown[]) => ({
+  data,
+  pagination: { page: 1, per_page: 25, total: data.length, total_pages: 1 },
+});
 export const ROUTES: MockRoute[] = [
+  [
+    'GET',
+    new RegExp(`^${BASE}/history$`),
+    () =>
+      list([
+        ATTEMPT,
+        {
+          ...ATTEMPT,
+          id: 11,
+          attempt: 2,
+          elapsed_ms: 103000,
+          previous_id: 10,
+          match_id: 42,
+          match_similarity: 0.89,
+          verdict: 'Accepted',
+          score: 100,
+        },
+      ]),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/common/10$`),
+    () => ({ data: SOURCE_B.split('\n').slice(1, 6) }),
+  ],
+  [
+    'GET',
+    new RegExp(`^${BASE}/common$`),
+    () =>
+      list([
+        {
+          ...ATTEMPT,
+          attempt: undefined,
+          submission_id: 11,
+          first_line: 2,
+          last_line: 6,
+          holders: 15,
+          length: 3,
+        },
+      ]),
+  ],
+
+  [
+    'GET',
+    new RegExp('^' + BASE + '/common/10/users$'),
+    () =>
+      list([
+        { user_id: 2, username: 'alice', display_name: 'Alice Wang' },
+        { user_id: 3, username: 'bob', display_name: 'Bob Li' },
+      ]),
+  ],
+  [
+    'POST',
+    new RegExp('^' + BASE + '/references/[0-9]+/edit$'),
+    () => ({ data: { updated: 1 } }),
+  ],
   ['GET', new RegExp(`^${BASE}/overview$`), () => ({ data: OVERVIEW })],
   [
     'GET',
@@ -387,9 +496,11 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     new RegExp(`^${BASE}/reference-matches/\\d+$`),
-    () => ({
+    (url) => ({
       data: {
-        match: MATCHES[0],
+        match: url.pathname.endsWith('/42')
+          ? { ...MATCHES[0], id: 42, submission_id: 11, best: false }
+          : MATCHES[0],
         left_total: 31,
         right_total: 33,
         fragments: [{ left: [6, 13], right: [7, 13], length: 14 }],
