@@ -108,7 +108,6 @@
 'studio.console.template.firstSolve' = 'First solve of {problem}: {team}'
 'studio.console.template.lastHour' = 'One hour to go'
 'studio.console.template.frozen' = 'The board is frozen until the awards'
-'studio.console.status.clock' = 'Contest'
 'studio.console.status.freeze' = 'Freeze'
 'studio.console.status.noFreeze' = 'None'
 'studio.console.status.updates' = 'Updates'
@@ -134,3 +133,5 @@
 'studio.console.keys.undo' = 'U'
 'studio.console.keys.hold' = 'H'
 'studio.console.sources.behindBy' = 'Behind {seconds}s'
+'studio.console.overridden' = 'Changed on another console: yours is kept'
+'studio.console.onProgram' = 'Same as Program'

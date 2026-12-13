@@ -26,14 +26,21 @@ export function StatusStrip({ clock, heldBack, live, counts, held }: Props) {
       className="flex flex-wrap items-stretch gap-px overflow-hidden rounded-md border bg-border"
       role="status"
     >
-      <Cell label={t('studio.console.status.clock')}>
+      <Cell
+        label={
+          clock?.state === 'paused'
+            ? t('studio.screen.bar.paused')
+            : clock?.state === 'before'
+              ? t('studio.screen.bar.toStart')
+              : t('studio.screen.bar.left')
+        }
+        tone={clock?.state === 'paused' ? 'warn' : undefined}
+      >
         {clock === null
           ? '–'
           : clock.state === 'ended'
             ? t('studio.screen.bar.ended')
-            : clock.state === 'paused'
-              ? `${t('studio.screen.bar.paused')} ${formatClock(clock.leftMs)}`
-              : formatClock(clock.leftMs)}
+            : formatClock(clock.leftMs)}
       </Cell>
       <Cell
         label={t('studio.console.status.freeze')}

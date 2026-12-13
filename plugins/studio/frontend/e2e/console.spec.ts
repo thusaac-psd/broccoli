@@ -59,7 +59,10 @@ async function open(
     routes = [],
     sources = [source('program@obs-main', 'live')],
     before,
+    state = new FakeShow(),
   }: {
+    /** The show, shared by consoles open on it together. */
+    state?: FakeShow;
     routes?: MockRoute[];
     sources?: unknown[];
     /** Routes of the check's own, over the mocked API's. */
@@ -67,7 +70,6 @@ async function open(
   } = {},
 ) {
   await page.setViewportSize({ width: 1440, height: 1100 });
-  const state = new FakeShow();
   const unanswered = await mockApi(page, 'admin', {
     plugins: ['studio'],
     pluginRoutes: [
@@ -126,6 +128,13 @@ async function open(
   await page.goto('/contests/1/studio');
   await expect(page.getByTestId('studio-console')).toBeVisible();
   return { state, unanswered, keyed };
+}
+
+/** Waits until `page` has read the show `count` more times. */
+async function showReads(page: Page, count: number) {
+  for (let i = 0; i < count; i++) {
+    await page.waitForRequest((request) => request.url().endsWith('/show'));
+  }
 }
 
 const pane = (page: Page, which: 'preview' | 'program') =>
@@ -270,5 +279,61 @@ test.describe('director console', () => {
     const rows = page.locator('[data-standing]');
     await expect(rows.first()).toContainText('program@obs-backup');
     await expect(rows.nth(1)).toContainText('Behind 7s');
+  });
+
+  test('two consoles on one show follow each other without sending preview back', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const other = await page.context().newPage();
+    await open(other, { state });
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page.getByLabel('Name').fill('Li Hua');
+    await expect(pane(other, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(
+      other.locator('[role="radio"][data-scene="lower-third"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    const settled = state.moves.length;
+    // Each console reads the show again, more than once: a console that
+    // sent preview back would have by then.
+    await showReads(page, 3);
+    await showReads(other, 3);
+    expect(state.moves.slice(settled)).toEqual([]);
+    expect(state.preview).toEqual({
+      scene: 'lower-third',
+      params: { name: 'Li Hua' },
+    });
+  });
+
+  test('Space is one Take, wherever the focus is and however long it is held', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const onAir = () =>
+      state.moves.map((m) => m.action).filter((a) => a !== 'preview');
+    await page.locator('[role="radio"][data-scene="hold"]').click();
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Space');
+    await expect.poll(onAir).toEqual(['take']);
+    // Focus left on Undo after a click: Space takes, it never also undoes.
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(onAir).toEqual(['take', 'undo']);
+    await page.keyboard.press('Space');
+    await expect.poll(onAir).toEqual(['take', 'undo', 'take']);
+    // A held Space repeats keydown: still one Take.
+    await page.keyboard.down('Space');
+    await page.keyboard.down('Space');
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await expect.poll(onAir).toEqual(['take', 'undo', 'take', 'take']);
+    await showReads(page, 2);
+    expect(onAir()).toEqual(['take', 'undo', 'take', 'take']);
+  });
+
+  test('a preview already on air says so', async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId('preview-on-program')).toBeVisible();
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await expect(page.getByTestId('preview-on-program')).toHaveCount(0);
   });
 });

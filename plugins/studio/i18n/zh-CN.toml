@@ -108,7 +108,6 @@
 'studio.console.template.firstSolve' = '首个通过 {problem}：{team}'
 'studio.console.template.lastHour' = '距比赛结束还有 1 小时'
 'studio.console.template.frozen' = '已封榜，颁奖时揭晓'
-'studio.console.status.clock' = '比赛'
 'studio.console.status.freeze' = '封榜'
 'studio.console.status.noFreeze' = '无'
 'studio.console.status.updates' = '更新'
@@ -134,3 +133,5 @@
 'studio.console.keys.undo' = 'U'
 'studio.console.keys.hold' = 'H'
 'studio.console.sources.behindBy' = '延迟 {seconds} 秒'
+'studio.console.overridden' = '另一个导播台改了预监，已保留你的修改'
+'studio.console.onProgram' = '与主监相同'

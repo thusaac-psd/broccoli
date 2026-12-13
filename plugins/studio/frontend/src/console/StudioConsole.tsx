@@ -15,7 +15,14 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Pause, Play, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useLocation } from 'react-router';
 
 import { contestClock } from '../clock.ts';
@@ -136,11 +143,25 @@ function Desk({
   const latest = useRef(show);
   latest.current = show;
 
-  // What the director is building: preview, as typed.
-  const [draft, setDraft] = useState<Shot | null>(null);
-  useEffect(() => {
-    if (draft === null && show) setDraft(show.preview ?? show.program);
-  }, [draft, show]);
+  // What the director is building: preview, as typed here. A draft is
+  // dirty from a local edit until the server answers the preview it sent;
+  // only a dirty draft is sent, and a clean one follows the show's preview,
+  // so two consoles open on one show never send each other's preview back.
+  const [draft, setDraftState] = useState<Shot | null>(null);
+  const [edits, setEdits] = useState({ made: 0, acked: 0 });
+  const dirty = edits.made > edits.acked;
+  const setDraft = useCallback((next: SetStateAction<Shot | null>) => {
+    setDraftState(next);
+    setEdits((current) => ({ ...current, made: current.made + 1 }));
+  }, []);
+  const ack = useCallback(
+    (upTo: number) =>
+      setEdits((current) => ({
+        ...current,
+        acked: Math.max(current.acked, upTo),
+      })),
+    [],
+  );
 
   const reread = useCallback(() => {
     studio.show().then(
@@ -157,45 +178,90 @@ function Desk({
       [],
     ),
   );
+  /** Makes `mv`; true when the server answered it. */
   const send = useCallback(
-    (mv: Move) =>
+    (mv: Move): Promise<boolean> =>
       queue(mv).then(
         (outcome) => {
           if ('unknown' in outcome) {
             toast.warning(t('studio.console.moveUnknown'));
             reread();
+            return false;
           }
+          return true;
         },
         (error: unknown) => {
           toast.error(errorMessage(error, t('studio.console.moveFailed')));
           reread();
+          return false;
         },
       ),
     [errorMessage, queue, reread, t],
   );
 
-  // Typing reaches preview a moment later, so every console (and the log)
-  // sees what is ready to take.
-  const timer = useRef<number | null>(null);
   const cleanDraft = useMemo(
     () =>
       draft ? { scene: draft.scene, params: cleanParams(draft.params) } : null,
     [draft],
   );
-  const previewPending = Boolean(
-    show && cleanDraft && !sameShot(cleanDraft, show.preview),
+  const serverPreview = show?.preview ?? null;
+  const differs = Boolean(
+    serverPreview && cleanDraft && !sameShot(cleanDraft, serverPreview),
+  );
+
+  // A clean draft follows the show's preview: the first read, and a change
+  // another console made.
+  useEffect(() => {
+    if (!dirty && serverPreview && (draft === null || differs)) {
+      setDraftState(serverPreview);
+    }
+  }, [differs, dirty, draft, serverPreview]);
+
+  // Another console changed preview while this one has edits not yet sent:
+  // the local edits stay, and the director is told.
+  const [overridden, setOverridden] = useState(false);
+  const seenPreview = useRef<Shot | null>(null);
+  useEffect(() => {
+    const before = seenPreview.current;
+    seenPreview.current = serverPreview;
+    if (!before || !serverPreview || sameShot(before, serverPreview)) return;
+    if (dirty && differs) setOverridden(true);
+  }, [differs, dirty, serverPreview]);
+  useEffect(() => {
+    if (!dirty) setOverridden(false);
+  }, [dirty]);
+
+  // Local typing reaches preview a moment later, so every console (and the
+  // log) sees what is ready to take.
+  const timer = useRef<number | null>(null);
+  const sendPreview = useCallback(
+    (shot: Shot, upTo: number) =>
+      send({ kind: 'preview', shot }).then((answered) => {
+        if (answered) ack(upTo);
+      }),
+    [ack, send],
   );
   useEffect(() => {
-    if (!previewPending || !cleanDraft) return;
+    if (!dirty || !cleanDraft || !serverPreview) return;
+    if (!differs) {
+      ack(edits.made);
+      return;
+    }
+    const upTo = edits.made;
     timer.current = window.setTimeout(() => {
       timer.current = null;
-      void send({ kind: 'preview', shot: cleanDraft });
+      void sendPreview(cleanDraft, upTo);
     }, PREVIEW_DEBOUNCE_MS);
     return () => {
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [cleanDraft, previewPending, send]);
+  }, [ack, cleanDraft, differs, dirty, edits.made, sendPreview, serverPreview]);
+  const previewPending = dirty && differs;
+  /** Preview shows what is already on air: Take would change nothing. */
+  const onProgram = Boolean(
+    show && cleanDraft && sameShot(cleanDraft, show.program),
+  );
 
   const take = useCallback(() => {
     if (!show || !cleanDraft) return;
@@ -204,32 +270,34 @@ function Desk({
       timer.current = null;
     }
     if (!sameShot(cleanDraft, show.preview)) {
-      void send({ kind: 'preview', shot: cleanDraft });
+      void sendPreview(cleanDraft, edits.made);
     }
     void send({ kind: 'take' });
-  }, [cleanDraft, send, show]);
+  }, [cleanDraft, edits.made, send, sendPreview, show]);
   const undo = useCallback(() => void send({ kind: 'undo' }), [send]);
   const hold = useCallback(
     () => void send({ kind: 'hold', held: !(latest.current?.held ?? false) }),
     [send],
   );
 
-  // Hotkeys, never while typing in a field.
+  // Hotkeys, never while typing in a field. Space is Take wherever else the
+  // focus is, a console button included (it never also presses the
+  // button), and a held Space takes once.
   useEffect(() => {
+    const typing = (target: EventTarget | null) =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
     const onKey = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return;
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-      ) {
-        return;
-      }
+      if (typing(event.target)) return;
       if (event.code === 'Space') {
         event.preventDefault();
-        take();
-      } else if (event.key === 'u' || event.key === 'U') {
+        if (!event.repeat) take();
+        return;
+      }
+      if (event.repeat) return;
+      if (event.key === 'u' || event.key === 'U') {
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
         hold();
@@ -244,9 +312,19 @@ function Desk({
         if (scene) setDraft({ scene, params: {} });
       }
     };
+    // A button presses on Space's keyup: that one is the console's too.
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space' && !typing(event.target)) {
+        event.preventDefault();
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [hold, take, undo]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [hold, setDraft, take, undo]);
 
   // What is on air, as the overlays draw it.
   const lastProgram = useRef<SceneShot>({ scene: 'blank' });
@@ -301,9 +379,23 @@ function Desk({
           runs={feed.runs.data}
           now={now}
           flags={
-            previewPending ? (
+            overridden ? (
+              <span
+                className="rounded-sm bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-black"
+                data-testid="preview-overridden"
+              >
+                {t('studio.console.overridden')}
+              </span>
+            ) : previewPending ? (
               <span className="text-xs text-muted-foreground">
                 {t('studio.console.sending')}
+              </span>
+            ) : onProgram ? (
+              <span
+                className="text-xs text-muted-foreground"
+                data-testid="preview-on-program"
+              >
+                {t('studio.console.onProgram')}
               </span>
             ) : null
           }
@@ -330,7 +422,11 @@ function Desk({
         <Button
           type="button"
           size="lg"
-          className="bg-red-600 text-white hover:bg-red-700"
+          className={
+            onProgram
+              ? 'bg-red-600/40 text-white hover:bg-red-600/60'
+              : 'bg-red-600 text-white hover:bg-red-700'
+          }
           disabled={!show || !cleanDraft}
           onClick={take}
           data-testid="take"
