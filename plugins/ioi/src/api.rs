@@ -791,6 +791,12 @@ pub(crate) fn handle_board(
             .map(|p| BoardProblem {
                 id: p.problem_id,
                 label: p.label.clone(),
+                // A problem with no scored tests has no ceiling to draw.
+                max_score: board
+                    .max_scores
+                    .get(&p.problem_id)
+                    .copied()
+                    .filter(|max| *max > 0.0),
             })
             .collect(),
         rows,

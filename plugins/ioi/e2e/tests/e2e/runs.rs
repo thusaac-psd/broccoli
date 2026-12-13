@@ -71,6 +71,8 @@ async fn contest_with_runs(
         .create_authenticated_user(&format!("{prefix}_ben"), "password")
         .await;
     let problem_id = app.create_problem(admin, &format!("{prefix} A")).await;
+    app.create_test_case_with(problem_id, "1", "1\n", 100, false, admin)
+        .await;
     let contest_id = app
         .create_typed_contest(admin, &format!("{prefix} contest"), "ioi", true, true)
         .await;
@@ -797,6 +799,7 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert!(res.body.get("holds_from_seconds").is_none(), "{}", res.text);
     assert_eq!(res.body["full"], true, "{}", res.text);
     assert_eq!(res.body["problems"][0]["label"], "A", "{}", res.text);
+    assert_eq!(res.body["problems"][0]["max_score"], 100.0, "{}", res.text);
     assert_eq!(
         board_rows(&res.body),
         vec![
