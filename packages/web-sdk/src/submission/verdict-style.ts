@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock,
   type LucideIcon,
+  MemoryStick,
   MinusCircle,
   XCircle,
 } from 'lucide-react';
@@ -61,7 +62,7 @@ const VERDICT_STYLES: Record<VerdictKey, VerdictStyle> = {
     'border-amber-500/60',
   ),
   memory_limit: tone(
-    Clock,
+    MemoryStick,
     'text-orange-600 dark:text-orange-400',
     'bg-orange-500/10',
     'bg-orange-500/20',
