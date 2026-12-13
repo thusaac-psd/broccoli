@@ -21,6 +21,7 @@ import {
   deleteClarificationTemplate,
   fetchClarifications,
   fetchClarificationTemplates,
+  pinClarification,
   replyClarification,
   resolveClarification,
   setReplyPublic,
@@ -241,6 +242,36 @@ export function useClaimClarification(contestId: number) {
         payload.clarificationId,
         payload.claimed,
       ),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: listKey(contestId) });
+    },
+  });
+}
+
+/** Pins an announcement on top of every contestant's Q&A, or unpins it. */
+export function usePinClarification(contestId: number) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { clarificationId: number; pinned: boolean }) =>
+      pinClarification(
+        apiClient,
+        contestId,
+        payload.clarificationId,
+        payload.pinned,
+      ),
+    onSuccess: (data) => {
+      toast.success(
+        data.pinned_at != null
+          ? t('clarification.pin.pinned')
+          : t('clarification.pin.unpinned'),
+      );
+    },
+    onError: (error: unknown) => {
+      toast.error(errorMessage(error, t('clarification.pin.error')));
+    },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: listKey(contestId) });
     },

@@ -1453,6 +1453,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/clarifications/{clarification_id}/pin': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pin an announcement on top of the Q&A, or unpin it
+     * @description Requires `contest:manage` permission. A pinned announcement lists before every other thread for contestants and staff alike, the most recently pinned first; use it for an FAQ or a rule that holds for the whole contest. Only an announcement can be pinned. Pinning one already pinned keeps when it was first pinned.
+     */
+    post: operations['pinClarification'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/public': {
     parameters: {
       query?: never;
@@ -4451,6 +4471,13 @@ export interface components {
       /** @example false */
       is_public: boolean;
       /**
+       * Format: date-time
+       * @description When staff pinned this announcement on top of the Q&A; null while it
+       *     is not pinned. Pinned announcements list before everything else, the
+       *     most recently pinned first.
+       */
+      pinned_at?: string | null;
+      /**
        * Format: int32
        * @description The contest problem it is about; `None` for the contest in general.
        * @example 12
@@ -7080,6 +7107,14 @@ export interface components {
     PermissionGrantRequest: {
       /** @example manage_users */
       permission: string;
+    };
+    /**
+     * @description Whether an announcement should be pinned. A desired state, not a flip,
+     *     so a double click or a retry leaves it as asked.
+     */
+    PinClarificationRequest: {
+      /** @example true */
+      pinned: boolean;
     };
     /** @description `POST /admin/system/holds`. */
     PlaceHoldRequest: {
@@ -13946,6 +13981,80 @@ export interface operations {
         };
       };
       /** @description Only an unresolved question can be claimed (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Clarification not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  pinClarification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Clarification ID */
+        clarification_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PinClarificationRequest'];
+      };
+    };
+    responses: {
+      /** @description Pin updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an announcement can be pinned (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;

@@ -411,6 +411,7 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::clarification::set_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
         .routes(routes!(handlers::clarification::claim_clarification))
+        .routes(routes!(handlers::clarification::pin_clarification))
         .routes(routes!(handlers::clarification::answer_clarifications))
         .routes(routes!(
             handlers::clarification::list_clarification_templates,
