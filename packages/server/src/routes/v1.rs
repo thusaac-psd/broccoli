@@ -336,6 +336,15 @@ fn additional_file_routes() -> OpenApiRouter<AppState> {
     read_delete.merge(upload)
 }
 
+fn broadcast_key_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            handlers::contest::list_broadcast_keys,
+            handlers::contest::create_broadcast_key,
+        ))
+        .routes(routes!(handlers::contest::revoke_broadcast_key))
+}
+
 fn contest_attachment_routes() -> OpenApiRouter<AppState> {
     let read_delete = OpenApiRouter::new()
         .routes(routes!(handlers::contest::list_contest_attachments))
@@ -379,6 +388,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             contest_problem_routes(submission_max_size),
         )
         .nest("/{id}/attachments", contest_attachment_routes())
+        .nest("/{id}/broadcast-keys", broadcast_key_routes())
         .nest("/{id}/participants", contest_participant_routes())
         .nest("/{id}/activity", contest_activity_routes())
         .nest("/{id}/submissions", contest_submission_routes())

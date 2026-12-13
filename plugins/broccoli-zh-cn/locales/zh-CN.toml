@@ -2307,6 +2307,7 @@
 'apiError.INVALID_CREDENTIALS' = "用户名或密码错误。"
 'apiError.TOKEN_MISSING' = "请登录后继续。"
 'apiError.TOKEN_INVALID' = "登录已失效，请重新登录。"
+'apiError.BROADCAST_KEY_INVALID' = "转播密钥已撤销或复制有误，请向组织者索取新的密钥。"
 'apiError.PERMISSION_DENIED' = "您没有执行此操作的权限。"
 'apiError.CONTENT_MISSING' = "此文件在服务器存储中缺失，请告知管理员。"
 'apiError.CONTEST_NOT_REGISTERED' = "请先报名参加此比赛。"

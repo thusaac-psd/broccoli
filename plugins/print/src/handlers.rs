@@ -635,6 +635,7 @@ mod tests {
             is_public: true,
             phase: broccoli_server_sdk::types::ContestPhase::Running,
             participant,
+            broadcast: false,
         });
         req.body = Some(body);
         req

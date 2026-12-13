@@ -2306,6 +2306,7 @@
 'apiError.INVALID_CREDENTIALS' = "Wrong username or password."
 'apiError.TOKEN_MISSING' = "Sign in to continue."
 'apiError.TOKEN_INVALID' = "Your session has ended. Sign in again."
+'apiError.BROADCAST_KEY_INVALID' = "This broadcast key was revoked or copied wrong. Ask an organizer for a new one."
 'apiError.PERMISSION_DENIED' = "You do not have permission to do this."
 'apiError.CONTENT_MISSING' = "This file is missing from storage on the server. Tell an administrator."
 'apiError.CONTEST_NOT_REGISTERED' = "Register for this contest first."

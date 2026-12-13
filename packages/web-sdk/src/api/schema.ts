@@ -1301,6 +1301,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast-keys': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's broadcast keys
+     * @description Every broadcast key of the contest, newest first, revoked ones included, with when each was last used. The keys themselves are never listed. Requires `contest:manage`.
+     */
+    get: operations['listBroadcastKeys'];
+    put?: never;
+    /**
+     * Make a broadcast key
+     * @description Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. A request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     */
+    post: operations['createBroadcastKey'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast-keys/{key_id}/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Revoke a broadcast key
+     * @description Revokes the key: its next request, on any server, answers 401 `BROADCAST_KEY_INVALID`. A key already revoked is left as it is. Requires `contest:manage`.
+     */
+    post: operations['revokeBroadcastKey'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications': {
     parameters: {
       query?: never;
@@ -2350,7 +2394,7 @@ export interface paths {
     };
     /**
      * Read a contest that publishes its results, without signing in
-     * @description Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = "spectator"`) needs to show them. Any other contest answers 404, whether or not it exists.
+     * @description Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = "spectator"`) needs to show them. With a broadcast key for the contest (the `X-Broadcast-Key` header, see `createBroadcastKey`) it answers whatever the contest publishes. Any other contest answers 404, whether or not it exists.
      */
     get: operations['spectateContest'];
     put?: never;
@@ -4059,6 +4103,41 @@ export interface components {
        */
       size: number;
     };
+    BroadcastKeyListResponse: {
+      /** @description Every key of the contest, newest first, revoked ones included. */
+      keys: components['schemas']['BroadcastKeyResponse'][];
+    };
+    /**
+     * @description A broadcast key as organizers list it. The key itself is never shown
+     *     again after it is made; `hint` is its last four characters.
+     */
+    BroadcastKeyResponse: {
+      /** Format: int32 */
+      contest_id: number;
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * @description Who made it; `None` once their account is gone.
+       * @example admin
+       */
+      created_by?: string | null;
+      /** @example x9Qa */
+      hint: string;
+      /** Format: int32 */
+      id: number;
+      /** @example OBS, production desk */
+      label: string;
+      /**
+       * Format: date-time
+       * @description When it last read something, to the minute.
+       */
+      last_used_at?: string | null;
+      /**
+       * Format: date-time
+       * @description When it was revoked; a revoked key reads nothing.
+       */
+      revoked_at?: string | null;
+    };
     /** @description The problems to add to a contest, in the order to add them. */
     BulkAddContestProblemsRequest: {
       /**
@@ -5337,6 +5416,14 @@ export interface components {
        */
       contest_ids: number[];
     };
+    CreateBroadcastKeyRequest: {
+      /**
+       * @description What the key is for, so organizers can tell keys apart. Required, at
+       *     most 100 characters.
+       * @example OBS, production desk
+       */
+      label: string;
+    };
     CreateClarificationRequest: {
       /** @example question */
       clarification_type: string;
@@ -5505,6 +5592,16 @@ export interface components {
       display_name?: string | null;
       password?: string | null;
       username: string;
+    };
+    /** @description A key just made: the only time the key itself is shown. */
+    CreatedBroadcastKeyResponse: {
+      broadcast_key: components['schemas']['BroadcastKeyResponse'];
+      /**
+       * @description The key, to send as the `X-Broadcast-Key` header (or the overlay
+       *     page's `key` parameter). Shown once: only its hash is kept.
+       * @example bk_3q2-7wFh0Zk1u8VJ9mN4pLrT6sYcXeA5bDgHiKoQx9Qa
+       */
+      key: string;
     };
     /** @description Credentials are returned only in the creation response, never in user listings. */
     CreatedUserResponse: {
@@ -13287,6 +13384,171 @@ export interface operations {
       };
     };
   };
+  listBroadcastKeys: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's keys */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastKeyListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createBroadcastKey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateBroadcastKeyRequest'];
+      };
+    };
+    responses: {
+      /** @description The key, shown this once */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CreatedBroadcastKeyResponse'];
+        };
+      };
+      /** @description Label missing or too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  revokeBroadcastKey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Broadcast key ID */
+        key_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The key, revoked */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastKeyResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or key not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listClarifications: {
     parameters: {
       query?: {
@@ -17326,7 +17588,10 @@ export interface operations {
   spectateContest: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
       path: {
         /** @description Contest ID */
         id: number;
@@ -17342,6 +17607,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ContestResponse'];
+        };
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description No such contest publishes its results (NOT_FOUND) */
