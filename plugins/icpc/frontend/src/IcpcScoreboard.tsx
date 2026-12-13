@@ -120,7 +120,7 @@ function DisqualifiedBadge({ reason }: { reason?: string }) {
     <abbr
       title={label}
       aria-label={label}
-      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold tracking-wide text-destructive no-underline"
+      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold text-destructive no-underline"
     >
       {t('icpc.scoreboard.disqualified.short')}
     </abbr>
@@ -539,7 +539,7 @@ function Standings({
                   </th>
                   <th
                     className="py-2 px-3 text-center text-sm font-medium text-foreground/80 border-b border-border bg-muted whitespace-nowrap"
-                    style={{ width: 60 }}
+                    style={{ width: 76 }}
                   >
                     {t('icpc.scoreboard.header.solved')}
                   </th>

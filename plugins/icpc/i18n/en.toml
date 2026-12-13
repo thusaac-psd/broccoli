@@ -21,7 +21,7 @@
 'icpc.scoreboard.empty.after' = 'No contestants'
 'icpc.scoreboard.header.rank' = '#'
 'icpc.scoreboard.header.team' = 'Team'
-'icpc.scoreboard.header.solved' = '='
+'icpc.scoreboard.header.solved' = 'Solved'
 'icpc.scoreboard.header.penalty' = 'Penalty'
 'icpc.scoreboard.disqualified.short' = 'DQ'
 'icpc.scoreboard.disqualified.label' = 'Disqualified: not ranked, and its results count for nothing'
