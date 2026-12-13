@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
-# Stages the release's stress-test downloads where the server's
-# `bundled-stress-test` feature include_bytes! them
-# (packages/server/embedded/stress-test/), with the manifest.json the
-# server's /downloads routes serve.
+# Stages the release's stress-test downloads in OUT_DIR as the server's
+# /downloads routes read them (`server.downloads_dir`): one binary per
+# platform and manifest.json.
 #
-#   scripts/stage-embedded-stress-test.sh ARTIFACT_DIR TAG REPO
+#   scripts/stage-stress-test-downloads.sh ARTIFACT_DIR TAG REPO OUT_DIR
 #
 # ARTIFACT_DIR holds the release-clients stress-test artifacts
 # (broccoli-stress-test-<platform>), TAG is the release tag and REPO the
 # owner/name the downloads are published under.
 set -euo pipefail
 
-artifacts="${1:?usage: $0 ARTIFACT_DIR TAG REPO}"
-tag="${2:?usage: $0 ARTIFACT_DIR TAG REPO}"
-repo="${3:?usage: $0 ARTIFACT_DIR TAG REPO}"
-
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-out_dir="${ROOT_DIR}/packages/server/embedded/stress-test"
+artifacts="${1:?usage: $0 ARTIFACT_DIR TAG REPO OUT_DIR}"
+tag="${2:?usage: $0 ARTIFACT_DIR TAG REPO OUT_DIR}"
+repo="${3:?usage: $0 ARTIFACT_DIR TAG REPO OUT_DIR}"
+out_dir="${4:?usage: $0 ARTIFACT_DIR TAG REPO OUT_DIR}"
 mkdir -p "${out_dir}"
 cp "${artifacts}/broccoli-stress-test-linux-x86_64" "${out_dir}/linux-x86_64"
 cp "${artifacts}/broccoli-stress-test-linux-aarch64" "${out_dir}/linux-aarch64"

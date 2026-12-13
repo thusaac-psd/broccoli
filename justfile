@@ -50,10 +50,6 @@ test-sandbox: build-plugins
     cargo test -p worker --test worker_isolate_sandbox -- --ignored --test-threads=1
     E2E_SANDBOX_BACKEND=isolate cargo test --workspace --exclude stress-test --test e2e -- --ignored --test-threads=1
 
-# Run server tests that require opt-in bundled-stress-test feature
-test-server-bundled-downloads:
-    cargo test -p server --features bundled-stress-test routes::downloads
-
 # Run stress-test harness tests explicitly
 test-stress:
     cargo test -p stress-test

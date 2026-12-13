@@ -44,7 +44,7 @@ jobs:
   # request's checkout is the merge of its head into master, which is the
   # tree its squash merge produces as long as master has not moved, so the
   # master commit finds its image already built and only adds its own tags.
-  # It embeds the stress-test downloads of the newest release. Not run when
+  # It serves the stress-test downloads of the newest release. Not run when
   # release.yml calls this workflow, nor for pull requests from forks, which
   # cannot push packages.
   server-image:
@@ -105,7 +105,8 @@ jobs:
           set -euo pipefail
           tag="$(gh api "repos/$REPO/releases?per_page=1" --jq '.[0].tag_name')"
           gh release download "$tag" -R "$REPO" -D "$RUNNER_TEMP/stress" -p 'broccoli-stress-test-*'
-          ./scripts/stage-embedded-stress-test.sh "$RUNNER_TEMP/stress" "$tag" "$REPO"
+          ./scripts/stage-stress-test-downloads.sh "$RUNNER_TEMP/stress" "$tag" "$REPO" \
+            "$RUNNER_TEMP/stress-test-downloads"
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         if: steps.existing.outputs.found != 'true'
@@ -117,13 +118,14 @@ jobs:
           context: .
           file: Dockerfile.server
           target: runtime
+          build-contexts: |
+            stress-test-downloads=${{ runner.temp }}/stress-test-downloads
           platforms: linux/amd64
           push: true
           provenance: false
           build-args: |
             REVISION=${{ github.sha }}
             VERSION=${{ steps.names.outputs.version }}
-            SERVER_FEATURES=bundled-stress-test
           tags: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tree }}
           cache-from: type=registry,ref=${{ steps.names.outputs.cache }}
 
@@ -542,39 +544,6 @@ jobs:
 
       - name: Browser checks
         run: pnpm --filter @broccoli/web test:e2e --shard=${{ matrix.shard }}/3
-
-  release-bundled-feature:
-    name: Release / bundled-stress-test feature
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      # Installs the toolchain rust-toolchain.toml pins, with its components
-      # and targets. Every cargo command in the repository, plugin builds
-      # included, resolves to it.
-      - name: Install the pinned Rust toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: release-bundled-feature
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      - name: Stage fixture binaries as embedded
-        run: |
-          mkdir -p packages/server/embedded/stress-test
-          cp packages/server/tests/fixtures/embedded-stress-test/* \
-             packages/server/embedded/stress-test/
-
-      - name: Build (bundled feature)
-        run: cargo build -p server --features bundled-stress-test --locked
-
-      # The `Rust` jobs already run the full server test suite. Here we
-      # only re-run the tests that exercise the cfg-gated `/downloads` routes.
-      - name: Test downloads endpoint
-        run:
-          cargo test -p server --features bundled-stress-test --locked --test
-          integration -- downloads
 
   # The downloads (stress-test, print client, contestant CLI) ship for
   # Windows and macOS, and nothing else in CI builds there, so a Unix-only

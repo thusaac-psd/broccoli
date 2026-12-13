@@ -19,7 +19,7 @@ on:
       - "scripts/build-bundle.sh"
       - "scripts/build-client-binaries.sh"
       - "scripts/plugin-assets.sh"
-      - "scripts/stage-embedded-stress-test.sh"
+      - "scripts/stage-stress-test-downloads.sh"
       - "scripts/wait-for-master-ci.sh"
       - "release/install.sh"
       - ".trivyignore"
@@ -138,7 +138,7 @@ jobs:
           dockerfile: Dockerfile.worker
           failure-threshold: warning
 
-  # The stress-test tool for every platform: the server image embeds them.
+  # The stress-test tool for every platform: the server image serves them.
   build-stress-test:
     name: Build stress-test
     uses: ./.github/workflows/release-clients.yml
@@ -156,31 +156,18 @@ jobs:
     permissions:
       contents: read
 
-  # The server binary, compiled as soon as the stress-test downloads it
-  # embeds are built, while the plugins build. The server image job puts it
-  # in the image in place of compiling it there, so the plugin build and the
-  # Rust build no longer run one after the other.
+  # The server binary, compiled from the start of the run while the plugins
+  # and the stress-test downloads build. The server image job puts it in the
+  # image in place of compiling it there.
   build-server-binary:
     name: Build server binary
-    needs: [docker-lint, build-stress-test]
+    needs: [docker-lint]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Free disk space
         run: sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
-
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: stress-test-*
-          path: stress-artifacts
-          merge-multiple: true
-
-      - name: Stage embedded stress-test downloads
-        env:
-          TAG: ${{ env.RELEASE_TAG }}
-          REPO: ${{ github.repository }}
-        run: ./scripts/stage-embedded-stress-test.sh stress-artifacts "$TAG" "$REPO"
 
       - name: Name the layer cache
         id: cache
@@ -208,7 +195,6 @@ jobs:
           build-args: |
             REVISION=${{ github.sha }}
             VERSION=${{ env.RELEASE_TAG }}
-            SERVER_FEATURES=bundled-stress-test
           # images.yml builds the same stages on every push to master and
           # keeps their layers in the registry, so this build compiles only
           # the workspace's own crates.
@@ -223,7 +209,7 @@ jobs:
 
   build-server-image:
     name: Build image server
-    needs: [build-server-binary, build-plugin-assets]
+    needs: [build-server-binary, build-plugin-assets, build-stress-test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -254,6 +240,20 @@ jobs:
       - name: Restore the binary's mode
         run: chmod 0755 "$RUNNER_TEMP/server-binary/out/broccoli-server"
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stress-test-*
+          path: ${{ runner.temp }}/stress-artifacts
+          merge-multiple: true
+
+      - name: Stage the stress-test downloads
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          REPO: ${{ github.repository }}
+        run: |
+          ./scripts/stage-stress-test-downloads.sh "$RUNNER_TEMP/stress-artifacts" \
+            "$TAG" "$REPO" "$RUNNER_TEMP/stress-test-downloads"
+
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -270,6 +270,7 @@ jobs:
           target: runtime
           build-contexts: |
             rust-builder=${{ runner.temp }}/server-binary
+            stress-test-downloads=${{ runner.temp }}/stress-test-downloads
           # linux/amd64 only: every host the contest uses is x86_64. The
           # stress-test and CLI downloads still cover aarch64.
           platforms: linux/amd64

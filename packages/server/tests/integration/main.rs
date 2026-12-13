@@ -25,10 +25,7 @@ mod device_flow;
 mod display_name;
 mod disqualification;
 mod dlq;
-#[cfg(feature = "bundled-stress-test")]
 mod downloads;
-#[cfg(not(feature = "bundled-stress-test"))]
-mod downloads_slim;
 mod health;
 mod hook_enablement;
 mod host_db_outage;

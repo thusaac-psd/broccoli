@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetches stress-test binaries from GitHub Releases into
-# packages/server/embedded/stress-test/, so `cargo build -p server
-# --features bundled-stress-test` can include_bytes! them.
+# packages/server/embedded/stress-test/, where a server run with
+# BROCCOLI__SERVER__DOWNLOADS_DIR pointing at it serves them at /downloads.
 #
 # Usage: scripts/fetch-stress-test-binaries.sh <version-tag>
 # Example: scripts/fetch-stress-test-binaries.sh v0.2.0
@@ -69,4 +69,4 @@ curl -fSL --retry 3 -o "$OUT_DIR/manifest.json" "$manifest_url"
 
 echo
 echo "done. Binaries staged in $OUT_DIR."
-echo "Build with: cargo build -p server --release --features bundled-stress-test"
+echo "Serve them with BROCCOLI__SERVER__DOWNLOADS_DIR=$OUT_DIR."
