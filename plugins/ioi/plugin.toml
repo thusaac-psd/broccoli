@@ -101,7 +101,7 @@ scopes = ["contest"]
 
 [config.contest.properties.scoring_mode]
 type = "string"
-title = "Scoring Mode"
+title = "Scoring mode"
 description = "How the task score is computed across submissions"
 enum = ["max_submission", "sum_best_subtask", "best_tokened_or_last"]
 enum_titles = ["Best submission", "Best of each subtask", "Best tokened or last"]
@@ -109,7 +109,7 @@ default = "sum_best_subtask"
 
 [config.contest.properties.feedback_level]
 type = "string"
-title = "Feedback Level"
+title = "Feedback level"
 description = "Baseline submission feedback visible before a token is used"
 enum = ["full", "subtask_scores", "total_only", "none"]
 enum_titles = ["Full", "Subtask scores", "Total only", "None"]
@@ -117,7 +117,7 @@ default = "full"
 
 [config.contest.properties.scoreboard_visibility]
 type = "string"
-title = "Scoreboard Visibility Before End"
+title = "Scoreboard visibility before end"
 description = "Who can see the full scoreboard before the contest ends"
 enum = ["admins_only", "all_contest_viewers"]
 enum_titles = ["Administrators only", "Everyone who can view the contest"]
@@ -125,7 +125,7 @@ default = "admins_only"
 
 [config.contest.properties.scoreboard_tiebreaker]
 type = "string"
-title = "Scoreboard Tiebreaker"
+title = "Scoreboard tiebreaker"
 description = "How tied total scores are ranked on the scoreboard"
 enum = ["equal_rank", "sum_score_time", "max_score_time"]
 enum_titles = ["Equal rank", "Total time of scoring submissions", "Latest scoring submission"]
@@ -133,26 +133,26 @@ default = "equal_rank"
 
 [config.contest.properties.tokens]
 type = "object"
-title = "Token Configuration"
+title = "Token configuration"
 description = "Token system that can unlock full feedback on a submission"
 
 [config.contest.properties.tokens.properties.mode]
 type = "string"
-title = "Token Mode"
+title = "Token mode"
 enum = ["none", "fixed_budget", "regenerating"]
 enum_titles = ["No tokens", "Fixed budget", "Regenerating"]
 default = "none"
 
 [config.contest.properties.tokens.properties.initial]
 type = "integer"
-title = "Initial Tokens"
+title = "Initial tokens"
 default = 2
 min = 0
 max = 100
 
 [config.contest.properties.tokens.properties.max]
 type = "integer"
-title = "Maximum Tokens"
+title = "Maximum tokens"
 description = "Most tokens a contestant is given over the contest, the initial ones included (regenerating mode)"
 default = 5
 min = 0
@@ -160,7 +160,7 @@ max = 100
 
 [config.contest.properties.tokens.properties.regen_interval_min]
 type = "integer"
-title = "Regeneration Interval"
+title = "Regeneration interval"
 description = "Minutes between token regeneration"
 default = 30
 min = 1
@@ -176,7 +176,7 @@ validate = "validate_task_config"
 
 [config.task.properties.subtasks]
 type = "array"
-title = "Subtask Definitions"
+title = "Subtask definitions"
 description = "Define subtask groups with scoring methods. Leave empty for flat scoring."
 default = []
 span = 2
@@ -193,7 +193,7 @@ max_length = 50
 
 [config.task.properties.subtasks.items.properties.scoring_method]
 type = "string"
-title = "Scoring Method"
+title = "Scoring method"
 description = "How a subtask scores from its tests: the lowest test's share of the points, full points only when every test passes, a share weighted by the tests' points, or the product of the tests' shares"
 enum = ["group_min", "all_or_nothing", "sum", "group_mul"]
 enum_titles = ["Lowest test's share (CMS GroupMin)", "All tests must pass (all-or-nothing)", "Sum", "Product of the group"]
@@ -201,7 +201,7 @@ default = "group_min"
 
 [config.task.properties.subtasks.items.properties.max_score]
 type = "number"
-title = "Max Score"
+title = "Max score"
 default = 100.0
 min = 0.0
 max = 10000.0
@@ -211,7 +211,7 @@ unit = "pts"
 
 [config.task.properties.subtasks.items.properties.test_cases]
 type = "array"
-title = "Test Cases"
+title = "Test cases"
 description = "Labels of test cases in this subtask"
 default = []
 
