@@ -12350,8 +12350,8 @@ export interface operations {
          */
         phase?: string;
         /**
-         * @description Only contests of this type, such as `icpc`.
-         * @example icpc
+         * @description Only contests of this registered type.
+         * @example my-contest-type
          */
         contest_type?: string;
       };
