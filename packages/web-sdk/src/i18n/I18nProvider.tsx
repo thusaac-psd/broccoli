@@ -29,6 +29,11 @@ interface I18nProviderProps {
    * without) the server. The translations the server serves override them.
    */
   embeddedCatalogs?: Record<string, TranslationMap>;
+  /**
+   * A locale the page speaks whatever the user picked or the browser
+   * prefers, and never stores: a screen's own language (`screenLocale`).
+   */
+  locale?: string | null;
 }
 
 export function I18nProvider({
@@ -36,6 +41,7 @@ export function I18nProvider({
   localeKey = LOCALE_STORAGE_KEY,
   defaultLocale = 'en',
   embeddedCatalogs = {},
+  locale: fixedLocale = null,
 }: I18nProviderProps) {
   const apiClient = useApiClient();
 
@@ -71,7 +77,13 @@ export function I18nProvider({
   );
 
   // A pick wins; until there is one, the browser's languages decide.
-  const locale = pickLocale(chosen, preferred, availableLocales, defaultLocale);
+  // A fixed locale wins over both.
+  const locale = pickLocale(
+    fixedLocale ?? chosen,
+    preferred,
+    availableLocales,
+    defaultLocale,
+  );
 
   // The document's language follows the UI's, so screen readers pronounce
   // the page in the right language and the browser offers the right
