@@ -369,6 +369,80 @@ async fn a_disguised_copy_is_flagged_and_its_review_survives_a_recheck() {
     assert_eq!(clusters[0]["members"].as_array().unwrap().len(), 2);
 }
 
+/// A problem is flagged from its own threshold once its check found one,
+/// never below the similarity the check kept pairs from, and from the fixed
+/// threshold otherwise or when the contest turns per-problem flagging off.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_is_flagged_from_its_own_threshold() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    let url = base(s.contest_id);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
+        .await;
+
+    // Four contestants give too few pairs to fit: the fixed threshold.
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(overview["flag_per_problem"], true, "{overview}");
+    let problem = &overview["problems"][0];
+    assert_eq!(problem["flag_at"], 0.65, "{overview}");
+    assert_eq!(problem["flag_own"], false);
+    assert_eq!(problem["flagged"], 1);
+    async fn flagged(app: &E2eTestApp, s: &Setup) -> i64 {
+        let res = app
+            .get_with_token(
+                &format!("{}/pairs?flagged=true", base(s.contest_id)),
+                &s.admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        res.body["pagination"]["total"].as_i64().unwrap()
+    }
+    assert_eq!(flagged(&app, &s).await, 1);
+
+    // A threshold no pair reaches flags nothing, in the counts, the list
+    // and the groups alike.
+    sql(&app, "UPDATE plugin_dolos.dolos_run SET chance_at = 1.5").await;
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    let problem = &overview["problems"][0];
+    assert_eq!(problem["flag_at"], 1.5, "{overview}");
+    assert_eq!(problem["flag_own"], true);
+    assert_eq!(problem["flagged"], 0);
+    assert_eq!(flagged(&app, &s).await, 0);
+    let groups = app
+        .get_with_token(&format!("{url}/clusters"), &s.admin)
+        .await;
+    assert_eq!(
+        groups.body["data"].as_array().unwrap().len(),
+        0,
+        "{}",
+        groups.text
+    );
+
+    // A threshold below what the check kept is that floor: every kept pair.
+    sql(&app, "UPDATE plugin_dolos.dolos_run SET chance_at = 0.1").await;
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    let problem = &overview["problems"][0];
+    assert_eq!(problem["flag_at"], 0.3, "{overview}");
+    assert_eq!(problem["flagged"], problem["pairs"]);
+    assert_eq!(Some(flagged(&app, &s).await), problem["pairs"].as_i64());
+
+    // Turned off, the fixed threshold flags again.
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{}/config/dolos/similarity", s.contest_id),
+            &json!({ "config": { "flag_per_problem": false } }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    let problem = &overview["problems"][0];
+    assert_eq!(problem["flag_at"], 0.65, "{overview}");
+    assert_eq!(problem["flag_own"], false);
+    assert_eq!(problem["flagged"], 1);
+    assert_eq!(flagged(&app, &s).await, 1);
+}
+
 /// A queued run whose work timer is gone (the plugin was disabled mid-check,
 /// or the timer spent its deliveries) is started by the periodic sweep.
 #[tokio::test(flavor = "multi_thread")]

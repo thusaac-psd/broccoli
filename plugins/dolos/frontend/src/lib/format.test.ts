@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { Fragment } from '../types.ts';
 import {
   elapsedTime,
+  flagThreshold,
   foldLines,
   fragmentsInView,
   lineFragments,
@@ -37,6 +38,20 @@ test('tone reads the flag threshold', () => {
   assert.equal(tone(0.5, 75), 'low');
   // A threshold above 90 makes everything it flags high.
   assert.equal(tone(0.96, 95), 'high');
+});
+
+test('a checked problem is flagged from its own threshold', () => {
+  const overview = {
+    flag_threshold: 65,
+    problems: [
+      { problem_id: 1, flag_at: 0.53 },
+      { problem_id: 2, flag_at: null },
+    ],
+  };
+  assert.equal(flagThreshold(overview, 1), 53);
+  // Not checked yet, or not a problem of the contest: the fixed threshold.
+  assert.equal(flagThreshold(overview, 2), 65);
+  assert.equal(flagThreshold(overview, undefined), 65);
 });
 
 test('the longest fragment owns lines where fragments overlap', () => {
@@ -77,6 +92,10 @@ test('the pair query carries only the filters set', () => {
   assert.equal(
     pairQueryString({}, { page: 1, per_page: 10, search: '  ' }),
     'page=1&per_page=10',
+  );
+  assert.equal(
+    pairQueryString({ flagged: true, problemId: 4 }, {}),
+    'problem_id=4&flagged=true',
   );
 });
 

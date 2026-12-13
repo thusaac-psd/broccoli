@@ -163,7 +163,7 @@ function Loaded({
     return userId != null
       ? { problemId, userId }
       : {
-          minSimilarity: overview.flag_threshold,
+          flagged: true,
           review: 'unreviewed',
           problemId,
         };
@@ -249,7 +249,7 @@ function Loaded({
               setFilters({
                 problemId: cluster.problem_id,
                 userId,
-                minSimilarity: overview.flag_threshold,
+                flagged: true,
               });
               setTab('pairs');
             }}

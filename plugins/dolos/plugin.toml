@@ -181,10 +181,16 @@ title = "Check after the contest ends"
 description = "Checks every problem once the contest ends."
 default = true
 
+[config.similarity.properties.flag_per_problem]
+type = "boolean"
+title = "Set the flag threshold per problem"
+description = "Flags the pairs that stand out from a problem's own field: the similarity unrelated programs for that problem reach about once by chance. A problem with fewer than 20 comparable pairs uses the fixed threshold."
+default = true
+
 [config.similarity.properties.flag_threshold]
 type = "integer"
-title = "Flag at"
-description = "Pairs at or above this similarity are flagged."
+title = "Fixed flag threshold"
+description = "Pairs at or above this similarity are flagged where a problem has no threshold of its own."
 default = 65
 min = 1
 max = 100

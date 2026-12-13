@@ -13,6 +13,8 @@ interface Audit {
 
 type PairRow = Pair &
   Audit & {
+    /** The similarity the pair's problem is flagged from, 0..1. */
+    flag_at?: number | null;
     left_language: string | null;
     right_language: string | null;
   };
@@ -46,7 +48,11 @@ function submission(context: Context, id: number) {
 }
 
 const pct = (fraction: number) => (fraction * 100).toFixed(2);
-const flagged = (r: ExportRow, c: Context) => r.similarity >= c.threshold / 100;
+/** A row's flag threshold in percent: its problem's own, else the export's. */
+const threshold = (r: ExportRow, c: Context) =>
+  'flag_at' in r && r.flag_at != null ? r.flag_at * 100 : c.threshold;
+const flagged = (r: ExportRow, c: Context) =>
+  r.similarity >= threshold(r, c) / 100;
 
 const problem = {
   problem_label: (r) => r.label,
@@ -67,7 +73,7 @@ const audit = {
   reviewer: (r) => r.reviewer,
   reviewed_at_utc: (r) => r.reviewed_at_utc,
   review_note: (r) => r.note,
-  flag_threshold_pct: (_, c) => c.threshold.toFixed(2),
+  flag_threshold_pct: (r, c) => threshold(r, c).toFixed(2),
   contest_id: (_, c) => c.contestId,
   problem_id: (r) => r.problem_id,
   run_id: (r) => r.run_id,

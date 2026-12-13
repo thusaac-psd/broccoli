@@ -31,6 +31,8 @@
 'dolos.problems.toReview' = '{count} to review'
 'dolos.problems.allReviewed' = 'All reviewed'
 'dolos.problems.noneFlagged' = 'None flagged'
+'dolos.problems.flagFrom' = 'Flags from {percent}%'
+'dolos.problems.flagNone' = 'Too alike to flag'
 'dolos.problems.confirmed' = '{count} confirmed'
 'dolos.run.check' = 'Check'
 'dolos.run.recheck' = 'Re-check'
@@ -61,6 +63,7 @@
 'dolos.filter.allProblems' = 'All problems'
 'dolos.filter.anyReview' = 'Any status'
 'dolos.filter.flagged' = 'Flagged (≥{percent}%)'
+'dolos.filter.flaggedOwn' = 'Flagged'
 'dolos.filter.atLeast' = '≥{percent}%'
 'dolos.filter.allKept' = 'All (≥{percent}%)'
 'dolos.filter.reset' = 'Reset'
@@ -114,6 +117,7 @@
 
 # Groups
 'dolos.clusters.empty' = 'No groups at ≥{percent}%.'
+'dolos.clusters.emptyOwn' = 'No groups of flagged pairs.'
 'dolos.clusters.loadFailed' = 'Could not load the groups.'
 'dolos.clusters.size' = '{count, plural, one {# contestant} other {# contestants}}'
 'dolos.clusters.stats' = 'Max {max}% · avg {mean}%'
@@ -219,8 +223,10 @@
 'config.dolos.similarity.description' = 'Code similarity checking'
 'config.dolos.similarity.auto_check.title' = 'Check after the contest ends'
 'config.dolos.similarity.auto_check.description' = 'Checks every problem once the contest ends.'
-'config.dolos.similarity.flag_threshold.title' = 'Flag at'
-'config.dolos.similarity.flag_threshold.description' = 'Pairs at or above this similarity are flagged.'
+'config.dolos.similarity.flag_per_problem.title' = 'Set the flag threshold per problem'
+'config.dolos.similarity.flag_per_problem.description' = "Flags the pairs that stand out from a problem's own field: the similarity unrelated programs for that problem reach about once by chance. A problem with fewer than 20 comparable pairs uses the fixed threshold."
+'config.dolos.similarity.flag_threshold.title' = 'Fixed flag threshold'
+'config.dolos.similarity.flag_threshold.description' = 'Pairs at or above this similarity are flagged where a problem has no threshold of its own.'
 'config.dolos.similarity.flag_threshold.unit' = '%'
 'config.dolos.similarity.min_similarity.title' = 'Keep pairs from'
 'config.dolos.similarity.min_similarity.description' = 'Less similar pairs are dropped.'

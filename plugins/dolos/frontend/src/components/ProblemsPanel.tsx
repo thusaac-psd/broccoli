@@ -182,6 +182,15 @@ function ProblemRow({
               {t('dolos.problems.noneFlagged')}
             </span>
           )}
+          {problem.flag_own && problem.flag_at != null && (
+            <span className="text-muted-foreground">
+              {problem.flag_at > 1
+                ? t('dolos.problems.flagNone')
+                : t('dolos.problems.flagFrom', {
+                    percent: Math.round(problem.flag_at * 100),
+                  })}
+            </span>
+          )}
           {problem.confirmed > 0 && (
             <span className="rounded-full bg-red-500/15 px-2 py-0.5 font-medium text-red-800 dark:text-red-300">
               {t('dolos.problems.confirmed', { count: problem.confirmed })}

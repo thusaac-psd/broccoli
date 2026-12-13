@@ -60,6 +60,16 @@ test('changed submissions keep the review and return to the queue at the exact t
   );
 });
 
+test('a pair is flagged by its own problem threshold when it has one', () => {
+  const row = csvRow({ ...pair, similarity: 0.5, flag_at: 0.42 }, context);
+  assert.match(row, /50.00,true,confirmed,true/);
+  assert.match(row, /checked,42.00,3,/);
+  assert.match(
+    csvRow({ ...pair, similarity: 0.5, flag_at: null }, context),
+    /50.00,false,confirmed,false/,
+  );
+});
+
 test('AI matches use their own flag threshold, directional coverage and reference revision', () => {
   assert.equal(csvHeader('matches').split(',').length, 33);
   assert.equal(
