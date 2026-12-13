@@ -18,6 +18,7 @@ import { Link, useLocation, useMatch, useSearchParams } from 'react-router';
 import { keys, useSimilarityApi } from './api';
 import { AnalysisPanel } from './components/AnalysisPanel';
 import { ClustersPanel } from './components/ClustersPanel';
+import { HabitsTable } from './components/HabitsTable';
 import { PairsTable } from './components/PairsTable';
 import {
   CheckBar,
@@ -28,7 +29,12 @@ import { ReferenceMatchesTable } from './components/ReferenceMatches';
 import { ReferencesPanel } from './components/ReferencesPanel';
 import { comparingReferences } from './lib/format';
 import { SIMILARITY_ROUTE } from './lib/links';
-import type { MatchFilters, Overview, PairFilters } from './types';
+import type {
+  HabitFilters,
+  MatchFilters,
+  Overview,
+  PairFilters,
+} from './types';
 
 /**
  * Tabs stay mounted while hidden, so a tab keeps its page, filters and
@@ -151,7 +157,9 @@ function Loaded({
     const requested = searchParams.get('tab');
     if (
       requested &&
-      ['history', 'common', 'matches', 'references'].includes(requested)
+      ['history', 'common', 'matches', 'habits', 'references'].includes(
+        requested,
+      )
     )
       return requested;
     return overview.problems.some((p) => p.has_results) ? 'pairs' : 'problems';
@@ -178,6 +186,10 @@ function Loaded({
         }),
     problemId: idParam('problem'),
   }));
+  const [habitFilters, setHabitFilters] = useState<HabitFilters>(() => ({
+    problemId: idParam('problem'),
+    userId: idParam('user'),
+  }));
   const aiToReview = overview.problems.reduce(
     (n, p) => n + p.reference_flagged_unreviewed,
     0,
@@ -199,6 +211,7 @@ function Loaded({
               </span>
             )}
           </TabsTrigger>
+          <TabsTrigger value="habits">{t('dolos.tab.habits')}</TabsTrigger>
           <TabsTrigger value="clusters">{t('dolos.tab.clusters')}</TabsTrigger>
           <TabsTrigger value="problems">{t('dolos.tab.problems')}</TabsTrigger>
           <TabsTrigger value="references">
@@ -238,6 +251,14 @@ function Loaded({
             overview={overview}
             filters={matchFilters}
             onFiltersChange={setMatchFilters}
+          />
+        </TabsContent>
+        <TabsContent value="habits" forceMount className={KEEP_MOUNTED}>
+          <HabitsTable
+            contestId={contestId}
+            overview={overview}
+            filters={habitFilters}
+            onFiltersChange={setHabitFilters}
           />
         </TabsContent>
         <TabsContent value="clusters" forceMount className={KEEP_MOUNTED}>

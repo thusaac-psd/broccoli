@@ -176,6 +176,38 @@ test('AI matches compare a contestant with the AI solution they match', async ({
   expect(body).toMatchObject({ match_ids: [1], status: 'confirmed' });
 });
 
+test('AI habits list the habits behind each flag and open the AI match', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: 'AI habits' }).click();
+  const panel = page.getByRole('tabpanel', { name: 'AI habits' });
+  await expect(panel).toContainText(
+    'Fitted from 178 AI references and 9126 submissions · flags 1 in 200',
+  );
+  const row = panel.getByRole('row', { name: /Grace Wu · Submission #17/ });
+  await expect(row).toContainText('3 flagged versions');
+  await expect(row.getByRole('listitem')).toHaveText([
+    'guarded read',
+    '.reserve()',
+    'cin.tie(nullptr)',
+    'no global arrays',
+    'no commented-out code',
+    'no cin.tie(0)',
+  ]);
+  await expect(
+    row.getByRole('link', { name: '2 problems flagged' }),
+  ).toHaveAttribute('href', '/contests/1/similarity?tab=habits&user=8');
+  await row.getByRole('button', { name: 'Compare' }).click();
+  await expect(
+    page
+      .getByRole('dialog')
+      .getByRole('region', { name: 'claude-opus-5-5 · direct #1' }),
+  ).toBeVisible();
+});
+
 test('AI references upload from the generator file', async ({ page }) => {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'admin', { plugins: ['dolos'] });
@@ -283,7 +315,7 @@ test('AI references add from code files', async ({ page }) => {
   ]);
 });
 
-for (const tab of ['history', 'matches', 'common', 'references']) {
+for (const tab of ['history', 'matches', 'habits', 'common', 'references']) {
   test('review ' + tab + ' on the similarity page', async ({ page }, info) => {
     await checkPage(page, info, {
       viewer: 'admin',

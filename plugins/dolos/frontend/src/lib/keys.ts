@@ -1,4 +1,4 @@
-import type { MatchFilters, PairFilters } from '../types.ts';
+import type { HabitFilters, MatchFilters, PairFilters } from '../types.ts';
 
 /**
  * Query keys. Every key starts with `all(contestId)`, element for element and
@@ -33,6 +33,11 @@ export const keys = {
   matches: (contestId: number, filters: MatchFilters) => [
     ...keys.all(contestId),
     'matches',
+    JSON.stringify(filters),
+  ],
+  habits: (contestId: number, filters: HabitFilters) => [
+    ...keys.all(contestId),
+    'habits',
     JSON.stringify(filters),
   ],
   match: (contestId: number, matchId: number) => [

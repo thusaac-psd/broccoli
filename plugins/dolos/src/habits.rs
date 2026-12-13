@@ -193,7 +193,6 @@ struct FlaggedRow {
     username: String,
     display_name: Option<String>,
     submission_id: i32,
-    verdict: Option<String>,
     habits: i64,
     score: f64,
     versions: i64,
@@ -220,7 +219,6 @@ pub struct Flagged {
     pub username: String,
     pub display_name: Option<String>,
     pub submission_id: i32,
-    pub verdict: Option<String>,
     pub score: f64,
     /// The contestant's flagged versions on this problem.
     pub versions: i64,
@@ -273,7 +271,7 @@ fn flagged_sql(
            FROM placed WHERE place <= weighed / {one_in}
            ORDER BY user_id, problem_id, score DESC, submission_id),
          listed AS (
-           SELECT b.*, cp.label, p.title, u.username, u.display_name, s.verdict,
+           SELECT b.*, cp.label, p.title, u.username, u.display_name,
              m.id AS match_id, m.similarity AS reference_similarity,
              count(*) OVER (PARTITION BY b.user_id) AS problems,
              max(b.score) OVER (PARTITION BY b.user_id) AS top
@@ -282,7 +280,6 @@ fn flagged_sql(
            LEFT JOIN contest_problem cp
              ON cp.contest_id = {contest_arg} AND cp.problem_id = b.problem_id
            LEFT JOIN problem p ON p.id = b.problem_id
-           LEFT JOIN submission s ON s.id = b.submission_id
            LEFT JOIN dolos_published_match m ON m.contest_id = {contest_arg}
              AND m.problem_id = b.problem_id AND m.user_id = b.user_id AND m.best
            WHERE {})",
@@ -319,7 +316,7 @@ pub fn list(
     let rows: Vec<FlaggedRow> = host.db.query_with_args(
         &format!(
             "{cte} SELECT problem_id, label, title, user_id, username, display_name, \
-               submission_id, verdict, habits, score, versions, problems, match_id, \
+               submission_id, habits, score, versions, problems, match_id, \
                reference_similarity \
              FROM listed ORDER BY problems DESC, top DESC, user_id, score DESC, problem_id \
              LIMIT {} OFFSET {}",
@@ -340,7 +337,6 @@ pub fn list(
                 username: row.username,
                 display_name: row.display_name,
                 submission_id: row.submission_id,
-                verdict: row.verdict,
                 score: row.score,
                 versions: row.versions,
                 problems: row.problems,

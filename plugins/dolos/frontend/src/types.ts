@@ -193,6 +193,46 @@ export interface MatchFilters {
   minSimilarity?: number;
 }
 
+export interface HabitFilters {
+  problemId?: number;
+  userId?: number;
+}
+
+/** One habit behind a flag: shown, or one people show that is absent. */
+export interface HabitReason {
+  habit: string;
+  shown: boolean;
+}
+
+/** A contestant's highest-scoring flagged submission on a problem. */
+export interface FlaggedHabits {
+  problem_id: number;
+  label: string | null;
+  title: string | null;
+  user_id: number;
+  username: string;
+  display_name: string | null;
+  submission_id: number;
+  score: number;
+  versions: number;
+  problems: number;
+  match_id: number | null;
+  reference_similarity: number | null;
+  reasons: HabitReason[];
+}
+
+export interface HabitProfile {
+  fitted: boolean;
+  model_programs: number;
+  needed_programs: number;
+  field_programs: number;
+}
+
+export interface HabitPage extends Paged<FlaggedHabits> {
+  profile: HabitProfile;
+  flag_one_in: number;
+}
+
 /** A stored reference solution, without its source. */
 export interface Reference {
   id: number;
