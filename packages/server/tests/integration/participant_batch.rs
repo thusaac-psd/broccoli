@@ -1,0 +1,345 @@
+//! Batch changes to a contest's participants: previews change nothing,
+//! applied batches change exactly what they previewed, and an undo puts
+//! everyone back once.
+
+use crate::common::{TestApp, routes};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use serde_json::{Value, json};
+use server::entity::{contest_user, user};
+
+fn batch_path(contest_id: i32) -> String {
+    format!("{}/{contest_id}/participants/batch", routes::CONTESTS)
+}
+
+fn batches_path(contest_id: i32) -> String {
+    format!("{}/{contest_id}/participants/batches", routes::CONTESTS)
+}
+
+fn undo_path(contest_id: i32, batch_id: i64) -> String {
+    format!("{}/{batch_id}/undo", batches_path(contest_id))
+}
+
+async fn user_id(app: &TestApp, username: &str) -> i32 {
+    user::Entity::find()
+        .filter(user::Column::Username.eq(username))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .expect("user exists")
+        .id
+}
+
+async fn enrolled(app: &TestApp, contest_id: i32) -> Vec<contest_user::Model> {
+    let mut rows = contest_user::Entity::find()
+        .filter(contest_user::Column::ContestId.eq(contest_id))
+        .all(&app.db)
+        .await
+        .unwrap();
+    rows.sort_by_key(|r| r.user_id);
+    rows
+}
+
+fn names(list: &Value) -> Vec<String> {
+    let mut out: Vec<String> = list
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|v| v["username"].as_str().expect("a username").to_string())
+        .collect();
+    out.sort();
+    out
+}
+
+/// An admin, a contest and `n` contestant accounts `p1`..`pn`.
+async fn setup(app: &TestApp, tag: &str, n: usize) -> (String, i32, Vec<String>) {
+    let admin = app
+        .create_user_with_role(&format!("admin_{tag}"), "pass1234", "admin")
+        .await;
+    let cid = app.create_contest(&admin, "Batch", false, false).await;
+    let mut users = Vec::new();
+    for i in 1..=n {
+        let name = format!("{tag}_p{i}");
+        app.create_authenticated_user(&name, "pass1234").await;
+        users.push(name);
+    }
+    (admin, cid, users)
+}
+
+#[tokio::test]
+async fn an_enrolment_previews_applies_and_undoes_once() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbe", 3).await;
+    let request = |dry_run: bool| {
+        json!({
+            "targets": {"by": "usernames", "usernames": [&users[0], &users[1], " PBE_P1 ", "nobody_here"]},
+            "action": {"kind": "enroll"},
+            "dry_run": dry_run,
+        })
+    };
+
+    let preview = app
+        .post_with_token(&batch_path(cid), &request(true), &admin)
+        .await;
+    assert_eq!(preview.status, 200, "{}", preview.text);
+    assert_eq!(preview.body["applied"], false);
+    assert_eq!(names(&preview.body["changes"]), vec!["pbe_p1", "pbe_p2"]);
+    assert_eq!(preview.body["not_found"], json!(["nobody_here"]));
+    assert!(
+        enrolled(&app, cid).await.is_empty(),
+        "a preview changes nothing"
+    );
+
+    let applied = app
+        .post_with_token(&batch_path(cid), &request(false), &admin)
+        .await;
+    assert_eq!(applied.status, 200, "{}", applied.text);
+    assert_eq!(applied.body["applied"], true);
+    assert_eq!(names(&applied.body["changes"]), vec!["pbe_p1", "pbe_p2"]);
+    let batch_id = applied.body["batch_id"].as_i64().expect("a batch id");
+    assert_eq!(enrolled(&app, cid).await.len(), 2);
+
+    // Running it again changes no one.
+    let again = app
+        .post_with_token(&batch_path(cid), &request(false), &admin)
+        .await;
+    assert!(again.body["changes"].as_array().unwrap().is_empty());
+    assert_eq!(names(&again.body["unchanged"]), vec!["pbe_p1", "pbe_p2"]);
+    assert_eq!(again.body["batch_id"], Value::Null);
+
+    let history = app.get_with_token(&batches_path(cid), &admin).await;
+    assert_eq!(history.status, 200, "{}", history.text);
+    assert_eq!(history.body["data"].as_array().unwrap().len(), 1);
+    assert_eq!(history.body["data"][0]["action"], json!({"kind": "enroll"}));
+    assert_eq!(history.body["data"][0]["changed"], 2);
+    assert_eq!(history.body["data"][0]["can_undo"], true);
+
+    let undo_preview = app
+        .post_with_token(&undo_path(cid, batch_id), &json!({"dry_run": true}), &admin)
+        .await;
+    assert_eq!(undo_preview.status, 200, "{}", undo_preview.text);
+    assert_eq!(
+        names(&undo_preview.body["changes"]),
+        vec!["pbe_p1", "pbe_p2"]
+    );
+    assert_eq!(
+        enrolled(&app, cid).await.len(),
+        2,
+        "a preview changes nothing"
+    );
+
+    let undone = app
+        .post_with_token(&undo_path(cid, batch_id), &json!({}), &admin)
+        .await;
+    assert_eq!(undone.status, 200, "{}", undone.text);
+    assert!(enrolled(&app, cid).await.is_empty());
+
+    let twice = app
+        .post_with_token(&undo_path(cid, batch_id), &json!({}), &admin)
+        .await;
+    assert_eq!(twice.status, 409, "{}", twice.text);
+
+    let history = app.get_with_token(&batches_path(cid), &admin).await;
+    let undo_id = undone.body["batch_id"].as_i64().unwrap();
+    assert_eq!(history.body["data"][0]["id"], undo_id);
+    assert_eq!(history.body["data"][0]["undoes"], batch_id);
+    assert_eq!(history.body["data"][1]["undone_by"], undo_id);
+    assert_eq!(history.body["data"][1]["can_undo"], false);
+}
+
+#[tokio::test]
+async fn an_unenrolment_keeps_participants_with_their_own_time_and_undoes_with_seats() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbu", 3).await;
+    app.post_with_token(
+        &routes::contest_participants_bulk(cid),
+        &json!({"usernames": users}),
+        &admin,
+    )
+    .await;
+    let p1 = user_id(&app, "pbu_p1").await;
+    let p3 = user_id(&app, "pbu_p3").await;
+    let seat = app
+        .put_with_token(
+            &format!("{}/{p1}/seat", routes::contest_participants(cid)),
+            &json!({"room": "Hall A", "seat": "A1"}),
+            &admin,
+        )
+        .await;
+    assert_eq!(seat.status, 200, "{}", seat.text);
+    let extra = app
+        .post_with_token(
+            &format!("{}/time", routes::contest_participants(cid)),
+            &json!({
+                "user_ids": [p3],
+                "change": {"action": "add_extra_time", "seconds": 600},
+                "reason": "test",
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(extra.status, 200, "{}", extra.text);
+    let before = enrolled(&app, cid).await;
+
+    let applied = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "search", "search": ""},
+                "action": {"kind": "unenroll"},
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(applied.status, 200, "{}", applied.text);
+    assert_eq!(names(&applied.body["changes"]), vec!["pbu_p1", "pbu_p2"]);
+    assert_eq!(applied.body["kept"][0]["username"], "pbu_p3");
+    assert_eq!(applied.body["kept"][0]["reason"], "has_activity");
+    let left = enrolled(&app, cid).await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].user_id, p3);
+
+    let batch_id = applied.body["batch_id"].as_i64().unwrap();
+    let undone = app
+        .post_with_token(&undo_path(cid, batch_id), &json!({}), &admin)
+        .await;
+    assert_eq!(undone.status, 200, "{}", undone.text);
+    assert_eq!(
+        enrolled(&app, cid).await,
+        before,
+        "everyone is back as they were"
+    );
+}
+
+#[tokio::test]
+async fn seats_and_rooms_change_for_everyone_picked_and_go_back_on_undo() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbs", 3).await;
+    app.post_with_token(
+        &routes::contest_participants_bulk(cid),
+        &json!({"usernames": [&users[0], &users[1]]}),
+        &admin,
+    )
+    .await;
+    let p1 = user_id(&app, "pbs_p1").await;
+    let p2 = user_id(&app, "pbs_p2").await;
+    let p3 = user_id(&app, "pbs_p3").await;
+    app.put_with_token(
+        &format!("{}/{p1}/seat", routes::contest_participants(cid)),
+        &json!({"room": "Hall A", "seat": "A1"}),
+        &admin,
+    )
+    .await;
+
+    let moved = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "user_ids", "user_ids": [p1, p2, p3]},
+                "action": {"kind": "move_room", "room": "  Hall B "},
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    assert_eq!(moved.body["kept"][0]["username"], "pbs_p3");
+    assert_eq!(moved.body["kept"][0]["reason"], "not_enrolled");
+    let rows = enrolled(&app, cid).await;
+    let seat_of = |id: i32| {
+        rows.iter()
+            .find(|r| r.user_id == id)
+            .map(|r| (r.room.clone(), r.seat.clone()))
+            .unwrap()
+    };
+    assert_eq!(seat_of(p1), (Some("Hall B".into()), Some("A1".into())));
+    assert_eq!(seat_of(p2), (Some("Hall B".into()), None));
+
+    let cleared = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "search", "search": "hall b"},
+                "action": {"kind": "set_seat", "room": "", "seat": null},
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(cleared.status, 200, "{}", cleared.text);
+    assert_eq!(cleared.body["changes"].as_array().unwrap().len(), 2);
+    assert!(
+        enrolled(&app, cid)
+            .await
+            .iter()
+            .all(|r| r.room.is_none() && r.seat.is_none())
+    );
+
+    for batch in [&cleared, &moved] {
+        let id = batch.body["batch_id"].as_i64().unwrap();
+        let undone = app
+            .post_with_token(&undo_path(cid, id), &json!({}), &admin)
+            .await;
+        assert_eq!(undone.status, 200, "{}", undone.text);
+    }
+    let rows = enrolled(&app, cid).await;
+    let p1_row = rows.iter().find(|r| r.user_id == p1).unwrap();
+    assert_eq!(
+        (p1_row.room.as_deref(), p1_row.seat.as_deref()),
+        (Some("Hall A"), Some("A1"))
+    );
+    let p2_row = rows.iter().find(|r| r.user_id == p2).unwrap();
+    assert_eq!(
+        (p2_row.room.as_deref(), p2_row.seat.as_deref()),
+        (None, None)
+    );
+}
+
+#[tokio::test]
+async fn enrolling_by_search_needs_a_term() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, _) = setup(&app, "pbt", 2).await;
+    let blank = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({"targets": {"by": "search", "search": " "}, "action": {"kind": "enroll"}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(blank.status, 400, "{}", blank.text);
+
+    let found = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "search", "search": "PBT_P"},
+                "action": {"kind": "enroll"},
+                "dry_run": true,
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(found.status, 200, "{}", found.text);
+    assert_eq!(names(&found.body["changes"]), vec!["pbt_p1", "pbt_p2"]);
+}
+
+#[tokio::test]
+async fn a_contestant_cannot_run_or_read_batches() {
+    let app = TestApp::spawn().await;
+    let (_, cid, _) = setup(&app, "pbc", 0).await;
+    let contestant = app.create_authenticated_user("pbc_self", "pass1234").await;
+    let run = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "usernames", "usernames": ["pbc_self"]},
+                "action": {"kind": "enroll"},
+            }),
+            &contestant,
+        )
+        .await;
+    assert_eq!(run.status, 403, "{}", run.text);
+    let list = app.get_with_token(&batches_path(cid), &contestant).await;
+    assert_eq!(list.status, 403, "{}", list.text);
+    let undo = app
+        .post_with_token(&undo_path(cid, 1), &json!({}), &contestant)
+        .await;
+    assert_eq!(undo.status, 403, "{}", undo.text);
+}

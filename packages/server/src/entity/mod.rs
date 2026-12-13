@@ -20,6 +20,7 @@ pub mod dead_letter_message;
 pub mod device_authorization;
 pub mod idempotency_key;
 pub mod import_job;
+pub mod participant_batch;
 pub mod platform_setting;
 pub mod plugin;
 pub mod plugin_config;

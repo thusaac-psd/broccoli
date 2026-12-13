@@ -491,6 +491,9 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::adjust_participant_time))
         .routes(routes!(handlers::contest::list_time_adjustments))
         .routes(routes!(handlers::contest::set_participant_seat))
+        .routes(routes!(handlers::contest::run_participant_batch))
+        .routes(routes!(handlers::contest::list_participant_batches))
+        .routes(routes!(handlers::contest::undo_participant_batch))
 }
 
 fn submission_routes() -> OpenApiRouter<AppState> {

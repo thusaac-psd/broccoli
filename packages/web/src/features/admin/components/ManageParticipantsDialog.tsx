@@ -59,8 +59,13 @@ import {
   ChevronDown,
   Clock,
   Download,
+  Eraser,
   FileSpreadsheet,
+  History,
+  ListChecks,
+  MapPin,
   Search,
+  Undo2,
   Upload,
   UserMinus,
   UserPlus,
@@ -71,11 +76,19 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
+  BatchHistoryTab,
+  BulkActionDialog,
+  type BulkKind,
+  SelectFromListDialog,
+  UndoBatchDialog,
+} from '@/features/admin/components/ParticipantBatch';
+import {
   AdjustTimeDialog,
   type ParticipantTime,
   ParticipantTimeCell,
   TimeLogTab,
 } from '@/features/admin/components/ParticipantTime';
+import type { BatchTargets } from '@/features/admin/participant-batch';
 import {
   BulkUsersError,
   bulkUsersProblem,
@@ -190,9 +203,12 @@ async function fetchRoster(
 
 function EnrolledTab({
   contest,
+  participants,
   toolbar,
 }: {
   contest: ContestSummary;
+  /** Everyone enrolled, to pick from a pasted list. */
+  participants: ParticipantItem[];
   toolbar: React.ReactNode;
 }) {
   const { t } = useTranslation();
@@ -207,6 +223,27 @@ function EnrolledTab({
     () => new Map(),
   );
   const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
+  // What the roster's search matches, so the selection can take every match.
+  const [matching, setMatching] = useState({ search: '', total: 0 });
+  const [allMatching, setAllMatching] = useState(false);
+  const [bulk, setBulk] = useState<BulkKind | null>(null);
+  const [undoing, setUndoing] = useState<number | null>(null);
+  // The batch just applied, offered for undo above the list.
+  const [lastBatch, setLastBatch] = useState<{
+    id: number;
+    count: number;
+  } | null>(null);
+  const [pickingList, setPickingList] = useState(false);
+  // The contestants the bulk bar acts on: every match, or the rows picked.
+  const targets: BatchTargets = allMatching
+    ? { by: 'search', search: matching.search }
+    : { by: 'user_ids', user_ids: [...selected.keys()] };
+  // Every match of one search is not every match of the next.
+  useEffect(() => setAllMatching(false), [matching.search]);
+  const clearSelection = () => {
+    setSelected(new Map());
+    setAllMatching(false);
+  };
 
   const refresh = () => {
     void queryClient.invalidateQueries({
@@ -321,6 +358,8 @@ function EnrolledTab({
         queryKey={rosterKey}
         fetchFn={async (api, params) => {
           const page = await fetchRoster(api, contest.id, params);
+          const search = params.search ?? '';
+          setMatching({ search, total: page.pagination.total });
           // A picked row keeps the time it was picked with up to date.
           setSelected((prev) => {
             if (prev.size === 0) return prev;
@@ -335,6 +374,7 @@ function EnrolledTab({
           getRowId: (row) => row.user_id,
           selected: new Set(selected.keys()),
           onSelectedChange: (ids) => {
+            setAllMatching(false);
             setSelected((prev) => {
               const next = new Map<number, RosterItem>();
               for (const id of ids) {
@@ -348,20 +388,77 @@ function EnrolledTab({
         }}
         rowLabel={(row) => row.username}
         bulkBar={
-          selected.size > 0 ? (
+          selected.size > 0 || allMatching ? (
             <BulkActionBar
               selectedCount={selected.size}
-              onClear={() => setSelected(new Map())}
+              matchingCount={matching.total}
+              allMatching={allMatching}
+              onSelectAllMatching={() => setAllMatching(true)}
+              onClear={clearSelection}
             >
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => setAdjusting([...selected.values()])}
+                onClick={() => setBulk('move_room')}
               >
-                <Clock className="mr-1.5 h-3.5 w-3.5" />
-                {t('admin.participants.time.adjustSelected')}
+                <MapPin className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.batch.action.move_room')}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setBulk('clear_seats')}
+              >
+                <Eraser className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.batch.action.clear_seats')}
+              </Button>
+              {!allMatching && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAdjusting([...selected.values()])}
+                >
+                  <Clock className="mr-1.5 h-3.5 w-3.5" />
+                  {t('admin.participants.time.adjustSelected')}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setBulk('unenroll')}
+              >
+                <UserMinus className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.batch.action.unenroll')}
               </Button>
             </BulkActionBar>
+          ) : lastBatch ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
+            >
+              <span>
+                {t('admin.batch.appliedToast', { count: lastBatch.count })}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="ml-auto"
+                onClick={() => setUndoing(lastBatch.id)}
+              >
+                <Undo2 className="mr-1.5 h-3.5 w-3.5" />
+                {t('admin.batch.undo')}
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8"
+                aria-label={t('admin.batch.dismiss')}
+                onClick={() => setLastBatch(null)}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           ) : null
         }
         searchable
@@ -370,7 +467,20 @@ function EnrolledTab({
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
         emptyMessage={t('admin.participants.empty')}
-        toolbar={toolbar}
+        toolbar={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto"
+              onClick={() => setPickingList(true)}
+            >
+              <ListChecks className="mr-1.5 h-4 w-4" />
+              {t('admin.batch.selectFromList')}
+            </Button>
+            {toolbar}
+          </>
+        }
       />
       <AdjustTimeDialog
         contestId={contest.id}
@@ -382,6 +492,32 @@ function EnrolledTab({
         onDone={() => {
           setSelected(new Map());
           refresh();
+        }}
+      />
+      <BulkActionDialog
+        contestId={contest.id}
+        targets={targets}
+        kind={bulk}
+        onClose={() => setBulk(null)}
+        onApplied={(batchId, count) => {
+          clearSelection();
+          toast.success(t('admin.batch.appliedToast', { count }));
+          setLastBatch(batchId === null ? null : { id: batchId, count });
+        }}
+      />
+      <UndoBatchDialog
+        contestId={contest.id}
+        batchId={undoing}
+        onClose={() => setUndoing(null)}
+        onUndone={() => setLastBatch(null)}
+      />
+      <SelectFromListDialog
+        open={pickingList}
+        onOpenChange={setPickingList}
+        participants={participants}
+        onSelect={(picked) => {
+          setAllMatching(false);
+          setSelected(new Map(picked.map((p) => [p.user_id, p])));
         }}
       />
       {confirmDialog}
@@ -1927,7 +2063,7 @@ function SeatsTab({
  */
 export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
 type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled'>;
-type ParticipantsView = 'participants' | 'time';
+type ParticipantsView = 'participants' | 'time' | 'batches';
 
 const actionOf = (tab: ParticipantsTab): ParticipantsAction | null =>
   tab === 'enrolled' ? null : tab;
@@ -1967,7 +2103,7 @@ function ParticipantActions({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="ml-auto flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" onClick={() => onPick('seats')}>
         <Armchair className="mr-1.5 h-4 w-4" />
         {t('admin.participants.action.seats')}
@@ -2098,15 +2234,23 @@ export function ManageParticipantsDialog({
                       <Clock className="mr-1.5 h-3.5 w-3.5" />
                       {t('admin.participants.view.timeLog')}
                     </TabsTrigger>
+                    <TabsTrigger value="batches" className="text-xs sm:text-sm">
+                      <History className="mr-1.5 h-3.5 w-3.5" />
+                      {t('admin.participants.view.batches')}
+                    </TabsTrigger>
                   </TabsList>
                   <TabsContent value="participants">
                     <EnrolledTab
                       contest={contest}
+                      participants={participants}
                       toolbar={<ParticipantActions onPick={setAction} />}
                     />
                   </TabsContent>
                   <TabsContent value="time">
                     <TimeLogTab contestId={contest.id} />
+                  </TabsContent>
+                  <TabsContent value="batches">
+                    <BatchHistoryTab contestId={contest.id} />
                   </TabsContent>
                 </Tabs>
               )}
