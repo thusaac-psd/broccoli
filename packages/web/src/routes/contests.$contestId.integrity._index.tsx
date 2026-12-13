@@ -16,7 +16,7 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { ChevronRight, Network, Sparkles } from 'lucide-react';
+import { ChevronRight, Sparkles } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -70,7 +70,7 @@ export default function IntegrityReviewPage() {
       {/* A reviewer arrives with a name (an appeal, a report) or to triage:
           the search comes first, the leads right under it. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="w-full sm:max-w-md">
+        <div className="w-full sm:max-w-sm">
           <ParticipantSearch
             contestId={contestId}
             autoFocus
@@ -107,7 +107,6 @@ export default function IntegrityReviewPage() {
                 <Badge variant="secondary">{data.flagged_count}</Badge>
               </TabsTrigger>
               <TabsTrigger value="shared" className="gap-1.5">
-                <Network className="size-3.5" aria-hidden />
                 {t('integrity.shared.title')}
                 <Badge variant="secondary">{data.shared_address_count}</Badge>
               </TabsTrigger>
