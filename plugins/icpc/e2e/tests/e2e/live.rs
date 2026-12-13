@@ -109,7 +109,10 @@ async fn an_overlay_that_hears_the_board_changed_reads_the_change_at_once() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     app.live_updates_serving().await;
+    // A test case, so the try counts on the board once judged, pending
+    // until then: a submission the plugin ends for want of tests is no try.
     let problem = app.create_problem(&admin, "On Air").await;
+    app.create_test_case(problem, &admin).await;
     let contest = app
         .create_typed_contest(&admin, "On Air", "icpc", true, false)
         .await;
@@ -154,7 +157,6 @@ async fn an_overlay_that_hears_the_board_changed_reads_the_change_at_once() {
     let runs = on_air(format!("{base}/runs")).await;
     assert_eq!(runs["runs"], json!([]), "{runs}");
 
-    // No test cases: the contest plugin ends the submission at once.
     app.create_contest_submission(contest, problem, &team, "cpp", "int main() {}")
         .await;
     hear(&mut stream, &["icpc.board"]).await;
