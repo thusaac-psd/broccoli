@@ -83,12 +83,19 @@ pub struct Fingerprint {
     pub end: Point,
 }
 
-/// A matched region: one-based, inclusive line ranges on each side and its
-/// length in fingerprints.
+/// A matched region: one-based, inclusive line ranges on each side, the
+/// exact spans they cover, and its length in fingerprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fragment {
     pub left: [u32; 2],
     pub right: [u32; 2],
+    /// `[start row, start column, end row, end column]`, zero-based, columns
+    /// in bytes, the end inclusive: where the first matched token starts and
+    /// where the last one ends. A program written on one line has every match
+    /// on line 1, so the review tells its matches apart, and maps them onto a
+    /// reformatted copy, by these.
+    pub left_span: [u32; 4],
+    pub right_span: [u32; 4],
     pub length: u32,
 }
 
@@ -500,6 +507,8 @@ pub(crate) fn fragments(
             out.push(Fragment {
                 left: [left[ls].start.row + 1, left[le].end.row + 1],
                 right: [right[rs].start.row + 1, right[re].end.row + 1],
+                left_span: span(left[ls].start, left[le].end),
+                right_span: span(right[rs].start, right[re].end),
                 length: u32::try_from(le - ls + 1).unwrap_or(u32::MAX),
             });
             run_start = i;
@@ -522,12 +531,18 @@ pub(crate) fn fragments(
     kept
 }
 
+fn span(start: Point, end: Point) -> [u32; 4] {
+    [start.row, start.column, end.row, end.column]
+}
+
 impl Fragment {
-    /// Whether `other`'s lines lie within this fragment's on both sides.
+    /// Whether `other`'s spans lie within this fragment's on both sides.
     fn covers(&self, other: &Fragment) -> bool {
-        let within =
-            |outer: [u32; 2], inner: [u32; 2]| outer[0] <= inner[0] && inner[1] <= outer[1];
-        within(self.left, other.left) && within(self.right, other.right)
+        let within = |outer: [u32; 4], inner: [u32; 4]| {
+            (outer[0], outer[1]) <= (inner[0], inner[1])
+                && (inner[2], inner[3]) <= (outer[2], outer[3])
+        };
+        within(self.left_span, other.left_span) && within(self.right_span, other.right_span)
     }
 }
 
@@ -971,6 +986,32 @@ double mean_of(const std::vector<int> &xs) {
             start: at,
             end: at,
         }
+    }
+
+    #[test]
+    fn matches_on_one_line_keep_their_own_spans() {
+        // A program written on one line: every match sits on line 1, and
+        // the spans are what tell two of them apart.
+        let at = |column: u32| Point { row: 0, column };
+        let print = |hash: u64, column: u32| Fingerprint {
+            hash,
+            start: at(column),
+            end: at(column + 5),
+        };
+        let left = vec![print(1, 0), print(2, 10), print(9, 40), print(5, 60)];
+        let right = vec![print(5, 0), print(1, 30), print(2, 40)];
+
+        let found = fragments(&left, &right, &HashSet::new());
+        let spans: Vec<_> = found.iter().map(|f| (f.left_span, f.right_span)).collect();
+        assert_eq!(
+            spans,
+            vec![
+                ([0, 0, 0, 15], [0, 30, 0, 45]),
+                ([0, 60, 0, 65], [0, 0, 0, 5]),
+            ],
+            "{found:?}"
+        );
+        assert!(found.iter().all(|f| f.left == [1, 1] && f.right == [1, 1]));
     }
 
     #[test]

@@ -279,6 +279,8 @@ fn oriented(pair: &engine::PairResult, subs: &[SubmissionRow], grammar: Grammar)
                 .map(|f| engine::Fragment {
                     left: f.right,
                     right: f.left,
+                    left_span: f.right_span,
+                    right_span: f.left_span,
                     length: f.length,
                 })
                 .collect(),
@@ -538,6 +540,8 @@ mod tests {
             fragments: vec![engine::Fragment {
                 left: [1, 2],
                 right: [5, 6],
+                left_span: [0, 0, 1, 3],
+                right_span: [4, 2, 5, 9],
                 length: 4,
             }],
         };
@@ -547,5 +551,7 @@ mod tests {
         assert_eq!((row.left_total, row.right_total), (30, 20));
         assert_eq!(row.fragments[0].left, [5, 6]);
         assert_eq!(row.fragments[0].right, [1, 2]);
+        assert_eq!(row.fragments[0].left_span, [4, 2, 5, 9]);
+        assert_eq!(row.fragments[0].right_span, [0, 0, 1, 3]);
     }
 }
