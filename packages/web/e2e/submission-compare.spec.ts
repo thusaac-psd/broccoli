@@ -212,3 +212,32 @@ test('a contestant sees no compare action', async ({ page }) => {
     0,
   );
 });
+
+test('staff compare code formatted, so a program squeezed onto one line diffs as code', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await mockAttempts(page);
+  // Attempt 16 is attempt 13's program packed onto one line.
+  const packed =
+    '#include <bits/stdc++.h>\nusing namespace std;\n\nint main(){int n;cin>>n;vector<long long>a(n);for(auto&x:a)cin>>x;long long best=0,cur=0;for(int i=0;i<n;i++){cur=max(0LL,cur+a[i]);best=max(best,cur);}cout<<best<<endl;}\n';
+  await page.route(/\/api\/v1\/submissions\/16$/, (route) =>
+    route.fulfill({
+      json: {
+        ...detail(16),
+        files: [{ filename: 'main.cpp', content: packed }],
+      },
+    }),
+  );
+
+  await page.goto('/contests/1/submissions/compare?a=13&b=16');
+  const views = page.getByRole('group', { name: 'Show code' });
+  // Formatted by default: the same program, however it was laid out.
+  await expect(
+    views.getByRole('button', { name: 'Formatted' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('No differences')).toBeVisible();
+
+  await views.getByRole('button', { name: 'As submitted' }).click();
+  await expect(page.getByText(/^\d+ changes?$/)).toBeVisible();
+});

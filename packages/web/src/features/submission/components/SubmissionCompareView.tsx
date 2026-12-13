@@ -8,8 +8,11 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { isStaff } from '@broccoli/web-sdk/permissions';
 import {
   getVerdictBadge,
+  SourceViewToggle,
   type Submission,
   submissionPhase,
+  useSourceView,
+  useSourceViewPreference,
 } from '@broccoli/web-sdk/submission';
 import { useTheme } from '@broccoli/web-sdk/theme';
 import {
@@ -255,6 +258,20 @@ function ComparePair({
     [leftData, rightData],
   );
   const file = files[Math.min(fileIndex, files.length - 1)];
+  // Both sides formatted alike (or with macros expanded), so a program
+  // squeezed onto one line diffs line by line against a readable one.
+  const [sourceView, setSourceView] = useSourceViewPreference();
+  const leftLanguage = leftData?.language ?? '';
+  const rightLanguage = rightData?.language ?? '';
+  const leftShown = useSourceView(file?.left ?? '', leftLanguage, sourceView);
+  const rightShown = useSourceView(
+    file?.right ?? '',
+    rightLanguage,
+    sourceView,
+  );
+  const shownFailed =
+    (file?.left != null && leftShown.failed) ||
+    (file?.right != null && rightShown.failed);
 
   // Stepping through attempts needs both sides to be one person's work on
   // one problem.
@@ -359,6 +376,19 @@ function ComparePair({
             identical={identical}
           />
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {shownFailed && (
+              <span className="text-xs text-muted-foreground">
+                {t('sourceView.failed')}
+              </span>
+            )}
+            {leftData && rightData && (
+              <SourceViewToggle
+                languages={[leftLanguage, rightLanguage]}
+                value={sourceView}
+                onChange={setSourceView}
+                busy={!leftShown.ready || !rightShown.ready}
+              />
+            )}
             {!isMobile && (
               <div
                 role="group"
@@ -468,8 +498,8 @@ function ComparePair({
             >
               <SourceDiffEditor
                 fileKey={file.filename}
-                original={file.left ?? ''}
-                modified={file.right ?? ''}
+                original={file.left === null ? '' : leftShown.view.text}
+                modified={file.right === null ? '' : rightShown.view.text}
                 originalLanguage={monacoLanguage(leftData.language)}
                 modifiedLanguage={monacoLanguage(rightData.language)}
                 sideBySide={sideBySide}
