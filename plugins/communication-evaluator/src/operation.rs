@@ -330,6 +330,7 @@ mod tests {
                 resource_limits: None,
                 min_process_limit: None,
                 start_failure: Default::default(),
+                mounts: vec![],
             }),
             run: RunSpec {
                 command: vec!["./solution".to_string()],
@@ -354,6 +355,7 @@ mod tests {
                 resource_limits: None,
                 min_process_limit: None,
                 start_failure: Default::default(),
+                mounts: vec![],
             }),
             run: RunSpec {
                 command: vec!["./manager".to_string()],

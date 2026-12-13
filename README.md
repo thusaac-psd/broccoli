@@ -38,6 +38,7 @@ broccoli/
 │   ├── contestant-cli/   # broccoli CLI: submit, test, watch contests
 │   ├── dev-cli/          # broccoli-dev CLI: scaffold, build, watch plugins
 │   ├── broccoli-compare/ # Output comparator the worker runs in the sandbox
+│   ├── source-guard/     # Refuses disallowed pragmas before a C/C++ compile
 │   ├── stress-test/      # Pre-contest load and correctness harness
 │   └── test-support/     # Test harness shared by the server's test trees
 ├── plugins/

@@ -11,6 +11,7 @@ members = [
   "packages/dev-cli",
   "packages/stress-test",
   "packages/broccoli-compare",
+  "packages/source-guard",
   "packages/contestant-cli",
   "packages/repo-guards",
   # Each plugin's host-side tests: a native crate beside the plugin, which
@@ -19,7 +20,8 @@ members = [
   "plugins/*/e2e",
 ]
 # All members EXCEPT packages/stress-test (test harness),
-# packages/broccoli-compare (comparator binary) and the plugins' test crates,
+# packages/broccoli-compare and packages/source-guard (the worker's platform
+# tools) and the plugins' test crates,
 # all opt-in via `cargo build -p <name>` (or `--workspace`) so day-to-day
 # builds stay fast.
 default-members = [

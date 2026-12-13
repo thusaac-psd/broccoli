@@ -138,7 +138,7 @@ impl SandboxConfig {
             },
             collect,
             depends_on: vec![],
-            mounts: vec![],
+            mounts: compile.mounts.clone(),
             cache: Some(StepCacheConfig {
                 key_inputs: compile.cache_inputs.clone(),
                 outputs,
@@ -222,6 +222,7 @@ mod tests {
             resource_limits,
             min_process_limit: None,
             start_failure: Default::default(),
+            mounts: vec![],
         }
     }
 
@@ -382,6 +383,22 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&step).unwrap()).unwrap();
         assert_eq!(wire.cache.unwrap().outputs, compile.outputs);
         assert_eq!(wire.collect[..compile.outputs.len()], compile.outputs[..]);
+    }
+
+    #[test]
+    fn a_compile_step_mounts_the_tools_its_command_runs() {
+        let compile = CompileSpec {
+            mounts: vec![crate::types::MountSpec {
+                inside_path: "/tools/broccoli-source-guard".into(),
+                source: crate::types::MountSource::PlatformTool {
+                    name: crate::types::SOURCE_GUARD_TOOL.into(),
+                },
+            }],
+            ..compile(None)
+        };
+        let step = config().compile_step("compile", "sandbox", &compile);
+        assert_eq!(step.mounts.len(), 1);
+        assert_eq!(step.mounts[0].inside_path, "/tools/broccoli-source-guard");
     }
 
     #[test]

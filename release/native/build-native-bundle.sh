@@ -27,7 +27,7 @@ need(){ [ -e "$1" ] || die "missing required artifact: $1"; }
 mkdir -p "$WORK"/{bin,cli,plugins,web,scripts,systemd,config,contest}
 
 echo ">> collecting binaries"
-for b in server worker broccoli-compare; do
+for b in server worker broccoli-compare broccoli-source-guard; do
   need "$ROOT/target/release/$b"; install -m755 "$ROOT/target/release/$b" "$WORK/bin/$b"
 done
 need /usr/local/bin/weed
@@ -130,7 +130,7 @@ done
 chmod +x "$WORK"/contest/*.sh 2>/dev/null || true
 
 echo ">> validating bundle completeness"
-for b in server worker broccoli-compare weed isolate; do need "$WORK/bin/$b"; done
+for b in server worker broccoli-compare broccoli-source-guard weed isolate; do need "$WORK/bin/$b"; done
 need "$WORK/cli/broccoli"                                          # contestant CLI (required deliverable)
 need "$WORK/web/client"; need "$WORK/scripts/fix-live-ubuntu-isolate.sh"
 need "$WORK/config/config.toml.tmpl"; need "$WORK/install-native.sh"

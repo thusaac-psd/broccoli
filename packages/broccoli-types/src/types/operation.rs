@@ -145,9 +145,13 @@ pub enum StepKind {
 /// The comparator behind the built-in checker formats.
 pub const COMPARE_TOOL: &str = "broccoli-compare";
 
+/// The wrapper a compile runs under to refuse the pragmas and attributes a
+/// contest does not allow in a C or C++ source before compiling it.
+pub const SOURCE_GUARD_TOOL: &str = "broccoli-source-guard";
+
 /// The platform tools every worker provides, from its `[worker.tools] dir`:
 /// the only names a [`MountSource::PlatformTool`] mount resolves.
-pub const PLATFORM_TOOLS: &[&str] = &[COMPARE_TOOL];
+pub const PLATFORM_TOOLS: &[&str] = &[COMPARE_TOOL, SOURCE_GUARD_TOOL];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "snake_case")]
