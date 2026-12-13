@@ -1,6 +1,7 @@
 import {
   expect,
   mockApi,
+  type Page,
   runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -158,10 +159,7 @@ test('the contest card whose info cannot load says so, with a retry', async ({
 
 // The board's rows with Alice's members and the tries flag, as the server
 // sends them to an organizer or to the external ranklist.
-async function boardWithTeams(
-  page: import('@playwright/test').Page,
-  triesShown: boolean,
-) {
+async function boardWithTeams(page: Page, triesShown: boolean) {
   await page.route(`${ICPC}/standings?**`, async (route) => {
     const body = (await STANDINGS[2](
       new URL(route.request().url()),
