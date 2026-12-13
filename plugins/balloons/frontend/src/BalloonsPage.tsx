@@ -78,7 +78,7 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
     <PageLayout
       pageId="balloons"
       title={t('balloons.page.title')}
-      contentClassName="mx-auto flex w-full max-w-4xl flex-col gap-3"
+      contentClassName="flex flex-col gap-3"
     >
       <QueryView query={query} failure={t('balloons.page.loadFailed')}>
         {(board) => (
