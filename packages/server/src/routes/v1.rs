@@ -291,7 +291,10 @@ fn test_case_routes() -> OpenApiRouter<AppState> {
             handlers::problem::create_test_case,
         ))
         .routes(routes!(handlers::problem::reorder_test_cases))
-        .routes(routes!(handlers::problem::bulk_delete_test_cases))
+        .routes(routes!(
+            handlers::problem::bulk_delete_test_cases,
+            handlers::problem::bulk_update_test_cases,
+        ))
         .routes(routes!(
             handlers::problem::get_test_case,
             handlers::problem::update_test_case,
