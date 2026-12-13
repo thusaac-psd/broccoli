@@ -110,64 +110,80 @@ export function PluginRow({
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1">
           <PluginFleetBadge fleet={plugin.fleet} />
-          <PluginSourceBadge kind={plugin.source.kind} />
-          {plugin.has_server && (
-            <WithTooltip content={t('plugins.component.serverHint')}>
-              <Badge variant="outline" className="gap-1 text-xs font-normal">
-                <Server className="h-3 w-3" />
-                {t('plugins.component.server')}
-              </Badge>
-            </WithTooltip>
-          )}
-          {plugin.has_web && (
-            <WithTooltip content={t('plugins.component.webHint')}>
-              <Badge variant="outline" className="gap-1 text-xs font-normal">
-                <Globe className="h-3 w-3" />
-                {t('plugins.component.web')}
-              </Badge>
-            </WithTooltip>
-          )}
+          {/* Fixed slots, so each kind of badge lines up down the list. */}
+          <span className="flex sm:w-24">
+            <PluginSourceBadge kind={plugin.source.kind} />
+          </span>
+          <span className="flex empty:hidden sm:w-20 sm:empty:flex">
+            {plugin.has_server && (
+              <WithTooltip content={t('plugins.component.serverHint')}>
+                <Badge variant="outline" className="gap-1 text-xs font-normal">
+                  <Server className="h-3 w-3" />
+                  {t('plugins.component.server')}
+                </Badge>
+              </WithTooltip>
+            )}
+          </span>
+          <span className="flex empty:hidden sm:w-16 sm:empty:flex">
+            {plugin.has_web && (
+              <WithTooltip content={t('plugins.component.webHint')}>
+                <Badge variant="outline" className="gap-1 text-xs font-normal">
+                  <Globe className="h-3 w-3" />
+                  {t('plugins.component.web')}
+                </Badge>
+              </WithTooltip>
+            )}
+          </span>
         </div>
         <div
           className="ml-auto flex shrink-0 items-center gap-1"
           onClick={(e) => e.stopPropagation()}
         >
-          {configurable && (
-            <WithTooltip content={t('plugins.configure')}>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setConfigOpen(true)}
-                aria-label={t('plugins.configure')}
-              >
-                <Settings className="h-4 w-4" />
-              </Button>
-            </WithTooltip>
-          )}
-          {isEnabled && onReload && (
-            <WithTooltip
-              content={failed ? t('plugins.retry') : t('plugins.reload')}
-            >
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => onReload(plugin)}
-                disabled={reloading || toggling}
-                aria-label={failed ? t('plugins.retry') : t('plugins.reload')}
-              >
-                {reloading ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="h-4 w-4" />
-                )}
-              </Button>
-            </WithTooltip>
-          )}
-          {toggling && (
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-          )}
+          {/* Fixed slots, so the switches line up down the list. */}
+          <span className="flex h-8 w-8">
+            {configurable && (
+              <WithTooltip content={t('plugins.configure')}>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8"
+                  onClick={() => setConfigOpen(true)}
+                  aria-label={t('plugins.configure')}
+                >
+                  <Settings className="h-4 w-4" />
+                </Button>
+              </WithTooltip>
+            )}
+          </span>
+          <span className="flex h-8 w-8 items-center justify-center">
+            {toggling ? (
+              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+            ) : (
+              isEnabled &&
+              onReload && (
+                <WithTooltip
+                  content={failed ? t('plugins.retry') : t('plugins.reload')}
+                >
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8"
+                    onClick={() => onReload(plugin)}
+                    disabled={reloading || toggling}
+                    aria-label={
+                      failed ? t('plugins.retry') : t('plugins.reload')
+                    }
+                  >
+                    {reloading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-4 w-4" />
+                    )}
+                  </Button>
+                </WithTooltip>
+              )
+            )}
+          </span>
           <Switch
             checked={isEnabled}
             disabled={toggling || reloading}
