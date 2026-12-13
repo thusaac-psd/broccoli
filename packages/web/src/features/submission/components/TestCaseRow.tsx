@@ -73,11 +73,11 @@ export function TestCaseRow({
           </span>
           {note}
         </span>
-        <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground empty:hidden sm:w-16 sm:empty:block">
           {testCase.time_used != null &&
             t('result.timeValue', { value: String(testCase.time_used) })}
         </span>
-        <span className="w-20 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+        <span className="shrink-0 text-right text-xs tabular-nums text-muted-foreground empty:hidden sm:w-20 sm:empty:block">
           {testCase.memory_used != null &&
             formatKibibytes(testCase.memory_used)}
         </span>
