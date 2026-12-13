@@ -30,6 +30,7 @@ import { Input } from '@/ui/input';
 import { QueryErrorState, RefreshFailedNotice } from '@/ui/query-view';
 import { Skeleton } from '@/ui/skeleton';
 import { TABLE_HEAD_CELL, TABLE_HEAD_ROW } from '@/ui/table-styles';
+import { cn } from '@/utils';
 
 /** A checkbox with its own accessible name, for picking table rows. */
 function RowCheckbox({
@@ -106,6 +107,13 @@ export interface DataTableProps<TData> {
   bulkBar?: React.ReactNode;
   /** Each row's accessible name for its checkbox, such as its title. */
   rowLabel?: (row: TData) => string;
+  /**
+   * `fixed` lays the columns out by their `size` alone, so no row's content,
+   * page or open editor moves them: the unsized columns share what is left,
+   * and the table scrolls sideways below the sum of the sizes. Cells clip
+   * what overflows them, so give long text `truncate`.
+   */
+  layout?: 'auto' | 'fixed';
 }
 
 function SortIcon({
@@ -217,7 +225,9 @@ export function DataTable<TData>({
   selection,
   bulkBar,
   rowLabel,
+  layout = 'auto',
 }: DataTableProps<TData>) {
+  const fixed = layout === 'fixed';
   const { t } = useTranslation();
   const {
     data,
@@ -338,7 +348,10 @@ export function DataTable<TData>({
         )}
       {/* Focusable, so a keyboard can scroll a table wider than the screen. */}
       <div className="overflow-x-auto" tabIndex={0}>
-        <table className="w-full text-sm">
+        <table
+          className={cn('w-full text-sm', fixed && 'table-fixed')}
+          style={fixed ? { minWidth: table.getTotalSize() } : undefined}
+        >
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id} className={TABLE_HEAD_ROW}>
@@ -358,7 +371,13 @@ export function DataTable<TData>({
                       // A sized column keeps its size on a narrow screen:
                       // the table scrolls sideways instead of squeezing it.
                       style={
-                        header.getSize() !== 150
+                        // Under the fixed layout an unsized column takes a
+                        // share of what the sized ones leave.
+                        (
+                          fixed
+                            ? header.column.columnDef.size !== undefined
+                            : header.getSize() !== 150
+                        )
                           ? {
                               width: header.getSize(),
                               minWidth: header.getSize(),
@@ -432,7 +451,10 @@ export function DataTable<TData>({
                   {row.getVisibleCells().map((cell) => (
                     <td
                       key={cell.id}
-                      className="px-3 py-2 [&_time]:whitespace-nowrap"
+                      className={cn(
+                        'px-3 py-2 [&_time]:whitespace-nowrap',
+                        fixed && 'overflow-hidden',
+                      )}
                     >
                       {flexRender(
                         cell.column.columnDef.cell,

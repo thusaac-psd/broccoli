@@ -61,4 +61,24 @@ const TabsContent = ({
 );
 TabsContent.displayName = TabsPrimitive.Content.displayName;
 
-export { Tabs, TabsContent, TabsList, TabsTrigger };
+/**
+ * Holds a set of `TabsContent forceMount` panels in one grid cell, so the
+ * block is as tall as its tallest panel and switching tabs never moves what
+ * is below it (a dialog's footer, the dialog's own height). The panels not
+ * shown are invisible: out of view, focus and the accessibility tree.
+ */
+const TabsPanels = ({
+  className,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) => (
+  <div
+    className={cn(
+      'grid [&>[role=tabpanel]]:col-start-1 [&>[role=tabpanel]]:row-start-1 [&>[data-state=inactive]]:invisible',
+      className,
+    )}
+    {...props}
+  />
+);
+TabsPanels.displayName = 'TabsPanels';
+
+export { Tabs, TabsContent, TabsList, TabsPanels, TabsTrigger };

@@ -39,6 +39,9 @@ import {
   Input,
   Label,
   PaginatedList,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   QueryErrorState,
   QueryView,
   TABLE_HEAD_CELL,
@@ -60,7 +63,6 @@ import {
 import {
   Armchair,
   ArrowLeft,
-  Check,
   ChevronDown,
   Clock,
   Download,
@@ -68,7 +70,9 @@ import {
   FileSpreadsheet,
   History,
   ListChecks,
+  Loader2,
   MapPin,
+  Pencil,
   Search,
   Undo2,
   Upload,
@@ -77,7 +81,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 
 import {
@@ -290,19 +294,34 @@ function EnrolledTab({
   }
 
   const columns: DataTableColumn<RosterItem>[] = [
-    { accessorKey: 'user_id', header: '#', size: 60 },
+    {
+      accessorKey: 'user_id',
+      header: '#',
+      size: 56,
+      cell: ({ row }) => (
+        <span className="tabular-nums text-muted-foreground">
+          {row.original.user_id}
+        </span>
+      ),
+    },
     {
       accessorKey: 'username',
       header: t('auth.username'),
       sortKey: 'username',
+      size: 144,
       cell: ({ row }) =>
         row.original.is_deleted ? (
-          <span className="text-muted-foreground italic">
+          <span className="block truncate text-muted-foreground italic">
             {t('users.deletedUser')}
           </span>
         ) : (
-          <span className="inline-flex items-center gap-2">
-            <span className="font-medium">{row.original.username}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span
+              className="truncate font-medium"
+              title={row.original.username}
+            >
+              {row.original.username}
+            </span>
             {row.original.disqualification && (
               <DisqualifiedBadge
                 disqualification={row.original.disqualification}
@@ -315,7 +334,12 @@ function EnrolledTab({
       accessorKey: 'display_name',
       header: t('auth.displayName'),
       cell: ({ row }) => (
-        <span className="text-muted-foreground">
+        <span
+          className="block truncate text-muted-foreground"
+          title={
+            row.original.is_deleted ? undefined : row.original.display_name
+          }
+        >
           {row.original.is_deleted ? '—' : row.original.display_name}
         </span>
       ),
@@ -323,6 +347,7 @@ function EnrolledTab({
     {
       id: 'seat',
       header: t('admin.participants.seat'),
+      size: 152,
       cell: ({ row }) => (
         <SeatCell contestId={contest.id} participant={row.original} />
       ),
@@ -330,6 +355,7 @@ function EnrolledTab({
     {
       id: 'members',
       header: t('admin.participants.members'),
+      size: 160,
       cell: ({ row }) => (
         <MembersCell contestId={contest.id} participant={row.original} />
       ),
@@ -338,6 +364,7 @@ function EnrolledTab({
       id: 'time',
       header: t('admin.participants.time.column'),
       sortKey: 'extra_seconds',
+      size: 116,
       cell: ({ row }) => (
         <ParticipantTimeCell
           participant={row.original}
@@ -349,6 +376,7 @@ function EnrolledTab({
       accessorKey: 'registered_at',
       header: t('admin.participants.registeredAt'),
       sortKey: 'registered_at',
+      size: 212,
       cell: ({ row }) => (
         <span className="text-muted-foreground">
           <Timestamp value={row.original.registered_at} />
@@ -411,6 +439,7 @@ function EnrolledTab({
           },
         }}
         rowLabel={(row) => row.username}
+        layout="fixed"
         bulkBar={
           selected.size > 0 || allMatching ? (
             <BulkActionBar
@@ -556,9 +585,100 @@ function seatLabel(room?: string | null, seat?: string | null) {
 }
 
 /**
- * Where a participant sits, edited in place: a click opens the room and seat
- * fields, and Enter saves them.
+ * A roster cell that edits its value in a popover anchored to it. The cell
+ * itself is one line that never changes size, so opening, typing in or
+ * saving the editor never moves the table's columns. Enter saves, Escape or
+ * Cancel closes without saving.
  */
+function CellEditor({
+  value,
+  placeholder,
+  label,
+  title,
+  saveLabel,
+  open,
+  onOpenChange,
+  saving,
+  onSave,
+  className,
+  children,
+}: {
+  /** The value shown in the cell, or null to show `placeholder`. */
+  value: string | null;
+  placeholder: string;
+  /** The cell's accessible name, such as "Edit where team_1 sits". */
+  label: string;
+  /** The editor's heading. */
+  title: string;
+  saveLabel: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  saving: boolean;
+  onSave: () => void;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          title={value ?? undefined}
+          className={cn(
+            'group/cell -mx-1.5 flex h-7 w-[calc(100%+0.75rem)] max-w-none items-center gap-1.5 rounded-md px-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted',
+            className,
+          )}
+        >
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate whitespace-nowrap',
+              value === null && 'text-muted-foreground',
+            )}
+          >
+            {value ?? placeholder}
+          </span>
+          <Pencil
+            aria-hidden
+            className="h-3 w-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/cell:opacity-100 group-focus-visible/cell:opacity-100 group-data-[state=open]/cell:opacity-100"
+          />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-80 p-0">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onSave();
+          }}
+        >
+          <div className="space-y-3 p-4">
+            <p className="text-sm font-medium leading-none">{title}</p>
+            {children}
+          </div>
+          <div className="flex justify-end gap-2 border-t bg-muted/40 px-4 py-2.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => onOpenChange(false)}
+            >
+              {t('admin.participants.cancelSeat')}
+            </Button>
+            <Button type="submit" size="sm" disabled={saving}>
+              {saving && (
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+              )}
+              {saveLabel}
+            </Button>
+          </div>
+        </form>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** Where a participant sits: a room and a seat, edited in a popover. */
 function SeatCell({
   contestId,
   participant,
@@ -570,16 +690,18 @@ function SeatCell({
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
+  const formId = useId();
   const [editing, setEditing] = useState(false);
   const [room, setRoom] = useState(participant.room ?? '');
   const [seat, setSeat] = useState(participant.seat ?? '');
   const [saving, setSaving] = useState(false);
-  const label = seatLabel(participant.room, participant.seat);
 
-  const open = () => {
-    setRoom(participant.room ?? '');
-    setSeat(participant.seat ?? '');
-    setEditing(true);
+  const openChange = (next: boolean) => {
+    if (next) {
+      setRoom(participant.room ?? '');
+      setSeat(participant.seat ?? '');
+    }
+    setEditing(next);
   };
 
   async function save() {
@@ -602,78 +724,55 @@ function SeatCell({
     });
   }
 
-  if (!editing) {
-    return (
-      <button
-        type="button"
-        onClick={open}
-        className="rounded px-1.5 py-0.5 text-left hover:bg-muted"
-        aria-label={t('admin.participants.editSeat', {
-          username: participant.username,
-        })}
-      >
-        {label ?? (
-          <span className="text-muted-foreground">
-            {t('admin.participants.setSeat')}
-          </span>
-        )}
-      </button>
-    );
-  }
-
+  const label = t('admin.participants.editSeat', {
+    username: participant.username,
+  });
   return (
-    <form
-      className="flex items-center gap-1"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
+    <CellEditor
+      value={seatLabel(participant.room, participant.seat)}
+      placeholder={t('admin.participants.setSeat')}
+      label={label}
+      title={label}
+      saveLabel={t('admin.participants.saveSeat')}
+      open={editing}
+      onOpenChange={openChange}
+      saving={saving}
+      onSave={() => void save()}
     >
-      <Input
-        autoFocus
-        value={room}
-        onChange={(e) => setRoom(e.target.value)}
-        placeholder={t('admin.participants.room')}
-        aria-label={t('admin.participants.room')}
-        maxLength={64}
-        className="h-7 w-24 text-xs"
-      />
-      <Input
-        value={seat}
-        onChange={(e) => setSeat(e.target.value)}
-        placeholder={t('admin.participants.seat')}
-        aria-label={t('admin.participants.seat')}
-        maxLength={64}
-        className="h-7 w-16 text-xs"
-      />
-      <Button
-        type="submit"
-        size="icon"
-        variant="ghost"
-        className="h-7 w-7"
-        disabled={saving}
-        aria-label={t('admin.participants.saveSeat')}
-      >
-        <Check className="h-3.5 w-3.5" />
-      </Button>
-      <Button
-        type="button"
-        size="icon"
-        variant="ghost"
-        className="h-7 w-7"
-        onClick={() => setEditing(false)}
-        aria-label={t('admin.participants.cancelSeat')}
-      >
-        <X className="h-3.5 w-3.5" />
-      </Button>
-    </form>
+      <div className="grid grid-cols-[3fr_2fr] gap-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`${formId}-room`} className="text-xs">
+            {t('admin.participants.room')}
+          </Label>
+          <Input
+            id={`${formId}-room`}
+            autoFocus
+            value={room}
+            onChange={(e) => setRoom(e.target.value)}
+            maxLength={64}
+            className="h-8"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`${formId}-seat`} className="text-xs">
+            {t('admin.participants.seat')}
+          </Label>
+          <Input
+            id={`${formId}-seat`}
+            value={seat}
+            onChange={(e) => setSeat(e.target.value)}
+            maxLength={64}
+            className="h-8"
+          />
+        </div>
+      </div>
+    </CellEditor>
   );
 }
 
 /**
- * Who a team's account stands for, edited in place: a click opens one field
- * of names separated as a roster's `members` cell separates them, and Enter
- * saves them.
+ * Who a team's account stands for, edited in a popover as one field of names
+ * separated as a roster's `members` cell separates them.
  */
 function MembersCell({
   contestId,
@@ -687,15 +786,15 @@ function MembersCell({
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
   const format = useFormat();
+  const formId = useId();
   const members = participant.members ?? [];
-  const shown = format.list(members);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const open = () => {
-    setText(joinMembers(members));
-    setEditing(true);
+  const openChange = (next: boolean) => {
+    if (next) setText(joinMembers(members));
+    setEditing(next);
   };
 
   async function save() {
@@ -720,65 +819,35 @@ function MembersCell({
     });
   }
 
-  if (!editing) {
-    return (
-      <button
-        type="button"
-        onClick={open}
-        className="max-w-[16rem] truncate rounded px-1.5 py-0.5 text-left hover:bg-muted"
-        title={shown || undefined}
-        aria-label={t('admin.participants.editMembers', {
-          username: participant.username,
-        })}
-      >
-        {members.length > 0 ? (
-          shown
-        ) : (
-          <span className="text-muted-foreground">
-            {t('admin.participants.setMembers')}
-          </span>
-        )}
-      </button>
-    );
-  }
-
+  const label = t('admin.participants.editMembers', {
+    username: participant.username,
+  });
   return (
-    <form
-      className="flex items-center gap-1"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
+    <CellEditor
+      value={members.length > 0 ? format.list(members) : null}
+      placeholder={t('admin.participants.setMembers')}
+      label={label}
+      title={label}
+      saveLabel={t('admin.participants.saveMembers')}
+      open={editing}
+      onOpenChange={openChange}
+      saving={saving}
+      onSave={() => void save()}
     >
-      <Input
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder={t('admin.participants.membersPlaceholder')}
-        aria-label={t('admin.participants.members')}
-        className="h-7 w-48 text-xs"
-      />
-      <Button
-        type="submit"
-        size="icon"
-        variant="ghost"
-        className="h-7 w-7"
-        disabled={saving}
-        aria-label={t('admin.participants.saveMembers')}
-      >
-        <Check className="h-3.5 w-3.5" />
-      </Button>
-      <Button
-        type="button"
-        size="icon"
-        variant="ghost"
-        className="h-7 w-7"
-        onClick={() => setEditing(false)}
-        aria-label={t('admin.participants.cancelSeat')}
-      >
-        <X className="h-3.5 w-3.5" />
-      </Button>
-    </form>
+      <div className="space-y-1.5">
+        <Label htmlFor={`${formId}-members`} className="text-xs">
+          {t('admin.participants.members')}
+        </Label>
+        <Input
+          id={`${formId}-members`}
+          autoFocus
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder={t('admin.participants.membersPlaceholder')}
+          className="h-8"
+        />
+      </div>
+    </CellEditor>
   );
 }
 
@@ -2331,7 +2400,9 @@ export function ManageParticipantsDialog({
 
   return (
     <Dialog open={open} onOpenChange={requestOpenChange}>
-      <DialogContent className="max-w-5xl max-h-[90vh] flex flex-col">
+      {/* One height for every view and page, so switching tabs or paging
+          never resizes the dialog: what overflows scrolls inside it. */}
+      <DialogContent className="flex h-[min(56rem,calc(100dvh-2rem))] max-w-6xl flex-col overflow-hidden">
         <DialogHeader>
           <div className="flex items-center gap-2">
             {action && (
@@ -2357,7 +2428,7 @@ export function ManageParticipantsDialog({
           failure={t('admin.participants.loadFailed')}
         >
           {(participants) => (
-            <div className="flex-1 min-h-0 overflow-y-auto px-0.5">
+            <div className="-mr-2 min-h-0 flex-1 overflow-y-auto px-0.5 pr-2 [scrollbar-gutter:stable]">
               {/* Two views of the contestants, left behind while an action
                   is open: the list, and the log of changes to their time. */}
               {action === null && (

@@ -189,3 +189,50 @@ test('a CSV roster gives enrolled teams the names it lists', async ({
     { id: '102', body: { display_name: 'Team Two' } },
   ]);
 });
+
+test('switching views keeps the dialog one height, and editing a seat moves no column', async ({
+  page,
+}) => {
+  let saved: unknown = null;
+  await page.route('**/api/v1/contests/1/participants/*/seat', (route) => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: {} });
+  });
+  for (const log of ['time-log', 'batches'])
+    await page.route(`**/api/v1/contests/1/participants/${log}?**`, (route) =>
+      route.fulfill({ json: pageOf([], new URL(route.request().url())) }),
+    );
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('team_0')).toBeVisible();
+
+  const height = async () => (await dialog.boundingBox())!.height;
+  const columns = () =>
+    dialog
+      .locator('thead th')
+      .evaluateAll((cells) =>
+        cells.map((cell) => Math.round(cell.getBoundingClientRect().width)),
+      );
+  await expect.poll(height).toBeGreaterThan(0);
+  const first = await height();
+  for (const tab of ['Time log', 'Batch changes', 'Contestants']) {
+    await dialog.getByRole('tab', { name: tab }).click();
+    await expect(dialog.getByRole('tab', { name: tab })).toHaveAttribute(
+      'data-state',
+      'active',
+    );
+    expect(await height()).toBe(first);
+  }
+
+  const before = await columns();
+  await dialog.getByRole('button', { name: 'Edit where team_1 sits' }).click();
+  const editor = page.getByRole('dialog').getByLabel('Room');
+  await expect(editor).toBeFocused();
+  expect(await columns()).toEqual(before);
+  await editor.fill('Hall C');
+  await page.getByLabel('Seat', { exact: true }).fill('C3');
+  await page.keyboard.press('Enter');
+  await expect(editor).toBeHidden();
+  expect(saved).toEqual({ room: 'Hall C', seat: 'C3' });
+  expect(await columns()).toEqual(before);
+});
