@@ -7,6 +7,7 @@ pub mod client_issues;
 pub mod code_run_dispatch;
 pub(crate) mod config_issues;
 pub mod device_auth;
+pub mod disqualification;
 pub mod evaluate_batch;
 pub mod failed_sign_ins;
 pub mod import_job;

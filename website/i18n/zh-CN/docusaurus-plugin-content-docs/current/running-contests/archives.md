@@ -32,6 +32,7 @@ contests/<id>-<title>/
     submissions.csv           one line per submission, as it was judged last
     clarifications.jsonl      questions and announcements, with their replies
     pauses.jsonl              each pause: when, who paused and resumed it, and why
+    disqualifications.jsonl   each disqualification and reinstatement: who, when and why
     data/participants.jsonl   every participant's full record
     data/submissions.jsonl    every submission's full record
     data/judgements.jsonl     every judging of every submission, rejudges included

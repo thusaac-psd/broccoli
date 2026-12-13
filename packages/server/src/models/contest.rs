@@ -113,6 +113,10 @@ pub struct ContestParticipantResponse {
     /// them on its board.
     #[schema(example = json!(["Alice Wang", "Bob Li"]))]
     pub members: Vec<String>,
+    /// Set while organizers have the contestant disqualified. Shown only to
+    /// contest managers here; a contest's type marks them on its board.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disqualification: Option<ParticipantDisqualification>,
 }
 
 /// A page of a contest's participants, for organizers.
@@ -309,6 +313,131 @@ pub struct TimeAdjustmentQuery {
     #[param(example = 20)]
     pub per_page: Option<u64>,
     /// Only this contestant's adjustments.
+    #[param(example = 7)]
+    pub user_id: Option<i32>,
+}
+
+/// The longest reason a disqualification or reinstatement keeps, in
+/// characters.
+pub const DISQUALIFICATION_REASON_MAX_CHARS: usize = 500;
+
+/// The most contestants one disqualification names: a whole roster.
+pub const DISQUALIFICATION_MAX_PARTICIPANTS: usize = BULK_ENROLL_USERNAMES_MAX;
+
+/// A contestant's standing disqualification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ParticipantDisqualification {
+    /// Why, as the organizers gave it.
+    #[schema(example = "Copied code on problem B (similarity review)")]
+    pub reason: String,
+    #[schema(example = "2025-10-01T14:05:00Z")]
+    pub disqualified_at: DateTime<Utc>,
+    /// Who disqualified them; `None` once their account is gone.
+    #[schema(example = "judge_li")]
+    pub disqualified_by: Option<String>,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct DisqualifyParticipantsRequest {
+    /// The contestants to change, at most a whole roster. Contestants already
+    /// in the state asked for are left as they are.
+    #[schema(example = json!([7, 9]))]
+    pub user_ids: Vec<i32>,
+    /// `true` disqualifies them, `false` reinstates them.
+    #[schema(example = true)]
+    pub disqualified: bool,
+    /// Why, kept in the log and, for a disqualification, shown to organizers
+    /// beside the contestant. Required, at most 500 characters.
+    #[schema(example = "Copied code on problem B (similarity review)")]
+    pub reason: String,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct DisqualifyParticipantsResponse {
+    /// How many contestants the change moved.
+    #[schema(example = 2)]
+    pub changed: usize,
+    /// Every contestant named, as they are now.
+    pub participants: Vec<DisqualificationStatus>,
+}
+
+/// One contestant's disqualification state.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct DisqualificationStatus {
+    #[schema(example = 7)]
+    pub user_id: i32,
+    #[schema(example = "alice_wonder")]
+    pub username: String,
+    pub display_name: String,
+    /// Set while they are disqualified.
+    pub disqualification: Option<ParticipantDisqualification>,
+}
+
+/// What one entry of the disqualification log did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DisqualificationAction {
+    Disqualify,
+    Reinstate,
+}
+
+impl DisqualificationAction {
+    pub fn of(disqualified: bool) -> Self {
+        if disqualified {
+            Self::Disqualify
+        } else {
+            Self::Reinstate
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Disqualify => "disqualify",
+            Self::Reinstate => "reinstate",
+        }
+    }
+
+    pub fn parse(action: &str) -> Option<Self> {
+        Some(match action {
+            "disqualify" => Self::Disqualify,
+            "reinstate" => Self::Reinstate,
+            _ => return None,
+        })
+    }
+}
+
+/// One entry of a contest's disqualification log.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct DisqualificationLogEntry {
+    #[schema(example = 1)]
+    pub id: i64,
+    #[schema(example = 7)]
+    pub user_id: i32,
+    #[schema(example = "alice_wonder")]
+    pub username: String,
+    pub display_name: String,
+    pub action: DisqualificationAction,
+    pub reason: String,
+    /// Who made it; `None` once their account is gone.
+    pub actor_username: Option<String>,
+    #[schema(example = "2025-10-01T14:05:00Z")]
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct DisqualificationLogResponse {
+    pub data: Vec<DisqualificationLogEntry>,
+    pub pagination: broccoli_api_types::shared::Pagination,
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DisqualificationLogQuery {
+    #[param(example = 1)]
+    pub page: Option<u64>,
+    #[param(example = 20)]
+    pub per_page: Option<u64>,
+    /// Only this contestant's entries.
     #[param(example = 7)]
     pub user_id: Option<i32>,
 }

@@ -3,7 +3,11 @@ import {
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
-import type { ContestSummary } from '@broccoli/web-sdk/contest';
+import {
+  type ContestSummary,
+  DisqualifiedBadge,
+  type ParticipantDisqualification,
+} from '@broccoli/web-sdk/contest';
 import {
   isAlreadyDone,
   useDebouncedValue,
@@ -126,6 +130,8 @@ type ParticipantItem = {
   seat?: string | null;
   /** The team's members, in order; empty when none are listed. */
   members?: string[];
+  /** Set while organizers have them disqualified. */
+  disqualification?: ParticipantDisqualification | null;
 };
 
 type ParticipantIdentity = Pick<
@@ -296,7 +302,14 @@ function EnrolledTab({
             {t('users.deletedUser')}
           </span>
         ) : (
-          <span className="font-medium">{row.original.username}</span>
+          <span className="inline-flex items-center gap-2">
+            <span className="font-medium">{row.original.username}</span>
+            {row.original.disqualification && (
+              <DisqualifiedBadge
+                disqualification={row.original.disqualification}
+              />
+            )}
+          </span>
         ),
     },
     {

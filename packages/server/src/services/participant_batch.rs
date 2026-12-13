@@ -414,7 +414,9 @@ pub async fn run(
             (Op::Unenroll, Some(r)) => {
                 let own_time =
                     r.start_offset_seconds != 0 || r.extra_seconds != 0 || !r.pauses.0.is_empty();
-                if own_time || active.contains(&t.user_id) {
+                // A disqualification is a record the undo would not give
+                // back, so a disqualified contestant stays.
+                if own_time || r.disqualified_at.is_some() || active.contains(&t.user_id) {
                     kept.push(keep(t, ParticipantBatchKeptReason::HasActivity));
                 } else {
                     changes.push(change(t, Some(placement(r)), None));

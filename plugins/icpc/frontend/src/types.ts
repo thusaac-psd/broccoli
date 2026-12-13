@@ -34,6 +34,13 @@ export interface StandingsEntry extends UserDisplayIdentity {
   solved: number;
   penalty: number;
   problems: Record<string, ProblemCell>;
+  /**
+   * Organizers disqualified the team: it is shown, unranked (`rank` is
+   * `null`), after every ranked team, and counted in no problem's totals.
+   */
+  disqualified?: boolean;
+  /** Why it was disqualified; sent to organizers only. */
+  disqualified_reason?: string;
 }
 
 /** A page of the standings: the server pages the board (see `ScoreboardPageBody`). */

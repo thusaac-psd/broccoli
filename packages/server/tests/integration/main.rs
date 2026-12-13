@@ -23,6 +23,7 @@ mod database_metric;
 mod database_outage;
 mod device_flow;
 mod display_name;
+mod disqualification;
 mod dlq;
 #[cfg(feature = "bundled-stress-test")]
 mod downloads;
