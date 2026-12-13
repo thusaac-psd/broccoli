@@ -71,3 +71,5 @@ sidebar_position: 4
 ## 内置的数据源
 
 ICPC 插件提供 `GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`，由 `/standings` 给同一查看者的行构建。行带有 `solved` 和 `penalty_minutes`，不带 `score`。封榜时 `held_back` 为 true，`holds_from_seconds` 为封榜开始时间（封榜前也提供，直到揭榜），封榜期间尝试的格子为 `pending`。`public_standings` 关闭时，直播密钥读到 `full: false`，没有任何行。
+
+IOI 插件提供 `GET /api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/board`，由 `/scoreboard` 给同一查看者的行构建。行带有 `score`，不带 `solved` 和 `penalty_minutes`；满分的格子为 `solved`，得部分分为 `partial`，零分为 `rejected`，均带 `score`。IOI 榜单不会为揭榜保留结果，因此 `held_back` 始终为 `false`。反馈级别只显示总分时，所有格子都是 `untried`；`scoreboard_visibility` 为 `admins_only` 时，比赛结束前直播密钥读到 `full: false`，没有任何行。

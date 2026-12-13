@@ -225,6 +225,12 @@ pub fn api_scoreboard(input: String) -> FnResult<String> {
 
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
+pub fn api_board(input: String) -> FnResult<String> {
+    run_api_handler(&input, api::handle_board)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
 pub fn api_submission_subtask_scores(input: String) -> FnResult<String> {
     run_api_handler(&input, api::handle_submission_subtask_scores)
 }

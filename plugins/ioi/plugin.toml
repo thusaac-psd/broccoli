@@ -50,6 +50,20 @@ shared = { max_age_ms = 2000 }
 # their search, and their own row (`pin`).
 list = { field = "rankings", key = "user_id", search = ["username", "display_name"] }
 
+# The board for broadcast overlays, in the shape every contest plugin
+# serves (`broccoli_server_sdk::board_feed`): the rows, ranks and scores the
+# scoreboard gives the same viewer. Open to a broadcast key; with
+# `scoreboard_visibility = admins_only` a key reads `full: false` and no rows
+# until the contest ends.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/ioi/contests/{contest_id}/board"
+contest = "{contest_id}"
+contest_type = "ioi"
+handler = "api_board"
+access = "spectator"
+shared = { max_age_ms = 2000 }
+
 # The contest's run feed for broadcast overlays, in the shape every contest
 # plugin serves (`broccoli_server_sdk::run_feed`): the latest runs, latest
 # first, each with its problem's score as the viewer's scoreboard shows it.

@@ -82,7 +82,7 @@ for a run feed. Announce your board from `after_submission` and
 `after_judging` ([live updates](./live-updates.md)), so overlays read the
 change at once.
 
-## The shipped feed
+## The shipped feeds
 
 The ICPC plugin serves
 `GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`, built from
@@ -91,3 +91,13 @@ the rows `/standings` gives the same viewer. A row carries `solved` and
 `holds_from_seconds` is where the freeze opens, before it opens too, until the reveal, and a cell tried in the freeze
 is `pending`. With `public_standings` off a broadcast key reads `full: false`
 and no rows.
+
+The IOI plugin serves
+`GET /api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/board`, built from
+the rows `/scoreboard` gives the same viewer. A row carries `score`, never
+`solved` or `penalty_minutes`, and a cell is `solved` at full marks,
+`partial` with some, `rejected` with none, each with its `score`. An IOI
+board never holds results back, so `held_back` is always `false`. Where
+the feedback level shows only totals, every cell is `untried`; with
+`scoreboard_visibility` set to `admins_only` a broadcast key reads
+`full: false` and no rows until the contest ends.
