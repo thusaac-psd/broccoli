@@ -3064,7 +3064,7 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
             assert_eq!(neutral.status, 200, "{when}: {}", neutral.text);
             assert_eq!(neutral.body["held_back"], true, "{when}: {}", neutral.text);
             assert_eq!(
-                neutral.body["held_since_seconds"],
+                neutral.body["holds_from_seconds"],
                 240 * 60,
                 "{when}: {}",
                 neutral.text
