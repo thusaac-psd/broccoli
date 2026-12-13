@@ -20,12 +20,11 @@ use crate::refusal::Refusal;
 #[cfg(target_arch = "wasm32")]
 use crate::score::load_current_judged_subtasks;
 #[cfg(target_arch = "wasm32")]
-use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
-#[cfg(target_arch = "wasm32")]
 use crate::scoreboard::{
-    combined_score_time_seconds, compare_scoreboard_entries, competition_ranks,
-    full_scoreboard_visible_for_phase,
+    BoardView, combined_score_time_seconds, compare_scoreboard_entries, competition_ranks,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::scoreboard::{ScoreboardCells, load_scoreboard_cells};
 #[cfg(target_arch = "wasm32")]
 use crate::subtasks::{member_ids_and_weights, problem_max_score, shown_members};
 #[cfg(target_arch = "wasm32")]
@@ -455,7 +454,7 @@ fn load_usable_submissions(
 /// inline in `plugins/codelink-qualifier/src/api.rs` (`handle_standings`);
 /// `docs/plans/dedup-backlog.md` says when to extract it.
 #[cfg(target_arch = "wasm32")]
-fn load_participants(
+pub(crate) fn load_participants(
     host: &Host,
     contest_id: i32,
     only_user: Option<i32>,
@@ -537,9 +536,13 @@ pub(crate) fn handle_scoreboard(
 
     // Before the contest ends, full scoreboard visibility is controlled by
     // contest config; staff always retain full visibility for supervision.
-    let staff = req.is_staff();
-    let full_scoreboard_visible =
-        full_scoreboard_visible_for_phase(phase, staff, contest_config.scoreboard_visibility);
+    let view = BoardView::for_viewer(
+        phase,
+        req.is_staff(),
+        contest_config.scoreboard_visibility,
+        contest_config.feedback_level,
+    );
+    let full_scoreboard_visible = view.full;
     // A board restricted to the viewer's own row names its viewer, which a
     // shared read does not: a signed-in viewer is asked again with their own
     // request.
@@ -557,7 +560,7 @@ pub(crate) fn handle_scoreboard(
         Vec::new()
     };
     let mut visible_participants: Vec<&UserIdentity> = participants.iter().collect();
-    let level = contest_config.feedback_level.for_scores(staff, phase);
+    let level = view.level;
 
     let entries: Vec<RankEntry> = if level.shows_total() {
         let visible_user_ids: Vec<i32> = visible_participants.iter().map(|p| p.user_id).collect();

@@ -22,6 +22,12 @@ topic = "after_judging"
 function = "announce_board"
 mode = "notify"
 
+# And as each submission arrives: the run feed shows a new run, pending.
+[[server.hooks]]
+topic = "after_submission"
+function = "announce_submission"
+mode = "notify"
+
 [[server.routes]]
 method = "POST"
 path = "/api/plugins/ioi/contests/{contest_id}/submissions/{submission_id}/token"
@@ -43,6 +49,18 @@ shared = { max_age_ms = 2000 }
 # The board is computed whole; the host serves each viewer a page of it,
 # their search, and their own row (`pin`).
 list = { field = "rankings", key = "user_id", search = ["username", "display_name"] }
+
+# The contest's latest runs, latest first, each with its problem's score as
+# the viewer's scoreboard shows it. Open to whoever reads the full board; every
+# viewer of one class shares one answer, as the board's.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/ioi/contests/{contest_id}/runs"
+contest = "{contest_id}"
+contest_type = "ioi"
+handler = "api_runs"
+access = "spectator"
+shared = { max_age_ms = 2000 }
 
 [[server.routes]]
 method = "GET"

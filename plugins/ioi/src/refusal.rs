@@ -21,6 +21,8 @@ broccoli_server_sdk::refusal_codes! {
         AlreadyTokened = "ALREADY_TOKENED",
         /// An anonymous viewer asks for scores before the contest ends.
         SignInToSeeScores = "SIGN_IN_TO_SEE_SCORES",
+        /// The run feed is shown to whoever reads the full scoreboard.
+        RunsHidden = "RUNS_HIDDEN",
     }
 }
 
