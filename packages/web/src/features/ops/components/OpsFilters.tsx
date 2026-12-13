@@ -1,16 +1,10 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import {
-  Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@broccoli/web-sdk/ui';
-import { Search } from 'lucide-react';
+import { FilterDropdown, SearchInput } from '@broccoli/web-sdk/ui';
+import { Clock } from 'lucide-react';
 
 /** The windows a drill-down looks back over, in minutes. */
 export const WINDOWS = [15, 60, 360, 1440] as const;
+export const DEFAULT_WINDOW: Window = 15;
 export type Window = (typeof WINDOWS)[number];
 
 const WINDOW_LABEL = {
@@ -20,6 +14,7 @@ const WINDOW_LABEL = {
   1440: 'ops.window.1440',
 } as const;
 
+/** The panels' search box, sized like every list's search. */
 export function SearchBox({
   value,
   onChange,
@@ -31,20 +26,13 @@ export function SearchBox({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="relative min-w-48 flex-1 sm:max-w-xs">
-      <Search
-        className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden
-      />
-      <Input
-        type="search"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={label ?? t('ops.search.contestants')}
-        aria-label={label ?? t('ops.search.contestants')}
-        className="pl-8"
-      />
-    </div>
+    <SearchInput
+      type="search"
+      value={value}
+      onChange={onChange}
+      placeholder={label ?? t('ops.search.contestants')}
+      className="min-w-48 flex-1 sm:max-w-sm sm:flex-initial sm:basis-64"
+    />
   );
 }
 
@@ -57,24 +45,15 @@ export function WindowSelect({
 }) {
   const { t } = useTranslation();
   return (
-    <Select
+    <FilterDropdown
+      icon={<Clock className="h-4 w-4" />}
       value={String(value)}
-      onValueChange={(v) => onChange(Number(v) as Window)}
-    >
-      <SelectTrigger
-        className="w-auto min-w-36"
-        aria-label={t('ops.window.label')}
-      >
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {WINDOWS.map((w) => (
-          <SelectItem key={w} value={String(w)}>
-            {t(WINDOW_LABEL[w])}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+      options={WINDOWS.map((w) => ({
+        value: String(w),
+        label: t(WINDOW_LABEL[w]),
+      }))}
+      onChange={(v) => onChange(Number(v) as Window)}
+    />
   );
 }
 
