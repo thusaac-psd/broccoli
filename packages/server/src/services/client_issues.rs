@@ -22,6 +22,9 @@ pub const GROUP_MINUTES: i64 = 10;
 pub const USER_QUOTA: i64 = 30;
 /// Minutes the overview's per-kind counts cover.
 pub const RECENT_MINUTES: i64 = 15;
+/// Minutes that count as "just now" for users cut off from the server: the
+/// newest end of [`RECENT_MINUTES`], which the rest is the background for.
+pub const BURST_MINUTES: i64 = 3;
 /// Days an issue is kept after it last happened.
 pub const RETAIN_DAYS: i64 = 30;
 /// Hours an unresolved report stays in the overview's open count.
@@ -210,6 +213,11 @@ pub struct Recent {
     /// Users whose browser could not reach the server, or got server
     /// errors, recently: each counted once.
     pub unreachable_users: i64,
+    /// Of those, the users cut off in the last [`BURST_MINUTES`].
+    pub unreachable_now: i64,
+    /// Users cut off earlier in the last [`RECENT_MINUTES`], before the
+    /// last [`BURST_MINUTES`]: the background the newest are judged against.
+    pub unreachable_before: i64,
     /// Users who ran into any issue recently (reports aside), each once.
     pub users: i64,
     pub open_reports: i64,
@@ -250,6 +258,15 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
                            AND last_at >= NOW() - interval '{RECENT_MINUTES} minutes')::bigint \
                             AS unreachable_users, \
                         (SELECT COUNT(DISTINCT user_id) FROM client_issue \
+                         WHERE kind IN ('connection_lost', 'request_failed') \
+                           AND last_at >= NOW() - interval '{BURST_MINUTES} minutes')::bigint \
+                            AS unreachable_now, \
+                        (SELECT COUNT(DISTINCT user_id) FROM client_issue \
+                         WHERE kind IN ('connection_lost', 'request_failed') \
+                           AND last_at >= NOW() - interval '{RECENT_MINUTES} minutes' \
+                           AND last_at < NOW() - interval '{BURST_MINUTES} minutes')::bigint \
+                            AS unreachable_before, \
+                        (SELECT COUNT(DISTINCT user_id) FROM client_issue \
                          WHERE kind <> 'report' \
                            AND last_at >= NOW() - interval '{RECENT_MINUTES} minutes')::bigint \
                             AS users"
@@ -260,6 +277,8 @@ pub async fn recent<C: ConnectionTrait>(db: &C) -> Result<Recent, DbErr> {
     Ok(Recent {
         kinds,
         unreachable_users: counts.try_get("", "unreachable_users")?,
+        unreachable_now: counts.try_get("", "unreachable_now")?,
+        unreachable_before: counts.try_get("", "unreachable_before")?,
         users: counts.try_get("", "users")?,
         open_reports: counts.try_get("", "open_reports")?,
         newest_report_at: counts.try_get("", "newest_report_at")?,
