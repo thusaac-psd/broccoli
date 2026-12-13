@@ -17,6 +17,7 @@ import {
   Tabs,
   TabsContent,
   TabsList,
+  TabsPanels,
   TabsTrigger,
   Textarea,
   useConfirmDialog,
@@ -378,173 +379,181 @@ export function CreateUsersDialog({
                 {t('users.create.bulk')}
               </TabsTrigger>
             </TabsList>
-            <TabsContent value="single">
-              <form
-                className="space-y-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  try {
-                    void submit(
-                      normalizeBulkUsers([
-                        {
-                          username,
-                          display_name: displayName,
-                          password: password || undefined,
-                        },
-                      ]),
-                    );
-                  } catch (error) {
-                    showValidation(error);
-                  }
-                }}
-              >
-                <div className="space-y-2">
-                  <Label htmlFor={`${formId}-username`}>
-                    {t('auth.username')}
-                  </Label>
-                  <Input
-                    id={`${formId}-username`}
-                    required
-                    maxLength={32}
-                    pattern="[A-Za-z0-9_]+"
-                    autoComplete="off"
-                    value={username}
+            {/* Both forms stay laid out, so the dialog is as tall as the
+                taller one and switching never resizes it. */}
+            <TabsPanels>
+              <TabsContent value="single" forceMount>
+                <form
+                  className="space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    try {
+                      void submit(
+                        normalizeBulkUsers([
+                          {
+                            username,
+                            display_name: displayName,
+                            password: password || undefined,
+                          },
+                        ]),
+                      );
+                    } catch (error) {
+                      showValidation(error);
+                    }
+                  }}
+                >
+                  <div className="space-y-2">
+                    <Label htmlFor={`${formId}-username`}>
+                      {t('auth.username')}
+                    </Label>
+                    <Input
+                      id={`${formId}-username`}
+                      required
+                      maxLength={32}
+                      pattern="[A-Za-z0-9_]+"
+                      autoComplete="off"
+                      value={username}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setUsername(e.target.value);
+                        clearRequest();
+                      }}
+                    />
+                  </div>
+                  <DisplayNameField
+                    id={`${formId}-display-name`}
+                    value={displayName}
                     disabled={busy}
                     onChange={(e) => {
-                      setUsername(e.target.value);
+                      setDisplayName(e.target.value);
                       clearRequest();
                     }}
                   />
-                </div>
-                <DisplayNameField
-                  id={`${formId}-display-name`}
-                  value={displayName}
+                  <div className="space-y-2">
+                    <Label htmlFor={`${formId}-password`}>
+                      {t('users.users.passwordOptional')}
+                    </Label>
+                    <Input
+                      id={`${formId}-password`}
+                      type="password"
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={password}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        clearRequest();
+                      }}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      {t('users.create.passwordHint')}
+                    </p>
+                  </div>
+                  <DialogFooter>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onOpenChange(false)}
+                    >
+                      {t('users.common.cancel')}
+                    </Button>
+                    <Button type="submit" disabled={busy}>
+                      {busy && (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      )}
+                      {t('users.create.single')}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </TabsContent>
+              <TabsContent value="bulk" forceMount className="space-y-3">
+                <Label htmlFor={`${formId}-file`}>
+                  {t('users.create.fileLabel')}
+                </Label>
+                <Input
+                  id={`${formId}-file`}
+                  type="file"
+                  accept=".csv,.json,text/csv,application/json"
                   disabled={busy}
+                  onChange={readFile}
+                />
+                <Label htmlFor={`${formId}-json`}>
+                  {t('users.create.bulkHint')}
+                </Label>
+                <Textarea
+                  id={`${formId}-json`}
+                  value={jsonText}
+                  rows={6}
+                  maxLength={MAX_ROSTER_BYTES}
+                  disabled={busy}
+                  placeholder={t('users.create.bulkPlaceholder')}
                   onChange={(e) => {
-                    setDisplayName(e.target.value);
+                    setJsonText(e.target.value);
                     clearRequest();
                   }}
                 />
-                <div className="space-y-2">
-                  <Label htmlFor={`${formId}-password`}>
-                    {t('users.users.passwordOptional')}
-                  </Label>
-                  <Input
-                    id={`${formId}-password`}
-                    type="password"
-                    autoComplete="new-password"
-                    maxLength={128}
-                    value={password}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      clearRequest();
-                    }}
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    {t('users.create.passwordHint')}
-                  </p>
-                </div>
-                <DialogFooter>
-                  <Button
-                    variant="outline"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onOpenChange(false)}
-                  >
-                    {t('users.common.cancel')}
-                  </Button>
-                  <Button type="submit" disabled={busy}>
-                    {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {t('users.create.single')}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </TabsContent>
-            <TabsContent value="bulk" className="space-y-3">
-              <Label htmlFor={`${formId}-file`}>
-                {t('users.create.fileLabel')}
-              </Label>
-              <Input
-                id={`${formId}-file`}
-                type="file"
-                accept=".csv,.json,text/csv,application/json"
-                disabled={busy}
-                onChange={readFile}
-              />
-              <Label htmlFor={`${formId}-json`}>
-                {t('users.create.bulkHint')}
-              </Label>
-              <Textarea
-                id={`${formId}-json`}
-                value={jsonText}
-                rows={6}
-                maxLength={MAX_ROSTER_BYTES}
-                disabled={busy}
-                placeholder={t('users.create.bulkPlaceholder')}
-                onChange={(e) => {
-                  setJsonText(e.target.value);
-                  clearRequest();
-                }}
-              />
-              <Button
-                variant="outline"
-                disabled={busy || !jsonText.trim()}
-                onClick={() => {
-                  clearRequest();
-                  try {
-                    setPreview(parseUserList(jsonText));
-                  } catch (error) {
-                    showValidation(error);
-                  }
-                }}
-              >
-                {t('admin.bulkParticipantsPreview')}
-              </Button>
-              {preview && (
-                <div className="space-y-3 rounded-md border p-3">
-                  <p>
-                    {t('users.create.preview', {
-                      count: String(preview.length),
-                    })}
-                  </p>
-                  <div className="max-h-48 overflow-auto text-sm">
-                    {preview.map((entry) => (
-                      <div
-                        key={entry.username}
-                        className="flex justify-between gap-4 py-1"
-                      >
-                        <span>
-                          {entry.display_name}{' '}
-                          <span className="text-muted-foreground">
-                            ({entry.username})
+                <Button
+                  variant="outline"
+                  disabled={busy || !jsonText.trim()}
+                  onClick={() => {
+                    clearRequest();
+                    try {
+                      setPreview(parseUserList(jsonText));
+                    } catch (error) {
+                      showValidation(error);
+                    }
+                  }}
+                >
+                  {t('admin.bulkParticipantsPreview')}
+                </Button>
+                {preview && (
+                  <div className="space-y-3 rounded-md border p-3">
+                    <p>
+                      {t('users.create.preview', {
+                        count: String(preview.length),
+                      })}
+                    </p>
+                    <div className="max-h-48 overflow-auto text-sm">
+                      {preview.map((entry) => (
+                        <div
+                          key={entry.username}
+                          className="flex justify-between gap-4 py-1"
+                        >
+                          <span>
+                            {entry.display_name}{' '}
+                            <span className="text-muted-foreground">
+                              ({entry.username})
+                            </span>
                           </span>
-                        </span>
-                        <span className="text-muted-foreground">
-                          {t(
-                            entry.password
-                              ? 'users.create.suppliedPassword'
-                              : 'admin.bulkParticipantsAutoPassword',
-                          )}
-                        </span>
-                      </div>
-                    ))}
+                          <span className="text-muted-foreground">
+                            {t(
+                              entry.password
+                                ? 'users.create.suppliedPassword'
+                                : 'admin.bulkParticipantsAutoPassword',
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <Button
+                      disabled={busy}
+                      onClick={() => void runImport(planImport(preview))}
+                    >
+                      {busy && (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      )}
+                      {progress
+                        ? t('users.create.progress', {
+                            done: String(progress.done),
+                            total: String(progress.total),
+                          })
+                        : t('users.create.confirm')}
+                    </Button>
                   </div>
-                  <Button
-                    disabled={busy}
-                    onClick={() => void runImport(planImport(preview))}
-                  >
-                    {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {progress
-                      ? t('users.create.progress', {
-                          done: String(progress.done),
-                          total: String(progress.total),
-                        })
-                      : t('users.create.confirm')}
-                  </Button>
-                </div>
-              )}
-            </TabsContent>
+                )}
+              </TabsContent>
+            </TabsPanels>
           </Tabs>
         )}
         {errorMsg && (
