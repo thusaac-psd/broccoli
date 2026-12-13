@@ -846,8 +846,16 @@ pub fn weights(teams: &[(i32, Vec<Fired>)], eligible: usize) -> HashMap<Kind, We
 /// score, then by team for a stable order. Teams that fired nothing are left
 /// out.
 pub fn rank(teams: &[(i32, Vec<Fired>)], eligible: usize) -> Vec<Lead> {
-    let weights = weights(teams, eligible);
-    let scored = eligible >= SCORED_TEAMS;
+    rank_with(&weights(teams, eligible), teams, eligible >= SCORED_TEAMS)
+}
+
+/// [`rank`] under weights counted elsewhere, such as on another part of the
+/// contest.
+pub fn rank_with(
+    weights: &HashMap<Kind, Weight>,
+    teams: &[(i32, Vec<Fired>)],
+    scored: bool,
+) -> Vec<Lead> {
     let mut leads: Vec<(Lead, f64)> = teams
         .iter()
         .filter(|(_, fired)| !fired.is_empty())
