@@ -1214,3 +1214,17 @@ export async function runClockUntil(
     await page.clock.runFor(stepMs);
   }
 }
+
+/**
+ * Opens a list's filters where they fold away behind the Filters button (a
+ * phone); where they are always shown it does nothing.
+ */
+export async function openFilters(page: Page) {
+  // The filters fold away below Tailwind's `sm` breakpoint.
+  if ((page.viewportSize()?.width ?? 1024) >= 640) return;
+  const toggle = page.getByRole('button', { name: 'Filters', exact: true });
+  await expect(toggle.first()).toBeVisible();
+  if ((await toggle.first().getAttribute('aria-expanded')) !== 'true') {
+    await toggle.first().click();
+  }
+}

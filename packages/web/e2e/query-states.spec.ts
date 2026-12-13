@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi, NOW, runClockUntil } from './api';
+import { mockApi, NOW, openFilters, runClockUntil } from './api';
 
 // A list that cannot be loaded says so, with a retry: it never shows as
 // empty, and it never stays loading while the server keeps failing.
@@ -140,6 +140,7 @@ test("the contest submissions' problem filter whose problems cannot load says so
   // The applied filter keeps its choice, named by its id until the problems
   // load, and the list says it is incomplete.
   const filter = page.getByRole('button').filter({ hasText: /^2$/ });
+  await openFilters(page);
   await expect(filter).toBeVisible();
   await runClockUntil(page, async () => {
     await filter.click();

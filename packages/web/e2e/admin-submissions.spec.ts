@@ -1,4 +1,11 @@
-import { cursorPage, expect, mockApi, submission, test } from './api';
+import {
+  cursorPage,
+  expect,
+  mockApi,
+  openFilters,
+  submission,
+  test,
+} from './api';
 
 // An admin narrows every submission down by the contest, problem and user
 // they know by name, and a bulk rejudge says how many it takes before it
@@ -21,6 +28,7 @@ test('all submissions filter by contest, problem and user by name, and a bulk re
   });
 
   await page.goto('/admin/submissions');
+  await openFilters(page);
   await page.getByRole('button', { name: 'Contest' }).click();
   await page
     .getByRole('combobox', { name: 'Search contests by title or ID' })

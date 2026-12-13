@@ -4,6 +4,7 @@ import {
   expect,
   mockApi,
   NOW,
+  openFilters,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -113,6 +114,7 @@ test('reset shows only once the filters move off flagged and unreviewed', async 
   await expect(page.getByText('2 to review').first()).toBeVisible();
   const reset = page.getByRole('button', { name: 'Reset', exact: true });
   await expect(reset).toHaveCount(0);
+  await openFilters(page);
   await page.getByRole('button', { name: /^Unreviewed/ }).click();
   await page.getByRole('menuitem', { name: 'Any status' }).click();
   await reset.click();
@@ -407,6 +409,7 @@ test('integrity review links the top reference match to this contestant', async 
     'aria-selected',
     'true',
   );
+  await openFilters(page);
   await expect(
     page.getByRole('button', { name: 'Reset', exact: true }),
   ).toBeVisible();
