@@ -40,7 +40,7 @@ import {
 import { integrityPairPath, submissionPath } from '../lib/links';
 import { settled } from '../lib/settle';
 import type { Fragment, PairDetail, Review } from '../types';
-import { type ReviewKind, ReviewPill, reviewWords } from './ReviewPill';
+import { PairReview, type ReviewKind, reviewWords } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
 export interface CompareDialogProps {
@@ -131,7 +131,7 @@ function CompareBody({
             <ArrowLeftRight className="h-4 w-4 text-muted-foreground" />
             <span>{rightName}</span>
           </DialogTitle>
-          <ReviewPill review={pair.review} />
+          <PairReview pair={pair} />
           <StepButtons onPrev={onPrev} onNext={onNext} />
         </div>
         <DialogDescription asChild>

@@ -13,9 +13,11 @@ pub struct SimilarityConfig {
     pub auto_check: bool,
     /// Pairs at or above this similarity, in percent, are flagged for review.
     pub flag_threshold: u32,
+    /// Minimum match shown in the reference review queue, in percent.
+    pub reference_flag_threshold: u32,
     /// Pairs below this similarity, in percent, are not kept at all.
     pub min_similarity: u32,
-    /// Code shared by more than this percent of submissions is boilerplate.
+    /// Code shared by more than this percent of contestants is boilerplate.
     pub common_code_percent: u32,
     /// Programs shorter than about this many lines are short: one obvious
     /// solution, so alike without being copied. 0 makes none short.

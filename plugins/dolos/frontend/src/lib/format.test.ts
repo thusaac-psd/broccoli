@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { Fragment } from '../types.ts';
 import {
+  elapsedTime,
   foldLines,
   lineFragments,
   orderedFragments,
@@ -115,4 +116,8 @@ test('the newline that ends a file does not add an empty last line', () => {
   assert.deepEqual(sourceLines('a\n\n'), ['a', '']);
   assert.deepEqual(sourceLines('a'), ['a']);
   assert.deepEqual(sourceLines(''), ['']);
+});
+
+test('elapsed time includes seconds and does not wrap after a day', () => {
+  assert.equal(elapsedTime(93601999), '+26:00:01');
 });

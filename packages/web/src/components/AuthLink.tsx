@@ -1,4 +1,5 @@
 import { useApiFetch } from '@broccoli/web-sdk/api';
+import { saveBlob } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useCallback } from 'react';
 
 /**
@@ -28,7 +29,6 @@ export function AuthLink({
         if (!res.ok) throw new Error(`Download failed (${res.status})`);
 
         const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
 
         // Extract filename from Content-Disposition header, or fall back to URL path
         let filename = 'download';
@@ -42,14 +42,7 @@ export function AuthLink({
           if (last) filename = last;
         }
 
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        a.style.display = 'none';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        saveBlob(blob, filename);
       } catch {
         // Fall back to opening the URL directly
         window.open(href, '_blank');

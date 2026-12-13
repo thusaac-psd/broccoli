@@ -4,9 +4,14 @@ export const SIMILARITY_ROUTE = '/contests/:contestId/similarity';
 /** The similarity page, optionally opened on one problem or contestant. */
 export function similarityPath(
   contestId: number,
-  open: { problemId?: number; userId?: number } = {},
+  open: {
+    problemId?: number;
+    userId?: number;
+    tab?: 'history' | 'matches' | 'common' | 'references';
+  } = {},
 ): string {
   const q = new URLSearchParams();
+  if (open.tab) q.set('tab', open.tab);
   if (open.problemId != null) q.set('problem', String(open.problemId));
   if (open.userId != null) q.set('user', String(open.userId));
   const base = `/contests/${contestId}/similarity`;

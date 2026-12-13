@@ -6,7 +6,11 @@ export function saveBlob(blob: Blob, filename: string): void {
   link.download = filename;
   link.style.display = 'none';
   document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    // Give the browser time to start the download before revoking its URL.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }

@@ -52,12 +52,19 @@ test('batches never exceed their size', () => {
 });
 
 test('a code file is read in the language its extension names', () => {
-  assert.equal(languageForFile('sol.CPP'), 'cpp');
-  assert.equal(languageForFile('a.b.cc'), 'cpp');
-  assert.equal(languageForFile('main.py'), 'python3');
-  assert.equal(languageForFile('Main.java'), 'java');
-  assert.equal(languageForFile('notes.txt'), undefined);
-  assert.equal(languageForFile('Makefile'), undefined);
+  const languages = [
+    { id: 'cpp', name: 'C++', extensions: ['cpp', 'cc', 'hpp'] },
+    { id: 'java', name: 'Java', extensions: ['java'] },
+    { id: 'python3', name: 'Python', extensions: ['py'] },
+  ];
+  const infer = (file: string) => languageForFile(file, languages);
+  assert.equal(infer('sol.HPP'), 'cpp');
+  assert.equal(infer('sol.CPP'), 'cpp');
+  assert.equal(infer('a.b.cc'), 'cpp');
+  assert.equal(infer('main.py'), 'python3');
+  assert.equal(infer('Main.java'), 'java');
+  assert.equal(infer('notes.txt'), undefined);
+  assert.equal(infer('Makefile'), undefined);
 });
 
 test('the generator commands name the contest files, in both shells', () => {
