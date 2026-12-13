@@ -593,3 +593,45 @@ test('AI comparisons report progress and failures separately from pair checks', 
       .filter({ hasText: 'Comparison interrupted' }),
   ).toBeVisible();
 });
+
+test('code squeezed onto one line and hidden behind macros reads formatted', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  const row = page.getByRole('row').filter({ hasText: 'Dave Zhao' });
+  await row.getByRole('button', { name: 'Compare', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const dave = dialog.getByRole('region', { name: 'Dave Zhao' });
+  const erin = dialog.getByRole('region', { name: 'Erin Liu' });
+
+  // Formatted by default: one statement a line, and each match on its own
+  // lines rather than all on line 1.
+  const views = dialog.getByRole('group', { name: 'Show code' });
+  await expect(
+    views.getByRole('button', { name: 'Formatted' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(
+    erin.locator('tr', { hasText: 'while (!pq.empty()) {' }),
+  ).toBeVisible();
+  const ranges = dialog.getByRole('button', { pressed: true }).filter({
+    hasText: '↔',
+  });
+  await expect(ranges).not.toContainText('1 ↔ 1');
+
+  // Expanding the macros shows the loops they hid.
+  await views.getByRole('button', { name: 'Macros expanded' }).click();
+  await expect(
+    dave.locator('tr', { hasText: 'for (int i = (0); i < (m); ++i) {' }),
+  ).toBeVisible();
+  await expect(dave).toContainText('g[u].push_back({v, w});');
+  await expect(dave).not.toContainText('#define');
+
+  // As submitted, Erin's program is one line again, and the choice sticks.
+  await views.getByRole('button', { name: 'As submitted' }).click();
+  await expect(erin.locator('tr')).toHaveCount(2);
+  expect(
+    await page.evaluate(() => localStorage.getItem('broccoli.sourceView')),
+  ).toBe('original');
+});
