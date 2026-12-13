@@ -894,7 +894,7 @@ use crate::resolver::{ResolverInput, ResolverTeam, resolve};
 #[cfg(target_arch = "wasm32")]
 use crate::standings::{
     ProblemCell, Score, StandingsSubmission, compute_first_solvers, compute_pending,
-    compute_problem_states, counts_as_live, problem_cell, shared_board_ranks,
+    compute_problem_states, counts_as_live, problem_cell, problem_stats, shared_board_ranks,
 };
 
 // -- Plugin entry points -------------------------------------------------
@@ -1757,6 +1757,14 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         });
     }
 
+    // Each problem's solved and attempted teams, counted from the cells
+    // this board shows (frozen ones included as the rows show them), over
+    // the whole board whatever page or search a viewer reads. Only a board
+    // of every team has them.
+    let problem_stats = restricted_user_id
+        .is_none()
+        .then(|| problem_stats(&problem_labels, entries.iter().map(|e| &e.problems)));
+
     // Board order: rank, then username.
     entries.sort_by(|a, b| {
         a.rank
@@ -1789,6 +1797,8 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             // Whether `rows` holds every team, rather than only the viewer's
             // own row (or nothing, for a viewer with none).
             "full_board": restricted_user_id.is_none(),
+            // Per problem label: `{ solved, attempted }` team counts.
+            "problem_stats": problem_stats,
             "rows": entries,
         })),
         per_viewer: false,

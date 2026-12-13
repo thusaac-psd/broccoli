@@ -31,7 +31,12 @@ import { exportLabel, standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
 import { useRevealFinalBoard } from './hooks/useRevealFinalBoard';
 import { presentationPath } from './results/links';
-import type { ProblemCell, StandingsEntry, StandingsResponse } from './types';
+import type {
+  ProblemCell,
+  ProblemStat,
+  StandingsEntry,
+  StandingsResponse,
+} from './types';
 
 interface IcpcScoreboardProps {
   contestId?: number;
@@ -352,6 +357,7 @@ function Standings({
     can_reveal,
     contestants_frozen_since_ms,
     problem_labels,
+    problem_stats,
     rows,
   } = standings;
 
@@ -476,6 +482,12 @@ function Standings({
                     </th>
                   ))}
                 </tr>
+                {problem_stats && (
+                  <ProblemStatsRow
+                    labels={problem_labels}
+                    stats={problem_stats}
+                  />
+                )}
               </thead>
               <tbody>
                 {page.pinned && (
@@ -505,6 +517,51 @@ function Standings({
         )}
       </ScoreboardPager>
     </div>
+  );
+}
+
+/**
+ * The row under the problem letters: for each problem, the teams that solved
+ * it over the teams that tried it ("12/40"), counted by the server over the
+ * whole board this viewer sees.
+ */
+function ProblemStatsRow({
+  labels,
+  stats,
+}: {
+  labels: string[];
+  stats: Record<string, ProblemStat>;
+}) {
+  const { t } = useTranslation();
+  return (
+    <tr>
+      <th
+        scope="row"
+        colSpan={4}
+        className="py-1 px-3 text-right text-2xs font-normal text-muted-foreground border-b border-border bg-muted/60 whitespace-nowrap"
+      >
+        {t('icpc.scoreboard.problemStats')}
+      </th>
+      {labels.map((label) => {
+        const stat = stats[label] ?? { solved: 0, attempted: 0 };
+        return (
+          <td
+            key={label}
+            className="py-1 px-1 text-center border-b border-border bg-muted/60 whitespace-nowrap font-mono tabular-nums text-2xs"
+            title={t('icpc.scoreboard.problemStatsCell', {
+              label,
+              solved: stat.solved,
+              attempted: stat.attempted,
+            })}
+          >
+            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+              {stat.solved}
+            </span>
+            <span className="text-muted-foreground">/{stat.attempted}</span>
+          </td>
+        );
+      })}
+    </tr>
   );
 }
 
