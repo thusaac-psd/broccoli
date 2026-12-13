@@ -957,3 +957,47 @@ async fn a_plugin_adds_its_records_through_the_archive_hook() {
         assert!(files.keys().all(|p| !p.contains("escape")), "{mode}");
     }
 }
+
+/// The list narrows to the archives in one state.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_filters_archives_by_state() {
+    let app = TestApp::spawn().await;
+    let (admin, contest) = seed(&app).await;
+    let done = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+    run_exports(&app).await;
+    let queued = app
+        .post_with_token(ARCHIVES, &json!({ "contest_ids": [contest] }), &admin)
+        .await
+        .body["id"]
+        .as_i64()
+        .unwrap();
+
+    let ids = |status: &str| {
+        let app = &app;
+        let admin = admin.clone();
+        let url = format!("{ARCHIVES}?status={status}");
+        async move {
+            let res = app.get_with_token(&url, &admin).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            let total = res.body["pagination"]["total"].as_i64().unwrap();
+            let ids: Vec<i64> = res.body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["id"].as_i64().unwrap())
+                .collect();
+            assert_eq!(total, ids.len() as i64);
+            ids
+        }
+    };
+    assert_eq!(ids("done").await, vec![done]);
+    assert_eq!(ids("queued").await, vec![queued]);
+    assert!(ids("failed").await.is_empty());
+    let res = app.get_with_token(ARCHIVES, &admin).await;
+    assert_eq!(res.body["pagination"]["total"], 2);
+}

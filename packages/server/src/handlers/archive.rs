@@ -142,11 +142,13 @@ pub async fn list_archives(
 ) -> Result<Json<ArchiveListResponse>, AppError> {
     auth_user.require_permission(perm::CONTEST_EXPORT)?;
     let window = PageWindow::new(params.page, params.per_page)?;
+    let status = params.status.map(ArchiveStatus::as_str);
     let total: i64 = sea_orm::ConnectionTrait::query_one_raw(
         &state.db,
-        Statement::from_string(
+        Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT count(*) AS n FROM contest_archive",
+            "SELECT count(*) AS n FROM contest_archive a WHERE ($1::text IS NULL OR a.status = $1)",
+            [status.into()],
         ),
     )
     .await?
@@ -155,10 +157,14 @@ pub async fn list_archives(
     .unwrap_or(0);
     let rows = Row::find_by_statement(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        format!("{SELECT} ORDER BY a.id DESC LIMIT $1 OFFSET $2"),
+        format!(
+            "{SELECT} WHERE ($3::text IS NULL OR a.status = $3) \
+             ORDER BY a.id DESC LIMIT $1 OFFSET $2"
+        ),
         [
             (window.limit() as i64).into(),
             (window.offset() as i64).into(),
+            status.into(),
         ],
     ))
     .all(&state.db)
