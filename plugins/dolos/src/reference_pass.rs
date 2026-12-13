@@ -182,7 +182,9 @@ pub fn run_next(host: &Host) -> Result<bool, SdkError> {
 }
 
 /// Marks the oldest startable pass running under a new attempt, binding a
-/// fresh one to the problem's newest finished check and its references.
+/// fresh one to the problem's newest finished check and its references. A
+/// check that recorded no ignored fingerprints was made by an earlier engine
+/// and is never bound: the problem's next check queues the pass again.
 fn claim(host: &Host) -> Result<Option<Pass>, SdkError> {
     let tx = host.db.begin()?;
     let claimed: Option<Claimed> = tx.query_one(&format!(
@@ -205,7 +207,7 @@ fn claim(host: &Host) -> Result<Option<Pass>, SdkError> {
              FROM dolos_run r \
              WHERE p.id = $1 AND r.id = (SELECT max(d.id) FROM dolos_run d \
                WHERE d.contest_id = p.contest_id AND d.problem_id = p.problem_id \
-                 AND d.status = 'done')",
+                 AND d.status = 'done' AND d.ignored IS NOT NULL)",
             &[claimed.id],
         )?;
         if bound == 0 {
@@ -319,7 +321,7 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     }
     for chunk in hits.chunks(64) {
         tx.execute_with_args(
-            "INSERT INTO dolos_reference_match (pass_id, contest_id, problem_id, user_id, \
+            "INSERT INTO dolos_pass_match (pass_id, contest_id, problem_id, user_id, \
                submission_id, reference_id, revision, grammar, similarity, submission_share, \
                reference_share, longest, overlap, submission_total, reference_total, fragments) \
              SELECT $1, $2, $3, x.* FROM jsonb_to_recordset($4::jsonb) AS x(user_id int, \
@@ -370,9 +372,9 @@ fn publish(tx: &Transaction, id: i64) -> Result<(), SdkError> {
         &[id],
     )?;
     tx.execute_with_args(
-        "UPDATE dolos_reference_match m SET best = true, versions = x.n \
+        "UPDATE dolos_pass_match m SET best = true, versions = x.n \
          FROM (SELECT DISTINCT ON (user_id) id, count(*) OVER (PARTITION BY user_id) AS n \
-               FROM dolos_reference_match WHERE pass_id = $1 \
+               FROM dolos_pass_match WHERE pass_id = $1 \
                ORDER BY user_id, similarity DESC, longest DESC, submission_id) x \
          WHERE m.id = x.id",
         &[id],
