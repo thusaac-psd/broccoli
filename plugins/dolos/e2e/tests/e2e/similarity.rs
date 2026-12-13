@@ -1406,7 +1406,7 @@ async fn a_failed_comparison_keeps_both_published_results_and_recovers_on_edit()
     // the same timer callbacks as a genuine database failure.
     sql(
         &app,
-        "ALTER TABLE plugin_dolos.dolos_reference_match
+        "ALTER TABLE plugin_dolos.dolos_pass_match
                ADD CONSTRAINT reject_second_revision CHECK (revision <> 2)",
     )
     .await;
@@ -1498,7 +1498,7 @@ async fn a_database_an_earlier_release_set_up_upgrades_and_keeps_its_decisions()
          SET LOCAL search_path TO plugin_dolos;
          DROP VIEW IF EXISTS dolos_published_match;
          DROP TABLE dolos_run, dolos_pair, dolos_review, dolos_reference,
-           dolos_reference_pass, dolos_pass_reference, dolos_reference_match,
+           dolos_reference_pass, dolos_pass_reference, dolos_pass_match,
            dolos_reference_review, dolos_common, dolos_export_page, dolos_auto CASCADE;
          {schema}
          INSERT INTO dolos_run (id, contest_id, problem_id, status, submissions, pairs)

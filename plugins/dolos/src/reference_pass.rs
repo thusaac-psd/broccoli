@@ -321,7 +321,7 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     }
     for chunk in hits.chunks(64) {
         tx.execute_with_args(
-            "INSERT INTO dolos_reference_match (pass_id, contest_id, problem_id, user_id, \
+            "INSERT INTO dolos_pass_match (pass_id, contest_id, problem_id, user_id, \
                submission_id, reference_id, revision, grammar, similarity, submission_share, \
                reference_share, longest, overlap, submission_total, reference_total, fragments) \
              SELECT $1, $2, $3, x.* FROM jsonb_to_recordset($4::jsonb) AS x(user_id int, \
@@ -372,9 +372,9 @@ fn publish(tx: &Transaction, id: i64) -> Result<(), SdkError> {
         &[id],
     )?;
     tx.execute_with_args(
-        "UPDATE dolos_reference_match m SET best = true, versions = x.n \
+        "UPDATE dolos_pass_match m SET best = true, versions = x.n \
          FROM (SELECT DISTINCT ON (user_id) id, count(*) OVER (PARTITION BY user_id) AS n \
-               FROM dolos_reference_match WHERE pass_id = $1 \
+               FROM dolos_pass_match WHERE pass_id = $1 \
                ORDER BY user_id, similarity DESC, longest DESC, submission_id) x \
          WHERE m.id = x.id",
         &[id],

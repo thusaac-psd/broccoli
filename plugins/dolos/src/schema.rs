@@ -4,100 +4,7 @@
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::error::SdkError;
 
-/// Brings tables an earlier release created up to the shape below, before
-/// the `CREATE ... IF NOT EXISTS` statements, which skip a table that exists
-/// whatever its columns. Every step checks for itself, so it does nothing on
-/// a fresh database or one already upgraded.
-///
-/// - Runs gain the columns reference passes read; a run without them was
-///   made by an earlier engine and never feeds a pass.
-/// - References start at revision 1.
-/// - A decision keeps the evidence it was made on: a pair review takes the
-///   submissions of its pair in the problem's shown run, a reference review
-///   the submission and reference of the contestant's shown match. A review
-///   whose pair or match is gone takes 0, so it shows as an earlier decision
-///   rather than being lost.
-/// - Reference matches kept per run are dropped: the shape keyed by pass
-///   replaces them, and the next check of the problem finds them again.
-pub(crate) const UPGRADE: &str = r#"
-DO $upgrade$
-DECLARE
-    shown_runs CONSTANT TEXT := 'SELECT DISTINCT ON (contest_id, problem_id) id FROM dolos_run '
-        'WHERE status = ''done'' ORDER BY contest_id, problem_id, id DESC';
-    has_column CONSTANT TEXT := 'SELECT EXISTS (SELECT 1 FROM information_schema.columns '
-        'WHERE table_schema = current_schema() AND table_name = $1 AND column_name = $2)';
-    found BOOLEAN;
-BEGIN
-    IF to_regclass('dolos_run') IS NOT NULL THEN
-        ALTER TABLE dolos_run
-            ADD COLUMN IF NOT EXISTS last_submission INTEGER,
-            ADD COLUMN IF NOT EXISTS ignored JSONB,
-            ADD COLUMN IF NOT EXISTS min_distinct INTEGER,
-            ADD COLUMN IF NOT EXISTS min_similarity DOUBLE PRECISION;
-    END IF;
-
-    IF to_regclass('dolos_reference') IS NOT NULL THEN
-        ALTER TABLE dolos_reference ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
-    END IF;
-
-    IF to_regclass('dolos_review') IS NOT NULL THEN
-        EXECUTE has_column INTO found USING 'dolos_review', 'left_submission';
-        IF NOT found THEN
-            ALTER TABLE dolos_review
-                ADD COLUMN left_submission INTEGER,
-                ADD COLUMN right_submission INTEGER;
-            EXECUTE 'UPDATE dolos_review rv '
-                'SET left_submission = pr.left_submission, right_submission = pr.right_submission '
-                'FROM dolos_pair pr WHERE pr.run_id IN (' || shown_runs || ') '
-                'AND pr.contest_id = rv.contest_id AND pr.problem_id = rv.problem_id '
-                'AND pr.left_user = rv.left_user AND pr.right_user = rv.right_user';
-            UPDATE dolos_review SET left_submission = 0, right_submission = 0
-                WHERE left_submission IS NULL;
-            ALTER TABLE dolos_review
-                ALTER COLUMN left_submission SET NOT NULL,
-                ALTER COLUMN right_submission SET NOT NULL;
-        END IF;
-    END IF;
-
-    IF to_regclass('dolos_reference_review') IS NOT NULL THEN
-        EXECUTE has_column INTO found USING 'dolos_reference_review', 'submission_id';
-        IF NOT found THEN
-            ALTER TABLE dolos_reference_review
-                ADD COLUMN submission_id INTEGER,
-                ADD COLUMN reference_id BIGINT,
-                ADD COLUMN revision INTEGER;
-            IF to_regclass('dolos_reference_match') IS NOT NULL THEN
-                EXECUTE has_column INTO found USING 'dolos_reference_match', 'run_id';
-                IF found THEN
-                    EXECUTE 'UPDATE dolos_reference_review rv '
-                        'SET submission_id = m.submission_id, reference_id = m.reference_id, '
-                        'revision = 1 FROM dolos_reference_match m '
-                        'WHERE m.run_id IN (' || shown_runs || ') '
-                        'AND m.contest_id = rv.contest_id AND m.problem_id = rv.problem_id '
-                        'AND m.user_id = rv.user_id';
-                END IF;
-            END IF;
-            UPDATE dolos_reference_review SET submission_id = 0, reference_id = 0, revision = 0
-                WHERE submission_id IS NULL;
-            ALTER TABLE dolos_reference_review
-                ALTER COLUMN submission_id SET NOT NULL,
-                ALTER COLUMN reference_id SET NOT NULL,
-                ALTER COLUMN revision SET NOT NULL;
-        END IF;
-    END IF;
-
-    IF to_regclass('dolos_reference_match') IS NOT NULL THEN
-        EXECUTE has_column INTO found USING 'dolos_reference_match', 'run_id';
-        IF found THEN
-            DROP TABLE dolos_reference_match;
-        END IF;
-    END IF;
-END
-$upgrade$
-"#;
-
 const STATEMENTS: &[&str] = &[
-    UPGRADE,
     // One check of one contest problem. Only the newest finished run of a
     // problem is shown; older ones are deleted when a newer one finishes.
     r#"
@@ -130,6 +37,11 @@ const STATEMENTS: &[&str] = &[
     // replicas or clicks queue one.
     "CREATE UNIQUE INDEX IF NOT EXISTS dolos_run_one_active_idx \
      ON dolos_run (contest_id, problem_id) WHERE status IN ('queued', 'running')",
+    // A run an earlier release made has none of these; it never feeds a
+    // reference pass.
+    "ALTER TABLE dolos_run ADD COLUMN IF NOT EXISTS last_submission INTEGER, \
+       ADD COLUMN IF NOT EXISTS ignored JSONB, ADD COLUMN IF NOT EXISTS min_distinct INTEGER, \
+       ADD COLUMN IF NOT EXISTS min_similarity DOUBLE PRECISION",
     // One reported pair. `left_user < right_user`, so a pair of contestants
     // keys its review the same way in every run.
     r#"
@@ -171,6 +83,23 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (contest_id, problem_id, left_user, right_user)
     )
     "#,
+    // A review an earlier release stored takes the submissions of its pair
+    // in the problem's shown run, so the decision stays current; one whose
+    // pair is gone takes 0 and shows as an earlier decision. On a table
+    // created above, or already upgraded, these change nothing.
+    "ALTER TABLE dolos_review ADD COLUMN IF NOT EXISTS left_submission INTEGER, \
+       ADD COLUMN IF NOT EXISTS right_submission INTEGER",
+    "UPDATE dolos_review rv SET left_submission = pr.left_submission, \
+       right_submission = pr.right_submission \
+     FROM dolos_pair pr \
+     WHERE rv.left_submission IS NULL AND pr.run_id IN (SELECT DISTINCT ON (contest_id, problem_id) \
+         id FROM dolos_run WHERE status = 'done' ORDER BY contest_id, problem_id, id DESC) \
+       AND pr.contest_id = rv.contest_id AND pr.problem_id = rv.problem_id \
+       AND pr.left_user = rv.left_user AND pr.right_user = rv.right_user",
+    "UPDATE dolos_review SET left_submission = 0, right_submission = 0 \
+     WHERE left_submission IS NULL",
+    "ALTER TABLE dolos_review ALTER COLUMN left_submission SET NOT NULL, \
+       ALTER COLUMN right_submission SET NOT NULL",
     // A reference solution to a contest problem, such as one an AI model
     // wrote before the contest. `revision` counts changes to what a pass
     // compares, its language and source; a new label keeps it.
@@ -189,6 +118,7 @@ const STATEMENTS: &[&str] = &[
     "#,
     "CREATE INDEX IF NOT EXISTS dolos_reference_problem_idx \
      ON dolos_reference (contest_id, problem_id, id)",
+    "ALTER TABLE dolos_reference ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1",
     // One comparison of every version a finished check saw with the
     // problem's references. A pass is bound to the newest finished check and
     // snapshots the references when it starts, then compares a bounded batch
@@ -242,7 +172,7 @@ const STATEMENTS: &[&str] = &[
     // contestant's strongest match, the row the review queue lists, and
     // `versions` counts the contestant's matched versions.
     r#"
-    CREATE TABLE IF NOT EXISTS dolos_reference_match (
+    CREATE TABLE IF NOT EXISTS dolos_pass_match (
         id               BIGSERIAL PRIMARY KEY,
         pass_id          BIGINT  NOT NULL REFERENCES dolos_reference_pass (id) ON DELETE CASCADE,
         contest_id       INTEGER NOT NULL,
@@ -265,17 +195,17 @@ const STATEMENTS: &[&str] = &[
         UNIQUE (pass_id, submission_id)
     )
     "#,
-    "CREATE INDEX IF NOT EXISTS dolos_reference_match_best_idx \
-     ON dolos_reference_match (pass_id, similarity DESC) WHERE best",
-    "CREATE INDEX IF NOT EXISTS dolos_reference_match_user_idx \
-     ON dolos_reference_match (pass_id, user_id)",
+    "CREATE INDEX IF NOT EXISTS dolos_pass_match_best_idx \
+     ON dolos_pass_match (pass_id, similarity DESC) WHERE best",
+    "CREATE INDEX IF NOT EXISTS dolos_pass_match_user_idx \
+     ON dolos_pass_match (pass_id, user_id)",
     // The matches of each problem's shown pass, with the reference as the
     // pass compared it. The label is the reference's current one, since a
     // label names the reference without changing what was compared.
     "CREATE OR REPLACE VIEW dolos_published_match AS \
      SELECT m.*, p.run_id, COALESCE(live.label, r.label) AS reference_label, \
        r.language AS reference_language, r.source AS reference_source \
-     FROM dolos_reference_match m \
+     FROM dolos_pass_match m \
      JOIN dolos_reference_pass p ON p.id = m.pass_id AND p.status = 'done' \
      JOIN dolos_pass_reference r ON r.pass_id = m.pass_id AND r.reference_id = m.reference_id \
      LEFT JOIN dolos_reference live ON live.id = r.reference_id AND live.revision = r.revision",
@@ -298,6 +228,27 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (contest_id, problem_id, user_id)
     )
     "#,
+    // A reference review an earlier release stored takes the submission and
+    // reference of the contestant's match in the shown run, read from that
+    // release's per-run `dolos_reference_match` (an empty stand-in when there
+    // is none), which is then dropped: the next check of the problem finds
+    // the matches again, in `dolos_pass_match`.
+    "ALTER TABLE dolos_reference_review ADD COLUMN IF NOT EXISTS submission_id INTEGER, \
+       ADD COLUMN IF NOT EXISTS reference_id BIGINT, ADD COLUMN IF NOT EXISTS revision INTEGER",
+    "CREATE TABLE IF NOT EXISTS dolos_reference_match (run_id BIGINT, contest_id INTEGER, \
+       problem_id INTEGER, user_id INTEGER, submission_id INTEGER, reference_id BIGINT)",
+    "UPDATE dolos_reference_review rv SET submission_id = m.submission_id, \
+       reference_id = m.reference_id, revision = 1 \
+     FROM dolos_reference_match m \
+     WHERE rv.submission_id IS NULL AND m.run_id IN (SELECT DISTINCT ON (contest_id, problem_id) \
+         id FROM dolos_run WHERE status = 'done' ORDER BY contest_id, problem_id, id DESC) \
+       AND m.contest_id = rv.contest_id AND m.problem_id = rv.problem_id \
+       AND m.user_id = rv.user_id",
+    "UPDATE dolos_reference_review SET submission_id = 0, reference_id = 0, revision = 0 \
+     WHERE submission_id IS NULL",
+    "ALTER TABLE dolos_reference_review ALTER COLUMN submission_id SET NOT NULL, \
+       ALTER COLUMN reference_id SET NOT NULL, ALTER COLUMN revision SET NOT NULL",
+    "DROP TABLE IF EXISTS dolos_reference_match",
     r#"
     CREATE TABLE IF NOT EXISTS dolos_common (
         id BIGSERIAL PRIMARY KEY,
