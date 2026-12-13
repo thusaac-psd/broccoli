@@ -23,13 +23,14 @@ function stored(contestId: number): string | null {
  * broadcast key reads (a frozen board stays frozen here too), never the live
  * results the director's own account may see. The first console a browser
  * opens for a contest makes a key labelled `label`, and keeps it; a key
- * revoked since is replaced once, by `renew`.
+ * revoked since is replaced once, by `renew`. A key that could not be made
+ * is tried again by `retry`.
  */
 export function useConsoleKey(
   contestId: number,
   label: string,
   makeKey: (label: string) => Promise<string>,
-): { key: ConsoleKey; renew: () => void } {
+): { key: ConsoleKey; renew: () => void; retry: () => void } {
   const [key, setKey] = useState<ConsoleKey>(() => {
     const value = stored(contestId);
     return value ? { state: 'ready', key: value } : { state: 'loading' };
@@ -71,5 +72,5 @@ export function useConsoleKey(
     make();
   }, [contestId, make]);
 
-  return { key, renew };
+  return { key, renew, retry: make };
 }

@@ -61,6 +61,7 @@
     "lucide-react": "^1.7.0",
     "postcss": "catalog:",
     "postcss-import": "catalog:",
+    "qrcode-generator": "2.0.4",
     "react-router": "catalog:",
     "tailwindcss": "catalog:",
     "tsdown": "catalog:",
