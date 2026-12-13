@@ -2,6 +2,7 @@ import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import {
   getStatusLabel,
   listPollPace,
@@ -12,7 +13,9 @@ import {
 } from '@broccoli/web-sdk/submission';
 import {
   Button,
+  FilterBar,
   FilterDropdown,
+  Input,
   QueryView,
   SignInPrompt,
 } from '@broccoli/web-sdk/ui';
@@ -21,6 +24,7 @@ import { BookOpen, Code2, ListFilter, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import { UserPicker } from '@/components/RecordPickers';
 import { useContestProblems } from '@/features/contest/hooks/use-contest-problems';
 import { useSupportedLanguages } from '@/features/problem/hooks/use-supported-languages';
 import {
@@ -63,15 +67,26 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   // per viewer because the rows are.
   const viewerKey = viewerCacheKey(user);
 
+  // Staff pick anyone's submissions by user; everyone else narrows to their
+  // own (`?user=` as a problem's recent submissions link it) or finds a
+  // peer's by name in the search text.
+  const canPickUser = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
+
   const pages = useCursorPages();
+  const appliedQ = (searchParams.get('q') ?? '').trim();
   const appliedProblemId = parsePositiveInt(searchParams.get('problem'));
-  // `?user=` narrows the list to the viewer's own submissions, as a
-  // problem's recent submissions link it.
-  const onlyMine =
-    !!user && parsePositiveInt(searchParams.get('user')) === user.id;
+  const userParam = parsePositiveInt(searchParams.get('user'));
+  const appliedUser = canPickUser
+    ? userParam
+    : !!user && userParam === user.id
+      ? user.id
+      : null;
+  const onlyMine = !canPickUser && appliedUser !== null;
   const appliedLanguage = searchParams.get('language') ?? null;
   const appliedStatus = parseStatus(searchParams.get('status'));
 
+  const [draftQ, setDraftQ] = useState(appliedQ);
+  const [draftUser, setDraftUser] = useState<number | null>(appliedUser);
   const [draftProblemId, setDraftProblemId] = useState<string>(
     appliedProblemId ? String(appliedProblemId) : 'all',
   );
@@ -82,14 +97,18 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     useState<SubmissionStatusFilterValue>(appliedStatus);
 
   useEffect(() => {
+    setDraftQ(appliedQ);
+    setDraftUser(appliedUser);
     setDraftProblemId(appliedProblemId ? String(appliedProblemId) : 'all');
     setDraftLanguage(appliedLanguage ?? 'all');
     setDraftStatus(appliedStatus);
-  }, [appliedLanguage, appliedProblemId, appliedStatus]);
+  }, [appliedLanguage, appliedProblemId, appliedQ, appliedStatus, appliedUser]);
 
   const updateSearchParams = useCallback(
     (
       updates: {
+        q?: string | null;
+        user?: number | null;
         problem?: number | null;
         language?: string | null;
         status?: SubmissionStatusFilterValue;
@@ -97,6 +116,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       options?: { replace?: boolean },
     ) => {
       const next = new URLSearchParams(searchParams);
+      const nextQ = updates.q === undefined ? appliedQ : updates.q;
+      const nextUser = updates.user === undefined ? appliedUser : updates.user;
       const nextProblem =
         updates.problem === undefined ? appliedProblemId : updates.problem;
       const nextLanguage =
@@ -105,6 +126,12 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
 
       // Any filter change starts the list over.
       next.delete('cursor');
+
+      if (nextQ) next.set('q', nextQ);
+      else next.delete('q');
+
+      if (nextUser) next.set('user', String(nextUser));
+      else next.delete('user');
 
       if (nextProblem) {
         next.set('problem', String(nextProblem));
@@ -129,7 +156,9 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     [
       appliedLanguage,
       appliedProblemId,
+      appliedQ,
       appliedStatus,
+      appliedUser,
       searchParams,
       setSearchParams,
     ],
@@ -143,7 +172,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   const filters = {
     contestId,
     problemId: appliedProblemId,
-    userId: onlyMine ? user?.id : null,
+    userId: appliedUser,
+    q: appliedQ || null,
     language: appliedLanguage,
     status: toSubmissionStatus(appliedStatus),
   };
@@ -152,7 +182,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       'contest',
       String(contestId),
       String(appliedProblemId ?? 'all'),
-      onlyMine ? 'mine' : 'everyone',
+      String(appliedUser ?? 'all'),
+      appliedQ,
       String(appliedLanguage ?? 'all'),
       appliedStatus,
       pages.cursor,
@@ -235,6 +266,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     const nextProblemId =
       draftProblemId === 'all' ? null : Number(draftProblemId);
     updateSearchParams({
+      q: draftQ.trim() || null,
+      user: canPickUser ? draftUser : appliedUser,
       problem: nextProblemId,
       language: draftLanguage === 'all' ? null : draftLanguage,
       status: draftStatus,
@@ -243,8 +276,45 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
+      <FilterBar
+        active={
+          !!appliedQ ||
+          appliedUser !== null ||
+          appliedProblemId !== null ||
+          appliedLanguage !== null ||
+          appliedStatus !== 'all'
+        }
+        onClear={() =>
+          updateSearchParams({
+            q: null,
+            user: null,
+            problem: null,
+            language: null,
+            status: 'all',
+          })
+        }
+      >
+        <div className="relative flex-1 min-w-[220px] max-w-[360px]">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <Input
+            aria-label={t('submissions.filters.searchContestPlaceholder')}
+            type="search"
+            placeholder={t('submissions.filters.searchContestPlaceholder')}
+            value={draftQ}
+            onChange={(e) => setDraftQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') applyFilters();
+            }}
+            className="pl-8 h-9"
+          />
+        </div>
+        {canPickUser && (
+          <UserPicker
+            value={draftUser}
+            onChange={setDraftUser}
+            className="w-full sm:w-52"
+          />
+        )}
         <FilterDropdown
           icon={<BookOpen className="h-4 w-4" />}
           value={draftProblemId}
@@ -276,19 +346,14 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
           <Button
             variant="secondary"
             className="h-9 shrink-0"
-            onClick={() => {
-              const next = new URLSearchParams(searchParams);
-              next.delete('user');
-              next.delete('cursor');
-              setSearchParams(next);
-            }}
+            onClick={() => updateSearchParams({ user: null })}
           >
             {t('submissions.filters.mine')}
             <X className="ml-1 h-4 w-4" aria-hidden />
           </Button>
         )}
         <BulkRejudgeToggle bulk={bulk} />
-      </div>
+      </FilterBar>
 
       <BulkRejudgeBar bulk={bulk} />
 
