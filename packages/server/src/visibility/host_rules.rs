@@ -895,6 +895,9 @@ mod tests {
             room: None,
             seat: None,
             members: Default::default(),
+            disqualified_at: None,
+            disqualified_reason: None,
+            disqualified_by: None,
         }
     }
 

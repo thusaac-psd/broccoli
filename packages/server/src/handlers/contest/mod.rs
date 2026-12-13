@@ -62,6 +62,7 @@ use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 mod activity;
 mod attachments;
+mod disqualification;
 mod participant_batch;
 mod participants;
 mod pauses;
@@ -70,6 +71,7 @@ mod samples;
 
 pub use activity::*;
 pub use attachments::*;
+pub use disqualification::*;
 pub use participant_batch::*;
 pub use participants::*;
 pub use pauses::*;

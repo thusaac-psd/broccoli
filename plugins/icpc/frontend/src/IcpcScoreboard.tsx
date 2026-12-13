@@ -107,6 +107,26 @@ function PhaseBar({ phase, frozen }: { phase: string; frozen?: boolean }) {
   );
 }
 
+/**
+ * The rank cell of a disqualified team: "DQ", with why for organizers (the
+ * board sends the reason to them only).
+ */
+function DisqualifiedBadge({ reason }: { reason?: string }) {
+  const { t } = useTranslation();
+  const label = reason
+    ? t('icpc.scoreboard.disqualified.withReason', { reason })
+    : t('icpc.scoreboard.disqualified.label');
+  return (
+    <abbr
+      title={label}
+      aria-label={label}
+      className="inline-flex items-center justify-center rounded border border-destructive/40 bg-destructive/10 px-1.5 py-0.5 text-2xs font-bold tracking-wide text-destructive no-underline"
+    >
+      {t('icpc.scoreboard.disqualified.short')}
+    </abbr>
+  );
+}
+
 function MedalBadge({ rank }: { rank: number | null }) {
   // A board restricted to the viewer's own row carries no rank.
   if (rank === null) {
@@ -309,6 +329,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
                 { problem_labels: body.problem_labels, rows },
                 {
                   rank: t('icpc.export.rank'),
+                  disqualified: t('icpc.scoreboard.disqualified.short'),
                   username: t('icpc.export.username'),
                   displayName: t('icpc.export.displayName'),
                   members: t('icpc.export.members'),
@@ -645,21 +666,33 @@ function RankRow({
 }) {
   const { t } = useTranslation();
   const name = getUserDisplayName(entry);
+  const disqualified = entry.disqualified === true;
   return (
     <tr
       aria-describedby={viewer}
-      className={`transition-colors duration-150 hover:bg-muted/50 ${
-        viewer ? 'bg-primary/5' : ''
-      } ${pinned ? 'border-b-2 border-primary/30' : ''}`}
+      className={cn(
+        'transition-colors duration-150 hover:bg-muted/50',
+        viewer && 'bg-primary/5',
+        pinned && 'border-b-2 border-primary/30',
+        // Shown but set apart: its results count for nothing.
+        disqualified && 'bg-muted/40 text-muted-foreground',
+      )}
     >
       <td
         className="py-1.5 px-3 border-b border-border text-center"
         style={{ width: 50 }}
       >
-        <MedalBadge rank={entry.rank} />
+        {disqualified ? (
+          <DisqualifiedBadge reason={entry.disqualified_reason} />
+        ) : (
+          <MedalBadge rank={entry.rank} />
+        )}
       </td>
       <td
-        className="py-1.5 px-3 border-b border-border text-sm font-medium"
+        className={cn(
+          'py-1.5 px-3 border-b border-border text-sm font-medium',
+          disqualified && 'line-through decoration-muted-foreground/60',
+        )}
         title={`${name} (${entry.username})`}
       >
         {/* One line per team: a long name is cut, and the cell's tooltip

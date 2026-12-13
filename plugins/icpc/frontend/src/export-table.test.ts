@@ -6,6 +6,7 @@ import type { StandingsResponse } from './types.ts';
 
 const HEADERS = {
   rank: 'Rank',
+  disqualified: 'DQ',
   username: 'Username',
   displayName: 'Display name',
   members: 'Members',
@@ -38,6 +39,15 @@ test('the export table holds the real values, one problem column pair each', () 
           penalty: 0,
           problems: { B: { attempts: 1, solved: false, pending: 2 } },
         },
+        {
+          rank: null,
+          user_id: 4,
+          username: 'carol',
+          solved: 1,
+          penalty: 5,
+          problems: { A: { attempts: 0, solved: true, time: 5 } },
+          disqualified: true,
+        },
       ],
     } as unknown as StandingsResponse,
     HEADERS,
@@ -57,6 +67,7 @@ test('the export table holds the real values, one problem column pair each', () 
   assert.deepEqual(table.rows, [
     [1, 'alice', 'Alice', 'Ann; Bo', 1, 23, 2, 3, 0, null],
     [null, 'bob', null, null, 0, 0, 0, null, 1, null],
+    ['DQ', 'carol', null, null, 1, 5, 0, 5, 0, null],
   ]);
 });
 

@@ -81,8 +81,27 @@ export function TeamDialog({
               <h3 className="text-sm font-medium">{t('icpc.team.members')}</h3>
               <MemberList members={entry.members} />
             </section>
+            {entry.disqualified && (
+              <p
+                role="status"
+                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-foreground"
+              >
+                {entry.disqualified_reason
+                  ? t('icpc.scoreboard.disqualified.withReason', {
+                      reason: entry.disqualified_reason,
+                    })
+                  : t('icpc.scoreboard.disqualified.label')}
+              </p>
+            )}
             <div className="grid grid-cols-3 gap-2">
-              <Stat label={t('icpc.team.rank')} value={entry.rank ?? '—'} />
+              <Stat
+                label={t('icpc.team.rank')}
+                value={
+                  entry.disqualified
+                    ? t('icpc.scoreboard.disqualified.short')
+                    : (entry.rank ?? '—')
+                }
+              />
               <Stat label={t('icpc.team.solved')} value={entry.solved} />
               <Stat label={t('icpc.team.penalty')} value={entry.penalty} />
             </div>

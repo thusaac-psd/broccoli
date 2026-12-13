@@ -1710,6 +1710,46 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/disqualification': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Disqualify or reinstate contestants
+     * @description Disqualifies (`disqualified: true`) or reinstates (`disqualified: false`) one or more participants. A disqualified contestant stays enrolled and keeps their submissions; their contest's type takes them off its ranking (the shipped boards show them unranked and marked, and count none of their results). Contestants already in the state asked for are left as they are, so a repeated call changes nothing. Every change is logged with who made it, when and why, and applies to every participant named or to none. Allowed in any phase, after the contest too. Requires `contest:manage`.
+     */
+    post: operations['disqualifyParticipants'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/disqualification-log': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's disqualifications
+     * @description A page of every disqualification and reinstatement in the contest, newest first, with who made it and why. `user_id` narrows it to one participant. Requires `contest:manage`.
+     */
+    get: operations['listDisqualifications'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/roster': {
     parameters: {
       query?: never;
@@ -1805,6 +1845,26 @@ export interface paths {
      * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/disqualification': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contestant's disqualification
+     * @description Whether the participant is disqualified now, and why, when and by whom. Their whole history of disqualifications and reinstatements is `/disqualification-log?user_id=`. Requires `contest:manage`.
+     */
+    get: operations['getParticipantDisqualification'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -4904,6 +4964,9 @@ export interface components {
        */
       contest_id: number;
       display_name: string;
+      disqualification?:
+        | components['schemas']['ParticipantDisqualification']
+        | null;
       is_deleted: boolean;
       /**
        * @description The people this account stands for, a team's members, in roster
@@ -5482,6 +5545,85 @@ export interface components {
     };
     DeviceTokenRequest: {
       device_code: string;
+    };
+    /**
+     * @description What one entry of the disqualification log did.
+     * @enum {string}
+     */
+    DisqualificationAction: 'disqualify' | 'reinstate';
+    /** @description One entry of a contest's disqualification log. */
+    DisqualificationLogEntry: {
+      action: components['schemas']['DisqualificationAction'];
+      /** @description Who made it; `None` once their account is gone. */
+      actor_username?: string | null;
+      /**
+       * Format: date-time
+       * @example 2025-10-01T14:05:00Z
+       */
+      created_at: string;
+      display_name: string;
+      /**
+       * Format: int64
+       * @example 1
+       */
+      id: number;
+      reason: string;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      user_id: number;
+      /** @example alice_wonder */
+      username: string;
+    };
+    DisqualificationLogResponse: {
+      data: components['schemas']['DisqualificationLogEntry'][];
+      pagination: components['schemas']['Pagination'];
+    };
+    /** @description One contestant's disqualification state. */
+    DisqualificationStatus: {
+      display_name: string;
+      disqualification?:
+        | components['schemas']['ParticipantDisqualification']
+        | null;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      user_id: number;
+      /** @example alice_wonder */
+      username: string;
+    };
+    DisqualifyParticipantsRequest: {
+      /**
+       * @description `true` disqualifies them, `false` reinstates them.
+       * @example true
+       */
+      disqualified: boolean;
+      /**
+       * @description Why, kept in the log and, for a disqualification, shown to organizers
+       *     beside the contestant. Required, at most 500 characters.
+       * @example Copied code on problem B (similarity review)
+       */
+      reason: string;
+      /**
+       * @description The contestants to change, at most a whole roster. Contestants already
+       *     in the state asked for are left as they are.
+       * @example [
+       *       7,
+       *       9
+       *     ]
+       */
+      user_ids: number[];
+    };
+    DisqualifyParticipantsResponse: {
+      /**
+       * @description How many contestants the change moved.
+       * @example 2
+       */
+      changed: number;
+      /** @description Every contestant named, as they are now. */
+      participants: components['schemas']['DisqualificationStatus'][];
     };
     /**
      * @description Which dead letter messages a list shows or a bulk action acts on: each
@@ -6771,6 +6913,24 @@ export interface components {
       /** Format: int32 */
       user_id: number;
       username: string;
+    };
+    /** @description A contestant's standing disqualification. */
+    ParticipantDisqualification: {
+      /**
+       * Format: date-time
+       * @example 2025-10-01T14:05:00Z
+       */
+      disqualified_at: string;
+      /**
+       * @description Who disqualified them; `None` once their account is gone.
+       * @example judge_li
+       */
+      disqualified_by?: string | null;
+      /**
+       * @description Why, as the organizers gave it.
+       * @example Copied code on problem B (similarity review)
+       */
+      reason: string;
     };
     /** @description Where an enrolled participant sits. */
     ParticipantPlacement: {
@@ -14714,6 +14874,138 @@ export interface operations {
       };
     };
   };
+  disqualifyParticipants: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['DisqualifyParticipantsRequest'];
+      };
+    };
+    responses: {
+      /** @description The participants as the change left them */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DisqualifyParticipantsResponse'];
+        };
+      };
+      /** @description No participant named, too many, or a reason missing or too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found, or a user named is not a participant (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listDisqualifications: {
+    parameters: {
+      query?: {
+        /** @example 1 */
+        page?: number;
+        /** @example 20 */
+        per_page?: number;
+        /**
+         * @description Only this contestant's entries.
+         * @example 7
+         */
+        user_id?: number;
+      };
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of the log */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DisqualificationLogResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listContestRoster: {
     parameters: {
       query?: {
@@ -15036,6 +15328,58 @@ export interface operations {
         };
       };
       /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getParticipantDisqualification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The participant's state */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DisqualificationStatus'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or participant not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

@@ -109,7 +109,12 @@ pub async fn add_participant(
             txn.commit().await?;
             Ok((
                 StatusCode::CREATED,
-                Json(participant_response(model, Some(&target_user), None)),
+                Json(participant_response(
+                    model,
+                    Some(&target_user),
+                    None,
+                    &Actors::new(),
+                )),
             ))
         }
         Err(e) if matches!(e.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
@@ -164,10 +169,15 @@ pub async fn list_participants(
         .all(&state.db)
         .await?;
 
+    let actors = if manager {
+        actors_of(&state.db, rows.iter().map(|(cu, _)| cu)).await?
+    } else {
+        Actors::new()
+    };
     let items = rows
         .into_iter()
         .map(|(cu, usr)| {
-            let full = participant_response(cu, usr.as_ref(), None);
+            let full = participant_response(cu, usr.as_ref(), None, &actors);
             ContestParticipantResponse {
                 // Where a contestant sits is for the staff running the venue.
                 room: full.room.filter(|_| manager),
@@ -175,6 +185,9 @@ pub async fn list_participants(
                 // Contest types name members on their own boards, by their
                 // own rules; this list shows them to organizers only.
                 members: if manager { full.members } else { Vec::new() },
+                // Contest types mark a disqualified contestant on their own
+                // boards; the reason is for organizers.
+                disqualification: full.disqualification.filter(|_| manager),
                 ..full
             }
         })
@@ -540,8 +553,9 @@ pub async fn set_participant_seat(
     active.room = Set(room);
     active.seat = Set(seat);
     let cu = active.update(&state.db).await?;
+    let actors = actors_of(&state.db, [&cu]).await?;
 
-    Ok(Json(participant_response(cu, usr.as_ref(), None)))
+    Ok(Json(participant_response(cu, usr.as_ref(), None, &actors)))
 }
 
 #[utoipa::path(
@@ -584,8 +598,9 @@ pub async fn set_participant_members(
     let mut active: contest_user::ActiveModel = cu.into();
     active.members = Set(contest_user::ParticipantMembers(members));
     let cu = active.update(&state.db).await?;
+    let actors = actors_of(&state.db, [&cu]).await?;
 
-    Ok(Json(participant_response(cu, usr.as_ref(), None)))
+    Ok(Json(participant_response(cu, usr.as_ref(), None, &actors)))
 }
 
 #[utoipa::path(
@@ -673,11 +688,13 @@ pub async fn assign_seats(
 
 /// The participant's response; with `contest`, their own time too (for
 /// organizers).
-fn participant_response(
+pub(super) fn participant_response(
     cu: contest_user::Model,
     usr: Option<&user::Model>,
     contest: Option<&ContestModel>,
+    actors: &Actors,
 ) -> ContestParticipantResponse {
+    let disqualification = disqualification_of(&cu, actors);
     let time = contest.map(|c| {
         let own = cu.time();
         ParticipantTimeSummary {
@@ -703,7 +720,43 @@ fn participant_response(
         room: cu.room,
         seat: cu.seat,
         members: cu.members.0,
+        disqualification,
     }
+}
+
+/// The usernames of the organizers who disqualified contestants, by user id.
+pub(super) type Actors = std::collections::HashMap<i32, String>;
+
+/// The usernames of whoever disqualified any of `rows`: no statement when
+/// none of them is disqualified.
+pub(super) async fn actors_of<'a, C: ConnectionTrait>(
+    db: &C,
+    rows: impl IntoIterator<Item = &'a contest_user::Model>,
+) -> Result<Actors, AppError> {
+    let ids: std::collections::BTreeSet<i32> =
+        rows.into_iter().filter_map(|r| r.disqualified_by).collect();
+    if ids.is_empty() {
+        return Ok(Actors::new());
+    }
+    Ok(user::Entity::find()
+        .filter(user::Column::Id.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u.username))
+        .collect())
+}
+
+/// `cu`'s standing disqualification, if they are disqualified.
+pub(super) fn disqualification_of(
+    cu: &contest_user::Model,
+    actors: &Actors,
+) -> Option<ParticipantDisqualification> {
+    cu.disqualified_at.map(|at| ParticipantDisqualification {
+        reason: cu.disqualified_reason.clone().unwrap_or_default(),
+        disqualified_at: at,
+        disqualified_by: cu.disqualified_by.and_then(|id| actors.get(&id).cloned()),
+    })
 }
 
 #[utoipa::path(
@@ -804,10 +857,11 @@ pub async fn list_roster(
         .limit(Some(window.limit()))
         .all(&state.db)
         .await?;
+    let actors = actors_of(&state.db, rows.iter().map(|(cu, _)| cu)).await?;
     Ok(Json(ContestRosterResponse {
         data: rows
             .into_iter()
-            .map(|(cu, usr)| participant_response(cu, usr.as_ref(), Some(&contest)))
+            .map(|(cu, usr)| participant_response(cu, usr.as_ref(), Some(&contest), &actors))
             .collect(),
         pagination: window.pagination(total),
     }))
@@ -872,6 +926,7 @@ pub async fn adjust_participant_time(
         .into_iter()
         .map(|u| (u.id, u))
         .collect();
+    let actors = actors_of(&txn, &adjusted.rows).await?;
     txn.commit().await?;
     if adjusted.changed > 0 {
         // Open pages read the contest again: its close and the contestants'
@@ -892,7 +947,7 @@ pub async fn adjust_participant_time(
             .into_iter()
             .map(|cu| {
                 let usr = users.get(&cu.user_id);
-                participant_response(cu, usr, Some(&contest))
+                participant_response(cu, usr, Some(&contest), &actors)
             })
             .collect(),
     }))

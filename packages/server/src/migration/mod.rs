@@ -84,6 +84,7 @@ mod m0049_alert_channels;
 mod m0050_alert_channel_site_url;
 mod m0051_participant_batch;
 mod m0052_participant_members;
+mod m0053_participant_disqualification;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -309,6 +310,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0050_alert_channel_site_url::Migration),
             Box::new(m0051_participant_batch::Migration),
             Box::new(m0052_participant_members::Migration),
+            Box::new(m0053_participant_disqualification::Migration),
         ]
     }
 }

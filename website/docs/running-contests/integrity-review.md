@@ -71,3 +71,17 @@ IPs** opens this view directly.
 **Export CSV** saves the whole timeline as it is filtered, with the time in UTC,
 the time from the contest's start, the person, what happened, the verdict, the
 IP and the device. Attach it to the appeal's decision.
+
+## Disqualify a contestant
+
+Choose **Disqualify** on a contestant's page and give a reason. It needs the
+`contest:manage` permission. A disqualified contestant stays enrolled and keeps
+their submissions. On an ICPC scoreboard they stay on the board, last, with
+**DQ** in place of a rank, and their results count toward no rank, medal,
+first solve or problem total, so the teams below them move up. Contestants and
+the public ranklist see the mark; only organizers see the reason. They take no
+part in the results presentation.
+
+**Reinstate** undoes it, again with a reason. Every disqualification and
+reinstatement is kept with who made it and when, and the contest's archive
+holds the log. A disqualified contestant shows **DQ** on the roster too.

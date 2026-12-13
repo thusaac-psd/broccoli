@@ -1,4 +1,5 @@
 import { serverNow, useErrorMessage } from '@broccoli/web-sdk/api';
+import { DisqualifyButton } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
@@ -251,6 +252,13 @@ export default function ContestantActivityPage() {
                     setParam('scope', next === 'all' ? 'all' : null)
                   }
                 />
+                {!comparing && a.user.is_participant && (
+                  <DisqualifyButton
+                    contestId={contestId}
+                    userId={a.user.id}
+                    name={names[0]}
+                  />
+                )}
                 {comparing ? (
                   <Button
                     variant="outline"

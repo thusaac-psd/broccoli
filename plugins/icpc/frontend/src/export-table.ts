@@ -5,6 +5,8 @@ import type { StandingsResponse } from './types';
 /** The export table's column names, in the viewer's language. */
 export interface ExportHeaders {
   rank: string;
+  /** The rank cell of a disqualified team ("DQ"). */
+  disqualified: string;
   username: string;
   displayName: string;
   members: string;
@@ -32,7 +34,7 @@ export function exportLabel(
  * the team's members in one cell (separated by "; ", as a roster lists them),
  * problems solved and penalty minutes as numbers, then each problem's
  * attempts and solve time in minutes (empty while unsolved). A rank the
- * board withholds is empty.
+ * board withholds is empty; a disqualified team's reads `disqualified`.
  */
 export function standingsTable(
   standings: Pick<StandingsResponse, 'problem_labels' | 'rows'>,
@@ -53,7 +55,7 @@ export function standingsTable(
       ]),
     ],
     rows: standings.rows.map((entry) => [
-      entry.rank,
+      entry.disqualified ? headers.disqualified : entry.rank,
       entry.username,
       entry.display_name ?? null,
       // The roster's separator, so the cell reads back as a roster's
