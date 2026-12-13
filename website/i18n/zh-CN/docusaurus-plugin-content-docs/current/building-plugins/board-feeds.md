@@ -68,6 +68,18 @@ sidebar_position: 4
 
 用你自己的榜单给同一查看者的那些行来构建数据源，这样两者不会不一致；路由声明为 `spectator` 和 `shared`，与提交数据源相同。在 `after_submission` 和 `after_judging` 中通知榜单变化（[实时更新](./live-updates.md)），让叠加层立即读取。
 
+## 直播画面从哪里读取
+
+导播插件的直播画面只凭比赛类型找到比赛的数据源，因此请在它查找的位置提供。类型为 `T` 的比赛，从 id 同为 `T` 的插件读取：
+
+| 内容 | 地址与主题 |
+| --- | --- |
+| 榜单数据源 | `GET /api/v1/p/T/api/plugins/T/contests/{contest_id}/board` |
+| 提交动态 | `GET /api/v1/p/T/api/plugins/T/contests/{contest_id}/runs` |
+| 变更主题 | `T.board`，面向比赛受众发布 |
+
+请用插件自己的 id 注册比赛类型，并在上述路径提供这两个路由。放在其他地址的数据源不会被读取：直播画面在那里找不到数据，会显示空画面，且不会在直播中报错。在直播画面地址后加 `#check` 可以查看它能否读到榜单和提交动态。
+
 ## 内置的数据源
 
 ICPC 插件提供 `GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`，由 `/standings` 给同一查看者的行构建。行带有 `solved` 和 `penalty_minutes`，不带 `score`。封榜时 `held_back` 为 true，`holds_from_seconds` 为封榜开始时间（封榜前也提供，直到揭榜），封榜期间尝试的格子为 `pending`。`public_standings` 关闭时，直播密钥读到 `full: false`，没有任何行。

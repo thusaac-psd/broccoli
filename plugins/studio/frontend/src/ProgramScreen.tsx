@@ -46,15 +46,17 @@ export function ProgramScreen() {
   known.current = shot;
 
   // A held show keeps the contest data it had when the hold began; the
-  // clock still runs.
+  // clock still runs. A screen that opens while the show is held has no
+  // such data, so it keeps the first it reads.
   const held = feed.show.data?.held ?? false;
   const pinned = useRef<{ board: BoardFeed | null; runs: RunFeed | null }>({
     board: null,
     runs: null,
   });
-  if (!held) {
-    pinned.current = { board: feed.board.data, runs: feed.runs.data };
-  }
+  pinned.current = {
+    board: held ? (pinned.current.board ?? feed.board.data) : feed.board.data,
+    runs: held ? (pinned.current.runs ?? feed.runs.data) : feed.runs.data,
+  };
   const { board, runs } = pinned.current;
 
   const showing = fontsReady ? shotName(shot) : 'loading';

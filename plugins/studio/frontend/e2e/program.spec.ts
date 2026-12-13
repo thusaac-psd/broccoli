@@ -126,6 +126,30 @@ test.describe('program overlay', () => {
     await expect(page.locator('.bc-screen .board')).toBeVisible();
   });
 
+  test('a screen opened while the show is held keeps the first data it reads', async ({
+    page,
+  }) => {
+    let solved = false;
+    await open(page, [
+      ['GET', at(SHOW), () => ({ ...show('board'), held: true })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () => {
+          const live = board(false);
+          if (solved) live.rows[0]!.display_name = 'Renamed after the hold';
+          return live;
+        },
+      ],
+    ]);
+    const first = page.locator('.bc-screen .board .row').first();
+    await expect(first).toContainText('炸鸡块不加辣');
+    solved = true;
+    await page.waitForRequest((request) => request.url().endsWith('/board'));
+    await page.clock.runFor(5_000);
+    await expect(first).toContainText('炸鸡块不加辣');
+  });
+
   test('#check says what the screen found, never the key', async ({ page }) => {
     await open(page, [], `${PAGE}&check`);
     const check = page.locator('.bc-screen .check');
