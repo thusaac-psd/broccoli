@@ -306,6 +306,67 @@ mod submissions {
         assert_eq!(res.status, 200, "{}", res.text);
         assert_eq!(super::ids(&res.body), vec![ids[1]]);
     }
+
+    #[tokio::test]
+    async fn a_contests_submissions_are_found_by_their_users_display_name() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "password123", "admin")
+            .await;
+        let sums = app.create_problem(&admin, "Sums").await;
+        let contest = app.create_contest(&admin, "Round", true, true).await;
+        let added = app
+            .post_with_token(
+                &format!("/api/v1/contests/{contest}/problems/bulk"),
+                &json!({ "problem_ids": [sums] }),
+                &admin,
+            )
+            .await;
+        assert_eq!(added.body["done"], json!([sums]), "{}", added.text);
+        let mut ids = Vec::new();
+        for name in ["thupc506", "thupc507"] {
+            let token = app
+                .create_user_with_role(name, "password123", "contestant")
+                .await;
+            app.register_for_contest(contest, &token).await;
+            let res = app
+                .post_with_token(
+                    &routes::contest_problem_submissions(contest, sums),
+                    &json!({ "language": "cpp", "files": [{ "filename": "main.cpp", "content": "int main(){}" }] }),
+                    &token,
+                )
+                .await;
+            assert_eq!(res.status, 201, "{}", res.text);
+            ids.push(res.body["id"].as_i64().unwrap());
+        }
+        let users = app.get_with_token(routes::USERS, &admin).await;
+        let renamed = users.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["username"] == "thupc506")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let res = app
+            .patch_with_token(
+                &format!("{}/{renamed}", routes::USERS),
+                &json!({ "display_name": "花花龙" }),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let res = app
+            .get_with_token(
+                // `花花`, percent-encoded.
+                &format!("/api/v1/contests/{contest}/submissions?q=%E8%8A%B1%E8%8A%B1"),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(super::ids(&res.body), vec![ids[0]]);
+    }
 }
 
 mod users {

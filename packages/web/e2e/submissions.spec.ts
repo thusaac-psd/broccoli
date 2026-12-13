@@ -41,6 +41,56 @@ test('a long problem title stays on one line on a phone, in full in its title', 
   expect(height).toBeLessThanOrEqual(lineHeight + 1);
 });
 
+// Staff narrow a contest's submissions to one user they pick by name, as
+// every submission's list does; anyone finds a peer's by name in the search.
+test('staff narrow a contest submissions list to a user they pick by name', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const listed: URL[] = [];
+  await page.route(/\/api\/v1\/contests\/1\/submissions\?/, (route) => {
+    listed.push(new URL(route.request().url()));
+    return route.fulfill({
+      json: cursorPage([submission(2, 2, 'WrongAnswer')]),
+    });
+  });
+  await page.goto('/contests/1/submissions');
+  await page.getByRole('button', { name: 'User' }).click();
+  await page
+    .getByRole('combobox', { name: 'Search by username, name or ID' })
+    .fill('ali');
+  await page.getByRole('option', { name: /alice/ }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+
+  await expect(page).toHaveURL(/user=2/);
+  await expect.poll(() => listed.at(-1)?.searchParams.get('user_id')).toBe('2');
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page).not.toHaveURL(/user=/);
+});
+
+test('a contestant finds a contest submission by text, with no user picker', async ({
+  page,
+}) => {
+  await mockApi(page, 'contestant');
+  const listed: URL[] = [];
+  await page.route(/\/api\/v1\/contests\/1\/submissions\?/, (route) => {
+    listed.push(new URL(route.request().url()));
+    return route.fulfill({
+      json: cursorPage([submission(2, 2, 'WrongAnswer')]),
+    });
+  });
+  await page.goto('/contests/1/submissions');
+  await expect(page.getByRole('button', { name: 'User' })).toHaveCount(0);
+  const search = page.getByRole('searchbox', {
+    name: 'Search by user or problem…',
+  });
+  await search.fill('Alice');
+  await search.press('Enter');
+
+  await expect(page).toHaveURL(/q=Alice/);
+  await expect.poll(() => listed.at(-1)?.searchParams.get('q')).toBe('Alice');
+});
+
 const DISABLED_OUTAGE = { state: 'disabled', plugin_id: 'alpha-rules' };
 /** What the server says closes work while `alpha-rules` is disabled. */
 const CLOSED_BY_CONTEST_TYPE = {
