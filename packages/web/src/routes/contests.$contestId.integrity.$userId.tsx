@@ -1,7 +1,7 @@
 import { serverNow, useErrorMessage } from '@broccoli/web-sdk/api';
 import { DisqualifyButton } from '@broccoli/web-sdk/contest';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Slot } from '@broccoli/web-sdk/slot';
+import { type IntegrityTimelineLinks, Slot } from '@broccoli/web-sdk/slot';
 import {
   Badge,
   Button,
@@ -124,6 +124,12 @@ export default function ContestantActivityPage() {
 
   const timelineRef = useRef<HTMLDivElement>(null);
   const [compareOpen, setCompareOpen] = useState(false);
+  // Submissions something beside the timeline points at, and the one it last
+  // asked to show (counted, so asking again scrolls to it again).
+  const [highlighted, setHighlighted] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const [shown, setShown] = useState<{ id: number; seq: number } | null>(null);
 
   const setParam = useCallback(
     (key: string, value: string | null) => {
@@ -152,6 +158,26 @@ export default function ContestantActivityPage() {
     setAround(at);
     timelineRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, []);
+
+  const pageEntries = timeline.data?.data;
+  const showSubmission = useCallback(
+    (id: number, at: string) => {
+      const onPage = pageEntries?.some(
+        (e) => e.type === 'submission' && e.id === id,
+      );
+      if (!onPage) jumpTo(at);
+      setShown((prev) => ({ id, seq: (prev?.seq ?? 0) + 1 }));
+    },
+    [pageEntries, jumpTo],
+  );
+  const highlightSubmissions = useCallback(
+    (ids: readonly number[] | null) => setHighlighted(new Set(ids ?? [])),
+    [],
+  );
+  const compareWith = useCallback(
+    (id: number) => setParam('with', String(id)),
+    [setParam],
+  );
 
   if (!allowed) return <Unauthorized />;
   if (userId === null) {
@@ -202,13 +228,29 @@ export default function ContestantActivityPage() {
               window,
             )
           : [];
+        const shownEntry =
+          shown && pageData && !timeline.isPlaceholderData
+            ? pageData.data.find(
+                (e) => e.type === 'submission' && e.id === shown.id,
+              )
+            : undefined;
         const focusEntry =
-          around &&
+          shownEntry ??
+          (around &&
           pageData &&
           !timeline.isPlaceholderData &&
           pageData.focus_index != null
             ? (pageData.data[pageData.focus_index] ?? null)
-            : null;
+            : null);
+        const pageSubmissionIds = (pageData?.data ?? []).flatMap((e) =>
+          e.type === 'submission' ? [e.id] : [],
+        );
+        const links: IntegrityTimelineLinks = {
+          userIds: users.map((u) => u.id),
+          showSubmission,
+          highlightSubmissions,
+          compareWith,
+        };
 
         const exportCsv = async () => {
           setExporting(true);
@@ -429,6 +471,7 @@ export default function ContestantActivityPage() {
                     contestId,
                     userId,
                     withUserId: comparing ? withId : null,
+                    timeline: links,
                   }}
                 />
               </aside>
@@ -469,6 +512,21 @@ export default function ContestantActivityPage() {
                         setAround(null);
                       }}
                       focusEntry={focusEntry}
+                      focusKey={shownEntry ? shown?.seq : undefined}
+                      highlighted={highlighted}
+                      submissionExtras={(entry) => (
+                        <Slot
+                          name="contest.integrity.submission"
+                          className="mt-1 flex flex-wrap items-center gap-1.5 empty:hidden"
+                          slotProps={{
+                            contestId,
+                            submissionId: entry.id,
+                            userId: entry.user_id,
+                            pageSubmissionIds,
+                            timeline: links,
+                          }}
+                        />
+                      )}
                     />
                   )}
                 </QueryView>
