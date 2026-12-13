@@ -28,6 +28,18 @@ pub struct AdminCreds {
 }
 
 impl AdminCreds {
+    /// The flags that give these credentials, for a command to print: the
+    /// password and token as shell variables, never their values.
+    pub fn flags(&self) -> String {
+        match (&self.admin_token, &self.admin_username) {
+            (Some(_), _) => "--admin-token \"$ADMIN_TOKEN\"".into(),
+            (None, Some(username)) => {
+                format!("--admin-username {username} --admin-password \"$ADMIN_PASSWORD\"")
+            }
+            (None, None) => String::new(),
+        }
+    }
+
     pub fn auth(&self) -> Result<AuthCreds, String> {
         match (
             &self.admin_token,
@@ -58,6 +70,9 @@ pub enum Command {
     /// A whole contest day from a scenario's data: its problems, contests,
     /// contestants, solution mix and arrivals, every verdict checked.
     Workload(crate::workload::WorkloadArgs),
+    /// A past contest played again through judging, the boards and the
+    /// overlays, 1 to 20 times faster: a broadcast rehearsal.
+    Replay(crate::replay::ReplayArgs),
 }
 
 #[derive(Parser, Debug, Clone)]

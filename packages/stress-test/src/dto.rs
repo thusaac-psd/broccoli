@@ -17,8 +17,8 @@ pub use broccoli_api_types::problem::{
     TestCaseListResponse, TestCaseResponse,
 };
 pub use broccoli_api_types::submission::{
-    CreateSubmissionRequest, JudgeResultResponse, SubmissionFileDto, SubmissionResponse,
-    TestCaseResultResponse,
+    CreateSubmissionRequest, JudgeResultResponse, SubmissionFileDto, SubmissionListResponse,
+    SubmissionResponse, TestCaseResultResponse,
 };
 pub use broccoli_api_types::visibility::Withheld;
 pub use broccoli_api_types::{SubmissionStatus, Verdict};
