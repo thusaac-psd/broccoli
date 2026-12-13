@@ -22,6 +22,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
@@ -31,6 +32,8 @@ import {
   Copy,
   Download,
   Eye,
+  FileArchive,
+  Pencil,
   Plus,
   Sparkles,
   Trash2,
@@ -47,8 +50,14 @@ import {
   parseReferences,
 } from '../lib/references';
 import { settled } from '../lib/settle';
-import type { NewReference, Overview, ProblemStatus } from '../types';
+import type {
+  NewReference,
+  Overview,
+  ProblemStatus,
+  ReferenceSource,
+} from '../types';
 import { ProblemLabel } from './CompareDialog';
+import { ArchiveDialog } from './ReferenceEditor';
 
 const PROBLEMS_PER_PAGE = 20;
 
@@ -69,6 +78,8 @@ export function ReferencesPanel({
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<ReferenceSource | null>(null);
+  const [zipping, setZipping] = useState(false);
   const [adding, setAdding] = useState(false);
   const [generating, setGenerating] = useState(false);
 
@@ -81,12 +92,7 @@ export function ReferencesPanel({
       const blob = new Blob([JSON.stringify(brief, null, 2)], {
         type: 'application/json',
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `contest-${contestId}-problems.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, `contest-${contestId}-problems.json`);
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.references.downloadFailed')));
     } finally {
@@ -117,6 +123,19 @@ export function ReferencesPanel({
     }
   };
 
+  const save = async (items: NewReference[]) => {
+    if (!editing) return add(items);
+    try {
+      await settled(api.editReference(editing.id, items[0]), t);
+      toast.success(t('dolos.library.saved'));
+      return true;
+    } catch (error) {
+      toast.error(errorMessage(error, t('dolos.library.failed')));
+      return false;
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
+    }
+  };
   const upload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     setBusy(true);
@@ -171,6 +190,16 @@ export function ReferencesPanel({
             <Upload className="h-4 w-4" />
             {t('dolos.references.upload')}
           </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={busy}
+            onClick={() => setZipping(true)}
+          >
+            <FileArchive className="h-4 w-4" />
+            {t('dolos.library.zip')}
+          </Button>
           <input
             ref={fileInput}
             type="file"
@@ -200,6 +229,7 @@ export function ReferencesPanel({
                 key={problem.problem_id}
                 contestId={contestId}
                 problem={problem}
+                edit={setEditing}
               />
             ))}
           </ul>
@@ -218,12 +248,24 @@ export function ReferencesPanel({
         }}
       />
 
-      <AddReferenceDialog
-        open={adding}
-        overview={overview}
-        onClose={() => setAdding(false)}
-        onAdd={add}
-      />
+      {(adding || editing) && (
+        <AddReferenceDialog
+          initial={editing}
+          overview={overview}
+          onClose={() => {
+            setAdding(false);
+            setEditing(null);
+          }}
+          onAdd={save}
+        />
+      )}
+      {zipping && (
+        <ArchiveDialog
+          contestId={contestId}
+          overview={overview}
+          onClose={() => setZipping(false)}
+        />
+      )}
     </div>
   );
 }
@@ -231,7 +273,9 @@ export function ReferencesPanel({
 function ProblemReferences({
   contestId,
   problem,
+  edit,
 }: {
+  edit: (r: ReferenceSource) => void;
   contestId: number;
   problem: ProblemStatus;
 }) {
@@ -364,6 +408,7 @@ function ProblemReferences({
       <ReferenceSourceDialog
         contestId={contestId}
         referenceId={viewing}
+        edit={edit}
         onClose={() => setViewing(null)}
       />
       {confirmDialog}
@@ -374,8 +419,10 @@ function ProblemReferences({
 function ReferenceSourceDialog({
   contestId,
   referenceId,
+  edit,
   onClose,
 }: {
+  edit: (r: ReferenceSource) => void;
   contestId: number;
   referenceId: number | null;
   onClose: () => void;
@@ -398,9 +445,23 @@ function ReferenceSourceDialog({
         </DialogHeader>
         <QueryView query={query} failure={t('dolos.references.loadFailed')}>
           {(reference) => (
-            <pre className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-5">
-              {reference.source}
-            </pre>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className="self-start"
+                onClick={() => {
+                  onClose();
+                  edit(reference);
+                }}
+              >
+                <Pencil className="h-4 w-4" />
+                {t('dolos.library.edit')}
+              </Button>
+              <pre className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted/30 p-3 font-mono text-xs leading-5">
+                {reference.source}
+              </pre>
+            </>
           )}
         </QueryView>
       </DialogContent>
@@ -409,21 +470,23 @@ function ReferenceSourceDialog({
 }
 
 function AddReferenceDialog({
-  open,
+  initial,
   overview,
   onClose,
   onAdd,
 }: {
-  open: boolean;
+  initial: ReferenceSource | null;
   overview: Overview;
   onClose: () => void;
   onAdd: (references: NewReference[]) => Promise<boolean>;
 }) {
   const { t } = useTranslation();
-  const [problemId, setProblemId] = useState<string>('');
-  const [language, setLanguage] = useState('cpp');
-  const [label, setLabel] = useState('');
-  const [source, setSource] = useState('');
+  const [problemId, setProblemId] = useState<string>(
+    initial ? String(initial.problem_id) : '',
+  );
+  const [language, setLanguage] = useState(initial?.language ?? 'cpp');
+  const [label, setLabel] = useState(initial?.label ?? '');
+  const [source, setSource] = useState(initial?.source ?? '');
   const [files, setFiles] = useState<CodeFile[]>([]);
   const [saving, setSaving] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
@@ -435,13 +498,31 @@ function AddReferenceDialog({
 
   const pick = async (list: FileList | null) => {
     if (!list || list.length === 0) return;
+    if (
+      Array.from(list).some(
+        (f) => f.size > overview.import_options.source_bytes,
+      )
+    ) {
+      toast.error(
+        t('dolos.library.sourceLimit', {
+          kib: overview.import_options.source_bytes / 1024,
+        }),
+      );
+      if (filePicker.current) filePicker.current.value = '';
+      return;
+    }
     const read = await Promise.all(
       Array.from(list, async (file) => ({
         name: file.name,
-        language: languageForFile(file.name),
+        language: languageForFile(file.name, overview.import_options.languages),
         source: await file.text(),
       })),
     );
+    if (filePicker.current) filePicker.current.value = '';
+    if (read.some((f) => !f.language)) {
+      toast.error(t('dolos.apiError.INVALID_REFERENCE'));
+      return;
+    }
     const usable = read.filter((f) => f.source.trim() !== '');
     if (usable.length === 1 && files.length === 0) {
       // One file reads like a paste, so its language and code can be checked.
@@ -451,7 +532,6 @@ function AddReferenceDialog({
     } else {
       setFiles((held) => [...held, ...usable]);
     }
-    if (filePicker.current) filePicker.current.value = '';
   };
 
   const submit = async () => {
@@ -485,18 +565,26 @@ function AddReferenceDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-3xl">
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-h-[92vh] overflow-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>{t('dolos.references.addTitle')}</DialogTitle>
-          <DialogDescription>{t('dolos.references.addHint')}</DialogDescription>
+          <DialogTitle>
+            {t(initial ? 'dolos.library.edit' : 'dolos.references.addTitle')}
+          </DialogTitle>
+          <DialogDescription>
+            {t('dolos.analysis.referencesHint')}
+          </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label htmlFor="dolos-ref-problem">
               {t('dolos.pairs.col.problem')}
             </Label>
-            <Select value={problemId} onValueChange={setProblemId}>
+            <Select
+              disabled={initial != null}
+              value={problemId}
+              onValueChange={setProblemId}
+            >
               <SelectTrigger id="dolos-ref-problem">
                 <SelectValue placeholder={t('dolos.references.pickProblem')} />
               </SelectTrigger>
@@ -513,12 +601,21 @@ function AddReferenceDialog({
             <Label htmlFor="dolos-ref-language">
               {t('dolos.references.language')}
             </Label>
-            <Input
-              id="dolos-ref-language"
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              maxLength={64}
-            />
+            <Select value={language} onValueChange={setLanguage}>
+              <SelectTrigger
+                id="dolos-ref-language"
+                aria-label={t('dolos.references.language')}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {overview.import_options.languages.map((lang) => (
+                  <SelectItem key={lang.id} value={lang.id}>
+                    {lang.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="dolos-ref-label">
@@ -558,7 +655,7 @@ function AddReferenceDialog({
               <input
                 ref={filePicker}
                 type="file"
-                multiple
+                multiple={initial == null}
                 hidden
                 aria-label={t('dolos.references.chooseFiles')}
                 onChange={(e) => void pick(e.target.files)}
@@ -602,7 +699,7 @@ function AddReferenceDialog({
             {t('dolos.references.cancel')}
           </Button>
           <Button disabled={!ready || saving} onClick={() => void submit()}>
-            {t('dolos.references.add')}
+            {t(initial ? 'dolos.library.save' : 'dolos.references.add')}
           </Button>
         </DialogFooter>
       </DialogContent>

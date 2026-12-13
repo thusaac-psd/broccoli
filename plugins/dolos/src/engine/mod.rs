@@ -4,6 +4,7 @@
 //! dependency, so it unit-tests natively.
 
 pub mod analyze;
+pub mod coverage;
 pub mod tokenize;
 
 pub use analyze::{Document, Fragment, Options, PairResult, analyze, clusters};

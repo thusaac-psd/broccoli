@@ -1,5 +1,14 @@
-import { expect, mockApi, NOW, test } from '../../../../packages/web/e2e/api';
+import { readFile } from 'node:fs/promises';
+
+import {
+  expect,
+  mockApi,
+  NOW,
+  type Page,
+  test,
+} from '../../../../packages/web/e2e/api';
 import { checkPage } from '../../../../packages/web/e2e/page-check';
+import { MATCHES, OVERVIEW, PAIRS } from './routes';
 
 const PATH = '/contests/1/similarity';
 
@@ -136,6 +145,15 @@ test('AI matches compare a contestant with the AI solution they match', async ({
   await page.getByRole('tab', { name: /AI matches/ }).click();
   const row = page.getByRole('row', { name: /Grace Wu/ });
   await expect(row).toContainText('claude-opus-5-5 · direct #1');
+  await expect(
+    row.getByRole('link', { name: '3 matched versions' }),
+  ).toHaveAttribute(
+    'href',
+    '/contests/1/similarity?tab=history&problem=1&user=8',
+  );
+  await expect(page.getByRole('row', { name: /Heidi Xu/ })).toContainText(
+    'Reviewed on #19',
+  );
   await row.getByRole('button', { name: 'Compare', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(
@@ -224,7 +242,7 @@ test('AI references add from code files', async ({ page }) => {
   await page.getByRole('tab', { name: 'AI references' }).click();
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('combobox').click();
+  await dialog.getByRole('combobox', { name: 'Problem' }).click();
   await page.getByRole('option', { name: /Maximum subarray/ }).click();
   await dialog.getByLabel('Choose code files').setInputFiles([
     {
@@ -259,4 +277,319 @@ test('AI references add from code files', async ({ page }) => {
       source: 'print(1)',
     },
   ]);
+});
+
+for (const tab of ['history', 'matches', 'common', 'references']) {
+  test('review ' + tab + ' on the similarity page', async ({ page }, info) => {
+    await checkPage(page, info, {
+      viewer: 'admin',
+      path: PATH + '?tab=' + tab,
+      theme: 'light',
+      served: { plugins: ['dolos'] },
+    });
+  });
+}
+
+test('compare submissions and reference fragments without pair review controls', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH + '?tab=history&user=2');
+  await expect(page.getByText('+00:01:43')).toBeVisible();
+  await page.getByRole('button', { name: 'Set baseline' }).first().click();
+  await expect(
+    page.getByRole('link', { name: 'Compare with 1' }),
+  ).toHaveAttribute('href', '/contests/1/submissions/compare?a=10&b=11');
+  await page.getByRole('tab', { name: 'Pairs', exact: true }).click();
+  await expect(
+    page.getByText('Reviewed on #12 / #17 · Review again'),
+  ).toBeVisible();
+  await page.getByRole('tab', { name: 'History', exact: true }).click();
+  await page.getByRole('button', { name: 'Clear baseline' }).click();
+  await expect(
+    page.getByRole('link', { name: 'Compare with previous' }),
+  ).toHaveAttribute('href', '/contests/1/submissions/compare?a=10&b=11');
+  await page.getByRole('button', { name: 'AI match 89%' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Reference covered 55%');
+  await expect(
+    dialog.getByRole('button', { name: 'Mark AI code' }),
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: /AI matches/ }).click();
+  await page
+    .getByRole('row', { name: /Grace Wu/ })
+    .getByRole('button', { name: 'Compare', exact: true })
+    .click();
+  await expect(dialog).toContainText('Reference covered 55%');
+  await expect(
+    dialog.getByRole('region', { name: /claude-opus/ }),
+  ).toContainText('cur = max(a[i], cur + a[i]);');
+  await expect(dialog.getByRole('button', { name: 'Mark copied' })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Shared code' }).click();
+  await page.getByRole('button', { name: 'View code' }).click();
+  await expect(dialog).toContainText('int main()');
+  await expect(dialog).not.toContainText('helper29');
+  await dialog.getByRole('link', { name: 'Bob Li' }).click();
+  await expect(page.getByRole('tab', { name: 'History' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+});
+
+test('ZIP size comes from the plugin and a selected source maps to a known language', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH + '?tab=references');
+  await page.getByRole('button', { name: 'Import ZIP' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'large.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.alloc(1400 * 1024 + 1),
+  });
+  await expect(dialog.getByRole('alert')).toContainText('KiB');
+  await expect(
+    dialog.getByRole('button', { name: 'Import', exact: true }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Add', exact: true }).click();
+  await dialog.getByLabel('Choose code files').setInputFiles({
+    name: 'solution.py',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('print(42)'),
+  });
+  await expect(dialog.getByRole('combobox', { name: 'Language' })).toHaveText(
+    'Python',
+  );
+});
+
+test('edit a stored reference with Chinese labels', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('broccoli-locale', 'zh-CN'),
+  );
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH + '?tab=references');
+  await page.getByRole('button', { name: /Maximum subarray/ }).click();
+  await page.getByRole('button', { name: '查看', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '编辑参考题解' }).click();
+  await dialog.getByLabel('模型或来源').fill('sample');
+  const edited = page.waitForRequest(
+    (r) => r.method() === 'POST' && r.url().endsWith('/edit'),
+  );
+  await dialog.getByRole('button', { name: '保存' }).click();
+  expect((await edited).postDataJSON()).toMatchObject({
+    label: 'sample',
+    problem_id: 1,
+  });
+});
+test('integrity review links the top reference match to this contestant', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto('/contests/1/integrity/2');
+  await expect(
+    page.getByRole('link', { name: 'History', exact: true }),
+  ).toHaveAttribute('href', /similarity\?tab=history&user=2$/);
+  const link = page.getByRole('link', { name: /Top AI reference match/ });
+  await expect(link).toContainText('93%');
+  await link.click();
+  await expect(page.getByRole('tab', { name: /AI matches/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(
+    page.getByRole('button', { name: 'Reset', exact: true }),
+  ).toBeVisible();
+});
+
+async function exportCsv(page: Page, scope: string) {
+  const request = page.waitForRequest(
+    (r) =>
+      r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/exports'),
+  );
+  const download = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: scope }).click();
+  const response = await download;
+  const csv = await readFile(await response.path(), 'utf8');
+  expect(csv.startsWith('\uFEFFproblem_label,problem_title,')).toBe(true);
+  return {
+    filename: response.suggestedFilename(),
+    rows: csv.trimEnd().split('\r\n').slice(1),
+    body: (await request).postDataJSON() as { kind: string; ids?: number[] },
+    query: new URL((await request).url()).searchParams,
+  };
+}
+
+test('pair exports include search and sort, or just the selection across pages', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'GET',
+        /\/contests\/1\/pairs$/,
+        (url) => {
+          const page = Number(url.searchParams.get('page'));
+          return {
+            data: [PAIRS[page - 1]],
+            pagination: { page, per_page: 1, total: 2, total_pages: 2 },
+          };
+        },
+      ],
+      [
+        'POST',
+        /\/contests\/1\/exports$/,
+        () => ({ data: { id: 'batch', pages: 2, threshold: 75 } }),
+      ],
+      [
+        'GET',
+        /\/exports\/batch\/[12]$/,
+        (url) => ({
+          data: [
+            {
+              ...PAIRS[url.pathname.endsWith('1') ? 0 : 1],
+              left_language: 'cpp',
+              right_language: 'cpp',
+              run_id: 123,
+              reviewed_at_utc: null,
+              reviewer: null,
+            },
+          ],
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH);
+  const button = page.getByRole('button', { name: 'Export CSV' });
+  await page
+    .getByRole('textbox', { name: 'Contestant or problem' })
+    .fill(' bob ');
+  await page.getByRole('columnheader', { name: 'Longest' }).click();
+  await button.click();
+  await expect(
+    page.getByRole('menuitem', { name: /Selected rows/ }),
+  ).toBeDisabled();
+  const filtered = await exportCsv(page, 'Filtered results');
+  expect(filtered.filename).toBe('dolos-1-code-similarity.csv');
+  expect(filtered.rows).toHaveLength(2);
+  expect(filtered.rows[0]).toContain('alice,bob,97.00,true,unreviewed,true');
+  expect(filtered.rows[1]).toContain('bob,carol,91.00');
+  expect(filtered.body).toEqual({ kind: 'pairs' });
+  expect(Object.fromEntries(filtered.query)).toEqual({
+    review: 'unreviewed',
+    min_similarity: '75',
+    search: 'bob',
+    sort_by: 'longest',
+    sort_order: 'asc',
+  });
+
+  await page.getByRole('checkbox', { name: 'Select page' }).check();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(
+    page.getByRole('row', { name: /Bob Li.*Carol Chen/ }),
+  ).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Select page' }).check();
+  await button.click();
+  const selected = await exportCsv(page, 'Selected rows (2)');
+  expect(selected.body).toEqual({ kind: 'pairs', ids: [1, 2] });
+  expect(selected.query.size).toBe(0);
+});
+
+test('all AI matches ignore filters and use the reference threshold', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'POST',
+        /\/contests\/1\/exports$/,
+        () => ({ data: { id: 'ai', pages: 1, threshold: 95 } }),
+      ],
+      [
+        'GET',
+        /\/exports\/ai\/1$/,
+        () => ({
+          data: [
+            {
+              ...MATCHES[0],
+              language: 'cpp',
+              reference_revision: 2,
+              run_id: 124,
+              reviewer: null,
+              reviewed_at_utc: null,
+            },
+          ],
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: /AI matches/ }).click();
+  await page
+    .getByRole('textbox', { name: 'Contestant, problem or reference' })
+    .fill('other');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const all = await exportCsv(page, 'All results');
+  expect(all.filename).toBe('dolos-1-ai-matches.csv');
+  expect(all.query.size).toBe(0);
+  expect(all.body).toEqual({ kind: 'matches' });
+  expect(all.rows[0]).toContain(
+    'grace,Grace Wu,10,claude-opus-5-5 · direct #1,93.00,false,unreviewed,false,93.00,55.00',
+  );
+  expect(all.rows[0]).toContain('/contests/1/submissions/10');
+});
+
+test('AI comparisons report progress and failures separately from pair checks', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'GET',
+        /\/contests\/1\/overview$/,
+        () => ({
+          data: {
+            ...OVERVIEW,
+            problems: [
+              { ...OVERVIEW.problems[0], reference_status: 'running' },
+              {
+                ...OVERVIEW.problems[1],
+                reference_status: 'failed',
+                reference_error: 'Comparison interrupted',
+              },
+            ],
+          },
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH + '?tab=matches');
+  await expect(
+    page.getByRole('status').filter({ hasText: /Comparing AI references/ }),
+  ).toContainText('A');
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Comparison interrupted' }),
+  ).toContainText('B');
+  await expect(
+    page.getByRole('button', { name: 'Re-check all' }),
+  ).toBeEnabled();
+  await expect(page.getByRole('row', { name: /Grace Wu/ })).toBeVisible();
+  await page.getByRole('tab', { name: 'Problems' }).click();
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Problems' })
+      .getByRole('alert')
+      .filter({ hasText: 'Comparison interrupted' }),
+  ).toBeVisible();
 });

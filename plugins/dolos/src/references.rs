@@ -1,14 +1,15 @@
 //! Reference solutions and what checks find against them. Staff add
 //! solutions they expect contestants might hand in, such as ones AI models
 //! write for the contest's problems; every check of a problem then reports
-//! each contestant's closest reference, for staff to review like a pair.
+//! each submission's closest reference, for staff to review like a pair.
 
-use broccoli_server_sdk::Host;
+use crate::refusal::Refusal;
 use broccoli_server_sdk::db::Params;
 use broccoli_server_sdk::error::SdkError;
+use broccoli_server_sdk::{Host, Transaction, api::ApiError, types::PluginHttpResponse};
 use serde::{Deserialize, Serialize};
 
-use crate::store::{LATEST_RUNS, Review, like_pattern};
+use crate::store::{Review, like_pattern, review_filter};
 
 /// A reference longer than this many bytes is refused: a solution to a
 /// contest problem is a few kilobytes.
@@ -38,11 +39,14 @@ pub struct NewReference {
 
 /// Why a reference is refused, or `None` when it is fine.
 pub fn invalid_reason(reference: &NewReference) -> Option<&'static str> {
-    if reference.language.trim().is_empty() {
-        return Some("A reference needs a language");
+    if !crate::archive::supported(&reference.language) {
+        return Some("Unsupported reference language");
     }
     if reference.language.chars().count() > MAX_LANGUAGE_LEN {
         return Some("The language is too long");
+    }
+    if reference.source.contains('\0') || reference.label.contains('\0') {
+        return Some("Invalid reference text");
     }
     if reference.label.chars().count() > MAX_LABEL_LEN {
         return Some("The label is too long");
@@ -60,24 +64,14 @@ pub fn invalid_reason(reference: &NewReference) -> Option<&'static str> {
 /// source per problem, leaving out any the problem already holds. A
 /// reference uploaded twice, or written twice by the same model, is one
 /// reference.
-fn fresh_sql(
-    p: &mut Params,
-    contest_id: i32,
-    references: &[NewReference],
-) -> Result<String, SdkError> {
-    Ok(format!(
-        "SELECT DISTINCT ON (x.problem_id, x.language, x.source) \
-           x.problem_id, x.language, x.label, x.source, x.n \
-         FROM ROWS FROM (jsonb_to_recordset({rows}::jsonb) \
-           AS (problem_id int, language text, label text, source text)) \
-           WITH ORDINALITY AS x(problem_id, language, label, source, n) \
-         WHERE NOT EXISTS (SELECT 1 FROM dolos_reference r WHERE r.contest_id = {c} \
-           AND r.problem_id = x.problem_id AND r.language = x.language AND r.source = x.source) \
-         ORDER BY x.problem_id, x.language, x.source, x.n",
-        rows = p.bind(serde_json::to_value(references)?),
-        c = p.bind(contest_id),
-    ))
-}
+const FRESH: &str = "SELECT DISTINCT ON (x.problem_id, x.language, x.source)
+       x.problem_id, x.language, x.label, x.source, x.n
+     FROM ROWS FROM (jsonb_to_recordset($2::jsonb)
+       AS (problem_id int, language text, label text, source text))
+       WITH ORDINALITY AS x(problem_id, language, label, source, n)
+     WHERE NOT EXISTS (SELECT 1 FROM dolos_reference r WHERE r.contest_id = $1
+       AND r.problem_id = x.problem_id AND r.language = x.language AND r.source = x.source)
+     ORDER BY x.problem_id, x.language, x.source, x.n";
 
 #[derive(Deserialize)]
 struct CountRow {
@@ -85,59 +79,134 @@ struct CountRow {
 }
 
 #[derive(Deserialize)]
-struct OverRow {
+struct Addition {
     problem_id: i32,
+    total: i64,
 }
 
-/// A problem that would hold more than [`MAX_PER_PROBLEM`] references once
-/// the new ones among `adding` are stored, if any.
-pub fn over_limit(
+/// Serialize the library's duplicate and size checks with the write and
+/// its queue entry. The lock is per contest and lasts only for the write.
+pub fn lock_library(tx: &Transaction, contest_id: i32) -> Result<(), SdkError> {
+    tx.execute_with_args(
+        "SELECT pg_advisory_xact_lock(hashtext('dolos-library'), $1::int)",
+        &[contest_id],
+    )?;
+    Ok(())
+}
+
+fn change(host: &Host, contest_id: i32) -> Result<Transaction, SdkError> {
+    let tx = host.db.begin()?;
+    lock_library(&tx, contest_id)?;
+    Ok(tx)
+}
+
+fn finish_change(
     host: &Host,
-    contest_id: i32,
-    adding: &[NewReference],
-) -> Result<Option<i32>, SdkError> {
-    if adding.is_empty() {
-        return Ok(None);
+    tx: Transaction,
+    contest: i32,
+    problems: &[i32],
+) -> Result<(), SdkError> {
+    let queued = !problems.is_empty() && crate::reference_pass::queue(&tx, contest, problems)? > 0;
+    tx.commit()?;
+    if queued {
+        crate::jobs::wake(host)?;
     }
-    let mut p = Params::new();
-    let fresh = fresh_sql(&mut p, contest_id, adding)?;
-    let sql = format!(
-        "WITH fresh AS ({fresh}), added AS ( \
-           SELECT problem_id, COUNT(*) AS n FROM fresh GROUP BY problem_id) \
-         SELECT a.problem_id FROM added a \
-         WHERE a.n + (SELECT COUNT(*) FROM dolos_reference r \
-           WHERE r.contest_id = {c} AND r.problem_id = a.problem_id) > {max} \
-         ORDER BY a.problem_id LIMIT 1",
-        c = p.bind(contest_id),
-        max = p.bind(MAX_PER_PROBLEM),
-    );
-    Ok(host
-        .db
-        .query_one_with_args::<OverRow>(&sql, &p.into_args())?
-        .map(|r| r.problem_id))
+    Ok(())
 }
 
-/// Store those of `references` the contest does not hold yet, all of the
-/// contest's problems. Returns how many were stored.
+/// Store only new references and queue only the problems that gained one.
 pub fn add(
     host: &Host,
     contest_id: i32,
     references: &[NewReference],
     added_by: Option<i32>,
-) -> Result<u64, SdkError> {
-    if references.is_empty() {
+) -> Result<u64, ApiError> {
+    let tx = change(host, contest_id)?;
+    let sql = format!(
+        "SELECT f.problem_id, COUNT(*) + (
+             SELECT COUNT(*) FROM dolos_reference r
+             WHERE r.contest_id = $1 AND r.problem_id = f.problem_id
+         ) AS total
+         FROM ({FRESH}) f GROUP BY f.problem_id ORDER BY f.problem_id"
+    );
+    let mut args = vec![
+        serde_json::json!(contest_id),
+        serde_json::to_value(references)?,
+    ];
+    let changes: Vec<Addition> = tx.query_with_args(&sql, &args)?;
+    if let Some(over) = changes.iter().find(|row| row.total > MAX_PER_PROBLEM) {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::TooManyReferences,
+            format!(
+                "Problem {} would hold more than {MAX_PER_PROBLEM} references",
+                over.problem_id
+            ),
+        )
+        .into());
+    }
+    if changes.is_empty() {
+        tx.rollback()?;
         return Ok(0);
     }
-    let mut p = Params::new();
-    let fresh = fresh_sql(&mut p, contest_id, references)?;
+    args.push(serde_json::json!(added_by));
     let sql = format!(
-        "INSERT INTO dolos_reference (contest_id, problem_id, language, label, source, added_by) \
-         SELECT {c}, f.problem_id, f.language, f.label, f.source, {by}::int \
-         FROM ({fresh}) f ORDER BY f.n",
-        c = p.bind(contest_id),
-        by = p.bind(added_by),
+        "INSERT INTO dolos_reference (contest_id, problem_id, language, label, source, added_by)
+         SELECT $1, f.problem_id, f.language, f.label, f.source, $3::int
+         FROM ({FRESH}) f ORDER BY f.n"
     );
-    host.db.execute_with_args(&sql, &p.into_args())
+    let added = tx.execute_with_args(&sql, &args)?;
+    let ids: Vec<_> = changes.into_iter().map(|row| row.problem_id).collect();
+    finish_change(host, tx, contest_id, &ids)?;
+    Ok(added)
+}
+
+/// A label is live metadata. Only a source or language change invalidates
+/// the evidence a reviewer saw.
+pub fn edit(host: &Host, contest: i32, id: i64, item: NewReference) -> Result<(), ApiError> {
+    #[derive(Deserialize)]
+    struct Edit {
+        duplicate: bool,
+        changed: bool,
+    }
+    let tx = change(host, contest)?;
+    let mut p = Params::new();
+    let c = p.bind(contest);
+    let problem = p.bind(item.problem_id);
+    let key = p.bind(id);
+    let language = p.bind(item.language.as_str());
+    let source = p.bind(item.source.as_str());
+    let sql = format!(
+        "SELECT (r.language, r.source) <> ({language}, {source}) AS changed,
+                EXISTS (SELECT 1 FROM dolos_reference other
+                        WHERE other.contest_id = {c} AND other.problem_id = {problem}
+                          AND other.id <> {key} AND other.language = {language}
+                          AND other.source = {source}) AS duplicate
+         FROM dolos_reference r
+         WHERE r.contest_id = {c} AND r.problem_id = {problem} AND r.id = {key}"
+    );
+    let row: Edit = tx
+        .query_one_with_args(&sql, &p.into_args())?
+        .ok_or_else(crate::analysis::missing)?;
+    if row.duplicate {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::DuplicateReference,
+            "Duplicate reference",
+        )
+        .into());
+    }
+    let mut p = Params::new();
+    let sql = format!(
+        "UPDATE dolos_reference SET label = {}, language = {}, source = {}, revision = revision + {}
+         WHERE contest_id = {} AND id = {}",
+        p.bind(item.label), p.bind(item.language), p.bind(item.source), p.bind(i32::from(row.changed)),
+        p.bind(contest), p.bind(id)
+    );
+    tx.execute_with_args(&sql, &p.into_args())?;
+    let changed = [item.problem_id];
+    finish_change(host, tx, contest, if row.changed { &changed } else { &[] })?;
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -200,7 +269,7 @@ pub fn get(
 
 /// Delete the given references, or every reference of `problem_id`, of the
 /// contest. Returns how many went. Matches already found keep their copy
-/// of the reference until the problem is checked again.
+/// of the reference until the next comparison finishes.
 pub fn delete(
     host: &Host,
     contest_id: i32,
@@ -218,11 +287,24 @@ pub fn delete(
     if let Some(problem) = problem_id {
         clauses.push(format!("problem_id = {}", p.bind(problem)));
     }
-    let sql = format!(
-        "DELETE FROM dolos_reference WHERE {}",
-        clauses.join(" AND ")
-    );
-    host.db.execute_with_args(&sql, &p.into_args())
+    #[derive(Deserialize)]
+    struct Affected {
+        problem_id: i32,
+    }
+    let tx = change(host, contest_id)?;
+    let filter = clauses.join(" AND ");
+    let args = p.into_args();
+    let rows: Vec<Affected> = tx.query_with_args(
+        &format!("SELECT DISTINCT problem_id FROM dolos_reference WHERE {filter}"),
+        &args,
+    )?;
+    let deleted = tx.execute_with_args(
+        &format!("DELETE FROM dolos_reference WHERE {filter}"),
+        &args,
+    )?;
+    let problems: Vec<_> = rows.into_iter().map(|r| r.problem_id).collect();
+    finish_change(host, tx, contest_id, &problems)?;
+    Ok(deleted)
 }
 
 /// One problem as a reference generator needs it.
@@ -266,7 +348,11 @@ pub fn submitted_languages(host: &Host, contest_id: i32) -> Result<Vec<String>, 
         p.bind(contest_id)
     );
     let rows: Vec<LanguageRow> = host.db.query_with_args(&sql, &p.into_args())?;
-    Ok(rows.into_iter().map(|r| r.language).collect())
+    Ok(rows
+        .into_iter()
+        .map(|r| r.language)
+        .filter(|l| crate::archive::supported(l))
+        .collect())
 }
 
 /// The filters and page of the match list.
@@ -296,38 +382,56 @@ pub struct MatchRow {
     pub reference_id: i64,
     pub reference_label: String,
     pub reference_language: String,
+    pub reference_revision: i32,
+    pub versions: i32,
+    pub best: bool,
+    pub reviewed_submission_id: Option<i32>,
+    pub reviewed_reference_id: Option<i64>,
+    pub reviewed_revision: Option<i32>,
+    pub versions_changed: bool,
     pub similarity: f64,
+    pub submission_share: f64,
+    pub reference_share: f64,
     pub longest: i32,
     pub overlap: i32,
     pub review: String,
     pub note: String,
 }
 
-const MATCH_COLS: &str = "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
+pub(crate) const MATCH_COLS: &str =
+    "m.id, m.problem_id, cp.label, p.title, m.grammar, m.submission_id, \
     m.user_id, u.username, u.display_name, m.reference_id, m.reference_label, \
-    m.reference_language, m.similarity, m.longest, m.overlap, \
+    m.reference_language, m.revision AS reference_revision, m.versions, m.best,
+    rv.submission_id AS reviewed_submission_id, rv.reference_id AS reviewed_reference_id,
+    rv.revision AS reviewed_revision, evidence.versions_changed,
+    m.similarity, m.submission_share, m.reference_share, m.longest, m.overlap,
     COALESCE(rv.status, 'unreviewed') AS review, COALESCE(rv.note, '') AS note";
 
-const MATCH_JOINS: &str = "JOIN \"user\" u ON u.id = m.user_id \
+pub(crate) const MATCH_JOINS: &str = "JOIN \"user\" u ON u.id = m.user_id \
     LEFT JOIN contest_problem cp ON cp.contest_id = m.contest_id AND cp.problem_id = m.problem_id \
-    LEFT JOIN problem p ON p.id = m.problem_id \
-    LEFT JOIN dolos_reference_review rv ON rv.contest_id = m.contest_id \
-      AND rv.problem_id = m.problem_id AND rv.user_id = m.user_id";
+    LEFT JOIN problem p ON p.id = m.problem_id";
+
+pub(crate) const MATCH_REVIEW: &str = "LEFT JOIN dolos_reference_review rv
+    ON rv.contest_id = m.contest_id AND rv.problem_id = m.problem_id AND rv.user_id = m.user_id
+    CROSS JOIN LATERAL (SELECT rv.status IS NOT NULL AND
+      (rv.submission_id, rv.reference_id, rv.revision) <> (m.submission_id, m.reference_id, m.revision)
+      AS versions_changed) evidence";
+
+pub(crate) const MATCH_ORDER: &str = "m.similarity DESC, m.longest DESC, m.id";
 
 pub fn match_where(p: &mut Params, contest_id: i32, q: &MatchQuery) -> String {
-    let c = p.bind(contest_id);
-    let latest = LATEST_RUNS.replace("{c}", &c);
-    let mut clauses = vec![format!("m.run_id IN ({latest})")];
+    let mut clauses = vec![
+        format!("m.contest_id = {}", p.bind(contest_id)),
+        "m.best".into(),
+    ];
     if let Some(problem) = q.problem_id {
         clauses.push(format!("m.problem_id = {}", p.bind(problem)));
     }
     if let Some(user) = q.user_id {
         clauses.push(format!("m.user_id = {}", p.bind(user)));
     }
-    match q.review {
-        None => {}
-        Some(Review::Unreviewed) => clauses.push("rv.status IS NULL".into()),
-        Some(review) => clauses.push(format!("rv.status = {}", p.bind(review.as_str()))),
+    if let Some(review) = q.review {
+        clauses.push(review_filter(p, review));
     }
     if let Some(min) = q.min_similarity {
         clauses.push(format!("m.similarity >= {}", p.bind(min)));
@@ -351,7 +455,7 @@ pub fn list_matches(
     let mut pc = Params::new();
     let where_clause = match_where(&mut pc, contest_id, q);
     let count_sql = format!(
-        "SELECT COUNT(*) AS count FROM dolos_reference_match m {MATCH_JOINS} {where_clause}"
+        "SELECT COUNT(*) AS count FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} {where_clause}"
     );
     let total = host
         .db
@@ -363,8 +467,8 @@ pub fn list_matches(
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let sql = format!(
-        "SELECT {MATCH_COLS} FROM dolos_reference_match m {MATCH_JOINS} {where_clause} \
-         ORDER BY m.similarity DESC, m.longest DESC, m.id LIMIT {} OFFSET {}",
+        "SELECT {MATCH_COLS} FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} {where_clause} \
+         ORDER BY {MATCH_ORDER} LIMIT {} OFFSET {}",
         pp.bind(per_page),
         pp.bind(offset),
     );
@@ -390,13 +494,13 @@ pub fn get_match(
     match_id: i64,
 ) -> Result<Option<MatchDetailRow>, SdkError> {
     let mut p = Params::new();
-    let where_clause = match_where(&mut p, contest_id, &MatchQuery::default());
+    let contest = p.bind(contest_id);
     let sql = format!(
         "SELECT {MATCH_COLS}, m.submission_total, m.reference_total, m.fragments, \
            m.reference_source, s.language AS submission_language, s.files AS submission_files \
-         FROM dolos_reference_match m {MATCH_JOINS} \
+         FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} \
          JOIN submission s ON s.id = m.submission_id \
-         {where_clause} AND m.id = {}",
+         WHERE m.contest_id = {contest} AND m.id = {}",
         p.bind(match_id)
     );
     host.db.query_one_with_args(&sql, &p.into_args())
@@ -417,54 +521,40 @@ pub fn set_reviews(
     }
     let mut p = Params::new();
     let c = p.bind(contest_id);
-    let latest = LATEST_RUNS.replace("{c}", &c);
     let ids = p.bind(serde_json::json!(match_ids));
     let targets = format!(
-        "SELECT m.contest_id, m.problem_id, m.user_id FROM dolos_reference_match m \
-         WHERE m.run_id IN ({latest}) \
+        "SELECT m.contest_id, m.problem_id, m.user_id, m.submission_id, m.reference_id, m.revision
+         FROM dolos_published_match m
+         WHERE m.contest_id = {c} AND m.best
            AND m.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
     );
     let sql = match review {
         Review::Unreviewed => format!(
-            "DELETE FROM dolos_reference_review rv USING ({targets}) t \
-             WHERE rv.contest_id = t.contest_id AND rv.problem_id = t.problem_id \
+            "DELETE FROM dolos_reference_review rv USING ({targets}) t
+             WHERE rv.contest_id = t.contest_id AND rv.problem_id = t.problem_id
                AND rv.user_id = t.user_id"
         ),
         _ => {
             let status = p.bind(review.as_str());
             let by = p.bind(reviewer);
-            // A note left out keeps the one stored.
-            let (note_value, note_update) = match note {
-                Some(n) => {
-                    let n = p.bind(n);
-                    (n.clone(), format!("note = {n},"))
-                }
-                None => ("''".to_string(), String::new()),
-            };
+            let note = p.bind(note);
             format!(
-                "INSERT INTO dolos_reference_review (contest_id, problem_id, user_id, status, \
-                   note, reviewed_by, reviewed_at) \
-                 SELECT t.contest_id, t.problem_id, t.user_id, {status}, {note_value}, {by}::int, \
-                   NOW() FROM ({targets}) t \
-                 ON CONFLICT (contest_id, problem_id, user_id) DO UPDATE SET \
-                   status = EXCLUDED.status, {note_update} reviewed_by = EXCLUDED.reviewed_by, \
-                   reviewed_at = NOW()"
+                "INSERT INTO dolos_reference_review (
+                   contest_id, problem_id, user_id, submission_id, reference_id,
+                   revision, status, note, reviewed_by, reviewed_at
+                 )
+                 SELECT t.contest_id, t.problem_id, t.user_id, t.submission_id,
+                        t.reference_id, t.revision, {status}, COALESCE({note}::text,''), {by}::int, NOW()
+                 FROM ({targets}) t
+                 ON CONFLICT (contest_id, problem_id, user_id) DO UPDATE SET
+                   submission_id = EXCLUDED.submission_id, reference_id = EXCLUDED.reference_id,
+                   revision = EXCLUDED.revision, status = EXCLUDED.status,
+                   note = COALESCE({note}::text, dolos_reference_review.note),
+                   reviewed_by = EXCLUDED.reviewed_by, reviewed_at = NOW()"
             )
         }
     };
-    let args = p.into_args();
-    let changed = host.db.execute_with_args(&sql, &args)?;
-    if review != Review::Unreviewed {
-        return Ok(changed);
-    }
-    #[derive(Deserialize)]
-    struct Reached {
-        n: i64,
-    }
-    let reached: Option<Reached> = host
-        .db
-        .query_one_with_args(&format!("SELECT COUNT(*) AS n FROM ({targets}) t"), &args)?;
-    Ok(reached.map_or(0, |r| u64::try_from(r.n).unwrap_or(0)))
+    crate::store::apply_reviews(host, &sql, &targets, &p.into_args(), review)
 }
 
 #[cfg(test)]
@@ -488,6 +578,10 @@ mod tests {
         let mut nameless = reference("int main() {}");
         nameless.language = " ".into();
         assert!(invalid_reason(&nameless).is_some());
+        for language in ["Java 17", "h", "hpp", "madeup"] {
+            nameless.language = language.into();
+            assert!(invalid_reason(&nameless).is_some(), "{language}");
+        }
         let mut long_label = reference("int main() {}");
         long_label.label = "l".repeat(MAX_LABEL_LEN + 1);
         assert!(invalid_reason(&long_label).is_some());
@@ -505,7 +599,9 @@ mod tests {
                 ..MatchQuery::default()
             },
         );
-        assert!(sql.starts_with("WHERE m.run_id IN (SELECT DISTINCT ON"));
+        assert!(sql.contains("m.contest_id = $1"));
+        assert!(sql.contains("m.best"));
+        assert!(sql.contains("evidence."));
         assert!(sql.contains("rv.status = "));
         assert!(sql.contains("m.reference_label ILIKE"));
     }

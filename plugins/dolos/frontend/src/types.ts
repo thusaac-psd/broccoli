@@ -22,12 +22,26 @@ export interface ProblemStatus {
   has_results: boolean;
   /** Reference solutions the problem holds now. */
   reference_count: number;
-  /** Contestants whose closest reference is flagged in the shown check. */
+  reference_status: RunStatus | null;
+  reference_error: string | null;
+  /** The published comparison, even while another runs. */
+  reference_pass_id: number | null;
+  /** Contestants whose strongest reference match is flagged. */
   reference_flagged: number;
   reference_flagged_unreviewed: number;
 }
 
+export interface ImportOptions {
+  zip_bytes: number;
+  source_bytes: number;
+  expanded_bytes: number;
+  max_files: number;
+  languages: { id: string; name: string; extensions: string[] }[];
+}
+
 export interface Overview {
+  import_options: ImportOptions;
+  reference_flag_threshold: number;
   problems: ProblemStatus[];
   /** Percent. */
   flag_threshold: number;
@@ -48,6 +62,9 @@ export interface Pair {
   right_submission: number;
   left_user: number;
   right_user: number;
+  reviewed_left: number | null;
+  reviewed_right: number | null;
+  versions_changed: boolean;
   left_username: string;
   left_display_name: string | null;
   right_username: string;
@@ -113,7 +130,7 @@ export interface PairFilters {
   minSimilarity?: number;
 }
 
-/** A contestant's closest reference solution in the current results. */
+/** A submission's closest reference solution in the current results. */
 export interface ReferenceMatch {
   id: number;
   problem_id: number;
@@ -127,6 +144,15 @@ export interface ReferenceMatch {
   reference_id: number;
   reference_label: string;
   reference_language: string;
+  reference_revision: number;
+  best: boolean;
+  versions: number;
+  versions_changed: boolean;
+  reviewed_submission_id: number | null;
+  reviewed_reference_id: number | null;
+  reviewed_revision: number | null;
+  submission_share: number;
+  reference_share: number;
   /** 0..1. */
   similarity: number;
   longest: number;
@@ -192,4 +218,43 @@ export interface ReferenceBrief {
   }[];
   /** Languages contestants submitted in, most used first. */
   languages: string[];
+}
+
+interface ProblemRow {
+  id: number;
+  problem_id: number;
+  label: string;
+  title: string;
+  language: string;
+}
+interface Author {
+  username: string;
+  display_name: string | null;
+}
+export interface Attempt extends ProblemRow, Author {
+  elapsed_ms: number;
+  user_id: number;
+  created_at: string;
+  bytes: number;
+  score: number | null;
+  verdict: import('@broccoli/web-sdk/submission').Verdict | null;
+  status: import('@broccoli/web-sdk/submission').SubmissionStatus;
+  match_id: number | null;
+  match_similarity: number | null;
+  previous_id: number | null;
+  attempt: number;
+}
+export interface Passage extends ProblemRow {
+  submission_id: number;
+  first_line: number;
+  last_line: number;
+  length: number;
+  holders: number;
+}
+export interface AnalysisRows {
+  history: Attempt;
+  common: Passage;
+}
+export interface SharedUser extends Author {
+  user_id: number;
 }

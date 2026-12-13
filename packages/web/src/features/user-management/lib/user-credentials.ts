@@ -1,6 +1,5 @@
 import type { CreatedUser } from '@broccoli/web-sdk/auth';
-
-import { downloadCsv, tableCsv } from '../../../lib/csv.ts';
+import { downloadCsv, tableCsv } from '@broccoli/web-sdk/utils';
 
 type Credentials = Pick<CreatedUser, 'username' | 'display_name' | 'password'>;
 

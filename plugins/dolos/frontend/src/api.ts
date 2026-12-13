@@ -1,12 +1,14 @@
 import { usePluginApi } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
+import type { ExportKind, ExportRow } from './lib/csv';
 import {
   matchQueryString,
   type PageParams,
   pairQueryString,
 } from './lib/query';
 import type {
+  AnalysisRows,
   Cluster,
   MatchFilters,
   NewReference,
@@ -21,6 +23,7 @@ import type {
   ReferenceMatchDetail,
   ReferenceSource,
   Review,
+  SharedUser,
 } from './types';
 
 export const PLUGIN_ID = 'dolos';
@@ -30,6 +33,27 @@ export function useSimilarityApi(contestId: number) {
   return useMemo(() => {
     const base = `/api/plugins/${PLUGIN_ID}/contests/${contestId}`;
     return {
+      list: <K extends keyof AnalysisRows>(
+        view: K,
+        filters: PairFilters,
+        page: PageParams,
+      ) =>
+        api.get<Paged<AnalysisRows[K]>>(
+          `${base}/${view}?${pairQueryString(filters, page)}`,
+        ),
+      commonLines: (id: number) =>
+        api.get<{ data: string[] }>(`${base}/common/${id}`).then((r) => r.data),
+      sharedBy: (id: number, page: number) =>
+        api.get<Paged<SharedUser>>(
+          `${base}/common/${id}/users?page=${page}&per_page=12`,
+        ),
+      addArchive: (zip: string) =>
+        api.post<{ data: { added: number; skipped: number } }>(
+          `${base}/references`,
+          { zip },
+        ),
+      editReference: (id: number, input: NewReference) =>
+        api.post(`${base}/references/${id}/edit`, input),
       overview: () =>
         api.get<{ data: Overview }>(`${base}/overview`).then((r) => r.data),
       startRuns: (problemIds?: number[]) =>
@@ -37,6 +61,15 @@ export function useSimilarityApi(contestId: number) {
           `${base}/runs`,
           problemIds ? { problem_ids: problemIds } : {},
         ),
+      createExport: (kind: ExportKind, query: string, ids?: number[]) =>
+        api.post<{ data: { id: string; pages: number; threshold: number } }>(
+          `${base}/exports${query ? '?' + query : ''}`,
+          { kind, ids },
+        ),
+      exportPage: (id: string, page: number) =>
+        api
+          .get<{ data: ExportRow[] }>(`${base}/exports/${id}/${page}`)
+          .then((r) => r.data),
       pairs: (filters: PairFilters, page: PageParams) =>
         api.get<Paged<Pair>>(`${base}/pairs?${pairQueryString(filters, page)}`),
       pair: (pairId: number) =>

@@ -15,6 +15,7 @@ import { useState } from 'react';
 import { keys, useSimilarityApi } from '../api';
 import { settled } from '../lib/settle';
 import type { Overview, ProblemStatus } from '../types';
+import { ReferenceStatus } from './ReferenceStatus';
 
 /** Problems one page shows; contests rarely have more. */
 const PROBLEMS_PER_PAGE = 20;
@@ -40,7 +41,7 @@ export function useStartRuns(contestId: number) {
     } finally {
       setStarting(null);
       void queryClient.invalidateQueries({
-        queryKey: keys.overview(contestId),
+        queryKey: keys.all(contestId),
       });
     }
   };
@@ -205,6 +206,7 @@ function ProblemRow({
         )}
         {checked ? t('dolos.run.recheck') : t('dolos.run.check')}
       </Button>
+      <ReferenceStatus problems={[problem]} />
       {problem.run_status === 'failed' && problem.run_error && (
         <p className="w-full pl-10 text-xs text-destructive">
           {problem.run_error}
