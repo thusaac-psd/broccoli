@@ -43,8 +43,13 @@ pub struct Options {
     /// The share of documents above which a fingerprint is ignored, 0..=1,
     /// once more than [`COMMON_MIN_HOLDERS`] documents hold it.
     pub common_fraction: f64,
-    /// Documents with fewer distinct fingerprints are not compared.
+    /// Documents with fewer distinct fingerprints are short: not compared,
+    /// unless `short_min_similarity` says how alike they must be.
     pub min_distinct: usize,
+    /// When set, a pair with a short document is reported only at or above
+    /// this similarity, 0..=1: near-identical copies of a short program,
+    /// while the many independent solutions that merely look alike stay out.
+    pub short_min_similarity: Option<f64>,
     /// Pairs below this similarity are not reported.
     pub min_similarity: f64,
     /// At most this many pairs are reported, most similar first.
@@ -58,17 +63,54 @@ impl Default for Options {
             window: DEFAULT_WINDOW,
             common_fraction: 1.0,
             min_distinct: MIN_DISTINCT_FINGERPRINTS,
+            short_min_similarity: None,
             min_similarity: 0.3,
             max_pairs: 5000,
         }
     }
 }
 
-/// One submission to compare.
+/// One program to compare: a contestant's submission, or a reference
+/// solution such as one an AI model wrote for the problem.
 #[derive(Debug, Clone)]
 pub struct Document {
     pub grammar: Grammar,
     pub tokens: Vec<Token>,
+    /// A reference is matched against every contestant but never against
+    /// another reference, and it never counts towards how common a
+    /// fingerprint is: ten AI solutions that agree must not make their code
+    /// look like the contest's starter code.
+    pub reference: bool,
+}
+
+impl Document {
+    pub fn submission(grammar: Grammar, tokens: Vec<Token>) -> Self {
+        Self {
+            grammar,
+            tokens,
+            reference: false,
+        }
+    }
+
+    pub fn reference(grammar: Grammar, tokens: Vec<Token>) -> Self {
+        Self {
+            grammar,
+            tokens,
+            reference: true,
+        }
+    }
+}
+
+/// What a check finds: pairs of contestants, and each contestant's closest
+/// reference.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Analysis {
+    /// Pairs of submissions, most similar first.
+    pub pairs: Vec<PairResult>,
+    /// At most one per submission: its most similar reference, with the
+    /// submission on the left and the reference on the right. Most similar
+    /// first.
+    pub reference_matches: Vec<PairResult>,
 }
 
 /// A kept k-gram: its hash and the source span its tokens cover.
@@ -88,7 +130,8 @@ pub struct Fragment {
     pub length: u32,
 }
 
-/// A reported pair, `left < right` as indexes into the analysed documents.
+/// A reported pair, as indexes into the analysed documents: `left < right`
+/// for two submissions, the submission on the left for a reference match.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairResult {
     pub left: usize,
@@ -172,8 +215,9 @@ pub fn fingerprints(tokens: &[Token], kgram: usize, window: usize) -> Vec<Finger
 }
 
 /// Compare every two documents of the same grammar and report the pairs at
-/// or above `options.min_similarity`, most similar first.
-pub fn analyze(documents: &[Document], options: &Options) -> Vec<PairResult> {
+/// or above `options.min_similarity`, most similar first, and each
+/// submission's closest reference at or above it.
+pub fn analyze(documents: &[Document], options: &Options) -> Analysis {
     let prints: Vec<Vec<Fingerprint>> = documents
         .iter()
         .map(|d| fingerprints(&d.tokens, options.kgram, options.window))
@@ -192,42 +236,57 @@ pub fn analyze(documents: &[Document], options: &Options) -> Vec<PairResult> {
         let group = ignored.len();
         ignored.push(compare_group(
             members,
+            documents,
             &prints,
             options,
             group,
             &mut candidates,
         ));
     }
-    candidates.sort_by(|a, b| {
+    let by_similarity = |a: &Candidate, b: &Candidate| {
         b.similarity
             .total_cmp(&a.similarity)
             .then((a.left, a.right).cmp(&(b.left, b.right)))
-    });
+    };
+    let (mut matches, mut candidates): (Vec<Candidate>, Vec<Candidate>) =
+        candidates.into_iter().partition(|c| c.reference);
+    candidates.sort_by(by_similarity);
     candidates.truncate(options.max_pairs);
+    // Each submission keeps only its closest reference: the list answers
+    // "which contestants handed in AI code", once per contestant.
+    matches.sort_by(by_similarity);
+    let mut seen = HashSet::new();
+    matches.retain(|c| seen.insert(c.left));
 
-    let mut results: Vec<PairResult> = candidates
-        .into_iter()
-        .map(|c| {
-            let fragments = fragments(&prints[c.left], &prints[c.right], &ignored[c.group]);
-            PairResult {
-                left: c.left,
-                right: c.right,
-                similarity: c.similarity,
-                longest: fragments.iter().map(|f| f.length).max().unwrap_or(0),
-                overlap: c.overlap,
-                left_total: c.left_total,
-                right_total: c.right_total,
-                fragments,
-            }
-        })
-        .collect();
-    results.sort_by(|a, b| {
-        b.similarity
-            .total_cmp(&a.similarity)
-            .then(b.longest.cmp(&a.longest))
-            .then((a.left, a.right).cmp(&(b.left, b.right)))
-    });
-    results
+    let finish = |candidates: Vec<Candidate>| {
+        let mut results: Vec<PairResult> = candidates
+            .into_iter()
+            .map(|c| {
+                let fragments = fragments(&prints[c.left], &prints[c.right], &ignored[c.group]);
+                PairResult {
+                    left: c.left,
+                    right: c.right,
+                    similarity: c.similarity,
+                    longest: fragments.iter().map(|f| f.length).max().unwrap_or(0),
+                    overlap: c.overlap,
+                    left_total: c.left_total,
+                    right_total: c.right_total,
+                    fragments,
+                }
+            })
+            .collect();
+        results.sort_by(|a, b| {
+            b.similarity
+                .total_cmp(&a.similarity)
+                .then(b.longest.cmp(&a.longest))
+                .then((a.left, a.right).cmp(&(b.left, b.right)))
+        });
+        results
+    };
+    Analysis {
+        pairs: finish(candidates),
+        reference_matches: finish(matches),
+    }
 }
 
 /// A scored pair whose fragments are not computed yet.
@@ -240,6 +299,8 @@ struct Candidate {
     right_total: u32,
     /// The grammar group, whose ignored fingerprints its fragments skip.
     group: usize,
+    /// A submission (left) and a reference (right).
+    reference: bool,
 }
 
 /// What a pair covers on each side: fingerprint occurrences, and the same
@@ -254,6 +315,7 @@ struct Covered {
 /// fingerprints the group ignores as shared code.
 fn compare_group(
     members: &[usize],
+    documents: &[Document],
     prints: &[Vec<Fingerprint>],
     options: &Options,
     group: usize,
@@ -262,37 +324,44 @@ fn compare_group(
     if members.len() < 2 {
         return HashSet::new();
     }
-    // Occurrences of each hash per document.
+    let is_reference: Vec<bool> = members.iter().map(|&d| documents[d].reference).collect();
+    let submissions = is_reference.iter().filter(|r| !**r).count();
+    // Occurrences of each hash per document; how many submissions hold it.
     let mut occurrences: Vec<HashMap<u64, u32>> = Vec::with_capacity(members.len());
     let mut doc_freq: HashMap<u64, u32> = HashMap::new();
-    for &doc in members {
+    for (local, &doc) in members.iter().enumerate() {
         let mut counts: HashMap<u64, u32> = HashMap::new();
         for fp in &prints[doc] {
             *counts.entry(fp.hash).or_default() += 1;
         }
-        for hash in counts.keys() {
-            *doc_freq.entry(*hash).or_default() += 1;
+        if !is_reference[local] {
+            for hash in counts.keys() {
+                *doc_freq.entry(*hash).or_default() += 1;
+            }
         }
         occurrences.push(counts);
     }
-    // Shared code is measured over every document, short ones included.
-    let limit = (options.common_fraction * members.len() as f64).max(COMMON_MIN_HOLDERS as f64);
+    // Shared code is measured over every submission, short ones included.
+    let limit = (options.common_fraction * submissions as f64).max(COMMON_MIN_HOLDERS as f64);
     let ignored: HashSet<u64> = doc_freq
         .iter()
         .filter(|&(_, &n)| f64::from(n) > limit)
         .map(|(h, _)| *h)
         .collect();
-    let compared: Vec<bool> = occurrences
+    let short: Vec<bool> = occurrences
         .iter()
-        .map(|counts| counts.len() >= options.min_distinct)
+        .map(|counts| counts.len() < options.min_distinct)
         .collect();
 
     // A fingerprint counts by how rare it is: ln((n + 1) / holders), with
     // both floored at COMMON_MIN_HOLDERS so that in a small contest, where
     // rarity says nothing, every fingerprint counts the same.
     let floor = COMMON_MIN_HOLDERS as f64;
-    let n = (members.len() as f64).max(floor);
-    let weight = |hash: &u64| ((n + 1.0) / f64::from(doc_freq[hash]).max(floor)).ln();
+    let n = (submissions as f64).max(floor);
+    let weight = |hash: &u64| {
+        let holders = doc_freq.get(hash).copied().unwrap_or(0);
+        ((n + 1.0) / f64::from(holders).max(floor)).ln()
+    };
 
     // Weights are summed in hash order, here and for each pair below, so a
     // pair that covers a whole document scores exactly 1 on every run.
@@ -314,7 +383,7 @@ fn compare_group(
     // a pair covers, on each side, every occurrence of a hash both hold.
     let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
     for (local, counts) in occurrences.iter().enumerate() {
-        if !compared[local] {
+        if short[local] && options.short_min_similarity.is_none() {
             continue;
         }
         for hash in counts.keys() {
@@ -333,6 +402,9 @@ fn compare_group(
         let w = weight(hash);
         for (x, &a) in holders.iter().enumerate() {
             for &b in &holders[x + 1..] {
+                if is_reference[a] && is_reference[b] {
+                    continue;
+                }
                 let (a, b) = if a < b { (a, b) } else { (b, a) };
                 let (on_a, on_b) = (occurrences[a][hash], occurrences[b][hash]);
                 let entry = covered.entry((a, b)).or_default();
@@ -352,11 +424,26 @@ fn compare_group(
         if similarity < options.min_similarity {
             continue;
         }
+        if (short[a] || short[b])
+            && options
+                .short_min_similarity
+                .is_none_or(|floor| similarity < floor)
+        {
+            continue;
+        }
+        let reference = is_reference[a] || is_reference[b];
         let (left, right) = (members[a], members[b]);
-        let (left, right, left_total, right_total) = if left < right {
-            (left, right, totals[a].0, totals[b].0)
+        // A submission and a reference: the submission on the left. Two
+        // submissions: the lower index on the left.
+        let swap = if reference {
+            is_reference[a]
         } else {
+            right < left
+        };
+        let (left, right, left_total, right_total) = if swap {
             (right, left, totals[b].0, totals[a].0)
+        } else {
+            (left, right, totals[a].0, totals[b].0)
         };
         out.push(Candidate {
             left,
@@ -366,6 +453,7 @@ fn compare_group(
             left_total,
             right_total,
             group,
+            reference,
         });
     }
     ignored
@@ -493,10 +581,15 @@ mod tests {
     use crate::engine::tokenize::tokenize;
 
     fn doc(grammar: Grammar, source: &str) -> Document {
-        Document {
-            grammar,
-            tokens: tokenize(grammar, source),
-        }
+        Document::submission(grammar, tokenize(grammar, source))
+    }
+
+    fn reference(grammar: Grammar, source: &str) -> Document {
+        Document::reference(grammar, tokenize(grammar, source))
+    }
+
+    fn pairs_of(documents: &[Document], options: &Options) -> Vec<PairResult> {
+        analyze(documents, options).pairs
     }
 
     const ORIGINAL: &str = r#"
@@ -575,7 +668,7 @@ int main() {
             doc(Grammar::Cpp, DISGUISED),
             doc(Grammar::Cpp, UNRELATED),
         ];
-        let pairs = analyze(
+        let pairs = pairs_of(
             &docs,
             &Options {
                 min_similarity: 0.0,
@@ -634,7 +727,7 @@ double mean_of(const std::vector<int> &xs) {
             doc(Grammar::Cpp, &format!("{OWN_CODE}{ORIGINAL}")),
             doc(Grammar::Cpp, UNRELATED),
         ];
-        let pairs = analyze(
+        let pairs = pairs_of(
             &docs,
             &Options {
                 min_similarity: 0.0,
@@ -655,7 +748,7 @@ double mean_of(const std::vector<int> &xs) {
     fn documents_of_different_grammars_are_never_paired() {
         let docs = vec![doc(Grammar::Cpp, ORIGINAL), doc(Grammar::Java, ORIGINAL)];
         assert!(
-            analyze(
+            pairs_of(
                 &docs,
                 &Options {
                     min_similarity: 0.0,
@@ -677,7 +770,7 @@ double mean_of(const std::vector<int> &xs) {
             max_pairs: 1,
             ..Options::default()
         };
-        let pairs = analyze(&docs, &options);
+        let pairs = pairs_of(&docs, &options);
         assert_eq!(pairs.len(), 1);
         assert_eq!((pairs[0].left, pairs[0].right), (0, 1));
         assert!(!pairs[0].fragments.is_empty());
@@ -687,7 +780,7 @@ double mean_of(const std::vector<int> &xs) {
     #[test]
     fn identical_documents_are_fully_similar() {
         let docs = vec![doc(Grammar::Cpp, ORIGINAL), doc(Grammar::Cpp, ORIGINAL)];
-        let pairs = analyze(&docs, &Options::default());
+        let pairs = pairs_of(&docs, &Options::default());
         assert_eq!(pairs.len(), 1);
         assert!((pairs[0].similarity - 1.0).abs() < 1e-9);
         assert_eq!(pairs[0].left_total, pairs[0].right_total);
@@ -701,7 +794,7 @@ double mean_of(const std::vector<int> &xs) {
             .map(|i| doc(Grammar::Cpp, if i % 2 == 0 { ORIGINAL } else { DISGUISED }))
             .collect();
         docs.extend((0..5).map(|_| doc(Grammar::Cpp, UNRELATED)));
-        let pairs = analyze(&docs, &Options::default());
+        let pairs = pairs_of(&docs, &Options::default());
         let ring = pairs
             .iter()
             .filter(|p| p.left < 7 && p.right < 7 && p.similarity >= 0.75)
@@ -725,7 +818,7 @@ double mean_of(const std::vector<int> &xs) {
                 doc(Grammar::Text, &body)
             })
             .collect();
-        let with = analyze(
+        let with = pairs_of(
             &docs,
             &Options {
                 common_fraction: 1.0,
@@ -734,7 +827,7 @@ double mean_of(const std::vector<int> &xs) {
                 ..Options::default()
             },
         );
-        let without = analyze(
+        let without = pairs_of(
             &docs,
             &Options {
                 common_fraction: 0.5,
@@ -763,11 +856,11 @@ double mean_of(const std::vector<int> &xs) {
             doc(Grammar::Cpp, ORIGINAL),
             doc(Grammar::Cpp, DISGUISED),
         ];
-        let pairs = analyze(&docs, &Options::default());
+        let pairs = pairs_of(&docs, &Options::default());
         assert!(!pairs.iter().any(|p| p.left == 0), "{pairs:?}");
         assert!(pairs.iter().any(|p| (p.left, p.right) == (2, 3)));
 
-        let unguarded = analyze(
+        let unguarded = pairs_of(
             &docs,
             &Options {
                 min_distinct: 0,
@@ -775,6 +868,29 @@ double mean_of(const std::vector<int> &xs) {
             },
         );
         assert!(unguarded.iter().any(|p| (p.left, p.right) == (0, 1)));
+    }
+
+    #[test]
+    fn short_programs_are_reported_only_when_near_identical() {
+        let tiny = "n = int(input())\nvals = list(map(int, input().split()))\nprint(sum(vals) - min(vals))\n";
+        let other = "n = int(input())\nvals = list(map(int, input().split()))\nvals.sort()\nprint(vals[-1] * n - vals[0])\n";
+        let docs = vec![
+            doc(Grammar::Python, tiny),
+            doc(Grammar::Python, tiny),
+            doc(Grammar::Python, other),
+        ];
+        let options = Options {
+            short_min_similarity: Some(0.95),
+            min_similarity: 0.0,
+            ..Options::default()
+        };
+        let pairs = pairs_of(&docs, &options);
+        let copy = pairs
+            .iter()
+            .find(|p| (p.left, p.right) == (0, 1))
+            .expect("the identical short copy is reported");
+        assert!(copy.similarity >= 0.95);
+        assert!(pairs.iter().all(|p| p.similarity >= 0.95), "{pairs:?}");
     }
 
     #[test]
@@ -791,7 +907,7 @@ double mean_of(const std::vector<int> &xs) {
             }
             doc(Grammar::Cpp, &body)
         }));
-        let pairs = analyze(
+        let pairs = pairs_of(
             &docs,
             &Options {
                 common_fraction: 0.2,
@@ -861,6 +977,87 @@ double mean_of(const std::vector<int> &xs) {
     fn short_documents_have_no_fingerprints() {
         let tokens = tokenize(Grammar::Cpp, "int x;");
         assert!(fingerprints(&tokens, DEFAULT_KGRAM, DEFAULT_WINDOW).is_empty());
+    }
+
+    #[test]
+    fn a_submission_that_matches_a_reference_is_reported_against_it() {
+        // An AI wrote ORIGINAL; one contestant handed it in disguised, one
+        // wrote something else. The reference never pairs with itself.
+        let docs = vec![
+            doc(Grammar::Cpp, DISGUISED),
+            doc(Grammar::Cpp, UNRELATED),
+            reference(Grammar::Cpp, ORIGINAL),
+            reference(Grammar::Cpp, ORIGINAL),
+        ];
+        let found = analyze(
+            &docs,
+            &Options {
+                min_distinct: 0,
+                min_similarity: 0.0,
+                ..Options::default()
+            },
+        );
+        assert!(found.pairs.iter().all(|p| p.left < 2 && p.right < 2));
+        let best = &found.reference_matches[0];
+        assert_eq!(best.left, 0, "the submission is on the left");
+        assert_eq!(best.right, 2, "the first of two equal references");
+        assert!(best.similarity > 0.95, "similarity {}", best.similarity);
+        assert!(!best.fragments.is_empty());
+        assert!(
+            found
+                .reference_matches
+                .iter()
+                .filter(|m| m.left == 0)
+                .count()
+                == 1,
+            "one match per submission"
+        );
+        assert!(
+            found
+                .reference_matches
+                .iter()
+                .all(|m| m.left != 1 || m.similarity < 0.3)
+        );
+    }
+
+    #[test]
+    fn references_never_make_code_look_shared() {
+        // Twelve references of the same program next to two contestants who
+        // copied it: were references counted, the program would pass for
+        // starter code and the contestants' pair would vanish.
+        let mut docs = vec![doc(Grammar::Cpp, ORIGINAL), doc(Grammar::Cpp, DISGUISED)];
+        docs.extend((0..12).map(|_| reference(Grammar::Cpp, ORIGINAL)));
+        let found = analyze(
+            &docs,
+            &Options {
+                common_fraction: 0.2,
+                ..Options::default()
+            },
+        );
+        let pair = found
+            .pairs
+            .iter()
+            .find(|p| (p.left, p.right) == (0, 1))
+            .expect("the copy is still reported");
+        assert!(pair.similarity > 0.95);
+        assert_eq!(found.reference_matches.len(), 2);
+    }
+
+    #[test]
+    fn a_reference_in_another_language_is_not_compared() {
+        let docs = vec![
+            doc(Grammar::Cpp, ORIGINAL),
+            reference(Grammar::Python, ORIGINAL),
+        ];
+        let found = analyze(
+            &docs,
+            &Options {
+                min_distinct: 0,
+                min_similarity: 0.0,
+                ..Options::default()
+            },
+        );
+        assert!(found.reference_matches.is_empty());
     }
 
     #[test]

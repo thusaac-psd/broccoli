@@ -269,22 +269,95 @@ fn oriented(pair: &engine::PairResult, subs: &[SubmissionRow], grammar: Grammar)
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct ReferenceRow {
+    id: i64,
+    language: String,
+    label: String,
+    source: String,
+}
+
+/// The problem's reference solutions, oldest first.
+fn load_references(
+    host: &Host,
+    contest_id: i32,
+    problem_id: i32,
+) -> Result<Vec<ReferenceRow>, SdkError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT id, language, label, source FROM dolos_reference \
+         WHERE contest_id = {} AND problem_id = {} ORDER BY id",
+        p.bind(contest_id),
+        p.bind(problem_id),
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
+#[derive(Debug, Serialize)]
+struct ReferenceMatchInsert {
+    grammar: &'static str,
+    submission_id: i32,
+    user_id: i32,
+    reference_id: i64,
+    reference_label: String,
+    reference_language: String,
+    reference_source: String,
+    similarity: f64,
+    longest: u32,
+    overlap: u32,
+    submission_total: u32,
+    reference_total: u32,
+    fragments: Vec<engine::Fragment>,
+}
+
 fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
     let cfg = config::load(host, run.contest_id)?;
     let subs = load_submissions(host, run.contest_id, run.problem_id)?;
-    let mut documents = Vec::with_capacity(subs.len());
+    let references = load_references(host, run.contest_id, run.problem_id)?;
+    let mut documents = Vec::with_capacity(subs.len() + references.len());
     for sub in &subs {
         let grammar = Grammar::for_language(&sub.language);
         let source = joined_source(&sub.files)?;
-        documents.push(Document {
+        documents.push(Document::submission(
             grammar,
-            tokens: engine::tokenize(grammar, &source),
-        });
+            engine::tokenize(grammar, &source),
+        ));
     }
-    let pairs = engine::analyze(&documents, &cfg.engine_options());
-    let rows: Vec<PairInsert> = pairs
+    for reference in &references {
+        let grammar = Grammar::for_language(&reference.language);
+        documents.push(Document::reference(
+            grammar,
+            engine::tokenize(grammar, &reference.source),
+        ));
+    }
+    let analysis = engine::analyze(&documents, &cfg.engine_options());
+    let rows: Vec<PairInsert> = analysis
+        .pairs
         .iter()
         .map(|pair| oriented(pair, &subs, documents[pair.left].grammar))
+        .collect();
+    let matches: Vec<ReferenceMatchInsert> = analysis
+        .reference_matches
+        .iter()
+        .map(|m| {
+            let sub = &subs[m.left];
+            let reference = &references[m.right - subs.len()];
+            ReferenceMatchInsert {
+                grammar: documents[m.left].grammar.as_str(),
+                submission_id: sub.id,
+                user_id: sub.user_id,
+                reference_id: reference.id,
+                reference_label: reference.label.clone(),
+                reference_language: reference.language.clone(),
+                reference_source: reference.source.clone(),
+                similarity: m.similarity,
+                longest: m.longest,
+                overlap: m.overlap,
+                submission_total: m.left_total,
+                reference_total: m.right_total,
+                fragments: m.fragments.clone(),
+            }
+        })
         .collect();
 
     let tx = host.db.begin()?;
@@ -305,6 +378,28 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
         rows = p.bind(serde_json::to_value(&rows)?),
     );
     tx.execute_with_args(&insert, &p.into_args())?;
+    if !matches.is_empty() {
+        let mut p = Params::new();
+        let insert = format!(
+            "INSERT INTO dolos_reference_match (run_id, contest_id, problem_id, grammar, \
+               submission_id, user_id, reference_id, reference_label, reference_language, \
+               reference_source, similarity, longest, overlap, submission_total, \
+               reference_total, fragments) \
+             SELECT {run}, {contest}, {problem}, x.grammar, x.submission_id, x.user_id, \
+               x.reference_id, x.reference_label, x.reference_language, x.reference_source, \
+               x.similarity, x.longest, x.overlap, x.submission_total, x.reference_total, \
+               x.fragments \
+             FROM jsonb_to_recordset({rows}::jsonb) AS x(grammar text, submission_id int, \
+               user_id int, reference_id bigint, reference_label text, reference_language text, \
+               reference_source text, similarity double precision, longest int, overlap int, \
+               submission_total int, reference_total int, fragments jsonb)",
+            run = p.bind(run.id),
+            contest = p.bind(run.contest_id),
+            problem = p.bind(run.problem_id),
+            rows = p.bind(serde_json::to_value(&matches)?),
+        );
+        tx.execute_with_args(&insert, &p.into_args())?;
+    }
     let mut p = Params::new();
     let finish = format!(
         "UPDATE dolos_run SET status = 'done', finished_at = NOW(), submissions = {}, pairs = {} \

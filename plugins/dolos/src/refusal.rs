@@ -13,6 +13,13 @@ broccoli_server_sdk::refusal_codes! {
         ProblemNotInContest = "PROBLEM_NOT_IN_CONTEST",
         /// The contest has no problems to check.
         NothingToCheck = "NOTHING_TO_CHECK",
+        /// The reference does not exist in this contest.
+        ReferenceNotFound = "REFERENCE_NOT_FOUND",
+        /// The reference match does not exist in this contest's current
+        /// results.
+        MatchNotFound = "MATCH_NOT_FOUND",
+        /// A problem would hold more references than a check compares.
+        TooManyReferences = "TOO_MANY_REFERENCES",
     }
 }
 

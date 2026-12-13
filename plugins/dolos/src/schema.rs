@@ -67,6 +67,62 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (contest_id, problem_id, left_user, right_user)
     )
     "#,
+    // A reference solution to a contest problem, such as one an AI model
+    // wrote before the contest. Every check of the problem compares each
+    // contestant with its references.
+    r#"
+    CREATE TABLE IF NOT EXISTS dolos_reference (
+        id          BIGSERIAL PRIMARY KEY,
+        contest_id  INTEGER NOT NULL,
+        problem_id  INTEGER NOT NULL,
+        language    TEXT    NOT NULL,
+        label       TEXT    NOT NULL,
+        source      TEXT    NOT NULL,
+        added_by    INTEGER,
+        added_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    "#,
+    "CREATE INDEX IF NOT EXISTS dolos_reference_problem_idx ON dolos_reference (contest_id, problem_id, id)",
+    // A contestant's closest reference in a run: at most one per contestant
+    // and run. The reference is kept by value, so deleting it later leaves
+    // the match readable until the next check.
+    r#"
+    CREATE TABLE IF NOT EXISTS dolos_reference_match (
+        id               BIGSERIAL PRIMARY KEY,
+        run_id           BIGINT  NOT NULL REFERENCES dolos_run (id) ON DELETE CASCADE,
+        contest_id       INTEGER NOT NULL,
+        problem_id       INTEGER NOT NULL,
+        grammar          TEXT    NOT NULL,
+        submission_id    INTEGER NOT NULL,
+        user_id          INTEGER NOT NULL,
+        reference_id     BIGINT  NOT NULL,
+        reference_label  TEXT    NOT NULL,
+        reference_language TEXT  NOT NULL,
+        reference_source TEXT    NOT NULL,
+        similarity       DOUBLE PRECISION NOT NULL,
+        longest          INTEGER NOT NULL,
+        overlap          INTEGER NOT NULL,
+        submission_total INTEGER NOT NULL,
+        reference_total  INTEGER NOT NULL,
+        fragments        JSONB   NOT NULL DEFAULT '[]'::jsonb
+    )
+    "#,
+    "CREATE INDEX IF NOT EXISTS dolos_reference_match_run_idx ON dolos_reference_match (run_id, similarity DESC)",
+    "CREATE INDEX IF NOT EXISTS dolos_reference_match_user_idx ON dolos_reference_match (contest_id, user_id)",
+    // A reviewer's decision on a contestant's reference match for a problem.
+    // Like pair reviews it outlives runs.
+    r#"
+    CREATE TABLE IF NOT EXISTS dolos_reference_review (
+        contest_id   INTEGER NOT NULL,
+        problem_id   INTEGER NOT NULL,
+        user_id      INTEGER NOT NULL,
+        status       TEXT    NOT NULL,
+        note         TEXT    NOT NULL DEFAULT '',
+        reviewed_by  INTEGER,
+        reviewed_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (contest_id, problem_id, user_id)
+    )
+    "#,
     // Contests whose automatic after-contest check was queued.
     r#"
     CREATE TABLE IF NOT EXISTS dolos_auto (

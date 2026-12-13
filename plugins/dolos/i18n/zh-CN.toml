@@ -135,6 +135,12 @@
 'config.dolos.similarity.common_code_percent.title' = '公共代码比例'
 'config.dolos.similarity.common_code_percent.description' = '超过该比例、且超过 10 份提交中都出现的代码（如题目给的模板、常见代码模板）不计入相似度。设为 100 即关闭。'
 'config.dolos.similarity.common_code_percent.unit' = '%'
+'config.dolos.similarity.short_lines.title' = '短程序行数'
+'config.dolos.similarity.short_lines.description' = '少于约该行数的程序视为短程序。简单题大多数选手写出的短程序都差不多，相似并不代表抄袭。设为 0 则不区分短程序。'
+'config.dolos.similarity.short_lines.unit' = '行'
+'config.dolos.similarity.short_flag_threshold.title' = '短程序可疑阈值'
+'config.dolos.similarity.short_flag_threshold.description' = '含短程序的代码对，相似度达到该值才保留。设为 0 则短程序不参与查重。'
+'config.dolos.similarity.short_flag_threshold.unit' = '%'
 
 # Refusals
 'dolos.apiError.INVALID_REQUEST_BODY' = '请求无效。'
@@ -144,3 +150,6 @@
 'dolos.apiError.NOTHING_TO_CHECK' = '本场比赛没有题目。'
 'dolos.apiError.INVALID_PATH_PARAMETER' = '链接无效。'
 'dolos.apiError.SIGN_IN_REQUIRED' = '请先登录。'
+'dolos.apiError.REFERENCE_NOT_FOUND' = '该参考解已被删除。'
+'dolos.apiError.MATCH_NOT_FOUND' = '该匹配已不在结果中。'
+'dolos.apiError.TOO_MANY_REFERENCES' = '每道题最多 200 份参考解。'

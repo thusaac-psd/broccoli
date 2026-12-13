@@ -10,9 +10,10 @@ zh-CN = "i18n/zh-CN.toml"
 entry = "dolos_plugin.wasm"
 permissions = ["logger", "sql", "config:read", "timer"]
 
-# Compares contestants' source code, so its SQL reads submission.files.
+# Compares contestants' source code, so its SQL reads submission.files; hands
+# problem statements to the reference generator, so it reads problem.content.
 [server.sql]
-read = ["submission.files"]
+read = ["problem.content", "submission.files"]
 
 # Runs queued checks and the periodic sweep (lost runs, after-contest checks).
 [[server.timers]]
@@ -61,6 +62,64 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_review"
 
+# Reference solutions, such as ones AI models wrote for the problems, and
+# each contestant's closest one.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/reference-brief"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_reference_brief"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/references"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_list_references"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/references/{reference_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_get_reference"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/references"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_add_references"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/references/delete"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_delete_references"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/reference-matches"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_list_matches"
+
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/reference-matches/{match_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_get_match"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/reference-reviews"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_review_matches"
+
 # -- Configuration --
 [config.similarity]
 title = "Similarity check"
@@ -97,6 +156,24 @@ title = "Ignore shared code above"
 description = "Code found in more than this share of submissions, and in more than 10 of them, is ignored, like starter code or a common template. 100 turns this off."
 default = 20
 min = 1
+max = 100
+unit = "%"
+
+[config.similarity.properties.short_lines]
+type = "integer"
+title = "Short programs"
+description = "Programs shorter than about this many lines are short. On an easy problem most contestants write the same short program, so short programs look alike without being copied. 0 makes no program short."
+default = 17
+min = 0
+max = 200
+unit = "lines"
+
+[config.similarity.properties.short_flag_threshold]
+type = "integer"
+title = "Flag short programs at"
+description = "Pairs with a short program are kept only at or above this similarity. 0 leaves short programs out of the check."
+default = 0
+min = 0
 max = 100
 unit = "%"
 

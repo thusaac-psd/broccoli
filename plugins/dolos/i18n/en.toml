@@ -135,6 +135,12 @@
 'config.dolos.similarity.common_code_percent.title' = 'Ignore shared code above'
 'config.dolos.similarity.common_code_percent.description' = 'Code found in more than this share of submissions, and in more than 10 of them, is ignored, like starter code or a common template. 100 turns this off.'
 'config.dolos.similarity.common_code_percent.unit' = '%'
+'config.dolos.similarity.short_lines.title' = 'Short programs'
+'config.dolos.similarity.short_lines.description' = 'Programs shorter than about this many lines are short. On an easy problem most contestants write the same short program, so short programs look alike without being copied. 0 makes no program short.'
+'config.dolos.similarity.short_lines.unit' = 'lines'
+'config.dolos.similarity.short_flag_threshold.title' = 'Flag short programs at'
+'config.dolos.similarity.short_flag_threshold.description' = 'Pairs with a short program are kept only at or above this similarity. 0 leaves short programs out of the check.'
+'config.dolos.similarity.short_flag_threshold.unit' = '%'
 
 # Refusals
 'dolos.apiError.INVALID_REQUEST_BODY' = 'Invalid request.'
@@ -144,3 +150,6 @@
 'dolos.apiError.NOTHING_TO_CHECK' = 'The contest has no problems.'
 'dolos.apiError.INVALID_PATH_PARAMETER' = 'Invalid link.'
 'dolos.apiError.SIGN_IN_REQUIRED' = 'Sign in first.'
+'dolos.apiError.REFERENCE_NOT_FOUND' = 'This reference is gone.'
+'dolos.apiError.MATCH_NOT_FOUND' = 'This match is gone.'
+'dolos.apiError.TOO_MANY_REFERENCES' = 'A problem holds at most 200 references.'

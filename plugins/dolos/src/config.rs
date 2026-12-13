@@ -17,6 +17,12 @@ pub struct SimilarityConfig {
     pub min_similarity: u32,
     /// Code shared by more than this percent of submissions is boilerplate.
     pub common_code_percent: u32,
+    /// Programs shorter than about this many lines are short: one obvious
+    /// solution, so alike without being copied. 0 makes none short.
+    pub short_lines: u32,
+    /// Pairs with a short program are kept only at or above this similarity,
+    /// in percent; 0 leaves short programs out of the check.
+    pub short_flag_threshold: u32,
 }
 
 /// The contest's config, or the plugin-wide one while the contest stores
@@ -39,7 +45,33 @@ impl SimilarityConfig {
         crate::engine::Options {
             common_fraction: f64::from(self.common_code_percent.clamp(1, 100)) / 100.0,
             min_similarity: f64::from(self.min_similarity.min(100)) / 100.0,
+            min_distinct: min_distinct_for_lines(self.short_lines),
+            short_min_similarity: (self.short_flag_threshold > 0)
+                .then(|| f64::from(self.short_flag_threshold.min(100)) / 100.0),
             ..crate::engine::Options::default()
         }
+    }
+}
+
+/// The distinct fingerprints a program of about `lines` non-blank lines
+/// has: [`crate::engine::analyze::MIN_DISTINCT_FINGERPRINTS`] for 17, the
+/// ratio measured on contest solutions.
+pub fn min_distinct_for_lines(lines: u32) -> usize {
+    let per_17 = crate::engine::analyze::MIN_DISTINCT_FINGERPRINTS as u64;
+    (u64::from(lines) * per_17).div_ceil(17) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_cutoff_is_the_engines() {
+        assert_eq!(
+            min_distinct_for_lines(17),
+            crate::engine::analyze::MIN_DISTINCT_FINGERPRINTS
+        );
+        assert_eq!(min_distinct_for_lines(0), 0);
+        assert_eq!(min_distinct_for_lines(10), 15);
     }
 }

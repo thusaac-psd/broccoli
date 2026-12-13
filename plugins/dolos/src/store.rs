@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine;
 
 /// The newest finished run of each problem of the contest bound at `$c`.
-const LATEST_RUNS: &str = "SELECT DISTINCT ON (problem_id) id FROM dolos_run \
+pub const LATEST_RUNS: &str = "SELECT DISTINCT ON (problem_id) id FROM dolos_run \
      WHERE contest_id = {c} AND status = 'done' ORDER BY problem_id, id DESC";
 
 /// A reviewer's decision on a pair.
@@ -67,6 +67,12 @@ pub struct ProblemStatus {
     /// Whether a finished run's pairs are shown, even when a newer check
     /// failed.
     pub has_results: bool,
+    /// Reference solutions the problem holds now.
+    pub reference_count: i64,
+    /// Contestants whose closest reference in the shown run is at or above
+    /// the flag threshold.
+    pub reference_flagged: i64,
+    pub reference_flagged_unreviewed: i64,
 }
 
 /// Every problem of the contest with its newest run, finished or not.
@@ -90,7 +96,18 @@ pub fn problem_statuses(
            FROM dolos_pair pr JOIN shown s ON s.id = pr.run_id \
            LEFT JOIN dolos_review rv ON rv.contest_id = pr.contest_id AND rv.problem_id = pr.problem_id \
              AND rv.left_user = pr.left_user AND rv.right_user = pr.right_user \
-           GROUP BY pr.problem_id) \
+           GROUP BY pr.problem_id), \
+         ref_counts AS ( \
+           SELECT m.problem_id, \
+             COUNT(*) FILTER (WHERE m.similarity >= {f}) AS reference_flagged, \
+             COUNT(*) FILTER (WHERE m.similarity >= {f} AND rr.status IS NULL) \
+               AS reference_flagged_unreviewed \
+           FROM dolos_reference_match m JOIN shown s ON s.id = m.run_id \
+           LEFT JOIN dolos_reference_review rr ON rr.contest_id = m.contest_id \
+             AND rr.problem_id = m.problem_id AND rr.user_id = m.user_id \
+           GROUP BY m.problem_id), \
+         refs AS (SELECT problem_id, COUNT(*) AS n FROM dolos_reference \
+                  WHERE contest_id = {c} GROUP BY problem_id) \
          SELECT cp.problem_id, cp.label, p.title, \
            d.id AS run_id, d.status AS run_status, d.trigger AS run_trigger, d.error AS run_error, \
            to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS run_created_at, \
@@ -100,7 +117,10 @@ pub fn problem_statuses(
            COALESCE(n.confirmed, 0) AS confirmed, \
            COALESCE(w.status IN ('queued', 'running'), false) AS pending, \
            EXISTS (SELECT 1 FROM shown s JOIN dolos_run sr ON sr.id = s.id \
-                   WHERE sr.problem_id = cp.problem_id) AS has_results \
+                   WHERE sr.problem_id = cp.problem_id) AS has_results, \
+           COALESCE(rf.n, 0) AS reference_count, \
+           COALESCE(rc.reference_flagged, 0) AS reference_flagged, \
+           COALESCE(rc.reference_flagged_unreviewed, 0) AS reference_flagged_unreviewed \
          FROM contest_problem cp JOIN problem p ON p.id = cp.problem_id \
          LEFT JOIN newest w ON w.problem_id = cp.problem_id \
          LEFT JOIN LATERAL (SELECT r.* FROM dolos_run r WHERE r.contest_id = cp.contest_id \
@@ -108,6 +128,8 @@ pub fn problem_statuses(
              AND (r.status IN ('done', 'failed') OR r.id = w.id) ORDER BY \
              (r.status = 'done' OR r.status = 'failed') DESC, r.id DESC LIMIT 1) d ON true \
          LEFT JOIN counts n ON n.problem_id = cp.problem_id \
+         LEFT JOIN ref_counts rc ON rc.problem_id = cp.problem_id \
+         LEFT JOIN refs rf ON rf.problem_id = cp.problem_id \
          WHERE cp.contest_id = {c} ORDER BY cp.position, cp.problem_id",
         f = p.bind(flag_fraction),
     );
