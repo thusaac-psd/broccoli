@@ -16,6 +16,8 @@ export interface DiffNavigator {
 }
 
 interface SourceDiffEditorProps {
+  /** Names the file on show; a new one scrolls the diff back to the top. */
+  fileKey: string;
   original: string;
   modified: string;
   originalLanguage: string;
@@ -31,6 +33,7 @@ interface SourceDiffEditorProps {
 
 /** A read-only Monaco diff of two source files. */
 export function SourceDiffEditor({
+  fileKey,
   original,
   modified,
   originalLanguage,
@@ -50,7 +53,36 @@ export function SourceDiffEditor({
   const onNavigatorRef = useRef(onNavigator);
   onNavigatorRef.current = onNavigator;
 
-  useEffect(() => () => onNavigatorRef.current(null), []);
+  useEffect(
+    () => () => {
+      onNavigatorRef.current(null);
+      // The library disposes its models before the diff widget when it
+      // unmounts, and Monaco throws "TextModel got disposed before
+      // DiffEditorWidget model got reset". It keeps them instead
+      // (keepCurrent*Model below), and they are let go here: reset the
+      // widget first, then dispose them. This cleanup runs before the
+      // library's own, so the widget is still alive to reset.
+      const diffEditor = editorRef.current;
+      editorRef.current = null;
+      const models = diffEditor?.getModel();
+      diffEditor?.setModel(null);
+      models?.original.dispose();
+      models?.modified.dispose();
+    },
+    [],
+  );
+
+  // A new file reuses the editor and its models, so its view would start
+  // where the last file's was scrolled to.
+  const firstFile = useRef(true);
+  useEffect(() => {
+    if (firstFile.current) {
+      firstFile.current = false;
+      return;
+    }
+    editorRef.current?.getModifiedEditor().setScrollTop(0);
+    editorRef.current?.getOriginalEditor().setScrollTop(0);
+  }, [fileKey]);
 
   return (
     <DiffEditor
@@ -60,6 +92,8 @@ export function SourceDiffEditor({
       originalLanguage={originalLanguage}
       modifiedLanguage={modifiedLanguage}
       theme={dark ? 'vs-dark' : 'vs'}
+      keepCurrentOriginalModel
+      keepCurrentModifiedModel
       onMount={(diffEditor) => {
         editorRef.current = diffEditor;
         const report = () => {

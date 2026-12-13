@@ -451,7 +451,7 @@ function ComparePair({
               fallback={<Skeleton className="h-full w-full rounded-none" />}
             >
               <SourceDiffEditor
-                key={file.filename}
+                fileKey={file.filename}
                 original={file.left ?? ''}
                 modified={file.right ?? ''}
                 originalLanguage={monacoLanguage(leftData.language)}
