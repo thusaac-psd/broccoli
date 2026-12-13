@@ -52,30 +52,40 @@ sidebar_position: 6
 
 ### 生成参考解
 
-生成参考解需要通过互联网调用 AI 模型，所以要在能上网的电脑上运行，而不是在比赛服务器上。
+生成参考解需要通过互联网调用 AI 模型，所以要在能上网、装有 Node.js 22 和 pnpm 的电脑上运行，而不是在比赛服务器上。在代码查重页面打开 **AI 参考解**，选择 **用 AI 生成**。对话框分三步说明，并给出本场比赛可直接复制的命令，分 macOS / Linux 和 Windows 两种。
 
-1. 在代码查重页面打开 **AI 参考解**，选择 **导出题目（供生成脚本使用）**，下载包含本场题目和题面的 JSON 文件。
-2. 在一台有 Broccoli 源码并能上网的电脑上，对该文件运行生成脚本。
+1. 选择 **导出题目（供生成脚本使用）**，下载包含本场题目和题面的 JSON 文件。
+2. 运行命令。有哪个 AI 的 API 密钥就设置哪个，脚本会调用所有设置了密钥的 AI，其余跳过。
 
    ```bash
-   pnpm install
-   ant auth login   # or set ANTHROPIC_API_KEY
+   export ANTHROPIC_API_KEY=...
+   export DEEPSEEK_API_KEY=...
    pnpm --filter @broccoli/dolos-reference-generator generate -- \
-     --problems contest-12-problems.json --out claude.json
+     --problems ~/Downloads/contest-12-problems.json \
+     --pdf ~/Downloads/statements.pdf --pdf-password "PASSWORD" \
+     --out ~/Downloads/contest-12-references.json
    ```
 
-   脚本会按选手常见的提问方式，为每道题在选手最常用的两种语言下各写三份代码。选手能用到哪些 AI 工具，就分别运行一次。任何兼容 OpenAI 接口的工具都可以，例如 DeepSeek。
+   脚本按选手常见的提问方式，在选手最常用的两种语言下，为每道题、每个 AI 各写三份代码。
+3. 回到 **AI 参考解**，选择 **上传**，选中生成的文件，然后重新查重。
 
-   ```bash
-   OPENAI_API_KEY=... pnpm --filter @broccoli/dolos-reference-generator generate -- \
-     --provider openai --base-url https://api.deepseek.com --model deepseek-chat \
-     --problems contest-12-problems.json --out deepseek.json
-   ```
+| AI | 密钥变量 |
+| --- | --- |
+| Claude | `ANTHROPIC_API_KEY` |
+| ChatGPT | `OPENAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| 通义千问 | `DASHSCOPE_API_KEY` |
+| Kimi | `MOONSHOT_API_KEY` |
+| 智谱 GLM | `ZHIPU_API_KEY` |
+| Gemini | `GEMINI_API_KEY` |
 
-3. 回到 **AI 参考解**，选择 **上传**，选中生成的文件。
-4. 重新查重。
+使用的模型和接口地址写在生成脚本目录下的 `providers.json` 中。要换模型，或添加其他兼容 OpenAI 接口的 AI，修改这个文件即可。
 
-要手动添加一份代码（例如自己向聊天机器人要的代码），选择 **添加** 并粘贴。每道题最多 200 份参考解。
+题面在平台上只写着“见 PDF”时，脚本会从 `--pdf` 传入的 PDF 中按题目名称找到各题题面，并打印每道题题面的来源。想在花钱之前先检查题面，可以把 `--out` 换成 `--write-statements statements.json` 运行，脚本会把各题题面写入该文件，改好后用 `--statements statements.json` 传回。
+
+同一份代码重复上传只会添加一次，所以重新运行或再次上传都不会产生重复。每道题最多 200 份参考解。
+
+要手动添加代码（例如自己向聊天机器人要的代码），选择 **添加**，可以粘贴一份代码，也可以选择代码文件，语言按扩展名识别。
 
 ### 复核匹配
 

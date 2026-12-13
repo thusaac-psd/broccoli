@@ -83,38 +83,57 @@ with them.
 
 ### Write the references
 
-Writing references calls an AI model over the internet, so it runs on a
-computer with internet access, not on the contest server.
+Writing references calls AI models over the internet, so it runs on a computer
+with internet access, Node.js 22 and pnpm, not on the contest server. On the
+similarity page, open **AI references** and choose **Generate with AI**. The
+dialog walks through three steps and shows the commands for this contest, ready
+to copy for macOS, Linux or Windows.
 
-1. On the similarity page, open **AI references** and choose **Problems for
-   the generator**. This downloads the contest's problems and statements as a
-   JSON file.
-2. On a computer with the Broccoli source and internet access, run the
-   generator on that file.
+1. Choose **Problems for the generator**. This downloads the contest's problems
+   and statements as a JSON file.
+2. Run the commands. Set the API key of each AI you have. The generator asks
+   every AI whose key is set and skips the rest.
 
    ```bash
-   pnpm install
-   ant auth login   # or set ANTHROPIC_API_KEY
+   export ANTHROPIC_API_KEY=...
+   export DEEPSEEK_API_KEY=...
    pnpm --filter @broccoli/dolos-reference-generator generate -- \
-     --problems contest-12-problems.json --out claude.json
+     --problems ~/Downloads/contest-12-problems.json \
+     --pdf ~/Downloads/statements.pdf --pdf-password "PASSWORD" \
+     --out ~/Downloads/contest-12-references.json
    ```
 
-   It writes three solutions per problem in each of the two languages
-   contestants used most, asking the way contestants would. Run it again for
-   each AI tool your contestants can reach. Any tool with an OpenAI compatible
-   API works, DeepSeek for example.
+   It writes three solutions per problem, AI and language, in the two
+   languages contestants used most, asking the way contestants would.
+3. Back on **AI references**, choose **Upload** and pick the file. Then check
+   the problems again.
 
-   ```bash
-   OPENAI_API_KEY=... pnpm --filter @broccoli/dolos-reference-generator generate -- \
-     --provider openai --base-url https://api.deepseek.com --model deepseek-chat \
-     --problems contest-12-problems.json --out deepseek.json
-   ```
+| AI | Key |
+| --- | --- |
+| Claude | `ANTHROPIC_API_KEY` |
+| ChatGPT | `OPENAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Qwen | `DASHSCOPE_API_KEY` |
+| Kimi | `MOONSHOT_API_KEY` |
+| GLM | `ZHIPU_API_KEY` |
+| Gemini | `GEMINI_API_KEY` |
 
-3. Back on **AI references**, choose **Upload** and pick the files.
-4. Check the problems again.
+The models and addresses come from `providers.json` in the generator's folder.
+Edit it to change a model or add another AI with an OpenAI compatible API.
 
-To add one solution by hand, such as one you asked a chatbot for, choose
-**Add** and paste it. A problem holds up to 200 references.
+When a problem's statement on the platform only points to a PDF, the generator
+takes the statement from the PDF you pass with `--pdf`, finding each problem
+by its title. It prints where each statement came from. To check them before
+spending anything, run it with `--write-statements statements.json` instead of
+`--out`. That writes each problem's statement to a file you can correct and
+pass back with `--statements statements.json`.
+
+Uploading the same solution twice adds it once, so a rerun or a second upload
+is safe. A problem holds up to 200 references.
+
+To add solutions by hand, such as ones you asked a chatbot for, choose **Add**.
+Paste one solution, or choose code files. Each file's language comes from its
+extension.
 
 ### Review the matches
 
