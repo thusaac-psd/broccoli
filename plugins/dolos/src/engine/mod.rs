@@ -6,6 +6,7 @@
 pub mod analyze;
 pub mod coverage;
 pub mod expand;
+pub mod signals;
 pub mod tokenize;
 
 pub use analyze::{Document, Fragment, Options, PairResult, analyze, clusters};
