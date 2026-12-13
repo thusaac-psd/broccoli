@@ -210,10 +210,9 @@ pub struct Shared {
     pub length: u32,
 }
 
-/// How many of a problem's strongest pairs describe its field.
+/// How many of a problem's strongest pairs describe its field. A problem
+/// with fewer pairs has no tail to fit: its strongest pairs are all of them.
 pub const FIELD_PAIRS: usize = 200;
-/// Fewer pairs than this say too little about the field to fit it.
-const FIELD_MIN_PAIRS: usize = 20;
 
 /// The strongest similarity of each pair of contestants, bounded to the
 /// [`FIELD_PAIRS`] highest.
@@ -254,7 +253,7 @@ impl Field {
 /// fall-off is taken from their median, which a few copied pairs at the top
 /// do not move. `None` when the pairs are too few, or too alike, to fit.
 pub fn chance_threshold(field: &[f64], expected: f64) -> Option<f64> {
-    if field.len() < FIELD_MIN_PAIRS {
+    if field.len() < FIELD_PAIRS {
         return None;
     }
     let base = *field.last()?;
@@ -861,7 +860,7 @@ double mean_of(const std::vector<int> &xs) {
         assert_eq!(chance_threshold(&copied, 1.0), Some(one));
 
         // Too few pairs, or pairs all alike, give no threshold.
-        assert_eq!(chance_threshold(&field[..19], 1.0), None);
+        assert_eq!(chance_threshold(&field[..199], 1.0), None);
         assert_eq!(chance_threshold(&[1.0; 200], 1.0), None);
     }
 

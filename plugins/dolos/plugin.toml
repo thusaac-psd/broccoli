@@ -184,7 +184,7 @@ default = true
 [config.similarity.properties.flag_per_problem]
 type = "boolean"
 title = "Set the flag threshold per problem"
-description = "Flags the pairs that stand out from a problem's own field: the similarity unrelated programs for that problem reach about once by chance. A problem with fewer than 20 comparable pairs uses the fixed threshold."
+description = "Flags the pairs that stand out from a problem's own field: the similarity unrelated programs for that problem reach about once by chance. It is never above 90%. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold."
 default = true
 
 [config.similarity.properties.flag_threshold]

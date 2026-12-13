@@ -153,7 +153,7 @@ function ProblemRow({
         onClick={onPick}
         disabled={!checked}
         title={checked ? t('dolos.problems.filterTo') : undefined}
-        className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+        className="flex min-w-48 flex-1 items-center gap-3 text-left disabled:cursor-default"
       >
         <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md border border-border bg-muted px-1.5 font-mono text-xs font-semibold">
           {problem.label}
@@ -184,11 +184,9 @@ function ProblemRow({
           )}
           {problem.flag_own && problem.flag_at != null && (
             <span className="text-muted-foreground">
-              {problem.flag_at > 1
-                ? t('dolos.problems.flagNone')
-                : t('dolos.problems.flagFrom', {
-                    percent: Math.round(problem.flag_at * 100),
-                  })}
+              {t('dolos.problems.flagFrom', {
+                percent: Math.round(problem.flag_at * 100),
+              })}
             </span>
           )}
           {problem.confirmed > 0 && (

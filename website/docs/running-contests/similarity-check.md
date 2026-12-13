@@ -203,7 +203,7 @@ set them for the whole server or for one contest, as described in
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Check after the contest ends | on | checks every problem once the contest ends |
-| Set the flag threshold per problem | on | each problem's pairs are flagged from the similarity that unrelated programs for that problem reach about once by chance, worked out from its 200 most similar pairs. A problem with one natural solution gets a high threshold and a problem with many gets a low one. The problem list shows each threshold. A problem with fewer than 20 comparable pairs uses the fixed threshold |
+| Set the flag threshold per problem | on | each problem's pairs are flagged from the similarity that unrelated programs for that problem reach about once by chance, worked out from its 200 most similar pairs. A problem with one natural solution gets a high threshold and a problem with many gets a low one. The problem list shows each threshold. It is never above 90%, so a near-identical pair is always flagged. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold |
 | Fixed flag threshold | 65% | pairs at least this similar are flagged for review where a problem has no threshold of its own, or when the setting above is off |
 | Flag reference matches at | 65% | flags a contestant’s strongest AI reference match for each problem |
 | Keep pairs from | 30% | pairs and reference matches below this similarity are discarded |

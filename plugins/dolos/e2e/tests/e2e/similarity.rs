@@ -380,7 +380,7 @@ async fn a_problem_is_flagged_from_its_own_threshold() {
     app.post_with_token(&format!("{url}/runs"), &json!({}), &s.admin)
         .await;
 
-    // Four contestants give too few pairs to fit: the fixed threshold.
+    // Four contestants give no tail to fit: the fixed threshold.
     let overview = checks_finished(&app, s.contest_id, &s.admin).await;
     assert_eq!(overview["flag_per_problem"], true, "{overview}");
     let problem = &overview["problems"][0];
@@ -399,12 +399,17 @@ async fn a_problem_is_flagged_from_its_own_threshold() {
     }
     assert_eq!(flagged(&app, &s).await, 1);
 
-    // A threshold no pair reaches flags nothing, in the counts, the list
-    // and the groups alike.
-    sql(&app, "UPDATE plugin_dolos.dolos_run SET chance_at = 1.5").await;
+    // A threshold between the copy and the rest flags nothing, in the
+    // counts, the list and the groups alike.
+    sql(
+        &app,
+        "UPDATE plugin_dolos.dolos_pair SET similarity = 0.7 WHERE similarity > 0.65",
+    )
+    .await;
+    sql(&app, "UPDATE plugin_dolos.dolos_run SET chance_at = 0.8").await;
     let overview = checks_finished(&app, s.contest_id, &s.admin).await;
     let problem = &overview["problems"][0];
-    assert_eq!(problem["flag_at"], 1.5, "{overview}");
+    assert_eq!(problem["flag_at"], 0.8, "{overview}");
     assert_eq!(problem["flag_own"], true);
     assert_eq!(problem["flagged"], 0);
     assert_eq!(flagged(&app, &s).await, 0);
@@ -417,6 +422,11 @@ async fn a_problem_is_flagged_from_its_own_threshold() {
         "{}",
         groups.text
     );
+
+    // A problem whose programs are all alike still flags a near-copy.
+    sql(&app, "UPDATE plugin_dolos.dolos_run SET chance_at = 1.5").await;
+    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(overview["problems"][0]["flag_at"], 0.9, "{overview}");
 
     // A threshold below what the check kept is that floor: every kept pair.
     sql(&app, "UPDATE plugin_dolos.dolos_run SET chance_at = 0.1").await;

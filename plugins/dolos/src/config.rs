@@ -42,6 +42,9 @@ pub fn load(host: &Host, contest_id: i32) -> Result<SimilarityConfig, SdkError> 
     }
 }
 
+/// A near-identical pair is flagged however alike a problem's programs are.
+pub const OWN_MAX: f64 = 0.9;
+
 /// How a contest flags pairs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Flagging {
@@ -53,13 +56,15 @@ pub struct Flagging {
 impl Flagging {
     /// The SQL for the similarity a run's pairs are flagged from, 0..=1,
     /// given the alias of its `dolos_run` row. A run's own threshold is
-    /// never below the similarity it kept pairs from.
+    /// never below the similarity it kept pairs from, and never above
+    /// [`OWN_MAX`].
     pub fn sql(&self, run: &str) -> String {
         let fixed = format!("{:.4}::float8", self.fixed);
         if self.per_problem {
             format!(
                 "CASE WHEN {run}.chance_at IS NULL THEN {fixed} \
-                 ELSE GREATEST({run}.chance_at, COALESCE({run}.min_similarity, 0)) END"
+                 ELSE LEAST(GREATEST({run}.chance_at, COALESCE({run}.min_similarity, 0)), \
+                 {OWN_MAX:.2}) END"
             )
         } else {
             fixed
