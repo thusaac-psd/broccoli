@@ -158,7 +158,7 @@ export function BatchOutcome({ result }: { result: BatchResult }) {
     <div className="space-y-3">
       <BatchCounts result={result} />
       {result.changes.length > 0 && (
-        <div className="overflow-hidden rounded-md border">
+        <div className="overflow-hidden rounded-md border [&_nav]:mt-0 [&_nav]:border-t [&_nav]:px-3 [&_nav]:py-2">
           <div className="border-b bg-muted/40 px-3 py-2 text-sm font-semibold">
             {result.applied
               ? t('admin.batch.changed')
@@ -208,7 +208,7 @@ export function BatchOutcome({ result }: { result: BatchResult }) {
         </div>
       )}
       {result.kept.length > 0 && (
-        <div className="overflow-hidden rounded-md border">
+        <div className="overflow-hidden rounded-md border [&_nav]:mt-0 [&_nav]:border-t [&_nav]:px-3 [&_nav]:py-2">
           <div className="border-b bg-muted/40 px-3 py-2 text-sm font-semibold">
             {t('admin.batch.keptTitle')}
           </div>
