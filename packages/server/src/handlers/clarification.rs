@@ -59,10 +59,16 @@ use crate::utils::rate_limit;
 use crate::utils::soft_delete::{SoftDeletable, find_active_child};
 use crate::visibility::{Action, Resource, ResourceScope, Subject, VisibilityKernel};
 
+/// An account's username and its display name (a contestant's team name).
+struct Names {
+    username: String,
+    display_name: String,
+}
+
 async fn resolve_usernames(
     db: &DatabaseConnection,
     user_ids: &HashSet<i32>,
-) -> Result<HashMap<i32, String>, AppError> {
+) -> Result<HashMap<i32, Names>, AppError> {
     if user_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -72,7 +78,16 @@ async fn resolve_usernames(
         .all(db)
         .await?;
 
-    Ok(users.into_iter().map(|u| (u.id, u.username)).collect())
+    Ok(users
+        .into_iter()
+        .map(|u| {
+            let names = Names {
+                username: u.username,
+                display_name: u.display_name,
+            };
+            (u.id, names)
+        })
+        .collect())
 }
 
 /// `problem_id` is one of contest `contest_id`'s problems: a clarification
@@ -162,9 +177,10 @@ async fn render_threads(
             let name_of = |uid: i32| {
                 user_map
                     .get(&uid)
-                    .cloned()
-                    .unwrap_or_else(|| "[Deleted]".into())
+                    .map_or_else(|| "[Deleted]".into(), |n| n.username.clone())
             };
+            let display_name_of = |uid: i32| user_map.get(&uid).map(|n| n.display_name.clone());
+            let username_of = |uid: i32| user_map.get(&uid).map(|n| n.username.clone());
             // A question answered for everyone does not say who asked it, as
             // on DOMjudge, Kattis and Codeforces: another contestant sees no
             // field that names the asker. The asker and staff see it.
@@ -176,13 +192,15 @@ async fn render_threads(
             let shown = |uid: i32| !(hides_asker && uid == r.author_id);
             let author_id = shown(r.author_id).then_some(r.author_id);
             let author_name = author_id.map(name_of);
-            let recipient_name = r.recipient_id.and_then(|rid| user_map.get(&rid).cloned());
+            let author_display_name = author_id.and_then(display_name_of);
+            let recipient_name = r.recipient_id.and_then(username_of);
+            let recipient_display_name = r.recipient_id.and_then(display_name_of);
             let resolved_by = r.resolved_by.filter(|&uid| shown(uid));
-            let resolved_by_name = resolved_by.and_then(|uid| user_map.get(&uid).cloned());
+            let resolved_by_name = resolved_by.and_then(username_of);
             // Which judge is answering is a staff concern: participants see
             // only whether their question is answered.
             let claimed_by = r.claimed_by.filter(|_| is_admin);
-            let claimed_by_name = claimed_by.and_then(|uid| user_map.get(&uid).cloned());
+            let claimed_by_name = claimed_by.and_then(username_of);
             let claimed_at = r.claimed_at.filter(|_| is_admin);
 
             // The `replies` array's per-element filter stays handler-side: a
@@ -202,6 +220,9 @@ async fn render_threads(
                     id: rep.id,
                     author_id: shown(rep.author_id).then_some(rep.author_id),
                     author_name: shown(rep.author_id).then(|| name_of(rep.author_id)),
+                    author_display_name: shown(rep.author_id)
+                        .then(|| display_name_of(rep.author_id))
+                        .flatten(),
                     content: rep.content,
                     is_public: rep.is_public,
                     created_at: rep.created_at,
@@ -214,10 +235,12 @@ async fn render_threads(
                 contest_id: r.contest_id,
                 author_id,
                 author_name,
+                author_display_name,
                 content: r.content,
                 clarification_type: r.clarification_type,
                 recipient_id: r.recipient_id,
                 recipient_name,
+                recipient_display_name,
                 is_public: r.is_public,
                 replies,
                 resolved: r.resolved,
@@ -945,16 +968,18 @@ pub async fn set_reply_public(
         .live
         .clarification_changed(contest_id, thread_public, thread_author, thread_recipient);
 
-    let author_name = user::Entity::find_by_id(updated.author_id)
+    let author = user::Entity::find_by_id(updated.author_id)
         .one(&state.db)
-        .await?
-        .map(|u| u.username)
-        .unwrap_or_else(|| "[Deleted]".into());
+        .await?;
+    let author_name = author
+        .as_ref()
+        .map_or_else(|| "[Deleted]".into(), |u| u.username.clone());
 
     Ok(Json(ClarificationReplyResponse {
         id: updated.id,
         author_id: Some(updated.author_id),
         author_name: Some(author_name),
+        author_display_name: author.map(|u| u.display_name),
         content: updated.content,
         is_public: updated.is_public,
         created_at: updated.created_at,

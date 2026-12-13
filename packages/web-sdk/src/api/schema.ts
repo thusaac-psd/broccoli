@@ -4161,6 +4161,12 @@ export interface components {
     };
     ClarificationReplyResponse: {
       /**
+       * @description The author's display name (a contestant's team name), shown and
+       *     hidden with `author_name`.
+       * @example Admin
+       */
+      author_display_name?: string | null;
+      /**
        * Format: int32
        * @description Null when the reply is the asker's own and the viewer may not see who
        *     asked (see `ClarificationResponse::author_id`).
@@ -4182,6 +4188,12 @@ export interface components {
     };
     ClarificationResponse: {
       /**
+       * @description The author's display name (a contestant's team name), shown and
+       *     hidden with `author_name`.
+       * @example Team Alice
+       */
+      author_display_name?: string | null;
+      /**
        * Format: int32
        * @description Null on a question shown to a contestant who did not ask it: a
        *     question answered for everyone does not say who asked it. The asker
@@ -4189,7 +4201,10 @@ export interface components {
        * @example 101
        */
       author_id?: number | null;
-      /** @example alice */
+      /**
+       * @description The author's username (the account id).
+       * @example alice
+       */
       author_name?: string | null;
       /** Format: date-time */
       claimed_at?: string | null;
@@ -4222,6 +4237,7 @@ export interface components {
        * @example 12
        */
       problem_id?: number | null;
+      recipient_display_name?: string | null;
       /** Format: int32 */
       recipient_id?: number | null;
       recipient_name?: string | null;

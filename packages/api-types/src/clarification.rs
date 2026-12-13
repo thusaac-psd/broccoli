@@ -28,6 +28,10 @@ pub struct ClarificationReplyResponse {
     pub author_id: Option<i32>,
     #[schema(example = "admin")]
     pub author_name: Option<String>,
+    /// The author's display name (a contestant's team name), shown and
+    /// hidden with `author_name`.
+    #[schema(example = "Admin")]
+    pub author_display_name: Option<String>,
     pub content: String,
     #[schema(example = true)]
     pub is_public: bool,
@@ -45,13 +49,19 @@ pub struct ClarificationResponse {
     /// and contest staff always see it.
     #[schema(example = 101)]
     pub author_id: Option<i32>,
+    /// The author's username (the account id).
     #[schema(example = "alice")]
     pub author_name: Option<String>,
+    /// The author's display name (a contestant's team name), shown and
+    /// hidden with `author_name`.
+    #[schema(example = "Team Alice")]
+    pub author_display_name: Option<String>,
     pub content: String,
     #[schema(example = "question")]
     pub clarification_type: String,
     pub recipient_id: Option<i32>,
     pub recipient_name: Option<String>,
+    pub recipient_display_name: Option<String>,
     #[schema(example = false)]
     pub is_public: bool,
 

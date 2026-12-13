@@ -35,6 +35,7 @@ import {
   needsAnswer,
 } from '../../queue';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
+import { AccountName } from './AccountName';
 import type { AnswerDraft } from './answer-draft';
 import { AnswerComposer } from './AnswerComposer';
 import { WaitBadge } from './WaitBadge';
@@ -160,9 +161,16 @@ export function DeskThread({
           </Badge>
         ) : null}
         <ProblemTag problem={problem} />
-        <span className="truncate font-medium">
-          {c.author_name ?? t('clarification.contestant.askedByOther')}
-        </span>
+        {c.author_name != null ? (
+          <AccountName
+            username={c.author_name}
+            displayName={c.author_display_name}
+          />
+        ) : (
+          <span className="truncate font-medium">
+            {t('clarification.contestant.askedByOther')}
+          </span>
+        )}
         <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
           <Timestamp value={c.created_at} format="time" />
         </span>
@@ -337,20 +345,27 @@ function ReplyItem({
       )}
     >
       <div className="mb-1 flex items-center gap-2 text-xs">
-        <span className="font-medium text-foreground">
-          {reply.author_name ??
-            t(
+        {reply.author_name != null ? (
+          <AccountName
+            username={reply.author_name}
+            displayName={reply.author_display_name}
+            className="text-foreground"
+          />
+        ) : (
+          <span className="font-medium text-foreground">
+            {t(
               fromAsker
                 ? 'clarification.contestant.askedByOther'
                 : 'clarification.contestant.judge',
             )}
-        </span>
-        <span className="text-muted-foreground">
+          </span>
+        )}
+        <span className="shrink-0 whitespace-nowrap text-muted-foreground">
           {fromAsker
             ? t('clarification.desk.fromAsker')
             : t('clarification.desk.fromJudge')}
         </span>
-        <span className="text-muted-foreground">
+        <span className="shrink-0 whitespace-nowrap text-muted-foreground">
           <Timestamp value={reply.created_at} format="time" />
         </span>
         {!fromAsker && (

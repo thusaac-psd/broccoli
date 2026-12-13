@@ -4,6 +4,7 @@ import { Button } from '@broccoli/web-sdk/ui';
 import { ArrowLeft, X } from 'lucide-react';
 
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
+import { AccountName } from './AccountName';
 import type { AnswerDraft } from './answer-draft';
 import { AnswerComposer } from './AnswerComposer';
 
@@ -60,9 +61,17 @@ export function DeskBulkAnswer({
               className="mt-0.5"
             />
             <div className="min-w-0 flex-1">
-              <span className="text-sm font-medium">
-                {c.author_name ?? t('clarification.contestant.askedByOther')}
-              </span>
+              {c.author_name != null ? (
+                <AccountName
+                  username={c.author_name}
+                  displayName={c.author_display_name}
+                  className="text-sm"
+                />
+              ) : (
+                <span className="text-sm font-medium">
+                  {t('clarification.contestant.askedByOther')}
+                </span>
+              )}
               <p className="line-clamp-2 text-sm text-muted-foreground">
                 {c.content}
               </p>

@@ -104,7 +104,7 @@ export function inProblem(c: Clarification, filter: ProblemFilter): boolean {
   return c.problem_id === filter;
 }
 
-/** Whether `query` appears in the thread's text or its asker's name. */
+/** Whether `query` appears in the thread's text or its asker's username or team name. */
 export function matchesSearch(c: Clarification, query: string): boolean {
   const term = query.trim().toLocaleLowerCase();
   if (!term) return true;
@@ -113,7 +113,9 @@ export function matchesSearch(c: Clarification, query: string): boolean {
   return (
     has(c.content) ||
     has(c.author_name) ||
+    has(c.author_display_name) ||
     has(c.recipient_name) ||
+    has(c.recipient_display_name) ||
     c.replies.some((r) => has(r.content))
   );
 }
