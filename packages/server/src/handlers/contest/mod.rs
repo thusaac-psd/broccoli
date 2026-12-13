@@ -68,6 +68,7 @@ mod participant_batch;
 mod participants;
 mod pauses;
 mod problems;
+mod report;
 mod samples;
 
 pub use activity::*;
@@ -78,6 +79,7 @@ pub use participant_batch::*;
 pub use participants::*;
 pub use pauses::*;
 pub use problems::*;
+pub use report::*;
 pub use samples::*;
 
 #[utoipa::path(
