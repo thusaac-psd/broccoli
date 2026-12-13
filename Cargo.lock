@@ -886,6 +886,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "broadcast-e2e"
+version = "0.0.0"
+dependencies = [
+ "plugin-e2e-support",
+ "reqwest",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "broccoli-api-types"
 version = "0.1.0"
 dependencies = [

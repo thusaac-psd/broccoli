@@ -1,0 +1,64 @@
+name = "broadcast"
+version = "0.1.0"
+description = "A contest’s broadcast: what is on air, held on the server"
+
+[translations]
+en = "i18n/en.toml"
+zh-CN = "i18n/zh-CN.toml"
+
+[server]
+entry = "broadcast_plugin.wasm"
+permissions = ["logger", "sql", "live"]
+
+# The show state is the same for every contest type: what is on air
+# (`program`), what the director has ready (`preview`), and whether the
+# overlays hold their frame. It never holds contest data; overlays read that
+# through the contest plugin's own spectator routes.
+
+# What is on air and in preview. Read by the overlays with a broadcast key,
+# and by anyone who may read the contest: it holds no results.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/broadcast/contests/{contest_id}/show"
+contest = "{contest_id}"
+handler = "api_show"
+access = "spectator"
+
+# The director's moves. Each answers the show as it stands after the move,
+# and tells the contest's pages so the overlays follow: `broadcast.show` for
+# what is on air (take, undo, hold), `broadcast.preview` for preview.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/broadcast/contests/{contest_id}/preview"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_preview"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/broadcast/contests/{contest_id}/take"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_take"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/broadcast/contests/{contest_id}/undo"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_undo"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/broadcast/contests/{contest_id}/hold"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_hold"
+
+# Every move, newest first: what was on air when, and who put it there.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/broadcast/contests/{contest_id}/log"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_log"

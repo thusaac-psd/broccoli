@@ -1,0 +1,9 @@
+'plugin.broadcast.name' = 'Broadcast'
+'plugin.broadcast.description' = "A contest’s broadcast: what is on air, held on the server"
+'broadcast.apiError.INVALID_REQUEST_BODY' = 'The broadcast request is malformed.'
+'broadcast.apiError.INVALID_SCENE' = 'A scene name is 1 to {max} of a-z, 0-9, _ and -.'
+'broadcast.apiError.INVALID_PARAMS' = "A shot’s parameters are an object of at most {max} bytes."
+'broadcast.apiError.SHOW_CHANGED' = 'The show changed on another console. Check what is on air and try again.'
+'broadcast.apiError.NOTHING_TO_UNDO' = 'Nothing has been taken to air yet.'
+'broadcast.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
+'broadcast.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

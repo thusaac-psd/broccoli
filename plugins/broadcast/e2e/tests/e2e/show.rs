@@ -1,0 +1,221 @@
+//! The show state: the director previews, takes, undoes and holds; the
+//! overlays read the show with a broadcast key and hear each move live.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::common::{E2eTestApp, TestResponse};
+
+struct Setup {
+    app: E2eTestApp,
+    admin: String,
+    contestant: String,
+    contest: i32,
+    key: String,
+}
+
+async fn setup() -> Setup {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("show_admin", "pass1234", "admin")
+        .await;
+    let contestant = app.create_authenticated_user("show_team", "pass1234").await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    app.register_for_contest(contest, &contestant).await;
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "OBS" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+    Setup {
+        app,
+        admin,
+        contestant,
+        contest,
+        key,
+    }
+}
+
+fn route(contest: i32, name: &str) -> String {
+    format!("/api/v1/p/broadcast/api/plugins/broadcast/contests/{contest}/{name}")
+}
+
+async fn on_air(s: &Setup) -> Value {
+    let res = s
+        .app
+        .client
+        .get(format!("{}{}", s.app.base_url, route(s.contest, "show")))
+        .header("X-Broadcast-Key", &s.key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    res.json().await.unwrap()
+}
+
+async fn director(s: &Setup, name: &str, body: Value) -> TestResponse {
+    s.app
+        .post_with_token(&route(s.contest, name), &body, &s.admin)
+        .await
+}
+
+/// Reads `stream` until a `change` event names `topic`.
+async fn hear(stream: &mut reqwest::Response, buffer: &mut String, topic: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(end) = buffer.find("\n\n") {
+                let block: String = buffer.drain(..end + 2).collect();
+                if block.contains("event: change") && block.contains(topic) {
+                    return;
+                }
+                continue;
+            }
+            let chunk = stream.chunk().await.unwrap().expect("the stream is open");
+            buffer.push_str(std::str::from_utf8(&chunk).unwrap());
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{topic} is heard"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
+    let s = setup().await;
+    // Nothing moved yet: blank on air.
+    let show = on_air(&s).await;
+    assert_eq!(show["version"], 0, "{show}");
+    assert_eq!(show["program"]["scene"], "blank", "{show}");
+    assert!(show.get("changed_by").is_none(), "{show}");
+
+    let team = json!({ "scene": "team", "params": { "team_id": 7 } });
+    let res = director(&s, "preview", json!({ "version": 0, "shot": team })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["preview"], team);
+    assert_eq!(res.body["program"]["scene"], "blank");
+    assert_eq!(res.body["changed_by"], "show_admin");
+
+    let res = director(&s, "take", json!({ "version": 1 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let show = on_air(&s).await;
+    assert_eq!(show["version"], 2, "{show}");
+    assert_eq!(show["program"], team, "{show}");
+    // The key reads what is on air, never who put it there.
+    assert!(show.get("changed_by").is_none(), "{show}");
+
+    // A second console on the old version is told the show changed.
+    let res = director(&s, "take", json!({ "version": 1 })).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "broadcast.SHOW_CHANGED", "{}", res.text);
+
+    let res = director(&s, "undo", json!({ "version": 2 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["program"]["scene"], "blank", "{}", res.text);
+    let res = director(&s, "hold", json!({ "version": 3, "held": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(on_air(&s).await["held"], true);
+
+    let res = director(
+        &s,
+        "preview",
+        json!({ "version": 4, "shot": { "scene": "Board" } }),
+    )
+    .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "broadcast.INVALID_SCENE", "{}", res.text);
+
+    // The log: every move, newest first, with who made it.
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let actions: Vec<&str> = res.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["hold", "undo", "take", "preview"]);
+    assert_eq!(res.body["entries"][2]["shot"], team);
+    assert_eq!(res.body["entries"][2]["by"], "show_admin");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contestant_reads_the_show_but_never_moves_it() {
+    let s = setup().await;
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "show"), &s.contestant)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    for (name, body) in [
+        ("take", json!({ "version": 0 })),
+        (
+            "preview",
+            json!({ "version": 0, "shot": { "scene": "board" } }),
+        ),
+        ("hold", json!({ "version": 0, "held": true })),
+    ] {
+        let res = s
+            .app
+            .post_with_token(&route(s.contest, name), &body, &s.contestant)
+            .await;
+        assert_eq!(res.status, 403, "{name}: {}", res.text);
+    }
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log"), &s.contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+}
+
+/// An overlay hears each move on its key's stream and reads the show then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_take_is_heard_on_the_keys_stream() {
+    let s = setup().await;
+    let res = s
+        .app
+        .put_with_token(
+            "/api/v1/admin/settings/live-updates",
+            &json!({ "on": true }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    s.app.live_updates_serving().await;
+    let mut stream = s
+        .app
+        .client
+        .get(format!(
+            "{}/api/v1/contests/{}/events",
+            s.app.base_url, s.contest
+        ))
+        .header("X-Broadcast-Key", &s.key)
+        .header("Accept", "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stream.status(), 200);
+    let mut buffer = String::new();
+    let res = director(
+        &s,
+        "preview",
+        json!({ "version": 0, "shot": { "scene": "board" } }),
+    )
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    hear(&mut stream, &mut buffer, "\"broadcast.preview\"").await;
+    let took = Instant::now();
+    let res = director(&s, "take", json!({ "version": 1 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    hear(&mut stream, &mut buffer, "\"broadcast.show\"").await;
+    assert_eq!(on_air(&s).await["program"]["scene"], "board");
+    println!("take to on-air read: {:?}", took.elapsed());
+}

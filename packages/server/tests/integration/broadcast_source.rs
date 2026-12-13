@@ -1,0 +1,130 @@
+//! Broadcast sources: an overlay reports with its broadcast key what it
+//! shows, and organizers read how every source of the contest stands.
+
+use sea_orm::ConnectionTrait;
+use serde_json::{Value, json};
+use test_support::TestResponse;
+
+use crate::common::{TestApp, routes};
+
+fn heartbeat(contest: i32) -> String {
+    format!("{}/broadcast/heartbeat", routes::contest(contest))
+}
+
+fn sources(contest: i32) -> String {
+    format!("{}/broadcast/sources", routes::contest(contest))
+}
+
+async fn make_key(app: &TestApp, admin: &str, contest: i32) -> String {
+    let res = app
+        .post_with_token(
+            &format!("{}/broadcast-keys", routes::contest(contest)),
+            &json!({ "label": "OBS" }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    res.body["key"].as_str().unwrap().to_string()
+}
+
+async fn report(app: &TestApp, contest: i32, key: Option<&str>, body: &Value) -> TestResponse {
+    let mut req = app.client.post(app.url(&heartbeat(contest))).json(body);
+    if let Some(key) = key {
+        req = req.header("X-Broadcast-Key", key);
+    }
+    TestResponse::from_response(req.send().await.expect("POST")).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_overlay_reports_and_organizers_see_how_it_stands() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bs_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+
+    let beat = json!({
+        "source": "program@obs-main", "kind": "overlay", "showing": "board",
+        "show_version": 3, "data_age_ms": 400, "release": "1.2.3",
+    });
+    let res = report(&app, contest, Some(&key), &beat).await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let listed = &res.body["sources"];
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{}", res.text);
+    let first = &listed[0];
+    assert_eq!(first["source"], "program@obs-main");
+    assert_eq!(first["health"], "live");
+    assert_eq!(first["key_label"], "OBS");
+    assert_eq!(first["showing"], "board");
+    assert_eq!(first["show_version"], 3);
+    assert_eq!(first["release"], "1.2.3");
+    let first_seen = first["first_seen_at"].clone();
+
+    // A reload reports under the same name: one row, its newest report.
+    let behind = json!({
+        "source": "program@obs-main", "kind": "overlay", "showing": "team 12",
+        "show_version": 4, "data_age_ms": 5000,
+    });
+    let res = report(&app, contest, Some(&key), &behind).await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    let first = &res.body["sources"][0];
+    assert_eq!(res.body["sources"].as_array().unwrap().len(), 1);
+    assert_eq!(first["showing"], "team 12");
+    assert_eq!(first["health"], "behind", "{}", res.text);
+    assert_eq!(first["first_seen_at"], first_seen);
+
+    // Silent for 10 seconds: it shows its last frame.
+    app.db
+        .execute_unprepared(
+            "UPDATE broadcast_source SET last_seen_at = last_seen_at - interval '11 seconds'",
+        )
+        .await
+        .unwrap();
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    assert_eq!(res.body["sources"][0]["health"], "silent", "{}", res.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_key_of_the_contest_reports_and_only_organizers_read() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bs_admin2", "securepass", "admin")
+        .await;
+    let contestant = app
+        .create_user_with_role("bs_user", "securepass", "contestant")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", true, false).await;
+    let other = app.create_contest(&admin, "Other", true, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let others_key = make_key(&app, &admin, other).await;
+    let beat = json!({ "source": "program", "kind": "overlay" });
+
+    let res = report(&app, contest, None, &beat).await;
+    assert_eq!(res.status, 401, "{}", res.text);
+    assert_eq!(res.body["code"], "BROADCAST_KEY_INVALID");
+    // A user's token is no key.
+    let res = app
+        .post_with_token(&heartbeat(contest), &beat, &admin)
+        .await;
+    assert_eq!(res.status, 401, "{}", res.text);
+    let res = report(&app, contest, Some(&others_key), &beat).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    for bad in [
+        json!({ "source": "", "kind": "overlay" }),
+        json!({ "source": "a b", "kind": "overlay" }),
+        json!({ "source": "program", "kind": "Overlay" }),
+        json!({ "source": "program", "kind": "overlay", "showing": "x".repeat(201) }),
+    ] {
+        let res = report(&app, contest, Some(&key), &bad).await;
+        assert_eq!(res.status, 400, "{bad}: {}", res.text);
+    }
+
+    let res = app.get_with_token(&sources(contest), &contestant).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    assert_eq!(res.body["sources"], json!([]), "{}", res.text);
+}
