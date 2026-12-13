@@ -210,9 +210,65 @@ pub struct Shared {
     pub length: u32,
 }
 
+/// How many of a problem's strongest pairs describe its field. A problem
+/// with fewer pairs has no tail to fit: its strongest pairs are all of them.
+pub const FIELD_PAIRS: usize = 200;
+
+/// The strongest similarity of each pair of contestants, bounded to the
+/// [`FIELD_PAIRS`] highest.
+#[derive(Default)]
+struct Field {
+    best: HashMap<(i32, i32), f64>,
+    /// No pair below this can be among the highest.
+    cut: f64,
+}
+
+impl Field {
+    fn offer(&mut self, a: i32, b: i32, similarity: f64) {
+        if similarity < self.cut {
+            return;
+        }
+        let best = self.best.entry((a.min(b), a.max(b))).or_insert(similarity);
+        *best = best.max(similarity);
+        if self.best.len() > FIELD_PAIRS * 4 {
+            let kept = self.highest();
+            self.cut = kept.last().copied().unwrap_or(0.0);
+            self.best.retain(|_, s| *s >= self.cut);
+        }
+    }
+
+    /// The highest scores, strongest first.
+    fn highest(&self) -> Vec<f64> {
+        let mut scores: Vec<f64> = self.best.values().copied().collect();
+        scores.sort_by(|a, b| b.total_cmp(a));
+        scores.truncate(FIELD_PAIRS);
+        scores
+    }
+}
+
+/// The similarity above which `expected` pairs of a problem are expected by
+/// chance, from its strongest pairs (`field`, strongest first). Unrelated
+/// programs for one problem look alike to a degree that depends on the
+/// problem, and the strongest of those scores fall off exponentially; the
+/// fall-off is taken from their median, which a few copied pairs at the top
+/// do not move. `None` when the pairs are too few, or too alike, to fit.
+pub fn chance_threshold(field: &[f64], expected: f64) -> Option<f64> {
+    if field.len() < FIELD_PAIRS {
+        return None;
+    }
+    let base = *field.last()?;
+    let median = field[field.len() / 2] - base;
+    let scale = median / std::f64::consts::LN_2;
+    (scale > 0.0).then(|| base + scale * (field.len() as f64 / expected).ln())
+}
+
 #[derive(Default)]
 pub struct Analysis {
     pub pairs: Vec<PairResult>,
+    /// The strongest similarity of each pair of contestants whose programs
+    /// are both long enough to compare, strongest first, at most
+    /// [`FIELD_PAIRS`]. Pairs below `min_similarity` are counted too.
+    pub field: Vec<f64>,
     pub shared: Vec<Shared>,
     /// Only contestant votes determine the masks for the reference pass.
     pub ignored: HashMap<String, HashSet<u64>>,
@@ -231,10 +287,18 @@ pub fn analyze(documents: &[Document], options: &Options) -> Analysis {
     // pairs pay for their fragments.
     let mut ignored = HashMap::new();
     let mut candidates: Vec<Candidate> = Vec::new();
+    let mut field = Field::default();
     for (grammar, members) in &groups {
         ignored.insert(
             grammar.as_str().to_owned(),
-            compare_group(members, documents, options, &mut candidates, &mut shared),
+            compare_group(
+                members,
+                documents,
+                options,
+                &mut candidates,
+                &mut shared,
+                &mut field,
+            ),
         );
     }
     strongest(&mut candidates, documents, options.max_pairs);
@@ -267,6 +331,7 @@ pub fn analyze(documents: &[Document], options: &Options) -> Analysis {
     shared.sort_by_key(|s| (s.document, s.first_line, s.last_line));
     Analysis {
         pairs: results,
+        field: field.highest(),
         shared,
         ignored,
     }
@@ -312,6 +377,7 @@ fn compare_group(
     options: &Options,
     out: &mut Vec<Candidate>,
     shared: &mut Vec<Shared>,
+    field: &mut Field,
 ) -> HashSet<u64> {
     if members.len() < 2 {
         return HashSet::new();
@@ -448,6 +514,13 @@ fn compare_group(
             let similarity = (cov.weight[0] / totals[b].1)
                 .max(cov.weight[1] / totals[a].1)
                 .min(1.0);
+            if !short[a] && !short[b] {
+                field.offer(
+                    documents[members[a]].user_id,
+                    documents[members[b]].user_id,
+                    similarity,
+                );
+            }
             if similarity < options.min_similarity
                 || ((short[a] || short[b])
                     && options
@@ -765,6 +838,45 @@ double mean_of(const std::vector<int> &xs) {
         // of that program.
         assert!(pasted.right_total > 2 * pasted.overlap, "{pasted:?}");
         assert!(pasted.similarity > 0.95, "similarity {}", pasted.similarity);
+    }
+
+    #[test]
+    fn the_chance_threshold_follows_the_fields_fall_off() {
+        // 200 scores falling off exponentially from 0.2 with scale 0.05.
+        let field: Vec<f64> = (0..200)
+            .map(|i| 0.2 + 0.05 * (200.0 / (f64::from(i) + 0.5)).ln())
+            .collect();
+        let one = chance_threshold(&field, 1.0).expect("200 pairs fit");
+        let base = field[199];
+        assert!((one - (base + 0.05 * 200f64.ln())).abs() < 0.01, "{one}");
+        // Expecting more chance pairs lowers it.
+        assert!(chance_threshold(&field, 3.0).unwrap() < one);
+
+        // Copied pairs at the top do not move it.
+        let mut copied = field.clone();
+        for score in copied.iter_mut().take(8) {
+            *score = 1.0;
+        }
+        assert_eq!(chance_threshold(&copied, 1.0), Some(one));
+
+        // Too few pairs, or pairs all alike, give no threshold.
+        assert_eq!(chance_threshold(&field[..199], 1.0), None);
+        assert_eq!(chance_threshold(&[1.0; 200], 1.0), None);
+    }
+
+    #[test]
+    fn the_field_holds_each_pair_of_contestants_once() {
+        let mut docs = vec![
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, &format!("{OWN_CODE}{ORIGINAL}")),
+            doc(Grammar::Cpp, ORIGINAL),
+        ];
+        // Two versions by contestant 1 and one by contestant 2.
+        for (doc, user) in docs.iter_mut().zip([1, 1, 2]) {
+            doc.user_id = user;
+        }
+        let analysis = super::analyze(&docs, &Options::default());
+        assert_eq!(analysis.field, vec![1.0]);
     }
 
     #[test]
