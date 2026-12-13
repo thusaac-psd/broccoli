@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - plugins/*/frontend
+  - plugins/*/tools/*
 
 # One version for the toolchain and the libraries the web app shares with plugin
 # frontends. Packages reference these as `catalog:`.
