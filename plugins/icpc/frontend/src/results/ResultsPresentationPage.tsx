@@ -18,7 +18,6 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
 import {
   type ReactNode,
   useCallback,
@@ -246,15 +245,10 @@ function Presentation({
   return (
     <PageLayout
       pageId="icpc-results"
-      leading={
-        <Link
-          to={scoreboardPath(contestId)}
-          aria-label={t('icpc.results.backToScoreboard')}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
-      }
+      back={{
+        label: t('icpc.results.backToScoreboard'),
+        link: <Link to={scoreboardPath(contestId)} />,
+      }}
       title={t('icpc.results.title')}
       subtitle={
         <div className="flex flex-wrap items-center gap-2">

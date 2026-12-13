@@ -1,11 +1,17 @@
 import type { ReactNode } from 'react';
 
 import { Slot } from '@/slot/Slot';
+import { BackButton, type BackTarget } from '@/ui/back-button';
 
 export interface PageLayoutProps {
   /** Names the page's slots (`<pageId>.page`, `.header`, `.content`). */
   pageId: string;
-  /** A control before the title, such as a back link. Never a decorative icon. */
+  /**
+   * The parent page, for a page reached from another rather than from the
+   * sidebar: an arrow before the title leads there.
+   */
+  back?: BackTarget;
+  /** A control before the title. Never a decorative icon. */
   leading?: ReactNode;
   title: ReactNode;
   /** A line under the title; plain text or rendered Markdown. */
@@ -22,6 +28,7 @@ export interface PageLayoutProps {
  */
 export function PageLayout({
   pageId,
+  back,
   leading,
   title,
   subtitle,
@@ -40,6 +47,7 @@ export function PageLayout({
           className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2"
         >
           <div className="flex min-w-0 items-center gap-2">
+            {back && <BackButton {...back} />}
             {leading}
             <Slot name={`${pageId}.header.title`} as="div" className="min-w-0">
               <h1 className="truncate text-xl font-semibold tracking-tight md:text-2xl">

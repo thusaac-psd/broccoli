@@ -205,7 +205,7 @@
 'codelink-bracket.setup.cancel' = 'Back to contest'
 'codelink-bracket.manage.action' = 'Schedule and seeding'
 'codelink-bracket.manage.title' = 'Tournament management'
-'codelink-bracket.manage.back' = 'Contest homepage'
+'codelink-bracket.manage.back' = 'Back to contest'
 'codelink-bracket.manage.forbidden' = 'Managing the tournament requires contest management permission.'
 'codelink-bracket.manage.notFound' = 'Tournament not found.'
 'codelink-bracket.round.of32' = 'Round of 32'
