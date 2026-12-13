@@ -1,0 +1,93 @@
+---
+title: Board feeds
+sidebar_label: Board feeds
+sidebar_position: 4
+---
+
+# Board feeds
+
+A broadcast overlay draws the contest's board. Any contest plugin can serve
+its board in one shape, so the overlay draws it without knowing the contest
+type, as it reads a [run feed](./run-feeds.md). The shape is
+`broccoli_server_sdk::board_feed::BoardFeed`, served as the JSON body of a
+`GET` route.
+
+## The shape
+
+```json
+{
+  "held_back": true,
+  "held_since_seconds": 14400,
+  "full": true,
+  "problems": [
+    { "id": 12, "label": "A" },
+    { "id": 13, "label": "B" }
+  ],
+  "rows": [
+    {
+      "rank": 1,
+      "user_id": 57,
+      "username": "team_ana",
+      "display_name": "Team Ana",
+      "members": ["Ana", "Bo"],
+      "solved": 1,
+      "penalty_minutes": 41,
+      "cells": [
+        { "status": "solved", "first_solve": true, "rejected": 1, "solved_minute": 21 },
+        { "status": "pending", "rejected": 4, "pending": 1 }
+      ]
+    }
+  ]
+}
+```
+
+| Field                | Type                  | Meaning                                                                                                                           |
+| -------------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `held_back`          | bool                  | The board holds results back from this viewer now, as a frozen board does.                                                        |
+| `held_since_seconds` | integer, optional     | Where the hold began, in seconds of contest time, while `held_back` is set.                                                       |
+| `full`               | bool                  | `rows` holds every team. When `false` the viewer may see no board, and `rows` is empty.                                           |
+| `problems`           | array                 | The problems in board order: `id` and `label`.                                                                                    |
+| `rows`               | array                 | Every team in board order: ranked teams by rank, then the unranked.                                                               |
+| `rank`               | integer, optional     | The team's place. Left out for a team the board does not rank, such as a disqualified one.                                        |
+| `members`            | array, optional       | The people the team stands for, in roster order. Left out when empty.                                                             |
+| `solved`             | integer, optional     | Problems solved, in a contest that counts them.                                                                                   |
+| `penalty_minutes`    | integer, optional     | Penalty time, in a contest that charges it.                                                                                       |
+| `score`              | number, optional      | The total score, in a contest that scores problems.                                                                               |
+| `disqualified`       | bool, optional        | The team stands disqualified. Left out when false.                                                                                |
+| `cells`              | array                 | One cell per problem, in `problems` order.                                                                                        |
+
+A cell's `status` is one of:
+
+| `status`   | Meaning                                                                       |
+| ---------- | ----------------------------------------------------------------------------- |
+| `untried`  | Never tried.                                                                  |
+| `solved`   | Solved.                                                                       |
+| `partial`  | Scored, but not in full, in a contest that scores problems.                   |
+| `rejected` | Tried and not solved, every result shown.                                     |
+| `pending`  | Not solved, with tries whose results the viewer is not shown.                 |
+
+A cell also carries `rejected`, the tries rejected (before the solve, on a
+solved cell), and `pending`, the tries whose results the viewer is not shown,
+each left out at zero. It can also carry `first_solve`, `solved_minute`
+(the contest minute of the solve, on the team's own clock) and `score` (the
+problem's score on the board). An overlay picks how much of a cell to draw:
+a 48 px board cell shows `pending` alone on a frozen cell, while a team card
+shows both counts.
+
+## Serving one
+
+Build the feed from the same rows your own board serves the same viewer, so
+the two never disagree, and declare the route `spectator` and `shared`, as
+for a run feed. Announce your board from `after_submission` and
+`after_judging` ([live updates](./live-updates.md)), so overlays read the
+change at once.
+
+## The shipped feed
+
+The ICPC plugin serves
+`GET /api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board`, built from
+the rows `/standings` gives the same viewer. A row carries `solved` and
+`penalty_minutes`, never `score`. On a frozen board `held_back` is `true`,
+`held_since_seconds` is where the freeze began, and a cell tried in the freeze
+is `pending`. With `public_standings` off a broadcast key reads `full: false`
+and no rows.
