@@ -48,6 +48,14 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_get_pair"
 
+# What the results say about the submissions on a timeline page.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/submission-links"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_submission_links"
+
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/dolos/contests/{contest_id}/clusters"
@@ -252,6 +260,7 @@ SimilarityAction = "SimilarityAction"
 SimilarityPage = "SimilarityPage"
 SimilarityIntegritySection = "SimilarityIntegritySection"
 SimilarityContestantPanel = "SimilarityContestantPanel"
+SimilaritySubmissionLinks = "SimilaritySubmissionLinks"
 
 # A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
@@ -278,6 +287,13 @@ permission = "contest:manage"
 name = "contest.integrity.contestant"
 position = "append"
 component = "SimilarityContestantPanel"
+permission = "contest:manage"
+
+# Under each submission on that timeline: the programs it resembles.
+[[web.slots]]
+name = "contest.integrity.submission"
+position = "append"
+component = "SimilaritySubmissionLinks"
 permission = "contest:manage"
 
 [[web.routes]]

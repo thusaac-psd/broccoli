@@ -24,6 +24,7 @@ import type {
   ReferenceSource,
   Review,
   SharedUser,
+  SubmissionLinks,
 } from './types';
 
 export const PLUGIN_ID = 'dolos';
@@ -75,6 +76,12 @@ export function useSimilarityApi(contestId: number) {
       pair: (pairId: number) =>
         api
           .get<{ data: PairDetail }>(`${base}/pairs/${pairId}`)
+          .then((r) => r.data),
+      submissionLinks: (ids: readonly number[]) =>
+        api
+          .get<{
+            data: SubmissionLinks;
+          }>(`${base}/submission-links?ids=${ids.join(',')}`)
           .then((r) => r.data),
       clusters: (problemId?: number, minSimilarity?: number) => {
         const q = new URLSearchParams();

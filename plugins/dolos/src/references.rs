@@ -475,6 +475,29 @@ pub fn list_matches(
     Ok((host.db.query_with_args(&sql, &pp.into_args())?, total))
 }
 
+/// The closest reference of each of `submissions` in the shown results,
+/// most similar first: each submission's own match, not only a contestant's
+/// strongest.
+pub fn matches_of_submissions(
+    host: &Host,
+    contest_id: i32,
+    submissions: &[i32],
+) -> Result<Vec<MatchRow>, SdkError> {
+    if submissions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT {MATCH_COLS} FROM dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW} \
+         WHERE m.contest_id = {} \
+           AND m.submission_id = ANY(SELECT jsonb_array_elements_text({}::jsonb)::int) \
+         ORDER BY {MATCH_ORDER}",
+        p.bind(contest_id),
+        p.bind(serde_json::json!(submissions)),
+    );
+    host.db.query_with_args(&sql, &p.into_args())
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MatchDetailRow {
     #[serde(flatten)]
