@@ -160,7 +160,7 @@ fn a_compile_error_is_the_compilers_own() {
     let output = guard(dir.path(), "all", &[], &["main.cpp"], &[]);
     assert_eq!(output.status.code(), Some(1));
     assert!(
-        stderr(&output).contains("'x' was not declared"),
+        stderr(&output).contains("was not declared in this scope"),
         "{}",
         stderr(&output)
     );
