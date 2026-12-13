@@ -71,6 +71,8 @@ async fn contest_with_runs(
         .create_authenticated_user(&format!("{prefix}_ben"), "password")
         .await;
     let problem_id = app.create_problem(admin, &format!("{prefix} A")).await;
+    app.create_test_case_with(problem_id, "1", "1\n", 100, false, admin)
+        .await;
     let contest_id = app
         .create_typed_contest(admin, &format!("{prefix} contest"), "ioi", true, true)
         .await;
@@ -737,4 +739,119 @@ async fn a_token_holds_a_cell_above_the_last_run_in_the_feed_as_on_the_board() {
         compared,
         [(("ioi_held_ana".to_owned(), "A".to_owned()), 40.0)].into(),
     );
+}
+
+/// A row of a board feed as `(username, rank, score, cells)`, each cell
+/// `(status, score)`.
+type BoardRowSeen = (String, Value, Value, Vec<(String, Value)>);
+
+/// Each row of a board feed.
+fn board_rows(body: &Value) -> Vec<BoardRowSeen> {
+    body["rows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a board feed: {body}"))
+        .iter()
+        .map(|row| {
+            (
+                row["username"].as_str().unwrap().to_owned(),
+                row.get("rank").cloned().unwrap_or(Value::Null),
+                row.get("score").cloned().unwrap_or(Value::Null),
+                row["cells"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|cell| {
+                        (
+                            cell["status"].as_str().unwrap().to_owned(),
+                            cell.get("score").cloned().unwrap_or(Value::Null),
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// The board an overlay reads on air is the scoreboard the same viewer
+/// reads, in the contest-neutral shape: every row with its rank, total and a
+/// partial cell where the board shows every score; untried cells where it
+/// shows only totals; and no rows at all while it is shown to organizers
+/// only. An IOI board never holds results back for a reveal.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("board_admin", "password", "admin")
+        .await;
+    let s = |v: &str| v.to_owned();
+
+    let (open, _) = contest_with_runs(
+        &app,
+        &admin,
+        "board_open",
+        json!({ "scoreboard_visibility": "all_contest_viewers" }),
+    )
+    .await;
+    let key = broadcast_key(&app, open, &admin).await;
+    let res = read_on_air(&app, &key, &format!("{IOI}/{open}/board")).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["held_back"], false, "{}", res.text);
+    assert!(res.body.get("holds_from_seconds").is_none(), "{}", res.text);
+    assert_eq!(res.body["full"], true, "{}", res.text);
+    assert_eq!(res.body["problems"][0]["label"], "A", "{}", res.text);
+    assert_eq!(res.body["problems"][0]["max_score"], 100.0, "{}", res.text);
+    assert_eq!(
+        board_rows(&res.body),
+        vec![
+            (
+                s("board_open_ana"),
+                json!(1),
+                json!(70.0),
+                vec![(s("partial"), json!(70.0))]
+            ),
+            (
+                s("board_open_ben"),
+                json!(2),
+                json!(0.0),
+                vec![(s("untried"), Value::Null)]
+            ),
+        ],
+        "{}",
+        res.text
+    );
+
+    let (totals, _) = contest_with_runs(
+        &app,
+        &admin,
+        "board_totals",
+        json!({
+            "scoreboard_visibility": "all_contest_viewers",
+            "feedback_level": "total_only",
+        }),
+    )
+    .await;
+    let key = broadcast_key(&app, totals, &admin).await;
+    let res = read_on_air(&app, &key, &format!("{IOI}/{totals}/board")).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    for (who, _, _, cells) in board_rows(&res.body) {
+        assert_eq!(
+            cells,
+            vec![(s("untried"), Value::Null)],
+            "{who}: {}",
+            res.text
+        );
+    }
+
+    let (hidden, _) = contest_with_runs(
+        &app,
+        &admin,
+        "board_hidden",
+        json!({ "scoreboard_visibility": "admins_only" }),
+    )
+    .await;
+    let key = broadcast_key(&app, hidden, &admin).await;
+    let res = read_on_air(&app, &key, &format!("{IOI}/{hidden}/board")).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["full"], false, "{}", res.text);
+    assert_eq!(res.body["rows"], json!([]), "{}", res.text);
 }
