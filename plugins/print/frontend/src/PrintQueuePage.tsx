@@ -13,7 +13,6 @@ import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_ASSIST, CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   Button,
-  Checkbox,
   DataTable,
   type DataTableColumn,
   Dialog,
@@ -22,6 +21,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  FilterDropdown,
   PageLayout,
   Select,
   SelectContent,
@@ -42,8 +42,11 @@ import {
   AlertTriangle,
   Ban,
   CheckCircle2,
+  CircleDot,
   Code2,
   Crosshair,
+  MapPin,
+  Printer,
   RotateCcw,
 } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -54,6 +57,8 @@ import { StatusPill } from './components/StatusPill';
 import { usePrintApi } from './hooks/usePrintApi';
 import { ALL_STATUSES, formatRelative } from './lib/format';
 import type { PrintJob, StaffMove } from './types';
+
+const ANY = 'any';
 
 const PER_PAGE = 25;
 
@@ -178,15 +183,6 @@ export function PrintQueuePage() {
     [pickedFor, act],
   );
 
-  const toggleOne = useCallback((id: number, on: boolean) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
-
   const fetchJobs = useCallback(
     (
       _api: unknown,
@@ -220,43 +216,6 @@ export function PrintQueuePage() {
 
   const columns = useMemo<DataTableColumn<PrintJob>[]>(
     () => [
-      {
-        id: 'select',
-        header: ({ table }) => {
-          const pageIds = table
-            .getRowModel()
-            .rows.map((r) => (r.original as PrintJob).id);
-          const allChecked =
-            pageIds.length > 0 && pageIds.every((id) => selected.has(id));
-          const someChecked = pageIds.some((id) => selected.has(id));
-          return (
-            <Checkbox
-              aria-label={t('print.queue.selectPage')}
-              checked={
-                allChecked ? true : someChecked ? 'indeterminate' : false
-              }
-              onCheckedChange={() => {
-                setSelected((prev) => {
-                  const next = new Set(prev);
-                  if (allChecked) pageIds.forEach((id) => next.delete(id));
-                  else pageIds.forEach((id) => next.add(id));
-                  return next;
-                });
-              }}
-            />
-          );
-        },
-        cell: ({ row }) => (
-          <Checkbox
-            aria-label={t('print.queue.selectJob', { id: row.original.id })}
-            checked={selected.has(row.original.id)}
-            onCheckedChange={(checked) =>
-              toggleOne(row.original.id, checked === true)
-            }
-            onClick={(e) => e.stopPropagation()}
-          />
-        ),
-      },
       {
         id: 'id',
         header: t('print.queue.col.id'),
@@ -481,42 +440,13 @@ export function PrintQueuePage() {
         },
       },
     ],
-    [
-      t,
-      format,
-      api,
-      act,
-      selected,
-      toggleOne,
-      handleViewCode,
-      printerNames,
-      canManage,
-    ],
+    [t, format, api, act, handleViewCode, printerNames, canManage],
   );
 
-  const filterSelect = (
-    label: string,
-    value: string,
-    onChange: (v: string) => void,
+  const filterOptions = (
+    all: string,
     options: { value: string; label: string }[],
-  ) => (
-    <Select
-      value={value || 'all'}
-      onValueChange={(v) => onChange(v === 'all' ? '' : v)}
-    >
-      <SelectTrigger aria-label={label} className="h-8 w-36">
-        <SelectValue placeholder={label} />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="all">{label}</SelectItem>
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
+  ) => [{ value: ANY, label: all }, ...options];
 
   const bulk = {
     approve: pickedFor('approve').length,
@@ -526,107 +456,114 @@ export function PrintQueuePage() {
   };
 
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2">
-      {filterSelect(
-        t('print.queue.col.status'),
-        statusFilter,
-        setStatusFilter,
-        ALL_STATUSES.map((s) => ({ value: s, label: t(`print.status.${s}`) })),
-      )}
-      {stationNames.length > 0 &&
-        filterSelect(
-          t('print.queue.col.station'),
-          stationFilter,
-          setStationFilter,
-          stationNames.map((s) => ({ value: s, label: s })),
+    <>
+      <FilterDropdown
+        icon={<CircleDot className="h-4 w-4" />}
+        value={statusFilter || ANY}
+        options={filterOptions(
+          t('print.queue.filter.anyStatus'),
+          ALL_STATUSES.map((s) => ({
+            value: s,
+            label: t(`print.status.${s}`),
+          })),
         )}
-      {printerNames.length > 0 &&
-        filterSelect(
-          t('print.stations.col.printers'),
-          printerFilter,
-          setPrinterFilter,
-          printerNames.map((p) => ({ value: p, label: p })),
-        )}
-      {selected.size > 0 && (
-        <>
-          <span className="w-px h-5 bg-border" />
-          <span className="text-xs text-muted-foreground">
-            {t('print.queue.selected', { count: selected.size })}
-          </span>
-          {bulk.approve > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1 text-xs"
-              disabled={approving}
-              onClick={() => {
-                setApproving(true);
-                batchAct('approve', (id) => api.approveJob(id))
-                  .catch((error: unknown) =>
-                    toast.error(errorMessage(error, t('print.action.failed'))),
-                  )
-                  .finally(() => setApproving(false));
-              }}
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              {t('print.queue.action.approve')}
-            </Button>
+        onChange={(v) => setStatusFilter(v === ANY ? '' : v)}
+      />
+      {stationNames.length > 0 && (
+        <FilterDropdown
+          icon={<MapPin className="h-4 w-4" />}
+          value={stationFilter || ANY}
+          options={filterOptions(
+            t('print.queue.filter.anyStation'),
+            stationNames.map((s) => ({ value: s, label: s })),
           )}
-          {bulk.reprint > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1 text-xs"
-              onClick={() =>
-                setBatchConfirm({
-                  type: 'reprint',
-                  count: bulk.reprint,
-                  fn: () => batchAct('reprint', (id) => api.reprintJob(id)),
-                })
-              }
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {t('print.queue.action.reprint')}
-            </Button>
-          )}
-          {bulk.cancel > 0 && (
-            <Button
-              variant="destructive"
-              size="sm"
-              className="h-7 gap-1 text-xs"
-              onClick={() =>
-                setBatchConfirm({
-                  type: 'cancel',
-                  count: bulk.cancel,
-                  fn: () => batchAct('cancel', (id) => api.cancelJob(id)),
-                })
-              }
-            >
-              <Ban className="h-3.5 w-3.5" />
-              {t('print.queue.action.cancel')}
-            </Button>
-          )}
-          {printerNames.length > 0 && bulk.pin > 0 && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1 text-xs"
-              onClick={() =>
-                setBatchConfirm({
-                  type: 'pin',
-                  count: bulk.pin,
-                  fn: (printer) =>
-                    batchAct('pin', (id) => api.pinJob(id, printer ?? null)),
-                })
-              }
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              {t('print.queue.action.pin')}
-            </Button>
-          )}
-        </>
+          onChange={(v) => setStationFilter(v === ANY ? '' : v)}
+        />
       )}
-    </div>
+      {printerNames.length > 0 && (
+        <FilterDropdown
+          icon={<Printer className="h-4 w-4" />}
+          value={printerFilter || ANY}
+          options={filterOptions(
+            t('print.queue.filter.anyPrinter'),
+            printerNames.map((p) => ({ value: p, label: p })),
+          )}
+          onChange={(v) => setPrinterFilter(v === ANY ? '' : v)}
+        />
+      )}
+    </>
+  );
+
+  const bulkActions = (
+    <>
+      {bulk.approve > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={approving}
+          onClick={() => {
+            setApproving(true);
+            batchAct('approve', (id) => api.approveJob(id))
+              .catch((error: unknown) =>
+                toast.error(errorMessage(error, t('print.action.failed'))),
+              )
+              .finally(() => setApproving(false));
+          }}
+        >
+          <CheckCircle2 className="h-4 w-4" />
+          {t('print.queue.action.approve')}
+        </Button>
+      )}
+      {bulk.reprint > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            setBatchConfirm({
+              type: 'reprint',
+              count: bulk.reprint,
+              fn: () => batchAct('reprint', (id) => api.reprintJob(id)),
+            })
+          }
+        >
+          <RotateCcw className="h-4 w-4" />
+          {t('print.queue.action.reprint')}
+        </Button>
+      )}
+      {printerNames.length > 0 && bulk.pin > 0 && (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            setBatchConfirm({
+              type: 'pin',
+              count: bulk.pin,
+              fn: (printer) =>
+                batchAct('pin', (id) => api.pinJob(id, printer ?? null)),
+            })
+          }
+        >
+          <Crosshair className="h-4 w-4" />
+          {t('print.queue.action.pin')}
+        </Button>
+      )}
+      {bulk.cancel > 0 && (
+        <Button
+          variant="destructive"
+          size="sm"
+          onClick={() =>
+            setBatchConfirm({
+              type: 'cancel',
+              count: bulk.cancel,
+              fn: () => batchAct('cancel', (id) => api.cancelJob(id)),
+            })
+          }
+        >
+          <Ban className="h-4 w-4" />
+          {t('print.queue.action.cancel')}
+        </Button>
+      )}
+    </>
   );
 
   if (!user?.permissions.includes(CONTEST_ASSIST)) {
@@ -670,6 +607,19 @@ export function PrintQueuePage() {
             defaultSortOrder="desc"
             emptyMessage={t('print.queue.empty')}
             toolbar={toolbar}
+            filtersActive={!!(statusFilter || stationFilter || printerFilter)}
+            onClearFilters={() => {
+              setStatusFilter('');
+              setStationFilter('');
+              setPrinterFilter('');
+            }}
+            selection={{
+              getRowId: (row) => row.id,
+              selected,
+              onSelectedChange: (next) => setSelected(next as Set<number>),
+            }}
+            rowLabel={(row) => t('print.queue.jobLabel', { id: row.id })}
+            bulkActions={bulkActions}
           />
         </TabsContent>
 
