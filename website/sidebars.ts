@@ -49,6 +49,7 @@ const sidebars: SidebarsConfig = {
         'building-plugins/configuration',
         'building-plugins/translations',
         'building-plugins/package-formats',
+        'building-plugins/screen-pages',
       ],
     },
     {
