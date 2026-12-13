@@ -1834,10 +1834,12 @@ mod tests {
             contest_id: 1,
             author_id: Some(7),
             author_name: Some("alice".into()),
+            author_display_name: Some("Team Alice".into()),
             content: content.into(),
             clarification_type: kind.into(),
             recipient_id: None,
             recipient_name: None,
+            recipient_display_name: None,
             is_public: true,
             replies: replies
                 .iter()
@@ -1846,6 +1848,7 @@ mod tests {
                     id: i as i32 + 1,
                     author_id: Some(1),
                     author_name: Some("judge".into()),
+                    author_display_name: Some("Judge".into()),
                     content: text.to_string(),
                     is_public: true,
                     created_at: ts("2026-06-25T10:01:00Z"),

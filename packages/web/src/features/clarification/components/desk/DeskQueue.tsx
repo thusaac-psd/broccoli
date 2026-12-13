@@ -26,6 +26,7 @@ import {
 import { ListPager } from '../ListPager';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ViewTabs } from '../ViewTabs';
+import { AccountName } from './AccountName';
 import { WaitBadge } from './WaitBadge';
 
 /** How many rows a page of the queue holds. */
@@ -337,11 +338,25 @@ function QueueRow({
       >
         <div className="flex items-center gap-1.5">
           <ProblemTag problem={problem} />
-          <span className="truncate text-sm font-medium">
-            {c.clarification_type === 'direct_message'
-              ? `→ ${c.recipient_name ?? ''}`
-              : (c.author_name ?? t('clarification.contestant.askedByOther'))}
-          </span>
+          {c.clarification_type === 'direct_message' ? (
+            <span className="flex min-w-0 items-baseline gap-1 text-sm">
+              <span className="shrink-0 font-medium">→</span>
+              <AccountName
+                username={c.recipient_name ?? ''}
+                displayName={c.recipient_display_name}
+              />
+            </span>
+          ) : c.author_name != null ? (
+            <AccountName
+              username={c.author_name}
+              displayName={c.author_display_name}
+              className="text-sm"
+            />
+          ) : (
+            <span className="truncate text-sm font-medium">
+              {t('clarification.contestant.askedByOther')}
+            </span>
+          )}
           {c.is_public && isQuestion && (
             <Globe
               className="h-3 w-3 shrink-0 text-blue-600"

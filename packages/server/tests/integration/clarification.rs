@@ -1423,6 +1423,7 @@ mod clarification_revalidation {
         for field in [
             "author_id",
             "author_name",
+            "author_display_name",
             "resolved_by",
             "resolved_by_name",
         ] {
@@ -1433,6 +1434,7 @@ mod clarification_revalidation {
         assert_eq!(replies.len(), 2, "{theirs}");
         assert!(replies[0]["author_id"].is_null(), "{theirs}");
         assert!(replies[0]["author_name"].is_null(), "{theirs}");
+        assert!(replies[0]["author_display_name"].is_null(), "{theirs}");
         assert_eq!(replies[1]["author_name"], "admin1");
     }
 
@@ -1731,6 +1733,7 @@ mod clarification_desk {
             for field in [
                 "author_id",
                 "author_name",
+                "author_display_name",
                 "resolved_by",
                 "resolved_by_name",
                 "claimed_by",
@@ -1743,6 +1746,7 @@ mod clarification_desk {
             assert_eq!(replies[0]["author_name"], "admin1");
             assert!(replies[1]["author_id"].is_null(), "{thread}");
             assert!(replies[1]["author_name"].is_null(), "{thread}");
+            assert!(replies[1]["author_display_name"].is_null(), "{thread}");
         }
         let rows = list(&d, &d.users[1]).await;
         assert_eq!(find(&rows, second).unwrap()["author_name"], "u1");
@@ -1752,6 +1756,11 @@ mod clarification_desk {
             let thread = find(&rows, first).unwrap();
             assert_eq!(thread["author_name"], "u0", "{thread}");
             assert_eq!(thread["resolved_by_name"], "u0", "{thread}");
+            assert!(thread["author_display_name"].is_string(), "{thread}");
+            assert!(
+                thread["replies"][1]["author_display_name"].is_string(),
+                "{thread}"
+            );
             assert_eq!(thread["replies"][1]["author_name"], "u0", "{thread}");
         }
     }
