@@ -78,8 +78,9 @@ decision and note visible.
 the coding habits of the references and of every C or C++ submission, the
 contest's profile is fitted from them once 30 references are read, and the
 submissions that look most like the references are listed with the habits behind
-each flag (`src/engine/habits.rs`). It is a reason to read the code, not a
-finding.
+each flag (`src/engine/habits.rs`). A comment in an assistant's voice and a copy
+resubmitted with its comments stripped are listed whatever the score. It is a
+reason to read the code, not a finding.
 
 The reference score is the larger of the two fingerprint coverage fractions.
 Both programs must meet the distinct fingerprint cutoff after excluding common

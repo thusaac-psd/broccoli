@@ -202,6 +202,19 @@ dashed chip is a habit most contestants show and this submission lacks.
 Contestants flagged on several problems come first, and a row that also
 matches an AI reference opens that comparison.
 
+Two kinds of submission are listed first whatever their score, because you can
+check them by eye:
+
+- **Assistant comment**: a comment reads as an assistant talking to the person
+  it answered, such as `// Fixed: the loop now starts at one`. The row quotes
+  the comment.
+- **Comments stripped from**: the contestant submitted a program with comments
+  and later the same code with almost none of them. The row links the earlier
+  submission.
+
+Both are rare. A model's comments usually go before the code is submitted, so
+most AI use shows neither.
+
 Treat a flag as a reason to read the code and talk to the team, never as a
 finding. A person with a tidy modern style can be flagged, and a model asked
 to write in contest style is not. On one contest of 9,000 submissions, the
