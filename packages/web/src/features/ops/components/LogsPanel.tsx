@@ -111,15 +111,22 @@ function Logs({ servers }: { servers: ServerReadiness[] }) {
   const [following, setFollowing] = useState(true);
   const q = useDebounced(search.trim());
 
-  const pick = (value: string) => {
-    const next = new URLSearchParams(params);
-    next.set('node', value);
-    setParams(next, { replace: true, preventScrollReset: true });
-  };
   const choices = servers.map((s) => ({
     value: logNodeParam({ role: 'server', id: s.server_id }),
     label: t('ops.logs.server', { id: s.server_id }),
   }));
+  // The picker hands back a server choice's value as given, but a worker
+  // as its bare id, which still has to be named a worker's node.
+  const pick = (value: string) => {
+    const next = new URLSearchParams(params);
+    next.set(
+      'node',
+      choices.some((c) => c.value === value)
+        ? value
+        : logNodeParam({ role: 'worker', id: value }),
+    );
+    setParams(next, { replace: true, preventScrollReset: true });
+  };
 
   return (
     <div className="space-y-3">
