@@ -47,7 +47,7 @@ pub struct NewSecret {
     pub hint: String,
 }
 
-/// A fresh key: 32 random bytes, base64url, behind [`PREFIX`].
+/// A fresh key: `bk_` and 32 random bytes in base64url.
 pub fn new_secret() -> NewSecret {
     use rand::Rng;
     let bytes: [u8; 32] = rand::rng().random();
