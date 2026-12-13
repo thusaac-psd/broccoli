@@ -1619,7 +1619,7 @@ export interface paths {
     };
     /**
      * Hear when a contest page's data changes
-     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
+     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. With a broadcast key for the contest (`X-Broadcast-Key`, see `createBroadcastKey`) instead of a token, the stream hears what the whole contest hears, whatever the contest publishes, and ends with `reauth` within 10 seconds of the key's revocation (the reconnect is answered 401 BROADCAST_KEY_INVALID). An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
      */
     get: operations['streamContestEvents'];
     put?: never;
@@ -14671,6 +14671,8 @@ export interface operations {
       header?: {
         /** @description The id of the last event the page heard, to replay what it missed */
         'Last-Event-ID'?: string | null;
+        /** @description A broadcast key for this contest, in place of a token */
+        'X-Broadcast-Key'?: string | null;
       };
       path: {
         /** @description Contest ID */
@@ -14689,7 +14691,7 @@ export interface operations {
           'text/event-stream': string;
         };
       };
-      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID, BROADCAST_KEY_INVALID) */
       401: {
         headers: {
           [name: string]: unknown;

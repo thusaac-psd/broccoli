@@ -2869,3 +2869,238 @@ async fn a_disqualified_team_is_shown_unranked_and_counted_nowhere() {
     assert_eq!(first["rank"], 1);
     assert_eq!(res.body["problem_stats"]["A"]["solved"], 2);
 }
+
+/// What a broadcast key reads of `path`, with no token beside it.
+async fn read_on_air(app: &E2eTestApp, key: &str, path: &str) -> test_support::TestResponse {
+    let res = app
+        .client
+        .get(format!("{}{path}", app.base_url))
+        .header("X-Broadcast-Key", key)
+        .send()
+        .await
+        .expect("GET with a broadcast key");
+    test_support::TestResponse::from_response(res).await
+}
+
+/// Each run of a run feed as `(team, label, result, verdict)`, latest first.
+fn feed(body: &Value) -> Vec<(String, String, String, Value)> {
+    body["runs"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a run feed: {body}"))
+        .iter()
+        .map(|run| {
+            (
+                run["username"].as_str().unwrap().to_owned(),
+                run["label"].as_str().unwrap().to_owned(),
+                run["result"].as_str().unwrap().to_owned(),
+                run["verdict"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// Freeze safety on air: nothing a broadcast key reads (the board, the run
+/// feed, a team's tries) shows a result made in the freeze before the
+/// reveal, on a freeze a pause before it moved later and a pause in it kept
+/// open, after one of its runs is rejudged, and after the contest is paused
+/// again. Organizers read the same runs judged; a contestant reads no feed.
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_on_air_shows_a_result_from_the_freeze() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_air_admin", "password", "admin")
+        .await;
+    let ana = app
+        .create_authenticated_user("icpc_air_ana", "password")
+        .await;
+    let ben = app
+        .create_authenticated_user("icpc_air_ben", "password")
+        .await;
+    let problem_a = app.create_problem(&admin, "On Air A").await;
+    let problem_b = app.create_problem(&admin, "On Air B").await;
+    app.create_test_case(problem_b, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "On Air Contest", "icpc", true, false)
+        .await;
+    for (problem_id, label) in [(problem_a, "A"), (problem_b, "B")] {
+        app.add_problem_to_contest_with_label(contest_id, problem_id, label, &admin)
+            .await;
+    }
+    app.register_for_contest(contest_id, &ana).await;
+    app.register_for_contest(contest_id, &ben).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put = app
+        .put_with_token(
+            &config_path,
+            &json!({"config": {"public_standings": true, "freeze_minutes": 60}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(put.status, 200, "{}", put.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
+
+    // 300 minutes, freeze from contest minute 240. Paused from wall minute
+    // 100 to 130 (before the freeze: it opens at wall minute 270) and from
+    // 280 to 290 (in it: the end moves 10 minutes later). Now is wall
+    // minute 300, contest minute 260.
+    let now = whole_second_now();
+    let start = now - Duration::minutes(300);
+    schedule_with_pauses(
+        &app,
+        contest_id,
+        start,
+        300,
+        &[(100, Some(130)), (280, Some(290))],
+    )
+    .await;
+    let at = |m: i64| start + Duration::minutes(m);
+    let ana_id = user_id_by_username(&app, "icpc_air_ana").await;
+    let ben_id = user_id_by_username(&app, "icpc_air_ben").await;
+    // Before the freeze (contest minutes 220 and 230): on air as judged.
+    for (user_id, problem_id, verdict, wall) in [
+        (ben_id, problem_b, Verdict::WrongAnswer, 250),
+        (ana_id, problem_a, Verdict::Accepted, 260),
+    ] {
+        seed_current_icpc_submission(&app, user_id, problem_id, contest_id, verdict, at(wall), 1)
+            .await;
+    }
+    // In the freeze: contest minute 245, which a wall clock blind to the
+    // pause in the freeze (its end less 60 minutes: wall minute 280) would
+    // show; and contest minute 255, the one rejudged below.
+    seed_current_icpc_submission(
+        &app,
+        ana_id,
+        problem_b,
+        contest_id,
+        Verdict::Accepted,
+        at(275),
+        1,
+    )
+    .await;
+    let rejudged = seed_current_icpc_submission(
+        &app,
+        ben_id,
+        problem_b,
+        contest_id,
+        Verdict::WrongAnswer,
+        at(295),
+        1,
+    )
+    .await;
+
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/broadcast-keys"),
+            &json!({ "label": "OBS" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let s = |v: &str| v.to_owned();
+    let pending = || s("pending");
+
+    let on_air_is_frozen = |when: &'static str| {
+        let (app, key, base) = (&app, &key, &base);
+        async move {
+            let board = read_on_air(app, key, &format!("{base}/standings")).await;
+            assert_eq!(board.status, 200, "{when}: {}", board.text);
+            assert_eq!(board.body["frozen"], true, "{when}: {}", board.text);
+            let ana_row = standings_row(&board.body, "icpc_air_ana");
+            assert_eq!(ana_row["solved"], 1, "{when}: {}", board.text);
+            assert_eq!(
+                ana_row["problems"]["B"]["pending"], 1,
+                "{when}: {}",
+                board.text
+            );
+            let ben_row = standings_row(&board.body, "icpc_air_ben");
+            assert_eq!(
+                ben_row["problems"]["B"]["pending"], 1,
+                "{when}: {}",
+                board.text
+            );
+            assert_eq!(
+                ben_row["problems"]["B"]["attempts"], 1,
+                "{when}: {}",
+                board.text
+            );
+
+            let runs = read_on_air(app, key, &format!("{base}/runs")).await;
+            assert_eq!(runs.status, 200, "{when}: {}", runs.text);
+            assert_eq!(runs.body["frozen"], true, "{when}: {}", runs.text);
+            assert_eq!(
+                feed(&runs.body),
+                vec![
+                    (s("icpc_air_ben"), s("B"), pending(), Value::Null),
+                    (s("icpc_air_ana"), s("B"), pending(), Value::Null),
+                    (s("icpc_air_ana"), s("A"), s("accepted"), json!("Accepted")),
+                    (
+                        s("icpc_air_ben"),
+                        s("B"),
+                        s("rejected"),
+                        json!("WrongAnswer")
+                    ),
+                ],
+                "{when}: {}",
+                runs.text
+            );
+            assert_eq!(
+                runs.body["runs"][2]["first_solve"], true,
+                "{when}: {}",
+                runs.text
+            );
+            assert_eq!(runs.body["runs"][2]["minute"], 230, "{when}: {}", runs.text);
+
+            for (user_id, label) in [(ana_id, "B"), (ben_id, "B")] {
+                let tries =
+                    read_on_air(app, key, &format!("{base}/attempts/{user_id}/{label}")).await;
+                assert_eq!(tries.status, 200, "{when}: {}", tries.text);
+                let last = tries.body["attempts"]
+                    .as_array()
+                    .and_then(|all| all.last().cloned())
+                    .unwrap();
+                assert_eq!(last["result"], "pending", "{when}: {}", tries.text);
+                assert!(last.get("verdict").is_none(), "{when}: {}", tries.text);
+            }
+        }
+    };
+    on_air_is_frozen("frozen").await;
+
+    // Organizers read the same feed judged; a contestant reads none.
+    let res = app.get_with_token(&format!("{base}/runs"), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["frozen"], false, "{}", res.text);
+    assert_eq!(res.body["runs"][1]["verdict"], "Accepted", "{}", res.text);
+    assert!(res.body["runs"][0]["id"].is_number(), "{}", res.text);
+    let res = app.get_with_token(&format!("{base}/runs"), &ana).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "icpc.RUNS_HIDDEN", "{}", res.text);
+    let res = app.get_without_token(&format!("{base}/runs")).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+
+    // A rejudge of a run in the freeze, while it waits and once it is
+    // judged again.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/submissions/{rejudged}/rejudge"),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert!(res.status == 200 || res.status == 202, "{}", res.text);
+    on_air_is_frozen("rejudging").await;
+    app.wait_for_rejudge_applied(rejudged, &admin, 60).await;
+    on_air_is_frozen("rejudged").await;
+
+    // The contest paused again now: the end moves later, the freeze stays.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/pause"),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    on_air_is_frozen("paused").await;
+}

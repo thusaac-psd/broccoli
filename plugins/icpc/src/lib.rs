@@ -923,7 +923,8 @@ use crate::resolver::{ResolverInput, ResolverTeam, resolve};
 #[cfg(target_arch = "wasm32")]
 use crate::standings::{
     ProblemCell, Score, StandingsSubmission, cell_attempts, compute_first_solvers, compute_pending,
-    compute_problem_states, counts_as_live, problem_cell, problem_stats, shared_board_ranks,
+    compute_problem_states, counts_as_live, problem_cell, problem_stats, recent_runs,
+    shared_board_ranks,
 };
 
 // -- Plugin entry points -------------------------------------------------
@@ -1311,6 +1312,17 @@ pub fn announce_board(input: String) -> FnResult<String> {
     Ok(Host::new().live.announce_after_judging(&input, "board")?)
 }
 
+/// Tells the contest's pages, as each submission arrives, that the board may
+/// have changed (`icpc.board`): it shows a pending try, and the run feed a
+/// new run.
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn announce_submission(input: String) -> FnResult<String> {
+    Ok(Host::new()
+        .live
+        .announce_after_submission(&input, "board")?)
+}
+
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_reveal(input: String) -> FnResult<String> {
@@ -1509,6 +1521,133 @@ fn load_submissions(
                 .max(0),
         })
         .collect())
+}
+
+// -- API: GET /contests/{contest_id}/runs --------------------------------
+
+/// How many runs the run feed holds.
+#[cfg(target_arch = "wasm32")]
+const RUN_FEED_LENGTH: usize = 100;
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_runs(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_runs)
+}
+
+/// The contest's latest runs, latest first, for a viewer who may open a
+/// cell's tries (`tries_shown`): each as the board this viewer reads shows
+/// it (`recent_runs`), so on a frozen board a run made in the freeze stays
+/// pending until the reveal, as its cell's "?" does.
+#[cfg(target_arch = "wasm32")]
+fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest()?;
+    let contest_id = info.id;
+    let phase = info.phase.stage();
+    let can_view_all = req.is_staff();
+    let config = ContestConfig::load(host, contest_id)?;
+    let unrestricted = matches!(
+        standings_restriction(phase, can_view_all, config.public_standings, req.user_id()),
+        StandingsRestriction::Unrestricted
+    );
+    if !unrestricted
+        || !tries_shown(
+            can_view_all,
+            info.participant,
+            publishes_results(host, info)?,
+        )
+    {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            crate::refusal::Refusal::RunsHidden,
+            "The run feed is shown to organizers and on the public ranklist",
+        )
+        .into());
+    }
+    let labels: HashMap<i32, String> = contest::problems(host, contest_id)?
+        .into_iter()
+        .map(|p| (p.problem_id, p.label))
+        .collect();
+    let participants = load_participants(host, contest_id, None)?;
+    let BoardFreeze {
+        time, view: fview, ..
+    } = board_freeze(host, contest_id, phase, can_view_all, &config)?;
+    let time = match time {
+        Some(time) => time,
+        None => contest::clock(host, contest_id)?,
+    };
+    let submissions = load_submissions(host, contest_id, None, None, &time.clock)?;
+    // The board's balloons: from the runs every viewer of it may see, a
+    // disqualified team's left out (`handle_standings`).
+    let disqualified: std::collections::HashSet<i32> = participants
+        .iter()
+        .filter(|p| p.disqualified)
+        .map(|p| p.identity.user_id)
+        .collect();
+    let ranked: Vec<StandingsSubmission> = submissions
+        .iter()
+        .filter(|s| counts_as_live(s, fview.freeze_start_ms) && !disqualified.contains(&s.user_id))
+        .cloned()
+        .collect();
+    let first_solvers = compute_first_solvers(
+        &ranked,
+        fview.freeze_start_ms,
+        time.settled_elapsed_ms(),
+        config.count_compile_error,
+        false,
+    );
+    let teams: HashMap<i32, &Team> = participants
+        .iter()
+        .map(|p| (p.identity.user_id, p))
+        .collect();
+    let runs: Vec<serde_json::Value> = recent_runs(
+        &submissions,
+        fview.freeze_start_ms,
+        &first_solvers,
+        RUN_FEED_LENGTH,
+    )
+    .into_iter()
+    .map(|run| {
+        let team = teams.get(&run.user_id);
+        let mut value = serde_json::to_value(&run)?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "label".into(),
+                labels
+                    .get(&run.problem_id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into(),
+            );
+            object.insert(
+                "username".into(),
+                team.map(|t| t.identity.username.clone())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            object.insert(
+                "display_name".into(),
+                team.map(|t| t.identity.display_label().to_owned())
+                    .unwrap_or_default()
+                    .into(),
+            );
+            if team.is_some_and(|t| t.disqualified) {
+                object.insert("disqualified".into(), true.into());
+            }
+        }
+        Ok(value)
+    })
+    .collect::<Result<_, serde_json::Error>>()?;
+
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({
+            "phase": phase,
+            "frozen": fview.frozen,
+            "runs": runs,
+        })),
+        per_viewer: false,
+    })
 }
 
 // -- API: GET /contests/{contest_id}/resolver ----------------------------

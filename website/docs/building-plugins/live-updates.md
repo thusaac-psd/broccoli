@@ -70,6 +70,10 @@ pub fn announce_board(input: String) -> FnResult<String> {
 }
 ```
 
+A view that also shows a submission while it waits for its result, such as a
+board's pending cells or a run feed, announces itself from an
+`after_submission` hook the same way, with `announce_after_submission`.
+
 ## Listen in the frontend
 
 `useLiveTopic` from `@broccoli/web-sdk/live` runs a callback for every event
@@ -107,7 +111,11 @@ every seat at once after each result and slows the server for everyone.
 `minIntervalMs` caps how often it runs:
 events in between are taken together by the next run. `minDelayMs` waits
 before every run, which a route declared `shared` needs: wait longer than its
-`max_age_ms`, or the read may return the copy cached before the change.
+`max_age_ms`, or the read may return the copy cached before the change. A
+broadcast key's reads are the exception: when a server hears one of a
+plugin's events, it drops the plugin's shared answers about that contest to
+broadcast keys before any page hears the event, so an overlay reads the change
+at once (at most one computation every 250 ms).
 
 For a view that does not follow a board, slow its poll with `livePace`:
 
