@@ -142,6 +142,10 @@
       .board .row:nth-child(odd) {
         background: var(--bc-ink-2);
       }
+      .board .row.featured.gold::before {
+        background: var(--bc-gold);
+        width: 16px;
+      }
       .board .row.medal-gold {
         border-bottom: var(--bc-hairline) solid var(--bc-gold);
       }
@@ -301,6 +305,9 @@
       .card .stand .lbl {
         color: var(--bc-paper-3);
       }
+      .card .probs.wide {
+        grid-template-columns: repeat(5, 1fr);
+      }
       .card .probs {
         display: grid;
         grid-template-columns: repeat(7, 1fr);
@@ -433,7 +440,7 @@
       }
       .fs .kicker {
         color: var(--bc-paper-2);
-        font-size: var(--bc-size-m);
+        font-size: var(--bc-size-l);
       }
       .fs .head {
         font-size: var(--bc-size-xl);
@@ -597,6 +604,56 @@
       }
       .cer-head .r {
         margin-left: auto;
+      }
+
+      /* The ceremony's band: the team being resolved, in the large sizes
+         so it reads in a portrait phone player too. */
+      .moment {
+        left: 320px;
+        top: 816px;
+        width: 1280px;
+        height: 216px;
+        display: grid;
+        grid-template-columns: 216px 1fr;
+      }
+      .moment .glyph {
+        background: var(--bc-pending);
+        display: grid;
+        place-items: center;
+        font-size: var(--bc-size-display);
+        font-weight: var(--bc-weight-strong);
+        line-height: 1;
+      }
+      .moment .glyph.gold {
+        background: var(--bc-gold);
+        color: var(--bc-ink);
+      }
+      .moment .body {
+        padding: var(--bc-3) var(--bc-4);
+        display: flex;
+        flex-direction: column;
+        gap: var(--bc-1);
+        justify-content: center;
+      }
+      .moment .kicker {
+        font-size: var(--bc-size-l);
+        color: var(--bc-paper-2);
+        line-height: 1.1;
+      }
+      .moment .head {
+        font-size: var(--bc-size-xl);
+        font-weight: var(--bc-weight-strong);
+        line-height: 1.1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .moment .sub {
+        font-size: var(--bc-size-m);
+        color: var(--bc-paper-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
     </style>
   </head>

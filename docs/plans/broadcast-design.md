@@ -21,22 +21,22 @@ program overlay page plays team feeds itself (WebRTC from the media relay) in
 the slots below. OBS lays only what comes from its own cameras under the
 overlay.
 
-| Scene                                         | The overlay draws                                                                                                                                      | Team feeds the overlay plays                                         | OBS cameras under it                                          |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------- |
-| Main board                                    | board 1280x864 at (64, 48), ticker 480 wide at (1376, 48), bottom bar                                                                                  | none                                                                 | hall full frame; MC picture-in-picture 480x270 at (1376, 632) |
-| Rows around a team                            | as Main, the board showing the 12 rows around a featured team, marked with a brand bar                                                                 | none                                                                 | as Main                                                       |
-| Frozen board                                  | as Main with pending cells, the 封榜 badge in the board header, the bar's freeze block in pending blue, and a ticker naming only that a team submitted | none                                                                 | as Main                                                       |
-| Team focus                                    | name bar 1280x56 at (64, 784), team card 480x578 at (1376, 342), bottom bar                                                                            | screen 1280x720 at (64, 48), webcam 480x270 at (1376, 48)            | none                                                          |
-| Team focus, frozen                            | name bar, team card 480x872 at (1376, 48) with the school, bottom bar                                                                                  | webcam 1280x720 at (64, 48); no screen                               | none                                                          |
-| Split 4                                       | a name bar across the foot of each slot, bottom bar                                                                                                    | four screens 782x440 at (170, 48), (968, 48), (170, 504), (968, 504) | none                                                          |
-| Split 4, frozen                               | as Split 4                                                                                                                                             | four webcams in the same slots                                       | none                                                          |
-| Problem stats                                 | table 1180 wide at (64, 48), bottom bar                                                                                                                | none                                                                 | analyst 580x326 at (1276, 48)                                 |
-| Studio                                        | scoreboard strip 1792x48 at (64, 48), lower third, bottom bar                                                                                          | none                                                                 | studio full frame                                             |
-| Pre-show                                      | title, countdown to the start and format line above where the bar sits                                                                                 | none                                                                 | venue full frame                                              |
-| Lower third                                   | name and role block above the bar at (64, 856)                                                                                                         | none                                                                 | studio                                                        |
-| Full-screen card (first solve, medal, paused) | a flat scrim over the frame, a 1200 px card centred                                                                                                    | none                                                                 | any                                                           |
-| Ceremony                                      | the resolver board 1280 wide centred at (320, 112) under a ceremony header                                                                             | none                                                                 | stage full frame                                              |
-| Hold                                          | the whole frame, the clock running                                                                                                                     | none                                                                 | none                                                          |
+| Scene                                  | The overlay draws                                                                                                                                      | Team feeds the overlay plays                                         | OBS cameras under it                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------- |
+| Main board                             | board 1280x864 at (64, 48), ticker 480 wide at (1376, 48), bottom bar                                                                                  | none                                                                 | hall full frame; MC picture-in-picture 480x270 at (1376, 632) |
+| Rows around a team                     | as Main, the board showing the 12 rows around a featured team, marked with a brand bar                                                                 | none                                                                 | as Main                                                       |
+| Frozen board                           | as Main with pending cells, the 封榜 badge in the board header, the bar's freeze block in pending blue, and a ticker naming only that a team submitted | none                                                                 | as Main                                                       |
+| Team focus                             | name bar 1280x56 at (64, 784), team card 480x578 at (1376, 342), bottom bar                                                                            | screen 1280x720 at (64, 48), webcam 480x270 at (1376, 48)            | none                                                          |
+| Team focus, frozen                     | name bar, team card 480x872 at (1376, 48), bottom bar                                                                                                  | webcam 1280x720 at (64, 48); no screen                               | none                                                          |
+| Split 4                                | a name bar across the foot of each slot, bottom bar                                                                                                    | four screens 782x440 at (170, 48), (968, 48), (170, 504), (968, 504) | none                                                          |
+| Split 4, frozen                        | as Split 4                                                                                                                                             | four webcams in the same slots                                       | none                                                          |
+| Problem stats                          | table 1180 wide at (64, 48), bottom bar                                                                                                                | none                                                                 | analyst 580x326 at (1276, 48)                                 |
+| Studio                                 | scoreboard strip 1792x48 at (64, 48), lower third, bottom bar                                                                                          | none                                                                 | studio full frame                                             |
+| Pre-show                               | title, countdown to the start and format line above where the bar sits                                                                                 | none                                                                 | venue full frame                                              |
+| Lower third                            | name and role block above the bar at (64, 856)                                                                                                         | none                                                                 | studio                                                        |
+| Full-screen card (first solve, paused) | a flat scrim over the frame, a 1200 px card centred                                                                                                    | none                                                                 | any                                                           |
+| Ceremony                               | a 10-row resolver board 1280 wide at (320, 112), the moment band 1280x216 at (320, 816) naming the team being resolved or the medal won                | none                                                                 | stage full frame                                              |
+| Hold                                   | the whole frame, the clock running                                                                                                                     | none                                                                 | none                                                          |
 
 From the freeze until the reveal no team screen is on air: every scene that
 plays screens swaps them for webcams, and problem stats show the counts as the
@@ -53,8 +53,8 @@ board froze them, labelled 封榜前.
 - Four text sizes and nothing between them: 28, 36, 48 and 72 px. 28 px at 1080p
   is 12.3 CSS px on a phone held in landscape (844 px wide), the platform's
   floor for Han text, so nothing on air is smaller. A fifth, display size (144
-  px) sets the single glyph of a full-screen card (a problem letter, 金, 停) and
-  nothing else.
+  px) sets the single glyph of a full-screen card or the ceremony band (a
+  problem letter, a rank, 金, 停) and nothing else.
 - An overlay never swaps faces on air: it loads both faces
   (`font-display: block`, then `document.fonts.load` for the glyphs of every
   name it holds) before it reports itself ready, and it shows nothing until
@@ -104,11 +104,15 @@ which a broadcast row of 13 problems at 28 px cannot hold. Both boards read the
 same two fields of the standings, so they never disagree, only differ in how
 much of it a cell shows.
 
-The team card uses the same encoding with the problem's letter in front (`A+`,
-`I−4`, `J?2`), on the same fills.
+The team card has room for both counts, so a frozen cell there reads `I−4 ?1`:
+four tries rejected before the freeze, one after it, result hidden. Otherwise it
+uses the board's encoding with the problem's letter in front (`A+`, `J?2`), on
+the same fills.
 
 Medal lines are 2 px rules under the last row of each medal (`--bc-gold`,
-`--bc-silver`, `--bc-bronze`). A medal card's glyph block is the medal's colour.
+`--bc-silver`, `--bc-bronze`). At the ceremony a medal is a band over the board,
+not a card that hides it: the glyph block (金, 银, 铜) is the medal's colour,
+and the team's row on the board carries a 16 px bar of the same colour.
 
 No gradients, no shadows (rules are borders or a pseudo-element, never
 `box-shadow`), no glow, no blur. The full-screen card's dim is a flat scrim.
@@ -119,8 +123,9 @@ An 8 px grid. Panels are solid rectangles with a 2 px radius at most, sitting on
 the video like a scorebug, left-aligned. Rows are 64 px, headers 48 px; the rank
 column takes three digits. Hairlines are 2 px, since a 1 px line vanishes when
 Bilibili scales 1080p to 720p. No card sits inside a card; no icon decorates a
-label. Each fact appears once per scene: team focus shows the rank on the card,
-not again on the name bar.
+label. Each fact appears once per scene: in team focus the name bar carries the
+name and school and the card does not repeat them; the rank is on the card, not
+again on the name bar.
 
 ## The clock
 
@@ -166,12 +171,12 @@ regenerate them with
 | `around`                           | ranks 114 to 125: three-digit ranks, a featured row, the bronze line                                                            |
 | `frozen`                           | `?N` cells, the 封榜 badge, the ticker without verdicts, the bar's freeze block                                                 |
 | `focus`                            | a two-line team name, the card's encoded cells, the last runs                                                                   |
-| `focus-frozen`                     | the webcam in the screen's place, the taller card, a pending run                                                                |
+| `focus-frozen`                     | the webcam in the screen's place, the taller card, `I−4 ?1` cells, a pending run                                                |
 | `split`, `split-frozen`            | name bars with the longest school names; webcams after the freeze                                                               |
 | `stats`                            | 13 problems, an unsolved problem, a truncated first solver                                                                      |
 | `studio`, `preshow`, `lower-third` | the strip, the countdown, the name block                                                                                        |
-| `first-solve`, `medal`, `paused`   | the full-screen cards and the display glyph                                                                                     |
-| `resolver`                         | the ceremony board: revealed rows below, frozen rows above, the row being resolved and the cell about to turn                   |
+| `first-solve`, `paused`            | the full-screen cards and the display glyph, read in the portrait player                                                        |
+| `resolver`, `medal`                | the ceremony board with the moment band; the band reads in the portrait player while the board stays visible                    |
 | `hold`                             | the full-frame card                                                                                                             |
 
 A team's screen at 1280x720 is not legible code on a phone at any size the frame
@@ -195,12 +200,20 @@ and phone size, in zh-CN and English, and with the longest names in the roster:
 9. Nothing shows a post-freeze result before the reveal, and no screen plays
    from the freeze to the reveal.
 
+## Portrait
+
+Decided: the full board is landscape-only, and there is no separate portrait
+board. In Bilibili's inline portrait player the frame is 390 px wide and 28 px
+becomes 5.7 CSS px, so the rows and the ticker are for landscape and full
+screen. The moments a viewer must not miss carry their facts in large type so
+they read in the portrait player too: the first-solve card (kicker 48, headline
+72, glyph 144), the paused card (headline 比赛暂停 at 72, the reason as kicker),
+and the ceremony's moment band (glyph 144 in a 216 px block, kicker 48, team at
+72, school and members at 36). A first solve in the ticker is always also taken
+as the first-solve card, so the ticker never holds a moment on its own.
+
 ## Still to check
 
-- Portrait. In the inline portrait player the frame is 390 px wide and 28 px
-  becomes 5.7 CSS px: the board is legible only in landscape or full screen,
-  while cards and lower thirds read in portrait. Whether the board also gets a
-  large-type portrait variant (fewer rows, larger type) is Joseph's decision.
 - The frames next to a real Bilibili player in the private test room (the Phase
   1 rehearsal), and against the venue's real roster.
 - The brand colour is a placeholder from Tsinghua purple until the organisers

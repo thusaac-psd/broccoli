@@ -104,36 +104,52 @@ const LIVE = [
   ['+', '+', '+', '-5', '+', '', '+', '', '', '', '', '', ''],
   ['+', '+', '+', '+', '', '', '+', '', '-1', '', '', '', ''],
 ];
-// The same board frozen: cells submitted to after the freeze are pending.
+// The same board frozen: how many tries each cell had after the freeze.
+// A frozen cell is `?k`, or `-N?k` when N tries were rejected before it.
 const PENDING = {
-  0: { 9: '?1' },
-  1: { 5: '?2', 9: '?1' },
-  3: { 5: '?1', 9: '?3' },
-  4: { 8: '?4', 12: '?1' },
-  5: { 9: '?1' },
-  6: { 8: '?2', 9: '?1' },
-  7: { 5: '?1', 9: '?2' },
-  8: { 7: '?2', 8: '?1', 12: '?1' },
-  9: { 11: '?1' },
-  10: { 10: '?1' },
-  11: { 5: '?1', 9: '?1' },
+  0: { 9: 1 },
+  1: { 5: 2, 9: 1 },
+  3: { 5: 1, 9: 3 },
+  4: { 8: 1, 12: 1 },
+  5: { 9: 1 },
+  6: { 8: 2, 9: 1 },
+  7: { 5: 1, 9: 2 },
+  8: { 7: 2, 8: 1, 12: 1 },
+  9: { 11: 1 },
+  10: { 10: 1 },
+  11: { 5: 1, 9: 1 },
 };
-const FROZEN = LIVE.map((row, i) => row.map((c, j) => PENDING[i]?.[j] ?? c));
+const FROZEN = LIVE.map((row, i) =>
+  row.map((c, j) => {
+    const k = PENDING[i]?.[j];
+    if (!k) return c;
+    return c.startsWith('-') ? `${c}?${k}` : `?${k}`;
+  }),
+);
 const PENS = [
   1187, 1342, 1105, 1276, 1398, 1460, 1013, 1122, 1201, 1356, 1477, 1508,
 ];
 
 const kindOf = (c) =>
-  c === 'F'
-    ? 'first'
-    : c.startsWith('+')
-      ? 'ok'
-      : c.startsWith('-')
-        ? 'no'
-        : c.startsWith('?')
-          ? 'wait'
+  c.includes('?')
+    ? 'wait'
+    : c === 'F'
+      ? 'first'
+      : c.startsWith('+')
+        ? 'ok'
+        : c.startsWith('-')
+          ? 'no'
           : '';
-const signOf = (c) => (c === 'F' ? '+' : c.replace('-', '−'));
+// A board cell shows only the tries after the freeze; the team card shows
+// both counts.
+const signOf = (c) =>
+  c === 'F'
+    ? '+'
+    : c.includes('?')
+      ? `?${c.split('?')[1]}`
+      : c.replace('-', '−');
+const cardSignOf = (c) =>
+  c === 'F' ? '+' : c.replace('-', '−').replace('?', ' ?');
 const cell = (c, extra = '') =>
   c === ''
     ? '<div></div>'
@@ -226,20 +242,21 @@ const video = (x, y, w, h, label) =>
 const FULL = (label) => `<div class="video" style="inset:0">${label}</div>`;
 const pip = video(1376, 632, 480, 270, '主持人画中画（OBS）');
 
-// The team card. In the freeze it never shows a pending result, and the
-// card's cells use the board's encoding with the problem's letter before it.
+// The team card. The name bar under the team's video carries its name and
+// school, so the card does not repeat them. Its cells use the board's
+// encoding with the problem's letter in front; frozen, a cell shows the
+// tries rejected before the freeze and the tries after it.
 const card = (
   t,
-  s,
-  { top = 342, height = 578, frozen = false, rank = 5, school = false } = {},
+  { top = 342, height = 578, frozen = false, rank = 5 } = {},
 ) => {
   const cells = (frozen ? FROZEN : LIVE)[t];
-  return `<div class="panel card" style="top:${top}px;height:${height}px">${school ? `<div class="school">${SCHOOLS[s][0]}</div>` : ''}<div class="name">${TEAMS[t][0]}</div><div class="members">${TEAMS[t][2]}</div>
+  return `<div class="panel card" style="top:${top}px;height:${height}px"><div class="members">${TEAMS[t][2]}</div>
     <div class="stand"><div><div class="big">${rank}</div><div class="lbl">排名</div></div><div><div class="big">${solvedOf(cells)}</div><div class="lbl">题数</div></div><div><div class="big">${PENS[t]}</div><div class="lbl">罚时</div></div></div>
-    <div class="probs">${cells.map((c, j) => `<div class="cell ${kindOf(c)}">${P[j]}${c === '' ? '' : signOf(c)}</div>`).join('')}</div>
+    <div class="probs${frozen ? ' wide' : ''}">${cells.map((c, j) => `<div class="cell ${kindOf(c)}">${P[j]}${c === '' ? '' : cardSignOf(c)}</div>`).join('')}</div>
     <div class="runs">${
       frozen
-        ? '<div><span class="cell wait">I</span>已提交 · 第 5 次 · 252 分钟</div><div><span class="cell no">I</span>答案错误 · 第 4 次 · 159 分钟</div>'
+        ? '<div><span class="cell wait">I</span>已提交 · 第 5 次 · 252 分钟</div><div><span class="cell no">I</span>答案错误 · 第 4 次 · 159 分钟</div><div><span class="cell wait">M</span>已提交 · 第 1 次 · 247 分钟</div>'
         : '<div><span class="cell first">H</span>首个通过 · 第 1 次 · 167 分钟</div><div><span class="cell no">I</span>答案错误 · 第 4 次 · 159 分钟</div>'
     }</div></div>`;
 };
@@ -254,6 +271,33 @@ const SPLIT = [
 ];
 
 const zh = LABELS.zh;
+
+const ceremony = ({ at, cell: revealCell = null, revealed, medal = false }) => {
+  const rows = topRows(FROZEN)
+    .slice(0, 10)
+    .map((r, i) => {
+      const done = medal ? i >= at : i > revealed;
+      const cells = done ? LIVE[i] : r[3];
+      const cls = i === at ? (medal ? 'featured gold' : 'featured') : r[5];
+      return [r[0], r[1], r[2], cells, r[4], cls];
+    });
+  const t = rows[at][2];
+  const band = medal
+    ? `<div class="panel moment"><div class="glyph gold">金</div><div class="body"><div class="kicker">金牌 · 第 ${at + 1} 名 · ${solvedOf(LIVE[at])} 题 · 罚时 ${PENS[at]}</div><div class="head">${TEAMS[t][0]}</div><div class="sub">${SCHOOLS[t][0]} · ${TEAMS[t][2]}</div></div></div>`
+    : `<div class="panel moment"><div class="glyph">${at + 1}</div><div class="body"><div class="kicker">正在揭晓 · 第 ${at + 1} 名 · J 题待揭晓</div><div class="head">${TEAMS[t][0]}</div><div class="sub">${SCHOOLS[t][0]}</div></div></div>`;
+  return (
+    FULL('颁奖大厅舞台机位（OBS）') +
+    `<div class="panel cer-head"><div class="k">颁奖典礼</div><div class="s">从第 200 名起揭晓 · 已揭晓至第 ${(medal ? at : revealed) + 2} 名</div></div>` +
+    boardOf(zh, rows, {
+      frozen: true,
+      revealAt: revealCell === null ? null : [at, revealCell],
+    }).replace(
+      'class="panel board"',
+      'class="panel board" style="left:320px;top:112px"',
+    ) +
+    band
+  );
+};
 const FRAMES = {
   main: () =>
     FULL('大厅机位（OBS）') +
@@ -304,14 +348,14 @@ const FRAMES = {
     video(64, 48, 1280, 720, '队伍画面：选手屏幕 1920×1080 @ 5 fps') +
     video(1376, 48, 480, 270, '队伍画面：选手摄像头') +
     namebar(64, 784, 1280, 4, 4) +
-    card(4, 4) +
+    card(4) +
     bar(zh),
   // From the freeze to the reveal no screen is on air: the webcam takes the
   // screen's place, and the card shows no pending result.
   'focus-frozen': () =>
     video(64, 48, 1280, 720, '队伍画面：选手摄像头（封榜后不播屏幕）') +
     namebar(64, 784, 1280, 4, 4) +
-    card(4, 4, { top: 48, height: 872, frozen: true, school: true }) +
+    card(4, { top: 48, height: 872, frozen: true }) +
     bar(zh, 'frozen'),
   split: () =>
     SPLIT.map(
@@ -332,16 +376,12 @@ const FRAMES = {
   'first-solve': () =>
     FULL('大厅机位（OBS）') +
     '<div class="scrim"></div>' +
-    `<div class="panel fs"><div class="letter">H</div><div class="body"><div class="kicker">首个通过 · 比赛第 167 分钟</div><div class="head">${TEAMS[4][0]}</div><div class="sub">${SCHOOLS[4][0]} · 第 1 次提交</div></div></div>` +
+    `<div class="panel fs"><div class="letter">H</div><div class="body"><div class="kicker">首个通过 · 第 167 分钟</div><div class="head">${TEAMS[4][0]}</div><div class="sub">${SCHOOLS[4][0]} · 第 1 次提交</div></div></div>` +
     bar(zh),
-  medal: () =>
-    FULL('颁奖大厅舞台机位（OBS）') +
-    '<div class="scrim"></div>' +
-    `<div class="panel fs"><div class="letter gold">金</div><div class="body"><div class="kicker">金牌 · 第 3 名</div><div class="head">${TEAMS[2][0]}</div><div class="sub">${SCHOOLS[2][0]} · 10 题 · 罚时 1105</div></div></div>`,
   paused: () =>
     FULL('大厅机位（OBS）') +
     '<div class="scrim"></div>' +
-    '<div class="panel fs"><div class="letter hold">停</div><div class="body"><div class="kicker">比赛暂停 · 时钟已停止</div><div class="head">机房 B 网络故障</div><div class="sub">恢复后比赛时间顺延，封榜时间同步顺延</div></div></div>' +
+    '<div class="panel fs"><div class="letter hold">停</div><div class="body"><div class="kicker">机房 B 网络故障</div><div class="head">比赛暂停</div><div class="sub">恢复后比赛时间与封榜时间一同顺延</div></div></div>' +
     bar(zh, 'paused'),
   preshow: () =>
     FULL('会场机位（OBS）') +
@@ -356,23 +396,13 @@ const FRAMES = {
       .join('')}</div>` +
     '<div class="panel l3"><div class="bar-b"></div><div class="txt"><div class="n">李晓明</div><div class="r">解说 · 清华大学算法协会</div></div></div>' +
     bar(zh),
-  // The ceremony: the frozen board revealed from the bottom up. The row
-  // being resolved is featured, and the cell about to turn is outlined.
-  resolver: () => {
-    const rows = topRows(FROZEN).map((r, i) => {
-      const revealed = i > 7;
-      const cells = revealed ? LIVE[i] : r[3];
-      return [r[0], r[1], r[2], cells, r[4], i === 7 ? 'featured' : r[5]];
-    });
-    return (
-      FULL('颁奖大厅舞台机位（OBS）') +
-      '<div class="panel cer-head"><div class="k">颁奖典礼</div><div class="s">从第 200 名起揭晓 · 已揭晓至第 9 名</div><div class="r">下一位 第 8 名</div></div>' +
-      boardOf(zh, rows, { frozen: true, revealAt: [7, 9] }).replace(
-        'class="panel board"',
-        'class="panel board" style="left:320px;top:112px"',
-      )
-    );
-  },
+  // The ceremony: the frozen board revealed from the bottom up, ten rows so
+  // the band under it can name the team being resolved in large type. The
+  // row being resolved is featured, and the cell about to turn is outlined.
+  resolver: () => ceremony({ at: 7, cell: 9, revealed: 7 }),
+  // A medal moment never hides the board: the band names the medallist and
+  // their row on the board turns to the medal's colour.
+  medal: () => ceremony({ at: 2, revealed: 2, medal: true }),
   stats: () => {
     const rows = P.map((p, i) => {
       const solved = [192, 171, 160, 133, 118, 4, 104, 71, 39, 12, 88, 0, 21][
