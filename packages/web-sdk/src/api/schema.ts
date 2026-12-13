@@ -6999,6 +6999,11 @@ export interface components {
       score: number;
       tests: number;
     };
+    /**
+     * @description What the host draws around a plugin page.
+     * @enum {string}
+     */
+    PageFrame: 'app' | 'none';
     Pagination: {
       /**
        * Format: int64
@@ -9357,6 +9362,12 @@ export interface components {
     };
     WebRouteConfig: {
       component: string;
+      /**
+       * @description What the host draws around the page: the app (sidebar, sign-in, the
+       *     contest's banners) by default, or nothing, for a page a screen shows
+       *     on its own, such as a browser source in streaming software.
+       */
+      frame?: components['schemas']['PageFrame'];
       path: string;
       /** @description Translation key of the page's name, shown in the browser tab. */
       title: string;
