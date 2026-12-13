@@ -1,0 +1,34 @@
+# The media relay the team-feed spike measures. Every key left out keeps
+# MediaMTX's default. Contest machines publish over RTSP (TCP, one port); the
+# broadcast plays over WebRTC (WHEP) on the production network.
+logLevel: warn
+
+api: true
+apiAddress: :9997
+metrics: true
+metricsAddress: :9998
+
+rtsp: true
+rtspTransports: [tcp]
+rtspAddress: :8554
+rtmp: false
+hls: false
+srt: true
+srtAddress: :8890
+
+webrtc: true
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcIPsFromInterfaces: true
+# A closed network has no STUN server: candidates come from the interfaces.
+webrtcICEServers2: []
+
+pathDefaults:
+  # The soak turns recording on with MTX_PATHDEFAULTS_RECORD=yes.
+  record: false
+  recordPath: ./recordings/%path/%Y-%m-%d_%H-%M-%S-%f
+  recordFormat: fmp4
+  recordSegmentDuration: 10m
+
+paths:
+  all_others:
