@@ -2358,7 +2358,7 @@
 'integrity.scope.label' = "Range"
 'integrity.scope.contest' = "Contest ±1 h"
 'integrity.scope.all' = "All history"
-'integrity.compare.action' = "Compare…"
+'integrity.compare.action' = "Compare with contestant"
 'integrity.compare.pick' = "Compare with"
 'integrity.compare.stop' = "Stop comparing"
 'integrity.compare.short' = "Compare"

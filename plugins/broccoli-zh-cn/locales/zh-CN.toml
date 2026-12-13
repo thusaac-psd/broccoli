@@ -2359,7 +2359,7 @@
 'integrity.scope.label' = "时间范围"
 'integrity.scope.contest' = "比赛前后 1 小时"
 'integrity.scope.all' = "全部记录"
-'integrity.compare.action' = "对比…"
+'integrity.compare.action' = "对比其他选手"
 'integrity.compare.pick' = "选择对比对象"
 'integrity.compare.stop' = "取消对比"
 'integrity.compare.short' = "对比"
