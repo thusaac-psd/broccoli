@@ -17,7 +17,6 @@ import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
-  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -475,27 +474,19 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     }
     return `#${id}`;
   };
-  const bulkBar =
-    selected.size > 0 ? (
-      <BulkActionBar
-        selectedCount={selected.size}
-        onClear={() => setSelected(new Set())}
-      >
-        {contestId ? (
-          <ContestProblemsBulkActions
-            contestId={contestId}
-            selected={selected}
-            onDone={dropFromSelection}
-          />
-        ) : (
-          <ProblemLibraryBulkActions
-            selected={selected}
-            nameOf={nameOf}
-            onDone={dropFromSelection}
-          />
-        )}
-      </BulkActionBar>
-    ) : null;
+  const bulkActions = contestId ? (
+    <ContestProblemsBulkActions
+      contestId={contestId}
+      selected={selected}
+      onDone={dropFromSelection}
+    />
+  ) : (
+    <ProblemLibraryBulkActions
+      selected={selected}
+      nameOf={nameOf}
+      onDone={dropFromSelection}
+    />
+  );
 
   function handleDeleteProblem(problem: ProblemSummary) {
     confirm({
@@ -611,7 +602,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
             onSelectedChange: (next) => setSelected(next as Set<number>),
           }}
           rowLabel={(row) => contestProblemTitle(row, t)}
-          bulkBar={bulkBar}
+          bulkActions={bulkActions}
         />
       ) : (
         <DataTable
@@ -656,7 +647,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
             onSelectedChange: (next) => setSelected(next as Set<number>),
           }}
           rowLabel={(row) => row.title}
-          bulkBar={bulkBar}
+          bulkActions={bulkActions}
         />
       )}
       <CreateProblemDialog

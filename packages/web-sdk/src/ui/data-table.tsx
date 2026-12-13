@@ -5,9 +5,10 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
-import type { ApiClient } from '@/api';
+import { type ApiClient, useApiClient } from '@/api';
 import type {
   ControlledServerTableState,
   PaginationMeta,
@@ -15,6 +16,7 @@ import type {
 } from '@/hooks/use-server-table';
 import { useServerTable } from '@/hooks/use-server-table';
 import { useTranslation } from '@/i18n';
+import { BulkActionBar } from '@/ui/bulk-action-bar';
 import { Checkbox } from '@/ui/checkbox';
 import { FilterBar } from '@/ui/filter-bar';
 import { Pager } from '@/ui/pager';
@@ -54,6 +56,9 @@ function RowCheckbox({
 
 // Re-export ColumnDef for consumers
 export type { ColumnDef } from '@tanstack/react-table';
+
+/** The most rows one request lists. */
+const MAX_PER_PAGE = 100;
 
 export type DataTableColumn<TData> = ColumnDef<TData, unknown> & {
   sortKey?: string;
@@ -106,7 +111,14 @@ export interface DataTableProps<TData> {
   ) => void;
   /** Adds a checkbox to each row and one that picks the whole page. */
   selection?: DataTableSelection<TData>;
-  /** Shown above the rows, such as a `BulkActionBar` for the selection. */
+  /**
+   * The actions on the selection. The table shows them in the shared
+   * selection bar while anything is selected, which also offers to select
+   * every row the search and filters match.
+   */
+  bulkActions?: React.ReactNode;
+  /** Shown above the rows in place of the shared bar, for a list that
+   * builds its own. */
   bulkBar?: React.ReactNode;
   /** Each row's accessible name for its checkbox, such as its title. */
   rowLabel?: (row: TData) => string;
@@ -192,6 +204,7 @@ export function DataTable<TData>({
   onSearchChange,
   onSortChange,
   selection,
+  bulkActions,
   bulkBar,
   rowLabel,
   layout = 'auto',
@@ -200,6 +213,7 @@ export function DataTable<TData>({
   const { t } = useTranslation();
   const {
     data,
+    params,
     view,
     pagination,
     isFetching,
@@ -222,6 +236,47 @@ export function DataTable<TData>({
     onSearchChange,
     onSortChange,
   });
+
+  const apiClient = useApiClient();
+  const [selectingAll, setSelectingAll] = useState(false);
+  /** Adds every row the search and filters match, on all pages. */
+  async function selectAllMatching() {
+    if (!selection) return;
+    setSelectingAll(true);
+    try {
+      const next = new Set(selection.selected);
+      for (let page = 1; ; page++) {
+        const result = await fetchFn(apiClient, {
+          ...params,
+          page,
+          per_page: MAX_PER_PAGE,
+        });
+        for (const row of result.data) {
+          if (selection.isSelectable?.(row) ?? true)
+            next.add(selection.getRowId(row));
+        }
+        if (page >= result.pagination.total_pages) break;
+      }
+      selection.onSelectedChange(next);
+    } catch {
+      toast.error(t('bulk.selectAllFailed'));
+    } finally {
+      setSelectingAll(false);
+    }
+  }
+  const sharedBar =
+    selection && bulkActions ? (
+      <BulkActionBar
+        selectedCount={selection.selected.size}
+        matchingCount={selectingAll ? undefined : pagination.total}
+        onSelectAllMatching={() => void selectAllMatching()}
+        onClear={() => selection.onSelectedChange(new Set())}
+      >
+        {bulkActions}
+      </BulkActionBar>
+    ) : null;
+  const shownBar =
+    bulkBar ?? (sharedBar && selection?.selected.size ? sharedBar : null);
 
   const allColumns = useMemo<DataTableColumn<TData>[]>(() => {
     if (!selection) return columns;
@@ -308,7 +363,7 @@ export function DataTable<TData>({
         </FilterBar>
       )}
 
-      {bulkBar && <div className="border-b p-3">{bulkBar}</div>}
+      {shownBar && <div className="border-b p-3">{shownBar}</div>}
       {(view.status === 'data' || view.status === 'empty') &&
         view.refreshError != null && (
           <RefreshFailedNotice retry={view.retry} className="m-3" />
