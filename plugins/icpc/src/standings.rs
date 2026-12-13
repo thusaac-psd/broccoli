@@ -497,7 +497,7 @@ pub struct Run {
 }
 
 /// The `limit` latest runs of every team, latest first, each shown as a
-/// board split at `freeze_start_ms` shows it ([`shown_result`]): a run made
+/// board split at `freeze_start_ms` shows it, as a cell's tries do: a run made
 /// in the freeze stays pending, whatever its result, until the board is
 /// revealed. `first_solvers` is the board's ([`compute_first_solvers`]):
 /// the first solver's earliest accepted run on the problem is its first
