@@ -82,6 +82,18 @@ sidebar_position: 4
 `after_judging`
 中通知榜单变化（[实时更新](./live-updates.md)），让叠加层立即读取。
 
+## 直播画面从哪里读取
+
+导播插件的直播画面只凭比赛类型找到比赛的数据源，因此请在它查找的位置提供。类型为 `T` 的比赛，从 id 同为 `T` 的插件读取：
+
+| 内容 | 地址与主题 |
+| --- | --- |
+| 榜单数据源 | `GET /api/v1/p/T/api/plugins/T/contests/{contest_id}/board` |
+| 提交动态 | `GET /api/v1/p/T/api/plugins/T/contests/{contest_id}/runs` |
+| 变更主题 | `T.board`，面向比赛受众发布 |
+
+请用插件自己的 id 注册比赛类型，并在上述路径提供这两个路由。放在其他地址的数据源不会被读取：直播画面在那里找不到数据，会显示空画面，且不会在直播中报错。在直播画面地址后加 `#check` 可以查看它能否读到榜单和提交动态。
+
 ## 内置的数据源
 
 ICPC 插件提供

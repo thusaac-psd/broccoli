@@ -86,6 +86,23 @@ two never disagree, and declare the route `spectator` and `shared`, as for a run
 feed. Announce your board from `after_submission` and `after_judging`
 ([live updates](./live-updates.md)), so overlays read the change at once.
 
+## Where overlays look for it
+
+The studio's overlays find a contest's feeds by its contest type alone, so
+serve them where they look. A contest whose type is `T` is read from the
+plugin whose id is also `T`:
+
+| What | Address and topic |
+| --- | --- |
+| Board feed | `GET /api/v1/p/T/api/plugins/T/contests/{contest_id}/board` |
+| Run feed | `GET /api/v1/p/T/api/plugins/T/contests/{contest_id}/runs` |
+| Change topic | `T.board`, published for the contest's audience |
+
+Register the contest type under your plugin's own id and serve both routes
+at these paths. A feed served at any other address is never read: the
+overlay finds nothing there and draws an empty frame, with no error on air.
+An overlay's `#check` page shows whether it reads the board and the runs.
+
 ## The shipped feeds
 
 The ICPC plugin serves
