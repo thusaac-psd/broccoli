@@ -1,5 +1,6 @@
 pub mod api;
 pub mod contest;
+pub mod run_feed;
 pub mod score;
 pub mod visibility;
 

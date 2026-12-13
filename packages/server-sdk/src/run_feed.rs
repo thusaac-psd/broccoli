@@ -1,0 +1,121 @@
+//! The run feed a contest plugin serves for broadcast overlays: the
+//! contest's latest runs, latest first, in one shape whatever the contest's
+//! rules, so an overlay reads any contest's feed without knowing its type.
+//!
+//! A plugin builds a [`RunFeed`] and serves it as its route's JSON body. A
+//! field the plugin does not know, or the viewer may not see, is left out of
+//! the JSON rather than sent as `null`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::types::Verdict;
+
+/// A contest's run feed, as one viewer may see it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunFeed {
+    /// The board is holding results back from this viewer right now: it is
+    /// frozen with runs made in the freeze, or the contest's feedback level
+    /// shows this viewer no problem's score. The runs it holds back are
+    /// [`RunStatus::Pending`].
+    pub held_back: bool,
+    /// The latest runs, latest first.
+    pub runs: Vec<FeedRun>,
+}
+
+/// Whether a run's result is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    /// No result shown: still being judged, or held back from this viewer.
+    Pending,
+    /// Judged, and its result is shown.
+    Judged,
+}
+
+/// One run of a [`RunFeed`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeedRun {
+    /// The submission's id: a key to tell one run from another as its result
+    /// arrives. It tells nothing of the result, only that the run exists.
+    pub id: i32,
+    pub user_id: i32,
+    pub username: String,
+    /// The name the contest shows for the contestant.
+    pub display_name: String,
+    pub problem_id: i32,
+    /// The problem's label in the contest.
+    pub label: String,
+    /// When the run was made, in whole seconds on the contestant's own
+    /// contest clock (a late start or a pause of their own moves it).
+    pub contest_seconds: i64,
+    pub status: RunStatus,
+    /// The run solved the problem. Set only on a judged run, and only by a
+    /// contest whose rules say when a problem is solved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<bool>,
+    /// The judged verdict, on a judged run of a contest that shows one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    /// The problem's score on the board once this run counted, on a judged
+    /// run of a contest that scores problems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score: Option<f64>,
+    /// The run is the problem's first solve in the contest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_solve: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field unknown or hidden is left out, never `null`, and a run that
+    /// is not a first solve says nothing of it.
+    #[test]
+    fn a_run_leaves_out_what_it_does_not_show() {
+        let run = FeedRun {
+            id: 7,
+            user_id: 3,
+            username: "ana".into(),
+            display_name: "Ana".into(),
+            problem_id: 10,
+            label: "A".into(),
+            contest_seconds: 125,
+            status: RunStatus::Pending,
+            accepted: None,
+            verdict: None,
+            score: None,
+            first_solve: false,
+        };
+        let feed = RunFeed {
+            held_back: true,
+            runs: vec![run.clone()],
+        };
+        assert_eq!(
+            serde_json::to_value(&feed).unwrap(),
+            serde_json::json!({
+                "held_back": true,
+                "runs": [{
+                    "id": 7, "user_id": 3, "username": "ana", "display_name": "Ana",
+                    "problem_id": 10, "label": "A", "contest_seconds": 125,
+                    "status": "pending",
+                }],
+            })
+        );
+        let judged = FeedRun {
+            status: RunStatus::Judged,
+            accepted: Some(true),
+            verdict: Some(Verdict::Accepted),
+            first_solve: true,
+            ..run
+        };
+        let value = serde_json::to_value(&judged).unwrap();
+        assert_eq!(value["status"], "judged");
+        assert_eq!(value["accepted"], true);
+        assert_eq!(value["verdict"], "Accepted");
+        assert_eq!(value["first_solve"], true);
+        assert!(value.get("score").is_none());
+        let back: FeedRun = serde_json::from_value(value).unwrap();
+        assert_eq!(back, judged);
+    }
+}
