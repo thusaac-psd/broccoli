@@ -1,0 +1,49 @@
+[
+  {
+    "name": "claude",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "api_key_env": "ANTHROPIC_API_KEY"
+  },
+  {
+    "name": "chatgpt",
+    "provider": "openai",
+    "model": "gpt-6.3-astra",
+    "api_key_env": "OPENAI_API_KEY"
+  },
+  {
+    "name": "deepseek",
+    "provider": "openai",
+    "model": "deepseek-v4-pro",
+    "base_url": "https://api.deepseek.com",
+    "api_key_env": "DEEPSEEK_API_KEY"
+  },
+  {
+    "name": "qwen",
+    "provider": "openai",
+    "model": "qwen3-coder-plus",
+    "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "api_key_env": "DASHSCOPE_API_KEY"
+  },
+  {
+    "name": "kimi",
+    "provider": "openai",
+    "model": "kimi-k3.1-pro",
+    "base_url": "https://api.moonshot.cn/v1",
+    "api_key_env": "MOONSHOT_API_KEY"
+  },
+  {
+    "name": "glm",
+    "provider": "openai",
+    "model": "glm-5.1",
+    "base_url": "https://open.bigmodel.cn/api/paas/v4",
+    "api_key_env": "ZHIPU_API_KEY"
+  },
+  {
+    "name": "gemini",
+    "provider": "openai",
+    "model": "gemini-4-hydrogen",
+    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "api_key_env": "GEMINI_API_KEY"
+  }
+]

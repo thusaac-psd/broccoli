@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import Anthropic from '@anthropic-ai/sdk';
@@ -29,6 +30,7 @@ import {
   parseProviders,
   type Provider,
   providerName,
+  runnable,
 } from './providers.ts';
 import {
   parseStatements,
@@ -41,12 +43,15 @@ const USAGE = `Usage: pnpm --filter @broccoli/dolos-reference-generator generate
 
 Which AI to ask (one provider from the flags, or several from a file):
   --providers <file>           A JSON array of providers, all run at once into
-                               the one output file. See the README.
+                               the one output file. Default: providers.json
+                               beside this tool (Claude, ChatGPT, DeepSeek,
+                               Qwen, Kimi, GLM, Gemini). Each runs only when
+                               its key is set; the rest are skipped.
   --provider anthropic|openai  The API to call (default anthropic). "openai" is
                                any OpenAI-compatible API: OpenAI, DeepSeek,
                                Qwen, Kimi, GLM, Gemini, a local server.
-  --model <id>                 Default claude-opus-5-5 (anthropic) or gpt-5
-                               (openai).
+  --model <id>                 Default claude-opus-5-5 (anthropic) or
+                               gpt-6.3-astra (openai).
   --base-url <url>             The OpenAI-compatible endpoint, e.g.
                                https://api.deepseek.com
   --api-key-env <name>         The environment variable holding the key
@@ -144,19 +149,22 @@ function options(): Options {
   const optional = (p?: string) => (p ? path(p) : undefined);
 
   let providers: Provider[];
-  if (values.providers) {
-    if (
-      values.provider ||
-      values.model ||
-      values['base-url'] ||
-      values['api-key-env']
-    ) {
+  const single =
+    values.provider ||
+    values.model ||
+    values['base-url'] ||
+    values['api-key-env'];
+  if (values.providers || !single) {
+    if (single) {
       fail('Name the providers in --providers or with the flags, not both.');
     }
+    const file = values.providers
+      ? path(values.providers)
+      : fileURLToPath(new URL('../providers.json', import.meta.url));
     try {
-      providers = parseProviders(readFileSync(path(values.providers), 'utf8'));
+      providers = parseProviders(readFileSync(file, 'utf8'));
     } catch (error) {
-      fail(`${values.providers}: ${(error as Error).message}`);
+      fail(`${file}: ${(error as Error).message}`);
     }
   } else {
     const provider = values.provider ?? 'anthropic';
@@ -314,12 +322,16 @@ async function main() {
     return;
   }
 
-  // Every key before the first request, so a run never stops halfway for one.
-  const unset = opts.providers
-    .map(keyEnv)
-    .filter((env): env is string => !!env && !process.env[env]);
-  if (unset.length) {
-    fail(`Set ${[...new Set(unset)].join(', ')} to the API key.`);
+  // Keys are checked before the first request, so a run never stops
+  // halfway for one.
+  const { run: providers, skipped } = runnable(opts.providers, process.env);
+  for (const s of skipped) {
+    console.log(`skip  ${s.name}: set ${s.env} to include it.`);
+  }
+  if (providers.length === 0) {
+    fail(
+      `No API key is set. Set at least one of ${skipped.map((s) => s.env).join(', ')}.`,
+    );
   }
 
   const languages = pickLanguages(brief, opts.languages);
@@ -339,7 +351,7 @@ async function main() {
   let failed = 0;
 
   // Each provider runs its own pool, so a slow or failing one holds up no other.
-  const runs = opts.providers.map(async (p) => {
+  const runs = providers.map(async (p) => {
     const name = providerName(p);
     const jobs = plan(ready, languages, opts.samples, opts.only).filter(
       (job) =>

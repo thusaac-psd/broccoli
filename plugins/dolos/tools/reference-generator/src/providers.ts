@@ -18,7 +18,7 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /** The model a provider uses when none is named. */
 export function defaultModel(provider: Provider['provider']): string {
-  return provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-5';
+  return provider === 'anthropic' ? 'claude-opus-5-5' : 'gpt-6.3-astra';
 }
 
 /** The environment variable a provider reads its key from. */
@@ -88,4 +88,24 @@ export function parseProviders(text: string): Provider[] {
     names.add(name);
   }
   return out;
+}
+
+/**
+ * The providers that can run now: those whose key is set (an Anthropic
+ * provider with no key variable uses an `ant auth login` profile), and the
+ * key variables of the rest, so one providers file serves whoever has keys
+ * for some of its AIs.
+ */
+export function runnable(
+  providers: readonly Provider[],
+  env: Record<string, string | undefined>,
+): { run: Provider[]; skipped: { name: string; env: string }[] } {
+  const run: Provider[] = [];
+  const skipped: { name: string; env: string }[] = [];
+  for (const p of providers) {
+    const name = keyEnv(p);
+    if (!name || env[name]) run.push(p);
+    else skipped.push({ name: providerName(p), env: name });
+  }
+  return { run, skipped };
 }
