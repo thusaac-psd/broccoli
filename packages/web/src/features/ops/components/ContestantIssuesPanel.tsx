@@ -141,10 +141,7 @@ export function ContestantIssuesPanel() {
         empty={
           <EmptyState
             icon={
-              <CheckCircle2
-                className="mx-auto mb-2 h-6 w-6 text-emerald-600"
-                aria-hidden
-              />
+              <CheckCircle2 className="h-6 w-6 text-emerald-600" aria-hidden />
             }
           >
             {t('ops.issues.empty')}
