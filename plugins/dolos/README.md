@@ -22,9 +22,9 @@ Staff with `contest:manage` open **Similarity check** from the contest menu.
 **History** lists all submitted versions, even before a check runs. Each attempt
 shows its timestamp, the contestant's elapsed time, verdict, score and size in
 bytes. Compare adjacent attempts or set a baseline for the same contestant and
-problem. The diff highlights changed lines. For versions with fingerprints in
-the same grammar, the two percentages show how much of the earlier structure
-remains and how much of the later one is new. Dolos collects no editor activity.
+problem. The comparison opens in Broccoli's submission comparison page. A match
+on an attempt opens the corresponding reference and highlighted fragments. Dolos
+collects no editor activity.
 
 **Pairs** compares the first and last accepted versions and the earliest version
 earning the highest positive score. If none passed, it includes the latest
@@ -57,11 +57,19 @@ can hold up to 500 files, 64 KiB each, 2 MiB unpacked and 1,400 KiB compressed.
 Each problem can hold up to 200 different references. A bad archive entry
 rejects the whole import. The plugin never runs reference code.
 
-Adding or editing a reference queues a check. Deleting it leaves its snapshot
-readable until the next check. Each check publishes contestant pairs first. A
-separate job compares every submitted version against the references in the same
-language group. The job saves its progress with each batch and publishes the
-closest qualifying reference per submission once the pass finishes.
+After the first check, adding or deleting a reference, or editing its language
+or code, queues a reference comparison for that problem. Label edits keep the
+same revision. A comparison uses every submitted version through the latest
+completed check and the common code that check excluded. A new check includes
+later submissions. The comparison saves progress with each batch. Three
+consecutive failures stop it. The previous completed comparison remains visible
+until a new one finishes. Pair results are independent.
+
+**AI matches** lists the strongest match per contestant and problem and the
+number of versions that matched. The count links to **History**. A decision
+covers the submission, reference and revision shown at review time. When any of
+these changes, a flagged match returns to the review queue with the earlier
+decision and note visible.
 
 The reference score is the larger of the two fingerprint coverage fractions.
 Both programs must meet the distinct fingerprint cutoff after excluding common
@@ -78,11 +86,12 @@ results from the latest completed checks, including those below the flag
 threshold.
 
 The UTF-8 files use English headers. The pairs file has one row per problem and
-contestant pair. The AI matches file has one row per submission with a
-qualifying reference match. Percentages range from 0 to 100. The `needs_review`
-column marks flagged results still awaiting review, including pairs whose
-submissions changed after review. The files include review notes and links to
-submissions. They omit source code, IP addresses and sessions.
+contestant pair. The AI matches file has one row per problem and contestant with
+a qualifying match. It includes the strongest match and matched version count.
+Percentages range from 0 to 100. The `needs_review` column marks flagged results
+still awaiting review, including those whose evidence changed after review. The
+files include review notes and links to submissions. They omit source code, IP
+addresses and sessions.
 
 Dolos freezes the results when the export starts. Only the requesting staff
 member can read the snapshot, which expires after 15 minutes. If selected
@@ -94,7 +103,7 @@ With the test stack and Dolos built, run the opt-in WASM benchmark from the
 repository root.
 
 ```bash
-E2E_SANDBOX_BACKEND=mock cargo test --locked -p dolos-e2e --test e2e scale:: -- --ignored --nocapture --test-threads=1
+E2E_SANDBOX_BACKEND=mock cargo test --locked -p dolos-e2e --test scale -- --ignored --nocapture --test-threads=1
 ```
 
 The test seeds 500 and 2,000 contestants, each submitting 20 versions of about
@@ -105,19 +114,19 @@ delays are excluded.
 
 ## Layout
 
-| Path                   | What                                                        |
-| ---------------------- | ----------------------------------------------------------- |
-| `src/engine/`          | Tokenizer, winnowing, pair scoring, fragments, groups       |
-| `src/archive.rs`       | ZIP import and shared language and size limits              |
-| `src/reference_job.rs` | Resumable reference comparison                              |
-| `src/jobs.rs`          | The check queue, run on timers one problem at a time        |
-| `src/store.rs`         | Pair list, pair detail, groups and reviews                  |
-| `src/exports.rs`       | Review snapshots for CSV downloads                          |
-| `src/analysis.rs`      | Submission history, reference matches and shared passages   |
-| `src/references.rs`    | Reference imports and library management                    |
-| `frontend/`            | Similarity page, compare view and the contest admin entries |
-| `e2e/`                 | Host-side tests against a real server                       |
-| `wasi-sysroot/`        | Minimal libc headers for compiling the grammars to WASM     |
+| Path                    | What                                                        |
+| ----------------------- | ----------------------------------------------------------- |
+| `src/engine/`           | Tokenizer, winnowing, pair scoring, fragments, groups       |
+| `src/archive.rs`        | ZIP import and shared language and size limits              |
+| `src/reference_pass.rs` | Resumable reference comparison                              |
+| `src/jobs.rs`           | The check queue, run on timers one problem at a time        |
+| `src/store.rs`          | Pair list, pair detail, groups and reviews                  |
+| `src/exports.rs`        | Review snapshots for CSV downloads                          |
+| `src/analysis.rs`       | Submission history, reference matches and shared passages   |
+| `src/references.rs`     | Reference imports and library management                    |
+| `frontend/`             | Similarity page, compare view and the contest admin entries |
+| `e2e/`                  | Host-side tests against a real server                       |
+| `wasi-sysroot/`         | Minimal libc headers for compiling the grammars to WASM     |
 
 ## Build
 

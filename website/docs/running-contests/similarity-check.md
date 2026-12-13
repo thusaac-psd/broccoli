@@ -6,15 +6,13 @@ sidebar_position: 6
 
 # Similarity check
 
-The similarity check compares the code every contestant submitted for a problem
-and ranks the pairs that look alike. It finds copies even after variables are
-renamed, comments are added or the layout is changed, because it compares the
-structure of the program rather than its text. It is a port of
-[Dolos](https://dolos.ugent.be) and runs inside your Broccoli server, so no code
-leaves your network.
+Open **Similarity check** to find contestants whose solutions share code
+structure or match a reference solution. Broccoli runs [Dolos](https://dolos.ugent.be)
+locally on submitted code. It records no editor activity and sends no code to
+an external service.
 
-Results are flags for you to review. The check never changes a verdict, a score
-or the scoreboard.
+Review the highlighted passages before deciding what happened. A review
+never changes a verdict, a score or the scoreboard.
 
 ## Run a check
 
@@ -22,18 +20,15 @@ Open the contest, then choose **Similarity check** under **Actions**. The same
 entry is in the contest's menu on the admin **Contests** page.
 
 Choose **Check all**, or open the **Problems** tab and choose **Check** on one
-problem. A check runs in the background and the page fills in
-when it finishes, usually within a minute.
+problem. The page updates as each problem finishes. By default Broccoli
+checks each problem once the contest ends. Run the check again after a
+rejudge or when new submissions arrive.
 
-By default every problem is checked once the contest ends, so the results are
-waiting for you after the last submission. Check again after a rejudge or when
-late submissions arrive. A new check replaces the old results and keeps every
-review you made.
-
-For each contestant the check uses their latest accepted submission to the
-problem, or their latest submission when none was accepted. Submissions are
-compared only with others in the same language. C and C++ count as one
-language, so a C solution pasted into C++ is still found.
+For each problem, Dolos compares each contestant's first and last accepted
+versions and the earliest version that earned their highest positive score.
+If none passed, it includes the latest judged version, or the latest submission
+if all are waiting. C and C++ share a comparison group. Each pair appears
+once per problem with its strongest match.
 
 Programs shorter than about 17 lines are not compared by default. On a short
 problem most contestants write the same obvious program, so independent
@@ -53,8 +48,8 @@ numbers.
 | Longest match | the length of the longest stretch the programs share in the same order |
 | Overlap | how much matching code the two programs share in total |
 
-Choose **Compare** to see both programs side by side. Each matching stretch has
-its own colour, and the list on the left jumps to it in both programs. Then
+Choose **Compare** to see both programs side by side. Choose a matching stretch
+to jump to it in both programs. Then
 record what you decided.
 
 1. **Mark copied** when the pair was copied.
@@ -68,6 +63,23 @@ and use the bar that appears above the list.
 Use the filters to show one problem, a review status or a lower similarity, and
 the search box to find a contestant or a problem by name.
 
+If a new check selects different submissions, the earlier decision and note
+stay visible. Flagged pairs with changed submissions return to **Unreviewed**.
+They count as confirmed again only after you confirm the new evidence.
+
+## Inspect submitted versions
+
+Open **History** to see each attempt, its submission time, elapsed contest
+time, verdict, score and size. Choose **Compare with previous** to open both
+versions in the submission comparison page. To skip intermediate attempts,
+choose **Set baseline** on one attempt and compare another attempt by the
+same contestant on the same problem. **Clear baseline** restores comparison
+with the previous attempt.
+
+Open **Shared code** to see examples of common code excluded from scoring.
+Choose **View code** to see the passage and who shared parts of it. A
+contestant counts once per language group, even with several versions.
+
 ## Find groups
 
 The **Groups** tab joins contestants who are linked by flagged pairs. When three
@@ -76,10 +88,11 @@ several separate pairs. Choose a name to see that contestant's pairs.
 
 ## Compare with AI solutions
 
-A contestant who pastes what an AI tool wrote has no partner to be paired
-with, so the pair list cannot show them. Add the solutions AI tools write for
-your problems as references, and every check also compares each contestant
-with them.
+Open **AI references** to add solutions for a problem. After the first check,
+adding or deleting a reference or changing its code or language automatically
+updates AI matches for that problem. The comparison uses the submissions
+included through the last completed check. Results between contestants stay
+unchanged. Editing only a label preserves the reference revision and reviews.
 
 ### Write the references
 
@@ -105,8 +118,8 @@ to copy for macOS, Linux or Windows.
 
    It writes three solutions per problem, AI and language, in the two
    languages contestants used most, asking the way contestants would.
-3. Back on **AI references**, choose **Upload** and pick the file. Then check
-   the problems again.
+3. Back on **AI references**, choose **Upload** and pick the file. Run
+   **Check** for any problem you have not checked yet.
 
 | AI | Key |
 | --- | --- |
@@ -135,16 +148,42 @@ To add solutions by hand, such as ones you asked a chatbot for, choose **Add**.
 Paste one solution, or choose code files. Each file's language comes from its
 extension.
 
+Choose **Import ZIP** to add several problems at once. Use the problem label,
+model name and source filename as the path, for example `A/Model/solution.cpp`.
+One enclosing folder is allowed. A ZIP can contain up to 500 source files of
+64 KiB each, with a total of 2 MiB unpacked and 1,400 KiB compressed.
+Use `UTF-8` text. A duplicate upload is skipped. An edit that duplicates the
+language and code of another reference on the same problem is rejected.
+
 ### Review the matches
 
-The **AI matches** tab lists each contestant whose code is close to a
-reference, with the reference it is closest to. Similarity means the same as
-for a pair, and the same **Flag at** setting flags a match. **Compare** shows
-the submission beside the reference. Mark it **AI code** or **Not AI code**.
+Open **AI matches**. Each row shows one contestant's strongest match for one
+problem. **Compare** highlights matching passages and shows how much of each
+program the two share. The larger percentage is the similarity. Select the
+matched version count to open **History**, then choose the AI match on any
+attempt to inspect that version.
 
-A match is a strong lead, not proof. A model writes a different program
-each time and contestants edit what they get, so a contestant with no match
-may still have used AI.
+Mark the strongest match **AI code** or **Not AI code** after reviewing it.
+Similarity alone cannot establish AI use. If the submission, reference or
+reference revision changes, the earlier decision remains visible. Flagged
+matches with changed evidence return to the review queue.
+
+**Problems** and **AI matches** show when a comparison is in progress or has
+failed. Three consecutive batch failures stop the comparison. The last
+completed results stay visible. Run **Check** on the problem to try again.
+
+## Export results
+
+Choose **Export CSV** on **Pairs** or **AI matches**. **Filtered results**
+includes every page matching the search and filters. **Selected rows** uses
+the rows you checked across pages. **All results** includes every retained
+result, even below the flag threshold.
+
+The CSV has English headers, review notes and submission links. AI rows
+include the matched version count. `needs_review` marks flagged rows that
+still need review. The file omits code, IP addresses and session data.
+An export freezes results at the time you start it. If a selection expires
+after a new comparison, refresh and select the rows again.
 
 ## Settings
 
@@ -156,10 +195,11 @@ set them for the whole server or for one contest, as described in
 | --- | --- | --- |
 | Check after the contest ends | on | checks every problem once the contest ends |
 | Flag at | 65% | pairs at least this similar are flagged for review |
-| Keep pairs from | 30% | pairs less similar than this are not kept at all |
-| Ignore shared code above | 20% | code found in more than this share of submissions, and in more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off. AI references never count towards the share |
+| Flag reference matches at | 65% | flags a contestant’s strongest AI reference match for each problem |
+| Keep pairs from | 30% | pairs and reference matches below this similarity are discarded |
+| Ignore shared code above | 20% | code found in more than this share of contestants, and by more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off. AI references never count towards the share |
 | Short programs | 17 lines | programs shorter than about this are short. 0 makes no program short |
-| Flag short programs at | 0% | pairs and AI matches with a short program are kept only at or above this similarity. 0% leaves short programs out. 95% catches straight pastes, but on an easy problem honest solutions can reach it too, so review each one |
+| Flag short programs at | 0% | pairs with a short program are kept only at or above this similarity. 0% leaves short programs out. 95% catches straight pastes, but on an easy problem honest solutions can reach it too, so review each one |
 
 Automatic checks cover contests that ended in the last 48 hours, so turning the
 plugin on does not check every past contest.
