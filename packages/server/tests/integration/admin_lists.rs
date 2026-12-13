@@ -247,11 +247,11 @@ mod contests {
         let admin = app
             .create_user_with_role("admin", "password123", "admin")
             .await;
-        let icpc = app.create_contest(&admin, "Regional", false, false).await;
+        let relay = app.create_contest(&admin, "Regional", false, false).await;
         let _other = app.create_contest(&admin, "Practice", false, false).await;
         contest::ActiveModel {
-            id: Set(icpc),
-            contest_type: Set(Some("icpc".into())),
+            id: Set(relay),
+            contest_type: Set(Some("relay".into())),
             ..Default::default()
         }
         .update(&app.db)
@@ -259,10 +259,10 @@ mod contests {
         .unwrap();
 
         let res = app
-            .get_with_token(&format!("{}?contest_type=icpc", routes::CONTESTS), &admin)
+            .get_with_token(&format!("{}?contest_type=relay", routes::CONTESTS), &admin)
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
-        assert_eq!(ids(&res.body), vec![i64::from(icpc)]);
+        assert_eq!(ids(&res.body), vec![i64::from(relay)]);
     }
 
     #[tokio::test]

@@ -84,8 +84,8 @@ pub struct ContestListQuery {
     /// `running`, `ended` or `deactivated`.
     #[param(example = "running")]
     pub phase: Option<String>,
-    /// Only contests of this type, such as `icpc`.
-    #[param(example = "icpc")]
+    /// Only contests of this registered type.
+    #[param(example = "my-contest-type")]
     pub contest_type: Option<String>,
 }
 
