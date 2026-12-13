@@ -409,7 +409,7 @@ pub struct Attempt {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
     /// Whether the try counts toward the cell: a rejected try before the
-    /// first solve that the contest counts ([`is_penalty_attempt`]), or the
+    /// first solve that the contest counts (`is_penalty_attempt`), or the
     /// first solve itself. Always false while pending.
     pub counts: bool,
     pub submission_id: i32,
