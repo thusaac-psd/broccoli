@@ -49,6 +49,10 @@ const PUSH_TIMEOUT: Duration = Duration::from_secs(10);
 pub const ITEMS_SHOWN: usize = 5;
 /// Characters of a question or report a message shows.
 const TEXT_SHOWN: usize = 150;
+/// Seconds the oldest question must have waited before a message says how
+/// long: a question that arrived seconds ago has not waited, and saying so
+/// under every new question is noise.
+const WAIT_SHOWN_SECS: f64 = 60.0;
 /// Bytes WeCom takes in a markdown message.
 const CONTENT_MAX: usize = 4096;
 
@@ -242,9 +246,11 @@ fn texts_for(state: &AppState, locale: &str) -> impl Fn(&str) -> Option<String> 
 }
 
 /// The message for `alerts`, in WeCom's markdown: each alert's title (in
-/// red when critical) over its hint, and its contest when it names one;
-/// under the questions and reports alerts, what arrived, each linked from
-/// `site` when it is known.
+/// red when critical), its contest when it names one, and its hint in grey;
+/// under the questions and reports alerts, what arrived: the text itself as
+/// a quote, the only quote in the message, over who sent it, each linked
+/// from `site` when it is known. The questions alert says how long the
+/// oldest has waited only once that is worth saying ([`WAIT_SHOWN_SECS`]).
 pub fn markdown(
     texts: &dyn Fn(&str) -> Option<String>,
     alerts: &[&OpsAlert],
@@ -273,7 +279,13 @@ pub fn markdown(
         if let Some(contest) = alert.contest_id.and_then(|id| contests.get(&id)) {
             out.push_str(&format!("{contest}\n"));
         }
-        out.push_str(&format!("> {}\n", text(format!("ops.alert.{kind}.hint"))));
+        let waited = alert.seconds.unwrap_or(0.0);
+        if alert.kind != AlertKind::QuestionsWaiting || waited >= WAIT_SHOWN_SECS {
+            out.push_str(&format!(
+                "<font color=\"comment\">{}</font>\n",
+                text(format!("ops.alert.{kind}.hint"))
+            ));
+        }
         match alert.kind {
             AlertKind::QuestionsWaiting => {
                 questions(&mut out, texts, alert, &arrived.questions, contests, site);
@@ -312,15 +324,15 @@ fn questions(
         if q.follow_up {
             about.push(say("ops.channels.push.followUp"));
         }
-        out.push_str(&format!("\n{}\n> {}\n", about.join(" · "), shown(&q.text)));
         if let Some(site) = site {
-            out.push_str(&format!(
-                "[{}]({site}/contests/{}/qa?id={})\n",
+            about.push(format!(
+                "[{}]({site}/contests/{}/qa?id={})",
                 say("ops.channels.push.answer"),
                 q.contest_id,
                 q.id
             ));
         }
+        out.push_str(&format!("\n> {}\n{}\n", shown(&q.text), about.join(" · ")));
     }
     more(out, texts, arrived.len());
 }
@@ -338,9 +350,9 @@ fn reports(
             about.push(plain(contest));
         }
         out.push_str(&format!(
-            "\n{}\n> {}\n",
-            about.join(" · "),
-            shown(&r.summary)
+            "\n> {}\n{}\n",
+            shown(&r.summary),
+            about.join(" · ")
         ));
     }
     if !arrived.is_empty()
@@ -638,7 +650,8 @@ mod tests {
         let contests = HashMap::from([(9, "省选模拟赛".to_string())]);
         assert_eq!(
             markdown(&texts, &[&alert], &contests, &Arrivals::default(), None),
-            "**<font color=\"warning\">3 条答疑待回复</font>**\n省选模拟赛\n> 最久的已等待 15 分 5 秒。\n"
+            "**<font color=\"warning\">3 条答疑待回复</font>**\n省选模拟赛\n\
+             <font color=\"comment\">最久的已等待 15 分 5 秒。</font>\n"
         );
     }
 
@@ -670,7 +683,7 @@ mod tests {
                 "ops.alert.technical_reports.hint" => Some("请查看。"),
                 "ops.channels.push.answer" => Some("回复"),
                 "ops.channels.push.followUp" => Some("追问"),
-                "ops.channels.push.general" => Some("整场比赛"),
+                "ops.channels.push.general" => Some("通用问题"),
                 "ops.channels.push.viewReports" => Some("查看选手问题"),
                 "ops.channels.push.more" => Some("还有 {count} 条"),
                 _ => None,
@@ -713,13 +726,19 @@ mod tests {
                 &arrived,
                 Some("https://oj.example.org")
             ),
-            "**<font color=\"comment\">2 条答疑待回复</font>**\n省选模拟赛\n> 请回复。\n\
-             \n**张三 (s001)** · A. 两数之和\n> 数据范围是多少？\n\
+            // The questions arrived 30 seconds ago: no line on how long
+            // they have waited.
+            "**<font color=\"comment\">2 条答疑待回复</font>**\n省选模拟赛\n\
+             \n> 数据范围是多少？\n\
+             **张三 (s001)** · A. 两数之和 · \
              [回复](https://oj.example.org/contests/9/qa?id=13)\n\
-             \n**s001** · 整场比赛 · 追问\n> 还是不对 ‹b›为什么‹/b›\n\
+             \n> 还是不对 ‹b›为什么‹/b›\n\
+             **s001** · 通用问题 · 追问 · \
              [回复](https://oj.example.org/contests/9/qa?id=12)\n\
-             \n**<font color=\"comment\">2 个选手问题</font>**\n> 请查看。\n\
-             \n**李四 (s002)** · 省选模拟赛\n> 提交按钮没反应\n\
+             \n**<font color=\"comment\">2 个选手问题</font>**\n\
+             <font color=\"comment\">请查看。</font>\n\
+             \n> 提交按钮没反应\n\
+             **李四 (s002)** · 省选模拟赛\n\
              [查看选手问题](https://oj.example.org/admin/system?tab=issues)\n"
         );
 
