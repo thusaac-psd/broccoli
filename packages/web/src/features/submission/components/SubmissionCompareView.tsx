@@ -21,6 +21,7 @@ import {
   QueryErrorState,
   Skeleton,
   Timestamp,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import {
@@ -92,7 +93,9 @@ export function SubmissionCompareView({ contestId }: { contestId?: number }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <BackLink contestId={contestId} />
+      {(a === null || b === null || b === a) && (
+        <BackLink contestId={contestId} />
+      )}
       {a === null ? (
         <p className="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
           {t('submissionCompare.missing')}
@@ -141,7 +144,7 @@ function PickSecond({ id, contestId }: { id: number; contestId?: number }) {
     <div className="flex flex-col gap-3">
       <SideHeader side="left" id={id} detail={detail} contestId={contestId} />
       {detail.status === 'data' && (
-        <div className="max-w-xl rounded-lg border p-3">
+        <div className="max-w-2xl rounded-lg border p-3">
           <p className="mb-3 text-sm font-semibold">
             {t('submissionCompare.picker.title', { id })}
           </p>
@@ -279,13 +282,56 @@ function ComparePair({
     ? attemptNumbers(attempts.attempts, a, b)
     : null;
 
+  // Stepping between pairs replaces the entry, so Back (and the browser's)
+  // leaves the comparison for the page it was opened from.
   const go = (x: number, y: number) =>
-    void navigate(comparePath(x, y, contestId));
+    void navigate(comparePath(x, y, contestId), { replace: true });
+  const maxHeight = useDiffMaxHeight();
   const sideBySide = !isMobile && prefs.layout === 'split';
   const identical = count !== null && count.hunks === 0;
 
   return (
     <>
+      <div className="flex items-center justify-between gap-3">
+        <BackLink contestId={contestId} />
+        {sameAttempts && (older || newer || numbers) && (
+          <div className="flex items-center gap-0.5">
+            <IconButton
+              label={t('submissionCompare.stepOlder')}
+              disabled={!older}
+              onClick={() => older && go(older[0], older[1])}
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </IconButton>
+            {numbers && (
+              <WithTooltip
+                content={t('submissionCompare.attemptPair', numbers)}
+              >
+                <span
+                  tabIndex={0}
+                  aria-label={t('submissionCompare.attemptPair', numbers)}
+                  className="rounded-sm px-1 text-xs tabular-nums text-muted-foreground"
+                >
+                  {t('submissionCompare.attemptPairShort', {
+                    pair:
+                      numbers.right === numbers.left + 1
+                        ? `${numbers.left}–${numbers.right}`
+                        : `${numbers.left}, ${numbers.right}`,
+                    total: numbers.total,
+                  })}
+                </span>
+              </WithTooltip>
+            )}
+            <IconButton
+              label={t('submissionCompare.stepNewer')}
+              disabled={!newer}
+              onClick={() => newer && go(newer[0], newer[1])}
+            >
+              <ChevronRight className="h-4 w-4" />
+            </IconButton>
+          </div>
+        )}
+      </div>
       <div className="grid gap-3 md:grid-cols-2">
         <SideHeader
           side="left"
@@ -304,36 +350,6 @@ function ComparePair({
           onChange={(id) => go(a, id)}
         />
       </div>
-
-      {sameAttempts && (older || newer || numbers) && (
-        <div className="flex items-center gap-2 text-sm">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 shrink-0 gap-1"
-            disabled={!older}
-            onClick={() => older && go(older[0], older[1])}
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden />
-            {t('submissionCompare.stepOlder')}
-          </Button>
-          {numbers && (
-            <span className="min-w-0 text-center tabular-nums text-muted-foreground max-md:flex-1 max-md:text-xs">
-              {t('submissionCompare.attemptPair', numbers)}
-            </span>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 shrink-0 gap-1"
-            disabled={!newer}
-            onClick={() => newer && go(newer[0], newer[1])}
-          >
-            {t('submissionCompare.stepNewer')}
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          </Button>
-        </div>
-      )}
 
       <div className="overflow-hidden rounded-lg border">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b bg-muted/40 px-2 py-1.5">
@@ -441,14 +457,14 @@ function ComparePair({
           </div>
         )}
 
-        <div className="h-[calc(100dvh-18rem)] min-h-[360px] max-md:h-[70dvh]">
+        <div>
           {left.status === 'error' || right.status === 'error' ? (
-            <p className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
+            <p className="px-4 py-16 text-center text-sm text-muted-foreground">
               {t('submissionCompare.sideFailed')}
             </p>
           ) : leftData && rightData && file ? (
             <Suspense
-              fallback={<Skeleton className="h-full w-full rounded-none" />}
+              fallback={<Skeleton className="h-60 w-full rounded-none" />}
             >
               <SourceDiffEditor
                 fileKey={file.filename}
@@ -460,21 +476,37 @@ function ComparePair({
                 ignoreWhitespace={prefs.ignoreWhitespace}
                 collapseUnchanged={prefs.collapse}
                 dark={theme === 'dark'}
+                maxHeight={maxHeight}
                 onChanges={setCount}
                 onNavigator={setNavigator}
               />
             </Suspense>
           ) : leftData && rightData ? (
-            <p className="flex h-full items-center justify-center text-sm text-muted-foreground">
+            <p className="px-4 py-16 text-center text-sm text-muted-foreground">
               {t('submissionCompare.noFiles')}
             </p>
           ) : (
-            <Skeleton className="h-full w-full rounded-none" />
+            <Skeleton className="h-60 w-full rounded-none" />
           )}
         </div>
       </div>
     </>
   );
+}
+
+/**
+ * The tallest the diff may grow: most of the window, leaving the headers and
+ * toolbar above it in view. A shorter diff takes only the height it needs.
+ */
+function useDiffMaxHeight(): number {
+  const read = () => Math.max(320, window.innerHeight - 240);
+  const [height, setHeight] = useState(read);
+  useEffect(() => {
+    const onResize = () => setHeight(read());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  return height;
 }
 
 function ChangeSummary({
@@ -586,17 +618,22 @@ function IconButton({
   children: React.ReactNode;
 }) {
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="h-7 w-7 p-0"
-      aria-label={label}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
+    <WithTooltip content={label}>
+      {/* A disabled button takes no pointer events, so the tooltip hangs on
+          a wrapper that still does. */}
+      <span className="inline-flex">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 w-7 p-0"
+          aria-label={label}
+          disabled={disabled}
+          onClick={onClick}
+        >
+          {children}
+        </Button>
+      </span>
+    </WithTooltip>
   );
 }
 
@@ -640,7 +677,7 @@ function SideHeader({
       </PopoverTrigger>
       <PopoverContent
         align="end"
-        className="w-[min(26rem,calc(100vw-1.5rem))] p-3"
+        className="w-[min(34rem,calc(100vw-1.5rem))] p-3"
       >
         <p className="mb-3 text-sm font-semibold">
           {t('submissionCompare.picker.replace', { id })}

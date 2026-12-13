@@ -17,46 +17,66 @@ export interface AttemptsOf {
   contestId?: number | null;
 }
 
+/** Which submissions a paged list reads; every field narrows it. */
+export interface SubmissionFilter {
+  contestId?: number | null;
+  userId?: number | null;
+  problemId?: number | null;
+  /** Free text the server matches against username and problem title. */
+  q?: string | null;
+}
+
 /**
- * One contestant's submissions on one problem, newest first, a page at a
- * time. A contest submission reads the contest's list, which its staff may
- * read; any other reads the platform list. The server decides what the
- * viewer may see in either.
+ * Submissions matching `filter`, newest first, a page at a time. A contest's
+ * submissions read the contest's list, which its staff may read; any other
+ * reads the platform list. The server decides what the viewer may see in
+ * either.
  */
-export function useAttempts(of: AttemptsOf | null) {
+export function useSubmissionPages(
+  name: string,
+  filter: SubmissionFilter | null,
+) {
   const apiClient = useApiClient();
   const { user } = useAuth();
   const query = useInfiniteQuery({
     queryKey: submissionViewKeys.list(
-      'attempts',
-      of?.contestId ?? null,
-      of?.userId,
-      of?.problemId,
+      name,
+      filter?.contestId ?? null,
+      filter?.userId ?? null,
+      filter?.problemId ?? null,
+      filter?.q ?? null,
       viewerCacheKey(user),
     ),
-    enabled: of !== null && !!user,
+    enabled: filter !== null && !!user,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => {
-      if (!of) throw new Error('useAttempts ran without a submission');
+      if (!filter) throw new Error('useSubmissionPages ran without a filter');
       const page = {
         cursor: pageParam,
         per_page: MAX_PER_PAGE,
         sort_by: 'created_at' as const,
         sort_order: 'desc' as const,
-        userId: of.userId,
-        problemId: of.problemId,
+        userId: filter.userId,
+        problemId: filter.problemId,
+        q: filter.q,
       };
-      return of.contestId
+      return filter.contestId
         ? fetchContestSubmissions(apiClient, {
             ...page,
-            contestId: of.contestId,
+            contestId: filter.contestId,
           })
         : fetchSubmissions(apiClient, page);
     },
     getNextPageParam: (last) =>
       last.pagination.has_more ? (last.pagination.next_cursor ?? null) : null,
   });
-  const attempts: SubmissionSummary[] =
+  const submissions: SubmissionSummary[] =
     query.data?.pages.flatMap((page) => page.data) ?? [];
-  return { query, attempts };
+  return { query, submissions };
+}
+
+/** One contestant's submissions on one problem, newest first. */
+export function useAttempts(of: AttemptsOf | null) {
+  const { query, submissions } = useSubmissionPages('attempts', of);
+  return { query, attempts: submissions };
 }
