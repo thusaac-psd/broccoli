@@ -618,6 +618,11 @@ pub struct ResolveLanguageInput {
     pub contest_id: Option<i32>,
     #[serde(default)]
     pub overrides: Option<serde_json::Value>,
+    /// The sources are the problem's own (a checker, a manager), not a
+    /// contestant's, so no restriction on what a submission may contain
+    /// applies to them.
+    #[serde(default)]
+    pub trusted: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -645,6 +650,11 @@ pub struct CompileSpec {
     /// worker reads a failed compile's output against it.
     #[serde(default, skip_serializing_if = "super::StartFailureSigns::is_empty")]
     pub start_failure: super::StartFailureSigns,
+    /// Platform tools the compile command runs, mounted into its box. Only
+    /// [`super::MountSource::PlatformTool`] mounts: a compile depends on no
+    /// other step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mounts: Vec<super::MountSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -79,6 +79,7 @@ fn prepare_case(
             problem_id: Some(req.problem_id),
             contest_id: req.contest_id,
             overrides: None,
+            trusted: false,
         })
         .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
 

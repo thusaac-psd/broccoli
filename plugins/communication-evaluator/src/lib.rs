@@ -68,6 +68,7 @@ fn resolve_manager(
             problem_id,
             contest_id,
             overrides: None,
+            trusted: true,
         })
         .map_err(|e| {
             format!(
@@ -125,6 +126,7 @@ pub fn evaluate_communication(input: String) -> FnResult<String> {
             problem_id: Some(problem_id),
             contest_id: req.contest_id,
             overrides: None,
+            trusted: false,
         })
         .map_err(|e| extism_pdk::Error::msg(e.to_string()))?;
 
