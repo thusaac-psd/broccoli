@@ -2,18 +2,23 @@ import { useDebouncedValue, useLanguageName } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   getVerdictBadge,
+  getVerdictFilterLabel,
   type SubmissionSummary,
+  toVerdictParam,
+  VERDICT_FILTER_OPTIONS,
+  type VerdictFilterValue,
 } from '@broccoli/web-sdk/submission';
 import {
   Badge,
   Button,
+  FilterDropdown,
   Input,
   QueryView,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { History, Loader2, Search } from 'lucide-react';
-import { useId, useState } from 'react';
+import { CircleCheck, History, Loader2, Search } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
 
 import {
   parseSubmissionId,
@@ -53,9 +58,20 @@ export function ComparePicker({ base, current, onPick }: ComparePickerProps) {
   const searchField = useId();
   const [typed, setTyped] = useState('');
   const [sameProblem, setSameProblem] = useState(true);
+  const [verdict, setVerdict] = useState<VerdictFilterValue>('all');
   const typedId = parseSubmissionId(typed);
   const text = useDebouncedValue(typed.trim(), 300);
-  const searching = text !== '' && parseSubmissionId(text) === null;
+  const textSearch = text !== '' && parseSubmissionId(text) === null;
+  // A verdict alone searches too: every submission with it.
+  const searching = textSearch || verdict !== 'all';
+  const verdictOptions = useMemo(
+    () =>
+      VERDICT_FILTER_OPTIONS.map((v) => ({
+        value: v,
+        label: getVerdictFilterLabel(v, t),
+      })),
+    [t],
+  );
 
   const attempts = useAttempts({
     userId: base.userId,
@@ -68,7 +84,8 @@ export function ComparePicker({ base, current, onPick }: ComparePickerProps) {
       ? {
           contestId: base.contestId,
           problemId: sameProblem ? base.problemId : null,
-          q: text,
+          q: textSearch ? text : null,
+          verdict: toVerdictParam(verdict),
         }
       : null,
   );
@@ -101,14 +118,21 @@ export function ComparePicker({ base, current, onPick }: ComparePickerProps) {
             placeholder={t('submissionCompare.picker.searchPlaceholder')}
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
-            className="h-8 pl-8"
+            className="h-9 pl-8"
           />
         </div>
+        <FilterDropdown
+          icon={<CircleCheck className="h-4 w-4" />}
+          value={verdict}
+          options={verdictOptions}
+          onChange={(next) => setVerdict(next as VerdictFilterValue)}
+          className="w-auto max-w-[11rem] shrink-0"
+        />
         {typedId !== null && (
           <Button
             type="submit"
             size="sm"
-            className="h-8 shrink-0 font-mono tabular-nums"
+            className="h-9 shrink-0 font-mono tabular-nums"
             disabled={typedId === base.id}
           >
             {t('submissionCompare.picker.openId', { id: typedId })}

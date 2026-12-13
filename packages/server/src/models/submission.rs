@@ -49,6 +49,11 @@ pub struct SubmissionListQuery {
     #[param(example = "cpp")]
     pub language: Option<String>,
     pub status: Option<SubmissionStatus>,
+    /// Only submissions with this verdict, among those whose verdict the
+    /// caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
+    /// a plugin's own.
+    #[param(value_type = Option<String>, example = "WrongAnswer")]
+    pub verdict: Option<Verdict>,
     /// Free-text search across username, problem title, and contest title (case-insensitive).
     #[param(example = "alice")]
     pub q: Option<String>,

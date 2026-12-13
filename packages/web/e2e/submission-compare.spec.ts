@@ -241,3 +241,30 @@ test('staff compare code formatted, so a program squeezed onto one line diffs as
   await views.getByRole('button', { name: 'As submitted' }).click();
   await expect(page.getByText(/^\d+ changes?$/)).toBeVisible();
 });
+
+test('staff narrow the contest submissions and the picker by verdict', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const listed = await mockAttempts(page);
+
+  await page.goto('/contests/1/submissions');
+  await page.getByRole('button', { name: 'All verdicts' }).click();
+  await page.getByRole('menuitem', { name: 'Wrong Answer' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page).toHaveURL(/verdict=WrongAnswer/);
+  await expect
+    .poll(() => listed.at(-1)?.searchParams.get('verdict'))
+    .toBe('WrongAnswer');
+
+  // A verdict alone lists every submission with it on this problem.
+  await page.goto('/contests/1/submissions/compare?a=13');
+  await page.getByRole('button', { name: 'All verdicts' }).click();
+  await page.getByRole('menuitem', { name: 'Time Limit Exceeded' }).click();
+  await expect(page.getByText('Matching submissions')).toBeVisible();
+  await expect
+    .poll(() => listed.at(-1)?.searchParams.get('verdict'))
+    .toBe('TimeLimitExceeded');
+  expect(listed.at(-1)!.searchParams.get('problem_id')).toBe('2');
+  expect(listed.at(-1)!.searchParams.has('q')).toBe(false);
+});

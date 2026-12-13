@@ -5,11 +5,16 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import {
   getStatusLabel,
+  getVerdictFilterLabel,
   listPollPace,
+  parseVerdictFilter,
   SUBMISSION_STATUS_FILTER_OPTIONS,
   type SubmissionStatusFilterValue,
   submissionViewKeys,
   toSubmissionStatus,
+  toVerdictParam,
+  VERDICT_FILTER_OPTIONS,
+  type VerdictFilterValue,
 } from '@broccoli/web-sdk/submission';
 import {
   Button,
@@ -20,7 +25,14 @@ import {
   SignInPrompt,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Code2, ListFilter, Search, X } from 'lucide-react';
+import {
+  BookOpen,
+  CircleCheck,
+  Code2,
+  ListFilter,
+  Search,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -89,6 +101,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   const onlyMine = !canPickUser && appliedUser !== null;
   const appliedLanguage = searchParams.get('language') ?? null;
   const appliedStatus = parseStatus(searchParams.get('status'));
+  const appliedVerdict = parseVerdictFilter(searchParams.get('verdict'));
 
   const [draftQ, setDraftQ] = useState(appliedQ);
   const [draftUser, setDraftUser] = useState<number | null>(appliedUser);
@@ -100,6 +113,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   );
   const [draftStatus, setDraftStatus] =
     useState<SubmissionStatusFilterValue>(appliedStatus);
+  const [draftVerdict, setDraftVerdict] =
+    useState<VerdictFilterValue>(appliedVerdict);
 
   useEffect(() => {
     setDraftQ(appliedQ);
@@ -107,7 +122,15 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     setDraftProblemId(appliedProblemId ? String(appliedProblemId) : 'all');
     setDraftLanguage(appliedLanguage ?? 'all');
     setDraftStatus(appliedStatus);
-  }, [appliedLanguage, appliedProblemId, appliedQ, appliedStatus, appliedUser]);
+    setDraftVerdict(appliedVerdict);
+  }, [
+    appliedLanguage,
+    appliedProblemId,
+    appliedQ,
+    appliedStatus,
+    appliedUser,
+    appliedVerdict,
+  ]);
 
   const updateSearchParams = useCallback(
     (
@@ -117,6 +140,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
         problem?: number | null;
         language?: string | null;
         status?: SubmissionStatusFilterValue;
+        verdict?: VerdictFilterValue;
       },
       options?: { replace?: boolean },
     ) => {
@@ -128,6 +152,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       const nextLanguage =
         updates.language === undefined ? appliedLanguage : updates.language;
       const nextStatus = updates.status ?? appliedStatus;
+      const nextVerdict = updates.verdict ?? appliedVerdict;
 
       // Any filter change starts the list over.
       next.delete('cursor');
@@ -156,6 +181,12 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
         next.delete('status');
       }
 
+      if (nextVerdict !== 'all') {
+        next.set('verdict', nextVerdict);
+      } else {
+        next.delete('verdict');
+      }
+
       setSearchParams(next, { replace: options?.replace ?? false });
     },
     [
@@ -164,6 +195,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       appliedQ,
       appliedStatus,
       appliedUser,
+      appliedVerdict,
       searchParams,
       setSearchParams,
     ],
@@ -181,6 +213,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     q: appliedQ || null,
     language: appliedLanguage,
     status: toSubmissionStatus(appliedStatus),
+    verdict: toVerdictParam(appliedVerdict),
   };
   const submissionsQuery = useQuery({
     queryKey: submissionViewKeys.list(
@@ -191,6 +224,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       appliedQ,
       String(appliedLanguage ?? 'all'),
       appliedStatus,
+      appliedVerdict,
       pages.cursor,
       viewerKey,
     ),
@@ -269,6 +303,15 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     [t],
   );
 
+  const verdictOptions = useMemo(
+    () =>
+      VERDICT_FILTER_OPTIONS.map((v) => ({
+        value: v,
+        label: getVerdictFilterLabel(v, t),
+      })),
+    [t],
+  );
+
   const applyFilters = () => {
     const nextProblemId =
       draftProblemId === 'all' ? null : Number(draftProblemId);
@@ -278,6 +321,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       problem: nextProblemId,
       language: draftLanguage === 'all' ? null : draftLanguage,
       status: draftStatus,
+      verdict: draftVerdict,
     });
   };
 
@@ -289,7 +333,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
           appliedUser !== null ||
           appliedProblemId !== null ||
           appliedLanguage !== null ||
-          appliedStatus !== 'all'
+          appliedStatus !== 'all' ||
+          appliedVerdict !== 'all'
         }
         onClear={() =>
           updateSearchParams({
@@ -298,6 +343,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
             problem: null,
             language: null,
             status: 'all',
+            verdict: 'all',
           })
         }
       >
@@ -343,6 +389,13 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
           onChange={(next) =>
             setDraftStatus(next as SubmissionStatusFilterValue)
           }
+          className="w-[220px]"
+        />
+        <FilterDropdown
+          icon={<CircleCheck className="h-4 w-4" />}
+          value={draftVerdict}
+          options={verdictOptions}
+          onChange={(next) => setDraftVerdict(next as VerdictFilterValue)}
           className="w-[220px]"
         />
         <Button className="h-9 shrink-0" onClick={applyFilters}>

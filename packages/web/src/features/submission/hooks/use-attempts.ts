@@ -24,6 +24,8 @@ export interface SubmissionFilter {
   problemId?: number | null;
   /** Free text the server matches against username and problem title. */
   q?: string | null;
+  /** Only this verdict, as the server names it. */
+  verdict?: string | null;
 }
 
 /**
@@ -45,6 +47,7 @@ export function useSubmissionPages(
       filter?.userId ?? null,
       filter?.problemId ?? null,
       filter?.q ?? null,
+      filter?.verdict ?? null,
       viewerCacheKey(user),
     ),
     enabled: filter !== null && !!user,
@@ -59,6 +62,7 @@ export function useSubmissionPages(
         userId: filter.userId,
         problemId: filter.problemId,
         q: filter.q,
+        verdict: filter.verdict,
       };
       return filter.contestId
         ? fetchContestSubmissions(apiClient, {
