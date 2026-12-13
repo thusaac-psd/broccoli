@@ -9,6 +9,7 @@ mod attachment;
 mod auth;
 mod bootstrap_admin;
 mod broadcast_key;
+mod broadcast_source;
 mod bundle;
 mod claim_in_flight;
 mod claim_wake;
