@@ -3,11 +3,16 @@ import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   getStatusLabel,
+  getVerdictFilterLabel,
   listPollPace,
+  parseVerdictFilter,
   SUBMISSION_STATUS_FILTER_OPTIONS,
   type SubmissionStatusFilterValue,
   submissionViewKeys,
   toSubmissionStatus,
+  toVerdictParam,
+  VERDICT_FILTER_OPTIONS,
+  type VerdictFilterValue,
 } from '@broccoli/web-sdk/submission';
 import {
   FilterBar,
@@ -16,7 +21,7 @@ import {
   QueryView,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { Code2, ListFilter, Search } from 'lucide-react';
+import { CircleCheck, Code2, ListFilter, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -73,6 +78,7 @@ export function AllSubmissions() {
   const appliedQ = (searchParams.get('q') ?? '').trim();
   const appliedLanguage = searchParams.get('language') ?? null;
   const appliedStatus = parseStatus(searchParams.get('status'));
+  const appliedVerdict = parseVerdictFilter(searchParams.get('verdict'));
   const appliedContest = parseId(searchParams.get('contest'));
   const appliedProblem = parseId(searchParams.get('problem'));
   const appliedUser = parseId(searchParams.get('user'));
@@ -95,6 +101,7 @@ export function AllSubmissions() {
         q?: string | null;
         language?: string | null;
         status?: SubmissionStatusFilterValue;
+        verdict?: VerdictFilterValue;
         contest?: number | null;
         problem?: number | null;
         user?: number | null;
@@ -112,6 +119,7 @@ export function AllSubmissions() {
       const nextLanguage =
         updates.language === undefined ? appliedLanguage : updates.language;
       const nextStatus = updates.status ?? appliedStatus;
+      const nextVerdict = updates.verdict ?? appliedVerdict;
 
       // Any filter change starts the list over.
       next.delete('cursor');
@@ -125,9 +133,19 @@ export function AllSubmissions() {
       if (nextStatus !== 'all') next.set('status', nextStatus);
       else next.delete('status');
 
+      if (nextVerdict !== 'all') next.set('verdict', nextVerdict);
+      else next.delete('verdict');
+
       setSearchParams(next, { replace: options?.replace ?? false });
     },
-    [appliedLanguage, appliedQ, appliedStatus, searchParams, setSearchParams],
+    [
+      appliedLanguage,
+      appliedQ,
+      appliedStatus,
+      appliedVerdict,
+      searchParams,
+      setSearchParams,
+    ],
   );
 
   // Debounce the text input -> URL.
@@ -146,6 +164,7 @@ export function AllSubmissions() {
     q: appliedQ || null,
     language: appliedLanguage,
     status: toSubmissionStatus(appliedStatus),
+    verdict: toVerdictParam(appliedVerdict),
     problemId: appliedProblem,
     userId: appliedUser,
   };
@@ -164,6 +183,7 @@ export function AllSubmissions() {
       appliedQ,
       String(appliedLanguage ?? 'all'),
       appliedStatus,
+      appliedVerdict,
       pages.cursor,
       String(appliedContest ?? 'all'),
       String(appliedProblem ?? 'all'),
@@ -224,6 +244,15 @@ export function AllSubmissions() {
     [t],
   );
 
+  const verdictOptions = useMemo(
+    () =>
+      VERDICT_FILTER_OPTIONS.map((v) => ({
+        value: v,
+        label: getVerdictFilterLabel(v, t),
+      })),
+    [t],
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <FilterBar
@@ -231,6 +260,7 @@ export function AllSubmissions() {
           !!appliedQ ||
           appliedLanguage !== null ||
           appliedStatus !== 'all' ||
+          appliedVerdict !== 'all' ||
           appliedContest !== null ||
           appliedProblem !== null ||
           appliedUser !== null
@@ -241,6 +271,7 @@ export function AllSubmissions() {
             q: null,
             language: null,
             status: 'all',
+            verdict: 'all',
             contest: null,
             problem: null,
             user: null,
@@ -280,6 +311,15 @@ export function AllSubmissions() {
             updateSearchParams({
               status: next as SubmissionStatusFilterValue,
             })
+          }
+          className="w-[200px]"
+        />
+        <FilterDropdown
+          icon={<CircleCheck className="h-4 w-4" />}
+          value={appliedVerdict}
+          options={verdictOptions}
+          onChange={(next) =>
+            updateSearchParams({ verdict: next as VerdictFilterValue })
           }
           className="w-[200px]"
         />

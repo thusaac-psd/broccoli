@@ -312,6 +312,9 @@ pub(super) fn filtered_fields(query: &SubmissionListQuery) -> Vec<&'static str> 
     if query.status.is_some() {
         fields.push("status");
     }
+    if query.verdict.is_some() {
+        fields.push("verdict");
+    }
     if query.q.is_some() {
         fields.extend(["username", "problem_title", "contest_id"]);
     }
@@ -343,13 +346,14 @@ pub(super) async fn visible_page(
     let wanted = per_page as usize + 1;
     let mut shown: Vec<(Group, (submission::Model, Option<user::Model>))> =
         Vec::with_capacity(wanted);
-    // A status filter matches no withheld status, so only an unfiltered
-    // status sort has rows in the withheld group.
+    // A status or verdict filter matches no withheld row, so only an
+    // unfiltered status sort has rows in the withheld group.
+    let filters_outcome = filtered_on.contains(&"status") || filtered_on.contains(&"verdict");
     let groups: Vec<Group> = order
         .groups()
         .iter()
         .copied()
-        .filter(|g| *g == Group::Shown || !filtered_on.contains(&"status"))
+        .filter(|g| *g == Group::Shown || !filters_outcome)
         .collect();
     let secret = state.config.auth.jwt_secret.as_bytes();
     let resume = cursor.map(|raw| order.decode(secret, raw)).transpose()?;

@@ -5,7 +5,13 @@ import type { I18nContextValue } from '@/i18n';
 import type { Provided } from '@/submission/types';
 
 import { SUBMISSION_STATUS_FILTER_OPTIONS } from './utils.ts';
-import { getVerdictBadge, progressLabel } from './verdict.ts';
+import {
+  getVerdictBadge,
+  getVerdictFilterLabel,
+  parseVerdictFilter,
+  progressLabel,
+  toVerdictParam,
+} from './verdict.ts';
 
 const t = ((key: string, params?: Record<string, string | number>) =>
   params
@@ -88,4 +94,17 @@ test('a parked submission names what parks it and the plugin, as the server reco
     ).label,
     'submissions.parkedBy.notLoaded(Named Plugin)',
   );
+});
+
+test('a verdict filter reads only a host verdict from a URL', () => {
+  assert.equal(parseVerdictFilter('WrongAnswer'), 'WrongAnswer');
+  assert.equal(parseVerdictFilter('wrong'), 'all');
+  assert.equal(parseVerdictFilter(null), 'all');
+  assert.equal(toVerdictParam('all'), undefined);
+  assert.equal(toVerdictParam('TimeLimitExceeded'), 'TimeLimitExceeded');
+  assert.equal(
+    getVerdictFilterLabel('all', t),
+    'submissions.filters.allVerdicts',
+  );
+  assert.equal(getVerdictFilterLabel('Accepted', t), 'result.accepted');
 });
