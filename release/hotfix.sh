@@ -142,7 +142,7 @@ remote_pull() {
   if [ -n "${MIRROR:-}" ]; then
     from="$MIRROR/${IMAGE#*/}"
   fi
-  docker pull -q "$from" >/dev/null
+  docker pull -q "$from" >/dev/null  # offline-ok: HOTFIX_DELIVERY=pull, for nodes that reach a registry
   [ "$from" = "$IMAGE" ] || docker tag "$from" "$IMAGE"
 }
 
@@ -221,7 +221,7 @@ remote_switch() {
 }
 
 remote_start() {
-  $COMPOSE up -d --no-deps "$SERVICE" >/dev/null
+  $COMPOSE up -d --pull never --no-deps "$SERVICE" >/dev/null
   remote_wait_healthy
 }
 
@@ -247,7 +247,7 @@ remote_url() {
 remote_wait_ready() {
   local deadline=$((SECONDS + HEALTH_TIMEOUT))
   while [ $SECONDS -lt $deadline ]; do
-    if curl -fsS -o /dev/null --max-time 2 "$(remote_url)/readyz"; then
+    if curl -fsS -o /dev/null --max-time 2 "$(remote_url)/readyz"; then  # offline-ok: the node's own server
       return 0
     fi
     sleep 1
@@ -258,8 +258,9 @@ remote_wait_ready() {
 
 # Publishes this node's plugin files to the fleet (see the header).
 remote_reload_plugins() {
-  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" \
-    "$(remote_url)/api/v1/admin/plugins/reload-all" |
+  local url
+  url="$(remote_url)/api/v1/admin/plugins/reload-all"
+  curl -fsS -X POST -H "Authorization: Bearer $TOKEN" "$url" | # offline-ok: the node's own server
     jq -r '"reloaded \(.reloaded | length) plugin(s); failed: \([.failed[].id] | join(", ") | if . == "" then "none" else . end)"'
 }
 
@@ -286,7 +287,7 @@ remote_back_to() {
   rm -rf plugins
   cp -a "$2" plugins
   sed -i "s|^BROCCOLI_SERVER_IMAGE=.*|BROCCOLI_SERVER_IMAGE=$previous|" "$ENV_FILE"
-  $COMPOSE up -d --no-deps "$SERVICE" >/dev/null
+  $COMPOSE up -d --pull never --no-deps "$SERVICE" >/dev/null
   remote_wait_healthy
 }
 
