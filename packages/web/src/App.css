@@ -87,3 +87,24 @@
 .vim-status-bar input::placeholder {
   color: hsl(var(--muted-foreground));
 }
+
+/* The compare view's diff: the +/- beside each changed line takes the
+   change's colour. */
+.source-diff .monaco-diff-editor .insert-sign,
+.source-diff .monaco-editor .insert-sign {
+  color: #1a7f37 !important;
+  opacity: 1 !important;
+}
+.source-diff .monaco-diff-editor .delete-sign,
+.source-diff .monaco-editor .delete-sign {
+  color: #cf222e !important;
+  opacity: 1 !important;
+}
+.dark .source-diff .monaco-diff-editor .insert-sign,
+.dark .source-diff .monaco-editor .insert-sign {
+  color: #3fb950 !important;
+}
+.dark .source-diff .monaco-diff-editor .delete-sign,
+.dark .source-diff .monaco-editor .delete-sign {
+  color: #f85149 !important;
+}
