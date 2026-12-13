@@ -75,11 +75,11 @@ test("the board counts each problem's solved and attempted teams", async ({
 }) => {
   await openScoreboardContest(page, 'icpc');
   await page.goto('/contests/1/rankings');
-  const summary = page.getByRole('row', { name: /Solved \/ tried/ });
+  const summary = page.getByRole('row', { name: /Accepted \/ Attempted/ });
   await expect(summary).toBeVisible();
   await expect(summary.getByRole('cell')).toHaveText(['1/1', '0/1', '0/1']);
   await expect(
-    summary.getByTitle('A: 1 teams solved, 1 teams tried'),
+    summary.getByTitle('A: 1 teams accepted, 1 teams attempted'),
   ).toBeVisible();
 });
 
@@ -100,9 +100,9 @@ test('a board without problem counts draws no summary row', async ({
   });
   await page.goto('/contests/1/rankings');
   await expect(page.getByRole('cell', { name: 'Alice' })).toBeVisible();
-  await expect(page.getByRole('row', { name: /Solved \/ tried/ })).toHaveCount(
-    0,
-  );
+  await expect(
+    page.getByRole('row', { name: /Accepted \/ Attempted/ }),
+  ).toHaveCount(0);
 });
 
 test('a contest whose results are not public says so', async ({ page }) => {
