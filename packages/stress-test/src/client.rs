@@ -876,6 +876,17 @@ impl Client {
         Ok(())
     }
 
+    /// Deletes users `user_ids` (at most 1,000), each on its own; returns
+    /// the server's account of what it deleted and refused.
+    pub async fn delete_users(&self, user_ids: &[i32]) -> StressResult<serde_json::Value> {
+        self.send_json_with_retry(
+            reqwest::Method::DELETE,
+            "/api/v1/users/bulk",
+            Some(&serde_json::json!({ "user_ids": user_ids })),
+        )
+        .await
+    }
+
     pub async fn disable_plugin(&self, plugin_id: &str) -> StressResult<()> {
         self.send_unit_with_retry::<()>(
             reqwest::Method::POST,

@@ -31,7 +31,7 @@ use crate::dto::{
     AddContestProblemRequest, BulkAddParticipantsRequest, ContestResponse, CreateContestRequest,
     CreateSubmissionRequest, CreateUserEntry, SubmissionListResponse, Verdict,
 };
-use crate::workload::{contestant_password, contestant_username};
+use crate::workload::{contestant_password, contestant_prefix, contestant_username};
 
 #[derive(Args, Debug, Clone)]
 pub struct ReplayArgs {
@@ -41,8 +41,12 @@ pub struct ReplayArgs {
     #[command(flatten)]
     pub admin: AdminCreds,
     /// The past contest to play again.
-    #[arg(long, value_name = "ID")]
-    pub contest: i32,
+    #[arg(long, value_name = "ID", required_unless_present = "remove")]
+    pub contest: Option<i32>,
+    /// Remove a finished replay instead: its contest and the users the
+    /// replay made for it.
+    #[arg(long, value_name = "REPLAY_ID", conflicts_with = "contest")]
+    pub remove: Option<i32>,
     /// How many times faster than the past contest, from 1 to 20.
     #[arg(long, default_value_t = 1.0, value_parser = parse_speed)]
     pub speed: f64,
@@ -174,9 +178,30 @@ pub struct Summary {
 }
 
 pub async fn run(args: ReplayArgs) -> u8 {
+    if let Some(replay) = args.remove {
+        return match remove(&args, replay).await {
+            Ok((users, refused)) => {
+                println!("replay: removed contest {replay} and {users} of its users");
+                for refusal in &refused {
+                    println!("  not removed: {refusal}");
+                }
+                u8::from(!refused.is_empty())
+            }
+            Err(e) => {
+                eprintln!("replay: error: {e:#}");
+                2
+            }
+        };
+    }
+    let (url, admin) = (args.url.clone(), args.admin.clone());
     match execute(args).await {
         Ok(summary) => {
             print_summary(&summary);
+            println!(
+                "  to remove it: broccoli-stress-test replay --url {url} {} --remove {}",
+                admin.flags(),
+                summary.contest_id
+            );
             u8::from(summary.errors > 0)
         }
         Err(e) => {
@@ -202,6 +227,73 @@ fn print_summary(summary: &Summary) {
     for config in &summary.configs_not_copied {
         println!("  not copied, set by hand: {config}");
     }
+}
+
+/// The first line of a replay contest's description, before the run id:
+/// what `--remove` reads to tell a replay, and its users, from any other.
+const REPLAY_MARK: &str = "broccoli-stress-test replay run ";
+
+/// The run that made contest `description` describes, if a replay made it.
+fn replay_run(description: &str) -> Option<&str> {
+    description
+        .lines()
+        .next()?
+        .strip_prefix(REPLAY_MARK)
+        .filter(|run| !run.is_empty())
+}
+
+/// Removes replay contest `replay`, then the users its run made: every user
+/// named as that run names its contestants, never another. The contest goes
+/// first, since a user taking part in an active contest cannot be deleted.
+/// Returns how many users went and what the server refused.
+async fn remove(args: &ReplayArgs, replay: i32) -> anyhow::Result<(usize, Vec<String>)> {
+    let admin = Client::new(args.url.clone(), args.admin.auth().map_err(|e| anyhow!(e))?).await?;
+    let contest = admin.get_contest(replay).await?;
+    let run = replay_run(&contest.description)
+        .ok_or_else(|| anyhow!("contest {replay} is not a replay"))?
+        .to_owned();
+    admin.delete_contest(replay).await?;
+
+    let prefix = contestant_prefix(&run);
+    let mut ours = Vec::new();
+    for page in 1.. {
+        let found: UserPage = admin
+            .get_json_path(&format!(
+                "/api/v1/users?search={}&per_page=100&page={page}&sort_by=id",
+                query_value(&prefix)
+            ))
+            .await?;
+        if found.data.is_empty() {
+            break;
+        }
+        ours.extend(
+            found
+                .data
+                .iter()
+                .filter(|user| user.username.starts_with(&prefix))
+                .map(|user| user.id),
+        );
+    }
+    let mut refused = Vec::new();
+    for chunk in ours.chunks(1_000) {
+        let outcome = admin.delete_users(chunk).await?;
+        for refusal in outcome["refused"].as_array().into_iter().flatten() {
+            refused.push(refusal.to_string());
+        }
+    }
+    Ok((ours.len() - refused.len(), refused))
+}
+
+/// A page of `GET /users`, the fields removal reads.
+#[derive(Debug, Deserialize)]
+struct UserPage {
+    data: Vec<UserName>,
+}
+
+#[derive(Debug, Deserialize)]
+struct UserName {
+    id: i32,
+    username: String,
 }
 
 /// `text` percent-encoded for a query value.
@@ -241,23 +333,25 @@ async fn list_submissions(
 
 pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
     let admin = Client::new(args.url.clone(), args.admin.auth().map_err(|e| anyhow!(e))?).await?;
-    let past: ContestResponse = admin.get_contest(args.contest).await?;
+    let past_id = args
+        .contest
+        .ok_or_else(|| anyhow!("--contest names the past contest"))?;
+    let past: ContestResponse = admin.get_contest(past_id).await?;
     let contest_type = past
         .contest_type
         .clone()
-        .ok_or_else(|| anyhow!("contest {} has no contest type", args.contest))?;
+        .ok_or_else(|| anyhow!("contest {past_id} has no contest type"))?;
     let length = past.end_time - past.start_time;
     ensure!(
         length > chrono::Duration::zero(),
-        "contest {} has no length",
-        args.contest
+        "contest {past_id} has no length"
     );
 
     let participants: Vec<Participant> = admin
-        .get_json_path(&format!("/api/v1/contests/{}/participants", args.contest))
+        .get_json_path(&format!("/api/v1/contests/{past_id}/participants"))
         .await?;
     let user_ids: Vec<i32> = participants.iter().map(|p| p.user_id).collect();
-    let listed = list_submissions(&admin, args.contest).await?;
+    let listed = list_submissions(&admin, past_id).await?;
     let due = schedule(&listed, &user_ids, past.start_time, length, args.speed);
     println!(
         "replay: {} participants, {} of {} submissions in the contest window",
@@ -292,7 +386,9 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
         .try_collect()
         .await?;
 
-    let problems = admin.list_contest_problems(args.contest).await?;
+    let problems = admin.list_contest_problems(past_id).await?;
+
+    let run_id = admin.run_id().to_string();
 
     // The new contest, starting `start_in` from the server's now.
     let now = admin.server_now().await?;
@@ -306,7 +402,7 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
     let contest = admin
         .create_contest(&CreateContestRequest {
             title: format!("{} (replay {}x)", past.title, args.speed),
-            description: past.description.clone(),
+            description: format!("{REPLAY_MARK}{run_id}\n\n{}", past.description),
             activate_time: Some(Some(now)),
             start_time: start,
             end_time: start + replay_length,
@@ -315,7 +411,9 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
             submissions_visible: Some(past.submissions_visible),
             show_compile_output: Some(past.show_compile_output),
             show_participants_list: Some(past.show_participants_list),
-            public_results: Some(past.public_results),
+            // Off whatever the past contest did: the overlays read with a
+            // key, and a replay must not publish real names a second time.
+            public_results: Some(false),
             contest_type: contest_type.clone(),
         })
         .await?;
@@ -341,7 +439,7 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
         };
         copy_configs(
             &admin,
-            args.contest,
+            past_id,
             contest.id,
             &problems,
             &args.configs,
@@ -350,7 +448,6 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
         .await?;
 
         // One new user per participant, under the participant's name.
-        let run_id = admin.run_id().to_string();
         let index_of: HashMap<i32, u32> = user_ids
             .iter()
             .enumerate()
@@ -384,10 +481,10 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
                 response.not_found.join(", ")
             );
         }
-        anyhow::Ok((summary, run_id, index_of))
+        anyhow::Ok((summary, index_of))
     }
     .await;
-    let (mut summary, run_id, index_of) = match prepared {
+    let (mut summary, index_of) = match prepared {
         Ok(prepared) => prepared,
         Err(e) => {
             if let Err(cleanup) = admin.delete_contest(contest.id).await {
@@ -672,6 +769,15 @@ mod tests {
             summary.judged_p50_ms
         );
         assert!(summary.judged_p95_ms >= 20_990, "{}", summary.judged_p95_ms);
+    }
+
+    #[test]
+    fn a_replay_is_known_by_the_first_line_of_its_description() {
+        let description = format!("{REPLAY_MARK}01a2b3\n\nThe past contest's text.");
+        assert_eq!(replay_run(&description), Some("01a2b3"));
+        assert_eq!(replay_run("A real contest."), None);
+        assert_eq!(replay_run(REPLAY_MARK), None);
+        assert_eq!(replay_run(&format!("text\n{REPLAY_MARK}01a2b3")), None);
     }
 
     #[test]

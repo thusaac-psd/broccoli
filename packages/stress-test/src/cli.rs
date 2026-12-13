@@ -28,6 +28,18 @@ pub struct AdminCreds {
 }
 
 impl AdminCreds {
+    /// The flags that give these credentials, for a command to print: the
+    /// password and token as shell variables, never their values.
+    pub fn flags(&self) -> String {
+        match (&self.admin_token, &self.admin_username) {
+            (Some(_), _) => "--admin-token \"$ADMIN_TOKEN\"".into(),
+            (None, Some(username)) => {
+                format!("--admin-username {username} --admin-password \"$ADMIN_PASSWORD\"")
+            }
+            (None, None) => String::new(),
+        }
+    }
+
     pub fn auth(&self) -> Result<AuthCreds, String> {
         match (
             &self.admin_token,

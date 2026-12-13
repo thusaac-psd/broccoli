@@ -128,15 +128,31 @@ files and language, at its contest time divided by `--speed`; the contest lasts
 the past one's length divided by `--speed`.
 
 - A config that counts contest time is copied as it is, so at 20× a one-hour
-  freeze covers the whole replay. Give the scaled value with
-  `--config <plugin>/<namespace>=<JSON>`, which replaces that contest config
-  whole and may be given more than once.
+  freeze covers the whole replay, and a cooldown or a submission limit refuses
+  submissions the past contest took, each counted as an error. Give the scaled
+  value with `--config <plugin>/<namespace>=<JSON>`, which replaces that contest
+  config whole and may be given more than once.
+- Penalty totals shrink with the contest: a submission at minute 200 counts at
+  minute 10 at 20×.
+- The replay publishes no results whatever the past contest did: the overlays
+  read it with a broadcast key.
 - A config that holds a secret, or one this server cannot read, is not copied;
   the summary lists it to set by hand.
 - Pauses are not replayed: a submission's contest time is its distance from the
   past contest's start.
 - A contest the replay cannot finish setting up (a refused `--config`) is
   deleted again.
+
+A replay stays after the run, for the resolver and a second look. Remove it, its
+contest and the users the replay made for it, with the command the summary
+prints:
+
+```sh
+broccoli-stress-test replay --url ... --admin-username ... --admin-password ... --remove 41
+```
+
+It removes only a contest a replay made, and only the users that replay named,
+read from the first line of the contest's description.
 
 The summary gives how late submissions went out against their schedule, the time
 from each submission to its verdict, and how many verdicts differ from the past
