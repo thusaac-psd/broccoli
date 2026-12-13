@@ -20,6 +20,7 @@ pub mod operation_batch;
 pub mod ops_alerts;
 pub mod ops_pulse;
 pub mod ops_queue;
+pub mod participant_batch;
 pub mod participant_time;
 pub mod plugin_config;
 pub mod plugin_config_cache;
