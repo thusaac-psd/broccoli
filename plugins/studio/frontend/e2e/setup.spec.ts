@@ -319,4 +319,40 @@ test.describe('broadcast setup', () => {
     await expect(page.getByTestId('preflight-verdict')).toBeVisible();
     expect(tries).toBe(2);
   });
+
+  test('makes the page a new key once its own is revoked', async ({ page }) => {
+    const FRESH = 'bk_console_fresh';
+    const made: string[] = [];
+    await open(page, {
+      before: (p: Page) =>
+        Promise.all([
+          // The stored key is revoked: every read with it is refused.
+          p.route(/\/api\/v1\/.*/, (route, request) =>
+            request.headers()['x-broadcast-key'] === CONSOLE_KEY
+              ? route.fulfill({ status: 401, json: { code: 'UNAUTHORIZED' } })
+              : route.fallback(),
+          ),
+          p.route(
+            /\/api\/v1\/contests\/1\/broadcast-keys$/,
+            (route, request) => {
+              if (request.method() !== 'POST') return route.fallback();
+              made.push((request.postDataJSON() as { label: string }).label);
+              return route.fulfill({
+                json: {
+                  key: FRESH,
+                  broadcast_key: key(7, 'studio-console:admin'),
+                },
+              });
+            },
+          ),
+        ]),
+    });
+    await expect.poll(() => made).toEqual(['studio-console:admin']);
+    await expect
+      .poll(() =>
+        page.evaluate(() => localStorage.getItem('studio.console.key.1')),
+      )
+      .toBe(FRESH);
+    await expect(check(page, 'boardFeed')).toHaveAttribute('data-state', 'ok');
+  });
 });

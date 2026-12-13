@@ -23,7 +23,7 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, Copy, Download } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
 import { type BroadcastKey, useBroadcastApi } from '../console/api.ts';
@@ -78,11 +78,11 @@ function Setup({ contestId }: { contestId: number }) {
   const broadcast = useBroadcastApi(contestId);
   const consoleLabel = consoleKeyLabel(user?.username ?? '');
   const errorMessage = useErrorMessage();
-  const { key: consoleKey, retry } = useConsoleKey(
-    contestId,
-    consoleLabel,
-    broadcast.makeKey,
-  );
+  const {
+    key: consoleKey,
+    renew,
+    retry,
+  } = useConsoleKey(contestId, consoleLabel, broadcast.makeKey);
   const origin = window.location.origin;
 
   const keysQuery = useQuery({
@@ -122,6 +122,7 @@ function Setup({ contestId }: { contestId: number }) {
             <Preflight
               contestId={contestId}
               consoleKey={consoleKey.key}
+              renewKey={renew}
               overlayKeys={keys === null ? null : overlayKeys}
             />
           ) : consoleKey.state === 'failed' ? (
@@ -521,15 +522,22 @@ const MARK: Record<PreflightCheck['state'], string> = {
 function Preflight({
   contestId,
   consoleKey,
+  renewKey,
   overlayKeys,
 }: {
   contestId: number;
   consoleKey: string;
+  renewKey: () => void;
   overlayKeys: number | null;
 }) {
   const { t } = useTranslation();
   const broadcast = useBroadcastApi(contestId);
   const feed = useScreenFeed(contestId, consoleKey);
+  // This browser's console key revoked (from the list below, say): make a
+  // new one, once, as the console does.
+  useEffect(() => {
+    if (feed.contest.failed === 401) renewKey();
+  }, [feed.contest.failed, renewKey]);
   const now = useServerNow(1_000);
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
