@@ -18,7 +18,7 @@ pub struct Model {
 
     /// The key's SHA-256, hex.
     #[serde(skip)]
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(column_type = "Text", unique_key = "secret_hash")]
     pub secret_hash: String,
 
     /// The key's last four characters.

@@ -2,10 +2,11 @@
 //! spectator view, for the broadcast's overlays and the MC's screen.
 //!
 //! A key rides the `X-Broadcast-Key` header, never `Authorization`, so it is
-//! never mistaken for a sign-in and never forwarded to a plugin. A request
-//! that carries one is the key's, not a user's: its bearer token, if any, is
-//! ignored, so an organizer previewing an overlay sees exactly what goes on
-//! air. The key reads its contest's spectator routes and `spectateContest`
+//! never mistaken for a sign-in and never forwarded to a plugin. On plugin
+//! routes and `spectateContest`, the only routes that read the header, a
+//! request that carries one is the key's, not a user's: its bearer token, if
+//! any, is ignored, so an organizer previewing an overlay sees exactly what
+//! goes on air. Every other route ignores the header. The key reads its contest's spectator routes and `spectateContest`
 //! whether or not the contest publishes its results, and nothing else. It
 //! does not expire; an organizer revokes it, and a revoked key is refused on
 //! its next request.

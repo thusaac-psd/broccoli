@@ -87,8 +87,8 @@ contest's spectator routes whether or not its results are public, and no other
 route. Your handler sees such a caller as a spectator with no `auth`, and
 `contest.broadcast` is `true`. Show them what you show a spectator while the
 contest's results are public. The server never forwards the key itself, and a
-request that carries one has no `auth` even when it also carries a user's
-token, so an organizer previewing an overlay sees what goes on air.
+plugin request that carries one has no `auth` even when it also carries a
+user's token, so an organizer previewing an overlay sees what goes on air.
 
 ```toml
 [[server.routes]]

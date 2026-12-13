@@ -49,8 +49,8 @@ impl BroadcastKeyResponse {
 /// A key just made: the only time the key itself is shown.
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct CreatedBroadcastKeyResponse {
-    /// The key, to send as the `X-Broadcast-Key` header (or the overlay
-    /// page's `key` parameter). Shown once: only its hash is kept.
+    /// The key, to send as the `X-Broadcast-Key` header; an overlay page is
+    /// given it to send. Shown once: only its hash is kept.
     #[schema(example = "bk_3q2-7wFh0Zk1u8VJ9mN4pLrT6sYcXeA5bDgHiKoQx9Qa")]
     pub key: String,
     pub broadcast_key: BroadcastKeyResponse,

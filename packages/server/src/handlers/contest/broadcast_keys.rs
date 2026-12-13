@@ -54,7 +54,7 @@ fn respond(key: broadcast_key::Model, names: &HashMap<i32, String>) -> Broadcast
     tag = "Broadcast Keys",
     operation_id = "createBroadcastKey",
     summary = "Make a broadcast key",
-    description = "Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = \"spectator\"`), whether or not the contest publishes its results. A request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.",
+    description = "Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = \"spectator\"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = CreateBroadcastKeyRequest,
     responses(

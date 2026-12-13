@@ -1316,7 +1316,7 @@ export interface paths {
     put?: never;
     /**
      * Make a broadcast key
-     * @description Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. A request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     * @description Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
      */
     post: operations['createBroadcastKey'];
     delete?: never;
@@ -5597,8 +5597,8 @@ export interface components {
     CreatedBroadcastKeyResponse: {
       broadcast_key: components['schemas']['BroadcastKeyResponse'];
       /**
-       * @description The key, to send as the `X-Broadcast-Key` header (or the overlay
-       *     page's `key` parameter). Shown once: only its hash is kept.
+       * @description The key, to send as the `X-Broadcast-Key` header; an overlay page is
+       *     given it to send. Shown once: only its hash is kept.
        * @example bk_3q2-7wFh0Zk1u8VJ9mN4pLrT6sYcXeA5bDgHiKoQx9Qa
        */
       key: string;
