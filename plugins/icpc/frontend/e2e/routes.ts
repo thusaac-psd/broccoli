@@ -14,6 +14,12 @@ export const STANDINGS: MockRoute = [
         penalty_minutes: 20,
         problem_labels: ['A', 'B', 'C'],
         full_board: true,
+        // Over the whole board: solved teams over teams that tried.
+        problem_stats: {
+          A: { solved: 1, attempted: 1 },
+          B: { solved: 0, attempted: 1 },
+          C: { solved: 0, attempted: 1 },
+        },
         rows: [
           {
             rank: 1,

@@ -21,10 +21,17 @@ pub const WAITING_WARNING_SECS: f64 = 120.0;
 pub const WAITING_CRITICAL_SECS: f64 = 300.0;
 /// System errors in the error window that are critical (one warns).
 pub const SYSTEM_ERRORS_CRITICAL: u64 = 10;
-/// Users cut off from the server that warn, and that are critical: one
-/// machine is the machine, a few at once is a room or the platform.
+/// Users cut off from the server just now that warn, and that are critical:
+/// one machine is the machine, a few at once is a room or the platform.
+/// These are floors. A large contest always has browsers dropping off Wi-Fi
+/// and laptops going to sleep, so the count that alerts also has to stand
+/// out from that background ([`unreachable_thresholds`]).
 pub const UNREACHABLE_WARNING: u64 = 3;
 pub const UNREACHABLE_CRITICAL: u64 = 20;
+/// How many times the background rate the users cut off just now must reach
+/// to warn, and to be critical.
+pub const UNREACHABLE_WARNING_TIMES: u64 = 3;
+pub const UNREACHABLE_CRITICAL_TIMES: u64 = 6;
 /// Complete minutes the backlog's growth is summed over, and the growth (and
 /// backlog) that warns.
 pub const BEHIND_MINUTES: usize = 5;
@@ -56,8 +63,11 @@ pub struct Inputs<'a> {
     /// which leaves held work out, still tells falling behind.
     pub held: bool,
     /// Users whose browsers could not reach the server, or got server
-    /// errors, recently.
+    /// errors, in the last `client_issues::BURST_MINUTES`.
     pub unreachable_users: u64,
+    /// Users cut off in the rest of `client_issues::RECENT_MINUTES`, before
+    /// those: the background `unreachable_users` has to stand out from.
+    pub unreachable_before: u64,
     pub open_reports: u64,
     /// When the latest open report arrived.
     pub newest_report_at: Option<DateTime<Utc>>,
@@ -160,8 +170,10 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
     if inputs.servers_mixed {
         push(K::ServersMixed, Warning, None, None);
     }
-    if inputs.unreachable_users >= UNREACHABLE_WARNING {
-        let severity = if inputs.unreachable_users >= UNREACHABLE_CRITICAL {
+    let (unreachable_warning, unreachable_critical) =
+        unreachable_thresholds(inputs.unreachable_before);
+    if inputs.unreachable_users >= unreachable_warning {
+        let severity = if inputs.unreachable_users >= unreachable_critical {
             Critical
         } else {
             Warning
@@ -251,6 +263,26 @@ pub fn news<'a>(before: &[Seen], now: &'a [OpsAlert]) -> Vec<&'a OpsAlert> {
                 })
         })
         .collect()
+}
+
+/// The users cut off just now that warn, and that are critical, given how
+/// many were cut off in the minutes before (`before`).
+///
+/// `before` covers the part of `client_issues::RECENT_MINUTES` that precedes
+/// the last `client_issues::BURST_MINUTES`; scaled to the length of the
+/// burst window it is the background: what this contest's browsers do when
+/// nothing is wrong. An outage is a count several times that, never under
+/// the floors, so a contest of hundreds stays quiet through its ordinary
+/// trickle and a room of three losing the network together still warns.
+pub fn unreachable_thresholds(before: u64) -> (u64, u64) {
+    use crate::services::client_issues::{BURST_MINUTES, RECENT_MINUTES};
+    let burst = BURST_MINUTES as u64;
+    let background_minutes = (RECENT_MINUTES - BURST_MINUTES) as u64;
+    let times = |factor: u64| (before * burst * factor).div_ceil(background_minutes);
+    (
+        UNREACHABLE_WARNING.max(times(UNREACHABLE_WARNING_TIMES)),
+        UNREACHABLE_CRITICAL.max(times(UNREACHABLE_CRITICAL_TIMES)),
+    )
 }
 
 /// Submitted minus judged over the last [`BEHIND_MINUTES`] complete minutes
@@ -407,6 +439,49 @@ mod tests {
         assert_eq!(
             at(UNREACHABLE_CRITICAL),
             [(AlertKind::ContestantsDisconnected, AlertSeverity::Critical)]
+        );
+    }
+
+    /// The first hour of a contest of 630 teams: about 25 browsers dropped
+    /// off in the twelve minutes before, a handful in the last three. That
+    /// trickle is Wi-Fi and sleeping laptops, not an incident, and it used
+    /// to sit at critical all day.
+    #[test]
+    fn a_large_contests_ordinary_trickle_of_disconnects_stays_quiet() {
+        let at = |now, before| {
+            kinds(&assess(&Inputs {
+                unreachable_users: now,
+                unreachable_before: before,
+                ..Default::default()
+            }))
+        };
+        assert_eq!(unreachable_thresholds(25), (19, 38));
+        assert!(at(9, 25).is_empty());
+        assert!(at(18, 25).is_empty());
+        assert_eq!(
+            at(19, 25),
+            [(AlertKind::ContestantsDisconnected, AlertSeverity::Warning)]
+        );
+        assert_eq!(
+            at(38, 25),
+            [(AlertKind::ContestantsDisconnected, AlertSeverity::Critical)]
+        );
+        // Everyone dropping at once stands out from any background.
+        assert_eq!(
+            at(400, 25),
+            [(AlertKind::ContestantsDisconnected, AlertSeverity::Critical)]
+        );
+    }
+
+    #[test]
+    fn a_quiet_background_leaves_the_floors_in_charge() {
+        assert_eq!(
+            unreachable_thresholds(0),
+            (UNREACHABLE_WARNING, UNREACHABLE_CRITICAL)
+        );
+        assert_eq!(
+            unreachable_thresholds(2),
+            (UNREACHABLE_WARNING, UNREACHABLE_CRITICAL)
         );
     }
 

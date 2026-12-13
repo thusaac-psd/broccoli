@@ -7,6 +7,8 @@
 'icpc.scoreboard.liveOverFreeze' = '实时排行榜，请勿向选手展示。选手端自 {since} 起已封榜。'
 'icpc.scoreboard.frozen' = '已封榜'
 'icpc.scoreboard.frozenHint' = '已封榜，自己的评测结果请在提交记录中查看。'
+'icpc.scoreboard.problemStats' = '通过 / 尝试'
+'icpc.scoreboard.problemStatsCell' = '{label}：{solved} 队通过，{attempted} 队尝试'
 'icpc.scoreboard.reveal' = '公布最终排行榜'
 'icpc.scoreboard.revealConfirm' = '确定向所有人公布最终排名吗？此操作无法撤销。'
 'icpc.scoreboard.revealFailed' = '公布失败，请重试'

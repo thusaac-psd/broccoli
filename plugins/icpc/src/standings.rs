@@ -275,6 +275,40 @@ pub fn problem_cell(
     })
 }
 
+/// How many teams solved and how many tried one problem, as the board's
+/// summary row under the problem letters draws it ("solved / tried").
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct ProblemStat {
+    pub solved: i32,
+    pub attempted: i32,
+}
+
+/// Counts each problem's solved and attempted teams from the cells the board
+/// shows, so the counts see exactly what the rows see: on a frozen board a
+/// solve inside the freeze stays pending (no solve), while its try shows as
+/// an attempt, as the "?" cell already shows it. A team with any cell on a
+/// problem attempted it; a solved cell solved it.
+pub fn problem_stats<'a>(
+    labels: &[String],
+    rows: impl IntoIterator<Item = &'a HashMap<String, ProblemCell>>,
+) -> HashMap<String, ProblemStat> {
+    let mut stats: HashMap<String, ProblemStat> = labels
+        .iter()
+        .map(|label| (label.clone(), ProblemStat::default()))
+        .collect();
+    for cells in rows {
+        for (label, cell) in cells {
+            if let Some(stat) = stats.get_mut(label) {
+                stat.attempted += 1;
+                if cell.solved {
+                    stat.solved += 1;
+                }
+            }
+        }
+    }
+    stats
+}
+
 /// Owner of the "first to solve" balloon per problem: the contestant with the
 /// earliest accepted solve among submissions made before `freeze_start_ms`
 /// (`i64::MAX` when the board is not frozen), ties broken by the smaller
@@ -607,6 +641,110 @@ mod tests {
 
     /// Two first solves in the same millisecond: the balloon goes to one
     /// team, the smaller user id, so every viewer sees the same owner.
+    #[test]
+    fn problem_stats_count_solved_and_attempted_teams_from_the_visible_cells() {
+        let solved = |s: bool| ProblemCell {
+            attempts: 1,
+            solved: s,
+            time: s.then_some(10),
+            penalty: s.then_some(10),
+            first_solve: None,
+            pending: None,
+        };
+        // A frozen try: no result shown, but the team tried.
+        let pending = ProblemCell {
+            attempts: 0,
+            solved: false,
+            time: None,
+            penalty: None,
+            first_solve: None,
+            pending: Some(2),
+        };
+        let labels: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
+        let rows: Vec<HashMap<String, ProblemCell>> = vec![
+            HashMap::from([("A".into(), solved(true)), ("B".into(), solved(false))]),
+            HashMap::from([("A".into(), solved(false)), ("B".into(), pending)]),
+            HashMap::from([("A".into(), solved(true))]),
+            HashMap::new(),
+        ];
+        let stats = problem_stats(&labels, &rows);
+        assert_eq!(
+            stats["A"],
+            ProblemStat {
+                solved: 2,
+                attempted: 3
+            }
+        );
+        assert_eq!(
+            stats["B"],
+            ProblemStat {
+                solved: 0,
+                attempted: 2
+            }
+        );
+        assert_eq!(
+            stats["C"],
+            ProblemStat {
+                solved: 0,
+                attempted: 0
+            }
+        );
+    }
+
+    /// The summary row on a frozen board, through the same steps the
+    /// standings route takes: a solve inside the freeze is no solve (it
+    /// shows as a pending try), and a team whose only try is inside the
+    /// freeze counts as having tried, as its "?" cell already shows. The
+    /// unfrozen board (staff, or after the reveal) counts both solves.
+    #[test]
+    fn problem_stats_on_a_frozen_board_hide_solves_inside_the_freeze() {
+        let freeze_start = 240 * 60_000;
+        let subs = [
+            accepted(1, 1, 100, 30), // team 1, before the freeze
+            judged(2, 2, 100, 100 * 60_000, Verdict::WrongAnswer), // team 2 fails before
+            accepted(3, 2, 100, 250), // ...and solves inside
+            accepted(4, 3, 100, 260), // team 3 only tries inside
+        ];
+        let labels = vec!["A".to_string()];
+        let board = |freeze_start_ms: i64| {
+            let (pre, during): (Vec<_>, Vec<_>) = subs
+                .iter()
+                .cloned()
+                .partition(|s| counts_as_live(s, freeze_start_ms));
+            let states = compute_problem_states(&pre, false);
+            let pending = compute_pending(&pre, &during, &states);
+            let rows: Vec<HashMap<String, ProblemCell>> = [1, 2, 3, 4]
+                .iter()
+                .map(|&user| {
+                    let key = (user, 100);
+                    problem_cell(
+                        &states.get(&key).cloned().unwrap_or_default(),
+                        pending.get(&key).copied(),
+                        false,
+                        20,
+                    )
+                    .map(|cell| HashMap::from([("A".to_string(), cell)]))
+                    .unwrap_or_default()
+                })
+                .collect();
+            problem_stats(&labels, &rows)["A"]
+        };
+        assert_eq!(
+            board(freeze_start),
+            ProblemStat {
+                solved: 1,
+                attempted: 3
+            }
+        );
+        assert_eq!(
+            board(i64::MAX),
+            ProblemStat {
+                solved: 3,
+                attempted: 3
+            }
+        );
+    }
+
     #[test]
     fn a_first_solve_tie_goes_to_one_team() {
         let subs = [accepted(1, 9, 100, 10), accepted(2, 4, 100, 10)];
