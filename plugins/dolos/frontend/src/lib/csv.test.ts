@@ -1,24 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { csvHeader, csvLine, csvRow, type ExportRow } from './csv.ts';
+import { csvHeader, csvRow, type ExportRow } from './csv.ts';
 
-test('CSV preserves free text and neutralizes spreadsheet formulas', () => {
+test('each export names its columns in one header line', () => {
   assert.equal(
-    csvLine([
-      '张,三',
-      'said "yes"\nnext',
-      null,
-      '   =1',
-      '+1',
-      '-1',
-      '@name',
-      '\tcmd',
-      '\rline',
-      0,
-      false,
-    ]),
-    '"张,三","said ""yes""\nnext",,\'   =1,\'+1,\'-1,\'@name,\'\tcmd,"\'\rline",0,false\r\n',
+    csvHeader('pairs'),
+    '\uFEFFproblem_label,problem_title,username_a,username_b,similarity_pct,flagged,review_status,needs_review,display_name_a,display_name_b,submission_id_a,submission_id_b,language_a,language_b,versions_changed,reviewed_submission_id_a,reviewed_submission_id_b,longest_match_fingerprints,overlap_fingerprints,reviewer,reviewed_at_utc,review_note,flag_threshold_pct,contest_id,problem_id,run_id,result_id,submission_url_a,submission_url_b\r\n',
+  );
+  assert.equal(
+    csvHeader('matches'),
+    '\uFEFFproblem_label,problem_title,username,display_name,submission_id,reference_label,similarity_pct,flagged,review_status,needs_review,submission_coverage_pct,reference_coverage_pct,language,reference_language,reference_id,reference_revision,matched_versions,versions_changed,reviewed_submission_id,reviewed_reference_id,reviewed_reference_revision,pass_id,longest_match_fingerprints,overlap_fingerprints,reviewer,reviewed_at_utc,review_note,flag_threshold_pct,contest_id,problem_id,run_id,result_id,submission_url\r\n',
   );
 });
 
@@ -69,7 +61,7 @@ test('changed submissions keep the review and return to the queue at the exact t
 });
 
 test('AI matches use their own flag threshold, directional coverage and reference revision', () => {
-  assert.equal(csvHeader('matches').split(',').length, 27);
+  assert.equal(csvHeader('matches').split(',').length, 33);
   assert.equal(
     csvRow(
       {
@@ -87,19 +79,26 @@ test('AI matches use their own flag threshold, directional coverage and referenc
         reference_id: 2,
         reference_label: '=model',
         reference_revision: 3,
+        versions: 4,
+        best: true,
+        versions_changed: true,
+        reviewed_submission_id: 6,
+        reviewed_reference_id: 1,
+        reviewed_revision: 2,
+        pass_id: 44,
         reference_language: 'cpp',
         similarity: 0.7,
         submission_share: 0.7,
         reference_share: 0.8125,
         longest: 10,
         overlap: 20,
-        review: 'unreviewed',
+        review: 'dismissed',
         reviewer: null,
         reviewed_at_utc: null,
         note: '',
       },
-      { ...context, threshold: 75 },
+      { ...context, threshold: 70 },
     ),
-    "A,Sum,alice,,7,'=model,70.00,false,unreviewed,false,70.00,81.25,cpp,cpp,2,3,10,20,,,,75.00,3,11,12,3,https://example.org/contests/3/submissions/7\r\n",
+    "A,Sum,alice,,7,'=model,70.00,true,dismissed,true,70.00,81.25,cpp,cpp,2,3,4,true,6,1,2,44,10,20,,,,70.00,3,11,12,3,https://example.org/contests/3/submissions/7\r\n",
   );
 });

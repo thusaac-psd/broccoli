@@ -22,6 +22,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
+import { saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
@@ -91,12 +92,7 @@ export function ReferencesPanel({
       const blob = new Blob([JSON.stringify(brief, null, 2)], {
         type: 'application/json',
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `contest-${contestId}-problems.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      saveBlob(blob, `contest-${contestId}-problems.json`);
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.references.downloadFailed')));
     } finally {

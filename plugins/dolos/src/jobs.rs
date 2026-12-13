@@ -1,5 +1,5 @@
 //! One timer delivery computes one problem's contestant pairs or advances
-//! a reference job by one batch. The sweep recovers lost calls and enqueues
+//! a reference pass by one batch. The sweep recovers lost calls and enqueues
 //! checks of contests that just ended.
 
 use broccoli_server_sdk::Host;
@@ -28,7 +28,6 @@ pub const AUTO_CHECK_WINDOW_HOURS: i64 = 48;
 pub enum Trigger {
     Manual,
     Auto,
-    Library,
 }
 
 impl Trigger {
@@ -36,7 +35,6 @@ impl Trigger {
         match self {
             Self::Manual => "manual",
             Self::Auto => "auto",
-            Self::Library => "library",
         }
     }
 }
@@ -67,17 +65,12 @@ pub fn queue_runs(
     if problem_ids.is_empty() {
         return Ok(0);
     }
-    let conflict = if trigger == Trigger::Library {
-        "DO UPDATE SET recheck=true WHERE dolos_run.status='running'"
-    } else {
-        "DO NOTHING"
-    };
     let mut p = Params::new();
     let sql = format!(
         "INSERT INTO dolos_run (contest_id, problem_id, trigger, requested_by) \
          SELECT {c}, x.pid, {t}, {r}::int \
          FROM (SELECT DISTINCT jsonb_array_elements_text({ids}::jsonb)::int AS pid) x \
-         ON CONFLICT (contest_id, problem_id) WHERE status IN ('queued', 'running') {conflict}",
+         ON CONFLICT (contest_id, problem_id) WHERE status IN ('queued', 'running') DO NOTHING",
         c = p.bind(contest_id),
         t = p.bind(trigger.as_str()),
         r = p.bind(requested_by),
@@ -148,7 +141,7 @@ pub fn run_next(host: &Host) -> Result<bool, SdkError> {
     )?;
     let Some(run) = claimed else {
         tx.rollback()?;
-        crate::reference_job::run_next(host)?;
+        crate::reference_pass::run_next(host)?;
         return queued(host);
     };
     let mut p = Params::new();
@@ -182,9 +175,9 @@ fn queued(host: &Host) -> Result<bool, SdkError> {
         remaining: bool,
     }
     let remaining: Option<Remaining> = host.db.query_one(
-        "SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') OR EXISTS (SELECT 1 FROM dolos_reference_job WHERE status='queued') AS remaining",
+        "SELECT EXISTS (SELECT 1 FROM dolos_run WHERE status = 'queued') AS remaining",
     )?;
-    Ok(remaining.is_some_and(|r| r.remaining))
+    Ok(remaining.is_some_and(|r| r.remaining) || crate::reference_pass::startable(host)?)
 }
 
 /// Keep the first AC, the first submission earning the highest score and
@@ -193,21 +186,24 @@ fn queued(host: &Host) -> Result<bool, SdkError> {
 #[derive(Deserialize)]
 struct Attempt {
     id: i32,
+    last_submission: i32,
 }
 
 fn attempts(host: &Host, run: &ClaimedRun) -> Result<Vec<Attempt>, SdkError> {
     host.db.query_with_args(
         "WITH ranked AS (
-          SELECT id,user_id,verdict,score,
-            row_number() OVER (PARTITION BY user_id ORDER BY (verdict='Accepted') DESC NULLS LAST,created_at DESC,id DESC) AS latest,
-            row_number() OVER (PARTITION BY user_id ORDER BY (verdict='Accepted') DESC NULLS LAST,created_at,id) AS earliest,
-            row_number() OVER (PARTITION BY user_id ORDER BY score DESC NULLS LAST,created_at,id) AS best
-          FROM submission WHERE contest_id=$1 AND problem_id=$2
-         ), selected AS (
-          SELECT id,user_id,latest=1 OR (earliest=1 AND verdict IS NOT DISTINCT FROM 'Accepted')
-                OR (best=1 AND score > 0) AS peer FROM ranked
-         ) SELECT id FROM selected WHERE peer ORDER BY user_id,id",
-        &[serde_json::json!(run.contest_id), serde_json::json!(run.problem_id)],
+           SELECT id, user_id, verdict, score, max(id) OVER () AS last_submission,
+             row_number() OVER (PARTITION BY user_id
+               ORDER BY (verdict = 'Accepted') DESC NULLS LAST, created_at DESC, id DESC) AS latest,
+             row_number() OVER (PARTITION BY user_id
+               ORDER BY (verdict = 'Accepted') DESC NULLS LAST, created_at, id) AS earliest,
+             row_number() OVER (PARTITION BY user_id ORDER BY score DESC NULLS LAST, created_at, id) AS best
+           FROM submission WHERE contest_id = $1 AND problem_id = $2
+         )
+         SELECT id, last_submission FROM ranked
+         WHERE latest = 1 OR (earliest = 1 AND verdict = 'Accepted') OR (best = 1 AND score > 0)
+         ORDER BY user_id, id",
+        &[run.contest_id, run.problem_id],
     )
 }
 
@@ -360,19 +356,6 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
         .collect();
 
     let tx = host.db.begin()?;
-    // Snapshot references only after the peer results have been computed.
-    // A library change that races a running check requests one further run.
-    let references=tx.execute_with_args(
-        "INSERT INTO dolos_run_reference(run_id,reference_id,revision,label,language,source)
-         SELECT $1,id,revision,label,language,source FROM dolos_reference WHERE contest_id=$2 AND problem_id=$3",
-        &[run.id,i64::from(run.contest_id),i64::from(run.problem_id)])?;
-    if references > 0 {
-        tx.execute_with_args(
-            "INSERT INTO dolos_reference_job(run_id,last_id,ignored,min_distinct,min_similarity)
-             SELECT $1,COALESCE(max(id),0),$2::jsonb,$3,$4 FROM submission WHERE contest_id=$5 AND problem_id=$6",
-            &[serde_json::json!(run.id),serde_json::to_value(ignored)?,serde_json::json!(opts.min_distinct),
-              serde_json::json!(opts.min_similarity),serde_json::json!(run.contest_id),serde_json::json!(run.problem_id)])?;
-    }
     for chunk in examples.chunks(1000) {
         tx.execute_with_args(
             "INSERT INTO dolos_common(run_id,submission_id,first_line,last_line,holders,shared_by,length)
@@ -400,18 +383,28 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
         );
         tx.execute_with_args(&insert, &p.into_args())?;
     }
-    let mut p = Params::new();
-    let finish = format!(
-        "UPDATE dolos_run SET status = 'done', finished_at = NOW(), submissions = {}, pairs = {} \
-         WHERE id = {}",
-        p.bind(contestants as i64),
-        p.bind(rows.len() as i64),
-        p.bind(run.id),
-    );
-    tx.execute_with_args(&finish, &p.into_args())?;
-    tx.execute_with_args(
-        "INSERT INTO dolos_run(contest_id,problem_id,trigger) SELECT contest_id,problem_id,'library'
-         FROM dolos_run WHERE id=$1 AND recheck ON CONFLICT DO NOTHING",&[run.id])?;
+    // The run keeps what its comparisons ignored, so every reference pass
+    // that follows it masks the same common code.
+    let finished = tx.execute_with_args(
+        "UPDATE dolos_run SET status = 'done', finished_at = NOW(), submissions = $1,
+           pairs = $2, ignored = $3::jsonb, min_distinct = $4, min_similarity = $5,
+           last_submission = $6
+         WHERE id = $7 AND status = 'running'",
+        &[
+            serde_json::json!(contestants),
+            serde_json::json!(rows.len()),
+            serde_json::to_value(&ignored)?,
+            serde_json::json!(opts.min_distinct),
+            serde_json::json!(opts.min_similarity),
+            serde_json::json!(attempts.first().map_or(0, |row| row.last_submission)),
+            serde_json::json!(run.id),
+        ],
+    )?;
+    if finished == 0 {
+        return tx.rollback();
+    }
+    crate::references::lock_library(&tx, run.contest_id)?;
+    crate::reference_pass::queue(&tx, run.contest_id, &[run.problem_id])?;
     // Older finished runs of the problem are superseded; their pairs go with
     // them. Reviews are independent of the lifetime of each run.
     let mut p = Params::new();
@@ -498,11 +491,7 @@ pub fn sweep(host: &Host) -> Result<(), SdkError> {
 
     // Queued runs whose work timer is gone (the plugin was disabled, or the
     // timer spent its deliveries) start again here.
-    host.db.execute_with_args(
-        "UPDATE dolos_reference_job SET status='queued'
-         WHERE status='running' AND started_at<NOW()-make_interval(mins=>$1::int)",
-        &[STALE_RUN_MINUTES],
-    )?;
+    crate::reference_pass::release_lost(host, STALE_RUN_MINUTES)?;
     if queued(host)? {
         wake(host)?;
     }

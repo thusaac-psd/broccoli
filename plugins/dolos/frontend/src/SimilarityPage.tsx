@@ -26,6 +26,7 @@ import {
 } from './components/ProblemsPanel';
 import { ReferenceMatchesTable } from './components/ReferenceMatches';
 import { ReferencesPanel } from './components/ReferencesPanel';
+import { comparingReferences } from './lib/format';
 import { SIMILARITY_ROUTE } from './lib/links';
 import type { MatchFilters, Overview, PairFilters } from './types';
 
@@ -76,20 +77,32 @@ function SimilarityContent({ contestId }: { contestId: number }) {
     queryKey: keys.overview(contestId),
     queryFn: () => api.overview(),
     refetchInterval: pollInterval<Overview>((data) =>
-      data?.problems.some((p) => p.pending) ? RUNNING_POLL_MS : false,
+      data?.problems.some((p) => p.pending || comparingReferences(p))
+        ? RUNNING_POLL_MS
+        : false,
     ),
   });
 
-  // A finished check replaces the contest's pairs: refresh every view.
+  // Each problem publishes pairs and matches independently. Refresh the
+  // visible data even if another problem is still being compared.
   const queryClient = useQueryClient();
-  const pending = query.data?.problems.some((p) => p.pending) === true;
-  const wasPending = useRef(pending);
+  const published = query.data?.problems
+    .map(
+      (p) =>
+        `${p.problem_id}/${p.run_id}/${p.run_status}/${p.reference_pass_id}`,
+    )
+    .join(',');
+  const previous = useRef(published);
   useEffect(() => {
-    if (wasPending.current && !pending) {
+    if (
+      previous.current != null &&
+      published != null &&
+      previous.current !== published
+    ) {
       void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
     }
-    wasPending.current = pending;
-  }, [contestId, pending, queryClient]);
+    previous.current = published;
+  }, [contestId, published, queryClient]);
 
   return (
     <PageLayout

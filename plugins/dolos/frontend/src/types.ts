@@ -8,7 +8,7 @@ export interface ProblemStatus {
   title: string;
   run_id: number | null;
   run_status: RunStatus | null;
-  run_trigger: 'manual' | 'auto' | 'library' | null;
+  run_trigger: 'manual' | 'auto' | null;
   run_error: string | null;
   run_created_at: string | null;
   run_finished_at: string | null;
@@ -22,7 +22,11 @@ export interface ProblemStatus {
   has_results: boolean;
   /** Reference solutions the problem holds now. */
   reference_count: number;
-  /** Contestants whose closest reference is flagged in the shown check. */
+  reference_status: RunStatus | null;
+  reference_error: string | null;
+  /** The published comparison, even while another runs. */
+  reference_pass_id: number | null;
+  /** Contestants whose strongest reference match is flagged. */
   reference_flagged: number;
   reference_flagged_unreviewed: number;
 }
@@ -140,6 +144,13 @@ export interface ReferenceMatch {
   reference_id: number;
   reference_label: string;
   reference_language: string;
+  reference_revision: number;
+  best: boolean;
+  versions: number;
+  versions_changed: boolean;
+  reviewed_submission_id: number | null;
+  reviewed_reference_id: number | null;
+  reviewed_revision: number | null;
   submission_share: number;
   reference_share: number;
   /** 0..1. */
@@ -228,6 +239,8 @@ export interface Attempt extends ProblemRow, Author {
   score: number | null;
   verdict: import('@broccoli/web-sdk/submission').Verdict | null;
   status: import('@broccoli/web-sdk/submission').SubmissionStatus;
+  match_id: number | null;
+  match_similarity: number | null;
   previous_id: number | null;
   attempt: number;
 }
@@ -242,17 +255,6 @@ export interface AnalysisRows {
   history: Attempt;
   common: Passage;
 }
-interface Version {
-  id: number;
-  source: string;
-  language: string;
-}
-export interface HistoryDetail {
-  left: Version;
-  right: Version;
-  coverage: { left: number; right: number; distinct: number } | null;
-}
-
 export interface SharedUser extends Author {
   user_id: number;
 }

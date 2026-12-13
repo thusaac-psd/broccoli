@@ -161,6 +161,13 @@ const match = (
   username: user[1],
   display_name: user[2],
   reference_id: id + 100,
+  reference_revision: 2,
+  best: true,
+  versions: id === 1 ? 3 : 1,
+  reviewed_submission_id: id === 2 ? 19 : null,
+  reviewed_reference_id: id === 2 ? 102 : null,
+  reviewed_revision: id === 2 ? 1 : null,
+  versions_changed: id === 2,
   reference_label: reference,
   reference_language: 'cpp',
   submission_share: similarity,
@@ -185,7 +192,7 @@ export const MATCHES = [
     [9, 'heidi', 'Heidi Xu'],
     'deepseek-chat · student #2',
     0.81,
-    'unreviewed',
+    'dismissed',
   ),
   match(
     3,
@@ -233,6 +240,9 @@ export const OVERVIEW = {
       pending: false,
       has_results: true,
       reference_count: 6,
+      reference_status: 'done',
+      reference_pass_id: 11,
+      reference_error: null,
       reference_flagged: 2,
       reference_flagged_unreviewed: 2,
     },
@@ -254,6 +264,9 @@ export const OVERVIEW = {
       pending: false,
       has_results: true,
       reference_count: 3,
+      reference_status: 'done',
+      reference_pass_id: 12,
+      reference_error: null,
       reference_flagged: 1,
       reference_flagged_unreviewed: 0,
     },
@@ -275,6 +288,9 @@ export const OVERVIEW = {
       pending: false,
       has_results: false,
       reference_count: 0,
+      reference_status: null,
+      reference_pass_id: null,
+      reference_error: null,
       reference_flagged: 0,
       reference_flagged_unreviewed: 0,
     },
@@ -332,6 +348,8 @@ export const ROUTES: MockRoute[] = [
           attempt: 2,
           elapsed_ms: 103000,
           previous_id: 10,
+          match_id: 42,
+          match_similarity: 0.89,
           verdict: 'Accepted',
           score: 100,
         },
@@ -339,14 +357,8 @@ export const ROUTES: MockRoute[] = [
   ],
   [
     'GET',
-    new RegExp(`^${BASE}/history/11$`),
-    () => ({
-      data: {
-        left: { id: 10, language: 'cpp', source: SOURCE_A },
-        right: { id: 11, language: 'cpp', source: SOURCE_B },
-        coverage: { left: 0.9, right: 0.5, distinct: 23 },
-      },
-    }),
+    new RegExp(`^${BASE}/common/10$`),
+    () => ({ data: SOURCE_B.split('\n').slice(1, 6) }),
   ],
   [
     'GET',
@@ -484,9 +496,11 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     new RegExp(`^${BASE}/reference-matches/\\d+$`),
-    () => ({
+    (url) => ({
       data: {
-        match: MATCHES[0],
+        match: url.pathname.endsWith('/42')
+          ? { ...MATCHES[0], id: 42, submission_id: 11, best: false }
+          : MATCHES[0],
         left_total: 31,
         right_total: 33,
         fragments: [{ left: [6, 13], right: [7, 13], length: 14 }],

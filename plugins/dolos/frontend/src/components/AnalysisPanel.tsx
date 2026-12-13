@@ -1,6 +1,10 @@
 import { useDebouncedValue } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { getStatusLabel, getVerdictLabel } from '@broccoli/web-sdk/submission';
+import {
+  comparePath,
+  getStatusLabel,
+  getVerdictLabel,
+} from '@broccoli/web-sdk/submission';
 import {
   Button,
   FilterDropdown,
@@ -15,10 +19,11 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from '../api';
-import { elapsedTime, personName } from '../lib/format';
+import { elapsedTime, percent, personName } from '../lib/format';
 import { submissionPath } from '../lib/links';
-import type { AnalysisRows, Attempt, Overview, Paged } from '../types';
-import { AnalysisDialog, type Inspection } from './AnalysisDialog';
+import type { AnalysisRows, Attempt, Overview, Paged, Passage } from '../types';
+import { AnalysisDialog } from './AnalysisDialog';
+import { ReferenceCompareDialog } from './ReferenceMatches';
 
 type View = keyof AnalysisRows;
 type Row = AnalysisRows[View];
@@ -48,7 +53,8 @@ export function AnalysisPanel({
   const [search, setSearch] = useState('');
   const needle = useDebouncedValue(search, 250);
   const [page, setPage] = useState(1);
-  const [inspection, inspect] = useState<Inspection | null>(null);
+  const [passage, inspect] = useState<Passage | null>(null);
+  const [matchId, setMatchId] = useState<number | null>(null);
   const query = useQuery<Paged<Row>>({
     enabled: active,
     queryKey: [
@@ -70,7 +76,6 @@ export function AnalysisPanel({
   function render(row: Row) {
     const who =
       'username' in row ? personName(row.username, row.display_name) : '';
-    const title = [row.label, who].filter(Boolean).join(' · ');
     const problem = (
       <span
         title={row.title}
@@ -87,7 +92,13 @@ export function AnalysisPanel({
         baseline.id !== row.id
           ? baseline
           : null;
-      const previous = anchor?.id ?? row.previous_id ?? undefined;
+      const previous = anchor?.id ?? row.previous_id;
+      const href =
+        previous == null
+          ? submissionPath(contestId, row.id)
+          : anchor && anchor.attempt > row.attempt
+            ? comparePath(row.id, previous, contestId)
+            : comparePath(previous, row.id, contestId);
       return (
         <>
           {problem}
@@ -118,6 +129,17 @@ export function AnalysisPanel({
             {row.score != null && ' · ' + row.score}
           </span>
           <div className="ml-auto flex flex-wrap gap-1">
+            {row.match_id != null && row.match_similarity != null && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setMatchId(row.match_id)}
+              >
+                {t('dolos.analysis.aiMatch', {
+                  percent: percent(row.match_similarity),
+                })}
+              </Button>
+            )}
             <Button
               size="sm"
               variant={baseline?.id === row.id ? 'secondary' : 'ghost'}
@@ -130,27 +152,14 @@ export function AnalysisPanel({
                   : 'dolos.analysis.pin',
               )}
             </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                inspect(
-                  anchor && anchor.attempt > row.attempt
-                    ? {
-                        kind: 'history',
-                        title,
-                        id: anchor.id,
-                        previous: row.id,
-                      }
-                    : { kind: 'history', title, id: row.id, previous },
-                )
-              }
-            >
-              {anchor
-                ? t('dolos.analysis.compareWith', { n: anchor.attempt })
-                : previous
-                  ? t('dolos.analysis.previous')
-                  : t('dolos.analysis.open')}
+            <Button asChild size="sm" variant="outline">
+              <Link to={href}>
+                {anchor
+                  ? t('dolos.analysis.compareWith', { n: anchor.attempt })
+                  : previous
+                    ? t('dolos.analysis.previous')
+                    : t('dolos.analysis.open')}
+              </Link>
             </Button>
           </div>
         </>
@@ -174,13 +183,7 @@ export function AnalysisPanel({
           size="sm"
           className="ml-auto"
           variant="outline"
-          onClick={() =>
-            inspect({
-              kind: 'common',
-              title: t('dolos.analysis.example', { label: row.label }),
-              passage: row,
-            })
-          }
+          onClick={() => inspect(row)}
         >
           {t('dolos.analysis.open')}
         </Button>
@@ -261,10 +264,18 @@ export function AnalysisPanel({
           </PaginatedList>
         )}
       </QueryView>
-      {inspection && (
+      {matchId != null && (
+        <ReferenceCompareDialog
+          contestId={contestId}
+          matchId={matchId}
+          flagThreshold={overview.reference_flag_threshold}
+          onClose={() => setMatchId(null)}
+        />
+      )}
+      {passage && (
         <AnalysisDialog
           contestId={contestId}
-          inspection={inspection}
+          passage={passage}
           onClose={() => inspect(null)}
         />
       )}

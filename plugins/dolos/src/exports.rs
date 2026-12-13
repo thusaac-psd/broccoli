@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::handlers::{match_query, ok, pair_query, parse_body};
-use crate::references::{MATCH_COLS, MATCH_JOINS, MATCH_ORDER, match_where};
+use crate::references::{MATCH_COLS, MATCH_JOINS, MATCH_ORDER, MATCH_REVIEW, match_where};
 use crate::refusal::Refusal;
 use crate::store::{PAIR_COLS, PAIR_JOINS, REVIEW_JOIN, pair_order, pair_where};
 
@@ -66,9 +66,9 @@ pub fn create(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse
             )
         }
         Kind::Matches => (
-            format!("{MATCH_COLS}, m.run_id, m.revision AS reference_revision, s.language"),
+            format!("{MATCH_COLS}, m.run_id, m.pass_id, s.language"),
             format!(
-                "dolos_published_match m {MATCH_JOINS}
+                "dolos_published_match m {MATCH_JOINS} {MATCH_REVIEW}
                      LEFT JOIN submission s ON s.id = m.submission_id"
             ),
             match_where(&mut p, contest, &match_query(req)?),

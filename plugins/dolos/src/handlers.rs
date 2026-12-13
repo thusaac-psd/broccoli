@@ -347,7 +347,6 @@ enum AddReferencesRequest {
 }
 
 /// Add references to the contest's problems, skipping any already held.
-/// They count from the next check of each problem.
 pub fn handle_add_references(
     host: &Host,
     req: &PluginHttpRequest,
@@ -377,27 +376,12 @@ pub fn handle_add_references(
             return Err(crate::archive::invalid());
         }
     }
-    if let Some(problem) = references::over_limit(host, contest_id, &items)? {
-        return Err(PluginHttpResponse::refuse(
-            400,
-            Refusal::TooManyReferences,
-            format!(
-                "Problem {problem} would hold more than {} references",
-                references::MAX_PER_PROBLEM
-            ),
-        )
-        .into());
-    }
     let added = references::add(host, contest_id, &items, req.user_id())?;
-    if added > 0 {
-        let ids: Vec<_> = items.iter().map(|r| r.problem_id).collect();
-        jobs::queue_runs(host, contest_id, &ids, Trigger::Library, req.user_id())?;
-    }
     let skipped = items.len() as u64 - added;
     ok(serde_json::json!({ "data": { "added": added, "skipped": skipped } }))
 }
 
-/// Editing keeps the reference on its problem and retires its old matches.
+/// Update a reference on its own problem.
 pub fn handle_edit_reference(
     host: &Host,
     req: &PluginHttpRequest,
@@ -407,28 +391,7 @@ pub fn handle_edit_reference(
         return Err(crate::archive::invalid());
     }
     let contest = req.contest()?.id;
-    let id = req.param::<i64>("reference_id")?;
-    let mut p = Params::new();
-    let sql = format!(
-        "UPDATE dolos_reference SET label={},language={},source={},revision=revision+1
-        WHERE contest_id={} AND problem_id={} AND id={}",
-        p.bind(item.label),
-        p.bind(item.language),
-        p.bind(item.source),
-        p.bind(contest),
-        p.bind(item.problem_id),
-        p.bind(id)
-    );
-    if host.db.execute_with_args(&sql, &p.into_args())? == 0 {
-        return Err(crate::analysis::missing());
-    }
-    jobs::queue_runs(
-        host,
-        contest,
-        &[item.problem_id],
-        Trigger::Library,
-        req.user_id(),
-    )?;
+    references::edit(host, contest, req.param("reference_id")?, item)?;
     ok(serde_json::json!({"data":{"updated":1}}))
 }
 

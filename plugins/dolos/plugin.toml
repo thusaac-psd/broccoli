@@ -129,10 +129,10 @@ handler = "api_analysis_history"
 
 [[server.routes]]
 method = "GET"
-path = "/api/plugins/dolos/contests/{contest_id}/history/{submission_id}"
+path = "/api/plugins/dolos/contests/{contest_id}/common/{sample_id}"
 contest = "{contest_id}"
 permission = "contest:manage"
-handler = "api_analysis_history_detail"
+handler = "api_analysis_common_detail"
 
 [[server.routes]]
 method = "GET"

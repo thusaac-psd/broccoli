@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
   toast,
 } from '@broccoli/web-sdk/ui';
+import { saveCsv } from '@broccoli/web-sdk/utils';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 
@@ -51,17 +52,10 @@ export function ExportCsv({
         parts.push(new Blob(rows.map((row) => csvRow(row, context))));
       }
 
-      const url = URL.createObjectURL(
-        new Blob(parts, { type: 'text/csv;charset=utf-8' }),
+      saveCsv(
+        parts,
+        `dolos-${contestId}-${kind === 'pairs' ? 'code-similarity' : 'ai-matches'}.csv`,
       );
-      try {
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `dolos-${contestId}-${kind === 'pairs' ? 'code-similarity' : 'ai-matches'}.csv`;
-        link.click();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.export.failed')));
     } finally {

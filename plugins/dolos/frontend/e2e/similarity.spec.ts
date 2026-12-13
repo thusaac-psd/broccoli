@@ -8,7 +8,7 @@ import {
   test,
 } from '../../../../packages/web/e2e/api';
 import { checkPage } from '../../../../packages/web/e2e/page-check';
-import { MATCHES, PAIRS } from './routes';
+import { MATCHES, OVERVIEW, PAIRS } from './routes';
 
 const PATH = '/contests/1/similarity';
 
@@ -145,6 +145,15 @@ test('AI matches compare a contestant with the AI solution they match', async ({
   await page.getByRole('tab', { name: /AI matches/ }).click();
   const row = page.getByRole('row', { name: /Grace Wu/ });
   await expect(row).toContainText('claude-opus-5-5 · direct #1');
+  await expect(
+    row.getByRole('link', { name: '3 matched versions' }),
+  ).toHaveAttribute(
+    'href',
+    '/contests/1/similarity?tab=history&problem=1&user=8',
+  );
+  await expect(page.getByRole('row', { name: /Heidi Xu/ })).toContainText(
+    'Reviewed on #19',
+  );
   await row.getByRole('button', { name: 'Compare', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(
@@ -289,18 +298,23 @@ test('compare submissions and reference fragments without pair review controls',
   await expect(page.getByText('+00:01:43')).toBeVisible();
   await page.getByRole('button', { name: 'Set baseline' }).first().click();
   await expect(
-    page.getByRole('button', { name: 'Compare with 1' }),
-  ).toBeVisible();
+    page.getByRole('link', { name: 'Compare with 1' }),
+  ).toHaveAttribute('href', '/contests/1/submissions/compare?a=10&b=11');
   await page.getByRole('tab', { name: 'Pairs', exact: true }).click();
   await expect(
     page.getByText('Reviewed on #12 / #17 · Review again'),
   ).toBeVisible();
   await page.getByRole('tab', { name: 'History', exact: true }).click();
   await page.getByRole('button', { name: 'Clear baseline' }).click();
-  await page.getByRole('button', { name: 'Compare with previous' }).click();
+  await expect(
+    page.getByRole('link', { name: 'Compare with previous' }),
+  ).toHaveAttribute('href', '/contests/1/submissions/compare?a=10&b=11');
+  await page.getByRole('button', { name: 'AI match 89%' }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('Earlier version retained 90%');
-  await expect(dialog).toContainText('answer = max(answer, running);');
+  await expect(dialog).toContainText('Reference covered 55%');
+  await expect(
+    dialog.getByRole('button', { name: 'Mark AI code' }),
+  ).toHaveCount(0);
   await page.keyboard.press('Escape');
   await page.getByRole('tab', { name: /AI matches/ }).click();
   await page
@@ -533,4 +547,49 @@ test('all AI matches ignore filters and use the reference threshold', async ({
     'grace,Grace Wu,10,claude-opus-5-5 · direct #1,93.00,false,unreviewed,false,93.00,55.00',
   );
   expect(all.rows[0]).toContain('/contests/1/submissions/10');
+});
+
+test('AI comparisons report progress and failures separately from pair checks', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin', {
+    plugins: ['dolos'],
+    pluginRoutes: [
+      [
+        'GET',
+        /\/contests\/1\/overview$/,
+        () => ({
+          data: {
+            ...OVERVIEW,
+            problems: [
+              { ...OVERVIEW.problems[0], reference_status: 'running' },
+              {
+                ...OVERVIEW.problems[1],
+                reference_status: 'failed',
+                reference_error: 'Comparison interrupted',
+              },
+            ],
+          },
+        }),
+      ],
+    ],
+  });
+  await page.goto(PATH + '?tab=matches');
+  await expect(
+    page.getByRole('status').filter({ hasText: /Comparing AI references/ }),
+  ).toContainText('A');
+  await expect(
+    page.getByRole('alert').filter({ hasText: 'Comparison interrupted' }),
+  ).toContainText('B');
+  await expect(
+    page.getByRole('button', { name: 'Re-check all' }),
+  ).toBeEnabled();
+  await expect(page.getByRole('row', { name: /Grace Wu/ })).toBeVisible();
+  await page.getByRole('tab', { name: 'Problems' }).click();
+  await expect(
+    page
+      .getByRole('tabpanel', { name: 'Problems' })
+      .getByRole('alert')
+      .filter({ hasText: 'Comparison interrupted' }),
+  ).toBeVisible();
 });

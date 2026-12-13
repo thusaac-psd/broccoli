@@ -79,7 +79,11 @@ fn archive(encoded: &str, labels: &HashMap<String, i32>) -> Result<Vec<NewRefere
         let path = file.name().map_err(|_| invalid())?.into_owned();
         if file.is_dir()
             || path.starts_with("__MACOSX/")
-            || path.rsplit('/').next() == Some(".DS_Store")
+            || path.rsplit('/').next().is_some_and(|name| {
+                name == ".DS_Store"
+                    || name.starts_with("._")
+                    || name.eq_ignore_ascii_case("Thumbs.db")
+            })
         {
             continue;
         }
@@ -157,13 +161,15 @@ mod tests {
         STANDARD.encode(archive.finish().unwrap().into_inner())
     }
     #[test]
-    fn accepts_one_shared_root_and_ignores_finder_metadata() {
+    fn accepts_one_shared_root_and_skips_desktop_metadata() {
         let labels = HashMap::from([("A".into(), 2)]);
         for paths in [
             &["A/Model/a.HPP", "A/Other/b.py"][..],
             &[
                 ".DS_Store",
                 "set/.DS_Store",
+                "set/A/Model/._a.h",
+                "set/Thumbs.db",
                 "set/A/Model/a.h",
                 "set/A/Other/b.py",
             ],

@@ -1,5 +1,6 @@
 //! Opt-in workload. Timings are observations, never test assertions.
-use crate::common::E2eTestApp;
+mod common;
+use crate::common::{CPP_ORIGINAL, E2eTestApp};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use serde_json::json;
 use server::dispatcher::plugin_timer::{TimerConfig, tick_once};
@@ -9,7 +10,7 @@ fn program(mut seed: u32) -> String {
     // A minority cohort uses a complete distinct solution. This keeps the
     // reference eligible even after the common boilerplate is removed.
     if seed == 0 {
-        let mut src = super::similarity::CPP_ORIGINAL.to_owned();
+        let mut src = CPP_ORIGINAL.to_owned();
         let extra = 150usize.saturating_sub(src.lines().count());
         for i in 0..extra {
             src.push_str(&format!("int variable{i} = {i};\n"));
@@ -86,6 +87,10 @@ async fn measure(n: i32) {
         .post_with_token(&format!("{url}/references"), &body, &admin)
         .await;
     assert_eq!(refs.status, 200, "{}", refs.text);
+    let run = app
+        .post_with_token(&format!("{url}/runs"), &json!({}), &admin)
+        .await;
+    assert_eq!(run.status, 200, "{}", run.text);
     let now = Instant::now();
     let mut longest = std::time::Duration::ZERO;
     for count in 1..=500 {
@@ -101,7 +106,13 @@ async fn measure(n: i32) {
             "SCALE {n} contestants tick={count} elapsed={:?} max_tick={longest:?} {stats:?} {status}",
             now.elapsed()
         );
-        if status["pending"] == false {
+        if status["pending"] == false
+            && !matches!(
+                status["reference_status"].as_str(),
+                Some("queued" | "running")
+            )
+        {
+            assert_eq!(status["reference_status"], "done", "{status}");
             assert_eq!(status["run_status"], "done");
             assert_eq!(status["submissions"], n);
             assert!(

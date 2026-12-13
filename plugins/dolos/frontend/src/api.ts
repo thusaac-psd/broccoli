@@ -10,7 +10,6 @@ import {
 import type {
   AnalysisRows,
   Cluster,
-  HistoryDetail,
   MatchFilters,
   NewReference,
   Overview,
@@ -42,12 +41,8 @@ export function useSimilarityApi(contestId: number) {
         api.get<Paged<AnalysisRows[K]>>(
           `${base}/${view}?${pairQueryString(filters, page)}`,
         ),
-      versions: (id: number, other?: number) =>
-        api
-          .get<{
-            data: HistoryDetail;
-          }>(`${base}/history/${id}${other == null ? '' : '?with=' + other}`)
-          .then((r) => r.data),
+      commonLines: (id: number) =>
+        api.get<{ data: string[] }>(`${base}/common/${id}`).then((r) => r.data),
       sharedBy: (id: number, page: number) =>
         api.get<Paged<SharedUser>>(
           `${base}/common/${id}/users?page=${page}&per_page=12`,

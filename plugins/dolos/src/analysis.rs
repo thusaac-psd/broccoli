@@ -5,8 +5,7 @@
 use broccoli_server_sdk::prelude::*;
 use serde_json::{Value, json};
 
-use crate::engine::{Document, Grammar, Options, coverage::Counts};
-use crate::handlers::{ok, pair_query, query_opt};
+use crate::handlers::{ok, pair_query};
 use crate::{jobs, refusal::Refusal, store};
 
 pub(crate) fn missing() -> ApiError {
@@ -61,10 +60,13 @@ fn page(
             format!(
                 "to_jsonb(m) || (SELECT jsonb_build_object(
                 'elapsed_ms', ({elapsed})::bigint,
+                'match_id', hit.id, 'match_similarity', hit.similarity,
                 'bytes', (SELECT COALESCE(sum(octet_length(f->>'content')),0)
                           FROM jsonb_array_elements(s.files) f))
                 FROM submission s JOIN contest c ON c.id=s.contest_id
                 LEFT JOIN contest_user cu ON cu.contest_id=c.id AND cu.user_id=s.user_id
+                LEFT JOIN dolos_published_match hit ON hit.contest_id = s.contest_id
+                  AND hit.problem_id = s.problem_id AND hit.submission_id = s.id
                 WHERE s.id=m.id)"
             )
         }
@@ -112,46 +114,33 @@ pub fn history(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
     )
 }
 
-#[derive(serde::Deserialize)]
-struct Version {
-    id: i32,
-    language: String,
-    files: Value,
-}
-
-pub fn history_detail(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let id: i32 = req.param("submission_id")?;
-    let other = query_opt::<i32>(req, "with")?.unwrap_or(id);
-    // Both ids must belong to the same contestant, problem and contest.
-    let versions: Vec<Version> = host.db.query_with_args(
-        "SELECT s.id,s.language,s.files FROM submission s
-         JOIN submission t ON t.id=$2 AND t.contest_id=s.contest_id AND t.problem_id=s.problem_id AND t.user_id=s.user_id
-         JOIN contest_problem cp ON cp.contest_id=s.contest_id AND cp.problem_id=s.problem_id
-         WHERE s.contest_id=$1 AND s.id IN ($2,$3)",
-        &[req.contest()?.id, id, other],
-    )?;
-    let source = |id| -> Result<_, ApiError> {
-        let v = versions.iter().find(|v| v.id == id).ok_or_else(missing)?;
-        Ok((v.language.as_str(), jobs::joined_source(&v.files)?))
-    };
-    let (language, right) = source(id)?;
-    let (older_language, left) = source(other)?;
-    let grammar = Grammar::for_language(language);
-    let coverage = if grammar == Grammar::for_language(older_language) && other != id {
-        let counts =
-            |text: &str| Counts::from(&Document::parse(0, grammar, text, &Options::default()));
-        counts(&left).coverage(&counts(&right))
-    } else {
-        None
-    };
-    ok(json!({"data": {
-        "left": {"id":other, "language":older_language, "source":left},
-        "right": {"id":id, "language":language, "source":right},
-        "coverage": coverage
-    }}))
+/// Only the lines of an example in the contest's current check.
+pub fn common_detail(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    #[derive(serde::Deserialize)]
+    struct Example {
+        files: Value,
+        first_line: usize,
+        last_line: usize,
+    }
+    let latest = store::LATEST_RUNS.replace("{c}", "$1");
+    let sample: Example = host
+        .db
+        .query_one_with_args(
+            &format!(
+                "SELECT s.files, x.first_line, x.last_line FROM dolos_common x
+             JOIN submission s ON s.id = x.submission_id AND s.contest_id = $1
+             WHERE x.run_id IN ({latest}) AND x.id = $2"
+            ),
+            &[i64::from(req.contest()?.id), req.param::<i64>("sample_id")?],
+        )?
+        .ok_or_else(missing)?;
+    let source = jobs::joined_source(&sample.files)?;
+    let lines: Vec<_> = source
+        .split('\n')
+        .take(sample.last_line)
+        .skip(sample.first_line.saturating_sub(1))
+        .collect();
+    ok(json!({"data": lines}))
 }
 
 pub fn common(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {

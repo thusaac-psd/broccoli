@@ -7,53 +7,7 @@ use crate::common::E2eTestApp;
 // The programs are contest-sized on purpose: the check skips programs too
 // short to judge (about 17 lines), since short solutions to one task look alike.
 
-/// Shortest paths from city 1, the program the copy is made from.
-pub(super) const CPP_ORIGINAL: &str = r#"
-#include <iostream>
-#include <vector>
-#include <queue>
-#include <utility>
-using namespace std;
-
-const long long INF = (long long)4e18;
-
-vector<long long> dijkstra(int source, const vector<vector<pair<int, int>>> &graph) {
-    vector<long long> dist(graph.size(), INF);
-    priority_queue<pair<long long, int>, vector<pair<long long, int>>, greater<>> pq;
-    dist[source] = 0;
-    pq.push({0, source});
-    while (!pq.empty()) {
-        auto [d, u] = pq.top();
-        pq.pop();
-        if (d != dist[u]) continue;
-        for (auto [v, w] : graph[u]) {
-            if (dist[u] + w < dist[v]) {
-                dist[v] = dist[u] + w;
-                pq.push({dist[v], v});
-            }
-        }
-    }
-    return dist;
-}
-
-int main() {
-    int n, m;
-    std::cin >> n >> m;
-    vector<vector<pair<int, int>>> graph(n + 1);
-    for (int i = 0; i < m; i++) {
-        int a, b, c;
-        std::cin >> a >> b >> c;
-        graph[a].push_back({b, c});
-        graph[b].push_back({a, c});
-    }
-    vector<long long> dist = dijkstra(1, graph);
-    for (int i = 1; i <= n; i++) {
-        if (dist[i] == INF) cout << -1 << '\n';
-        else cout << dist[i] << '\n';
-    }
-    return 0;
-}
-"#;
+use crate::common::CPP_ORIGINAL;
 
 /// CPP_ORIGINAL with every name changed, comments added and the layout redone.
 const CPP_DISGUISED: &str = r#"
@@ -211,10 +165,11 @@ async fn checks_finished(app: &E2eTestApp, contest_id: i32, token: &str) -> Valu
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
         let problems = res.body["data"]["problems"].as_array().unwrap().clone();
-        if problems
-            .iter()
-            .all(|p| p["pending"] == false && !p["run_status"].is_null())
-        {
+        if problems.iter().all(|p| {
+            p["pending"] == false
+                && !p["run_status"].is_null()
+                && !matches!(p["reference_status"].as_str(), Some("queued" | "running"))
+        }) {
             return res.body["data"].clone();
         }
         last = res.text;
@@ -705,8 +660,15 @@ async fn contestants_who_hand_in_a_reference_solution_match_it() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["data"]["updated"], 1);
 
-    // Deleting the references keeps what was found until the next check,
-    // and a review survives the re-check that clears the match.
+    let same = app.post_with_token(
+        &url(&format!("references/{}/edit", references[1]["id"])),
+        &json!({"problem_id":s.problem_id,"label":"duplicate","language":"cpp","source":CPP_ORIGINAL}),
+        &s.admin
+    ).await;
+    assert_eq!(same.status, 409, "{}", same.text);
+    assert_eq!(same.body["code"], "dolos.DUPLICATE_REFERENCE");
+
+    // Deleting references keeps the published evidence until the next pass.
     let res = app
         .post_with_token(
             &url("references/delete"),
@@ -720,10 +682,9 @@ async fn contestants_who_hand_in_a_reference_solution_match_it() {
         .get_with_token(&url(&format!("reference-matches/{match_id}")), &s.admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    app.post_with_token(&url("runs"), &json!({}), &s.admin)
-        .await;
-    let overview = checks_finished(&app, s.contest_id, &s.admin).await;
-    assert_eq!(overview["problems"][0]["reference_count"], 0, "{overview}");
+    let after = checks_finished(&app, s.contest_id, &s.admin).await;
+    assert_eq!(after["problems"][0]["reference_count"], 0, "{after}");
+    assert_eq!(after["problems"][0]["run_id"], problem["run_id"]);
     let res = app
         .get_with_token(&url("reference-matches"), &s.admin)
         .await;
@@ -773,12 +734,6 @@ async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
     let last = rows[1]["id"].as_i64().unwrap();
     assert_eq!(rows[1]["previous_id"], first);
     assert_eq!(rows[0]["bytes"], CPP_ORIGINAL.len());
-    let diff = app
-        .get_with_token(&format!("{url}/history/{last}?with={first}"), admin)
-        .await;
-    assert_eq!(diff.status, 200, "{}", diff.text);
-    assert_eq!(diff.body["data"]["left"]["source"], CPP_ORIGINAL);
-    assert_eq!(diff.body["data"]["right"]["source"], CPP_OTHER);
     let second = app
         .get_with_token(
             &format!("{url}/history?search=alice&page=2&per_page=1"),
@@ -809,7 +764,10 @@ async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
             .status,
         403
     );
-    let mixed = json!({"references":[import["references"][0],{"problem_id":-1,"label":"other","language":"cpp","source":"int main(){}"}]});
+    let mixed = json!({"references":[
+        import["references"][0],
+        {"problem_id":-1,"label":"other","language":"cpp","source":"int main(){}"}
+    ]});
     assert_eq!(app.post_with_token(&refs, &mixed, admin).await.status, 400);
     let added = app.post_with_token(&refs, &import, admin).await;
     assert_eq!(added.status, 200, "{}", added.text);
@@ -822,7 +780,11 @@ async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
     );
     let id = list.body["data"][0]["id"].as_i64().unwrap();
     let queued = app.get_with_token(&format!("{url}/overview"), admin).await;
-    assert_eq!(queued.body["data"]["problems"][0]["pending"], true);
+    assert_eq!(queued.body["data"]["problems"][0]["pending"], false);
+    assert_eq!(
+        queued.body["data"]["problems"][0]["reference_status"],
+        "queued"
+    );
     let overview = checks_finished(&app, s.contest_id, admin).await;
     assert_eq!(overview["problems"][0]["run_status"], "done", "{overview}");
     let after = app.get_with_token(&format!("{url}/pairs"), admin).await;
@@ -836,6 +798,7 @@ async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
     };
     assert!(!evidence(&peers.body).is_empty());
     assert_eq!(evidence(&peers.body), evidence(&after.body));
+    assert_eq!(peers.body["data"], after.body["data"]);
     let found = app
         .get_with_token(&format!("{url}/reference-matches?search=alice"), admin)
         .await;
@@ -859,7 +822,6 @@ async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
     for path in [
         format!("references/{id}"),
         format!("reference-matches/{}", hit["id"]),
-        format!("history/{last}?with={first}"),
     ] {
         assert_eq!(
             app.get_with_token(&format!("{}/{path}", base(other)), admin)
@@ -876,27 +838,81 @@ async fn history_and_reference_matches_are_scoped_and_separate_from_pairs() {
         )
         .await;
     assert_eq!(foreign.body["data"]["deleted"], 0);
-    let edit = app.post_with_token(&format!("{refs}/{id}/edit"),&json!({"problem_id":s.problem_id,"label":"Example 2","language":"cpp","source":CPP_OTHER}),admin).await;
+    let review = app
+        .post_with_token(
+            &format!("{url}/reference-reviews"),
+            &json!({"status":"confirmed","match_ids":[hit["id"]],"note":"read it"}),
+            admin,
+        )
+        .await;
+    assert_eq!(review.body["data"]["updated"], 1);
+    let edit_url = format!("{refs}/{id}/edit");
+    let edited = |source: &str| json!({"problem_id":s.problem_id,"label":"Example 2","language":"cpp","source":source});
+    let rename = app
+        .post_with_token(&edit_url, &edited(CPP_ORIGINAL), admin)
+        .await;
+    assert_eq!(rename.status, 200, "{}", rename.text);
+    let named = app
+        .get_with_token(&format!("{url}/reference-matches?search=alice"), admin)
+        .await;
+    let renamed = &named.body["data"][0];
+    assert_eq!(renamed["id"], hit["id"]);
+    assert_eq!(renamed["reference_revision"], 1);
+    assert_eq!(renamed["reference_label"], "Example 2");
+    assert_eq!(renamed["versions_changed"], false);
+    let edit = app
+        .post_with_token(&edit_url, &edited(CPP_OTHER), admin)
+        .await;
     assert_eq!(edit.status, 200, "{}", edit.text);
-    assert_eq!(
-        app.get_with_token(&format!("{url}/reference-matches/{}", hit["id"]), admin)
-            .await
-            .status,
-        404
-    );
+    let shown = app
+        .get_with_token(&format!("{url}/reference-matches/{}", hit["id"]), admin)
+        .await;
+    assert_eq!(shown.status, 200, "{}", shown.text);
+    assert_eq!(shown.body["data"]["right"]["source"], CPP_ORIGINAL);
     let changed = app.get_with_token(&format!("{refs}/{id}"), admin).await;
     assert_eq!(changed.body["data"]["source"], CPP_OTHER);
     checks_finished(&app, s.contest_id, admin).await;
     let rerun = app
         .get_with_token(&format!("{url}/reference-matches?search=alice"), admin)
         .await;
-    assert_eq!(rerun.body["data"][0]["submission_id"], last);
+    let replaced = &rerun.body["data"][0];
+    assert_eq!(replaced["submission_id"], last);
+    assert_eq!(replaced["reviewed_submission_id"], first);
+    assert_eq!(replaced["reviewed_reference_id"], id);
+    assert_eq!(replaced["reviewed_revision"], 1);
+    assert_eq!(replaced["review"], "confirmed");
+    assert_eq!(replaced["note"], "read it");
+    assert_eq!(replaced["versions_changed"], true);
+    assert_eq!(replaced["reference_revision"], 2);
+    for (review, total) in [("unreviewed", 1), ("confirmed", 0)] {
+        let res = app
+            .get_with_token(
+                &format!("{url}/reference-matches?search=alice&review={review}"),
+                admin,
+            )
+            .await;
+        assert_eq!(res.body["pagination"]["total"], total, "{}", res.text);
+    }
+    let current = app
+        .post_with_token(
+            &format!("{url}/reference-reviews"),
+            &json!({"status":"dismissed","match_ids":[replaced["id"]]}),
+            admin,
+        )
+        .await;
+    assert_eq!(current.body["data"]["updated"], 1);
+    let reviewed = app
+        .get_with_token(
+            &format!("{url}/reference-matches?search=alice&review=dismissed"),
+            admin,
+        )
+        .await;
+    assert_eq!(reviewed.body["data"][0]["versions_changed"], false);
+    assert_eq!(reviewed.body["data"][0]["note"], "read it");
     let remove = app
         .post_with_token(&format!("{refs}/delete"), &json!({"ids":[id]}), admin)
         .await;
     assert_eq!(remove.status, 200, "{}", remove.text);
-    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
-        .await;
     checks_finished(&app, s.contest_id, admin).await;
     assert_eq!(
         app.get_with_token(&format!("{url}/reference-matches"), admin)
@@ -950,13 +966,6 @@ async fn a_changed_pair_keeps_its_decision_and_returns_to_review() {
         .unwrap()
         .clone();
     assert!(pairs.iter().any(|p| p["left_submission"] == last));
-    let mismatch = app
-        .get_with_token(
-            &format!("{url}/history/{first}?with={}", pair["right_submission"]),
-            admin,
-        )
-        .await;
-    assert_eq!(mismatch.status, 404);
     let reviewed = app
         .post_with_token(
             &format!("{url}/reviews"),
@@ -966,7 +975,15 @@ async fn a_changed_pair_keeps_its_decision_and_returns_to_review() {
         .await;
     assert_eq!(reviewed.status, 200, "{}", reviewed.text);
 
-    sql(&app,&format!("UPDATE submission SET verdict='WrongAnswer',score=CASE WHEN id={first} THEN 80 ELSE 20 END WHERE id IN ({first},{last})")).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE submission SET verdict = 'WrongAnswer',
+            score = CASE WHEN id = {first} THEN 80 ELSE 20 END
+         WHERE id IN ({first}, {last})"
+        ),
+    )
+    .await;
     let pairs = check(&app, &s).await;
     assert_eq!(pairs.len(), 2);
     assert!(
@@ -1010,7 +1027,11 @@ async fn a_changed_pair_keeps_its_decision_and_returns_to_review() {
             .any(|r| r["id"] == replaced["id"])
     );
     let overview = checks_finished(&app, s.contest_id, admin).await;
-    assert_eq!(overview["problems"][0]["confirmed"], 1);
+    assert_eq!(overview["problems"][0]["confirmed"], 0);
+    let confirmed = app
+        .get_with_token(&format!("{url}/pairs?review=confirmed"), admin)
+        .await;
+    assert_eq!(confirmed.body["pagination"]["total"], 0);
     assert_eq!(overview["problems"][0]["flagged_unreviewed"], 1);
 }
 
@@ -1022,17 +1043,36 @@ async fn a_lost_reference_batch_resumes_without_hiding_pairs_or_replaying_matche
     let admin = &s.admin;
     // The earlier, zero-point attempts match Bob. Only the latest attempt
     // matches Carol. Reference screening must still see every earlier one.
-    sql(&app,&format!(
-      "INSERT INTO submission (user_id,contest_id,problem_id,contest_type,language,files,status)
+    let seed = format!(
+        "INSERT INTO submission (user_id,contest_id,problem_id,contest_type,language,files,status)
        SELECT user_id,contest_id,problem_id,contest_type,language,files,status
        FROM submission CROSS JOIN generate_series(1,515)
-       WHERE contest_id={} AND user_id=(SELECT id FROM \"user\" WHERE username='alice')",s.contest_id)).await;
+       WHERE contest_id={} AND user_id=(SELECT id FROM \"user\" WHERE username='alice')",
+        s.contest_id
+    );
+    sql(&app, &seed).await;
     let last = app
         .create_contest_submission(s.contest_id, s.problem_id, &s.contestant, "cpp", CPP_OTHER)
         .await;
-    sql(&app,&format!("UPDATE submission SET score=0,verdict='WrongAnswer',created_at=now()+id*interval '1 second' WHERE contest_id={}",s.contest_id)).await;
-    let add=app.post_with_token(&format!("{url}/references"),&json!({"references":[{"problem_id":s.problem_id,"language":"cpp","source":CPP_ORIGINAL}]}),admin).await;
+    sql(
+        &app,
+        &format!(
+            "UPDATE submission SET score = 0, verdict = 'WrongAnswer',
+            created_at = now() + id * interval '1 second'
+         WHERE contest_id = {}",
+            s.contest_id
+        ),
+    )
+    .await;
+    let body = json!({"references":[
+        {"problem_id":s.problem_id,"language":"cpp","source":CPP_ORIGINAL}
+    ]});
+    let add = app
+        .post_with_token(&format!("{url}/references"), &body, admin)
+        .await;
     assert_eq!(add.status, 200, "{}", add.text);
+    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
     for _ in 0..2 {
         tick_once(app.state(), &TimerConfig::default())
             .await
@@ -1051,49 +1091,100 @@ async fn a_lost_reference_batch_resumes_without_hiding_pairs_or_replaying_matche
         app.get_with_token(&matches, admin).await.body["pagination"]["total"],
         0
     );
-    let interrupted=sql(&app,"UPDATE plugin_dolos.dolos_reference_job SET status='running',started_at=now()-interval '1 hour' WHERE processed>0 AND status='queued'").await;
+    let interrupted = sql(
+        &app,
+        "UPDATE plugin_dolos.dolos_reference_pass
+         SET status = 'running', started_at = now() - interval '1 hour'
+         WHERE compared_through > 0 AND status = 'queued'",
+    )
+    .await;
     assert_eq!(interrupted, 1);
-    sql(&app,"UPDATE plugin_timer SET fire_at=now()-interval '1 second' WHERE plugin_id='dolos' AND key='sweep'").await;
+    sql(
+        &app,
+        "UPDATE plugin_timer SET fire_at = now() - interval '1 second'
+         WHERE plugin_id = 'dolos' AND key = 'sweep'",
+    )
+    .await;
     let result = checks_finished(&app, s.contest_id, admin).await;
     assert_eq!(result["problems"][0]["run_status"], "done", "{result}");
-    let matches = app.get_with_token(&matches, admin).await;
-    assert_eq!(matches.body["pagination"]["total"], 516);
-    let review=app.post_with_token(&format!("{url}/reference-reviews"),&json!({
-        "status":"dismissed","match_ids":[matches.body["data"][0]["id"],matches.body["data"][1]["id"]]
-    }),admin).await;
-    assert_eq!(review.body["data"]["updated"], 2, "{}", review.text);
-
-    // An export spans the entire filtered list, including the short last page.
+    assert_eq!(
+        result["problems"][0]["reference_status"], "done",
+        "{result}"
+    );
+    let hits = app.get_with_token(&matches, admin).await;
+    assert_eq!(hits.body["pagination"]["total"], 1);
+    let best = &hits.body["data"][0];
+    assert_eq!(best["versions"], 516);
+    assert_eq!(best["best"], true);
+    let history = app
+        .get_with_token(&format!("{url}/history?search=alice"), admin)
+        .await;
+    let other = history.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["match_id"] != best["id"])
+        .unwrap();
+    let detail = app
+        .get_with_token(
+            &format!("{url}/reference-matches/{}", other["match_id"]),
+            admin,
+        )
+        .await;
+    assert_eq!(
+        detail.body["data"]["match"]["best"], false,
+        "{}",
+        detail.text
+    );
+    assert_eq!(detail.body["data"]["match"]["submission_id"], other["id"]);
+    let review = app
+        .post_with_token(
+            &format!("{url}/reference-reviews"),
+            &json!({
+                "status":"dismissed","match_ids":[best["id"],other["match_id"]]
+            }),
+            admin,
+        )
+        .await;
+    assert_eq!(review.body["data"]["updated"], 1, "{}", review.text);
     let export = app
         .post_with_token(
-            &format!("{url}/exports?search=alice&min_similarity=90"),
+            &format!("{url}/exports?search=alice"),
             &json!({"kind":"matches"}),
             admin,
         )
         .await;
-    assert_eq!(export.status, 200, "{}", export.text);
-    let meta = &export.body["data"];
-    let id = meta["id"].as_str().unwrap();
-    let pages = meta["pages"].as_u64().unwrap();
-    assert!(pages > 1);
-    let mut ids = std::collections::HashSet::new();
-    let mut dismissed = 0;
-    for page in 1..=pages {
-        let result = app
-            .get_with_token(&format!("{url}/exports/{id}/{page}"), admin)
-            .await;
-        assert_eq!(result.status, 200, "{}", result.text);
-        for row in result.body["data"].as_array().unwrap() {
-            assert_eq!(row["username"], "alice");
-            assert!(ids.insert(row["id"].as_i64().unwrap()));
-            if row["review"] == "dismissed" {
-                assert_eq!(row["reviewer"], "dolos_admin");
-                dismissed += 1;
-            }
-        }
-    }
-    assert_eq!(ids.len(), 516);
-    assert_eq!(dismissed, 2);
+    let id = export.body["data"]["id"].as_str().unwrap();
+    let page = app
+        .get_with_token(&format!("{url}/exports/{id}/1"), admin)
+        .await;
+    assert_eq!(page.body["data"].as_array().unwrap().len(), 1);
+    let row = &page.body["data"][0];
+    assert_eq!(row["versions"], 516);
+    assert_eq!(row["reviewer"], "dolos_admin");
+    assert_eq!(row["pass_id"], result["problems"][0]["reference_pass_id"]);
+
+    // Changing a bound pass's inputs between batches must start a fresh pass.
+    let update = format!("{url}/references/{}/edit", best["reference_id"]);
+    let body = |source: &str| json!({"problem_id":s.problem_id,"source":source,"language":"cpp"});
+    let edit = app
+        .post_with_token(&update, &body(CPP_DISGUISED), admin)
+        .await;
+    assert_eq!(edit.status, 200, "{}", edit.text);
+    tick_once(app.state(), &TimerConfig::default())
+        .await
+        .unwrap();
+    let edit = app.post_with_token(&update, &body(CPP_OTHER), admin).await;
+    assert_eq!(edit.status, 200, "{}", edit.text);
+    let after = checks_finished(&app, s.contest_id, admin).await;
+    assert_eq!(
+        after["problems"][0]["run_id"],
+        result["problems"][0]["run_id"]
+    );
+    let hits = app.get_with_token(&matches, admin).await;
+    assert_eq!(hits.body["data"][0]["reference_revision"], 3);
+    assert_eq!(hits.body["data"][0]["submission_id"], last);
+    assert_eq!(hits.body["data"][0]["versions"], 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1108,11 +1199,14 @@ async fn common_examples_page_through_distinct_contestants() {
        SELECT 'extra'||i,'Seat '||i,'unused' FROM generate_series(1,12) i"#,
     )
     .await;
-    sql(&app,&format!(
+    let seed = format!(
         "INSERT INTO submission(user_id,contest_id,problem_id,contest_type,language,files,status)
          SELECT u.id,s.contest_id,s.problem_id,s.contest_type,s.language,s.files,s.status
          FROM submission s CROSS JOIN \"user\" u WHERE u.username LIKE 'extra%'
-         AND s.contest_id={} AND s.user_id=(SELECT id FROM \"user\" WHERE username='alice')",s.contest_id)).await;
+         AND s.contest_id={} AND s.user_id=(SELECT id FROM \"user\" WHERE username='alice')",
+        s.contest_id
+    );
+    sql(&app, &seed).await;
     app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
         .await;
     checks_finished(&app, s.contest_id, admin).await;
@@ -1120,7 +1214,15 @@ async fn common_examples_page_through_distinct_contestants() {
     let sample = &examples.body["data"][0];
     assert!(sample["holders"].as_i64().unwrap() >= 12);
     assert!(sample.get("username").is_none());
-    let path = format!("{url}/common/{}/users?per_page=3", sample["id"]);
+    let detail = format!("{url}/common/{}", sample["id"]);
+    let snippet = app.get_with_token(&detail, admin).await;
+    assert_eq!(snippet.status, 200, "{}", snippet.text);
+    assert_eq!(
+        snippet.body["data"].as_array().unwrap().len() as u64,
+        sample["last_line"].as_u64().unwrap() - sample["first_line"].as_u64().unwrap() + 1
+    );
+    assert_eq!(app.get_with_token(&detail, &s.contestant).await.status, 403);
+    let path = format!("{detail}/users?per_page=3");
     let users = app.get_with_token(&path, admin).await;
     assert_eq!(users.status, 200, "{}", users.text);
     assert!(users.body["pagination"]["total"].as_i64().unwrap() >= 12);
@@ -1266,4 +1368,71 @@ async fn exports_freeze_the_filtered_and_selected_evidence_for_one_reviewer() {
     )
     .await;
     assert_eq!(app.get_with_token(&page, admin).await.status, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_comparison_keeps_both_published_results_and_recovers_on_edit() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let s = setup(&app).await;
+    let admin = &s.admin;
+    let url = base(s.contest_id);
+    let source = |text: &str| {
+        json!({
+            "language":"cpp", "problem_id":s.problem_id, "source":text,
+        })
+    };
+    let add = app
+        .post_with_token(
+            &format!("{url}/references"),
+            &json!({"references":[source(CPP_ORIGINAL)]}),
+            admin,
+        )
+        .await;
+    assert_eq!(add.status, 200, "{}", add.text);
+    let before = app.get_with_token(&format!("{url}/overview"), admin).await;
+    assert!(before.body["data"]["problems"][0]["run_id"].is_null());
+    app.post_with_token(&format!("{url}/runs"), &json!({}), admin)
+        .await;
+    let snapshot = checks_finished(&app, s.contest_id, admin).await;
+    let problem = &snapshot["problems"][0];
+    let matches = format!("{url}/reference-matches");
+    let initial = app.get_with_token(&matches, admin).await;
+    let edit = format!(
+        "{url}/references/{}/edit",
+        initial.body["data"][0]["reference_id"]
+    );
+
+    // Only the new revision fails to write, so retries and recovery use
+    // the same timer callbacks as a genuine database failure.
+    sql(
+        &app,
+        "ALTER TABLE plugin_dolos.dolos_reference_match
+               ADD CONSTRAINT reject_second_revision CHECK (revision <> 2)",
+    )
+    .await;
+    let changed = app.post_with_token(&edit, &source(CPP_OTHER), admin).await;
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    for expected in ["queued", "queued", "failed"] {
+        tick_once(app.state(), &TimerConfig::default())
+            .await
+            .unwrap();
+        let state = app.get_with_token(&format!("{url}/overview"), admin).await;
+        let row = &state.body["data"]["problems"][0];
+        assert_eq!(row["reference_status"], expected, "{}", state.text);
+        assert_eq!(row["reference_error"].is_string(), expected == "failed");
+        assert_eq!(row["run_status"], "done");
+        assert_eq!(row["run_id"], problem["run_id"]);
+        assert_eq!(row["reference_pass_id"], problem["reference_pass_id"]);
+        assert_eq!(app.get_with_token(&matches, admin).await.body, initial.body);
+    }
+    let edited = app
+        .post_with_token(&edit, &source(CPP_DISGUISED), admin)
+        .await;
+    assert_eq!(edited.status, 200, "{}", edited.text);
+    let recovered = checks_finished(&app, s.contest_id, admin).await;
+    let row = &recovered["problems"][0];
+    assert_eq!(row["run_id"], problem["run_id"]);
+    assert_eq!(row["reference_status"], "done", "{recovered}");
+    assert_ne!(row["reference_pass_id"], problem["reference_pass_id"]);
+    assert!(row["reference_error"].is_null());
 }

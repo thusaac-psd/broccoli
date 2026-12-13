@@ -1,3 +1,5 @@
+import { type CsvCell, csvHeaderLine, csvLine } from '@broccoli/web-sdk/utils';
+
 import type { Pair, ReferenceMatch } from '../types.ts';
 import { submissionPath } from './links.ts';
 
@@ -17,7 +19,7 @@ type PairRow = Pair &
 type MatchRow = ReferenceMatch &
   Audit & {
     language: string | null;
-    reference_revision: number;
+    pass_id: number;
   };
 export type ExportRow = PairRow | MatchRow;
 
@@ -27,27 +29,13 @@ interface Context {
   origin: string;
 }
 
-type Cell = string | number | boolean | null;
-
-function escapeCell(value: Cell): string {
-  if (value === null) return '';
-  if (typeof value !== 'string') return String(value);
-  // Quoting alone still lets spreadsheets evaluate contestant names and notes.
-  const text = /^(?:[\t\r\n]|\s*[=+@-])/u.test(value) ? "'" + value : value;
-  return /[",\r\n]/u.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
-}
-
-export function csvLine(values: Cell[]): string {
-  return values.map(escapeCell).join(',') + '\r\n';
-}
-
-type Columns<T> = Record<string, (row: T, context: Context) => Cell>;
+type Columns<T> = Record<string, (row: T, context: Context) => CsvCell>;
 
 // Derive the header and the values from the same ordered column definitions.
 function report<T>(columns: Columns<T>) {
   const fields = Object.values(columns);
   return {
-    header: '\uFEFF' + csvLine(Object.keys(columns)),
+    header: csvHeaderLine(Object.keys(columns)),
     row: (row: T, context: Context) =>
       csvLine(fields.map((field) => field(row, context))),
   };
@@ -70,9 +58,7 @@ const result = {
   flagged,
   review_status: (r) => r.review,
   needs_review: (r, c) =>
-    flagged(r, c) &&
-    (r.review === 'unreviewed' ||
-      ('versions_changed' in r && r.versions_changed)),
+    flagged(r, c) && (r.review === 'unreviewed' || r.versions_changed),
 } satisfies Columns<ExportRow>;
 
 const audit = {
@@ -120,6 +106,12 @@ const matches = report<MatchRow>({
   reference_language: (r) => r.reference_language,
   reference_id: (r) => r.reference_id,
   reference_revision: (r) => r.reference_revision,
+  matched_versions: (r) => r.versions,
+  versions_changed: (r) => r.versions_changed,
+  reviewed_submission_id: (r) => r.reviewed_submission_id,
+  reviewed_reference_id: (r) => r.reviewed_reference_id,
+  reviewed_reference_revision: (r) => r.reviewed_revision,
+  pass_id: (r) => r.pass_id,
   ...audit,
   submission_url: (r, c) => submission(c, r.submission_id),
 });

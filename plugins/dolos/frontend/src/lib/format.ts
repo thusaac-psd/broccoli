@@ -1,4 +1,11 @@
-import type { Fragment } from '../types.ts';
+import type { Fragment, ProblemStatus } from '../types.ts';
+
+export function comparingReferences(problem: ProblemStatus) {
+  return (
+    problem.reference_status === 'queued' ||
+    problem.reference_status === 'running'
+  );
+}
 
 /** A 0..1 similarity as a whole percent. */
 export function percent(similarity: number): number {

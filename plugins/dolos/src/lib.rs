@@ -8,7 +8,7 @@ pub mod engine;
 pub mod exports;
 pub mod handlers;
 pub mod jobs;
-mod reference_job;
+pub mod reference_pass;
 pub mod references;
 pub mod refusal;
 pub mod schema;
@@ -55,7 +55,7 @@ mod entry {
     }
 
     http_entry!(api_analysis_history => analysis::history);
-    http_entry!(api_analysis_history_detail => analysis::history_detail);
+    http_entry!(api_analysis_common_detail => analysis::common_detail);
     http_entry!(api_analysis_users => analysis::shared_by);
     http_entry!(api_analysis_common => analysis::common);
     http_entry!(api_edit_reference => handlers::handle_edit_reference);
