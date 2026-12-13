@@ -489,7 +489,7 @@ test('pair exports include search and sort, or just the selection across pages',
   expect(filtered.body).toEqual({ kind: 'pairs' });
   expect(Object.fromEntries(filtered.query)).toEqual({
     review: 'unreviewed',
-    min_similarity: '75',
+    flagged: 'true',
     search: 'bob',
     sort_by: 'longest',
     sort_order: 'asc',

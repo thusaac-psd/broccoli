@@ -108,6 +108,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Plugin Config", description = "Per-plugin configuration values keyed by scope"),
         (name = "Problem Attachments", description = "Contestant-visible files attached to a problem"),
         (name = "Contest Attachments", description = "Contestant-visible files attached to a contest as a whole"),
+        (name = "Broadcast Keys", description = "Read-only, revocable keys a contest's broadcast overlays read its spectator view with"),
         (name = "Roles", description = "Role and permission management"),
         (name = "Submissions", description = "Submitted solutions to problems"),
         (name = "Telemetry", description = "Public client error and web-vitals reporting"),
@@ -683,6 +684,7 @@ fn cors_layer(cors: &config::CorsConfig) -> anyhow::Result<tower_http::cors::Cor
             axum::http::HeaderName::from_static("idempotency-key"),
             axum::http::HeaderName::from_static("x-request-id"),
             axum::http::HeaderName::from_static("x-broccoli-stress-run-id"),
+            axum::http::HeaderName::from_static("x-broadcast-key"),
         ])
         .expose_headers([
             axum::http::header::CONTENT_DISPOSITION,

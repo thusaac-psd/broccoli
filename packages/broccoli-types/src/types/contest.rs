@@ -66,6 +66,14 @@ pub struct RouteContest {
     pub phase: ContestPhase,
     /// Whether the caller is registered in the contest.
     pub participant: bool,
+    /// Whether the caller reads through a broadcast key: an organizer's
+    /// read-only credential for this contest's spectator view, for a
+    /// broadcast. Such a caller is a spectator (no user, no participant, not
+    /// staff) the host admits whether or not the contest publishes its
+    /// results, so a route shows them what it shows a spectator while the
+    /// contest publishes them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broadcast: bool,
 }
 
 #[cfg(test)]

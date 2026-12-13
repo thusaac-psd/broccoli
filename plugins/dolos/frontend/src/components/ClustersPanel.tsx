@@ -50,7 +50,9 @@ export function ClustersPanel({
         <EmptyState
           icon={<Network className="h-8 w-8 text-muted-foreground" />}
         >
-          {t('dolos.clusters.empty', { percent: overview.flag_threshold })}
+          {overview.flag_per_problem
+            ? t('dolos.clusters.emptyOwn')
+            : t('dolos.clusters.empty', { percent: overview.flag_threshold })}
         </EmptyState>
       }
     >

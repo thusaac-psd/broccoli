@@ -67,9 +67,13 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<Option<Au
 /// are dropped. A non-Bearer `Authorization` scheme (such as `Station <token>`)
 /// is NOT a platform credential — it is a plugin-scoped secret the client
 /// deliberately addresses to the plugin — so it passes through. An undecodable `Authorization` value is treated as a
-/// credential and dropped.
+/// credential and dropped. A broadcast key (`X-Broadcast-Key`) is a platform
+/// credential too: the plugin learns only that the caller reads through one
+/// (`contest.broadcast`).
 fn is_forwardable_header(name: &str, value: Option<&str>) -> bool {
-    if name.eq_ignore_ascii_case("cookie") {
+    if name.eq_ignore_ascii_case("cookie")
+        || name.eq_ignore_ascii_case(crate::services::broadcast_key::HEADER)
+    {
         return false;
     }
     if name.eq_ignore_ascii_case("authorization") {
@@ -102,10 +106,18 @@ async fn handle_plugin_request_impl(
         plugin_id, normalized_path
     );
 
+    // A request that carries a broadcast key is the key's: its bearer token,
+    // if any, is not read, so an organizer previewing an overlay sees what
+    // goes on air, never their own staff view.
+    let pass = crate::services::broadcast_key::authenticate(&state.db, &headers, state.clock.now())
+        .await?;
     // Every authenticated request is checked for freshness, not only routes
     // with a manifest `permission`: a plugin also gates its own actions on the
     // forwarded `auth.permissions`.
-    let auth_user = authenticate(&state, &headers).await?;
+    let auth_user = match pass {
+        Some(_) => None,
+        None => authenticate(&state, &headers).await?,
+    };
 
     let (handler_name, access, shared, list, params) = {
         let registry = state
@@ -159,7 +171,7 @@ async fn handle_plugin_request_impl(
         )
     };
 
-    let resolved = authorize(&state, auth_user.as_ref(), &access, &params).await?;
+    let resolved = authorize(&state, auth_user.as_ref(), pass, &access, &params).await?;
     // A listed route's handler computes the whole list; the host pages it.
     let mut query = query;
     let list = list
@@ -1217,6 +1229,12 @@ mod tests {
         // Carries the long-lived HttpOnly refresh token.
         assert!(!is_forwardable_header("cookie", Some("refresh=xyz")));
         assert!(!is_forwardable_header("Cookie", None));
+    }
+
+    #[test]
+    fn always_drops_a_broadcast_key() {
+        assert!(!is_forwardable_header("x-broadcast-key", Some("bk_abc")));
+        assert!(!is_forwardable_header("X-Broadcast-Key", None));
     }
 
     #[test]

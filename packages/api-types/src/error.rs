@@ -166,6 +166,9 @@ host_codes! {
     PayloadTooLarge = "PAYLOAD_TOO_LARGE";
     TokenMissing = "TOKEN_MISSING";
     TokenInvalid = "TOKEN_INVALID";
+    /// A broadcast key that is malformed, unknown or revoked: an organizer
+    /// revoked it, or it was copied wrong.
+    BroadcastKeyInvalid = "BROADCAST_KEY_INVALID";
     InvalidCredentials = "INVALID_CREDENTIALS";
     PermissionDenied = "PERMISSION_DENIED";
     ContestNotRegistered = "CONTEST_NOT_REGISTERED";

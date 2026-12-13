@@ -12,6 +12,21 @@ export function percent(similarity: number): number {
   return Math.round(similarity * 100);
 }
 
+/**
+ * The percent a problem's pairs are flagged from: its own threshold once
+ * checked, else the contest's fixed one.
+ */
+export function flagThreshold(
+  overview: {
+    flag_threshold: number;
+    problems: { problem_id: number; flag_at: number | null }[];
+  },
+  problemId: number | null | undefined,
+): number {
+  const own = overview.problems.find((p) => p.problem_id === problemId);
+  return own?.flag_at != null ? own.flag_at * 100 : overview.flag_threshold;
+}
+
 /** How alarming a similarity is, against the flag threshold in percent. */
 export function tone(
   similarity: number,

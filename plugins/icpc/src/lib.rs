@@ -1949,9 +1949,14 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
 }
 
 /// Whether the contest publishes its results now (`public_results` while it
-/// is active), as the host decides who may read a spectator route.
+/// is active), as the host decides who may read a spectator route. A caller
+/// with a broadcast key reads the contest as if it did: the organizers issued
+/// the key to put these results on air.
 #[cfg(target_arch = "wasm32")]
 fn publishes_results(host: &Host, info: &RouteContest) -> Result<bool, ApiError> {
+    if info.broadcast {
+        return Ok(true);
+    }
     if !info.phase.is_active() {
         return Ok(false);
     }

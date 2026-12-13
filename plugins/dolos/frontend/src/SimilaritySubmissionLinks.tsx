@@ -19,7 +19,7 @@ import { Link } from 'react-router';
 import { keys, useSimilarityApi } from './api';
 import { CompareDialog } from './components/CompareDialog';
 import { ReferenceCompareDialog } from './components/ReferenceMatches';
-import { percent, personName, tone } from './lib/format';
+import { flagThreshold, percent, personName, tone } from './lib/format';
 import { similarityPath } from './lib/links';
 import { partnerOf } from './lib/partner';
 import type { Pair, ReferenceMatch, Review } from './types';
@@ -88,32 +88,41 @@ function Links({
     enabled: pageSubmissionIds.length > 0,
     staleTime: 60_000,
   });
+  // Where each problem flags: its own threshold once its check found one.
+  const overview = useQuery({
+    queryKey: keys.overview(contestId),
+    queryFn: () => api.overview(),
+    staleTime: 60_000,
+  });
   const [openPair, setOpenPair] = useState<number | null>(null);
   const [openMatch, setOpenMatch] = useState<number | null>(null);
 
   // A row says nothing while the page's answer loads. A failure is said once
   // a page, under its first submission, so the timeline stays readable.
-  if (links.isError && submissionId === pageSubmissionIds[0]) {
+  if (
+    (links.isError || overview.isError) &&
+    submissionId === pageSubmissionIds[0]
+  ) {
     return (
       <span className="text-xs text-destructive">
         {t('dolos.timeline.loadFailed')}
       </span>
     );
   }
-  if (!links.data) return null;
+  if (!links.data || !overview.data) return null;
+  const view = overview.data;
+  const referenceFlag = view.reference_flag_threshold;
   // A row lists what is flagged; weaker pairs stay in the side panel, so a
   // page of everyday code reads clean.
-  const flag = links.data.flag_threshold / 100;
   const pairs = links.data.pairs.filter(
     (p) =>
       (p.left_submission === submissionId ||
         p.right_submission === submissionId) &&
-      p.similarity >= flag,
+      p.similarity * 100 >= flagThreshold(view, p.problem_id),
   );
   const match = links.data.matches.find(
     (m) =>
-      m.submission_id === submissionId &&
-      m.similarity >= links.data.reference_flag_threshold / 100,
+      m.submission_id === submissionId && m.similarity * 100 >= referenceFlag,
   );
   if (pairs.length === 0 && !match) return null;
   const shown = pairs.slice(0, ROW_PAIRS);
@@ -126,7 +135,7 @@ function Links({
           key={pair.id}
           pair={pair}
           submissionId={submissionId}
-          flagThreshold={links.data.flag_threshold}
+          flagThreshold={flagThreshold(view, pair.problem_id)}
           timeline={timeline}
           onOpen={() => setOpenPair(pair.id)}
         />
@@ -135,20 +144,23 @@ function Links({
       {match && (
         <MatchChip
           match={match}
-          flagThreshold={links.data.reference_flag_threshold}
+          flagThreshold={referenceFlag}
           onOpen={() => setOpenMatch(match.id)}
         />
       )}
       <CompareDialog
         contestId={contestId}
         pairId={openPair}
-        flagThreshold={links.data.flag_threshold}
+        flagThreshold={flagThreshold(
+          view,
+          links.data.pairs.find((p) => p.id === openPair)?.problem_id,
+        )}
         onClose={() => setOpenPair(null)}
       />
       <ReferenceCompareDialog
         contestId={contestId}
         matchId={openMatch}
-        flagThreshold={links.data.reference_flag_threshold}
+        flagThreshold={referenceFlag}
         onClose={() => setOpenMatch(null)}
       />
     </>

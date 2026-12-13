@@ -9,6 +9,7 @@ use broccoli_server_sdk::db::Params;
 use broccoli_server_sdk::error::SdkError;
 use serde::{Deserialize, Serialize};
 
+use crate::config::Flagging;
 use crate::engine;
 
 /// The newest finished run of each problem of the contest bound at `$c`.
@@ -58,6 +59,10 @@ pub struct ProblemStatus {
     pub run_finished_at: Option<String>,
     pub submissions: Option<i32>,
     pub pairs: Option<i32>,
+    /// The similarity the shown run's pairs are flagged from, 0..=1.
+    pub flag_at: Option<f64>,
+    /// Whether that threshold is the problem's own.
+    pub flag_own: bool,
     /// Pairs at or above the flag threshold in the newest finished run.
     pub flagged: i64,
     pub flagged_unreviewed: i64,
@@ -102,7 +107,7 @@ pub(crate) fn review_filter(p: &mut Params, review: Review) -> String {
 pub fn problem_statuses(
     host: &Host,
     contest_id: i32,
-    flag_fraction: f64,
+    flagging: Flagging,
     reference_fraction: f64,
 ) -> Result<Vec<ProblemStatus>, SdkError> {
     let mut p = Params::new();
@@ -115,10 +120,11 @@ pub fn problem_statuses(
            FROM dolos_run WHERE contest_id = {c} ORDER BY problem_id, id DESC
          ), counts AS (
            SELECT pr.problem_id,
-             COUNT(*) FILTER (WHERE pr.similarity >= {f}) AS flagged,
-             COUNT(*) FILTER (WHERE pr.similarity >= {f} AND {NEEDS_REVIEW}) AS flagged_unreviewed,
+             COUNT(*) FILTER (WHERE pr.similarity >= ({f})) AS flagged,
+             COUNT(*) FILTER (WHERE pr.similarity >= ({f}) AND {NEEDS_REVIEW}) AS flagged_unreviewed,
              COUNT(*) FILTER (WHERE rv.status = 'confirmed' AND NOT {NEEDS_REVIEW}) AS confirmed
            FROM dolos_pair pr JOIN shown s ON s.id = pr.run_id
+           JOIN dolos_run run ON run.id = pr.run_id
            {REVIEW_JOIN}
            GROUP BY pr.problem_id
          ), ref_counts AS (
@@ -141,6 +147,10 @@ pub fn problem_statuses(
            to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS run_created_at,
            to_char(d.finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS run_finished_at,
            d.submissions, d.pairs,
+           (SELECT {f} FROM dolos_run run JOIN shown s ON s.id = run.id
+            WHERE run.problem_id = cp.problem_id) AS flag_at,
+           COALESCE((SELECT {own} FROM dolos_run run JOIN shown s ON s.id = run.id
+            WHERE run.problem_id = cp.problem_id), false) AS flag_own,
            COALESCE(n.flagged, 0) AS flagged, COALESCE(n.flagged_unreviewed, 0) AS flagged_unreviewed,
            COALESCE(n.confirmed, 0) AS confirmed,
            COALESCE(w.status IN ('queued', 'running'), false) AS pending,
@@ -167,7 +177,12 @@ pub fn problem_statuses(
          LEFT JOIN refs rf ON rf.problem_id = cp.problem_id
          WHERE cp.contest_id = {c} ORDER BY cp.position, cp.problem_id"#,
         match_review = crate::references::MATCH_REVIEW,
-        f = p.bind(flag_fraction),
+        f = flagging.sql("run"),
+        own = if flagging.per_problem {
+            "run.chance_at IS NOT NULL"
+        } else {
+            "false"
+        },
         rf = p.bind(reference_fraction),
     );
     host.db.query_with_args(&sql, &p.into_args())
@@ -183,6 +198,8 @@ pub struct PairQuery {
     pub review: Option<Review>,
     /// 0..=1.
     pub min_similarity: Option<f64>,
+    /// Only flagged pairs, by the contest's way of flagging.
+    pub flagged: Option<Flagging>,
     pub search: Option<String>,
     pub sort_by: String,
     pub sort_order: String,
@@ -296,6 +313,12 @@ pub(crate) fn pair_where(p: &mut Params, contest_id: i32, q: &PairQuery) -> Stri
     }
     if let Some(min) = q.min_similarity {
         clauses.push(format!("pr.similarity >= {}", p.bind(min)));
+    }
+    if let Some(flagging) = q.flagged {
+        clauses.push(format!(
+            "pr.similarity >= (SELECT {} FROM dolos_run run WHERE run.id = pr.run_id)",
+            flagging.sql("run")
+        ));
     }
     if let Some(search) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let s = p.bind(like_pattern(search));
@@ -441,18 +464,33 @@ pub struct Cluster {
 /// At most this many pairs are read to build clusters.
 const CLUSTER_PAIR_LIMIT: i64 = 20_000;
 
+/// Which pairs link contestants into a group.
+#[derive(Debug, Clone, Copy)]
+pub enum Linked {
+    /// Flagged pairs.
+    Flagged(Flagging),
+    /// Pairs at or above a similarity, 0..=1.
+    From(f64),
+}
+
 /// Groups of contestants linked by pairs at or above `threshold`, per
 /// problem, largest first.
 pub fn clusters(
     host: &Host,
     contest_id: i32,
     problem_id: Option<i32>,
-    threshold: f64,
+    linked: Linked,
 ) -> Result<Vec<Cluster>, SdkError> {
     let mut p = Params::new();
+    // The query keeps only linking pairs, so every row read is an edge.
+    let (min_similarity, flagged, threshold) = match linked {
+        Linked::Flagged(flagging) => (None, Some(flagging), 0.0),
+        Linked::From(threshold) => (Some(threshold), None, threshold),
+    };
     let q = PairQuery {
         problem_id,
-        min_similarity: Some(threshold),
+        min_similarity,
+        flagged,
         ..PairQuery::default()
     };
     let where_clause = pair_where(&mut p, contest_id, &q);

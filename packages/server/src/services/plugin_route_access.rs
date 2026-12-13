@@ -16,6 +16,7 @@ use plugin_core::manifest::{ContestTarget, RouteAccess, RouteTarget};
 
 use crate::error::AppError;
 use crate::extractors::auth::AuthUser;
+use crate::services::broadcast_key::BroadcastPass;
 use crate::state::AppState;
 use crate::utils::contest::{
     ContestPhase, contest_phase, find_contest, is_contest_participant, own_start_pending,
@@ -31,10 +32,13 @@ pub struct Resolved {
 }
 
 /// Check that `caller` may call a route with `access`, and resolve what the
-/// route addresses from its path `params`.
+/// route addresses from its path `params`. A request that carries a
+/// broadcast key (`pass`) has no `caller`: the key reads its contest's
+/// spectator routes and is anonymous everywhere else.
 pub async fn authorize(
     state: &AppState,
     caller: Option<&AuthUser>,
+    pass: Option<BroadcastPass>,
     access: &RouteAccess,
     params: &HashMap<String, String>,
 ) -> Result<Resolved, AppError> {
@@ -44,7 +48,9 @@ pub async fn authorize(
         RouteAccess::Spectator {
             contest,
             contest_type,
-        } => return spectate(state, caller, contest, contest_type.as_ref(), params).await,
+        } => {
+            return spectate(state, caller, pass, contest, contest_type.as_ref(), params).await;
+        }
     };
     let user = caller.ok_or(AppError::TokenMissing)?;
     if let Some(permission) = permission {
@@ -143,6 +149,7 @@ async fn resolve_contest(
             is_public: contest.is_public,
             phase,
             participant,
+            broadcast: false,
         }),
         problem_id,
     })
@@ -150,12 +157,14 @@ async fn resolve_contest(
 
 /// A spectator route's contest: as a `user` route resolves it for a caller
 /// who may read the contest, and otherwise, signed in or not, only while the
-/// contest is active and publishes its results. A spectator is no
-/// participant; what the route shows them is the plugin's to decide, as it
-/// decides for any viewer who is neither a participant nor staff.
+/// contest is active and publishes its results, or for a broadcast key
+/// (`pass`) issued for this contest, whatever it publishes. A spectator is
+/// no participant; what the route shows them is the plugin's to decide, as
+/// it decides for any viewer who is neither a participant nor staff.
 async fn spectate(
     state: &AppState,
     caller: Option<&AuthUser>,
+    pass: Option<BroadcastPass>,
     contest: &str,
     contest_type: Option<&String>,
     params: &HashMap<String, String>,
@@ -175,7 +184,8 @@ async fn spectate(
     let contest_id = path_id(params, contest)?;
     let contest = find_contest(&state.db, contest_id).await?;
     let now = state.clock.now();
-    if !spectators_may_read(&contest, contest_type, now) {
+    let broadcast = pass.is_some_and(|pass| pass.contest_id == contest.id);
+    if !spectators_may_read(&contest, contest_type, broadcast, now) {
         return Err(AppError::NotFound("Contest not found".into()));
     }
     let phase = contest_phase(&contest, now);
@@ -186,6 +196,7 @@ async fn spectate(
             is_public: contest.is_public,
             phase,
             participant: false,
+            broadcast,
         }),
         problem_id: None,
     })
@@ -193,14 +204,16 @@ async fn spectate(
 
 /// Whether a caller who cannot otherwise read `contest` may read a spectator
 /// route serving `contest_type` on it at `now`: only while the contest
-/// publishes its results (`publishes_results`) and is of the route's type.
-/// Anything else answers 404, as a contest the caller cannot read does.
+/// publishes its results (`publishes_results`), or with a broadcast key for
+/// it (`broadcast`), and only if it is of the route's type. Anything else
+/// answers 404, as a contest the caller cannot read does.
 fn spectators_may_read(
     contest: &crate::entity::contest::Model,
     contest_type: Option<&String>,
+    broadcast: bool,
     now: chrono::DateTime<chrono::Utc>,
 ) -> bool {
-    publishes_results(contest, now)
+    (broadcast || publishes_results(contest, now))
         && contest_type.is_none_or(|served| contest.contest_type.as_ref() == Some(served))
 }
 
@@ -293,6 +306,7 @@ mod tests {
                 is_public: true,
                 phase: ContestPhase::Running,
                 participant: false,
+                broadcast: false,
             }),
             problem_id: Some(problem),
         }

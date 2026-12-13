@@ -13,10 +13,10 @@ import { keys, useSimilarityApi } from './api';
 import { CompareDialog } from './components/CompareDialog';
 import { PairReview } from './components/ReviewPill';
 import { SimilarityBar } from './components/SimilarityBar';
-import { percent, personName } from './lib/format';
+import { flagThreshold, percent, personName } from './lib/format';
 import { similarityPath } from './lib/links';
 import { ownSide, partnerOf } from './lib/partner';
-import type { Pair } from './types';
+import type { Overview, Pair } from './types';
 
 /** Pairs per page in the narrow side panel. */
 const PER_PAGE = 5;
@@ -106,14 +106,14 @@ function Panel({
         api.overview(),
         api.pairs({ userId }, { page, per_page: PER_PAGE, ...top }),
       ]);
-      return { flag: overview.flag_threshold, ...loaded };
+      return { overview, ...loaded };
     },
     placeholderData: keepPreviousData,
   });
   const pinned = (withUserId != null && between.data?.data) || [];
   const pinnedIds = new Set(pinned.map((p) => p.id));
 
-  const row = (pair: Pair, flag: number, highlighted: boolean) => {
+  const row = (pair: Pair, overview: Overview, highlighted: boolean) => {
     const own = ownSide(pair, userId);
     const partner = partnerOf(pair, own.submissionId);
     const other = personName(partner.username, partner.displayName);
@@ -168,7 +168,10 @@ function Panel({
           )}
         </div>
         <div className="mt-1 flex items-center gap-2 pl-7">
-          <SimilarityBar similarity={pair.similarity} flagThreshold={flag} />
+          <SimilarityBar
+            similarity={pair.similarity}
+            flagThreshold={flagThreshold(overview, pair.problem_id)}
+          />
           <PairReview pair={pair} />
         </div>
       </li>
@@ -232,7 +235,7 @@ function Panel({
           <>
             {pinned.length > 0 && (
               <ul className="divide-y rounded-md border">
-                {pinned.map((pair) => row(pair, loaded.flag, true))}
+                {pinned.map((pair) => row(pair, loaded.overview, true))}
               </ul>
             )}
             <PaginatedList
@@ -245,7 +248,7 @@ function Panel({
                 const rest = items.filter((p) => !pinnedIds.has(p.id));
                 return rest.length === 0 ? null : (
                   <ul className="divide-y rounded-md border">
-                    {rest.map((pair) => row(pair, loaded.flag, false))}
+                    {rest.map((pair) => row(pair, loaded.overview, false))}
                   </ul>
                 );
               }}
@@ -253,7 +256,11 @@ function Panel({
             <CompareDialog
               contestId={contestId}
               pairId={open}
-              flagThreshold={loaded.flag}
+              flagThreshold={flagThreshold(
+                loaded.overview,
+                [...pinned, ...loaded.data].find((p) => p.id === open)
+                  ?.problem_id,
+              )}
               onClose={() => setOpen(null)}
               {...stepThrough(
                 [...pinned, ...loaded.data.filter((p) => !pinnedIds.has(p.id))],
