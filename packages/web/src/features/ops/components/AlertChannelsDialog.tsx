@@ -23,6 +23,7 @@ import {
   Skeleton,
   Switch,
   useConfirmDialog,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MessageSquareShare, Send, Trash2 } from 'lucide-react';
@@ -190,29 +191,33 @@ function ChannelRow({ channel }: { channel: Channel }) {
           <Send className="mr-1 h-3.5 w-3.5" aria-hidden />
           {t('ops.channels.test')}
         </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={t('ops.channels.removeFor', { name: channel.name })}
-          onClick={() =>
-            confirm({
-              title: t('ops.channels.removeTitle', { name: channel.name }),
-              confirmLabel: t('ops.channels.remove'),
-              destructive: true,
-              failureMessage: t('ops.channels.removeFailed'),
-              onConfirm: async () => {
-                const { error } = await apiClient.DELETE(
-                  '/admin/alert-channels/{id}',
-                  { params: { path: { id: channel.id } } },
-                );
-                if (error) throw error;
-                await refresh();
-              },
-            })
-          }
+        <WithTooltip
+          content={t('ops.channels.removeFor', { name: channel.name })}
         >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-        </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t('ops.channels.removeFor', { name: channel.name })}
+            onClick={() =>
+              confirm({
+                title: t('ops.channels.removeTitle', { name: channel.name }),
+                confirmLabel: t('ops.channels.remove'),
+                destructive: true,
+                failureMessage: t('ops.channels.removeFailed'),
+                onConfirm: async () => {
+                  const { error } = await apiClient.DELETE(
+                    '/admin/alert-channels/{id}',
+                    { params: { path: { id: channel.id } } },
+                  );
+                  if (error) throw error;
+                  await refresh();
+                },
+              })
+            }
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+        </WithTooltip>
       </div>
       {confirmDialog}
     </li>

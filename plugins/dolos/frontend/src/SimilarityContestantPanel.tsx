@@ -2,7 +2,7 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import type { IntegrityTimelineLinks } from '@broccoli/web-sdk/slot';
-import { PaginatedList, QueryView } from '@broccoli/web-sdk/ui';
+import { PaginatedList, QueryView, WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Columns2, LocateFixed, ScanSearch } from 'lucide-react';
@@ -156,15 +156,19 @@ function Panel({
             <Columns2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           </button>
           {timeline && own.at && (
-            <button
-              type="button"
-              onClick={() => timeline.showSubmission(own.submissionId, own.at!)}
-              title={t('dolos.timeline.show')}
-              aria-label={t('dolos.timeline.show')}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <LocateFixed className="h-3.5 w-3.5" aria-hidden />
-            </button>
+            <WithTooltip content={t('dolos.timeline.show')}>
+              <button
+                type="button"
+                onClick={() =>
+                  timeline.showSubmission(own.submissionId, own.at!)
+                }
+                title={t('dolos.timeline.show')}
+                aria-label={t('dolos.timeline.show')}
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <LocateFixed className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </WithTooltip>
           )}
         </div>
         <div className="mt-1 flex items-center gap-2 pl-7">

@@ -10,6 +10,7 @@ import {
   PopoverTrigger,
   Switch,
   toast,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
@@ -336,45 +337,51 @@ function ColorPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={t('balloons.setup.pickColor', { label: problem.label })}
+        <WithTooltip
+          content={t('balloons.setup.pickColor', { label: problem.label })}
         >
-          <BalloonDot problem={problem} />
-        </button>
+          <button
+            type="button"
+            className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={t('balloons.setup.pickColor', { label: problem.label })}
+          >
+            <BalloonDot problem={problem} />
+          </button>
+        </WithTooltip>
       </PopoverTrigger>
       <PopoverContent className="w-64" align="start">
         <div className="grid grid-cols-5 gap-2">
           {PALETTE.map((c) => {
             const selected = problem.color?.toLowerCase() === c.hex;
             return (
-              <button
-                key={c.hex}
-                type="button"
-                title={t(c.key)}
-                aria-label={t(c.key)}
-                aria-pressed={selected}
-                onClick={() => pick(c.hex)}
-                className={cn(
-                  'flex h-9 w-9 items-center justify-center rounded-full border',
-                  isLight(c.hex)
-                    ? 'border-foreground/25'
-                    : 'border-transparent',
-                  selected && 'ring-2 ring-primary ring-offset-2',
-                )}
-                style={{ backgroundColor: c.hex }}
-              >
-                {selected && (
-                  <Check
-                    className={cn(
-                      'h-4 w-4',
-                      isLight(c.hex) ? 'text-neutral-900' : 'text-white',
-                    )}
-                    aria-hidden
-                  />
-                )}
-              </button>
+              <WithTooltip content={t(c.key)}>
+                <button
+                  key={c.hex}
+                  type="button"
+                  title={t(c.key)}
+                  aria-label={t(c.key)}
+                  aria-pressed={selected}
+                  onClick={() => pick(c.hex)}
+                  className={cn(
+                    'flex h-9 w-9 items-center justify-center rounded-full border',
+                    isLight(c.hex)
+                      ? 'border-foreground/25'
+                      : 'border-transparent',
+                    selected && 'ring-2 ring-primary ring-offset-2',
+                  )}
+                  style={{ backgroundColor: c.hex }}
+                >
+                  {selected && (
+                    <Check
+                      className={cn(
+                        'h-4 w-4',
+                        isLight(c.hex) ? 'text-neutral-900' : 'text-white',
+                      )}
+                      aria-hidden
+                    />
+                  )}
+                </button>
+              </WithTooltip>
             );
           })}
         </div>

@@ -169,15 +169,17 @@ export function DeskQueue({
             <Button size="sm" className="ml-auto h-7" onClick={onAnswerChecked}>
               {t('clarification.desk.answerTogether')}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 w-7 p-0"
-              aria-label={t('clarification.desk.clearSelection')}
-              onClick={onClearChecks}
-            >
-              <X className="h-4 w-4" />
-            </Button>
+            <WithTooltip content={t('clarification.desk.clearSelection')}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0"
+                aria-label={t('clarification.desk.clearSelection')}
+                onClick={onClearChecks}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </WithTooltip>
           </div>
         ) : (
           checkable.length > 1 && (
