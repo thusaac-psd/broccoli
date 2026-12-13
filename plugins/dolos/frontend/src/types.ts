@@ -77,10 +77,16 @@ export interface Pair {
   note: string;
 }
 
+/** `[start row, start column, end row, end column]`: zero-based, columns in UTF-8 bytes, the end inclusive. */
+export type Span = [number, number, number, number];
+
 export interface Fragment {
   /** One-based, inclusive. */
   left: [number, number];
   right: [number, number];
+  /** The exact matched code. A stored result may carry only the lines. */
+  left_span?: Span;
+  right_span?: Span;
   length: number;
 }
 

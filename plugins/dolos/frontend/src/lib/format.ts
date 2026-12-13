@@ -1,4 +1,4 @@
-import type { Fragment, ProblemStatus } from '../types.ts';
+import type { Fragment, ProblemStatus, Span } from '../types.ts';
 
 export function comparingReferences(problem: ProblemStatus) {
   return (
@@ -151,4 +151,68 @@ export function elapsedTime(ms: number): string {
       .map((n) => String(n).padStart(2, '0'))
       .join(':')
   );
+}
+
+/**
+ * The UTF-16 offsets, inclusive, of a span (byte columns, as the engine
+ * reports them) in `source`; with no span, the whole of `lines`, through
+ * the last one's newline.
+ */
+export function spanOffsets(
+  source: string,
+  lines: [number, number],
+  span: Span | undefined,
+): [number, number] {
+  const starts = [0];
+  for (let i = 0; i < source.length; i++) {
+    if (source.charCodeAt(i) === 10) starts.push(i + 1);
+  }
+  const lineEnd = (row: number) =>
+    row + 1 < starts.length ? starts[row + 1] - 1 : source.length;
+  const at = (row: number, byte: number) => {
+    const start = starts[Math.min(Math.max(row, 0), starts.length - 1)];
+    const end = lineEnd(row);
+    let bytes = 0;
+    let i = start;
+    while (i < end && bytes < byte) {
+      const code = source.codePointAt(i)!;
+      bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+      i += code >= 0x10000 ? 2 : 1;
+    }
+    return i;
+  };
+  if (span) return [at(span[0], span[1]), at(span[2], span[3])];
+  const last = Math.min(lines[1], starts.length) - 1;
+  return [starts[Math.max(0, Math.min(lines[0] - 1, last))], lineEnd(last)];
+}
+
+/** A source and where a view of it shows each part. */
+export interface ShownSource {
+  source: string;
+  /** The view's lines that show the source's offsets `from..=to`. */
+  lines: (from: number, to: number) => [number, number] | null;
+}
+
+/**
+ * Fragments with their lines as each side's view shows them, so a formatted
+ * or expanded view highlights the same code the engine matched.
+ */
+export function fragmentsInView(
+  fragments: Fragment[],
+  left: ShownSource,
+  right: ShownSource,
+): Fragment[] {
+  const place = (
+    side: ShownSource,
+    lines: [number, number],
+    span: Span | undefined,
+  ): [number, number] => {
+    const [from, to] = spanOffsets(side.source, lines, span);
+    return side.lines(from, to) ?? lines;
+  };
+  return fragments.map((fragment) => ({
+    ...fragment,
+    left: place(left, fragment.left, fragment.left_span),
+    right: place(right, fragment.right, fragment.right_span),
+  }));
 }

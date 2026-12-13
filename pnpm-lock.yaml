@@ -262,6 +262,9 @@ importers:
       '@tanstack/react-table':
         specifier: ^8.21.3
         version: 8.21.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@wasm-fmt/clang-format':
+        specifier: 23.1.6
+        version: 23.1.6
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -2736,6 +2739,11 @@ packages:
 
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
+
+  '@wasm-fmt/clang-format@23.1.6':
+    resolution: {integrity: sha512-qKjq3R2qhFu/Ik7+ylRNpUJAHYPGC+VdVFgDa3BV6kUFpR3HkzmaSZBjzaIinV+puApFCeayEhI3OT13sJy3Cw==}
+    engines: {node: '>=16.17.0'}
+    hasBin: true
 
   accepts@1.3.8:
     resolution: {integrity: sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==}
@@ -7049,6 +7057,8 @@ snapshots:
       eslint-visitor-keys: 5.0.1
 
   '@ungap/structured-clone@1.4.0': {}
+
+  '@wasm-fmt/clang-format@23.1.6': {}
 
   accepts@1.3.8:
     dependencies:

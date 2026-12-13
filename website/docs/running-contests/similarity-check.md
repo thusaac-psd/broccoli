@@ -52,6 +52,15 @@ Choose **Compare** to see both programs side by side. Choose a matching stretch
 to jump to it in both programs. Then
 record what you decided.
 
+Code shows **Formatted** at first: both programs are laid out by clang-format in
+one style, so a program squeezed onto one line or indented oddly reads like any
+other, and the matches still highlight the code that matched. For C and C++,
+**Macros expanded** also replaces each `#define` with what it stands for, so
+loops and calls hidden behind macros show as written. **As submitted** shows the
+code exactly as sent. The choice is remembered in your browser. Formatting is
+available for C, C++, Java and JavaScript, and it never changes the similarity,
+which already ignores layout, comments and names.
+
 1. **Mark copied** when the pair was copied.
 2. **Mark not copied** when the code is similar for an innocent reason, such as
    a short problem with one obvious solution.
