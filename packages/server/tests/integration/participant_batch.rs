@@ -351,3 +351,79 @@ async fn a_contestant_cannot_run_or_read_batches() {
         .await;
     assert_eq!(undo.status, 403, "{}", undo.text);
 }
+
+#[tokio::test]
+async fn the_roster_filters_narrow_the_list_and_a_search_batch_alike() {
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "prf", 4).await;
+    let enrol = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "usernames", "usernames": users},
+                "action": {"kind": "enroll"},
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(enrol.status, 200, "{}", enrol.text);
+    let [p1, p2, p3, _p4] = [
+        user_id(&app, &users[0]).await,
+        user_id(&app, &users[1]).await,
+        user_id(&app, &users[2]).await,
+        user_id(&app, &users[3]).await,
+    ];
+    let row = |user_id: i32| contest_user::ActiveModel {
+        contest_id: Set(cid),
+        user_id: Set(user_id),
+        ..Default::default()
+    };
+    let mut seated = row(p1);
+    seated.seat = Set(Some("A1".into()));
+    seated.update(&app.db).await.unwrap();
+    let mut late = row(p2);
+    late.extra_seconds = Set(600);
+    late.update(&app.db).await.unwrap();
+    let mut team = row(p3);
+    team.members = Set(contest_user::ParticipantMembers(vec!["Ada".into()]));
+    team.disqualified_at = Set(Some(chrono::Utc::now()));
+    team.update(&app.db).await.unwrap();
+
+    let roster = |query: &str| format!("{}/{cid}/participants/roster?{query}", routes::CONTESTS);
+    for (query, expected) in [
+        ("seated=true", vec![&users[0]]),
+        ("time_adjusted=true", vec![&users[1]]),
+        ("disqualified=true&has_members=true", vec![&users[2]]),
+        (
+            "seated=false&time_adjusted=false&disqualified=false",
+            vec![&users[3]],
+        ),
+    ] {
+        let res = app.get_with_token(&roster(query), &admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let expected: Vec<String> = expected.into_iter().cloned().collect();
+        assert_eq!(names(&res.body["data"]), expected, "{query}");
+    }
+
+    let moved = app
+        .post_with_token(
+            &batch_path(cid),
+            &json!({
+                "targets": {"by": "search", "search": "", "seated": false},
+                "action": {"kind": "move_room", "room": "Hall C"},
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let rooms: Vec<_> = enrolled(&app, cid)
+        .await
+        .into_iter()
+        .map(|r| (r.user_id, r.room))
+        .collect();
+    for (user, room) in rooms {
+        assert_eq!(room.is_some(), user != p1, "user {user}");
+    }
+}

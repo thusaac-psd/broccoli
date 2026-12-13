@@ -239,6 +239,33 @@ mod contests {
     }
 
     #[tokio::test]
+    async fn contests_filter_by_type() {
+        use sea_orm::{ActiveModelTrait, Set};
+        use server::entity::contest;
+
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "password123", "admin")
+            .await;
+        let icpc = app.create_contest(&admin, "Regional", false, false).await;
+        let _other = app.create_contest(&admin, "Practice", false, false).await;
+        contest::ActiveModel {
+            id: Set(icpc),
+            contest_type: Set(Some("icpc".into())),
+            ..Default::default()
+        }
+        .update(&app.db)
+        .await
+        .unwrap();
+
+        let res = app
+            .get_with_token(&format!("{}?contest_type=icpc", routes::CONTESTS), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(ids(&res.body), vec![i64::from(icpc)]);
+    }
+
+    #[tokio::test]
     async fn a_bulk_delete_deletes_the_contests_it_names() {
         let app = TestApp::spawn().await;
         let admin = app

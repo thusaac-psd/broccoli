@@ -84,6 +84,9 @@ pub struct ContestListQuery {
     /// `running`, `ended` or `deactivated`.
     #[param(example = "running")]
     pub phase: Option<String>,
+    /// Only contests of this type, such as `icpc`.
+    #[param(example = "icpc")]
+    pub contest_type: Option<String>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
@@ -143,6 +146,93 @@ pub struct ContestRosterQuery {
     pub sort_by: Option<String>,
     #[param(example = "asc")]
     pub sort_order: Option<String>,
+    /// A seat is set (`true`) or not (`false`).
+    #[param(example = true)]
+    pub seated: Option<bool>,
+    /// Their own time differs from the contest's: extra time, a late start
+    /// or a pause of theirs.
+    #[param(example = true)]
+    pub time_adjusted: Option<bool>,
+    /// They stand disqualified.
+    #[param(example = false)]
+    pub disqualified: Option<bool>,
+    /// The account names its team's members.
+    #[param(example = true)]
+    pub has_members: Option<bool>,
+}
+
+impl ContestRosterQuery {
+    pub fn filters(&self) -> RosterFilters {
+        RosterFilters {
+            seated: self.seated,
+            time_adjusted: self.time_adjusted,
+            disqualified: self.disqualified,
+            has_members: self.has_members,
+        }
+    }
+}
+
+/// Narrows a contest's roster, each by whether the participant has the
+/// thing (`true`) or lacks it (`false`); a filter left out narrows nothing.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, utoipa::ToSchema)]
+pub struct RosterFilters {
+    /// A seat is set.
+    #[schema(example = true)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seated: Option<bool>,
+    /// Their own time differs from the contest's: extra time, a late start
+    /// or a pause of theirs.
+    #[schema(example = true)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_adjusted: Option<bool>,
+    /// They stand disqualified.
+    #[schema(example = false)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disqualified: Option<bool>,
+    /// The account names its team's members.
+    #[schema(example = true)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_members: Option<bool>,
+}
+
+impl RosterFilters {
+    /// The filters as SQL conditions on `contest_user` aliased `alias`, each
+    /// a fixed expression; empty when none is set.
+    pub fn sql_conditions(&self, alias: &str) -> Vec<String> {
+        let checks = [
+            (
+                self.seated,
+                format!("COALESCE(btrim({alias}.seat), '') <> ''"),
+            ),
+            (
+                self.time_adjusted,
+                format!(
+                    "({alias}.extra_seconds <> 0 OR {alias}.start_offset_seconds <> 0 \
+                     OR jsonb_array_length({alias}.pauses) > 0)"
+                ),
+            ),
+            (
+                self.disqualified,
+                format!("{alias}.disqualified_at IS NOT NULL"),
+            ),
+            (
+                self.has_members,
+                format!("jsonb_array_length({alias}.members) > 0"),
+            ),
+        ];
+        checks
+            .into_iter()
+            .filter_map(|(want, condition)| {
+                want.map(|want| {
+                    if want {
+                        condition
+                    } else {
+                        format!("NOT {condition}")
+                    }
+                })
+            })
+            .collect()
+    }
 }
 
 /// One contestant's own time on top of the contest's clock
@@ -1015,8 +1105,13 @@ pub enum ParticipantBatchTargets {
     /// Everyone the roster search finds: for an enrolment, every active
     /// account whose username or display name contains `search` (which must
     /// not be blank); for any other action, every participant whose
-    /// username, display name, room or seat contains it (blank: everyone).
-    Search { search: String },
+    /// username, display name, room or seat contains it (blank: everyone)
+    /// and whom the roster's filters keep.
+    Search {
+        search: String,
+        #[serde(flatten)]
+        filters: RosterFilters,
+    },
 }
 
 /// What a batch change does to each participant it reaches.
