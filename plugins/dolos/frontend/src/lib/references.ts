@@ -1,4 +1,4 @@
-import type { NewReference } from '../types.ts';
+import type { ImportOptions, NewReference } from '../types.ts';
 
 /** At most this many references go in one request, as the server takes. */
 export const ADD_BATCH = 500;
@@ -68,32 +68,17 @@ export function batches<T>(items: readonly T[], size: number): T[][] {
   return out;
 }
 
-/** Submission language ids by file extension, as the standard languages name them. */
-const LANGUAGE_BY_EXTENSION: Record<string, string> = {
-  c: 'c',
-  cpp: 'cpp',
-  cc: 'cpp',
-  cxx: 'cpp',
-  'c++': 'cpp',
-  h: 'cpp',
-  hpp: 'cpp',
-  py: 'python3',
-  java: 'java',
-  kt: 'kotlin',
-  rs: 'rust',
-  go: 'go',
-  pas: 'pascal',
-  pp: 'pascal',
-  js: 'javascript',
-};
-
-/** The submission language a code file is written in, from its name. */
-export function languageForFile(name: string): string | undefined {
+/** One extension table from the plugin covers individual files and archives. */
+export function languageForFile(
+  name: string,
+  languages: ImportOptions['languages'],
+): string | undefined {
   const dot = name.lastIndexOf('.');
-  if (dot < 0) return undefined;
-  return LANGUAGE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()];
+  const ext = name.slice(dot + 1).toLowerCase();
+  return dot < 0
+    ? undefined
+    : languages.find((language) => language.extensions.includes(ext))?.id;
 }
-
 /** The commands that run the generator for a contest, for a shell. */
 export function generatorCommands(
   contestId: number,

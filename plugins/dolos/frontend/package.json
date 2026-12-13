@@ -39,6 +39,7 @@
         "@broccoli/web-sdk/i18n",
         "@broccoli/web-sdk/permissions",
         "@broccoli/web-sdk/slot",
+        "@broccoli/web-sdk/submission",
         "@broccoli/web-sdk/ui",
         "@broccoli/web-sdk/utils"
       ]

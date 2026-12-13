@@ -1,4 +1,5 @@
 export * from '@/submission/closed-by';
+export * from '@/submission/compare';
 export * from '@/submission/progress';
 export * from '@/submission/query-keys';
 export * from '@/submission/submit-gating';

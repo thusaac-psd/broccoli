@@ -13,9 +13,10 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useMatch, useSearchParams } from 'react-router';
+import { Link, useLocation, useMatch, useSearchParams } from 'react-router';
 
 import { keys, useSimilarityApi } from './api';
+import { AnalysisPanel } from './components/AnalysisPanel';
 import { ClustersPanel } from './components/ClustersPanel';
 import { PairsTable } from './components/PairsTable';
 import {
@@ -25,6 +26,7 @@ import {
 } from './components/ProblemsPanel';
 import { ReferenceMatchesTable } from './components/ReferenceMatches';
 import { ReferencesPanel } from './components/ReferencesPanel';
+import { comparingReferences } from './lib/format';
 import { SIMILARITY_ROUTE } from './lib/links';
 import type { MatchFilters, Overview, PairFilters } from './types';
 
@@ -69,25 +71,38 @@ export function SimilarityPage() {
 
 function SimilarityContent({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
+  const location = useLocation();
   const api = useSimilarityApi(contestId);
   const query = useQuery({
     queryKey: keys.overview(contestId),
     queryFn: () => api.overview(),
     refetchInterval: pollInterval<Overview>((data) =>
-      data?.problems.some((p) => p.pending) ? RUNNING_POLL_MS : false,
+      data?.problems.some((p) => p.pending || comparingReferences(p))
+        ? RUNNING_POLL_MS
+        : false,
     ),
   });
 
-  // A finished check replaces the contest's pairs: refresh every view.
+  // Each problem publishes pairs and matches independently. Refresh the
+  // visible data even if another problem is still being compared.
   const queryClient = useQueryClient();
-  const pending = query.data?.problems.some((p) => p.pending) === true;
-  const wasPending = useRef(pending);
+  const published = query.data?.problems
+    .map(
+      (p) =>
+        `${p.problem_id}/${p.run_id}/${p.run_status}/${p.reference_pass_id}`,
+    )
+    .join(',');
+  const previous = useRef(published);
   useEffect(() => {
-    if (wasPending.current && !pending) {
+    if (
+      previous.current != null &&
+      published != null &&
+      previous.current !== published
+    ) {
       void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
     }
-    wasPending.current = pending;
-  }, [contestId, pending, queryClient]);
+    previous.current = published;
+  }, [contestId, published, queryClient]);
 
   return (
     <PageLayout
@@ -105,7 +120,13 @@ function SimilarityContent({ contestId }: { contestId: number }) {
       subtitle={t('dolos.page.flagsOnly')}
     >
       <QueryView query={query} failure={t('dolos.page.loadFailed')}>
-        {(overview) => <Loaded contestId={contestId} overview={overview} />}
+        {(overview) => (
+          <Loaded
+            key={String(contestId) + location.search}
+            contestId={contestId}
+            overview={overview}
+          />
+        )}
       </QueryView>
     </PageLayout>
   );
@@ -126,9 +147,15 @@ function Loaded({
   };
   const runs = useStartRuns(contestId);
   // Nothing to review before the first check: open where checks start.
-  const [tab, setTab] = useState(() =>
-    overview.problems.some((p) => p.has_results) ? 'pairs' : 'problems',
-  );
+  const [tab, setTab] = useState(() => {
+    const requested = searchParams.get('tab');
+    if (
+      requested &&
+      ['history', 'common', 'matches', 'references'].includes(requested)
+    )
+      return requested;
+    return overview.problems.some((p) => p.has_results) ? 'pairs' : 'problems';
+  });
   const [filters, setFilters] = useState<PairFilters>(() => {
     const problemId = idParam('problem');
     const userId = idParam('user');
@@ -143,8 +170,12 @@ function Loaded({
   });
 
   const [matchFilters, setMatchFilters] = useState<MatchFilters>(() => ({
-    minSimilarity: overview.flag_threshold,
-    review: 'unreviewed',
+    ...(idParam('user') != null
+      ? { userId: idParam('user') }
+      : {
+          minSimilarity: overview.reference_flag_threshold,
+          review: 'unreviewed' as const,
+        }),
     problemId: idParam('problem'),
   }));
   const aiToReview = overview.problems.reduce(
@@ -158,6 +189,8 @@ function Loaded({
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="pairs">{t('dolos.tab.pairs')}</TabsTrigger>
+          <TabsTrigger value="history">{t('dolos.tab.history')}</TabsTrigger>
+          <TabsTrigger value="common">{t('dolos.tab.common')}</TabsTrigger>
           <TabsTrigger value="matches" className="gap-1.5">
             {t('dolos.tab.matches')}
             {aiToReview > 0 && (
@@ -178,6 +211,25 @@ function Loaded({
             overview={overview}
             filters={filters}
             onFiltersChange={setFilters}
+          />
+        </TabsContent>
+        <TabsContent value="history" forceMount className={KEEP_MOUNTED}>
+          <AnalysisPanel
+            contestId={contestId}
+            view="history"
+            overview={overview}
+            initialUser={idParam('user')}
+            initialProblem={idParam('problem')}
+            active={tab === 'history'}
+          />
+        </TabsContent>
+        <TabsContent value="common" forceMount className={KEEP_MOUNTED}>
+          <AnalysisPanel
+            contestId={contestId}
+            view="common"
+            overview={overview}
+            initialProblem={idParam('problem')}
+            active={tab === 'common'}
           />
         </TabsContent>
         <TabsContent value="matches" forceMount className={KEEP_MOUNTED}>

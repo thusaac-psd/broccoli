@@ -58,6 +58,12 @@ function Section({ contestId }: { contestId: number }) {
           }}
         </QueryView>
       </div>
+      <Link
+        to={similarityPath(contestId, { tab: 'matches' })}
+        className="text-xs text-primary hover:underline"
+      >
+        {t('dolos.tab.matches')}
+      </Link>
       <Button asChild variant="outline" size="sm" className="h-7 text-xs">
         <Link to={similarityPath(contestId)}>{t('dolos.integrity.open')}</Link>
       </Button>

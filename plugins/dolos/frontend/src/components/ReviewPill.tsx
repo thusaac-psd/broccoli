@@ -2,7 +2,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 import { CheckCircle2, CircleDashed, XCircle } from 'lucide-react';
 
-import type { Review } from '../types';
+import type { Pair, Review } from '../types';
 
 const STYLE: Record<Review, string> = {
   unreviewed: 'border-border bg-muted/50 text-muted-foreground',
@@ -42,6 +42,23 @@ export function ReviewPill({
     >
       <Icon className="h-3 w-3" />
       {t(`${reviewWords(kind)}.${review}`)}
+    </span>
+  );
+}
+
+export function PairReview({ pair }: { pair: Pair }) {
+  const { t } = useTranslation();
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <ReviewPill review={pair.review} />
+      {pair.versions_changed && (
+        <span className="text-xs text-muted-foreground">
+          {t('dolos.review.previous', {
+            left: pair.reviewed_left ?? '',
+            right: pair.reviewed_right ?? '',
+          })}
+        </span>
+      )}
     </span>
   );
 }

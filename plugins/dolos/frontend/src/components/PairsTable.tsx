@@ -25,10 +25,12 @@ import { keys, useSimilarityApi } from '../api';
 import { personName } from '../lib/format';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
+import { useResultTable } from '../lib/useResultTable';
 import type { Overview, Pair, PairFilters, Review } from '../types';
 import { BulkActionBar } from './BulkActionBar';
 import { CompareDialog } from './CompareDialog';
-import { ReviewPill } from './ReviewPill';
+import { ExportCsv } from './ExportCsv';
+import { PairReview } from './ReviewPill';
 import { SimilarityBar } from './SimilarityBar';
 
 const PER_PAGE = 25;
@@ -48,6 +50,7 @@ export function PairsTable({
   const { t } = useTranslation();
   const api = useSimilarityApi(contestId);
   const queryClient = useQueryClient();
+  const table = useResultTable(filters, 'pairs');
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [rows, setRows] = useState<Pair[]>([]);
   const [openPair, setOpenPair] = useState<number | null>(null);
@@ -226,7 +229,7 @@ export function PairsTable({
       {
         id: 'review',
         header: t('dolos.pairs.col.review'),
-        cell: ({ row }) => <ReviewPill review={row.original.review} />,
+        cell: ({ row }) => <PairReview pair={row.original} />,
       },
       {
         id: 'actions',
@@ -335,6 +338,12 @@ export function PairsTable({
         }
         className="w-auto"
       />
+      <ExportCsv
+        contestId={contestId}
+        kind="pairs"
+        query={table.query}
+        selected={selected}
+      />
       {active && (
         <Button
           variant="ghost"
@@ -388,14 +397,13 @@ export function PairsTable({
       </BulkActionBar>
 
       <DataTable<Pair>
+        {...table.controls}
         columns={columns}
         queryKey={keys.pairs(contestId, filters)}
         fetchFn={fetchPairs}
         searchable
         searchPlaceholder={t('dolos.pairs.search')}
         defaultPerPage={PER_PAGE}
-        defaultSortBy="similarity"
-        defaultSortOrder="desc"
         emptyMessage={t('dolos.pairs.empty')}
         toolbar={toolbar}
       />
