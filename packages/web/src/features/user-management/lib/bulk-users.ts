@@ -136,7 +136,39 @@ const CSV_COLUMNS = ['username', 'display_name', 'password'] as const;
  * where the contestant sits. The user import refuses the seat columns, since
  * a seat belongs to a contest, not to an account.
  */
-const ENROLL_COLUMNS = [...CSV_COLUMNS, 'room', 'seat'] as const;
+const ENROLL_COLUMNS = [...CSV_COLUMNS, 'room', 'seat', 'members'] as const;
+
+/** The most members one contestant may list (`MEMBERS_MAX` on the server). */
+export const MEMBERS_MAX = 10;
+
+/**
+ * The names a `members` cell lists, in order: split on semicolons, the
+ * Chinese enumeration comma or vertical bars, each trimmed, blanks dropped.
+ * A plain comma is no separator, since a CSV field holds one only quoted and
+ * an English name may carry one ("Wang, Alice").
+ */
+export function splitMembers(cell: string): string[] {
+  return cell
+    .split(/[;；、|｜]/u)
+    .map((name) => name.trim())
+    .filter((name) => name !== '');
+}
+
+/**
+ * Members as a `members` cell writes them, the form `splitMembers` reads
+ * back: in a roster CSV and in the field that edits them.
+ */
+export function joinMembers(names: readonly string[]): string {
+  // The roster's own separator, read back by `splitMembers`: data, not a
+  // list for reading.
+  // eslint-disable-next-line no-restricted-syntax
+  return names.join('; ');
+}
+
+/** Whether `names` are members a contestant can have. */
+function isValidMembers(names: readonly string[]): boolean {
+  return names.length <= MEMBERS_MAX && names.every(isValidDisplayName);
+}
 
 /** The columns of a seat plan without a header, in order. */
 const SEAT_PLAN_COLUMNS = ['username', 'room', 'seat'] as const;
@@ -264,18 +296,20 @@ export interface RosterEntry {
   /** Blank as null; left out (undefined) when the roster has no such column. */
   room?: string | null;
   seat?: string | null;
+  /** The team's members (`splitMembers`); left out when the roster has no such column. */
+  members?: string[];
 }
 
 /** A roster row left out of an enrolment, and why. */
 export interface SkippedRosterRow extends RosterEntry {
-  reason: 'invalid' | 'invalidName' | 'duplicate';
+  reason: 'invalid' | 'invalidName' | 'invalidMembers' | 'duplicate';
 }
 
 /** A CSV roster read for enrolment. */
 export interface EnrollmentRoster {
   entries: RosterEntry[];
   skipped: SkippedRosterRow[];
-  /** Whether the roster names a `room` or `seat` column. */
+  /** Whether the roster names a `room`, `seat` or `members` column. */
   hasSeats: boolean;
 }
 
@@ -318,7 +352,8 @@ function readRoster(
   const nameColumn = readNames ? columns.indexOf('display_name') : -1;
   const roomColumn = columns.indexOf('room');
   const seatColumn = columns.indexOf('seat');
-  const hasSeats = roomColumn >= 0 || seatColumn >= 0;
+  const membersColumn = columns.indexOf('members');
+  const hasSeats = roomColumn >= 0 || seatColumn >= 0 || membersColumn >= 0;
   const cell = (fields: string[], index: number) =>
     (fields[index] ?? '').trim() || null;
   const entries: RosterEntry[] = [];
@@ -328,10 +363,14 @@ function readRoster(
     const username = (fields[column] ?? '').trim();
     const key = username.toLowerCase();
     const displayName = nameColumn >= 0 ? cell(fields, nameColumn) : null;
+    const members =
+      membersColumn >= 0 ? splitMembers(fields[membersColumn] ?? '') : null;
     if (!username || !isValidUsername(username)) {
       skipped.push({ row, username, reason: 'invalid' });
     } else if (displayName !== null && !isValidDisplayName(displayName)) {
       skipped.push({ row, username, reason: 'invalidName' });
+    } else if (members !== null && !isValidMembers(members)) {
+      skipped.push({ row, username, reason: 'invalidMembers' });
     } else if (seen.has(key)) {
       skipped.push({ row, username, reason: 'duplicate' });
     } else {
@@ -342,6 +381,7 @@ function readRoster(
         ...(displayName !== null && { display_name: displayName }),
         ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
         ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
+        ...(members !== null && { members }),
       });
     }
   }
@@ -349,9 +389,9 @@ function readRoster(
 }
 
 /**
- * The seats to send for `entries`: a room or seat the roster has no column
- * for keeps what the contestant has in `current` (none for one not yet
- * enrolled), so a plan of only seats leaves the rooms alone.
+ * The seats to send for `entries`: a room, seat or members the roster has
+ * no column for keep what the contestant has in `current` (none for one not
+ * yet enrolled), so a plan of only seats leaves the rooms and members alone.
  */
 export function seatsToAssign(
   entries: readonly RosterEntry[],
@@ -359,8 +399,14 @@ export function seatsToAssign(
     username: string;
     room?: string | null;
     seat?: string | null;
+    members?: readonly string[];
   }[],
-): { username: string; room: string | null; seat: string | null }[] {
+): {
+  username: string;
+  room: string | null;
+  seat: string | null;
+  members: string[];
+}[] {
   const now = new Map(current.map((p) => [p.username.toLowerCase(), p]));
   return entries.map((entry) => {
     const had = now.get(entry.username.toLowerCase());
@@ -368,6 +414,7 @@ export function seatsToAssign(
       username: entry.username,
       room: entry.room === undefined ? (had?.room ?? null) : entry.room,
       seat: entry.seat === undefined ? (had?.seat ?? null) : entry.seat,
+      members: entry.members ?? [...(had?.members ?? [])],
     };
   });
 }

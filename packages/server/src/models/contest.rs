@@ -108,6 +108,11 @@ pub struct ContestParticipantResponse {
     /// The contestant's seat. Shown only to contest managers.
     #[schema(example = "B12")]
     pub seat: Option<String>,
+    /// The people this account stands for, a team's members, in roster
+    /// order. Shown only to contest managers here; a contest's type may name
+    /// them on its board.
+    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
+    pub members: Vec<String>,
 }
 
 /// A page of a contest's participants, for organizers.
@@ -124,7 +129,8 @@ pub struct ContestRosterQuery {
     pub page: Option<u64>,
     #[param(example = 20)]
     pub per_page: Option<u64>,
-    /// Matches the username, the display name, the room or the seat.
+    /// Matches the username, the display name, the room, the seat or a member's
+    /// name.
     #[param(example = "alice")]
     pub search: Option<String>,
     /// `registered_at` (the default), `username`, `start_offset_seconds` or
@@ -322,8 +328,8 @@ pub struct SetParticipantSeatRequest {
     pub seat: Option<String>,
 }
 
-/// One row of a seat plan: an enrolled contestant, by username, and where
-/// they sit. A blank field clears it.
+/// One row of a seat plan: an enrolled contestant, by username, where they
+/// sit and who they are. A blank or missing field clears it.
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct SeatAssignment {
     #[schema(example = "team042")]
@@ -332,6 +338,54 @@ pub struct SeatAssignment {
     pub room: Option<String>,
     #[schema(example = "B12")]
     pub seat: Option<String>,
+    /// The team's members, in order; see [`SetParticipantMembersRequest`].
+    #[serde(default)]
+    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
+    pub members: Vec<String>,
+}
+
+/// The longest member name a participant may list.
+pub const MEMBER_NAME_MAX_CHARS: usize = 64;
+
+/// The most members a participant may list.
+pub const MEMBERS_MAX: usize = 10;
+
+/// The people a contest account stands for, a team's members, in order. A
+/// blank name is dropped; an empty list clears them.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetParticipantMembersRequest {
+    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
+    pub members: Vec<String>,
+}
+
+/// Members as stored: each name trimmed, blank ones dropped, at most
+/// [`MEMBERS_MAX`] of at most [`MEMBER_NAME_MAX_CHARS`] characters each, and
+/// no control characters.
+pub fn normalize_members(members: &[String]) -> Result<Vec<String>, AppError> {
+    let names: Vec<String> = members
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    if names.len() > MEMBERS_MAX {
+        return Err(AppError::Validation(format!(
+            "'members' must list at most {MEMBERS_MAX} names"
+        )));
+    }
+    for name in &names {
+        if name.chars().count() > MEMBER_NAME_MAX_CHARS {
+            return Err(AppError::Validation(format!(
+                "Each of 'members' must be at most {MEMBER_NAME_MAX_CHARS} characters"
+            )));
+        }
+        if name.chars().any(char::is_control) {
+            return Err(AppError::Validation(
+                "'members' must not contain control characters".into(),
+            ));
+        }
+    }
+    Ok(names)
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -369,11 +423,12 @@ pub fn normalize_seat_field(value: Option<&str>, field: &str) -> Result<Option<S
 }
 
 /// One seat plan row as stored: the username trimmed, room and seat
-/// normalized by [`normalize_seat_field`].
+/// normalized by [`normalize_seat_field`], members by [`normalize_members`].
 pub struct SeatRow {
     pub username: String,
     pub room: Option<String>,
     pub seat: Option<String>,
+    pub members: Vec<String>,
 }
 
 /// A seat plan's rows, normalized, each username once.
@@ -403,6 +458,7 @@ pub fn validate_assign_seats(req: &AssignSeatsRequest) -> Result<Vec<SeatRow>, A
             username: entry.username.trim().to_string(),
             room: normalize_seat_field(entry.room.as_deref(), "room")?,
             seat: normalize_seat_field(entry.seat.as_deref(), "seat")?,
+            members: normalize_members(&entry.members)?,
         });
     }
     Ok(rows)

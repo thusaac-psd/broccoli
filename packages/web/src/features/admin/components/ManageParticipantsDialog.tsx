@@ -12,6 +12,7 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import {
   formatList,
+  useFormat,
   useIdentifierLabel,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
@@ -93,6 +94,7 @@ import {
   BulkUsersError,
   bulkUsersProblem,
   type EnrollmentRoster,
+  joinMembers,
   normalizeBulkUsers,
   notFoundRows,
   type ParsedBulkUser,
@@ -102,6 +104,7 @@ import {
   type RosterRename,
   rosterRenames,
   seatsToAssign,
+  splitMembers,
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
 import type { ManagedUserRow } from '@/features/user-management/types';
@@ -121,6 +124,8 @@ type ParticipantItem = {
   registered_at: string;
   room?: string | null;
   seat?: string | null;
+  /** The team's members, in order; empty when none are listed. */
+  members?: string[];
 };
 
 type ParticipantIdentity = Pick<
@@ -308,6 +313,13 @@ function EnrolledTab({
       header: t('admin.participants.seat'),
       cell: ({ row }) => (
         <SeatCell contestId={contest.id} participant={row.original} />
+      ),
+    },
+    {
+      id: 'members',
+      header: t('admin.participants.members'),
+      cell: ({ row }) => (
+        <MembersCell contestId={contest.id} participant={row.original} />
       ),
     },
     {
@@ -629,6 +641,118 @@ function SeatCell({
         className="h-7 w-7"
         disabled={saving}
         aria-label={t('admin.participants.saveSeat')}
+      >
+        <Check className="h-3.5 w-3.5" />
+      </Button>
+      <Button
+        type="button"
+        size="icon"
+        variant="ghost"
+        className="h-7 w-7"
+        onClick={() => setEditing(false)}
+        aria-label={t('admin.participants.cancelSeat')}
+      >
+        <X className="h-3.5 w-3.5" />
+      </Button>
+    </form>
+  );
+}
+
+/**
+ * Who a team's account stands for, edited in place: a click opens one field
+ * of names separated as a roster's `members` cell separates them, and Enter
+ * saves them.
+ */
+function MembersCell({
+  contestId,
+  participant,
+}: {
+  contestId: number;
+  participant: ParticipantItem;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const format = useFormat();
+  const members = participant.members ?? [];
+  const shown = format.list(members);
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const open = () => {
+    setText(joinMembers(members));
+    setEditing(true);
+  };
+
+  async function save() {
+    setSaving(true);
+    const { error } = await apiClient.PUT(
+      '/contests/{id}/participants/{user_id}/members',
+      {
+        params: { path: { id: contestId, user_id: participant.user_id } },
+        body: { members: splitMembers(text) },
+      },
+    );
+    setSaving(false);
+    if (error) {
+      toast.error(
+        errorMessage(error, t('admin.participants.membersSaveError')),
+      );
+      return;
+    }
+    setEditing(false);
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-participants', contestId],
+    });
+  }
+
+  if (!editing) {
+    return (
+      <button
+        type="button"
+        onClick={open}
+        className="max-w-[16rem] truncate rounded px-1.5 py-0.5 text-left hover:bg-muted"
+        title={shown || undefined}
+        aria-label={t('admin.participants.editMembers', {
+          username: participant.username,
+        })}
+      >
+        {members.length > 0 ? (
+          shown
+        ) : (
+          <span className="text-muted-foreground">
+            {t('admin.participants.setMembers')}
+          </span>
+        )}
+      </button>
+    );
+  }
+
+  return (
+    <form
+      className="flex items-center gap-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <Input
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={t('admin.participants.membersPlaceholder')}
+        aria-label={t('admin.participants.members')}
+        className="h-7 w-48 text-xs"
+      />
+      <Button
+        type="submit"
+        size="icon"
+        variant="ghost"
+        className="h-7 w-7"
+        disabled={saving}
+        aria-label={t('admin.participants.saveMembers')}
       >
         <Check className="h-3.5 w-3.5" />
       </Button>
@@ -1656,6 +1780,7 @@ function CsvEnrollTab({
   const reasonNote = {
     invalid: t('admin.csvEnroll.invalid'),
     invalidName: t('admin.csvEnroll.invalidName'),
+    invalidMembers: t('admin.csvEnroll.invalidMembers'),
     duplicate: t('admin.csvEnroll.duplicate'),
   };
 
@@ -1917,10 +2042,15 @@ function SeatsTab({
   function downloadTemplate() {
     downloadCsv(
       {
-        columns: ['username', 'room', 'seat'],
+        columns: ['username', 'room', 'seat', 'members'],
         rows: participants
           .filter((p) => !p.is_deleted)
-          .map((p) => [p.username, p.room ?? '', p.seat ?? '']),
+          .map((p) => [
+            p.username,
+            p.room ?? '',
+            p.seat ?? '',
+            joinMembers(p.members ?? []),
+          ]),
       },
       `seats-contest-${contest.id}.csv`,
     );
@@ -1929,6 +2059,7 @@ function SeatsTab({
   const reasonNote = {
     invalid: t('admin.csvEnroll.invalid'),
     invalidName: t('admin.csvEnroll.invalidName'),
+    invalidMembers: t('admin.csvEnroll.invalidMembers'),
     duplicate: t('admin.csvEnroll.duplicate'),
   };
 

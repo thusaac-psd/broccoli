@@ -31,6 +31,7 @@ import { exportLabel, standingsTable } from './export-table';
 import { useIcpcApi } from './hooks/useIcpcApi';
 import { useRevealFinalBoard } from './hooks/useRevealFinalBoard';
 import { presentationPath } from './results/links';
+import { AttemptsDialog, type OpenCell, TeamDialog } from './TeamDialogs';
 import type {
   ProblemCell,
   ProblemStat,
@@ -129,7 +130,42 @@ function MedalBadge({ rank }: { rank: number | null }) {
   );
 }
 
-function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
+/**
+ * A cell's contents as a button that opens its tries, when the viewer may
+ * open them (`onOpen`); otherwise as they are.
+ */
+function CellOpener({
+  onOpen,
+  label,
+  children,
+}: {
+  onOpen?: () => void;
+  label: string;
+  children: ReactNode;
+}) {
+  if (!onOpen) return <>{children}</>;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={label}
+      className="-mx-2 -my-1.5 block w-[calc(100%+1rem)] px-2 py-1.5 hover:bg-foreground/5 focus-visible:outline-2 focus-visible:outline-ring"
+    >
+      {children}
+    </button>
+  );
+}
+
+function ProblemCellView({
+  cell,
+  onOpen,
+  openLabel,
+}: {
+  cell: ProblemCell | undefined;
+  /** Opens the cell's tries; absent when the viewer may not open them. */
+  onOpen?: () => void;
+  openLabel: string;
+}) {
   if (!cell) {
     // No attempts
     return (
@@ -147,19 +183,21 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
           cell.first_solve ? 'bg-emerald-500/20' : 'bg-emerald-500/10',
         )}
       >
-        <div
-          className={cn(
-            'font-mono text-sm leading-tight',
-            cell.first_solve
-              ? 'font-bold text-emerald-800 dark:text-emerald-400'
-              : 'font-semibold text-emerald-700 dark:text-emerald-400',
-          )}
-        >
-          {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
-        </div>
-        <div className="font-mono text-2xs text-muted-foreground">
-          {cell.time}
-        </div>
+        <CellOpener onOpen={onOpen} label={openLabel}>
+          <div
+            className={cn(
+              'font-mono text-sm leading-tight',
+              cell.first_solve
+                ? 'font-bold text-emerald-800 dark:text-emerald-400'
+                : 'font-semibold text-emerald-700 dark:text-emerald-400',
+            )}
+          >
+            {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
+          </div>
+          <div className="font-mono text-2xs text-muted-foreground">
+            {cell.time}
+          </div>
+        </CellOpener>
       </td>
     );
   }
@@ -170,15 +208,17 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
   if (cell.pending && cell.pending > 0) {
     return (
       <td className="py-1.5 px-2 text-center border-b border-border bg-amber-500/10">
-        <div className="font-mono text-sm font-bold text-amber-800 dark:text-amber-400 leading-tight">
-          ?
-        </div>
-        <div className="font-mono text-2xs text-muted-foreground leading-tight">
-          {cell.attempts > 0 && (
-            <span className="text-destructive">-{cell.attempts} </span>
-          )}
-          ({cell.pending})
-        </div>
+        <CellOpener onOpen={onOpen} label={openLabel}>
+          <div className="font-mono text-sm font-bold text-amber-800 dark:text-amber-400 leading-tight">
+            ?
+          </div>
+          <div className="font-mono text-2xs text-muted-foreground leading-tight">
+            {cell.attempts > 0 && (
+              <span className="text-destructive">-{cell.attempts} </span>
+            )}
+            ({cell.pending})
+          </div>
+        </CellOpener>
       </td>
     );
   }
@@ -186,9 +226,11 @@ function ProblemCellView({ cell }: { cell: ProblemCell | undefined }) {
   // Attempted but unsolved
   return (
     <td className="py-1.5 px-2 text-center border-b border-border bg-red-500/8">
-      <div className="font-mono text-sm font-semibold text-destructive leading-tight">
-        -{cell.attempts}
-      </div>
+      <CellOpener onOpen={onOpen} label={openLabel}>
+        <div className="font-mono text-sm font-semibold text-destructive leading-tight">
+          -{cell.attempts}
+        </div>
+      </CellOpener>
     </td>
   );
 }
@@ -269,6 +311,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
                   rank: t('icpc.export.rank'),
                   username: t('icpc.export.username'),
                   displayName: t('icpc.export.displayName'),
+                  members: t('icpc.export.members'),
                   solved: t('icpc.export.solved'),
                   penalty: t('icpc.export.penalty'),
                   attempts: (label) => t('icpc.export.attempts', { label }),
@@ -358,14 +401,27 @@ function Standings({
     contestants_frozen_since_ms,
     problem_labels,
     problem_stats,
+    tries_shown,
     rows,
   } = standings;
+  const [team, setTeam] = useState<StandingsEntry | null>(null);
+  const [openCell, setOpenCell] = useState<OpenCell | null>(null);
+  const onOpenCell =
+    tries_shown && contestId !== undefined ? setOpenCell : undefined;
 
   // The board never widens its container: a narrow screen scrolls the
   // table inside its border instead of clipping its last columns.
   return (
     <div className="min-w-0 max-w-full">
       {confirmDialog}
+      <TeamDialog entry={team} onClose={() => setTeam(null)} />
+      {contestId !== undefined && (
+        <AttemptsDialog
+          contestId={contestId}
+          cell={openCell}
+          onClose={() => setOpenCell(null)}
+        />
+      )}
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
         <PhaseBar phase={phase} frozen={frozen} />
         <div className="flex items-center gap-3">
@@ -497,6 +553,8 @@ function Standings({
                     problemLabels={problem_labels}
                     viewer={page.viewerDescriptionId}
                     pinned
+                    onOpenTeam={setTeam}
+                    onOpenCell={onOpenCell}
                   />
                 )}
                 {page.rows.map((entry) => (
@@ -509,6 +567,8 @@ function Standings({
                         ? page.viewerDescriptionId
                         : undefined
                     }
+                    onOpenTeam={setTeam}
+                    onOpenCell={onOpenCell}
                   />
                 ))}
               </tbody>
@@ -570,6 +630,8 @@ function RankRow({
   problemLabels,
   viewer,
   pinned = false,
+  onOpenTeam,
+  onOpenCell,
 }: {
   entry: StandingsEntry;
   problemLabels: string[];
@@ -577,7 +639,12 @@ function RankRow({
   viewer?: string;
   /** Drawn above a page it is not on. */
   pinned?: boolean;
+  onOpenTeam: (entry: StandingsEntry) => void;
+  /** Opens a cell's tries; absent when the viewer may not open them. */
+  onOpenCell?: (cell: OpenCell) => void;
 }) {
+  const { t } = useTranslation();
+  const name = getUserDisplayName(entry);
   return (
     <tr
       aria-describedby={viewer}
@@ -593,13 +660,18 @@ function RankRow({
       </td>
       <td
         className="py-1.5 px-3 border-b border-border text-sm font-medium"
-        title={`${getUserDisplayName(entry)} (${entry.username})`}
+        title={`${name} (${entry.username})`}
       >
         {/* One line per team: a long name is cut, and the cell's tooltip
-            holds it whole with the username. */}
-        <span className="block max-w-[14rem] truncate sm:max-w-[18rem]">
-          {getUserDisplayName(entry)}
-        </span>
+            holds it whole with the username. A click shows the team. */}
+        <button
+          type="button"
+          onClick={() => onOpenTeam(entry)}
+          aria-haspopup="dialog"
+          className="block max-w-[14rem] truncate text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring sm:max-w-[18rem]"
+        >
+          {name}
+        </button>
       </td>
       <td
         className="py-1.5 px-3 border-b border-border text-center font-bold font-mono tabular-nums text-sm"
@@ -614,7 +686,12 @@ function RankRow({
         {entry.penalty}
       </td>
       {problemLabels.map((label) => (
-        <ProblemCellView key={label} cell={entry.problems[label]} />
+        <ProblemCellView
+          key={label}
+          cell={entry.problems[label]}
+          onOpen={onOpenCell && (() => onOpenCell({ entry, label }))}
+          openLabel={t('icpc.attempts.open', { team: name, label })}
+        />
       ))}
     </tr>
   );

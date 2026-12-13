@@ -1719,7 +1719,7 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
     put?: never;
@@ -1740,7 +1740,7 @@ export interface paths {
     get?: never;
     /**
      * Seat a contest's participants from a seat plan
-     * @description Sets the room and seat of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     * @description Sets the room, seat and members of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
      */
     put: operations['assignSeats'];
     post?: never;
@@ -1805,6 +1805,26 @@ export interface paths {
      * @description Removes a participant from the contest (admin action). Requires `contest:manage` permission.
      */
     delete: operations['removeParticipant'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/members': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set who a participant's account stands for
+     * @description Sets the members of an enrolled participant, a team's members, in order: each name trimmed, blank names dropped, at most 10 of at most 64 characters. An empty list clears them. Contest types may name them on their boards. Requires `contest:manage` permission.
+     */
+    put: operations['setParticipantMembers'];
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -4886,6 +4906,16 @@ export interface components {
       display_name: string;
       is_deleted: boolean;
       /**
+       * @description The people this account stands for, a team's members, in roster
+       *     order. Shown only to contest managers here; a contest's type may name
+       *     them on its board.
+       * @example [
+       *       "Alice Wang",
+       *       "Bob Li"
+       *     ]
+       */
+      members: string[];
+      /**
        * Format: date-time
        * @example 2025-09-30T12:00:00Z
        */
@@ -7701,10 +7731,18 @@ export interface components {
       output_size: number;
     };
     /**
-     * @description One row of a seat plan: an enrolled contestant, by username, and where
-     *     they sit. A blank field clears it.
+     * @description One row of a seat plan: an enrolled contestant, by username, where they
+     *     sit and who they are. A blank or missing field clears it.
      */
     SeatAssignment: {
+      /**
+       * @description The team's members, in order; see [`SetParticipantMembersRequest`].
+       * @example [
+       *       "Alice Wang",
+       *       "Bob Li"
+       *     ]
+       */
+      members?: string[];
       /** @example Hall B */
       room?: string | null;
       /** @example B12 */
@@ -7779,6 +7817,19 @@ export interface components {
      * @enum {string}
      */
     SessionEnd: 'signed_out' | 'session_revoked';
+    /**
+     * @description The people a contest account stands for, a team's members, in order. A
+     *     blank name is dropped; an empty list clears them.
+     */
+    SetParticipantMembersRequest: {
+      /**
+       * @example [
+       *       "Alice Wang",
+       *       "Bob Li"
+       *     ]
+       */
+      members: string[];
+    };
     /** @description Where one contestant sits. A blank field clears it. */
     SetParticipantSeatRequest: {
       /** @example Hall B */
@@ -14671,7 +14722,8 @@ export interface operations {
         /** @example 20 */
         per_page?: number;
         /**
-         * @description Matches the username, the display name, the room or the seat.
+         * @description Matches the username, the display name, the room, the seat or a member's
+         *     name.
          * @example alice
          */
         search?: string;
@@ -14964,6 +15016,71 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setParticipantMembers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetParticipantMembersRequest'];
+      };
+    };
+    responses: {
+      /** @description Members set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
       401: {

@@ -1,6 +1,7 @@
 import {
   expect,
   mockApi,
+  type Page,
   runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -25,8 +26,8 @@ scoreboardChecks({
   // Real values in their own columns: username and display name apart,
   // numbers as numbers, each problem's attempts and solve time.
   exported: [
-    'Rank,Username,Display name,Solved,Penalty,A attempts,A time (min),B attempts,B time (min),C attempts,C time (min)',
-    '1,alice,Alice,1,23,2,3,3,,1,',
+    'Rank,Username,Display name,Members,Solved,Penalty,A attempts,A time (min),B attempts,B time (min),C attempts,C time (min)',
+    '1,alice,Alice,,1,23,2,3,3,,1,',
   ],
 });
 
@@ -154,4 +155,80 @@ test('the contest card whose info cannot load says so, with a retry', async ({
       timeout: 500,
     }),
   );
+});
+
+// The board's rows with Alice's members and the tries flag, as the server
+// sends them to an organizer or to the external ranklist.
+async function boardWithTeams(page: Page, triesShown: boolean) {
+  await page.route(`${ICPC}/standings?**`, async (route) => {
+    const body = (await STANDINGS[2](
+      new URL(route.request().url()),
+      'contestant',
+      [],
+      {},
+    )) as { rows: Record<string, unknown>[] } & Record<string, unknown>;
+    body.rows[0].members = ['Ann Lee', 'Bo Chen'];
+    body.tries_shown = triesShown;
+    await route.fulfill({ json: body });
+  });
+}
+
+test("a team's name opens its members, rank, solved and penalty", async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await boardWithTeams(page, false);
+  await page.goto('/contests/1/rankings');
+  await page
+    .getByRole('table')
+    .getByRole('button', { name: 'Alice', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Alice' })).toBeVisible();
+  await expect(dialog.getByText('Ann Lee')).toBeVisible();
+  await expect(dialog.getByText('Bo Chen')).toBeVisible();
+  await expect(dialog.getByText('23', { exact: true })).toBeVisible();
+});
+
+test('a cell does not open while the board hides its tries', async ({
+  page,
+}) => {
+  await openScoreboardContest(page, 'icpc');
+  await boardWithTeams(page, false);
+  await page.goto('/contests/1/rankings');
+  await expect(page.getByRole('cell', { name: 'Alice' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Alice.*A/ })).toHaveCount(0);
+});
+
+test('a cell opens its tries when the board shows them', async ({ page }) => {
+  await openScoreboardContest(page, 'icpc');
+  await boardWithTeams(page, true);
+  await page.route(`${ICPC}/attempts/2/A`, (route) =>
+    route.fulfill({
+      json: {
+        user_id: 2,
+        username: 'alice',
+        display_name: 'Alice',
+        members: ['Ann Lee', 'Bo Chen'],
+        label: 'A',
+        frozen: false,
+        penalty_minutes: 20,
+        attempts: [
+          {
+            minute: 1,
+            result: 'rejected',
+            verdict: 'WrongAnswer',
+            counts: true,
+          },
+          { minute: 3, result: 'accepted', verdict: 'Accepted', counts: true },
+        ],
+      },
+    }),
+  );
+  await page.goto('/contests/1/rankings');
+  await page.getByRole('button', { name: /Alice.*A/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('listitem')).toHaveCount(2);
+  await expect(dialog.getByText(/Wrong/)).toBeVisible();
+  await expect(dialog.getByText('Accepted', { exact: true })).toBeVisible();
 });

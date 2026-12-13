@@ -7,6 +7,11 @@ broccoli_server_sdk::refusal_codes! {
         RevealBeforeEnd = "REVEAL_BEFORE_END",
         /// The contest has no scoreboard freeze to reveal.
         NoFreezeToReveal = "NO_FREEZE_TO_REVEAL",
+        /// A cell's tries are shown to organizers, and to viewers who are
+        /// no contestant while the contest publishes its results.
+        TriesHidden = "TRIES_HIDDEN",
+        /// The team or the problem a cell names is not on the board.
+        NotOnBoard = "NOT_ON_BOARD",
     }
 }
 

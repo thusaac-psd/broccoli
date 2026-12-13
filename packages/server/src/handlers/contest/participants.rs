@@ -9,7 +9,8 @@ use sea_orm::*;
 use tracing::instrument;
 
 // visibility-bypass-audited: `add_participant`/`remove_participant`/
-// `bulk_add_participants`/`set_participant_seat`/`assign_seats` require
+// `bulk_add_participants`/`set_participant_seat`/`set_participant_members`/
+// `assign_seats` require
 // perm::CONTEST_MANAGE, pinned by
 // `contestant_cannot_add_participant`, `contestant_cannot_remove_participant`,
 // and `contestant_cannot_bulk_add_participants`. `register_for_contest`/
@@ -171,6 +172,9 @@ pub async fn list_participants(
                 // Where a contestant sits is for the staff running the venue.
                 room: full.room.filter(|_| manager),
                 seat: full.seat.filter(|_| manager),
+                // Contest types name members on their own boards, by their
+                // own rules; this list shows them to organizers only.
+                members: if manager { full.members } else { Vec::new() },
                 ..full
             }
         })
@@ -542,11 +546,55 @@ pub async fn set_participant_seat(
 
 #[utoipa::path(
     put,
+    path = "/{user_id}/members",
+    tag = "Contest Participants",
+    operation_id = "setParticipantMembers",
+    summary = "Set who a participant's account stands for",
+    description = "Sets the members of an enrolled participant, a team's members, in order: each name trimmed, blank names dropped, at most 10 of at most 64 characters. An empty list clears them. Contest types may name them on their boards. Requires `contest:manage` permission.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("user_id" = i32, Path, description = "User ID"),
+    ),
+    request_body = SetParticipantMembersRequest,
+    responses(
+        (status = 200, description = "Members set", body = ContestParticipantResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Participant not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(contest_id, user_id))]
+pub async fn set_participant_members(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, user_id)): AppPath<(i32, i32)>,
+    AppJson(payload): AppJson<SetParticipantMembersRequest>,
+) -> Result<Json<ContestParticipantResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let members = normalize_members(&payload.members)?;
+    find_contest(&state.db, contest_id).await?;
+
+    let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
+        .find_also_related(user::Entity)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
+    let mut active: contest_user::ActiveModel = cu.into();
+    active.members = Set(contest_user::ParticipantMembers(members));
+    let cu = active.update(&state.db).await?;
+
+    Ok(Json(participant_response(cu, usr.as_ref(), None)))
+}
+
+#[utoipa::path(
+    put,
     path = "/seats",
     tag = "Contest Participants",
     operation_id = "assignSeats",
     summary = "Seat a contest's participants from a seat plan",
-    description = "Sets the room and seat of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
+    description = "Sets the room, seat and members of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = AssignSeatsRequest,
     responses(
@@ -576,6 +624,7 @@ pub async fn assign_seats(
                     "key": user::username_key(&row.username),
                     "room": row.room,
                     "seat": row.seat,
+                    "members": row.members,
                 })
             })
             .collect(),
@@ -587,8 +636,9 @@ pub async fn assign_seats(
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "UPDATE contest_user cu SET room = p.room, seat = p.seat \
-                 FROM jsonb_to_recordset($2::jsonb) AS p(key text, room text, seat text) \
+                "UPDATE contest_user cu SET room = p.room, seat = p.seat, members = p.members \
+                 FROM jsonb_to_recordset($2::jsonb) \
+                   AS p(key text, room text, seat text, members jsonb) \
                  JOIN \"user\" u ON {} = p.key AND u.deleted_at IS NULL \
                  WHERE cu.contest_id = $1 AND cu.user_id = u.id \
                  RETURNING p.key",
@@ -652,6 +702,7 @@ fn participant_response(
         time,
         room: cu.room,
         seat: cu.seat,
+        members: cu.members.0,
     }
 }
 
@@ -661,7 +712,7 @@ fn participant_response(
     tag = "Contest Participants",
     operation_id = "listContestRoster",
     summary = "List a page of a contest's participants",
-    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room and the seat; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
+    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID"), ContestRosterQuery),
     responses(
         (status = 200, description = "A page of participants", body = ContestRosterResponse),
@@ -718,7 +769,12 @@ pub async fn list_roster(
                             contest_user::Entity,
                             contest_user::Column::Seat,
                         ))))
-                        .like(LikeExpr::new(pattern).escape('\\')),
+                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
+                    )
+                    // A team is found by any of its members' names.
+                    .add(
+                        Expr::cust("lower(contest_user.members::text)")
+                            .like(LikeExpr::new(pattern).escape('\\')),
                     ),
             );
         }

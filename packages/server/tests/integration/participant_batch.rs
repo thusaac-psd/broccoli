@@ -147,7 +147,7 @@ async fn an_enrolment_previews_applies_and_undoes_once() {
 }
 
 #[tokio::test]
-async fn an_unenrolment_keeps_participants_with_their_own_time_and_undoes_with_seats() {
+async fn an_unenrolment_keeps_participants_with_their_own_time_and_undoes_with_seats_and_members() {
     let app = TestApp::spawn().await;
     let (admin, cid, users) = setup(&app, "pbu", 3).await;
     app.post_with_token(
@@ -166,6 +166,14 @@ async fn an_unenrolment_keeps_participants_with_their_own_time_and_undoes_with_s
         )
         .await;
     assert_eq!(seat.status, 200, "{}", seat.text);
+    let members = app
+        .put_with_token(
+            &format!("{}/{p1}/members", routes::contest_participants(cid)),
+            &json!({"members": ["Alice", "Bob"]}),
+            &admin,
+        )
+        .await;
+    assert_eq!(members.status, 200, "{}", members.text);
     let extra = app
         .post_with_token(
             &format!("{}/time", routes::contest_participants(cid)),

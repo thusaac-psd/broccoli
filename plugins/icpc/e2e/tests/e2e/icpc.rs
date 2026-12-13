@@ -2557,3 +2557,149 @@ async fn an_end_moved_later_during_the_freeze_keeps_the_board_frozen() {
         peer.text
     );
 }
+
+/// A cell's tries open to organizers, and, while the contest publishes its
+/// results, to a viewer who is no contestant (the external ranklist), signed
+/// in or not; never to a contestant. On a frozen board a try made in the
+/// freeze is pending, with no verdict, as its cell's "?" is; organizers see
+/// it judged and get each try's submission. The board says whether the
+/// viewer may open tries, and names each team's members.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cells_tries_open_to_organizers_and_the_external_ranklist_only() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_tries_admin", "password", "admin")
+        .await;
+    let alice = app
+        .create_authenticated_user("icpc_tries_a", "password")
+        .await;
+    let bob = app
+        .create_authenticated_user("icpc_tries_b", "password")
+        .await;
+    let outsider = app
+        .create_authenticated_user("icpc_tries_out", "password")
+        .await;
+    let problem_id = app.create_problem(&admin, "Tries").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app
+        .create_typed_contest(&admin, "Tries Contest", "icpc", true, true)
+        .await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    for user in [&alice, &bob] {
+        app.register_for_contest(contest_id, user).await;
+    }
+    let start = open_icpc_freeze_window(&app, contest_id, &admin).await;
+    let alice_id = user_id_by_username(&app, "icpc_tries_a").await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/{alice_id}/members"),
+            &json!({ "members": ["Ann", "Bo"] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    // A wrong try before the freeze (it opens 6 minutes in), a solve inside.
+    let wrong = seed_current_icpc_submission(
+        &app,
+        alice_id,
+        problem_id,
+        contest_id,
+        Verdict::WrongAnswer,
+        start + Duration::minutes(2),
+        1,
+    )
+    .await;
+    let solve = seed_current_icpc_submission(
+        &app,
+        alice_id,
+        problem_id,
+        contest_id,
+        Verdict::Accepted,
+        start + Duration::minutes(7),
+        1,
+    )
+    .await;
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let tries = format!("{base}/attempts/{alice_id}/A");
+
+    // Organizers: every try as judged, with its submission.
+    let res = app.get_with_token(&tries, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["members"], json!(["Ann", "Bo"]), "{}", res.text);
+    assert_eq!(res.body["frozen"], false, "{}", res.text);
+    assert_eq!(
+        res.body["attempts"],
+        json!([
+            { "minute": 2, "result": "rejected", "verdict": "WrongAnswer",
+              "counts": true, "submission_id": wrong },
+            { "minute": 7, "result": "accepted", "verdict": "Accepted",
+              "counts": true, "submission_id": solve },
+        ]),
+        "{}",
+        res.text
+    );
+    let board = app
+        .get_with_token(&format!("{base}/standings"), &admin)
+        .await;
+    assert_eq!(board.body["tries_shown"], true, "{}", board.text);
+
+    // Without an external ranklist, nobody else; a contestant never.
+    for token in [&alice, &bob, &outsider] {
+        let res = app.get_with_token(&tries, token).await;
+        assert!(res.status == 403 || res.status == 404, "{}", res.text);
+    }
+    let res = app.get_without_token(&tries).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    let board = app.get_with_token(&format!("{base}/standings"), &bob).await;
+    assert_eq!(board.body["tries_shown"], false, "{}", board.text);
+    let alice_row = board.body["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["user_id"] == alice_id)
+        .cloned()
+        .unwrap();
+    assert_eq!(alice_row["members"], json!(["Ann", "Bo"]), "{alice_row}");
+
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest_id}"),
+            &json!({ "public_results": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // The external ranklist: the frozen board's tries, the solve pending.
+    let frozen = json!([
+        { "minute": 2, "result": "rejected", "verdict": "WrongAnswer", "counts": true },
+        { "minute": 7, "result": "pending", "counts": false },
+    ]);
+    for res in [
+        app.get_without_token(&tries).await,
+        app.get_with_token(&tries, &outsider).await,
+    ] {
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["frozen"], true, "{}", res.text);
+        assert_eq!(res.body["attempts"], frozen, "{}", res.text);
+    }
+    let board = app.get_without_token(&format!("{base}/standings")).await;
+    assert_eq!(board.body["tries_shown"], true, "{}", board.text);
+
+    // A contestant still never, on the ranklist or their own board.
+    for token in [&alice, &bob] {
+        let res = app.get_with_token(&tries, token).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+        assert_eq!(res.body["code"], "icpc.TRIES_HIDDEN", "{}", res.text);
+    }
+    let board = app.get_with_token(&format!("{base}/standings"), &bob).await;
+    assert_eq!(board.body["tries_shown"], false, "{}", board.text);
+
+    // A team or problem not on the board.
+    let res = app
+        .get_with_token(&format!("{base}/attempts/{alice_id}/Z"), &admin)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    assert_eq!(res.body["code"], "icpc.NOT_ON_BOARD", "{}", res.text);
+}

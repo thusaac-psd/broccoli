@@ -48,6 +48,19 @@ shared = { max_age_ms = 2000 }
 # their search, and their own row (`pin`).
 list = { field = "rows", key = "user_id", search = ["username", "display_name"] }
 
+# Every try one team made on one problem, behind a cell of the board. The
+# handler opens it to organizers, and, while the contest publishes its
+# results (an onsite contest's external ranklist), to anyone who is not one
+# of its contestants, with a frozen board's tries still pending. A
+# contestant's board shows counts only.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/attempts/{user_id}/{label}"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_attempts"
+access = "spectator"
+
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/icpc/contests/{contest_id}/info"

@@ -31,6 +31,25 @@
 'icpc.export.penalty' = '罚时'
 'icpc.export.attempts' = '{label} 尝试次数'
 'icpc.export.time' = '{label} 用时（分钟）'
+'icpc.export.members' = '队员'
+
+# Team and its tries, opened from the board
+'icpc.team.members' = '队员'
+'icpc.team.noMembers' = '未登记队员'
+'icpc.team.rank' = '排名'
+'icpc.team.solved' = '通过'
+'icpc.team.penalty' = '罚时'
+'icpc.attempts.open' = '查看 {team} 在 {label} 题的提交'
+'icpc.attempts.title' = '{team} · {label} 题'
+'icpc.attempts.list' = '提交'
+'icpc.attempts.minute' = '{minute} 分钟'
+'icpc.attempts.pending' = '待定'
+'icpc.attempts.notCounted' = '不计入'
+'icpc.attempts.openSubmission' = '打开提交 {id}'
+'icpc.attempts.empty' = '暂无提交'
+'icpc.attempts.loading' = '正在加载提交…'
+'icpc.attempts.loadError' = '无法加载提交记录。'
+'icpc.attempts.frozenHint' = '已封榜：封榜后的提交在揭晓前显示为待定。'
 
 # IcpcContestInfo
 'icpc.contestInfo.loadFailed' = '无法加载本场比赛的 ICPC 规则。'
@@ -49,6 +68,8 @@
 'icpc.apiError.NO_TEST_CASES' = '该题暂无测试点，请联系工作人员。'
 'icpc.apiError.REVEAL_BEFORE_END' = '比赛结束后才能揭晓排行榜。'
 'icpc.apiError.NO_FREEZE_TO_REVEAL' = '本场比赛没有可揭晓的封榜。'
+'icpc.apiError.TRIES_HIDDEN' = '队伍的提交记录仅对组织者和公开榜单开放。'
+'icpc.apiError.NOT_ON_BOARD' = '该队伍或题目不在此榜单上。'
 'icpc.apiError.INVALID_PATH_PARAMETER' = '此链接无效。'
 'icpc.apiError.SIGN_IN_REQUIRED' = '请先登录。'
 

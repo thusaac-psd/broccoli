@@ -7,6 +7,7 @@ export interface ExportHeaders {
   rank: string;
   username: string;
   displayName: string;
+  members: string;
   solved: string;
   penalty: string;
   attempts: (label: string) => string;
@@ -28,6 +29,7 @@ export function exportLabel(
 
 /**
  * The standings as the export table: rank, username and display name apart,
+ * the team's members in one cell (separated by "; ", as a roster lists them),
  * problems solved and penalty minutes as numbers, then each problem's
  * attempts and solve time in minutes (empty while unsolved). A rank the
  * board withholds is empty.
@@ -42,6 +44,7 @@ export function standingsTable(
       headers.rank,
       headers.username,
       headers.displayName,
+      headers.members,
       headers.solved,
       headers.penalty,
       ...labels.flatMap((label) => [
@@ -53,6 +56,10 @@ export function standingsTable(
       entry.rank,
       entry.username,
       entry.display_name ?? null,
+      // The roster's separator, so the cell reads back as a roster's
+      // `members` column does: data, not a list for reading.
+      // eslint-disable-next-line no-restricted-syntax
+      entry.members?.join('; ') || null,
       entry.solved,
       entry.penalty,
       ...labels.flatMap((label) => {
