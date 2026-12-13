@@ -1,7 +1,12 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Checkbox, useConfirmDialog } from '@broccoli/web-sdk/ui';
-import { Loader2, RotateCcw } from 'lucide-react';
+import { GitCompareArrows, Loader2, RotateCcw } from 'lucide-react';
+import { useNavigate } from 'react-router';
 
+import {
+  comparePath,
+  orderPair,
+} from '@/features/submission/compare/compare-model';
 import type { BulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
 
 /** Turns bulk mode on and off; nothing for a viewer who may not rejudge. */
@@ -32,9 +37,19 @@ export function BulkRejudgeToggle({
   );
 }
 
-/** The selection tools and the rejudge action, while bulk mode is on. */
-export function BulkRejudgeBar({ bulk }: { bulk: BulkRejudge }) {
+/**
+ * The selection tools and the rejudge action, while bulk mode is on. Two
+ * selected rows can also be opened side by side.
+ */
+export function BulkRejudgeBar({
+  bulk,
+  contestId,
+}: {
+  bulk: BulkRejudge;
+  contestId?: number;
+}) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [confirm, confirmDialog] = useConfirmDialog();
   if (!bulk.active) return null;
   const count = bulk.selected.size;
@@ -65,6 +80,21 @@ export function BulkRejudgeBar({ bulk }: { bulk: BulkRejudge }) {
       >
         {t('submissions.selection.clear')}
       </Button>
+      {count === 2 && (
+        <Button
+          variant="outline"
+          className="h-8"
+          onClick={() => {
+            const [a, b] = orderPair(
+              ...([...bulk.selected] as [number, number]),
+            );
+            void navigate(comparePath(a, b, contestId));
+          }}
+        >
+          <GitCompareArrows className="mr-1 h-4 w-4" />
+          {t('submissionCompare.list.open')}
+        </Button>
+      )}
       <span className="text-xs text-muted-foreground tabular-nums">
         {t('submissions.selection.selectedCount', {
           count: bulk.selected.size,

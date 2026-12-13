@@ -12,12 +12,9 @@ const PAGES: { viewer: Viewer; path: string; fills?: boolean }[] = [
   { viewer: 'admin', path: '/contests/1/qa', fills: true },
   // No questions yet: the page says so, centred, with no panes.
   { viewer: 'contestant', path: '/contests/1/qa' },
-  {
-    viewer: 'admin',
-    path: '/contests/1/submissions/compare?a=1&b=2',
-    fills: true,
-  },
-  { viewer: 'admin', path: '/submissions/compare?a=1&b=2', fills: true },
+  // The diff is as tall as its code: a short compare page has no scrollbar.
+  { viewer: 'admin', path: '/contests/1/submissions/compare?a=1&b=2' },
+  { viewer: 'admin', path: '/submissions/compare?a=1&b=2' },
 ];
 
 for (const { viewer, path, fills } of PAGES) {
