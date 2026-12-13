@@ -1812,7 +1812,9 @@ signed main() {{
 }
 
 /// A contest's profile is fitted from its AI references, and the one
-/// contestant who writes like them is flagged with the habits behind it.
+/// contestant who writes like them is flagged with the habits behind it. A
+/// copy stripped of its comments and a comment in an assistant's voice are
+/// listed too.
 #[tokio::test]
 async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     let app = E2eTestApp::start(crate::common::stack()).await;
@@ -1834,17 +1836,43 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
 
+    // One contestant writes like the references. Another submits a program
+    // with its explanation and then the same code without it, and a third
+    // leaves in what an assistant said about a change.
+    let explained = format!(
+        "// Sort the edges by weight and join the two ends of each one in turn,\n\
+         // skipping an edge whose ends are already joined by an earlier one.\n{}",
+        native_program(3)
+    );
+    let narrated = format!(
+        "{}// Fixed: the answer is now printed as a long long\n",
+        native_program(5)
+    );
+    let mut commented_id = 0;
     for seed in 0..20 {
         let name = format!("habit{seed}");
         let token = app.create_authenticated_user(&name, "password").await;
         app.register_for_contest(contest_id, &token).await;
-        let code = if seed == 7 {
-            model_program(1000)
-        } else {
-            native_program(seed)
+        let code = match seed {
+            3 => explained.clone(),
+            5 => narrated.clone(),
+            7 => model_program(1000),
+            _ => native_program(seed),
         };
-        app.create_contest_submission(contest_id, problem_id, &token, "cpp", &code)
+        let id = app
+            .create_contest_submission(contest_id, problem_id, &token, "cpp", &code)
             .await;
+        if seed == 3 {
+            commented_id = id;
+            app.create_contest_submission(
+                contest_id,
+                problem_id,
+                &token,
+                "cpp",
+                &native_program(3),
+            )
+            .await;
+        }
     }
 
     // Before any reference there is no profile, and the list says why.
@@ -1878,11 +1906,31 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["profile"]["fitted"], true, "{}", res.text);
     assert_eq!(res.body["profile"]["model_programs"], 30);
-    assert_eq!(res.body["profile"]["field_programs"], 20);
+    assert_eq!(res.body["profile"]["field_programs"], 21);
     assert_eq!(res.body["flag_one_in"], 20);
-    let flagged = res.body["data"].as_array().unwrap();
-    assert_eq!(flagged.len(), 1, "{}", res.text);
-    assert_eq!(flagged[0]["username"], "habit7");
+    let rows = res.body["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 3, "{}", res.text);
+
+    // What a person can check by eye is listed first, whatever the score.
+    let by_name = |name: &str| {
+        rows.iter()
+            .position(|row| row["username"] == name)
+            .unwrap_or_else(|| panic!("{name} is not listed: {}", res.text))
+    };
+    assert_eq!(by_name("habit7"), 2, "{}", res.text);
+    let stripped = &rows[by_name("habit3")];
+    assert_eq!(stripped["stripped_from"], commented_id, "{}", res.text);
+    assert_eq!(stripped["note"], Value::Null);
+    let quoted = &rows[by_name("habit5")];
+    assert_eq!(
+        quoted["note"], "Fixed: the answer is now printed as a long long",
+        "{}",
+        res.text
+    );
+    assert_eq!(quoted["stripped_from"], Value::Null);
+
+    let flagged = &rows[2..];
+    assert_eq!(flagged[0]["note"], Value::Null);
     assert_eq!(flagged[0]["problems"], 1);
     assert_eq!(flagged[0]["versions"], 1);
     assert!(flagged[0]["score"].as_f64().unwrap() > 0.0);
@@ -1898,7 +1946,7 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
 
     // The filters narrow the list, and a contestant never reaches it.
     let res = app
-        .get_with_token(&url("habits?search=habit3"), &admin)
+        .get_with_token(&url("habits?search=habit4"), &admin)
         .await;
     assert_eq!(res.body["pagination"]["total"], 0, "{}", res.text);
     let contestant = app.create_authenticated_user("outsider", "password").await;

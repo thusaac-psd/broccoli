@@ -177,8 +177,12 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (pass_id, reference_id)
     )
     "#,
-    // The coding habits a pass read: of each reference, and of every
-    // submission long enough to weigh, as the bits of `engine::habits`.
+    // What a pass read in each program: the coding habits of each reference,
+    // and of every submission long enough to weigh, as the bits of
+    // `engine::habits`. A submission also keeps a hash of its code without
+    // comments and how much its comments say, which together show a copy
+    // resubmitted with its comments stripped, and any comment an assistant
+    // wrote to the person it answered.
     "ALTER TABLE dolos_pass_reference ADD COLUMN IF NOT EXISTS habits BIGINT",
     r#"
     CREATE TABLE IF NOT EXISTS dolos_pass_habit (
@@ -188,6 +192,9 @@ const STATEMENTS: &[&str] = &[
         submission_id INTEGER NOT NULL,
         user_id       INTEGER NOT NULL,
         habits        BIGINT  NOT NULL,
+        code_hash     BIGINT  NOT NULL,
+        comment_chars INTEGER NOT NULL,
+        note          TEXT,
         PRIMARY KEY (pass_id, submission_id)
     )
     "#,

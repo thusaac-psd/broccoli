@@ -108,14 +108,19 @@ export function HabitsTable({
         header: t('dolos.habits.col.score'),
         cell: ({ row }) => (
           <span className="tabular-nums text-sm">
-            {row.original.score.toFixed(1)}
+            {row.original.score?.toFixed(1)}
           </span>
         ),
       },
       {
         id: 'reasons',
         header: t('dolos.habits.col.reasons'),
-        cell: ({ row }) => <Reasons reasons={row.original.reasons} />,
+        cell: ({ row }) => (
+          <div className="flex min-w-56 max-w-xl flex-col items-start gap-1">
+            <Direct contestId={contestId} flagged={row.original} />
+            <Reasons reasons={row.original.reasons} />
+          </div>
+        ),
       },
       {
         id: 'reference',
@@ -190,6 +195,13 @@ export function HabitsTable({
               field: profile.field_programs,
               oneIn: page?.flag_one_in ?? 0,
             })}
+        {profile &&
+          !profile.fitted &&
+          ' ' +
+            t('dolos.habits.needReferences', {
+              needed: profile.needed_programs,
+              count: profile.model_programs,
+            })}
       </p>
       <DataTable<FlaggedHabits>
         {...table.controls}
@@ -199,14 +211,7 @@ export function HabitsTable({
         searchable
         searchPlaceholder={t('dolos.matches.search')}
         defaultPerPage={PER_PAGE}
-        emptyMessage={
-          profile && !profile.fitted
-            ? t('dolos.habits.needReferences', {
-                needed: profile.needed_programs,
-                count: profile.model_programs,
-              })
-            : t('dolos.habits.empty')
-        }
+        emptyMessage={t('dolos.habits.empty')}
         toolbar={toolbar}
       />
       <ReferenceCompareDialog
@@ -219,11 +224,56 @@ export function HabitsTable({
   );
 }
 
+/**
+ * What a person can check by eye in a flagged submission: a comment an
+ * assistant wrote to the person it answered, and the earlier copy whose
+ * comments this one is stripped of.
+ */
+function Direct({
+  contestId,
+  flagged,
+}: {
+  contestId: number;
+  flagged: FlaggedHabits;
+}) {
+  const { t } = useTranslation();
+  const { note, stripped_from: strippedFrom } = flagged;
+  if (note == null && strippedFrom == null) return null;
+  return (
+    <ul className="flex flex-col items-start gap-1 text-xs">
+      {note != null && (
+        <li className="flex max-w-full flex-col gap-0.5">
+          <span className="font-medium text-destructive">
+            {t('dolos.habits.note')}
+          </span>
+          <q
+            className="line-clamp-2 break-words font-mono text-muted-foreground"
+            title={note}
+          >
+            {note}
+          </q>
+        </li>
+      )}
+      {strippedFrom != null && (
+        <li className="font-medium text-destructive">
+          {t('dolos.habits.stripped')}{' '}
+          <Link
+            className="font-normal text-primary hover:underline"
+            to={submissionPath(contestId, strippedFrom)}
+          >
+            {t('dolos.analysis.version', { id: strippedFrom })}
+          </Link>
+        </li>
+      )}
+    </ul>
+  );
+}
+
 /** The habits behind a flag, as chips: shown ones, then absent ones. */
 function Reasons({ reasons }: { reasons: HabitReason[] }) {
   const { t } = useTranslation();
   return (
-    <ul className="flex min-w-56 max-w-xl flex-wrap gap-1">
+    <ul className="flex flex-wrap gap-1">
       {reasons.map((reason) => {
         const habit = t(`dolos.habit.${reason.habit}`);
         return (

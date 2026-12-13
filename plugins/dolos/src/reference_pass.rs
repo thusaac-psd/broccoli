@@ -16,7 +16,7 @@ use crate::engine::{
     Document, Fragment, Grammar, Options,
     analyze::fragments,
     coverage::{Counts, Coverage},
-    habits::{WEIGHED_CHARS, habits},
+    habits::{WEIGHED_CHARS, read},
 };
 use crate::jobs::{SubmissionRow, joined_source};
 
@@ -99,21 +99,27 @@ struct Prepared {
     counts: Counts,
 }
 
-/// The habits of one program long enough to weigh.
+/// What one program long enough to weigh shows.
 #[derive(Serialize)]
 struct Shown {
     /// The submission or the reference.
     id: i64,
     user_id: i32,
     habits: u64,
+    code_hash: i64,
+    comment_chars: i32,
+    note: Option<String>,
 }
 
 fn shown(id: i64, user_id: i32, grammar: Grammar, source: &str) -> Option<Shown> {
-    let (habits, chars) = habits(grammar, source)?;
-    (chars >= WEIGHED_CHARS).then(|| Shown {
+    let reading = read(grammar, source)?;
+    (reading.chars >= WEIGHED_CHARS).then(|| Shown {
         id,
         user_id,
-        habits: habits.bits(),
+        habits: reading.habits.bits(),
+        code_hash: i64::from_ne_bytes(reading.code_hash.to_ne_bytes()),
+        comment_chars: i32::try_from(reading.comment_chars).unwrap_or(i32::MAX),
+        note: reading.note,
     })
 }
 
@@ -376,9 +382,11 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     for chunk in submission_habits.chunks(256) {
         tx.execute_with_args(
             "INSERT INTO dolos_pass_habit (pass_id, contest_id, problem_id, submission_id, \
-               user_id, habits) \
-             SELECT $1, $2, $3, x.id, x.user_id, x.habits \
-             FROM jsonb_to_recordset($4::jsonb) AS x(id int, user_id int, habits bigint) \
+               user_id, habits, code_hash, comment_chars, note) \
+             SELECT $1, $2, $3, x.id, x.user_id, x.habits, x.code_hash, x.comment_chars, \
+               x.note \
+             FROM jsonb_to_recordset($4::jsonb) AS x(id int, user_id int, habits bigint, \
+               code_hash bigint, comment_chars int, note text) \
              ON CONFLICT (pass_id, submission_id) DO NOTHING",
             &[
                 json!(pass.id),

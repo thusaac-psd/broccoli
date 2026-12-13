@@ -4,13 +4,19 @@
 //! AI references against its own submissions. A submission is flagged when
 //! its score is among the highest of the contest, one in a configured number.
 //! The profile is a reason to read a contestant's code, never a finding.
+//!
+//! Two things a pass reads are listed whatever the score, because a person
+//! can check them by eye: a comment an assistant wrote to the person it
+//! answered, and a copy resubmitted with its comments stripped.
 
 use broccoli_server_sdk::db::Params;
 use broccoli_server_sdk::{Host, Transaction, error::SdkError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::engine::habits::{FIT_PROGRAMS, Habit, Habits, Profile, Tally};
+use crate::engine::habits::{
+    FIT_PROGRAMS, Habit, Habits, Profile, STRIP_CHARS, STRIP_KEEPS_ONE_IN, Tally,
+};
 use crate::store::like_pattern;
 
 /// The reasons listed with a flagged submission.
@@ -194,7 +200,9 @@ struct FlaggedRow {
     display_name: Option<String>,
     submission_id: i32,
     habits: i64,
-    score: f64,
+    score: Option<f64>,
+    note: Option<String>,
+    stripped_from: Option<i32>,
     versions: i64,
     problems: i64,
     match_id: Option<i64>,
@@ -219,7 +227,13 @@ pub struct Flagged {
     pub username: String,
     pub display_name: Option<String>,
     pub submission_id: i32,
-    pub score: f64,
+    /// The submission's score under the contest's profile, when it has one.
+    pub score: Option<f64>,
+    /// A comment in it that an assistant wrote to the person it answered.
+    pub note: Option<String>,
+    /// The contestant's earlier submission with the same code, whose
+    /// comments this one is stripped of.
+    pub stripped_from: Option<i32>,
     /// The contestant's flagged versions on this problem.
     pub versions: i64,
     /// The problems this contestant is flagged on, within the list's filters.
@@ -231,16 +245,19 @@ pub struct Flagged {
 }
 
 /// The flagged submissions under the list's filters: one in `one_in` of the
-/// contest's weighed submissions, the highest scores first, kept as each
-/// contestant's best per problem.
+/// contest's weighed submissions, the highest scores first, and every one
+/// with a note or stripped comments, kept as each contestant's best per
+/// problem. Without a profile only the latter are flagged.
 fn flagged_sql(
     p: &mut Params,
-    profile: &Profile,
+    profile: Option<&Profile>,
     contest: i32,
     one_in: u32,
     q: &HabitQuery,
 ) -> String {
-    let score = score_sql(profile, "h.habits");
+    let score = profile.map_or("NULL::float8".to_string(), |profile| {
+        score_sql(profile, "h.habits")
+    });
     let contest_arg = p.bind(contest);
     let one_in = p.bind(i64::from(one_in.max(1)));
     let mut clauses = vec!["true".to_string()];
@@ -259,22 +276,32 @@ fn flagged_sql(
     }
     format!(
         "WITH scored AS (
-           SELECT h.problem_id, h.user_id, h.submission_id, h.habits, {score} AS score
+           SELECT h.problem_id, h.user_id, h.submission_id, h.habits, h.note,
+             {score} AS score,
+             (SELECT min(e.submission_id) FROM dolos_pass_habit e
+              WHERE e.pass_id = h.pass_id AND e.user_id = h.user_id
+                AND e.submission_id < h.submission_id AND e.code_hash = h.code_hash
+                AND e.comment_chars >= {STRIP_CHARS}
+                AND h.comment_chars * {STRIP_KEEPS_ONE_IN} <= e.comment_chars) AS stripped_from
            FROM {FIELD} WHERE h.contest_id = {contest_arg}),
          placed AS (
-           SELECT s.*, row_number() OVER (ORDER BY s.score DESC, s.submission_id) AS place,
+           SELECT s.*, (s.note IS NOT NULL OR s.stripped_from IS NOT NULL) AS direct,
+             row_number() OVER (ORDER BY s.score DESC NULLS LAST, s.submission_id) AS place,
              count(*) OVER () AS weighed
            FROM scored s),
          best AS (
            SELECT DISTINCT ON (user_id, problem_id) problem_id, user_id, submission_id, habits,
-             score, count(*) OVER (PARTITION BY user_id, problem_id) AS versions
-           FROM placed WHERE place <= weighed / {one_in}
-           ORDER BY user_id, problem_id, score DESC, submission_id),
+             score, note, stripped_from, direct,
+             count(*) OVER (PARTITION BY user_id, problem_id) AS versions
+           FROM placed
+           WHERE direct OR (score IS NOT NULL AND place <= weighed / {one_in})
+           ORDER BY user_id, problem_id, direct DESC, score DESC NULLS LAST, submission_id),
          listed AS (
            SELECT b.*, cp.label, p.title, u.username, u.display_name,
              m.id AS match_id, m.similarity AS reference_similarity,
              count(*) OVER (PARTITION BY b.user_id) AS problems,
-             max(b.score) OVER (PARTITION BY b.user_id) AS top
+             max(b.score) OVER (PARTITION BY b.user_id) AS top,
+             bool_or(b.direct) OVER (PARTITION BY b.user_id) AS quotable
            FROM best b
            JOIN \"user\" u ON u.id = b.user_id
            LEFT JOIN contest_problem cp
@@ -287,20 +314,22 @@ fn flagged_sql(
     )
 }
 
-/// A page of flagged submissions and the total: contestants flagged on the
-/// most problems first, then by their highest score. `None` while the contest
-/// has no profile, with why.
+/// A page of flagged submissions and the total: contestants with a note or
+/// stripped comments first, then those flagged on the most problems, then by
+/// their highest score.
 pub fn list(
     host: &Host,
     contest: i32,
     one_in: u32,
     q: &HabitQuery,
 ) -> Result<(Vec<Flagged>, i64, ProfileStatus), SdkError> {
-    let Some((profile, status)) = stored(host, contest)? else {
-        return Ok((Vec::new(), 0, unfitted(host, contest)?));
+    let (profile, status) = match stored(host, contest)? {
+        Some((profile, status)) => (Some(profile), status),
+        None => (None, unfitted(host, contest)?),
     };
+    let profile = profile.as_ref();
     let mut pc = Params::new();
-    let cte = flagged_sql(&mut pc, &profile, contest, one_in, q);
+    let cte = flagged_sql(&mut pc, profile, contest, one_in, q);
     let total = host
         .db
         .query_one_with_args::<CountRow>(
@@ -310,15 +339,16 @@ pub fn list(
         .map_or(0, |r| r.count);
 
     let mut pp = Params::new();
-    let cte = flagged_sql(&mut pp, &profile, contest, one_in, q);
+    let cte = flagged_sql(&mut pp, profile, contest, one_in, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let rows: Vec<FlaggedRow> = host.db.query_with_args(
         &format!(
             "{cte} SELECT problem_id, label, title, user_id, username, display_name, \
-               submission_id, habits, score, versions, problems, match_id, \
-               reference_similarity \
-             FROM listed ORDER BY problems DESC, top DESC, user_id, score DESC, problem_id \
+               submission_id, habits, score, note, stripped_from, versions, problems, \
+               match_id, reference_similarity \
+             FROM listed ORDER BY quotable DESC, problems DESC, top DESC NULLS LAST, user_id, \
+               direct DESC, score DESC NULLS LAST, problem_id \
              LIMIT {} OFFSET {}",
             pp.bind(per_page),
             pp.bind(offset),
@@ -338,18 +368,22 @@ pub fn list(
                 display_name: row.display_name,
                 submission_id: row.submission_id,
                 score: row.score,
+                note: row.note,
+                stripped_from: row.stripped_from,
                 versions: row.versions,
                 problems: row.problems,
                 match_id: row.match_id,
                 reference_similarity: row.reference_similarity,
-                reasons: profile
-                    .reasons(habits, REASONS)
-                    .into_iter()
-                    .map(|(habit, shown, _)| Reason {
-                        habit: habit.as_str(),
-                        shown,
-                    })
-                    .collect(),
+                reasons: profile.map_or_else(Vec::new, |profile| {
+                    profile
+                        .reasons(habits, REASONS)
+                        .into_iter()
+                        .map(|(habit, shown, _)| Reason {
+                            habit: habit.as_str(),
+                            shown,
+                        })
+                        .collect()
+                }),
             }
         })
         .collect();

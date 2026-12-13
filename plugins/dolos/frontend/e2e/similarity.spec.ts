@@ -200,6 +200,14 @@ test('AI habits list the habits behind each flag and open the AI match', async (
   await expect(
     row.getByRole('link', { name: '2 problems flagged' }),
   ).toHaveAttribute('href', '/contests/1/similarity?tab=habits&user=8');
+  const quoted = panel.getByRole('row', { name: /heidi · Submission #31/ });
+  await expect(quoted).toContainText('Assistant comment');
+  await expect(quoted).toContainText(
+    'Fixed: the prefix sums now start at index one, as requested',
+  );
+  await expect(
+    quoted.getByRole('link', { name: 'Submission #29' }),
+  ).toHaveAttribute('href', /\/submissions\/29$/);
   await row.getByRole('button', { name: 'Compare' }).click();
   await expect(
     page

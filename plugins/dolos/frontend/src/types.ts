@@ -224,7 +224,12 @@ export interface FlaggedHabits {
   username: string;
   display_name: string | null;
   submission_id: number;
-  score: number;
+  /** Absent while the contest has no profile. */
+  score: number | null;
+  /** A comment an assistant wrote to the person it answered. */
+  note: string | null;
+  /** The earlier submission with the same code and its comments. */
+  stripped_from: number | null;
   versions: number;
   problems: number;
   match_id: number | null;

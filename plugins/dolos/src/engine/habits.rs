@@ -445,14 +445,98 @@ fn han(comment: &str) -> bool {
         >= 4
 }
 
+/// Phrasing an assistant uses to narrate an answer or a change to it, in the
+/// lower case comments are compared in.
+const NOTE_PHRASES: [&str; 24] = [
+    "修复",
+    "修正",
+    "改成了",
+    "改为了",
+    "修改后",
+    "优化后",
+    "更新后",
+    "原代码",
+    "原来的代码",
+    "你的代码",
+    "根据题意",
+    "以下是",
+    "完整代码",
+    "fixed:",
+    "fix:",
+    "the fix",
+    "changed to",
+    "changed from",
+    "updated to",
+    "your code",
+    "original code",
+    "as requested",
+    "here is the",
+    "here's the",
+];
+/// What a template's placeholder comment says, which is addressed to the
+/// contestant and not by an assistant.
+const PLACEHOLDER: &str = "code her";
+/// The longest quote kept of a note.
+const NOTE_CHARS: usize = 200;
+
+/// The first comment that reads as an assistant talking to the person it
+/// answers, trimmed to a quotable length.
+fn assistant_note(comments: &[Comment]) -> Option<String> {
+    comments.iter().find_map(|comment| {
+        let text = comment.text.to_lowercase();
+        if text.contains(PLACEHOLDER) {
+            return None;
+        }
+        NOTE_PHRASES
+            .iter()
+            .any(|phrase| text.contains(phrase))
+            .then(|| comment.text.trim().chars().take(NOTE_CHARS).collect())
+    })
+}
+
+/// A hash of the code that stays the same across builds and machines.
+fn stable_hash(code: impl Iterator<Item = char>) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut bytes = [0; 4];
+    for c in code {
+        for byte in c.encode_utf8(&mut bytes).bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
+/// What one program shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub habits: Habits,
+    /// The code it holds, without whitespace or comments.
+    pub chars: usize,
+    /// A hash of that code: equal for two programs that differ only in
+    /// comments and spacing.
+    pub code_hash: u64,
+    /// The text its comments hold.
+    pub comment_chars: usize,
+    /// A comment written by an assistant to the person it answers.
+    pub note: Option<String>,
+}
+
 /// The habits `source` shows and how much code it holds, or `None` for a
 /// language the habits are not defined for.
 pub fn habits(grammar: Grammar, source: &str) -> Option<(Habits, usize)> {
+    read(grammar, source).map(|reading| (reading.habits, reading.chars))
+}
+
+/// Reads `source`, or `None` for a language the habits are not defined for.
+pub fn read(grammar: Grammar, source: &str) -> Option<Reading> {
     if grammar != Grammar::Cpp {
         return None;
     }
     let (code, comments) = split(grammar, source);
     let chars = code.chars().filter(|c| !c.is_whitespace()).count();
+    let code_hash = stable_hash(code.chars().filter(|c| !c.is_whitespace()));
+    let comment_chars = comments.iter().map(|c| c.text.trim().chars().count()).sum();
+    let note = assistant_note(&comments);
     let tokens = lex(&code);
     let t = tokens.as_slice();
     let mut shown = Habits::default();
@@ -509,8 +593,20 @@ pub fn habits(grammar: Grammar, source: &str) -> Option<(Habits, usize)> {
         any(t, &["mt19937", "mt19937_64", "chrono", "srand"]),
     );
     shown.set(Habit::OwnNamespace, own_namespace(t));
-    Some((shown, chars))
+    Some(Reading {
+        habits: shown,
+        chars,
+        code_hash,
+        comment_chars,
+        note,
+    })
 }
+
+/// A copy keeps at most one part in this many of the comment text it is
+/// stripped of.
+pub const STRIP_KEEPS_ONE_IN: usize = 5;
+/// Comment text shorter than this is too little to call its removal a strip.
+pub const STRIP_CHARS: usize = 80;
 
 /// How many of a set of programs show each habit, in the order of
 /// [`Habit::ALL`].
@@ -791,6 +887,35 @@ int main() {
         let scores: Vec<f64> = (0..1000).map(f64::from).collect();
         assert_eq!(flag_line(&scores, 0.005), Some(995.0));
         assert_eq!(flag_line(&scores[..100], 0.005), None);
+    }
+
+    #[test]
+    fn an_assistant_note_is_quoted_and_a_template_placeholder_is_not() {
+        let note = read(
+            Grammar::Cpp,
+            "int main() {\n  // Fixed: the loop now starts at one\n  return 0;\n}\n",
+        )
+        .unwrap()
+        .note;
+        assert_eq!(note.as_deref(), Some("Fixed: the loop now starts at one"));
+        for placeholder in ["// fill your code here", "/* Your code her */"] {
+            let source = format!("int main() {{\n  {placeholder}\n  return 0;\n}}\n");
+            assert_eq!(read(Grammar::Cpp, &source).unwrap().note, None);
+        }
+    }
+
+    #[test]
+    fn a_copy_without_its_comments_keeps_the_code_hash() {
+        let commented = "// reads the count\nint main() {\n  int n; /* count */\n  return n;\n}\n";
+        let bare = "int main(){int n;return n;}";
+        let (with, without) = (
+            read(Grammar::Cpp, commented).unwrap(),
+            read(Grammar::Cpp, bare).unwrap(),
+        );
+        assert_eq!(with.code_hash, without.code_hash);
+        assert_eq!((with.comment_chars, without.comment_chars), (20, 0));
+        let changed = read(Grammar::Cpp, "int main(){int m;return m;}").unwrap();
+        assert_ne!(changed.code_hash, without.code_hash);
     }
 
     #[test]
