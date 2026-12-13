@@ -184,7 +184,12 @@ pub fn fingerprints(tokens: &[Token], kgram: usize, window: usize) -> Vec<Finger
 
 impl Document {
     pub fn parse(user_id: i32, grammar: Grammar, source: &str, opts: &Options) -> Self {
-        let tokens = super::tokenize(grammar, source);
+        // A C or C++ program is compared with its own macros expanded, so a
+        // copy cannot hide behind `#define`. The expansion keeps every line.
+        let tokens = match grammar {
+            Grammar::Cpp => super::tokenize(grammar, &super::expand::expand_macros(source)),
+            _ => super::tokenize(grammar, source),
+        };
         Self {
             user_id,
             grammar,
