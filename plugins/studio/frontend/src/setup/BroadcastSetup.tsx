@@ -46,6 +46,7 @@ import { shotName } from '../ShotFrame.tsx';
 import {
   CHECK_SOURCE,
   consoleAddress,
+  DOCK_SOURCES,
   dockAddress,
   isLoopback,
   mcAddress,
@@ -331,7 +332,9 @@ function MadeKeyDialog({
     check: true,
   });
   const mcUrl = mcAddress(origin, contestId, made.key);
-  const dockUrl = dockAddress(origin, contestId, made.key);
+  const [mainDock, backupDock] = DOCK_SOURCES;
+  const mainDockUrl = dockAddress(origin, contestId, made.key, mainDock);
+  const backupDockUrl = dockAddress(origin, contestId, made.key, backupDock);
 
   const download = () => {
     const collection = sceneCollection({
@@ -399,7 +402,14 @@ function MadeKeyDialog({
             <Address label={t('studio.setup.made.backup')} value={backupUrl} />
             <Address label={t('studio.setup.made.check')} value={checkUrl} />
             <div className="flex flex-col gap-1">
-              <Address label={t('studio.setup.made.dock')} value={dockUrl} />
+              <Address
+                label={t('studio.setup.made.dockMain')}
+                value={mainDockUrl}
+              />
+              <Address
+                label={t('studio.setup.made.dockBackup')}
+                value={backupDockUrl}
+              />
               <p className="text-xs text-muted-foreground">
                 {t('studio.setup.made.dockHint')}
               </p>
