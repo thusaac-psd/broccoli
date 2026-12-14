@@ -23,8 +23,7 @@ use tracing::instrument;
 // requires perm::CONTEST_MANAGE too and reads the sources of contests not
 // yet ended, with each key's label, never a key. Pinned by
 // tests/integration/broadcast_source.rs.
-use crate::entity::contest;
-use crate::entity::{broadcast_key as key_entity, broadcast_source};
+use crate::entity::{broadcast_key as key_entity, broadcast_source, contest};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::{Authorized, ContestManage};
 use crate::extractors::json::AppJson;
