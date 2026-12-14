@@ -1,0 +1,280 @@
+// Suggested moments: what is worth cutting to now, read from the public board
+// and run feeds alone, so a suggestion never names a result the public cannot
+// see. Kept apart from React so it unit-tests; the director's console ranks
+// them for a cut and the MC's tablet lists them as talking points.
+import type { BoardFeed, BoardRow, RunFeed, Shot } from '../feed/types.ts';
+
+export type MomentKind =
+  | 'first-solve'
+  | 'new-leader'
+  | 'freeze-soon'
+  | 'about-to-pass'
+  | 'many-tries';
+
+/** One suggestion: what happened, who it is about, and the shot for it. */
+export interface Moment {
+  /** Stable while the moment lasts, so a list keeps its rows. */
+  id: string;
+  kind: MomentKind;
+  /** How much it is worth a cut; higher first. */
+  weight: number;
+  /** The team it is about, as the board names it. */
+  team?: { userId: number; name: string; rank?: number };
+  /** The problem it is about. */
+  problem?: string;
+  /** first-solve: when, in contest seconds. */
+  atSeconds?: number;
+  /** many-tries: how many rejected runs; about-to-pass: whom it passes. */
+  tries?: number;
+  passes?: string;
+  /** freeze-soon: whole minutes until the board holds results back. */
+  minutes?: number;
+  shot: Shot;
+}
+
+/** How long a first solve or a new leader stays worth a cut. */
+export const FRESH_SECONDS = 10 * 60;
+/** How far ahead the freeze is announced. */
+export const FREEZE_AHEAD_SECONDS = 5 * 60;
+/** Tries on one problem that make a story. */
+export const MANY_TRIES = 3;
+/** Teams of each kind that a busy board may suggest at once. */
+export const PER_KIND = 3;
+/** Ranks that count as the top of the board. */
+const TOP_RANKS = 10;
+
+const WEIGHT: Record<MomentKind, number> = {
+  'first-solve': 100,
+  'new-leader': 90,
+  'freeze-soon': 85,
+  'about-to-pass': 60,
+  'many-tries': 40,
+};
+
+const teamOf = (row: BoardRow) => ({
+  userId: row.user_id,
+  name: row.display_name,
+  rank: row.rank,
+});
+
+const top = (row: BoardRow) =>
+  row.rank !== undefined && row.rank <= TOP_RANKS ? 1 : 0;
+
+/** Rows that rank: a disqualified team is no story. */
+const ranked = (board: BoardFeed) =>
+  board.rows.filter((row) => !row.disqualified);
+
+/**
+ * First solves the run feed has judged in the last `FRESH_SECONDS` of
+ * contest time, newest first: one per problem.
+ */
+export function firstSolves(
+  runs: RunFeed | null,
+  elapsedSeconds: number,
+): Moment[] {
+  if (!runs) return [];
+  const seen = new Set<string>();
+  return runs.runs
+    .filter(
+      (run) =>
+        run.first_solve &&
+        run.accepted &&
+        !run.disqualified &&
+        elapsedSeconds - run.contest_seconds <= FRESH_SECONDS,
+    )
+    .sort((a, b) => b.contest_seconds - a.contest_seconds)
+    .filter((run) => !seen.has(run.label) && seen.add(run.label))
+    .map((run) => ({
+      id: `first-solve:${run.label}`,
+      kind: 'first-solve' as const,
+      // Newer first solves first, by a point a minute.
+      weight:
+        WEIGHT['first-solve'] -
+        Math.floor((elapsedSeconds - run.contest_seconds) / 60),
+      team: { userId: run.user_id, name: run.display_name },
+      problem: run.label,
+      atSeconds: run.contest_seconds,
+      shot: { scene: 'first-solve', params: { problem: run.label } },
+    }));
+}
+
+/**
+ * Teams with `MANY_TRIES` or more rejected runs on a problem they have not
+ * solved: the top of the board first, then a run still being judged, then
+ * the most tries. At most `PER_KIND`, one problem each.
+ */
+export function manyTries(board: BoardFeed): Moment[] {
+  const found: Moment[] = [];
+  for (const row of ranked(board)) {
+    let story: { label: string; tries: number; pending: boolean } | null = null;
+    for (const [j, cell] of row.cells.entries()) {
+      const tries = cell.rejected ?? 0;
+      const label = board.problems[j]?.label;
+      if (cell.status === 'solved' || tries < MANY_TRIES || !label) continue;
+      const pending = (cell.pending ?? 0) > 0;
+      if (
+        !story ||
+        Number(pending) > Number(story.pending) ||
+        (pending === story.pending && tries > story.tries)
+      ) {
+        story = { label, tries, pending };
+      }
+    }
+    if (!story) continue;
+    found.push({
+      id: `many-tries:${row.user_id}:${story.label}`,
+      kind: 'many-tries',
+      weight:
+        WEIGHT['many-tries'] +
+        top(row) * 15 +
+        (story.pending ? 10 : 0) +
+        Math.min(story.tries, 10),
+      team: teamOf(row),
+      problem: story.label,
+      tries: story.tries,
+      shot: { scene: 'team', params: { team: row.user_id } },
+    });
+  }
+  return found.sort((a, b) => b.weight - a.weight).slice(0, PER_KIND);
+}
+
+/**
+ * Teams with a run being judged that, accepted, solve more than the team
+ * just above them, which solves as many: the top of the board first. A
+ * board that counts no solved problems (scores only) suggests none.
+ */
+export function aboutToPass(board: BoardFeed): Moment[] {
+  const rows = ranked(board);
+  const found: Moment[] = [];
+  rows.forEach((row, i) => {
+    const above = rows[i - 1];
+    if (!above || row.solved === undefined || above.solved === undefined) {
+      return;
+    }
+    if (row.solved !== above.solved) return;
+    const j = row.cells.findIndex(
+      (cell) => cell.status !== 'solved' && (cell.pending ?? 0) > 0,
+    );
+    const label = board.problems[j]?.label;
+    if (j < 0 || !label) return;
+    found.push({
+      id: `about-to-pass:${row.user_id}`,
+      kind: 'about-to-pass',
+      weight: WEIGHT['about-to-pass'] + top(row) * 20,
+      team: teamOf(row),
+      problem: label,
+      passes: above.display_name,
+      shot: { scene: 'team', params: { team: row.user_id } },
+    });
+  });
+  return found.sort((a, b) => b.weight - a.weight).slice(0, PER_KIND);
+}
+
+/** The freeze, while it is no more than `FREEZE_AHEAD_SECONDS` away. */
+export function freezeSoon(
+  board: BoardFeed,
+  elapsedSeconds: number,
+): Moment | null {
+  const at = board.holds_from_seconds;
+  if (at === undefined || board.held_back) return null;
+  const left = at - elapsedSeconds;
+  if (left <= 0 || left > FREEZE_AHEAD_SECONDS) return null;
+  return {
+    id: 'freeze-soon',
+    kind: 'freeze-soon',
+    weight: WEIGHT['freeze-soon'],
+    minutes: Math.ceil(left / 60),
+    shot: { scene: 'board', params: {} },
+  };
+}
+
+/** The team on top of the board, if one team alone is. */
+export function leaderOf(board: BoardFeed | null): BoardRow | null {
+  if (!board) return null;
+  const rows = ranked(board);
+  const first = rows[0];
+  if (!first || first.rank !== 1) return null;
+  return rows[1]?.rank === 1 ? null : first;
+}
+
+/** A leader the page saw take the top, and when. */
+export interface LeaderChange {
+  userId: number;
+  name: string;
+  atSeconds: number;
+}
+
+/**
+ * The leader change to remember after reading `board` at `elapsedSeconds`:
+ * `last` is the leader the page saw before (`undefined` before its first
+ * read, so the leader it opens on is no news), `change` the change it
+ * remembers.
+ */
+export function nextLeader(
+  last: number | null | undefined,
+  change: LeaderChange | null,
+  board: BoardFeed,
+  elapsedSeconds: number,
+): { last: number | null; change: LeaderChange | null } {
+  const leader = leaderOf(board);
+  const now = leader?.user_id ?? null;
+  if (last === undefined || now === last || leader === null) {
+    return { last: now, change };
+  }
+  return {
+    last: now,
+    change: {
+      userId: leader.user_id,
+      name: leader.display_name,
+      atSeconds: elapsedSeconds,
+    },
+  };
+}
+
+/**
+ * Every moment worth a cut now, best first: the stories the board and runs
+ * tell, and a leader change the page saw while it lasts.
+ */
+export function moments({
+  board,
+  runs,
+  elapsedSeconds,
+  leaderChange,
+}: {
+  board: BoardFeed | null;
+  runs: RunFeed | null;
+  elapsedSeconds: number;
+  leaderChange: LeaderChange | null;
+}): Moment[] {
+  const found: Moment[] = [...firstSolves(runs, elapsedSeconds)];
+  if (
+    leaderChange &&
+    elapsedSeconds - leaderChange.atSeconds <= FRESH_SECONDS &&
+    leaderOf(board)?.user_id === leaderChange.userId
+  ) {
+    found.push({
+      id: `new-leader:${leaderChange.userId}`,
+      kind: 'new-leader',
+      weight: WEIGHT['new-leader'],
+      team: { userId: leaderChange.userId, name: leaderChange.name, rank: 1 },
+      atSeconds: leaderChange.atSeconds,
+      shot: { scene: 'team', params: { team: leaderChange.userId } },
+    });
+  }
+  if (board) {
+    const freeze = freezeSoon(board, elapsedSeconds);
+    if (freeze) found.push(freeze);
+    found.push(...aboutToPass(board), ...manyTries(board));
+  }
+  // A team in two stories keeps its better one.
+  const teams = new Set<number>();
+  return found
+    .sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id))
+    .filter((moment) => {
+      const team = moment.team?.userId;
+      if (team === undefined || moment.kind === 'first-solve') return true;
+      if (teams.has(team)) return false;
+      teams.add(team);
+      return true;
+    });
+}

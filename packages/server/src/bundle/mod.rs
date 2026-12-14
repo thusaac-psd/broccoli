@@ -682,7 +682,7 @@ fn append<W: Write>(
 }
 
 /// Every blob the bundle's table rows reference: test case bodies,
-/// problem and contest attachments and additional files. The hashes plugin config holds come
+/// problem and contest attachments, additional files and team pictures. The hashes plugin config holds come
 /// from the configs as the bundle writes them ([`withhold_secrets`]), so a
 /// withheld secret is never read as one.
 async fn referenced_blobs(
@@ -698,7 +698,9 @@ async fn referenced_blobs(
     );
     if let Some(c) = scope.contest {
         sql.push_str(&format!(
-            " UNION SELECT content_hash FROM contest_attachment WHERE contest_id = {c}"
+            " UNION SELECT content_hash FROM contest_attachment WHERE contest_id = {c} \
+             UNION SELECT logo_hash FROM contest_user WHERE contest_id = {c} \
+             UNION SELECT photo_hash FROM contest_user WHERE contest_id = {c}"
         ));
     }
     let hashes: Vec<Option<String>> = sqlx::query_scalar(AssertSqlSafe(sql))

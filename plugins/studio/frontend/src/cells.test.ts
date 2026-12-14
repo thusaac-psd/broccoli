@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { boardCell, runLook } from './cells.ts';
+import type { FeedRun } from './feed/types.ts';
+
+test('a board cell reads by its sign as well as its fill', () => {
+  assert.equal(boardCell({ status: 'untried' }), null);
+  assert.deepEqual(boardCell({ status: 'solved' }), { kind: 'ok', sign: '+' });
+  assert.deepEqual(
+    boardCell({ status: 'solved', rejected: 2, first_solve: true }),
+    { kind: 'first', sign: '+2' },
+  );
+  assert.deepEqual(boardCell({ status: 'rejected', rejected: 3 }), {
+    kind: 'no',
+    sign: '−3',
+  });
+  // A held cell shows its held tries only.
+  assert.deepEqual(boardCell({ status: 'pending', rejected: 4, pending: 1 }), {
+    kind: 'wait',
+    sign: '?1',
+  });
+  assert.deepEqual(boardCell({ status: 'partial', score: 37.5 }), {
+    kind: 'part',
+    sign: '37.5',
+  });
+});
+
+const run = (over: Partial<FeedRun>): FeedRun => ({
+  id: 1,
+  user_id: 1,
+  username: 'a',
+  display_name: 'A',
+  problem_id: 1,
+  label: 'A',
+  contest_seconds: 60,
+  status: 'judged',
+  ...over,
+});
+
+test('the ticker never names a held result', () => {
+  assert.equal(runLook(run({ status: 'pending' }), true).says, 'submitted');
+  assert.equal(runLook(run({ status: 'pending' }), false).says, 'judging');
+  assert.equal(
+    runLook(run({ accepted: true, first_solve: true }), false).says,
+    'firstSolve',
+  );
+  assert.equal(
+    runLook(run({ accepted: false, verdict: 'TimeLimitExceeded' }), false).says,
+    'timeLimit',
+  );
+  assert.equal(
+    runLook(run({ accepted: false, verdict: 'SomethingNew' }), false).says,
+    'rejected',
+  );
+  assert.deepEqual(runLook(run({ score: 70, accepted: false }), false), {
+    kind: 'part',
+    says: 'scored',
+    score: '70',
+  });
+});

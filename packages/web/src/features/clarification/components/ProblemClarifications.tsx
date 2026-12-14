@@ -9,6 +9,7 @@ import {
   Globe,
   Megaphone,
   MessageCircle,
+  Pin,
   User,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -30,6 +31,7 @@ const PANEL_MAX = 5;
  * What was clarified about one problem, on that problem's page: its
  * announcements, the answers published to everyone and the reader's own
  * questions, with a way to ask about it without leaving the statement.
+ * Announcements pinned for the whole contest lead every problem's panel.
  * Reads the contest layout's poll; it starts none of its own.
  */
 export function ProblemClarifications({
@@ -57,14 +59,21 @@ export function ProblemClarifications({
   const all = state.data;
   // A judge sees every question about the problem, private ones included;
   // a contestant the announcements, the published answers and their own.
-  const about = clarificationsFor(all, problemId).filter(
+  const about = clarificationsFor(
+    all.filter(
+      (c) =>
+        c.problem_id === problemId ||
+        (c.problem_id == null && c.pinned_at != null),
+    ),
+    'all',
+  ).filter(
     (c) =>
       c.clarification_type === 'announcement' ||
       (c.clarification_type === 'question' &&
         (isStaff || c.author_id === user.id || c.is_public)),
   );
   const waiting = isStaff ? about.filter(needsAnswer).length : 0;
-  const newest = about[0];
+  const top = about[0];
   const qaLink = `/contests/${contestId}/qa?problem=${problemId}`;
 
   return (
@@ -91,9 +100,9 @@ export function ProblemClarifications({
               {t('clarification.problemPanel.waiting', { count: waiting })}
             </span>
           )}
-          {!open && newest && (
+          {!open && top && (
             <span className="hidden min-w-0 truncate text-muted-foreground sm:inline">
-              {newest.content}
+              {top.content}
             </span>
           )}
           {about.length > 0 && (
@@ -137,14 +146,23 @@ export function ProblemClarifications({
             );
             const latest = answers.at(-1);
             const Icon =
-              c.clarification_type === 'announcement'
-                ? Megaphone
-                : c.author_id === user.id
-                  ? User
-                  : Globe;
+              c.pinned_at != null
+                ? Pin
+                : c.clarification_type === 'announcement'
+                  ? Megaphone
+                  : c.author_id === user.id
+                    ? User
+                    : Globe;
             return (
               <li key={c.id} className="flex gap-2 px-3 py-2">
-                <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                <Icon
+                  className={cn(
+                    'mt-0.5 h-3.5 w-3.5 shrink-0',
+                    c.pinned_at != null
+                      ? 'text-blue-600'
+                      : 'text-muted-foreground',
+                  )}
+                />
                 <div className="min-w-0 flex-1 space-y-1">
                   <ClampedText text={c.content} lines={3} />
                   {latest && (
