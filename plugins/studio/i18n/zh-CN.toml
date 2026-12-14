@@ -242,6 +242,7 @@
 'studio.setup.keys.defaultDeskLabel' = '主持人平板'
 'studio.setup.keys.scope.overlay' = 'OBS'
 'studio.setup.keys.scope.desk' = '主持人平板'
+'studio.setup.keys.scope.relay' = '媒体中继'
 'studio.setup.keys.make' = '创建密钥'
 'studio.setup.keys.none' = '还没有密钥。'
 'studio.setup.keys.console' = '导播台'

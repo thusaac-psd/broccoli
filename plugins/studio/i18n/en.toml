@@ -242,6 +242,7 @@
 'studio.setup.keys.defaultDeskLabel' = 'MC tablet'
 'studio.setup.keys.scope.overlay' = 'OBS'
 'studio.setup.keys.scope.desk' = 'MC tablet'
+'studio.setup.keys.scope.relay' = 'Media relay'
 'studio.setup.keys.make' = 'Make key'
 'studio.setup.keys.none' = 'No keys yet.'
 'studio.setup.keys.console' = 'Console'

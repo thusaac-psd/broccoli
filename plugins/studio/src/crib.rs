@@ -88,7 +88,9 @@ impl View {
                 titles: started,
                 notes: started,
             },
-            Reader::Key(BroadcastScope::Overlay) => Self {
+            // A relay key serves media and reads the crib no further than
+            // an overlay key does.
+            Reader::Key(BroadcastScope::Overlay | BroadcastScope::Relay) => Self {
                 pronunciations: false,
                 titles: started,
                 notes: false,

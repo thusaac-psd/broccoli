@@ -248,7 +248,7 @@ function NewKeyButton({
   onMade,
 }: {
   contestId: number;
-  scope: BroadcastScope;
+  scope: keyof typeof NEW_KEY_TEXT;
   onMade: (made: Made) => void;
 }) {
   const { t } = useTranslation();
