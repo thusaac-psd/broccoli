@@ -116,3 +116,36 @@ export interface Crib {
   /** The most characters a problem's idea and note hold. */
   limits: { idea: number; note: number };
 }
+
+/** An award a final place earns, as the contest plugin names it. */
+export interface Award {
+  id: string;
+  /** 1 is the highest. */
+  tier: number;
+  /** The plugin's key for the award's name, in the viewer's language. */
+  label_key: string;
+}
+
+/** A row of the ceremony: the board's row, `rank` set once its place is final. */
+export interface CeremonyRow extends BoardRow {
+  award?: Award;
+}
+
+export type CeremonyMoment = 'armed' | 'revealed' | 'placed' | 'awarded';
+
+/**
+ * The awards ceremony as revealed so far (`broccoli_server_sdk::ceremony_feed`),
+ * from the presenter's last press and nothing later.
+ */
+export interface CeremonyFeed {
+  started: boolean;
+  ended: boolean;
+  problems: BoardFeed['problems'];
+  rows: CeremonyRow[];
+  focus?: {
+    user_id: number;
+    moment: CeremonyMoment;
+    /** Index into `problems`. */
+    problem?: number;
+  };
+}
