@@ -71,15 +71,14 @@ COPY third_party third_party
 # pinned one, and every later --target build fails with a missing target.
 # The chosen target is written to a file for the cook and build steps below.
 RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
-    musl_target="$MUSL_TARGET" && \
-    if [ -z "$musl_target" ]; then \
+    if [ -z "$MUSL_TARGET" ]; then \
       case "$TARGETARCH" in \
-        arm64) musl_target=aarch64-unknown-linux-musl ;; \
-        *) musl_target=x86_64-unknown-linux-musl ;; \
+        arm64) MUSL_TARGET=aarch64-unknown-linux-musl ;; \
+        *) MUSL_TARGET=x86_64-unknown-linux-musl ;; \
       esac; \
     fi && \
-    printf '%s\n' "$musl_target" > /usr/local/lib/broccoli/musl-target && \
-    install_pinned_toolchain "$musl_target"
+    printf '%s\n' "$MUSL_TARGET" > /usr/local/lib/broccoli/musl-target && \
+    install_pinned_toolchain "$MUSL_TARGET"
 
 # The compiled dependencies stay in this layer, not in a cache mount: a layer
 # cache (a registry, GitHub Actions) carries layers only, so a mount would be
@@ -87,7 +86,8 @@ RUN . /usr/local/lib/broccoli/cn-mirrors.sh && \
 # dependency again.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    cargo chef cook --release --locked --recipe-path recipe.json --target "$(cat /usr/local/lib/broccoli/musl-target)" --package worker --package broccoli-compare --package broccoli-source-guard
+    MUSL_TARGET="$(cat /usr/local/lib/broccoli/musl-target)" && \
+    cargo chef cook --release --locked --recipe-path recipe.json --target "$MUSL_TARGET" --package worker --package broccoli-compare --package broccoli-source-guard
 
 COPY . .
 # target/ is removed once the binaries are out, so this layer, which changes
