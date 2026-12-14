@@ -86,7 +86,7 @@ export function Composer({ draft, onChange, board }: Props) {
             <span className="truncate">
               {t(`studio.console.scenes.${name}`)}
             </span>
-            <kbd className="rounded border px-1 font-mono text-2xs text-muted-foreground">
+            <kbd className="rounded border px-1 font-mono text-xs text-muted-foreground">
               {index + 1}
             </kbd>
           </button>

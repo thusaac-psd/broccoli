@@ -184,7 +184,7 @@ export function MomentList({
                   </span>
                 ) : null}
                 {index === 0 && topKey ? (
-                  <kbd className="shrink-0 rounded border px-1 font-mono text-2xs text-muted-foreground">
+                  <kbd className="shrink-0 rounded border px-1 font-mono text-xs text-muted-foreground">
                     {topKey}
                   </kbd>
                 ) : null}
