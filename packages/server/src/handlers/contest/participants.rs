@@ -10,6 +10,7 @@ use tracing::instrument;
 
 // visibility-bypass-audited: `add_participant`/`remove_participant`/
 // `bulk_add_participants`/`set_participant_seat`/`set_participant_members`/
+// `set_participant_profile`/
 // `assign_seats` require
 // perm::CONTEST_MANAGE, pinned by
 // `contestant_cannot_add_participant`, `contestant_cannot_remove_participant`,
@@ -185,6 +186,10 @@ pub async fn list_participants(
                 // Contest types name members on their own boards, by their
                 // own rules; this list shows them to organizers only.
                 members: if manager { full.members } else { Vec::new() },
+                // Likewise the team's profile.
+                organization: full.organization.filter(|_| manager),
+                short_name: full.short_name.filter(|_| manager),
+                pronunciation: full.pronunciation.filter(|_| manager),
                 // Contest types mark a disqualified contestant on their own
                 // boards; the reason is for organizers.
                 disqualification: full.disqualification.filter(|_| manager),
@@ -605,11 +610,62 @@ pub async fn set_participant_members(
 
 #[utoipa::path(
     put,
+    path = "/{user_id}/profile",
+    tag = "Contest Participants",
+    operation_id = "setParticipantProfile",
+    summary = "Set a participant's team profile",
+    description = "Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a blank or missing one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("user_id" = i32, Path, description = "User ID"),
+    ),
+    request_body = SetParticipantProfileRequest,
+    responses(
+        (status = 200, description = "Profile set", body = ContestParticipantResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Participant not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(contest_id, user_id))]
+pub async fn set_participant_profile(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, user_id)): AppPath<(i32, i32)>,
+    AppJson(payload): AppJson<SetParticipantProfileRequest>,
+) -> Result<Json<ContestParticipantResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let profile = normalize_profile(
+        payload.organization.as_deref(),
+        payload.short_name.as_deref(),
+        payload.pronunciation.as_deref(),
+    )?;
+    find_contest(&state.db, contest_id).await?;
+
+    let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
+        .find_also_related(user::Entity)
+        .one(&state.db)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Participant not found".into()))?;
+    let mut active: contest_user::ActiveModel = cu.into();
+    active.organization = Set(profile.organization);
+    active.short_name = Set(profile.short_name);
+    active.pronunciation = Set(profile.pronunciation);
+    let cu = active.update(&state.db).await?;
+    let actors = actors_of(&state.db, [&cu]).await?;
+
+    Ok(Json(participant_response(cu, usr.as_ref(), None, &actors)))
+}
+
+#[utoipa::path(
+    put,
     path = "/seats",
     tag = "Contest Participants",
     operation_id = "assignSeats",
     summary = "Seat a contest's participants from a seat plan",
-    description = "Sets the room, seat and members of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
+    description = "Sets the room, seat, members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = AssignSeatsRequest,
     responses(
@@ -640,6 +696,9 @@ pub async fn assign_seats(
                     "room": row.room,
                     "seat": row.seat,
                     "members": row.members,
+                    "organization": row.profile.organization,
+                    "short_name": row.profile.short_name,
+                    "pronunciation": row.profile.pronunciation,
                 })
             })
             .collect(),
@@ -651,9 +710,12 @@ pub async fn assign_seats(
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "UPDATE contest_user cu SET room = p.room, seat = p.seat, members = p.members \
+                "UPDATE contest_user cu SET room = p.room, seat = p.seat, members = p.members, \
+                   organization = p.organization, short_name = p.short_name, \
+                   pronunciation = p.pronunciation \
                  FROM jsonb_to_recordset($2::jsonb) \
-                   AS p(key text, room text, seat text, members jsonb) \
+                   AS p(key text, room text, seat text, members jsonb, \
+                        organization text, short_name text, pronunciation text) \
                  JOIN \"user\" u ON {} = p.key AND u.deleted_at IS NULL \
                  WHERE cu.contest_id = $1 AND cu.user_id = u.id \
                  RETURNING p.key",
@@ -720,6 +782,9 @@ pub(super) fn participant_response(
         room: cu.room,
         seat: cu.seat,
         members: cu.members.0,
+        organization: cu.organization,
+        short_name: cu.short_name,
+        pronunciation: cu.pronunciation,
         disqualification,
     }
 }
@@ -765,7 +830,7 @@ pub(super) fn disqualification_of(
     tag = "Contest Participants",
     operation_id = "listContestRoster",
     summary = "List a page of a contest's participants",
-    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
+    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID"), ContestRosterQuery),
     responses(
         (status = 200, description = "A page of participants", body = ContestRosterResponse),
@@ -821,6 +886,14 @@ pub async fn list_roster(
                         Expr::expr(Func::lower(Expr::col((
                             contest_user::Entity,
                             contest_user::Column::Seat,
+                        ))))
+                        .like(LikeExpr::new(pattern.clone()).escape('\\')),
+                    )
+                    // A team is found by its school too.
+                    .add(
+                        Expr::expr(Func::lower(Expr::col((
+                            contest_user::Entity,
+                            contest_user::Column::Organization,
                         ))))
                         .like(LikeExpr::new(pattern.clone()).escape('\\')),
                     )

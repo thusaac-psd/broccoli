@@ -1424,14 +1424,16 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     })
 }
 
-/// A team on the board: its account, and the people it stands for
-/// (`contest_user.members`, in roster order).
+/// A team on the board: its account, the people it stands for
+/// (`contest_user.members`, in roster order), and where it comes from.
 #[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct Team {
     #[serde(flatten)]
     identity: UserIdentity,
     members: Vec<String>,
+    organization: Option<String>,
+    short_name: Option<String>,
     /// Why organizers disqualified the team, while they stand disqualified
     /// (`contest_user.disqualified_at` set): the board shows the team
     /// unranked and counts none of its results.
@@ -1458,6 +1460,7 @@ fn load_participants(
     };
     let sql = format!(
         "SELECT cu.user_id, u.username, u.display_name, cu.members, \
+                cu.organization, cu.short_name, \
                 cu.disqualified_at IS NOT NULL AS disqualified, cu.disqualified_reason \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
@@ -1575,6 +1578,8 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
                     username: entry.username.clone(),
                     display_name: entry.display_name.clone(),
                     members: entry.members.clone(),
+                    organization: entry.organization.clone(),
+                    short_name: entry.short_name.clone(),
                     solved: u32::try_from(entry.solved).ok(),
                     penalty_minutes: Some(i64::from(entry.penalty)),
                     score: None,
@@ -1960,6 +1965,12 @@ struct StandingsEntry {
     /// The people the team's account stands for, in roster order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     members: Vec<String>,
+    /// The school or organisation the team comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    organization: Option<String>,
+    /// The team's name where its full one does not fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    short_name: Option<String>,
     solved: i32,
     penalty: i32,
     problems: HashMap<String, ProblemCell>,
@@ -2145,6 +2156,8 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
             username: participant.identity.username.clone(),
             display_name: participant.identity.display_label().to_owned(),
             members: participant.members.clone(),
+            organization: participant.organization.clone(),
+            short_name: participant.short_name.clone(),
             solved: score.solved,
             penalty: score.penalty,
             problems: problem_cells,

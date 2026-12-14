@@ -113,6 +113,18 @@ pub struct ContestParticipantResponse {
     /// them on its board.
     #[schema(example = json!(["Alice Wang", "Bob Li"]))]
     pub members: Vec<String>,
+    /// The school or organisation the team comes from. Shown only to
+    /// contest managers here; a contest's type may name it on its board.
+    #[schema(example = "Tsinghua University")]
+    pub organization: Option<String>,
+    /// The team's name where its full one does not fit. Shown only to
+    /// contest managers here; a contest's type may use it on its board.
+    #[schema(example = "THU-1")]
+    pub short_name: Option<String>,
+    /// How to say the team's name, for whoever announces it. Shown only to
+    /// contest managers.
+    #[schema(example = "ching-hwa one")]
+    pub pronunciation: Option<String>,
     /// Set while organizers have the contestant disqualified. Shown only to
     /// contest managers here; a contest's type marks them on its board.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -471,6 +483,86 @@ pub struct SeatAssignment {
     #[serde(default)]
     #[schema(example = json!(["Alice Wang", "Bob Li"]))]
     pub members: Vec<String>,
+    /// The school or organisation; see [`SetParticipantProfileRequest`].
+    #[schema(example = "Tsinghua University")]
+    pub organization: Option<String>,
+    #[schema(example = "THU-1")]
+    pub short_name: Option<String>,
+    pub pronunciation: Option<String>,
+}
+
+/// The longest organization a participant may have.
+pub const ORGANIZATION_MAX_CHARS: usize = 128;
+
+/// The longest short name a participant may have: it is for tight columns.
+pub const SHORT_NAME_MAX_CHARS: usize = 32;
+
+/// The longest pronunciation a participant may have.
+pub const PRONUNCIATION_MAX_CHARS: usize = 128;
+
+/// A team's profile: where it comes from and how it is named and said. A
+/// blank or missing field clears it.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct SetParticipantProfileRequest {
+    /// The school or organisation the team comes from, at most 128
+    /// characters.
+    #[schema(example = "Tsinghua University")]
+    pub organization: Option<String>,
+    /// The team's name where its full one does not fit, at most 32
+    /// characters.
+    #[schema(example = "THU-1")]
+    pub short_name: Option<String>,
+    /// How to say the team's name, at most 128 characters.
+    #[schema(example = "ching-hwa one")]
+    pub pronunciation: Option<String>,
+}
+
+/// A team's profile as stored: each field trimmed, `None` when blank.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParticipantProfile {
+    pub organization: Option<String>,
+    pub short_name: Option<String>,
+    pub pronunciation: Option<String>,
+}
+
+/// A profile field as stored: trimmed, `None` when blank, at most `max`
+/// characters and no control characters.
+fn normalize_text_field(
+    value: Option<&str>,
+    field: &str,
+    max: usize,
+) -> Result<Option<String>, AppError> {
+    let Some(trimmed) = value.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    if trimmed.chars().count() > max {
+        return Err(AppError::Validation(format!(
+            "'{field}' must be at most {max} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(AppError::Validation(format!(
+            "'{field}' must not contain control characters"
+        )));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// A profile as stored, from its three fields as given.
+pub fn normalize_profile(
+    organization: Option<&str>,
+    short_name: Option<&str>,
+    pronunciation: Option<&str>,
+) -> Result<ParticipantProfile, AppError> {
+    Ok(ParticipantProfile {
+        organization: normalize_text_field(organization, "organization", ORGANIZATION_MAX_CHARS)?,
+        short_name: normalize_text_field(short_name, "short_name", SHORT_NAME_MAX_CHARS)?,
+        pronunciation: normalize_text_field(
+            pronunciation,
+            "pronunciation",
+            PRONUNCIATION_MAX_CHARS,
+        )?,
+    })
 }
 
 /// The longest member name a participant may list.
@@ -535,29 +627,18 @@ pub struct AssignSeatsResponse {
 
 /// A room or seat as stored: trimmed, and `None` when blank.
 pub fn normalize_seat_field(value: Option<&str>, field: &str) -> Result<Option<String>, AppError> {
-    let Some(trimmed) = value.map(str::trim).filter(|v| !v.is_empty()) else {
-        return Ok(None);
-    };
-    if trimmed.chars().count() > SEAT_FIELD_MAX_CHARS {
-        return Err(AppError::Validation(format!(
-            "'{field}' must be at most {SEAT_FIELD_MAX_CHARS} characters"
-        )));
-    }
-    if trimmed.chars().any(char::is_control) {
-        return Err(AppError::Validation(format!(
-            "'{field}' must not contain control characters"
-        )));
-    }
-    Ok(Some(trimmed.to_string()))
+    normalize_text_field(value, field, SEAT_FIELD_MAX_CHARS)
 }
 
 /// One seat plan row as stored: the username trimmed, room and seat
-/// normalized by [`normalize_seat_field`], members by [`normalize_members`].
+/// normalized by [`normalize_seat_field`], members by [`normalize_members`],
+/// the profile by [`normalize_profile`].
 pub struct SeatRow {
     pub username: String,
     pub room: Option<String>,
     pub seat: Option<String>,
     pub members: Vec<String>,
+    pub profile: ParticipantProfile,
 }
 
 /// A seat plan's rows, normalized, each username once.
@@ -588,6 +669,11 @@ pub fn validate_assign_seats(req: &AssignSeatsRequest) -> Result<Vec<SeatRow>, A
             room: normalize_seat_field(entry.room.as_deref(), "room")?,
             seat: normalize_seat_field(entry.seat.as_deref(), "seat")?,
             members: normalize_members(&entry.members)?,
+            profile: normalize_profile(
+                entry.organization.as_deref(),
+                entry.short_name.as_deref(),
+                entry.pronunciation.as_deref(),
+            )?,
         });
     }
     Ok(rows)

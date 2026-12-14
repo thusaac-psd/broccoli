@@ -3596,6 +3596,116 @@ mod participant_seats {
         assert_eq!(row["members"], json!([]), "members leaked: {row}");
     }
 
+    fn profile_route(contest_id: i32, uid: i32) -> String {
+        format!("{}/profile", routes::contest_participant(contest_id, uid))
+    }
+
+    /// A team's profile is trimmed, cleared by a blank or missing field, and
+    /// refused past its limits.
+    #[tokio::test]
+    async fn manager_sets_a_teams_profile_and_a_blank_field_clears_it() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("profile_admin", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Profile", true).await;
+        let uid = enroll(&app, &admin, contest_id, "profile_team1").await;
+
+        let res = app
+            .put_with_token(
+                &profile_route(contest_id, uid),
+                &json!({"organization": " 清华大学 ", "short_name": "THU-1",
+                        "pronunciation": "ching-hwa one"}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["organization"], "清华大学");
+        assert_eq!(res.body["short_name"], "THU-1");
+        assert_eq!(res.body["pronunciation"], "ching-hwa one");
+
+        let long = "x".repeat(33);
+        let res = app
+            .put_with_token(
+                &profile_route(contest_id, uid),
+                &json!({"short_name": long}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+        assert_eq!(res.body["code"], "VALIDATION_ERROR");
+
+        let res = app
+            .put_with_token(
+                &profile_route(contest_id, uid),
+                &json!({"organization": "  ", "short_name": "THU-1"}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["organization"], json!(null));
+        assert_eq!(res.body["short_name"], "THU-1");
+        assert_eq!(res.body["pronunciation"], json!(null));
+    }
+
+    /// A seat plan row carries the team's profile; the roster search finds a
+    /// team by its school; contestants read none of it.
+    #[tokio::test]
+    async fn seat_plan_sets_the_profile_and_the_roster_finds_a_team_by_school() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("profile_admin2", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Profile 2", true).await;
+        enroll(&app, &admin, contest_id, "pplan_a").await;
+        enroll(&app, &admin, contest_id, "pplan_b").await;
+
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [
+                    {"username": "pplan_a", "room": null, "seat": "A1",
+                     "organization": "Peking University", "short_name": "PKU",
+                     "pronunciation": "bay-jing"},
+                    {"username": "pplan_b", "room": null, "seat": "B1"},
+                ]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["updated"], 2);
+
+        let roster = app
+            .get_with_token(
+                &format!(
+                    "{}/roster?search=peking",
+                    routes::contest_participants(contest_id)
+                ),
+                &admin,
+            )
+            .await;
+        assert_eq!(roster.status, 200, "{}", roster.text);
+        let rows = roster.body["data"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{}", roster.text);
+        assert_eq!(rows[0]["username"], "pplan_a");
+        assert_eq!(rows[0]["short_name"], "PKU");
+        assert_eq!(rows[0]["pronunciation"], "bay-jing");
+
+        let user = app
+            .create_user_with_role("profile_peek", "pass1234", "contestant")
+            .await;
+        app.post_with_token(&routes::contest_register(contest_id), &json!({}), &user)
+            .await;
+        let list = app
+            .get_with_token(&routes::contest_participants(contest_id), &user)
+            .await;
+        assert_eq!(list.status, 200, "{}", list.text);
+        for row in list.body.as_array().unwrap() {
+            assert_eq!(row["organization"], json!(null), "leaked: {row}");
+            assert_eq!(row["pronunciation"], json!(null), "leaked: {row}");
+        }
+    }
+
     #[tokio::test]
     async fn seat_plan_with_a_duplicate_row_is_refused() {
         let app = TestApp::spawn().await;
