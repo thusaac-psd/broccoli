@@ -1,4 +1,5 @@
 import {
+  ErrorReply,
   expect,
   mockApi,
   type MockRoute,
@@ -12,6 +13,22 @@ import { board, FEED, runs, servePictures, SHOW, show } from './data';
 // health.
 
 const KEY = 'bk_console_e2e';
+/** The runs feed with 今天也要AC's first solve of C, a top moment. */
+function firstSolveOfC() {
+  const feed = runs(false);
+  feed.runs[1] = {
+    ...feed.runs[1]!,
+    status: 'judged',
+    accepted: true,
+    verdict: 'Accepted',
+    first_solve: true,
+    label: 'C',
+    user_id: 1003,
+    display_name: '今天也要AC',
+  };
+  return feed;
+}
+
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 interface Shot {
@@ -321,26 +338,7 @@ test.describe('director console', () => {
     page,
   }) => {
     const { state } = await open(page, {
-      routes: [
-        [
-          'GET',
-          at(`${FEED}/runs`),
-          () => {
-            const feed = runs(false);
-            feed.runs[1] = {
-              ...feed.runs[1]!,
-              status: 'judged',
-              accepted: true,
-              verdict: 'Accepted',
-              first_solve: true,
-              label: 'C',
-              user_id: 1003,
-              display_name: '今天也要AC',
-            };
-            return feed;
-          },
-        ],
-      ],
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
     const list = page.getByRole('list', { name: 'Moments' });
     const first = list.getByRole('button').first();
@@ -351,6 +349,68 @@ test.describe('director console', () => {
       .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
     // Taking it is the director's own move: a suggestion never goes on air.
     expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('M readies the top moment in preview, but never while typing', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    await expect(list.getByRole('button').first()).toContainText(
+      '今天也要AC solves C first',
+    );
+    // The team search takes the focus: an M typed there stays in it.
+    await page.keyboard.press('/');
+    await page.clock.runFor(10);
+    await page.keyboard.type('m');
+    await expect(page.locator('input:focus')).toHaveValue('m');
+    expect(state.preview).toEqual({ scene: 'board', params: {} });
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+
+    await page.keyboard.press('m');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('the moments dim while the board is not updating, until it is', async ({
+    page,
+  }) => {
+    let down = false;
+    await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/runs`), firstSolveOfC],
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () =>
+            down
+              ? new ErrorReply(503, {
+                  code: 'DATABASE_UNAVAILABLE',
+                  message: 'down',
+                })
+              : board(false),
+        ],
+      ],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    await expect(list.getByRole('button').first()).toContainText(
+      '今天也要AC solves C first',
+    );
+    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+
+    down = true;
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('moments-stale')).toBeVisible();
+    await expect(list).toHaveAttribute('data-stale', 'true');
+
+    down = false;
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+    await expect(list).not.toHaveAttribute('data-stale');
   });
 
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {

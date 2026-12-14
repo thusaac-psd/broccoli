@@ -26,6 +26,7 @@ import {
 import { Link, useLocation } from 'react-router';
 
 import { contestClock } from '../clock.ts';
+import { notUpdatingFor } from '../feed/stale.ts';
 import type { BoardFeed, RunFeed, Shot, Show } from '../feed/types.ts';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { MomentList } from '../moments/MomentList.tsx';
@@ -147,6 +148,8 @@ function Desk({
   const errorMessage = useErrorMessage();
   const feed = useScreenFeed(contestId, consoleKey);
   const now = useServerNow(250);
+  // When the console opened, for reads never answered.
+  const [openedAt] = useState(() => performance.now());
   const studio = useStudioApi(contestId);
   const broadcast = useBroadcastApi(contestId);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -320,6 +323,9 @@ function Desk({
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
         hold();
+      } else if (event.key === 'm' || event.key === 'M') {
+        const top = topMoment.current;
+        if (top) setDraft(top);
       } else if (event.key === '/') {
         event.preventDefault();
         // The team search: on the board or the team card, whichever is up.
@@ -348,6 +354,9 @@ function Desk({
     };
   }, [hold, setDraft, take, undo]);
 
+  // The top suggestion for the M key, read when the key lands.
+  const topMoment = useRef<Shot | null>(null);
+
   // What is on air, as the overlays draw it.
   const lastProgram = useRef<SceneShot>({ scene: 'blank' });
   const program = resolveShot(show?.program, lastProgram.current);
@@ -370,6 +379,15 @@ function Desk({
     feed.runs.data,
     clock && clock.state !== 'before' ? clock.elapsedMs / 1000 : null,
   );
+  topMoment.current = suggested[0]?.shot ?? null;
+  // The console renders with its clock, so the board's age stays current.
+  const boardStale =
+    notUpdatingFor(
+      [feed.show, feed.board],
+      feed.live === 'live',
+      performance.now(),
+      openedAt,
+    ) !== null;
 
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
@@ -532,6 +550,8 @@ function Desk({
               label={t('studio.moments.title')}
               pickLabel={(what) => t('studio.moments.toPreview', { what })}
               onPick={(moment) => setDraft(moment.shot)}
+              stale={boardStale}
+              topKey={t('studio.console.keys.moment')}
               className="max-h-80"
             />
           </TabsContent>
