@@ -117,6 +117,25 @@ test.describe('MC tablet', () => {
     await expect(stale).toHaveCount(0);
   });
 
+  test('lists talking points from the public board and opens one in the crib', async ({
+    page,
+  }) => {
+    await open(page, [['GET', at(SHOW), () => show('board')]]);
+    await page.getByRole('tab', { name: 'Talking points' }).click();
+    const point = page
+      .getByRole('list', { name: 'Talking points' })
+      .locator('li:not([data-kind="freeze-soon"]) button')
+      .first();
+    await expect(point).toBeVisible();
+    await point.click();
+    await expect(
+      page.getByRole('button', { name: 'Follow on air' }),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('mc-team').or(page.getByTestId('mc-problem')),
+    ).toBeVisible();
+  });
+
   test('asks for the MC address when opened without a key', async ({
     page,
   }) => {

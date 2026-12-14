@@ -16,6 +16,8 @@ import {
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
+import { MomentList } from '../moments/MomentList.tsx';
+import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
@@ -27,9 +29,10 @@ import {
   sameSubject,
   type Subject,
   subjectOf,
+  subjectOfMoment,
 } from './model.ts';
 
-const TABS = ['teams', 'problems'] as const;
+const TABS = ['teams', 'problems', 'moments'] as const;
 type Tab = (typeof TABS)[number];
 
 /** Runs of a team the crib lists: the latest, enough to talk about. */
@@ -91,6 +94,12 @@ export function McScreen() {
     ? contestClock(contest, now, board?.holds_from_seconds)
     : null;
 
+  const talkingPoints = useMoments(
+    board,
+    feed.runs.data,
+    clock && clock.state !== 'before' ? clock.elapsedMs / 1000 : null,
+  );
+
   const open = (subject: Subject) => {
     setChosen(subject);
     setFollow(false);
@@ -150,7 +159,20 @@ export function McScreen() {
               </button>
             ))}
           </div>
-          {tab === 'teams' ? (
+          {tab === 'moments' ? (
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              <MomentList
+                moments={talkingPoints}
+                label={t('studio.mc.moments')}
+                pickLabel={(what) => t('studio.mc.openMoment', { what })}
+                onPick={(moment) => {
+                  const subject = subjectOfMoment(moment);
+                  if (subject) open(subject);
+                }}
+                className="border-0"
+              />
+            </div>
+          ) : tab === 'teams' ? (
             <TeamList
               rows={board?.rows ?? []}
               says={says}

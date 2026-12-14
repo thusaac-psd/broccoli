@@ -5,7 +5,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, servePictures, SHOW, show } from './data';
+import { board, FEED, runs, servePictures, SHOW, show } from './data';
 
 // The director console: preview and program drawn from what a broadcast key
 // reads, the next shot built below, Take, Undo and Hold, and every overlay's
@@ -158,6 +158,7 @@ test.describe('director console', () => {
     expect(
       await page.evaluate(() => localStorage.getItem('studio.console.key.1')),
     ).toBe(KEY);
+    await page.getByRole('tab', { name: 'Overlays' }).click();
     await expect(page.locator('[data-standing="live"]')).toContainText(
       'program@obs-main',
     );
@@ -316,6 +317,42 @@ test.describe('director console', () => {
     await expect(pane(page, 'preview').locator('.board')).toBeVisible();
   });
 
+  test('suggests the moments worth a cut, and one click readies it in preview', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [
+        [
+          'GET',
+          at(`${FEED}/runs`),
+          () => {
+            const feed = runs(false);
+            feed.runs[1] = {
+              ...feed.runs[1]!,
+              status: 'judged',
+              accepted: true,
+              verdict: 'Accepted',
+              first_solve: true,
+              label: 'C',
+              user_id: 1003,
+              display_name: '今天也要AC',
+            };
+            return feed;
+          },
+        ],
+      ],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    const first = list.getByRole('button').first();
+    await expect(first).toContainText('今天也要AC solves C first');
+    await first.click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
+    // Taking it is the director's own move: a suggestion never goes on air.
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {
     await open(page, {
       sources: [
@@ -327,6 +364,7 @@ test.describe('director console', () => {
     const cell = page.getByTestId('sources-cell');
     await expect(cell).toHaveAttribute('data-tone', 'alarm');
     await expect(cell).toContainText('1 silent · 1 behind');
+    await page.getByRole('tab', { name: 'Overlays' }).click();
     const rows = page.locator('[data-standing]');
     await expect(rows.first()).toContainText('program@obs-backup');
     await expect(rows.nth(1)).toContainText('Behind 7s');
