@@ -317,6 +317,8 @@
 'studio.console.runs.pin' = '置顶'
 'studio.console.runs.pinned' = '已置顶'
 'studio.console.runs.pinLabel' = '将 {team} 的 {problem} 题提交固定在滚动条上'
+'studio.console.runs.pinGone' = '固定的提交已不在最新提交列表中，滚动条上不再显示。'
+'studio.console.runs.unpin' = '取消固定'
 'studio.console.runs.show' = '预览 {team} 的 {problem} 题'
 'studio.console.brief.standing' = '排名'
 'studio.console.brief.line' = '第 {rank} 名 · {solved} 题 · 罚时 {penalty}'
