@@ -2,7 +2,7 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import type { IntegritySubmissionSlotProps } from '@broccoli/web-sdk/slot';
-import { Timestamp } from '@broccoli/web-sdk/ui';
+import { Timestamp, WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -219,26 +219,34 @@ function PairChip({
         <ReviewMark review={pair.review} kind="pair" />
       </button>
       {onTimeline && other.at ? (
-        <button
-          type="button"
-          onClick={() => timeline.showSubmission(other.submissionId, other.at!)}
-          title={t('dolos.timeline.show')}
-          aria-label={t('dolos.timeline.showOther', { name })}
-          className="inline-flex items-center gap-1 rounded-r-md border-l border-inherit px-1.5 py-0.5 tabular-nums text-muted-foreground hover:bg-background/60 hover:text-foreground"
-        >
-          <LocateFixed className="size-3" aria-hidden />
-          <Timestamp value={other.at} format="time" />
-        </button>
+        <WithTooltip content={t('dolos.timeline.showOther', { name })}>
+          <button
+            type="button"
+            onClick={() =>
+              timeline.showSubmission(other.submissionId, other.at!)
+            }
+            title={t('dolos.timeline.show')}
+            aria-label={t('dolos.timeline.showOther', { name })}
+            className="inline-flex items-center gap-1 rounded-r-md border-l border-inherit px-1.5 py-0.5 tabular-nums text-muted-foreground hover:bg-background/60 hover:text-foreground"
+          >
+            <LocateFixed className="size-3" aria-hidden />
+            <Timestamp value={other.at} format="time" />
+          </button>
+        </WithTooltip>
       ) : (
-        <button
-          type="button"
-          onClick={() => timeline.compareWith(other.userId)}
-          title={t('dolos.timeline.compareActivity')}
-          aria-label={t('dolos.timeline.compareActivityWith', { name })}
-          className="inline-flex items-center self-stretch rounded-r-md border-l border-inherit px-1.5 text-muted-foreground hover:bg-background/60 hover:text-foreground"
+        <WithTooltip
+          content={t('dolos.timeline.compareActivityWith', { name })}
         >
-          <GitCompareArrows className="size-3" aria-hidden />
-        </button>
+          <button
+            type="button"
+            onClick={() => timeline.compareWith(other.userId)}
+            title={t('dolos.timeline.compareActivity')}
+            aria-label={t('dolos.timeline.compareActivityWith', { name })}
+            className="inline-flex items-center self-stretch rounded-r-md border-l border-inherit px-1.5 text-muted-foreground hover:bg-background/60 hover:text-foreground"
+          >
+            <GitCompareArrows className="size-3" aria-hidden />
+          </button>
+        </WithTooltip>
       )}
     </span>
   );

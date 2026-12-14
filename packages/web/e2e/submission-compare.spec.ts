@@ -3,6 +3,7 @@ import {
   expect,
   mockApi,
   NOW,
+  openFilters,
   type Page,
   submission,
   test,
@@ -249,6 +250,7 @@ test('staff narrow the contest submissions and the picker by verdict', async ({
   const listed = await mockAttempts(page);
 
   await page.goto('/contests/1/submissions');
+  await openFilters(page);
   await page.getByRole('button', { name: 'All verdicts' }).click();
   await page.getByRole('menuitem', { name: 'Wrong Answer' }).click();
   await page.getByRole('button', { name: 'Search', exact: true }).click();

@@ -205,7 +205,7 @@
 'codelink-bracket.setup.cancel' = '返回比赛'
 'codelink-bracket.manage.action' = '赛程与对阵'
 'codelink-bracket.manage.title' = '淘汰赛管理'
-'codelink-bracket.manage.back' = '比赛主页'
+'codelink-bracket.manage.back' = '返回比赛'
 'codelink-bracket.manage.forbidden' = '管理淘汰赛需要比赛管理权限。'
 'codelink-bracket.manage.notFound' = '未找到淘汰赛。'
 'codelink-bracket.round.of32' = '32 强'

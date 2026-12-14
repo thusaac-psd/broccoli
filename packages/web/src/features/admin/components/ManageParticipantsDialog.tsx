@@ -548,15 +548,14 @@ function EnrolledTab({
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
         emptyMessage={t('admin.participants.empty')}
-        toolbar={
+        actions={
           <>
             <Button
               variant="outline"
               size="sm"
-              className="ml-auto"
               onClick={() => setPickingList(true)}
             >
-              <ListChecks className="mr-1.5 h-4 w-4" />
+              <ListChecks className="h-4 w-4" />
               {t('admin.batch.selectFromList')}
             </Button>
             {toolbar}

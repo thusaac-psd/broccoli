@@ -5,6 +5,7 @@ import {
   cursorPage,
   mockApi,
   NOW,
+  openFilters,
   problem,
   submission,
   SYSTEM_ERROR_DETAIL,
@@ -55,6 +56,7 @@ test('staff narrow a contest submissions list to a user they pick by name', asyn
     });
   });
   await page.goto('/contests/1/submissions');
+  await openFilters(page);
   await page.getByRole('button', { name: 'User' }).click();
   await page
     .getByRole('combobox', { name: 'Search by username, name or ID' })

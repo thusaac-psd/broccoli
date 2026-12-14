@@ -221,6 +221,7 @@ export default defineConfig([
     plugins: { a11y },
     rules: {
       'a11y/icon-button-label': 'error',
+      'a11y/icon-button-tooltip': 'error',
       'a11y/img-alt': 'error',
       'a11y/input-label': 'error',
       'a11y/select-label': 'error',

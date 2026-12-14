@@ -272,17 +272,16 @@ export function UsersManagementTab() {
                 ...roles.map((r) => ({ value: r, label: label('role', r) })),
               ]}
               onChange={setRole}
-              className="h-8 w-44"
             />
-            <Button
-              size="sm"
-              className="ml-auto"
-              onClick={() => setCreateDialogOpen(true)}
-            >
-              <UserPlus className="mr-1 h-4 w-4" />
-              {t('users.create.title')}
-            </Button>
           </>
+        }
+        filtersActive={role !== ANY_ROLE}
+        onClearFilters={() => setRole(ANY_ROLE)}
+        actions={
+          <Button size="sm" onClick={() => setCreateDialogOpen(true)}>
+            <UserPlus className="h-4 w-4" />
+            {t('users.create.title')}
+          </Button>
         }
         selection={{
           getRowId: (row) => row.id,

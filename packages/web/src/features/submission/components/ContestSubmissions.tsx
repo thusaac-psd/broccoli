@@ -346,21 +346,49 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
             verdict: 'all',
           })
         }
+        search={
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <Input
+              aria-label={t('submissions.filters.searchContestPlaceholder')}
+              type="search"
+              placeholder={t('submissions.filters.searchContestPlaceholder')}
+              value={draftQ}
+              onChange={(e) => setDraftQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') applyFilters();
+              }}
+              className="h-8 pl-8"
+            />
+          </div>
+        }
+        actions={
+          <>
+            <Button className="h-9 shrink-0" onClick={applyFilters}>
+              <Search className="mr-1 h-4 w-4" />
+              {t('submissions.filters.search')}
+            </Button>
+            {onlyMine && (
+              <Button
+                variant="secondary"
+                className="h-9 shrink-0"
+                onClick={() => updateSearchParams({ user: null })}
+              >
+                {t('submissions.filters.mine')}
+                <X className="ml-1 h-4 w-4" aria-hidden />
+              </Button>
+            )}
+            <CompareSelectionToggle
+              compare={compare}
+              onEnter={() => bulk.active && bulk.toggle()}
+            />
+            <BulkRejudgeToggle
+              bulk={bulk}
+              onEnter={() => compare.active && compare.toggle()}
+            />
+          </>
+        }
       >
-        <div className="relative flex-1 min-w-[220px] max-w-[360px]">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            aria-label={t('submissions.filters.searchContestPlaceholder')}
-            type="search"
-            placeholder={t('submissions.filters.searchContestPlaceholder')}
-            value={draftQ}
-            onChange={(e) => setDraftQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') applyFilters();
-            }}
-            className="pl-8 h-9"
-          />
-        </div>
         {canPickUser && (
           <UserPicker
             value={draftUser}
@@ -397,28 +425,6 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
           options={verdictOptions}
           onChange={(next) => setDraftVerdict(next as VerdictFilterValue)}
           className="w-[220px]"
-        />
-        <Button className="h-9 shrink-0" onClick={applyFilters}>
-          <Search className="mr-1 h-4 w-4" />
-          {t('submissions.filters.search')}
-        </Button>
-        {onlyMine && (
-          <Button
-            variant="secondary"
-            className="h-9 shrink-0"
-            onClick={() => updateSearchParams({ user: null })}
-          >
-            {t('submissions.filters.mine')}
-            <X className="ml-1 h-4 w-4" aria-hidden />
-          </Button>
-        )}
-        <CompareSelectionToggle
-          compare={compare}
-          onEnter={() => bulk.active && bulk.toggle()}
-        />
-        <BulkRejudgeToggle
-          bulk={bulk}
-          onEnter={() => compare.active && compare.toggle()}
         />
       </FilterBar>
 
