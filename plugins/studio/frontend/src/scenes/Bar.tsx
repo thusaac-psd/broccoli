@@ -28,16 +28,23 @@ export function Bar({ title, clock, heldBack, notice }: BarProps) {
   return (
     <div className="panel bar">
       <div className="brand">{title}</div>
-      <div className="clock">
-        <span className="lbl">{clockLabel}</span>
-        {clock.state === 'ended' ? null : formatClock(clock.leftMs)}
+      <div className="times">
+        <div className="clock">
+          <span className="lbl">{clockLabel}</span>
+          {clock.state === 'ended' ? null : formatClock(clock.leftMs)}
+        </div>
+        {!heldBack && clock.toHoldMs !== null && clock.state !== 'before' ? (
+          <>
+            <span className="sep" aria-hidden />
+            <div className="freeze">
+              <span className="lbl">{t('studio.screen.bar.toHold')}</span>
+              <b>{formatClock(clock.toHoldMs)}</b>
+            </div>
+          </>
+        ) : null}
       </div>
       {heldBack ? (
         <div className="freeze on">{t('studio.screen.bar.held')}</div>
-      ) : clock.toHoldMs !== null && clock.state !== 'before' ? (
-        <div className="freeze">
-          {t('studio.screen.bar.toHold')} <b>{formatClock(clock.toHoldMs)}</b>
-        </div>
       ) : null}
       {notice ? (
         <div className="news">
