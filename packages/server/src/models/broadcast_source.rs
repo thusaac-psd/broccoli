@@ -54,6 +54,9 @@ pub struct BroadcastSourceResponse {
     /// The label of the key it reports with.
     #[schema(example = "OBS, production desk")]
     pub key_label: String,
+    /// The last characters of that key, to tell keys of one label apart.
+    #[schema(example = "x9Qa")]
+    pub key_hint: String,
     pub showing: String,
     pub show_version: Option<i64>,
     pub data_age_ms: Option<i32>,

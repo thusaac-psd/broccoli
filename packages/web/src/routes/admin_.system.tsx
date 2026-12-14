@@ -2,6 +2,7 @@ import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  CONTEST_MANAGE,
   DLQ_MANAGE,
   SUBMISSION_REJUDGE,
   SYSTEM_ADMIN,
@@ -29,6 +30,7 @@ import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
 import type { OpsTab } from '@/features/ops/alerts';
 import { AlertChannelsButton } from '@/features/ops/components/AlertChannelsDialog';
+import { BroadcastPanel } from '@/features/ops/components/BroadcastPanel';
 import { ContestantIssuesPanel } from '@/features/ops/components/ContestantIssuesPanel';
 import { HoldBanners } from '@/features/ops/components/HoldBanner';
 import { HoldDialog } from '@/features/ops/components/HoldDialog';
@@ -59,6 +61,7 @@ const TABS: readonly PageTab[] = [
   'workers',
   'logs',
   'infra',
+  'broadcast',
 ];
 const TAB_LABEL = {
   overview: 'ops.tab.overview',
@@ -68,6 +71,7 @@ const TAB_LABEL = {
   workers: 'ops.tab.workers',
   logs: 'ops.tab.logs',
   infra: 'ops.tab.infra',
+  broadcast: 'ops.tab.broadcast',
 } as const;
 
 const PULSE_SKELETONS = ['a', 'b', 'c', 'd', 'e', 'f'];
@@ -91,9 +95,12 @@ export default function OperationsPage() {
   const [holding, setHolding] = useState(false);
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab');
-  const tab: PageTab = TABS.includes(requested as PageTab)
-    ? (requested as PageTab)
-    : 'overview';
+  const canSeeBroadcast = !!user?.permissions.includes(CONTEST_MANAGE);
+  const tab: PageTab =
+    TABS.includes(requested as PageTab) &&
+    (requested !== 'broadcast' || canSeeBroadcast)
+      ? (requested as PageTab)
+      : 'overview';
 
   if (!canView) return <Unauthorized />;
 
@@ -206,6 +213,10 @@ function OpsTabs({
   onOpenTab: (tab: PageTab) => void;
 }) {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  // The sources are listed to who may manage contests, as their own route has.
+  const canSeeBroadcast = !!user?.permissions.includes(CONTEST_MANAGE);
+  const tabs = TABS.filter((id) => id !== 'broadcast' || canSeeBroadcast);
   const errors = data.judging.system_errors.reduce((n, e) => n + e.count, 0);
   const figure: Record<PageTab, number> = {
     overview: 0,
@@ -215,12 +226,17 @@ function OpsTabs({
     workers: data.offline_workers,
     logs: 0,
     infra: data.servers.filter((s) => !s.ready).length,
+    broadcast: data.alerts
+      .filter(
+        (a) => a.kind === 'broadcast_silent' || a.kind === 'broadcast_behind',
+      )
+      .reduce((n, a) => n + (a.count ?? 0), 0),
   };
 
   return (
     <Tabs value={tab} onValueChange={(v) => onOpenTab(v as PageTab)}>
       <TabsList className="h-auto flex-wrap justify-start">
-        {TABS.map((id) => (
+        {tabs.map((id) => (
           <TabsTrigger key={id} value={id} className="gap-1.5">
             {t(TAB_LABEL[id])}
             {figure[id] > 0 && (
@@ -253,6 +269,11 @@ function OpsTabs({
       <TabsContent value="infra">
         <Infrastructure data={data} />
       </TabsContent>
+      {canSeeBroadcast && (
+        <TabsContent value="broadcast">
+          <BroadcastPanel />
+        </TabsContent>
+      )}
     </Tabs>
   );
 }

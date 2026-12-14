@@ -217,12 +217,12 @@ pub async fn list_broadcast_sources(
         .order_by_asc(broadcast_source::Column::Source)
         .all(&state.db)
         .await?;
-    let labels: HashMap<i32, String> = key_entity::Entity::find()
+    let labels: HashMap<i32, (String, String)> = key_entity::Entity::find()
         .filter(key_entity::Column::ContestId.eq(contest_id))
         .all(&state.db)
         .await?
         .into_iter()
-        .map(|k| (k.id, k.label))
+        .map(|k| (k.id, (k.label, k.hint)))
         .collect();
     Ok(Json(BroadcastSourceListResponse {
         sources: sources
@@ -232,15 +232,18 @@ pub async fn list_broadcast_sources(
     }))
 }
 
-/// `source` as the lists show it, with its key's label from `labels`.
+/// `source` as the lists show it, with its key's label and hint from
+/// `labels`.
 fn respond(
     source: broadcast_source::Model,
-    labels: &HashMap<i32, String>,
+    labels: &HashMap<i32, (String, String)>,
     now: DateTime<Utc>,
 ) -> BroadcastSourceResponse {
+    let (key_label, key_hint) = labels.get(&source.key_id).cloned().unwrap_or_default();
     BroadcastSourceResponse {
         health: health(&source, now),
-        key_label: labels.get(&source.key_id).cloned().unwrap_or_default(),
+        key_label,
+        key_hint,
         source: source.source,
         kind: source.kind,
         showing: source.showing,
@@ -296,12 +299,12 @@ pub async fn list_watched_broadcast_sources(
         .filter(|c| !contest_phase(c, now).has_ended())
         .map(|c| (c.id, c.title))
         .collect();
-    let labels: HashMap<i32, String> = key_entity::Entity::find()
+    let labels: HashMap<i32, (String, String)> = key_entity::Entity::find()
         .filter(key_entity::Column::ContestId.is_in(contests.keys().copied()))
         .all(&state.db)
         .await?
         .into_iter()
-        .map(|k| (k.id, k.label))
+        .map(|k| (k.id, (k.label, k.hint)))
         .collect();
 
     let mut watched: Vec<WatchedSource> = sources

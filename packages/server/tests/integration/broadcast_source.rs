@@ -58,6 +58,10 @@ async fn an_overlay_reports_and_organizers_see_how_it_stands() {
     assert_eq!(first["source"], "program@obs-main");
     assert_eq!(first["health"], "live");
     assert_eq!(first["key_label"], "OBS");
+    // The hint tells keys apart; the key itself is never listed.
+    let hint = first["key_hint"].as_str().unwrap();
+    assert!(!hint.is_empty() && key.ends_with(hint), "{}", res.text);
+    assert!(!res.text.contains(&key), "{}", res.text);
     assert_eq!(first["showing"], "board");
     assert_eq!(first["show_version"], 3);
     assert_eq!(first["release"], "1.2.3");
@@ -324,4 +328,81 @@ async fn sources_alert_only_from_half_an_hour_before_the_start_to_the_end() {
             "starting in {start}, ending in {end}"
         );
     }
+}
+
+/// Operations lists every running contest's sources, the ones in trouble
+/// first, counts each contest's, filters to one, and only for organizers.
+#[tokio::test(flavor = "multi_thread")]
+async fn operations_list_every_contests_sources_in_trouble_first() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bw_admin3", "securepass", "admin")
+        .await;
+    let finals = app.create_contest(&admin, "Finals", false, false).await;
+    let warmup = app.create_contest(&admin, "Warm-up", false, false).await;
+    let finals_key = make_key(&app, &admin, finals).await;
+    let warmup_key = make_key(&app, &admin, warmup).await;
+    let beat = |source: &str, age: i64| json!({ "source": source, "kind": "overlay", "showing": "board", "data_age_ms": age });
+    for (key, contest, source) in [
+        (&finals_key, finals, "a-live@obs"),
+        (&warmup_key, warmup, "b-silent@obs"),
+    ] {
+        let res = report(&app, contest, Some(key), &beat(source, 0)).await;
+        assert_eq!(res.status, 204, "{}", res.text);
+    }
+    silence(&app, warmup, 60).await;
+    let res = report(
+        &app,
+        finals,
+        Some(&finals_key),
+        &beat("c-behind@obs", 9_000),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+
+    let res = app
+        .get_with_token("/api/v1/admin/system/broadcast-sources", &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let order: Vec<(&str, &str)> = res.body["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["source"].as_str().unwrap(), s["health"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("b-silent@obs", "silent"),
+            ("c-behind@obs", "behind"),
+            ("a-live@obs", "live"),
+        ]
+    );
+    // Never a key: only its label.
+    assert!(!res.text.contains(&finals_key) && !res.text.contains(&warmup_key));
+    let contests = &res.body["contests"];
+    assert_eq!(contests[0]["id"], warmup);
+    assert_eq!(contests[0]["silent"], 1);
+    assert_eq!(contests[1]["id"], finals);
+    assert_eq!(contests[1]["behind"], 1);
+    assert_eq!(contests[1]["live"], 1);
+
+    let res = app
+        .get_with_token(
+            &format!("/api/v1/admin/system/broadcast-sources?contest_id={finals}"),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["sources"].as_array().unwrap().len(), 2);
+    // The counts still cover every contest, for the filter.
+    assert_eq!(res.body["contests"].as_array().unwrap().len(), 2);
+
+    let contestant = app
+        .create_user_with_role("bw_contestant", "securepass", "contestant")
+        .await;
+    let res = app
+        .get_with_token("/api/v1/admin/system/broadcast-sources", &contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
 }

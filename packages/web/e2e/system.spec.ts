@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi, SYSTEM_OVERVIEW } from './api';
+import { mockApi, NOW, SYSTEM_OVERVIEW } from './api';
 
 test('the operations page says no worker takes work, counts the waiting backlog and no refusing worker as capacity', async ({
   page,
@@ -147,4 +147,100 @@ test('a system admin sees each WeCom group bot with its key hidden', async ({
     dialog.getByRole('switch', { name: 'System alerts' }),
   ).toBeChecked();
   await expect(dialog.getByRole('switch', { name: 'Q&A' })).not.toBeChecked();
+});
+
+test('a quiet on-air overlay alerts and the broadcast tab lists the sources in trouble first, by key label and hint', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/admin/system/overview', (route) =>
+    route.fulfill({
+      json: {
+        ...SYSTEM_OVERVIEW,
+        alerts: [
+          {
+            kind: 'broadcast_silent',
+            topic: 'system',
+            severity: 'critical',
+            count: 1,
+            contest_id: 1,
+          },
+        ],
+      },
+    }),
+  );
+  const source = (
+    source: string,
+    health: 'silent' | 'behind' | 'live',
+    seenAgo: number,
+  ) => ({
+    contest_id: 1,
+    source,
+    kind: 'overlay',
+    health,
+    key_label: 'OBS, production desk',
+    key_hint: 'x9Qa',
+    showing: 'board',
+    show_version: 12,
+    data_age_ms: health === 'behind' ? 4200 : 300,
+    release: '1.4.0',
+    address: '10.0.0.21',
+    first_seen_at: '2026-06-01T08:00:00Z',
+    last_seen_at: new Date(NOW - seenAgo * 1000).toISOString(),
+  });
+  await page.route('**/api/v1/admin/system/broadcast-sources*', (route) =>
+    route.fulfill({
+      json: {
+        contests: [
+          { id: 1, title: 'Finals', silent: 1, behind: 1, live: 1 },
+          { id: 2, title: 'Warm-up', silent: 0, behind: 0, live: 1 },
+        ],
+        sources: [
+          source('program@obs-main', 'silent', 45),
+          source('lower@obs-main', 'behind', 2),
+          source('board@obs-spare', 'live', 1),
+        ],
+        pagination: { page: 1, per_page: 20, total: 3, total_pages: 1 },
+      },
+    }),
+  );
+  await page.goto('/admin/system');
+  await expect(page.getByText('1 on-air overlay has gone quiet')).toBeVisible();
+  await page.getByRole('link', { name: 'View broadcast sources' }).click();
+  await expect(page).toHaveURL(/tab=broadcast/);
+  await expect(page.getByRole('tab', { name: /Broadcast/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const rows = page.locator('tr[data-health]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toHaveAttribute('data-health', 'silent');
+  await expect(rows.first()).toContainText('program@obs-main');
+  await expect(rows.first()).toContainText('ends …x9Qa');
+  await expect(page.getByRole('button', { name: /Finals/ })).toContainText(
+    '2 need attention',
+  );
+});
+
+test('who may not manage contests sees no broadcast tab', async ({ page }) => {
+  await mockApi(page, 'admin');
+  await page.route('**/api/v1/auth/refresh', (route) =>
+    route.fulfill({
+      json: {
+        token: 'e2e',
+        expires_in: 300,
+        id: 1,
+        username: 'admin',
+        display_name: 'Admin',
+        roles: ['operator'],
+        permissions: ['system:view'],
+      },
+    }),
+  );
+  await page.goto('/admin/system?tab=broadcast');
+  await expect(page.getByRole('tab', { name: /Overview/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('tab', { name: /Broadcast/ })).toHaveCount(0);
 });
