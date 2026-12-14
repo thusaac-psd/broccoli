@@ -4,6 +4,7 @@ import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { CircleHelp } from 'lucide-react';
 import * as React from 'react';
 
+import { InTooltip } from '@/ui/tooltip-scope';
 import { cn } from '@/utils';
 
 const TooltipProvider = TooltipPrimitive.Provider;
@@ -12,10 +13,15 @@ const TooltipProvider = TooltipPrimitive.Provider;
  * A tooltip. It brings its own provider, so it works on any page without
  * one higher up; one higher up still sets the shared delay.
  */
-function Tooltip(props: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+function Tooltip({
+  children,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Root>) {
   return (
     <TooltipPrimitive.Provider delayDuration={200}>
-      <TooltipPrimitive.Root {...props} />
+      <TooltipPrimitive.Root {...props}>
+        <InTooltip.Provider value={true}>{children}</InTooltip.Provider>
+      </TooltipPrimitive.Root>
     </TooltipPrimitive.Provider>
   );
 }

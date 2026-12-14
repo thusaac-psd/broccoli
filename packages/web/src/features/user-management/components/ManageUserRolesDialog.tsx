@@ -16,6 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
   useConfirmDialog,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
@@ -191,17 +192,19 @@ export function ManageUserRolesDialog({
                     className="flex items-center justify-between gap-3 p-3"
                   >
                     <Badge variant="secondary">{roleName}</Badge>
-                    <Button
-                      aria-label={t('users.users.revokeRole')}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="text-destructive hover:text-destructive"
-                      disabled={isAssigning || isLoadingUser}
-                      onClick={() => handleRevokeRole(roleName)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    <WithTooltip content={t('users.users.revokeRole')}>
+                      <Button
+                        aria-label={t('users.users.revokeRole')}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        disabled={isAssigning || isLoadingUser}
+                        onClick={() => handleRevokeRole(roleName)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </WithTooltip>
                   </div>
                 ))}
               </div>

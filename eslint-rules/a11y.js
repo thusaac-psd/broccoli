@@ -112,6 +112,84 @@ const iconButtonLabel = {
 };
 
 /**
+ * An icon says nothing to a sighted user who does not know it, so every
+ * icon-only control shows its name in a tooltip on hover and focus.
+ * `<Button size="icon">` does that itself, from its `aria-label`; any other
+ * icon-only control is `<Button size="icon">` or sits directly in a
+ * `<WithTooltip>` or `<TooltipTrigger>`.
+ *
+ * @type {import('eslint').Rule.RuleModule}
+ */
+const iconButtonTooltip = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Require a hover tooltip on icon-only controls' },
+    messages: {
+      missing:
+        'This control shows only an icon: use <Button size="icon" aria-label=…> (it shows the label as a tooltip) or wrap it in <WithTooltip content=…>.',
+    },
+    schema: [],
+  },
+  create(context) {
+    const TOOLTIP_PARENTS = new Set(['WithTooltip', 'TooltipTrigger']);
+    return {
+      JSXElement(node) {
+        const name = elementName(node);
+        if (!name || !CONTROLS.has(name)) return;
+        if (node.openingElement.selfClosing) return;
+        if (attribute(node, 'asChild')) return;
+        if (hasText(node)) return;
+        const size = attribute(node, 'size');
+        if (
+          name === 'Button' &&
+          size?.value?.type === 'Literal' &&
+          size.value.value === 'icon'
+        )
+          return;
+        // A control that only forwards its props (a wrapper) is checked
+        // where it is used.
+        if (
+          node.openingElement.attributes.some(
+            (attr) => attr.type === 'JSXSpreadAttribute',
+          )
+        )
+          return;
+        let parent = node.parent;
+        // `<X asChild><button/></X>` renders X as the button, so the
+        // tooltip may sit around X.
+        while (
+          parent &&
+          (parent.type !== 'JSXElement' ||
+            (attribute(parent, 'asChild') &&
+              !TOOLTIP_PARENTS.has(elementName(parent) ?? '')))
+        ) {
+          if (parent.type === 'JSXElement') {
+            parent = parent.parent;
+            continue;
+          }
+          if (
+            parent.type === 'JSXExpressionContainer' ||
+            parent.type === 'LogicalExpression' ||
+            parent.type === 'ConditionalExpression' ||
+            parent.type === 'JSXFragment'
+          ) {
+            parent = parent.parent;
+            continue;
+          }
+          break;
+        }
+        if (
+          parent?.type === 'JSXElement' &&
+          TOOLTIP_PARENTS.has(elementName(parent) ?? '')
+        )
+          return;
+        context.report({ node: node.openingElement, messageId: 'missing' });
+      },
+    };
+  },
+};
+
+/**
  * An image without `alt` is announced by its file name. A decorative image
  * says so with `alt=""`.
  *
@@ -276,6 +354,7 @@ const textTokenOpacity = {
 export default {
   rules: {
     'icon-button-label': iconButtonLabel,
+    'icon-button-tooltip': iconButtonTooltip,
     'img-alt': imgAlt,
     'input-label': inputLabel,
     'select-label': selectLabel,

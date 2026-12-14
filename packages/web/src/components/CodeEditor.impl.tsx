@@ -26,6 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   QueryErrorState,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import type { Monaco } from '@monaco-editor/react';
@@ -621,18 +622,22 @@ function CodeEditorContent({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      <Button
-        aria-label={t(
-          isFormatLocked ? 'editor.uploadIntoTab' : 'editor.upload',
-        )}
-        variant="ghost"
-        size="sm"
-        className="h-7 w-7 p-0 text-muted-foreground"
-        onClick={handleUploadClick}
-        title={t(isFormatLocked ? 'editor.uploadIntoTab' : 'editor.upload')}
+      <WithTooltip
+        content={t(isFormatLocked ? 'editor.uploadIntoTab' : 'editor.upload')}
       >
-        <Upload className="h-3.5 w-3.5" />
-      </Button>
+        <Button
+          aria-label={t(
+            isFormatLocked ? 'editor.uploadIntoTab' : 'editor.upload',
+          )}
+          variant="ghost"
+          size="sm"
+          className="h-7 w-7 p-0 text-muted-foreground"
+          onClick={handleUploadClick}
+          title={t(isFormatLocked ? 'editor.uploadIntoTab' : 'editor.upload')}
+        >
+          <Upload className="h-3.5 w-3.5" />
+        </Button>
+      </WithTooltip>
       <input
         ref={fileInputRef}
         type="file"
@@ -642,19 +647,21 @@ function CodeEditorContent({
         onChange={handleFileInputChange}
       />
       {onToggleFullscreen && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 w-7 p-0 text-muted-foreground"
-          onClick={onToggleFullscreen}
-          aria-label={t('editor.toggleFullscreen')}
-        >
-          {isFullscreen ? (
-            <Minimize2 className="h-3.5 w-3.5" />
-          ) : (
-            <Maximize2 className="h-3.5 w-3.5" />
-          )}
-        </Button>
+        <WithTooltip content={t('editor.toggleFullscreen')}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 w-7 p-0 text-muted-foreground"
+            onClick={onToggleFullscreen}
+            aria-label={t('editor.toggleFullscreen')}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </WithTooltip>
       )}
       <div className="h-4 w-px bg-border mx-1" />
       <KeybindingModeDropdown
@@ -730,15 +737,17 @@ function CodeEditorContent({
         </button>
       ))}
       {!isFormatLocked && (
-        <button
-          aria-label={t('editor.addFile')}
-          type="button"
-          onClick={addFile}
-          title={t('editor.addFile')}
-          className="flex items-center px-2 py-1.5 text-muted-foreground hover:text-foreground transition-colors border-b-2 border-transparent"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
+        <WithTooltip content={t('editor.addFile')}>
+          <button
+            aria-label={t('editor.addFile')}
+            type="button"
+            onClick={addFile}
+            title={t('editor.addFile')}
+            className="flex items-center px-2 py-1.5 text-muted-foreground hover:text-foreground transition-colors border-b-2 border-transparent"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </WithTooltip>
       )}
     </div>
   );
@@ -851,14 +860,16 @@ function CodeEditorContent({
               </button>
             ))}
             {customTestCases.length < 10 && (
-              <button
-                aria-label={t('editor.addTestCase')}
-                type="button"
-                onClick={addTestCase}
-                className="px-1.5 py-1 text-muted-foreground hover:text-foreground transition-colors"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <WithTooltip content={t('editor.addTestCase')}>
+                <button
+                  aria-label={t('editor.addTestCase')}
+                  type="button"
+                  onClick={addTestCase}
+                  className="px-1.5 py-1 text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </WithTooltip>
             )}
           </div>
 

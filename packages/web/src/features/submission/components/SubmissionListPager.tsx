@@ -1,7 +1,6 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import type { SubmissionListPagination } from '@broccoli/web-sdk/submission';
-import { Button } from '@broccoli/web-sdk/ui';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Pager } from '@broccoli/web-sdk/ui';
 
 /**
  * Previous/next controls for a cursor-paged submission list. The server
@@ -34,43 +33,23 @@ export function SubmissionListPager({
   if (!hasPrevious && !nextCursor) return null;
 
   return (
-    <div className="flex items-center justify-between text-sm text-muted-foreground">
-      <span className="tabular-nums">
-        {total != null && page != null
+    <Pager
+      className="px-0"
+      summary={
+        total != null && page != null
           ? t('list.range', {
               start: (page - 1) * perPage + 1,
               end: Math.min(page * perPage, total),
               total,
             })
-          : null}
-      </span>
-      <div className="flex items-center gap-1">
-        <Button
-          aria-label={t('list.previous')}
-          variant="outline"
-          size="icon"
-          className="h-8 w-8"
-          disabled={!hasPrevious}
-          onClick={onPrevious}
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
-        <span className="px-3 text-sm tabular-nums">
-          {page != null && totalPages != null
-            ? `${page} / ${totalPages}`
-            : (page ?? '…')}
-        </span>
-        <Button
-          aria-label={t('list.next')}
-          variant="outline"
-          size="icon"
-          className="h-8 w-8"
-          disabled={!nextCursor}
-          onClick={() => nextCursor && onNext(nextCursor)}
-        >
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-      </div>
-    </div>
+          : null
+      }
+      page={page}
+      pageCount={totalPages}
+      canPrevious={hasPrevious}
+      canNext={!!nextCursor}
+      onPrevious={onPrevious}
+      onNext={() => nextCursor && onNext(nextCursor)}
+    />
   );
 }

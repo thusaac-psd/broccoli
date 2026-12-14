@@ -1,3 +1,4 @@
+export * from '@/ui/back-button';
 export * from '@/ui/badge';
 export * from '@/ui/bulk-action-bar';
 export * from '@/ui/button';
@@ -21,10 +22,12 @@ export * from '@/ui/number-input';
 export * from '@/ui/number-range';
 export * from '@/ui/page-layout';
 export { PageContext } from '@/ui/page-scoped';
+export * from '@/ui/pager';
 export * from '@/ui/paginated-list';
 export * from '@/ui/popover';
 export * from '@/ui/query-view';
 export * from '@/ui/record-picker';
+export * from '@/ui/search-input';
 export * from '@/ui/select';
 export * from '@/ui/separator';
 export * from '@/ui/sheet';

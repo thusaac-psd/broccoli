@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
-  Button,
   Checkbox,
+  Pager,
   TABLE_HEAD_CELL,
   TABLE_HEAD_ROW,
 } from '@broccoli/web-sdk/ui';
@@ -85,33 +85,18 @@ export function DlqMessageList({
       </div>
 
       {pagination.total_pages > 1 && (
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground tabular-nums">
-            {t('dlq.list.pageOf', {
-              page: pagination.page,
-              total: pagination.total_pages,
-              count: pagination.total,
-            })}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={pagination.page <= 1}
-              onClick={() => onPageChange(pagination.page - 1)}
-            >
-              {t('dlq.list.prev')}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={pagination.page >= pagination.total_pages}
-              onClick={() => onPageChange(pagination.page + 1)}
-            >
-              {t('dlq.list.next')}
-            </Button>
-          </div>
-        </div>
+        <Pager
+          className="px-0"
+          summary={t('table.results', { count: pagination.total })}
+          page={pagination.page}
+          pageCount={pagination.total_pages}
+          canPrevious={pagination.page > 1}
+          canNext={pagination.page < pagination.total_pages}
+          onFirst={() => onPageChange(1)}
+          onPrevious={() => onPageChange(pagination.page - 1)}
+          onNext={() => onPageChange(pagination.page + 1)}
+          onLast={() => onPageChange(pagination.total_pages)}
+        />
       )}
     </div>
   );

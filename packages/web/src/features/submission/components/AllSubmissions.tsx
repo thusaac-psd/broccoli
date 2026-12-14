@@ -277,21 +277,35 @@ export function AllSubmissions() {
             user: null,
           });
         }}
+        search={
+          <div className="relative">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+            <Input
+              aria-label={t('submissions.filters.searchPlaceholder')}
+              type="search"
+              placeholder={t('submissions.filters.searchPlaceholder')}
+              value={searchInput}
+              onChange={(e) => {
+                lastUserEditRef.current = performance.now();
+                setSearchInput(e.target.value);
+              }}
+              className="h-8 pl-8"
+            />
+          </div>
+        }
+        actions={
+          <>
+            <CompareSelectionToggle
+              compare={compare}
+              onEnter={() => bulk.active && bulk.toggle()}
+            />
+            <BulkRejudgeToggle
+              bulk={bulk}
+              onEnter={() => compare.active && compare.toggle()}
+            />
+          </>
+        }
       >
-        <div className="relative flex-1 min-w-[260px] max-w-[480px]">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            aria-label={t('submissions.filters.searchPlaceholder')}
-            type="search"
-            placeholder={t('submissions.filters.searchPlaceholder')}
-            value={searchInput}
-            onChange={(e) => {
-              lastUserEditRef.current = performance.now();
-              setSearchInput(e.target.value);
-            }}
-            className="pl-8 h-9"
-          />
-        </div>
         <FilterDropdown
           icon={<Code2 className="h-4 w-4" />}
           value={appliedLanguage ?? 'all'}
@@ -344,14 +358,6 @@ export function AllSubmissions() {
           value={appliedUser}
           onChange={(user) => updateSearchParams({ user })}
           className="w-full sm:w-52"
-        />
-        <CompareSelectionToggle
-          compare={compare}
-          onEnter={() => bulk.active && bulk.toggle()}
-        />
-        <BulkRejudgeToggle
-          bulk={bulk}
-          onEnter={() => compare.active && compare.toggle()}
         />
       </FilterBar>
 

@@ -26,7 +26,7 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
@@ -116,22 +116,10 @@ function Setup({ contestId }: { contestId: number }) {
     <PageLayout
       pageId="studio-setup"
       title={t('studio.setup.title')}
-      leading={
-        <Button
-          asChild
-          variant="ghost"
-          size="icon"
-          aria-label={t('studio.setup.back')}
-        >
-          <Link
-            to={`/contests/${contestId}/studio`}
-            aria-label={t('studio.setup.back')}
-            title={t('studio.setup.back')}
-          >
-            <ArrowLeft />
-          </Link>
-        </Button>
-      }
+      back={{
+        label: t('studio.setup.back'),
+        link: <Link to={`/contests/${contestId}/studio`} />,
+      }}
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />

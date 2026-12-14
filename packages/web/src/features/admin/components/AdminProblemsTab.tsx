@@ -604,7 +604,7 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
           onPageChange={table.setPage}
           onSearchChange={table.setSearch}
           onSortChange={table.setSort}
-          toolbar={<div className="ml-auto">{createButton}</div>}
+          actions={createButton}
           selection={{
             getRowId: (row) => row.problem_id,
             selected,
@@ -644,11 +644,12 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
                   label: t(`problems.visibility.${v}`),
                 }))}
                 onChange={(next) => setVisibility(visibilityOf(next))}
-                className="h-8 w-44"
               />
-              <div className="ml-auto">{createButton}</div>
             </>
           }
+          filtersActive={visibility !== 'all'}
+          onClearFilters={() => setVisibility('all')}
+          actions={createButton}
           selection={{
             getRowId: (row) => row.id,
             selected,

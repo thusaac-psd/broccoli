@@ -2,6 +2,8 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import * as React from 'react';
 
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip';
+import { useInTooltip } from '@/ui/tooltip-scope';
 import { cn } from '@/utils';
 
 const buttonVariants = cva(
@@ -45,7 +47,9 @@ interface ButtonBaseProps
 /**
  * An icon-only button (`size="icon"`) shows no text, so its name for
  * assistive technology and its hover tooltip both come from the required
- * `aria-label`.
+ * `aria-label` (or a `title`, when the tooltip should say more than the
+ * name). The tooltip is the app's own, on hover and keyboard focus; a button
+ * that is already another tooltip's trigger shows only that one.
  */
 export type ButtonProps = ButtonBaseProps &
   (
@@ -62,15 +66,31 @@ const Button = ({
   ...props
 }: ButtonProps & { ref?: React.RefObject<HTMLButtonElement | null> }) => {
   const Comp = asChild ? Slot : 'button';
-  return (
+  const inTooltip = useInTooltip();
+  if (size !== 'icon') {
+    return (
+      <Comp
+        className={cn(buttonVariants({ variant, size, className }))}
+        ref={ref}
+        {...props}
+      />
+    );
+  }
+  const { title, ...rest } = props;
+  const tip = title ?? props['aria-label'];
+  const button = (
     <Comp
       className={cn(buttonVariants({ variant, size, className }))}
       ref={ref}
-      title={
-        size === 'icon' ? (props.title ?? props['aria-label']) : props.title
-      }
-      {...props}
+      {...rest}
     />
+  );
+  if (inTooltip || !tip) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
   );
 };
 Button.displayName = 'Button';

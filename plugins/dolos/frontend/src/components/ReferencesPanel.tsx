@@ -21,6 +21,7 @@ import {
   Textarea,
   toast,
   useConfirmDialog,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { saveBlob } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -376,26 +377,30 @@ function ProblemReferences({
                         <span className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                           {t('dolos.references.lines', { count: r.lines })}
                         </span>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 w-7 p-0"
-                          aria-label={t('dolos.references.view')}
-                          title={t('dolos.references.view')}
-                          onClick={() => setViewing(r.id)}
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-7 w-7 p-0 text-muted-foreground"
-                          aria-label={t('dolos.references.delete')}
-                          title={t('dolos.references.delete')}
-                          onClick={() => remove({ ids: [r.id] })}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                        <WithTooltip content={t('dolos.references.view')}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 w-7 p-0"
+                            aria-label={t('dolos.references.view')}
+                            title={t('dolos.references.view')}
+                            onClick={() => setViewing(r.id)}
+                          >
+                            <Eye className="h-3.5 w-3.5" />
+                          </Button>
+                        </WithTooltip>
+                        <WithTooltip content={t('dolos.references.delete')}>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 w-7 p-0 text-muted-foreground"
+                            aria-label={t('dolos.references.delete')}
+                            title={t('dolos.references.delete')}
+                            onClick={() => remove({ ids: [r.id] })}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </WithTooltip>
                       </li>
                     ))}
                   </ul>
