@@ -6829,6 +6829,7 @@ version = "0.0.0"
 dependencies = [
  "plugin-e2e-support",
  "reqwest",
+ "sea-orm",
  "serde_json",
  "tokio",
 ]

@@ -259,6 +259,8 @@ mod tests {
             verdict: Some(verdict),
             status: "Judged".into(),
             elapsed_ms: minute * 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         }
     }
 

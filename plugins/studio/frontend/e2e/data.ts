@@ -163,11 +163,13 @@ export function runs(heldBack: boolean) {
         problem_id: 100 + (i % 13),
         label: LABELS[(i * 5) % 13],
         contest_seconds: 3600 - i * 40,
+        submitted_at_ms: NOW - i * 5000,
       };
       if (heldBack || i === 0) return { ...base, status: 'pending' };
       return {
         ...base,
         status: 'judged',
+        judged_at_ms: base.submitted_at_ms + 2000,
         accepted: verdict === 'Accepted',
         verdict,
         first_solve: i === 1,

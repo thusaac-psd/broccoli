@@ -239,3 +239,49 @@ async fn a_take_is_heard_on_the_keys_stream() {
     assert_eq!(on_air(&s).await["program"]["scene"], "board");
     println!("take to on-air read: {:?}", took.elapsed());
 }
+
+/// A show table an earlier release created, without the pin, takes the pin
+/// once the plugin starts on it, and keeps the show it holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_over_an_earlier_show_table_adds_the_pin() {
+    use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
+
+    let s = setup().await;
+    let res = director(&s, "hold", json!({ "version": 0, "held": true })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    #[derive(Debug, FromQueryResult)]
+    struct Owner {
+        tableowner: String,
+    }
+    let owner = Owner::find_by_statement(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT tableowner FROM pg_tables WHERE schemaname = 'plugin_studio' \
+         AND tablename = 'studio_show'",
+    ))
+    .one(&s.app.db)
+    .await
+    .unwrap()
+    .expect("the plugin created its tables")
+    .tableowner;
+    s.app
+        .db
+        .execute_unprepared(&format!(
+            "BEGIN;
+             SET LOCAL ROLE \"{owner}\";
+             SET LOCAL search_path TO plugin_studio;
+             ALTER TABLE studio_show DROP COLUMN pinned_run;
+             COMMIT;"
+        ))
+        .await
+        .expect("the earlier table");
+
+    s.app.restart_plugins().await;
+
+    let show = on_air(&s).await;
+    assert_eq!(show["held"], true, "{show}");
+    assert!(show["pinned_run"].is_null(), "{show}");
+    let res = director(&s, "pin", json!({ "version": 1, "run": 77 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(on_air(&s).await["pinned_run"], 77);
+}

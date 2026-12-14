@@ -34,6 +34,7 @@ const run = (over: Partial<FeedRun>): FeedRun => ({
   problem_id: 1,
   label: 'A',
   contest_seconds: 60,
+  submitted_at_ms: 0,
   status: 'judged',
   ...over,
 });

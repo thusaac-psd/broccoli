@@ -15,6 +15,10 @@ pub struct StandingsSubmission {
     pub verdict: Option<Verdict>,
     pub status: String,
     pub elapsed_ms: i64,
+    /// When it was submitted, in epoch milliseconds.
+    pub submitted_at_ms: i64,
+    /// When its result landed, in epoch milliseconds; `None` while it waits.
+    pub judged_at_ms: Option<i64>,
 }
 
 impl StandingsSubmission {
@@ -550,6 +554,7 @@ pub fn run_feed(
         .map(|row| {
             let (result, verdict) = shown_result(row, freeze_start_ms);
             let team = teams.get(&row.user_id);
+            let shown = result != AttemptResult::Pending;
             FeedRun {
                 id: row.submission_id,
                 user_id: row.user_id,
@@ -560,18 +565,19 @@ pub fn run_feed(
                 problem_id: row.problem_id,
                 label: labels.get(&row.problem_id).cloned().unwrap_or_default(),
                 contest_seconds: row.elapsed_ms.max(0).div_euclid(1_000),
-                status: if result == AttemptResult::Pending {
-                    RunStatus::Pending
-                } else {
+                status: if shown {
                     RunStatus::Judged
+                } else {
+                    RunStatus::Pending
                 },
-                accepted: (result != AttemptResult::Pending)
-                    .then_some(result == AttemptResult::Accepted),
+                accepted: shown.then_some(result == AttemptResult::Accepted),
                 verdict,
                 score: None,
                 first_solve: first_solve_runs.get(&row.problem_id)
                     == Some(&(row.elapsed_ms, row.submission_id)),
                 disqualified: false,
+                submitted_at_ms: row.submitted_at_ms,
+                judged_at_ms: row.judged_at_ms.filter(|_| shown),
             }
         })
         .collect();
@@ -614,6 +620,8 @@ mod tests {
             verdict: Some(verdict),
             status: "Judged".into(),
             elapsed_ms: minute * 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         }
     }
 
@@ -649,6 +657,49 @@ mod tests {
         let teams = HashMap::from([(1, &team)]);
         let labels = HashMap::from([(10, "A".to_owned()), (11, "B".to_owned())]);
         run_feed(subs, freeze, first, &teams, &labels, limit)
+    }
+
+    /// Each run carries its submit time, and its judged time only while its
+    /// result shows: a run judged in the freeze gives no sign it was judged.
+    #[test]
+    fn the_run_feed_gives_a_judged_time_only_with_a_shown_result() {
+        let at =
+            |row: StandingsSubmission, submitted: i64, judged: Option<i64>| StandingsSubmission {
+                submitted_at_ms: submitted,
+                judged_at_ms: judged,
+                ..row
+            };
+        let judging = StandingsSubmission {
+            status: "Running".into(),
+            verdict: None,
+            ..tried(3, 100, Verdict::WrongAnswer)
+        };
+        let subs = vec![
+            at(tried(1, 10, Verdict::WrongAnswer), 1_000, Some(1_500)),
+            at(tried(2, 250, Verdict::Accepted), 2_000, Some(2_500)),
+            at(judging, 3_000, None),
+        ];
+        let first = HashMap::new();
+        let times = |feed: &RunFeed| {
+            feed.runs
+                .iter()
+                .map(|r| (r.id, r.submitted_at_ms, r.judged_at_ms))
+                .collect::<Vec<_>>()
+        };
+        let frozen = feed_of(&subs, 240 * 60_000, &first, 100);
+        assert_eq!(
+            times(&frozen),
+            vec![(2, 2_000, None), (3, 3_000, None), (1, 1_000, Some(1_500))]
+        );
+        let revealed = feed_of(&subs, i64::MAX, &first, 100);
+        assert_eq!(
+            times(&revealed),
+            vec![
+                (2, 2_000, Some(2_500)),
+                (3, 3_000, None),
+                (1, 1_000, Some(1_500))
+            ]
+        );
     }
 
     /// The feed is latest first, and a run made in the freeze shows pending
@@ -849,6 +900,8 @@ mod tests {
             verdict: Some(Verdict::Accepted),
             status: "Judged".into(),
             elapsed_ms: minute * 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         }
     }
 
@@ -866,6 +919,8 @@ mod tests {
             verdict: Some(verdict),
             status: "Judged".into(),
             elapsed_ms,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         }
     }
 
@@ -1190,6 +1245,8 @@ mod tests {
             verdict: None,
             status: status.into(),
             elapsed_ms: minute * 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         }
     }
 
@@ -1359,6 +1416,8 @@ mod tests {
                 verdict: Some(Verdict::WrongAnswer),
                 status: "Judged".into(),
                 elapsed_ms: 10 * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: None,
             }],
             false,
         );
@@ -1380,6 +1439,8 @@ mod tests {
                     verdict: Some(Verdict::WrongAnswer),
                     status: "Judged".into(),
                     elapsed_ms: 3 * 60_000,
+                    submitted_at_ms: 0,
+                    judged_at_ms: None,
                 },
                 StandingsSubmission {
                     submission_id: 2,
@@ -1388,6 +1449,8 @@ mod tests {
                     verdict: Some(Verdict::Accepted),
                     status: "Judged".into(),
                     elapsed_ms: 10 * 60_000,
+                    submitted_at_ms: 0,
+                    judged_at_ms: None,
                 },
                 StandingsSubmission {
                     submission_id: 3,
@@ -1396,6 +1459,8 @@ mod tests {
                     verdict: Some(Verdict::WrongAnswer),
                     status: "Judged".into(),
                     elapsed_ms: 20 * 60_000,
+                    submitted_at_ms: 0,
+                    judged_at_ms: None,
                 },
             ],
             false,
@@ -1416,6 +1481,8 @@ mod tests {
             verdict: None,
             status: "CompilationError".into(),
             elapsed_ms: 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         };
 
         let ignored = compute_problem_states(std::slice::from_ref(&row), false);
@@ -1436,6 +1503,8 @@ mod tests {
                 verdict: Some(Verdict::Accepted),
                 status: "Judged".into(),
                 elapsed_ms: 5 * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: None,
             }],
             false,
         );
@@ -1449,6 +1518,8 @@ mod tests {
                 verdict: Some(Verdict::WrongAnswer),
                 status: "Judged".into(),
                 elapsed_ms: 290 * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: None,
             },
             StandingsSubmission {
                 submission_id: 3,
@@ -1457,6 +1528,8 @@ mod tests {
                 verdict: Some(Verdict::WrongAnswer),
                 status: "Judged".into(),
                 elapsed_ms: 291 * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: None,
             },
             StandingsSubmission {
                 submission_id: 4,
@@ -1465,6 +1538,8 @@ mod tests {
                 verdict: Some(Verdict::SystemError),
                 status: "SystemError".into(),
                 elapsed_ms: 292 * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: None,
             },
         ];
         let pending = compute_pending(&[], &freeze, &pre);
@@ -1486,12 +1561,16 @@ mod tests {
             verdict: Some(Verdict::Accepted),
             status: "Judged".into(),
             elapsed_ms: 250 * 60_000, // inside the freeze window
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         };
         // Whoever views the board, a submission inside the window is pending.
         assert!(!counts_as_live(&during, freeze_start));
         // A submission before the window counts.
         let pre = StandingsSubmission {
             elapsed_ms: 100 * 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
             ..during.clone()
         };
         assert!(counts_as_live(&pre, freeze_start));
@@ -1511,6 +1590,8 @@ mod tests {
                     verdict: Some(Verdict::Accepted),
                     status: "Judged".into(),
                     elapsed_ms: 30 * 60_000,
+                    submitted_at_ms: 0,
+                    judged_at_ms: None,
                 },
                 StandingsSubmission {
                     submission_id: 2,
@@ -1519,6 +1600,8 @@ mod tests {
                     verdict: Some(Verdict::Accepted),
                     status: "Judged".into(),
                     elapsed_ms: 10 * 60_000,
+                    submitted_at_ms: 0,
+                    judged_at_ms: None,
                 },
                 // user 7 also solved problem 200 (only solver) -> first there.
                 StandingsSubmission {
@@ -1528,6 +1611,8 @@ mod tests {
                     verdict: Some(Verdict::Accepted),
                     status: "Judged".into(),
                     elapsed_ms: 40 * 60_000,
+                    submitted_at_ms: 0,
+                    judged_at_ms: None,
                 },
             ],
             i64::MAX,
@@ -1556,6 +1641,8 @@ mod tests {
             verdict: Some(Verdict::Accepted),
             status: "Judged".into(),
             elapsed_ms: 20 * 60_000,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         }];
         let held = compute_first_solvers(&solve, i64::MAX, 15 * 60_000, false, false);
         assert!(held.is_empty(), "{held:?}");
@@ -1577,6 +1664,8 @@ mod tests {
                 verdict: Some(Verdict::Accepted),
                 status: "Judged".into(),
                 elapsed_ms: 30 * 60_000,
+                submitted_at_ms: 0,
+                judged_at_ms: None,
             }],
             i64::MAX,
             i64::MAX,
@@ -1598,6 +1687,8 @@ mod tests {
             verdict: Some(Verdict::Accepted),
             status: "Judged".into(),
             elapsed_ms,
+            submitted_at_ms: 0,
+            judged_at_ms: None,
         };
         let freeze_start = 240 * 60_000;
         // The viewer (user 7) solved inside the freeze, and its own solve is in

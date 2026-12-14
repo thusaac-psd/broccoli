@@ -95,6 +95,10 @@ export interface FeedRun {
   score?: number;
   first_solve?: boolean;
   disqualified?: boolean;
+  /** When it was submitted, server time in epoch milliseconds. */
+  submitted_at_ms: number;
+  /** When its result landed; absent while it is pending or held back. */
+  judged_at_ms?: number;
 }
 
 export interface RunFeed {

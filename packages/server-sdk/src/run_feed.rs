@@ -48,6 +48,14 @@ pub struct FeedRun {
     /// When the run was made, in whole seconds on the contestant's own
     /// contest clock (a late start or a pause of their own moves it).
     pub contest_seconds: i64,
+    /// When the run was made, in epoch milliseconds on the server's clock:
+    /// what every overlay reading the feed times the run from alike.
+    pub submitted_at_ms: i64,
+    /// When the run's result was given, in epoch milliseconds on the
+    /// server's clock. Set only on a judged run, so a run whose result is
+    /// held back tells nothing of when it was judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judged_at_ms: Option<i64>,
     pub status: RunStatus,
     /// The run solved the problem. Set only on a judged run, and only by a
     /// contest whose rules say when a problem is solved.
@@ -85,6 +93,8 @@ mod tests {
             problem_id: 10,
             label: "A".into(),
             contest_seconds: 125,
+            submitted_at_ms: 1_700_000_125_000,
+            judged_at_ms: None,
             status: RunStatus::Pending,
             accepted: None,
             verdict: None,
@@ -103,12 +113,13 @@ mod tests {
                 "runs": [{
                     "id": 7, "user_id": 3, "username": "ana", "display_name": "Ana",
                     "problem_id": 10, "label": "A", "contest_seconds": 125,
-                    "status": "pending",
+                    "submitted_at_ms": 1_700_000_125_000_i64, "status": "pending",
                 }],
             })
         );
         let judged = FeedRun {
             status: RunStatus::Judged,
+            judged_at_ms: Some(1_700_000_131_000),
             accepted: Some(true),
             verdict: Some(Verdict::Accepted),
             first_solve: true,
@@ -121,6 +132,7 @@ mod tests {
         assert_eq!(value["verdict"], "Accepted");
         assert_eq!(value["first_solve"], true);
         assert_eq!(value["disqualified"], true);
+        assert_eq!(value["judged_at_ms"], 1_700_000_131_000_i64);
         assert!(value.get("score").is_none());
         let back: FeedRun = serde_json::from_value(value).unwrap();
         assert_eq!(back, judged);

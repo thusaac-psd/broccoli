@@ -1,29 +1,29 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
 import { runLook } from '../cells.ts';
-import { advance, emptyQueue, onScreen, type Queue } from '../feed/queue.ts';
+import { onScreen, type QueueEntry } from '../feed/queue.ts';
 import type { BoardFeed, BoardRow, FeedRun, RunFeed } from '../feed/types.ts';
 
 /**
- * The runs on the ticker, kept by the queue's rules (`feed/queue.ts`) and
- * moved on once a second. A held frame keeps the runs it shows.
+ * The runs on the ticker (`feed/queue.ts`), moved on once a second. A held
+ * frame keeps the runs it shows: the queue reads the feed, the time and the
+ * pin it had when the hold began.
  */
 function useRunQueue(
   feed: RunFeed,
   now: number,
   held: boolean,
   pinned: number | null,
-): Queue {
-  const [queue, setQueue] = useState(emptyQueue);
+): QueueEntry[] {
   const second = Math.floor(now / 1000);
-  const at = useRef(now);
-  at.current = now;
-  useEffect(() => {
-    if (held) return;
-    setQueue((was) => advance(was, feed, at.current, pinned));
-  }, [feed, second, held, pinned]);
-  return queue;
+  const shown = useRef({ feed, second, pinned });
+  if (!held) shown.current = { feed, second, pinned };
+  const at = shown.current;
+  return useMemo(
+    () => onScreen(at.feed, at.second * 1000, at.pinned),
+    [at.feed, at.second, at.pinned],
+  );
 }
 
 /** The team's name as the ticker shows it: its school's short name first,
@@ -56,18 +56,17 @@ export function Ticker({
   pinned?: number | null;
 }) {
   const { t } = useTranslation();
-  const queue = useRunQueue(feed, now, held, pinned);
+  const runs = useRunQueue(feed, now, held, pinned);
   const rows = useMemo(
     () => new Map((board?.rows ?? []).map((row) => [row.user_id, row])),
     [board],
   );
-  const runs = onScreen(queue);
   // A run that arrives slides in; the first list on screen does not.
   const known = useRef<Set<number> | null>(null);
   const fresh = known.current;
   useEffect(() => {
-    known.current = new Set(queue.entries.map((entry) => entry.run.id));
-  }, [queue]);
+    known.current = new Set(runs.map((entry) => entry.run.id));
+  }, [runs]);
   return (
     <div className="panel ticker">
       <div className="head">
