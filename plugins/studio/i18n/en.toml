@@ -286,6 +286,7 @@
 'studio.setup.feeds.off' = 'Turn feeds off'
 'studio.setup.feeds.on' = 'Overlays play team feeds from this relay. A feed that drops shows the team photo until it is back.'
 'studio.setup.feeds.none' = 'No relay set: team scenes show the team photo.'
+'studio.setup.feeds.open' = 'The relay has not connected to Broccoli yet, so it checks no feed tokens: anyone on the lab network can watch every feed. Start the relay with its key before the contest.'
 'studio.setup.feeds.failed' = 'Could not save the relay address.'
 'studio.setup.tablet.title' = 'Console on a tablet'
 'studio.setup.tablet.qr' = 'QR code for the director console'

@@ -767,7 +767,13 @@ test.describe('director console', () => {
     page,
   }) => {
     const { state } = await open(page, {
-      routes: [['GET', at(FEEDS), () => ({ relay_url: 'http://relay.test' })]],
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
+        ],
+      ],
       before: (page) =>
         page.route('http://relay.test/**', (route) =>
           route.fulfill({ status: 503 }),

@@ -7,7 +7,7 @@ import type {
   RunFeed,
   ScreenContest,
 } from '../feed/types.ts';
-import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
+import type { FeedToken, Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import type { SceneShot } from '../shot.ts';
 import { ShotFrame } from '../ShotFrame.tsx';
 
@@ -34,6 +34,8 @@ interface Props {
   feeds?: FeedSettings | null;
   /** Team screens may go on air (`screensOnAir`). */
   screens?: boolean;
+  /** The feed token to show the relay. */
+  feedToken?: FeedToken;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
 }
@@ -57,6 +59,7 @@ export function Pane({
   teamRuns,
   feeds = null,
   screens = false,
+  feedToken,
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -128,6 +131,7 @@ export function Pane({
               teamRuns={teamRuns}
               feeds={inView ? feeds : null}
               screens={screens}
+              feedToken={feedToken}
             />
           </div>
         ) : null}

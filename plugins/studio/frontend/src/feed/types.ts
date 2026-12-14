@@ -105,6 +105,9 @@ export interface FeedRun {
 export interface FeedSettings {
   /** The relay's WHEP address, or null while no relay is set. */
   relay_url: string | null;
+  /** The relay has fetched its config, so it lets a feed through only
+      with a feed token. Until then anyone on the network can watch. */
+  tokens_enforced: boolean;
 }
 
 export interface RunFeed {

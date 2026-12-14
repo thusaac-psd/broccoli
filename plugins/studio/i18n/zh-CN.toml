@@ -286,6 +286,7 @@
 'studio.setup.feeds.off' = '关闭选手画面'
 'studio.setup.feeds.on' = '叠加层从这个中继播放选手画面。某路画面断开时显示队伍照片，恢复后自动切回。'
 'studio.setup.feeds.none' = '未设置中继：队伍画面显示队伍照片。'
+'studio.setup.feeds.open' = '中继尚未连接 Broccoli，不会校验画面令牌：机房网络中的任何人都能观看所有画面。请在比赛前用中继密钥启动中继。'
 'studio.setup.feeds.failed' = '中继地址保存失败。'
 'studio.setup.tablet.title' = '在平板上使用导播台'
 'studio.setup.tablet.qr' = '导播台二维码'

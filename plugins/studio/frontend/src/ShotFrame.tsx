@@ -8,7 +8,7 @@ import type {
   RunFeed,
   ScreenContest,
 } from './feed/types.ts';
-import type { Pictures, TeamRuns } from './feed/use-screen-feed.ts';
+import type { FeedToken, Pictures, TeamRuns } from './feed/use-screen-feed.ts';
 import { feedUrl } from './feed/whep.ts';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
@@ -56,6 +56,8 @@ interface Props {
   /** Team screens may go on air (`screensOnAir`); otherwise every team
       feed is a webcam. */
   screens?: boolean;
+  /** The feed token to show the relay. */
+  feedToken?: FeedToken;
 }
 
 /** The big slot of the team focus scene, and its name bar. */
@@ -80,6 +82,7 @@ export function ShotFrame({
   teamRuns,
   feeds = null,
   screens = false,
+  feedToken,
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
@@ -137,6 +140,7 @@ export function ShotFrame({
               <Feed
                 key={`${row.user_id}-${camBig ? 'cam' : 'screen'}`}
                 url={address(row, camBig ? 'cam' : 'screen')}
+                token={feedToken}
                 slot={FOCUS}
                 fallback={fallback}
               />
@@ -158,6 +162,7 @@ export function ShotFrame({
                 <Feed
                   key={`${row.user_id}-cam`}
                   url={address(row, 'cam')}
+                  token={feedToken}
                   slot={{ x: 0, y: 0, w: 480, h: 270 }}
                   fallback={fallback}
                 />
@@ -181,6 +186,7 @@ export function ShotFrame({
               teams={teams}
               kind={screens ? 'screen' : 'cam'}
               address={address}
+              token={feedToken}
               pictures={pictures}
             />
           ) : null}
