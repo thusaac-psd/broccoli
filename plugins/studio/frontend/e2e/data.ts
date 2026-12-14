@@ -116,12 +116,16 @@ export function board(
       members: [0, 1, 2].map((k) => MEMBERS[(i + k * 2) % MEMBERS.length]!),
       logo_hash: logoHash(i),
       photo_hash: photoHash(i),
-      ...(scored
-        ? { score: cells.reduce((sum, cell) => sum + (cell.score ?? 0), 0) }
-        : {
-            solved,
-            penalty_minutes: solved ? 600 + i * 37 + pick(i, 90) : 0,
-          }),
+      // A scored board carries a score and neither solved nor penalty.
+      score: scored
+        ? cells.reduce((sum, cell) => sum + (cell.score ?? 0), 0)
+        : undefined,
+      solved: scored ? undefined : solved,
+      penalty_minutes: scored
+        ? undefined
+        : solved
+          ? 600 + i * 37 + pick(i, 90)
+          : 0,
       cells,
     };
   });
