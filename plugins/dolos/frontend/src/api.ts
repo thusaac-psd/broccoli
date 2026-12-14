@@ -113,6 +113,11 @@ export function useSimilarityApi(contestId: number) {
             data: ReferenceMatchDetail;
           }>(`${base}/reference-matches/${matchId}`)
           .then((r) => r.data),
+      reviewHabits: (rows: [number, number][], status: Review) =>
+        api.post<{ data: { updated: number } }>(`${base}/habits/reviews`, {
+          rows,
+          status,
+        }),
       likeness: (submissionId: number) =>
         api
           .get<{

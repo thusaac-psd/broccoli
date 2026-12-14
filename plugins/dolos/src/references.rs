@@ -551,6 +551,21 @@ pub fn set_reviews(
          WHERE m.contest_id = {c} AND m.best
            AND m.id IN (SELECT jsonb_array_elements_text({ids}::jsonb)::bigint)"
     );
+    decide(host, p, &targets, review, note, reviewer)
+}
+
+/// Record `review` (with `note`) for the contestant and problem of each row
+/// of `targets`, on the evidence the row names. A contestant has one decision
+/// per problem, whichever list it was made from. Returns how many rows it
+/// reached.
+pub(crate) fn decide(
+    host: &Host,
+    mut p: Params,
+    targets: &str,
+    review: Review,
+    note: Option<&str>,
+    reviewer: i32,
+) -> Result<u64, SdkError> {
     let sql = match review {
         Review::Unreviewed => format!(
             "DELETE FROM dolos_reference_review rv USING ({targets}) t
@@ -577,7 +592,7 @@ pub fn set_reviews(
             )
         }
     };
-    crate::store::apply_reviews(host, &sql, &targets, &p.into_args(), review)
+    crate::store::apply_reviews(host, &sql, targets, &p.into_args(), review)
 }
 
 #[cfg(test)]

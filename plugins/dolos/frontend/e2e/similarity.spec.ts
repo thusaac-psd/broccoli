@@ -178,6 +178,37 @@ test('AI matches compare a contestant with the AI solution they match', async ({
   expect(body).toMatchObject({ match_ids: [1], status: 'confirmed' });
 });
 
+test('AI habits rows are marked AI code, and the tab counts the unreviewed', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  const tab = page.getByRole('tab', { name: 'AI habits' });
+  await expect(tab).toContainText('4');
+  await tab.click();
+  const panel = page.getByRole('tabpanel', { name: 'AI habits' });
+  const row = panel.getByRole('row', { name: /Grace Wu · Submission #23/ });
+  await expect(row).toContainText('Unreviewed');
+  await row
+    .getByRole('checkbox', { name: 'Select Grace Wu, problem B' })
+    .click();
+  await panel.getByRole('button', { name: 'Mark AI code' }).click();
+  const reviewed = page.waitForRequest(
+    (r) =>
+      r.method() === 'POST' && r.url().endsWith('/contests/1/habits/reviews'),
+  );
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Mark AI code' })
+    .click();
+  const body = (await reviewed).postDataJSON() as {
+    rows: [number, number][];
+    status: string;
+  };
+  expect(body).toMatchObject({ rows: [[2, 8]], status: 'confirmed' });
+});
+
 test('AI habits name the AI reference a submission is built like and open the two', async ({
   page,
 }) => {

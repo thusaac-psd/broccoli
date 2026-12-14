@@ -137,6 +137,13 @@ handler = "api_get_likeness"
 
 [[server.routes]]
 method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/habits/reviews"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_review_habits"
+
+[[server.routes]]
+method = "POST"
 path = "/api/plugins/dolos/contests/{contest_id}/reference-reviews"
 contest = "{contest_id}"
 permission = "contest:manage"

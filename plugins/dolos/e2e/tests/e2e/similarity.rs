@@ -2097,4 +2097,38 @@ async fn an_accepted_submission_built_like_the_references_is_flagged() {
         .await;
     assert_eq!(res.status, 404, "{}", res.text);
     assert_eq!(res.body["code"], "dolos.RECORD_NOT_FOUND", "{}", res.text);
+
+    // A decision is recorded on a listed row only, and the list carries it.
+    assert_eq!(row["review"], "unreviewed");
+    assert_eq!(res_to_review(&app, &url("habits"), &admin).await, 1);
+    let user_id = row["user_id"].as_i64().unwrap();
+    let mark = |rows: Value, status: &'static str| {
+        let (app, admin, path) = (&app, &admin, url("habits/reviews"));
+        async move {
+            app.post_with_token(&path, &json!({ "rows": rows, "status": status }), admin)
+                .await
+        }
+    };
+    let res = mark(json!([[problem_id, user_id + 1]]), "confirmed").await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["data"]["updated"], 0, "{}", res.text);
+    let res = mark(json!([[problem_id, user_id]]), "confirmed").await;
+    assert_eq!(res.body["data"]["updated"], 1, "{}", res.text);
+    let res = app.get_with_token(&url("habits"), &admin).await;
+    assert_eq!(res.body["data"][0]["review"], "confirmed", "{}", res.text);
+    assert_eq!(res.body["data"][0]["review_changed"], false);
+    assert_eq!(res.body["to_review"], 0);
+    let res = app
+        .get_with_token(&url("habits?review=unreviewed"), &admin)
+        .await;
+    assert_eq!(res.body["pagination"]["total"], 0, "{}", res.text);
+    let res = mark(json!([[problem_id, user_id]]), "unreviewed").await;
+    assert_eq!(res.body["data"]["updated"], 1, "{}", res.text);
+    assert_eq!(res_to_review(&app, &url("habits"), &admin).await, 1);
+}
+
+async fn res_to_review(app: &E2eTestApp, path: &str, admin: &str) -> i64 {
+    let res = app.get_with_token(path, admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    res.body["to_review"].as_i64().unwrap()
 }

@@ -509,17 +509,20 @@ pub fn handle_list_habits(
     let q = crate::habits::HabitQuery {
         problem_id: pairs.problem_id,
         user_id: pairs.user_id,
+        review: pairs.review,
         search: pairs.search,
         page: pairs.page,
         per_page: pairs.per_page,
     };
-    let (rows, total, profile) =
+    let (rows, counts, profile) =
         crate::habits::list(host, contest_id, cfg.habit_flag_one_in, &cfg.markers(), &q)?;
+    let total = counts.total;
     let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
     ok(serde_json::json!({
         "data": rows,
         "profile": profile,
         "flag_one_in": cfg.habit_flag_one_in,
+        "to_review": counts.to_review,
         "pagination": {
             "page": q.page,
             "per_page": q.per_page,
@@ -640,6 +643,49 @@ pub fn handle_review_matches(
         host,
         contest_id,
         &body.match_ids,
+        review,
+        body.note.as_deref(),
+        reviewer,
+    )?;
+    ok(serde_json::json!({ "data": { "updated": updated } }))
+}
+
+#[derive(Debug, Deserialize)]
+struct HabitReviewRequest {
+    /// Each listed row, as its problem and contestant.
+    rows: Vec<(i32, i32)>,
+    status: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// Mark listed contestants' problems confirmed, dismissed or back to
+/// unreviewed.
+pub fn handle_review_habits(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let reviewer = req.require_user_id()?;
+    let body: HabitReviewRequest = parse_body(req)?;
+    let review = Review::parse(&body.status).ok_or_else(|| invalid("Unknown review status"))?;
+    if body.rows.is_empty() || body.rows.len() > MAX_BULK_REVIEW {
+        return Err(invalid("Review between 1 and 1000 rows at a time"));
+    }
+    if body
+        .note
+        .as_ref()
+        .is_some_and(|n| n.chars().count() > MAX_NOTE_LEN)
+    {
+        return Err(invalid("The note is too long"));
+    }
+    let cfg = crate::config::load(host, contest_id)?;
+    let updated = crate::habits::set_reviews(
+        host,
+        contest_id,
+        cfg.habit_flag_one_in,
+        &cfg.markers(),
+        &body.rows,
         review,
         body.note.as_deref(),
         reviewer,

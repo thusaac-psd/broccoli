@@ -207,6 +207,7 @@ export interface MatchFilters {
 export interface HabitFilters {
   problemId?: number;
   userId?: number;
+  review?: Review;
 }
 
 /** One habit behind a flag: shown, or one people show that is absent. */
@@ -238,6 +239,11 @@ export interface FlaggedHabits {
   problems: number;
   match_id: number | null;
   reference_similarity: number | null;
+  /** The decision on this contestant and problem, shared with AI matches. */
+  review: Review;
+  review_note: string;
+  /** The decision was made on another version. */
+  review_changed: boolean;
   reasons: HabitReason[];
 }
 
@@ -279,6 +285,8 @@ export interface HabitProfile {
 export interface HabitPage extends Paged<FlaggedHabits> {
   profile: HabitProfile;
   flag_one_in: number;
+  /** Rows across the contest with no decision yet. */
+  to_review: number;
 }
 
 /** A stored reference solution, without its source. */

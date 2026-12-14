@@ -242,6 +242,9 @@ export const HABITS = [
     problems: 2,
     match_id: 1,
     reference_similarity: 0.87,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [
       { habit: 'guarded_read', shown: true },
       { habit: 'reserve', shown: true },
@@ -274,6 +277,9 @@ export const HABITS = [
     problems: 2,
     match_id: null,
     reference_similarity: null,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [
       { habit: 'static_cast', shown: true },
       { habit: 'sentence_comment', shown: true },
@@ -298,6 +304,9 @@ export const HABITS = [
     problems: 1,
     match_id: null,
     reference_similarity: null,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [
       { habit: 'tie_nullptr', shown: true },
       { habit: 'std_prefix', shown: true },
@@ -321,6 +330,9 @@ export const HABITS = [
     problems: 1,
     match_id: null,
     reference_similarity: null,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [{ habit: 'global_array', shown: true }],
   },
 ];
@@ -656,6 +668,7 @@ export const ROUTES: MockRoute[] = [
         field_programs: 9126,
       },
       flag_one_in: 200,
+      to_review: HABITS.length,
       pagination: {
         page: 1,
         per_page: 25,
@@ -692,6 +705,11 @@ export const ROUTES: MockRoute[] = [
         right: { language: 'cpp', source: SOURCE_AI },
       },
     }),
+  ],
+  [
+    'POST',
+    new RegExp(`^${BASE}/habits/reviews$`),
+    () => ({ data: { updated: 1 } }),
   ],
   [
     'GET',

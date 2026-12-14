@@ -26,7 +26,7 @@ use crate::engine::habits::{
     FIT_PROGRAMS, Habit, Habits, Profile, STRIP_CHARS, STRIP_KEEPS_ONE_IN, Tally,
 };
 use crate::engine::structure::FLAGGED_FROM;
-use crate::store::like_pattern;
+use crate::store::{Review, like_pattern};
 
 /// The reasons listed with a flagged submission.
 const REASONS: usize = 6;
@@ -194,6 +194,7 @@ fn score_sql(profile: &Profile, column: &str) -> String {
 pub struct HabitQuery {
     pub problem_id: Option<i32>,
     pub user_id: Option<i32>,
+    pub review: Option<Review>,
     pub search: Option<String>,
     pub page: i64,
     pub per_page: i64,
@@ -224,6 +225,9 @@ struct FlaggedRow {
     nearest_alike: Option<f64>,
     match_id: Option<i64>,
     reference_similarity: Option<f64>,
+    review: String,
+    review_note: String,
+    review_changed: bool,
 }
 
 /// One habit behind a flag: shown by the program, or one people show that
@@ -270,11 +274,16 @@ pub struct Flagged {
     pub structure: Option<Structure>,
     /// The contestant's flagged versions on this problem.
     pub versions: i64,
-    /// The problems this contestant is flagged on, within the list's filters.
+    /// The problems this contestant is flagged on.
     pub problems: i64,
     /// The contestant's reference match on the problem, when there is one.
     pub match_id: Option<i64>,
     pub reference_similarity: Option<f64>,
+    /// The decision on this contestant and problem, shared with their
+    /// reference match, and whether it was made on another version.
+    pub review: String,
+    pub review_note: String,
+    pub review_changed: bool,
     pub reasons: Vec<Reason>,
 }
 
@@ -289,7 +298,6 @@ fn flagged_sql(
     contest: i32,
     one_in: u32,
     markers: &[String],
-    q: &HabitQuery,
 ) -> String {
     let score = profile.map_or("NULL::float8".to_string(), |profile| {
         format!(
@@ -319,20 +327,6 @@ fn flagged_sql(
             tokens.join(", ")
         )
     };
-    let mut clauses = vec!["true".to_string()];
-    if let Some(problem) = q.problem_id {
-        clauses.push(format!("b.problem_id = {}", p.bind(problem)));
-    }
-    if let Some(user) = q.user_id {
-        clauses.push(format!("b.user_id = {}", p.bind(user)));
-    }
-    if let Some(search) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let s = p.bind(like_pattern(search));
-        clauses.push(format!(
-            "(u.username ILIKE {s} OR u.display_name ILIKE {s} OR p.title ILIKE {s} \
-              OR cp.label ILIKE {s})"
-        ));
-    }
     format!(
         "WITH marked AS ({marked}),
          scored AS (
@@ -397,6 +391,13 @@ fn flagged_sql(
          listed AS (
            SELECT b.*, cp.label, p.title, u.username, u.display_name,
              m.id AS match_id, m.similarity AS reference_similarity,
+             m.submission_id AS match_submission, m.reference_id AS match_reference,
+             m.revision AS match_revision,
+             COALESCE(rv.status, 'unreviewed') AS review,
+             COALESCE(rv.note, '') AS review_note,
+             (rv.status IS NOT NULL AND rv.submission_id NOT IN (
+                b.submission_id, b.shaped_submission,
+                COALESCE(m.submission_id, b.submission_id))) AS review_changed,
              n.label AS nearest_label,
              bool_or(b.by_shape) OVER (PARTITION BY b.user_id) AS shaped,
              count(*) OVER (PARTITION BY b.user_id) AS problems,
@@ -411,9 +412,30 @@ fn flagged_sql(
              ON n.pass_id = b.pass_id AND n.reference_id = b.nearest_reference
            LEFT JOIN dolos_published_match m ON m.contest_id = {contest_arg}
              AND m.problem_id = b.problem_id AND m.user_id = b.user_id AND m.best
-           WHERE {})",
-        clauses.join(" AND ")
+           LEFT JOIN dolos_reference_review rv ON rv.contest_id = {contest_arg}
+             AND rv.problem_id = b.problem_id AND rv.user_id = b.user_id)"
     )
+}
+
+/// The list's filters, as a condition on `listed`.
+fn filter_sql(p: &mut Params, q: &HabitQuery) -> String {
+    let mut clauses = vec!["true".to_string()];
+    if let Some(problem) = q.problem_id {
+        clauses.push(format!("problem_id = {}", p.bind(problem)));
+    }
+    if let Some(user) = q.user_id {
+        clauses.push(format!("user_id = {}", p.bind(user)));
+    }
+    if let Some(review) = q.review {
+        clauses.push(format!("review = {}", p.bind(review.as_str())));
+    }
+    if let Some(search) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let s = p.bind(like_pattern(search));
+        clauses.push(format!(
+            "(username ILIKE {s} OR display_name ILIKE {s} OR title ILIKE {s} OR label ILIKE {s})"
+        ));
+    }
+    clauses.join(" AND ")
 }
 
 /// A structure-scored submission beside the reference it is most like.
@@ -462,33 +484,50 @@ pub fn likeness(host: &Host, contest: i32, submission: i32) -> Result<Option<Lik
     host.db.query_one_with_args(&sql, &p.into_args())
 }
 
-/// A page of flagged submissions and the total: contestants with a note or
-/// stripped comments first, then those flagged on the most problems, then by
-/// their highest score.
+/// How many rows a list holds.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Counts {
+    /// Under the list's filters.
+    pub total: i64,
+    /// Across the contest, with no decision yet.
+    pub to_review: i64,
+}
+
+/// A page of flagged submissions and how many there are: contestants with a
+/// note or stripped comments first, then those flagged on the most problems,
+/// then by their highest score.
 pub fn list(
     host: &Host,
     contest: i32,
     one_in: u32,
     markers: &[String],
     q: &HabitQuery,
-) -> Result<(Vec<Flagged>, i64, ProfileStatus), SdkError> {
+) -> Result<(Vec<Flagged>, Counts, ProfileStatus), SdkError> {
     let (profile, status) = match stored(host, contest)? {
         Some((profile, status)) => (Some(profile), status),
         None => (None, unfitted(host, contest)?),
     };
     let profile = profile.as_ref();
     let mut pc = Params::new();
-    let cte = flagged_sql(&mut pc, profile, contest, one_in, markers, q);
-    let total = host
+    let cte = flagged_sql(&mut pc, profile, contest, one_in, markers);
+    let filter = filter_sql(&mut pc, q);
+    let counts = host
         .db
-        .query_one_with_args::<CountRow>(
-            &format!("{cte} SELECT count(*) AS count FROM listed"),
+        .query_one_with_args::<Counts>(
+            &format!(
+                "{cte} SELECT count(*) FILTER (WHERE {filter}) AS total, \
+                   count(*) FILTER (WHERE review = 'unreviewed') AS to_review FROM listed"
+            ),
             &pc.into_args(),
         )?
-        .map_or(0, |r| r.count);
+        .unwrap_or(Counts {
+            total: 0,
+            to_review: 0,
+        });
 
     let mut pp = Params::new();
-    let cte = flagged_sql(&mut pp, profile, contest, one_in, markers, q);
+    let cte = flagged_sql(&mut pp, profile, contest, one_in, markers);
+    let filter = filter_sql(&mut pp, q);
     let per_page = q.per_page.clamp(1, 200);
     let offset = (q.page.max(1) - 1) * per_page;
     let rows: Vec<FlaggedRow> = host.db.query_with_args(
@@ -497,8 +536,8 @@ pub fn list(
                submission_id, habits, score, note, stripped_from, marker, versions, \
                problems, by_habits, by_shape, structure, shaped_submission, nearest_reference, nearest_label, \
                nearest_alike, \
-               match_id, reference_similarity \
-             FROM listed ORDER BY quotable DESC, problems DESC, shaped DESC, \
+               match_id, reference_similarity, review, review_note, review_changed \
+             FROM listed WHERE {filter} ORDER BY quotable DESC, problems DESC, shaped DESC, \
                top DESC NULLS LAST, user_id, \
                direct DESC, score DESC NULLS LAST, problem_id \
              LIMIT {} OFFSET {}",
@@ -548,6 +587,9 @@ pub fn list(
                 problems: row.problems,
                 match_id: row.match_id,
                 reference_similarity: row.reference_similarity,
+                review: row.review,
+                review_note: row.review_note,
+                review_changed: row.review_changed,
                 reasons: profile
                     .zip(habits)
                     .map_or_else(Vec::new, |(profile, habits)| {
@@ -563,5 +605,40 @@ pub fn list(
             }
         })
         .collect();
-    Ok((flagged, total, status))
+    Ok((flagged, counts, status))
+}
+
+/// Record `review` (with `note`) on each listed contestant and problem of
+/// `rows`, given as `[problem, user]`. The decision is the one their
+/// reference match shows, so it names the match's evidence when there is one
+/// and the listed submission otherwise. Returns how many rows it reached.
+#[allow(clippy::too_many_arguments)]
+pub fn set_reviews(
+    host: &Host,
+    contest: i32,
+    one_in: u32,
+    markers: &[String],
+    rows: &[(i32, i32)],
+    review: Review,
+    note: Option<&str>,
+    reviewer: i32,
+) -> Result<u64, SdkError> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let profile = stored(host, contest)?.map(|(profile, _)| profile);
+    let mut p = Params::new();
+    let cte = flagged_sql(&mut p, profile.as_ref(), contest, one_in, markers);
+    let contest_arg = p.bind(contest);
+    let named = p.bind(json!(rows));
+    let targets = format!(
+        "{cte} SELECT {contest_arg}::int AS contest_id, l.problem_id, l.user_id,
+           COALESCE(l.match_submission, l.submission_id) AS submission_id,
+           COALESCE(l.match_reference, 0) AS reference_id,
+           COALESCE(l.match_revision, 0) AS revision
+         FROM listed l
+         WHERE (l.problem_id, l.user_id) IN (
+           SELECT (e->>0)::int, (e->>1)::int FROM jsonb_array_elements({named}::jsonb) e)"
+    );
+    crate::references::decide(host, p, &targets, review, note, reviewer)
 }
