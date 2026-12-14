@@ -194,7 +194,7 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
               condition: 'crash',
               summary:
                 "TypeError: Cannot read properties of undefined (reading 'rows')",
-              detail: 'at Board (https://c.example/assets/studio.js:1:42)',
+              detail: 'at Board (https://c.example/assets/overlay.js:1:42)',
               release: '1.4.0',
               count: 3,
               first_at: new Date(NOW - 120_000).toISOString(),
