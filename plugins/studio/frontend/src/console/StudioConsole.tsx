@@ -35,7 +35,11 @@ import type {
   Shot,
   Show,
 } from '../feed/types.ts';
-import { ceremonyOffered, useScreenFeed } from '../feed/use-screen-feed.ts';
+import {
+  ceremonyOffered,
+  screensOnAir,
+  useScreenFeed,
+} from '../feed/use-screen-feed.ts';
 import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
@@ -418,6 +422,8 @@ function Desk({
       openedAt,
     ) !== null;
 
+  const screens = screensOnAir(feed, now, performance.now());
+
   // The desk's presets: read once, replaced whole on each change.
   const queryClient = useQueryClient();
   const presetsKey = useMemo(
@@ -563,6 +569,7 @@ function Desk({
             pictures={feed.pictures}
             teamRuns={feed.teamRuns}
             feeds={feed.feeds.data}
+            screens={screens}
             now={now}
             pinnedRun={show?.pinned_run ?? null}
             flags={
@@ -598,6 +605,7 @@ function Desk({
             pictures={feed.pictures}
             teamRuns={feed.teamRuns}
             feeds={feed.feeds.data}
+            screens={screens}
             now={now}
             held={held}
             pinnedRun={show?.pinned_run ?? null}

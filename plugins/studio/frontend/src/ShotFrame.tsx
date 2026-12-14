@@ -53,6 +53,9 @@ interface Props {
   teamRuns?: TeamRuns;
   /** Where team feeds play from; none plays without a relay. */
   feeds?: FeedSettings | null;
+  /** Team screens may go on air (`screensOnAir`); otherwise every team
+      feed is a webcam. */
+  screens?: boolean;
 }
 
 /** The big slot of the team focus scene, and its name bar. */
@@ -76,6 +79,7 @@ export function ShotFrame({
   pinnedRun = null,
   teamRuns,
   feeds = null,
+  screens = false,
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
@@ -121,10 +125,10 @@ export function ShotFrame({
         break;
       }
       // With a relay, the big slot plays the team's screen and the card's
-      // photo slot its webcam; while the board holds results back, or when
+      // photo slot its webcam; while screens may not go on air, or when
       // the director asks, the big slot plays the webcam and no screen is
       // on air.
-      const camBig = board.held_back || shot.view === 'cam';
+      const camBig = !screens || shot.view === 'cam';
       const fallback = <FeedFallback row={row} pictures={pictures} />;
       scene = (
         <>
@@ -175,6 +179,7 @@ export function ShotFrame({
             <Split
               board={board}
               teams={teams}
+              kind={screens ? 'screen' : 'cam'}
               address={address}
               pictures={pictures}
             />

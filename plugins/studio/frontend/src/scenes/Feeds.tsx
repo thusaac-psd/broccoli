@@ -90,25 +90,26 @@ export function NameBar({ row, held }: { row: BoardRow; held: boolean }) {
 }
 
 /**
- * Up to eight teams side by side, each slot playing the team's screen, or
- * its webcam while the board holds results back, since a screen in the
- * freeze could show a result. A team off the board leaves its slot dark,
- * so the others never move.
+ * Up to eight teams side by side, each slot playing the team's `kind` of
+ * feed. A team off the board leaves its slot dark, so the others never
+ * move.
  */
 export function Split({
   board,
   teams,
+  kind,
   address,
   pictures,
 }: {
   board: BoardFeed;
   teams: number[];
+  /** The screen only where it may go on air (`screensOnAir`). */
+  kind: FeedKind;
   address: FeedAddress;
   pictures: Pictures;
 }) {
   const slots = splitSlots(teams.length);
   const rows = new Map(board.rows.map((row) => [row.user_id, row]));
-  const kind: FeedKind = board.held_back ? 'cam' : 'screen';
   return (
     <div className={`split n${slots.length}`}>
       {slots.map((slot, i) => {

@@ -415,6 +415,80 @@ test.describe('program overlay', () => {
     expect(unanswered).toEqual([]);
   });
 
+  test('a board read that goes stale takes every split slot to webcams', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    let down = false;
+    const offers = await serveRelay(page);
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
+      ],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () =>
+          down
+            ? new ErrorReply(503, { code: 'DATABASE_UNAVAILABLE', message: '' })
+            : board(false),
+      ],
+    ]);
+    await expect
+      .poll(() => offers.filter((o) => o.path.endsWith('/screen/whep')).length)
+      .toBeGreaterThanOrEqual(4);
+    // The board stops answering: a screen could now show what the board
+    // would hold back, so only webcams are asked for.
+    down = true;
+    await page.clock.runFor(8_000);
+    await expect
+      .poll(() => offers.filter((o) => o.path.endsWith('/cam/whep')).length)
+      .toBeGreaterThanOrEqual(4);
+    await expect(page.locator('.bc-screen .split .feed')).toHaveCount(4);
+  });
+
+  test('a hidden page asks the relay for nothing until it shows again', async ({
+    page,
+  }) => {
+    const team = board(false).rows[0]!;
+    const offers = await serveRelay(page);
+    await page.addInitScript(() => {
+      let hidden = false;
+      Object.defineProperty(document, 'hidden', { get: () => hidden });
+      Object.defineProperty(document, 'visibilityState', {
+        get: () => (hidden ? 'hidden' : 'visible'),
+      });
+      (window as unknown as { setHidden: (h: boolean) => void }).setHidden = (
+        h,
+      ) => {
+        hidden = h;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+    ]);
+    await expect.poll(() => offers.length).toBeGreaterThanOrEqual(2);
+    await page.evaluate(() =>
+      (window as unknown as { setHidden: (h: boolean) => void }).setHidden(
+        true,
+      ),
+    );
+    const asked = offers.length;
+    await page.clock.runFor(60_000);
+    expect(offers.length).toBe(asked);
+    await page.evaluate(() =>
+      (window as unknown as { setHidden: (h: boolean) => void }).setHidden(
+        false,
+      ),
+    );
+    await expect.poll(() => offers.length).toBeGreaterThan(asked);
+  });
+
   test('a team card keeps its place without a picture that fails to load', async ({
     page,
   }) => {

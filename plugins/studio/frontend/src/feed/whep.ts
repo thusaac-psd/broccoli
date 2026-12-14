@@ -1,7 +1,9 @@
 // Plays one team feed from the media relay over WHEP: one receive-only
 // RTCPeerConnection, no library. A feed that fails, drops or stops sending
 // frames is dropped and asked for again, sooner at first, then every ten
-// seconds, for as long as the slot is on screen.
+// seconds, for as long as the slot is on screen. A hidden page draws no
+// frames, so while it is hidden nothing is judged stalled and nothing is
+// asked for again; it picks up when the page shows again.
 
 /** Which of a team's feeds. */
 export type FeedKind = 'cam' | 'screen';
@@ -61,14 +63,32 @@ export function playWhep(
     if (stopped) return;
     close();
     onState('down');
+    if (document.hidden) return;
     retry = setTimeout(connect, retryDelay(attempt));
     attempt += 1;
   };
   // Each new frame puts off the stall.
   const alive = () => {
     clearTimeout(watchdog);
-    watchdog = setTimeout(again, STALL_MS);
+    if (!document.hidden) watchdog = setTimeout(again, STALL_MS);
   };
+  const onVisibility = () => {
+    if (stopped) return;
+    if (document.hidden) {
+      clearTimeout(watchdog);
+      clearTimeout(retry);
+      return;
+    }
+    // Shown again: a feed still up gets a fresh stall window; one that
+    // dropped is asked for at once.
+    if (pc) {
+      alive();
+    } else {
+      attempt = 0;
+      void connect();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
   const watchFrames = (peer: RTCPeerConnection) => {
     const onFrame = () => {
       if (stopped || pc !== peer) return;
@@ -132,9 +152,10 @@ export function playWhep(
     }
   }
 
-  void connect();
+  if (!document.hidden) void connect();
   return () => {
     stopped = true;
+    document.removeEventListener('visibilitychange', onVisibility);
     clearTimeout(retry);
     close();
   };

@@ -3,8 +3,11 @@ import { LiveConnection, type LiveState } from '@broccoli/web-sdk/live';
 import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { contestClock } from '../clock.ts';
 import { Coalescer } from './coalesce.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
+import { screensAllowed } from './screens.ts';
+import { notUpdatingFor } from './stale.ts';
 import type {
   BoardFeed,
   CeremonyFeed,
@@ -356,5 +359,30 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
   }
   return Math.round(
     now - Math.min(...sources.map((source) => source.okAt ?? now)),
+  );
+}
+
+/**
+ * Whether team screens may go on air now (`screensAllowed`), from the
+ * page's live board read, never a board a held show keeps: at server time
+ * `nowMs` and `performance.now()` `perfNow`.
+ */
+export function screensOnAir(
+  feed: ScreenFeed,
+  nowMs: number,
+  perfNow: number,
+): boolean {
+  const board = feed.board.data;
+  const contest = feed.contest.data;
+  if (!board || !contest || feed.board.okAt === null) return false;
+  const current =
+    notUpdatingFor([feed.board], feed.live === 'live', perfNow, perfNow) ===
+    null;
+  const clock = contestClock(contest, nowMs, board.holds_from_seconds);
+  return screensAllowed(
+    board.held_back,
+    { agoMs: perfNow - feed.board.okAt, current },
+    clock.elapsedMs,
+    board.holds_from_seconds,
   );
 }

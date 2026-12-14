@@ -4,7 +4,11 @@ import { useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
 import type { BoardFeed, CeremonyFeed, RunFeed } from './feed/types.ts';
-import { dataAgeMs, useScreenFeed } from './feed/use-screen-feed.ts';
+import {
+  dataAgeMs,
+  screensOnAir,
+  useScreenFeed,
+} from './feed/use-screen-feed.ts';
 import { useFontsReady } from './fonts.ts';
 import { useHeartbeat } from './heartbeat.ts';
 import { Check } from './scenes/Check.tsx';
@@ -93,6 +97,7 @@ export function ProgramScreen() {
       pinnedRun={feed.show.data?.pinned_run ?? null}
       teamRuns={feed.teamRuns}
       feeds={feed.feeds.data}
+      screens={screensOnAir(feed, now, performance.now())}
     />
   );
 }
