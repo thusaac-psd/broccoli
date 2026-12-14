@@ -387,6 +387,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::list_contest_pauses))
         .routes(routes!(handlers::live::stream_contest_events))
         .routes(routes!(handlers::readiness::get_contest_readiness))
+        .routes(routes!(handlers::contest::get_contest_report))
         .routes(routes!(
             handlers::warm::prewarm_contest,
             handlers::warm::prewarm_status,
@@ -420,6 +421,7 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::clarification::set_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
         .routes(routes!(handlers::clarification::claim_clarification))
+        .routes(routes!(handlers::clarification::pin_clarification))
         .routes(routes!(handlers::clarification::answer_clarifications))
         .routes(routes!(
             handlers::clarification::list_clarification_templates,

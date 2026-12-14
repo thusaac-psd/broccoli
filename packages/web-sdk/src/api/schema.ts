@@ -1513,6 +1513,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/clarifications/{clarification_id}/pin': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pin an announcement on top of the Q&A, or unpin it
+     * @description Requires `contest:manage` permission. A pinned announcement lists before every other thread for contestants and staff alike, the most recently pinned first; use it for an FAQ or a rule that holds for the whole contest. Only an announcement can be pinned. Pinning one already pinned keeps when it was first pinned.
+     */
+    post: operations['pinClarification'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/public': {
     parameters: {
       query?: never;
@@ -2480,6 +2500,26 @@ export interface paths {
      * @description Removes the authenticated user's registration from an active public contest that has not started yet. Inactive or non-public contests return 404, like self-registration. Blocked once the contest has started, because standings are built from registrations. Returns 404 if the caller is not registered.
      */
     delete: operations['unregisterFromContest'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/report': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contest's post-contest report
+     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.
+     */
+    get: operations['getContestReport'];
+    put?: never;
+    post?: never;
+    delete?: never;
     options?: never;
     head?: never;
     patch?: never;
@@ -4671,6 +4711,13 @@ export interface components {
       /** @example false */
       is_public: boolean;
       /**
+       * Format: date-time
+       * @description When staff pinned this announcement on top of the Q&A; null while it
+       *     is not pinned. Pinned announcements list before everything else, the
+       *     most recently pinned first.
+       */
+      pinned_at?: string | null;
+      /**
        * Format: int32
        * @description The contest problem it is about; `None` for the contest in general.
        * @example 12
@@ -5414,6 +5461,42 @@ export interface components {
       issues: components['schemas']['ReadinessIssue'][];
       problems: components['schemas']['ProblemReadiness'][];
       ready: boolean;
+    };
+    /**
+     * @description What a contest's participants submitted and how it was judged: the
+     *     numbers staff keep after the contest's servers are gone.
+     */
+    ContestReport: {
+      /** Format: int32 */
+      contest_id: number;
+      /** Format: date-time */
+      end_time: string;
+      /**
+       * Format: date-time
+       * @description When the report was read, on the database clock.
+       */
+      generated_at: string;
+      /**
+       * Format: int64
+       * @description The contest's scheduled length, in milliseconds of contest time.
+       */
+      length_ms: number;
+      /**
+       * Format: int64
+       * @description Registered participants.
+       */
+      participants: number;
+      phase: components['schemas']['ContestPhase'];
+      problems: components['schemas']['ReportProblem'][];
+      /** Format: date-time */
+      start_time: string;
+      /**
+       * Format: int64
+       * @description Participants who submitted at least once.
+       */
+      submitters: number;
+      timeline: components['schemas']['ReportTimeline'];
+      title: string;
     };
     ContestResponse: {
       /**
@@ -7343,6 +7426,14 @@ export interface components {
       /** @example manage_users */
       permission: string;
     };
+    /**
+     * @description Whether an announcement should be pinned. A desired state, not a flip,
+     *     so a double click or a retry leaves it as asked.
+     */
+    PinClarificationRequest: {
+      /** @example true */
+      pinned: boolean;
+    };
     /** @description `POST /admin/system/holds`. */
     PlaceHoldRequest: {
       /**
@@ -8138,6 +8229,18 @@ export interface components {
        */
       resolve?: boolean;
     };
+    /** @description Submissions sent in one slice of contest time. */
+    ReportBucket: {
+      /** Format: int64 */
+      accepted: number;
+      /**
+       * Format: int64
+       * @description The slice's start, in milliseconds of contest time.
+       */
+      start_ms: number;
+      /** Format: int64 */
+      submissions: number;
+    };
     /** @description `POST /telemetry/issues`. */
     ReportClientIssueRequest: {
       /**
@@ -8157,6 +8260,55 @@ export interface components {
        *     words for a report.
        */
       summary: string;
+    };
+    /** @description How many of a problem's submissions ended one way. */
+    ReportOutcomeCount: {
+      /** Format: int64 */
+      count: number;
+      /**
+       * @description The submission's verdict when it was judged (`Accepted`,
+       *     `WrongAnswer`, a plugin's own verdict, ...), `CompilationError` or
+       *     `SystemError` when it ended without one, or `Pending` while it is
+       *     still queued or being judged.
+       */
+      outcome: string;
+    };
+    /** @description One problem of the contest, in contest order. */
+    ReportProblem: {
+      /**
+       * Format: int64
+       * @description Participants who submitted to it at least once.
+       */
+      attempted_users: number;
+      /**
+       * Format: int64
+       * @description The earliest accepted submission, in milliseconds of its
+       *     contestant's own contest time (pauses taken out).
+       */
+      first_solve_ms?: number | null;
+      label: string;
+      /** @description Its submissions by outcome, most first. */
+      outcomes: components['schemas']['ReportOutcomeCount'][];
+      /** Format: int32 */
+      problem_id: number;
+      /**
+       * Format: int64
+       * @description Participants with an accepted submission.
+       */
+      solved_users: number;
+      /** Format: int64 */
+      submissions: number;
+      title: string;
+    };
+    /** @description Submissions over the contest, in equal slices of contest time. */
+    ReportTimeline: {
+      /** Format: int64 */
+      bucket_ms: number;
+      /**
+       * @description Every slice from the start to the scheduled end (and past it, while
+       *     a contestant's extra time ran), empty ones included.
+       */
+      buckets: components['schemas']['ReportBucket'][];
     };
     ResolveClarificationRequest: {
       /** @example true */
@@ -14470,6 +14622,80 @@ export interface operations {
       };
     };
   };
+  pinClarification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Clarification ID */
+        clarification_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PinClarificationRequest'];
+      };
+    };
+    responses: {
+      /** @description Pin updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an announcement can be pinned (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Clarification not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   setReplyPublic: {
     parameters: {
       query?: never;
@@ -18188,6 +18414,56 @@ export interface operations {
         };
       };
       /** @description Not registered or contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestReport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's report */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReport'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

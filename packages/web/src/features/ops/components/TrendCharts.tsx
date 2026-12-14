@@ -276,7 +276,7 @@ function niceDurationTicks(max: number): number[] {
   return Array.from({ length: top / step + 1 }, (_, i) => i * step);
 }
 
-function ChartCard({
+export function ChartCard({
   title,
   legend,
   summary,
@@ -318,7 +318,7 @@ function ChartCard({
   );
 }
 
-function TooltipCard({
+export function TooltipCard({
   title,
   children,
 }: {
@@ -333,7 +333,7 @@ function TooltipCard({
   );
 }
 
-function TooltipRow({
+export function TooltipRow({
   color,
   name,
   value,
