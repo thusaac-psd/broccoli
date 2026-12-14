@@ -1,16 +1,15 @@
 /**
- * A picture file made ready for the server's limits on team pictures: a
- * PNG, JPEG or WebP of at most 1 MiB and 4096 pixels a side. A file that
- * already fits goes up as it is; any other image the browser can draw (an
- * SVG logo, a camera's 6000-pixel photo, a GIF) is drawn again at the size
- * a broadcast shows it.
+ * A picture file made ready for team pictures: no larger than a broadcast
+ * draws it, since every overlay holds every team's pictures and decodes one
+ * whole when its card shows. A PNG, JPEG or WebP already at most that size
+ * and 1 MiB goes up as it is; any other image the browser can draw (an SVG
+ * logo, a camera's 6000-pixel photo, a GIF) is drawn again at that size.
  */
 
 import type { PictureKind } from './team-pictures.ts';
 
-/** The server's limits (`TEAM_IMAGE_MAX_BYTES`, `TEAM_IMAGE_MAX_SIDE`). */
+/** The server's limit on a picture's size (`TEAM_IMAGE_MAX_BYTES`). */
 export const PICTURE_MAX_BYTES = 1024 * 1024;
-const PICTURE_MAX_SIDE = 4096;
 
 /** The longest side a picture is drawn at: what an overlay shows, doubled. */
 const DRAWN_SIDE: Record<PictureKind, number> = { logo: 512, photo: 1600 };
@@ -68,7 +67,7 @@ export async function preparePicture(
     KEPT_TYPES.has(file.type) &&
     file.size <= PICTURE_MAX_BYTES &&
     longest > 0 &&
-    longest <= PICTURE_MAX_SIDE
+    longest <= DRAWN_SIDE[kind]
   )
     return file;
   // A logo keeps its transparency; a photo needs none.

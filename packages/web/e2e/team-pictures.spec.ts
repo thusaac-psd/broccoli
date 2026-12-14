@@ -113,8 +113,65 @@ test('logos named after a school go to every team of it, and a name no one has i
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText('Tsinghua University · 2 teams');
   await expect(rows.last()).toContainText('No school or team by this name');
+  // Before anything is sent, each row says what will happen to its file.
+  await expect(rows.first()).toContainText('Will upload');
+  await expect(rows.last()).toContainText('Skipped');
+  await expect(rows.first().locator('img')).toBeVisible();
+  await expect(dialog.getByTestId('pictures-summary')).toHaveText(
+    '1 will upload, 1 skipped',
+  );
 
   await dialog.getByRole('button', { name: 'Upload 1 picture' }).click();
-  await expect(rows.first().getByLabel('Uploaded')).toBeVisible();
+  await expect(rows.first()).toContainText('Uploaded');
   expect(uploads).toEqual([{ kind: ['logo'], user_id: ['100', '101'] }]);
+});
+
+test('a failed upload is sent again alone, and the rest stay done', async ({
+  page,
+}) => {
+  const uploads: string[][] = [];
+  let failNext = true;
+  await page.route('**/api/v1/contests/1/participants/images', (route) => {
+    const sent = fields(route.request()).user_id ?? [];
+    uploads.push(sent);
+    if (sent.includes('102') && failNext) {
+      failNext = false;
+      return route.fulfill({
+        status: 503,
+        headers: { 'retry-after': '1' },
+        json: { code: 'STORAGE_UNAVAILABLE', message: 'down' },
+      });
+    }
+    return route.fulfill({
+      json: { hash: 'c'.repeat(64), updated: sent.length, not_enrolled: [] },
+    });
+  });
+
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Logos and photos' }).click();
+  await dialog.getByLabel('Choose files').setInputFiles([
+    { name: 'tsinghua university.png', mimeType: 'image/png', buffer: PNG },
+    { name: 'team_2.png', mimeType: 'image/png', buffer: PNG },
+  ]);
+  const rows = dialog.getByRole('listitem');
+  await dialog.getByRole('button', { name: 'Upload 2 pictures' }).click();
+  await expect(dialog.getByTestId('pictures-summary')).toHaveText(
+    '1 uploaded, 1 failed, 0 skipped',
+  );
+  await expect(rows.first()).toContainText('Uploaded');
+  await dialog.getByRole('button', { name: 'Retry 1 failed' }).click();
+  await expect(rows.last()).toContainText('Uploaded');
+  await expect(dialog.getByTestId('pictures-summary')).toHaveText(
+    '2 uploaded, 0 failed, 0 skipped',
+  );
+  // Only the failed file went up again.
+  expect(uploads.map((ids) => ids.join()).sort()).toEqual([
+    '100,101',
+    '102',
+    '102',
+  ]);
+  await expect(
+    dialog.getByRole('button', { name: 'Retry failed' }),
+  ).toBeDisabled();
 });

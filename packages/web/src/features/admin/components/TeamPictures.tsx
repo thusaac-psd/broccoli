@@ -10,10 +10,12 @@ import {
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Ban,
   Check,
   ImageOff,
   ImagePlus,
   Loader2,
+  RotateCw,
   Trash2,
   TriangleAlert,
   Upload,
@@ -29,7 +31,6 @@ import {
   matchPictures,
   PICTURE_KINDS,
   type PictureKind,
-  type PictureMatch,
   type PictureTeam,
 } from '@/features/admin/lib/team-pictures';
 
@@ -307,14 +308,34 @@ export function TeamPicturesCell({
 }
 
 type RowState =
-  | { status: 'waiting' }
   | { status: 'sending' }
   | { status: 'done' }
   | { status: 'failed'; message: string };
 
+/** A chosen file as a small picture, while its row is shown. */
+function FileThumb({ file }: { file: File }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const next = URL.createObjectURL(file);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
+  return url ? (
+    <img
+      src={url}
+      alt=""
+      className="h-8 w-8 shrink-0 rounded border bg-white object-contain"
+    />
+  ) : (
+    <span className="h-8 w-8 shrink-0 rounded border" />
+  );
+}
+
 /**
  * Many pictures at once: files named after a school (its logo) or a team
- * (its photo or logo), matched to the roster before anything is sent.
+ * (its photo or logo), matched to the roster before anything is sent. Each
+ * row says before sending whether its file will upload or is skipped and
+ * why; after a run, the files that failed can be sent again alone.
  */
 export function PicturesTab({
   contestId,
@@ -330,36 +351,39 @@ export function PicturesTab({
   const inputId = useId();
   const [kind, setKind] = useState<PictureKind>('logo');
   const [files, setFiles] = useState<File[]>([]);
-  const [states, setStates] = useState<RowState[]>([]);
+  const [states, setStates] = useState<(RowState | undefined)[]>([]);
   const [running, setRunning] = useState(false);
 
   const matches = useMemo(
     () => matchPictures(files, kind, teams),
     [files, kind, teams],
   );
-  const ready = matches.filter(
-    (m): m is Extract<PictureMatch<File>, { target: object }> =>
-      m.target !== null,
-  );
-  const finished = states.some((s) => s.status === 'done');
+  const ready = matches.filter((m) => m.target !== null).length;
+  const skipped = matches.length - ready;
+  const done = states.filter((s) => s?.status === 'done').length;
+  const failed = states.filter((s) => s?.status === 'failed').length;
+  const ran = done + failed > 0;
 
   function pick(list: FileList | null) {
     setFiles(list ? [...list] : []);
     setStates([]);
   }
 
+  /** Sends every matched file that has not gone up yet. */
   async function send() {
     setRunning(true);
-    const next: RowState[] = matches.map(() => ({ status: 'waiting' }));
-    setStates([...next]);
+    const next = [...states];
     const set = (index: number, state: RowState) => {
       next[index] = state;
       setStates([...next]);
     };
+    const todo = matches.flatMap((match, index) =>
+      match.target !== null && next[index]?.status !== 'done' ? [index] : [],
+    );
     let cursor = 0;
     const worker = async () => {
-      while (cursor < matches.length) {
-        const index = cursor++;
+      while (cursor < todo.length) {
+        const index = todo[cursor++]!;
         const match = matches[index];
         if (!match || match.target === null) continue;
         set(index, { status: 'sending' });
@@ -436,83 +460,129 @@ export function PicturesTab({
         <Button
           size="sm"
           className="ml-auto"
-          disabled={running || ready.length === 0 || finished}
+          disabled={running || (ran ? failed === 0 : ready === 0)}
           onClick={() => void send()}
         >
           {running ? (
             <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+          ) : ran ? (
+            <RotateCw className="mr-1.5 h-4 w-4" />
           ) : (
             <Upload className="mr-1.5 h-4 w-4" />
           )}
-          {t('admin.participants.pictures.send', { count: ready.length })}
+          {ran
+            ? t('admin.participants.pictures.retry', { count: failed })
+            : t('admin.participants.pictures.send', { count: ready })}
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">
         {t(`admin.participants.pictures.${kind}Hint`)}
       </p>
       {files.length > 0 && (
-        <ul className="divide-y rounded-md border text-sm">
-          {matches.map((match, index) => {
-            const state = states[index];
-            return (
-              <li
-                key={`${match.file.name}:${match.file.size}:${match.file.lastModified}`}
-                className="flex items-center gap-3 px-3 py-2"
-              >
-                {/* Side by side where there is room; on a phone the file
-                    name keeps a line of its own. */}
-                <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
-                  <span
-                    className="min-w-0 flex-1 truncate"
-                    title={match.file.name}
-                  >
-                    {match.file.name}
-                  </span>
-                  <span
-                    className={cn(
-                      'min-w-0 truncate text-xs text-muted-foreground sm:text-right sm:text-sm sm:text-foreground',
-                      match.target === null && 'text-muted-foreground',
-                      state?.status === 'failed' && 'text-destructive',
+        <div className="flex flex-col gap-2">
+          <p className="text-sm" data-testid="pictures-summary">
+            {ran
+              ? t('admin.participants.pictures.summaryRan', {
+                  done,
+                  failed,
+                  skipped,
+                })
+              : t('admin.participants.pictures.summary', { ready, skipped })}
+          </p>
+          <ul className="divide-y rounded-md border text-sm">
+            {matches.map((match, index) => {
+              const state = states[index];
+              const skip = match.target === null;
+              return (
+                <li
+                  key={`${match.file.name}:${match.file.size}:${match.file.lastModified}`}
+                  className="flex items-center gap-3 px-3 py-2"
+                  data-will={skip ? 'skip' : 'upload'}
+                >
+                  <FileThumb file={match.file} />
+                  {/* Side by side where there is room; on a phone the file
+                      name keeps a line of its own. */}
+                  <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-3">
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1 truncate',
+                        skip && 'text-muted-foreground',
+                      )}
+                      title={match.file.name}
+                    >
+                      {match.file.name}
+                    </span>
+                    <span
+                      className={cn(
+                        'min-w-0 truncate text-xs sm:text-right sm:text-sm',
+                        skip && 'text-amber-700 dark:text-amber-400',
+                        state?.status === 'failed' && 'text-destructive',
+                      )}
+                    >
+                      {state?.status === 'failed'
+                        ? state.message
+                        : match.target === null
+                          ? t(`admin.participants.pictures.${match.reason}`)
+                          : match.target.by === 'school'
+                            ? t('admin.participants.pictures.toSchool', {
+                                school: match.target.name,
+                                count: match.userIds.length,
+                              })
+                            : t('admin.participants.pictures.toTeam', {
+                                username: match.target.username,
+                              })}
+                    </span>
+                  </div>
+                  <span className="flex shrink-0 items-center justify-end gap-1.5 text-xs sm:w-24">
+                    {state?.status === 'sending' ? (
+                      <Loader2
+                        aria-label={t('admin.participants.pictures.sending')}
+                        className="h-4 w-4 animate-spin"
+                      />
+                    ) : state?.status === 'done' ? (
+                      <>
+                        <Check aria-hidden className="h-4 w-4 text-green-600" />
+                        <span className="sr-only sm:not-sr-only">
+                          {t('admin.participants.pictures.sent')}
+                        </span>
+                      </>
+                    ) : state?.status === 'failed' ? (
+                      <>
+                        <TriangleAlert
+                          aria-hidden
+                          className="h-4 w-4 text-destructive"
+                        />
+                        <span className="sr-only sm:not-sr-only">
+                          {t('admin.participants.pictures.failed')}
+                        </span>
+                      </>
+                    ) : skip ? (
+                      <>
+                        <Ban
+                          aria-hidden
+                          className="h-4 w-4 text-amber-700 dark:text-amber-400"
+                        />
+                        <span className="sr-only sm:not-sr-only">
+                          {t('admin.participants.pictures.skipped')}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload
+                          aria-hidden
+                          className="h-4 w-4 text-muted-foreground"
+                        />
+                        <span className="sr-only sm:not-sr-only">
+                          {t('admin.participants.pictures.willUpload')}
+                        </span>
+                      </>
                     )}
-                  >
-                    {state?.status === 'failed'
-                      ? state.message
-                      : match.target === null
-                        ? t(`admin.participants.pictures.${match.reason}`)
-                        : match.target.by === 'school'
-                          ? t('admin.participants.pictures.toSchool', {
-                              school: match.target.name,
-                              count: match.userIds.length,
-                            })
-                          : t('admin.participants.pictures.toTeam', {
-                              username: match.target.username,
-                            })}
                   </span>
-                </div>
-                <span className="flex w-5 shrink-0 justify-end">
-                  {state?.status === 'sending' && (
-                    <Loader2
-                      aria-label={t('admin.participants.pictures.sending')}
-                      className="h-4 w-4 animate-spin"
-                    />
-                  )}
-                  {state?.status === 'done' && (
-                    <Check
-                      aria-label={t('admin.participants.pictures.sent')}
-                      className="h-4 w-4 text-green-600"
-                    />
-                  )}
-                  {state?.status === 'failed' && (
-                    <TriangleAlert
-                      aria-hidden
-                      className="h-4 w-4 text-destructive"
-                    />
-                  )}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </div>
   );
