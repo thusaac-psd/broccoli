@@ -235,10 +235,6 @@ export function AdditionalFilesSection({
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">
-        {t('admin.additionalFiles.description')}
-      </p>
-
       {/* Drop zone — always available */}
       {languagesState.status === 'error' ? (
         <QueryErrorState

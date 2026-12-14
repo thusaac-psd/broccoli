@@ -235,7 +235,7 @@ export function ProblemEditTab({ problemId, onBack }: ProblemEditTabProps) {
         </nav>
       </header>
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="mx-auto max-w-4xl">
+        <div className="mx-auto max-w-6xl">
           <ProblemEditForm
             problemId={problemId}
             onFix={goTo}
