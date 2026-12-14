@@ -268,7 +268,7 @@ export function AttachmentsSection({ problemId }: AttachmentsSectionProps) {
       {staged.length > 0 && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="text-sm font-semibold">
               {t('admin.attachments.staged', {
                 count: String(staged.length),
               })}

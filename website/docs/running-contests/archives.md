@@ -32,7 +32,7 @@ started are not in it, so export once judging has finished.
 ## Before you tear down a contest's servers
 
 **Contest report**, in the contest's staff sidebar, shows what the contest's
-participants submitted: how many people tried and solved each problem, its
+participants submitted. It shows how many people tried and solved each problem, its
 first solve, its submissions by verdict, and the submissions over the
 contest's time. It works for every contest format, online or onsite. You need
 the contest manage permission.

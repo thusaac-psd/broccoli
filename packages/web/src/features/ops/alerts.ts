@@ -14,7 +14,8 @@ export type OpsTab =
   | 'errors'
   | 'workers'
   | 'logs'
-  | 'infra';
+  | 'infra'
+  | 'broadcast';
 
 /** Where an alert's action takes its admin. */
 export type AlertAction =
@@ -144,6 +145,18 @@ export function alertPresentation(
               ? `/contests/${alert.contest_id}/qa`
               : '/contests',
           label: 'ops.action.openQa',
+          permission: CONTEST_MANAGE,
+        },
+      };
+    case 'broadcast_silent':
+    case 'broadcast_behind':
+      return {
+        title: `ops.alert.${kind}.title`,
+        hint: `ops.alert.${kind}.hint`,
+        // A link, not a tab, so only who may see the sources is offered it.
+        action: {
+          to: '/admin/system?tab=broadcast',
+          label: 'ops.action.viewBroadcast',
           permission: CONTEST_MANAGE,
         },
       };

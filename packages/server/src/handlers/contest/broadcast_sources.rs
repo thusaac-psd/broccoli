@@ -19,18 +19,23 @@ use tracing::instrument;
 // `list_broadcast_sources` requires perm::CONTEST_MANAGE (the
 // `Authorized<ContestManage>` extractor) and reads only the sources of the
 // contest in its path, and `forget_broadcast_source` likewise deletes only a
-// source of the contest in its path. Pinned by
+// source of the contest in its path. `list_watched_broadcast_sources`
+// requires perm::CONTEST_MANAGE too and reads the sources of contests not
+// yet ended, with each key's label, never a key. Pinned by
 // tests/integration/broadcast_source.rs.
-use crate::entity::{broadcast_key as key_entity, broadcast_source};
+use crate::entity::{broadcast_key as key_entity, broadcast_source, contest};
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::{Authorized, ContestManage};
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
+use crate::extractors::query::AppQuery;
 use crate::models::broadcast_source::*;
+use crate::models::shared::PageWindow;
 use crate::services::account_activity::RequestClient;
 use crate::services::broadcast_key;
 use crate::state::AppState;
-use crate::utils::contest::find_contest;
+use crate::utils::contest::{contest_phase, find_contest};
+use crate::utils::soft_delete::SoftDeletable;
 
 /// A source that has not reported for this long shows its last frame.
 pub const SILENT_AFTER: chrono::Duration = chrono::Duration::seconds(10);
@@ -211,30 +216,153 @@ pub async fn list_broadcast_sources(
         .order_by_asc(broadcast_source::Column::Source)
         .all(&state.db)
         .await?;
-    let labels: HashMap<i32, String> = key_entity::Entity::find()
+    let labels: HashMap<i32, (String, String)> = key_entity::Entity::find()
         .filter(key_entity::Column::ContestId.eq(contest_id))
         .all(&state.db)
         .await?
         .into_iter()
-        .map(|k| (k.id, k.label))
+        .map(|k| (k.id, (k.label, k.hint)))
         .collect();
     Ok(Json(BroadcastSourceListResponse {
         sources: sources
             .into_iter()
-            .map(|s| BroadcastSourceResponse {
-                health: health(&s, now),
-                key_label: labels.get(&s.key_id).cloned().unwrap_or_default(),
-                source: s.source,
-                kind: s.kind,
-                showing: s.showing,
-                show_version: s.show_version,
-                data_age_ms: s.data_age_ms,
-                release: s.release,
-                address: s.address,
-                first_seen_at: s.first_seen_at,
-                last_seen_at: s.last_seen_at,
-            })
+            .map(|s| respond(s, &labels, now))
             .collect(),
+    }))
+}
+
+/// `source` as the lists show it, with its key's label and hint from
+/// `labels`.
+fn respond(
+    source: broadcast_source::Model,
+    labels: &HashMap<i32, (String, String)>,
+    now: DateTime<Utc>,
+) -> BroadcastSourceResponse {
+    let (key_label, key_hint) = labels.get(&source.key_id).cloned().unwrap_or_default();
+    BroadcastSourceResponse {
+        health: health(&source, now),
+        key_label,
+        key_hint,
+        source: source.source,
+        kind: source.kind,
+        showing: source.showing,
+        show_version: source.show_version,
+        data_age_ms: source.data_age_ms,
+        release: source.release,
+        address: source.address,
+        first_seen_at: source.first_seen_at,
+        last_seen_at: source.last_seen_at,
+    }
+}
+
+/// How much `health` needs someone: the lists sort by it, most first.
+fn urgency(health: BroadcastSourceHealth) -> u8 {
+    match health {
+        BroadcastSourceHealth::Silent => 0,
+        BroadcastSourceHealth::Behind => 1,
+        BroadcastSourceHealth::Live => 2,
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/broadcast-sources",
+    tag = "Broadcast",
+    operation_id = "listWatchedBroadcastSources",
+    summary = "List the broadcast sources of every running contest",
+    description = "The sources of every contest not yet ended (`listBroadcastSources` for each), silent first, then behind, then live, with a count of each per contest, for the operations view. Requires `contest:manage`.",
+    params(WatchedSourcesQuery),
+    responses(
+        (status = 200, description = "The sources", body = WatchedSourcesResponse),
+        (status = 400, description = "A bad page (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(_auth, state, query))]
+pub async fn list_watched_broadcast_sources(
+    _auth: Authorized<ContestManage>,
+    State(state): State<AppState>,
+    AppQuery(query): AppQuery<WatchedSourcesQuery>,
+) -> Result<Json<WatchedSourcesResponse>, AppError> {
+    let window = PageWindow::new(query.page, query.per_page)?;
+    let now = state.clock.now();
+    let sources = broadcast_source::Entity::find().all(&state.db).await?;
+    let ids: std::collections::HashSet<i32> = sources.iter().map(|s| s.contest_id).collect();
+    let contests: HashMap<i32, String> = contest::Entity::find_active()
+        .filter(contest::Column::Id.is_in(ids))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .filter(|c| !contest_phase(c, now).has_ended())
+        .map(|c| (c.id, c.title))
+        .collect();
+    let labels: HashMap<i32, (String, String)> = key_entity::Entity::find()
+        .filter(key_entity::Column::ContestId.is_in(contests.keys().copied()))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|k| (k.id, (k.label, k.hint)))
+        .collect();
+
+    let mut watched: Vec<WatchedSource> = sources
+        .into_iter()
+        .filter(|s| contests.contains_key(&s.contest_id))
+        .map(|s| WatchedSource {
+            contest_id: s.contest_id,
+            source: respond(s, &labels, now),
+        })
+        .collect();
+    let mut summaries: HashMap<i32, WatchedContest> = HashMap::new();
+    for row in &watched {
+        let summary = summaries
+            .entry(row.contest_id)
+            .or_insert_with(|| WatchedContest {
+                id: row.contest_id,
+                title: contests[&row.contest_id].clone(),
+                silent: 0,
+                behind: 0,
+                live: 0,
+            });
+        match row.source.health {
+            BroadcastSourceHealth::Silent => summary.silent += 1,
+            BroadcastSourceHealth::Behind => summary.behind += 1,
+            BroadcastSourceHealth::Live => summary.live += 1,
+        }
+    }
+    let mut summaries: Vec<WatchedContest> = summaries.into_values().collect();
+    summaries.sort_by(|a, b| {
+        (b.silent, b.behind, &a.title, a.id).cmp(&(a.silent, a.behind, &b.title, b.id))
+    });
+
+    if let Some(contest_id) = query.contest_id {
+        watched.retain(|s| s.contest_id == contest_id);
+    }
+    watched.sort_by(|a, b| {
+        (
+            urgency(a.source.health),
+            &contests[&a.contest_id],
+            a.contest_id,
+            &a.source.source,
+        )
+            .cmp(&(
+                urgency(b.source.health),
+                &contests[&b.contest_id],
+                b.contest_id,
+                &b.source.source,
+            ))
+    });
+    let pagination = window.pagination(watched.len() as u64);
+    let sources = watched
+        .into_iter()
+        .skip(usize::try_from(window.offset()).unwrap_or(usize::MAX))
+        .take(usize::try_from(window.limit()).unwrap_or(usize::MAX))
+        .collect();
+    Ok(Json(WatchedSourcesResponse {
+        contests: summaries,
+        sources,
+        pagination,
     }))
 }
 

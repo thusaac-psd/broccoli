@@ -4,12 +4,13 @@ import {
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
   Button,
   DataTable,
   type DataTableColumn,
+  FilterDropdown,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -18,19 +19,28 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { formatBytes } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
-import { Download, Trash2, TriangleAlert } from 'lucide-react';
+import { CircleDot, Download, Trash2, TriangleAlert } from 'lucide-react';
 import { useCallback, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 
 import {
   type Archive,
+  ARCHIVE_STATUSES,
   ARCHIVES_QUERY_KEY,
+  type ArchiveStatus,
   downloadArchive,
   fetchArchives,
 } from '@/features/archive/api/archives';
 
 /** How many contest titles a row names before "+N more". */
 const SHOWN_CONTESTS = 2;
+
+const ANY_STATUS = 'any';
+
+function statusOf(value: string | null): ArchiveStatus | undefined {
+  return ARCHIVE_STATUSES.find((s) => s === value);
+}
 
 function ContestsCell({ archive }: { archive: Archive }) {
   const { t } = useTranslation();
@@ -172,6 +182,7 @@ function useColumns({
 
 export function ArchivesTable() {
   const { t } = useTranslation();
+  const format = useFormat();
   const apiClient = useApiClient();
   const apiBasePath = useApiBasePath();
   const errorMessage = useErrorMessage();
@@ -179,15 +190,26 @@ export function ArchivesTable() {
   const [confirm, confirmDialog] = useConfirmDialog();
   // Poll only while an export is queued or running.
   const [active, setActive] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const status = statusOf(searchParams.get('status'));
+  const setStatus = (next: string) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    const picked = statusOf(next);
+    if (picked) params.set('status', picked);
+    else params.delete('status');
+    setSearchParams(params, { replace: true });
+  };
+  const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const fetchPage = useCallback(
-    async (...args: Parameters<typeof fetchArchives>) => {
-      const page = await fetchArchives(...args);
+    async (...[api, params]: Parameters<typeof fetchArchives>) => {
+      const page = await fetchArchives(api, { ...params, status });
       setActive(
         page.data.some((a) => a.status === 'queued' || a.status === 'running'),
       );
       return page;
     },
-    [],
+    [status],
   );
 
   async function handleDownload(archive: Archive) {
@@ -197,6 +219,40 @@ export function ArchivesTable() {
       toast.error(errorMessage(error, t('archives.downloadError')));
       queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
     }
+  }
+
+  async function deleteArchive(id: number) {
+    const { error } = await apiClient.DELETE('/archives/{id}', {
+      params: { path: { id } },
+    });
+    // Already gone is what was asked for.
+    if (error && parseApiError(error)?.code !== 'NOT_FOUND') throw error;
+  }
+
+  function handleDeleteSelected() {
+    const ids = [...selected];
+    confirm({
+      title: t('archives.deleteManyTitle', { count: ids.length }),
+      description: t('archives.deleteManyBody'),
+      confirmLabel: t('archives.delete'),
+      destructive: true,
+      failureMessage: t('archives.deleteError'),
+      onConfirm: async () => {
+        try {
+          for (const id of ids) {
+            await deleteArchive(id);
+            setSelected((prev) => {
+              const next = new Set(prev);
+              next.delete(id);
+              return next;
+            });
+          }
+        } finally {
+          queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
+        }
+        toast.success(t('archives.deletedMany', { count: ids.length }));
+      },
+    });
   }
 
   function handleDelete(archive: Archive) {
@@ -211,13 +267,7 @@ export function ArchivesTable() {
       destructive: true,
       failureMessage: t('archives.deleteError'),
       onConfirm: async () => {
-        const { error } = await apiClient.DELETE('/archives/{id}', {
-          params: { path: { id: archive.id } },
-        });
-        // Already gone is what was asked for.
-        if (error && parseApiError(error)?.code !== 'NOT_FOUND') {
-          throw error;
-        }
+        await deleteArchive(archive.id);
         toast.success(t('archives.deleted'));
         queryClient.invalidateQueries({ queryKey: ARCHIVES_QUERY_KEY });
       },
@@ -233,8 +283,42 @@ export function ArchivesTable() {
     <>
       <DataTable
         columns={columns}
-        queryKey={ARCHIVES_QUERY_KEY}
+        queryKey={[...ARCHIVES_QUERY_KEY, status ?? ANY_STATUS]}
         fetchFn={fetchPage}
+        toolbar={
+          <FilterDropdown
+            icon={<CircleDot className="h-4 w-4" />}
+            value={status ?? ANY_STATUS}
+            options={[
+              { value: ANY_STATUS, label: t('archives.filter.anyStatus') },
+              ...ARCHIVE_STATUSES.map((s) => ({
+                value: s,
+                label: t(`archives.status.${s}`),
+              })),
+            ]}
+            onChange={setStatus}
+          />
+        }
+        filtersActive={status !== undefined}
+        onClearFilters={() => setStatus(ANY_STATUS)}
+        selection={{
+          getRowId: (row) => row.id,
+          selected,
+          onSelectedChange: (next) => setSelected(next as Set<number>),
+        }}
+        rowLabel={(row) =>
+          format.list(row.contests.map((c) => c.title ?? `#${c.id}`))
+        }
+        bulkActions={
+          <Button
+            variant="destructive"
+            size="sm"
+            onClick={handleDeleteSelected}
+          >
+            <Trash2 className="h-4 w-4" />
+            {t('archives.delete')}
+          </Button>
+        }
         defaultPerPage={20}
         emptyMessage={t('archives.empty')}
         pollEveryMs={active ? 3000 : undefined}

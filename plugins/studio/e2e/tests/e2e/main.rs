@@ -13,4 +13,5 @@ mod common {
 }
 
 mod crib;
+mod presets;
 mod show;

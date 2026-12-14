@@ -153,6 +153,7 @@ fn system_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::system::list_workers))
         .routes(routes!(handlers::system::list_fleet))
         .routes(routes!(handlers::system::list_queues))
+        .routes(routes!(handlers::contest::list_watched_broadcast_sources))
         .routes(routes!(handlers::system::system_overview))
         .routes(routes!(handlers::system::place_judging_hold))
         .routes(routes!(handlers::system::release_judging_hold))
@@ -291,7 +292,10 @@ fn test_case_routes() -> OpenApiRouter<AppState> {
             handlers::problem::create_test_case,
         ))
         .routes(routes!(handlers::problem::reorder_test_cases))
-        .routes(routes!(handlers::problem::bulk_delete_test_cases))
+        .routes(routes!(
+            handlers::problem::bulk_delete_test_cases,
+            handlers::problem::bulk_update_test_cases,
+        ))
         .routes(routes!(
             handlers::problem::get_test_case,
             handlers::problem::update_test_case,

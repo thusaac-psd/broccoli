@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useId, useState } from 'react';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover';
+import { cn } from '@/utils';
 
 /** One record a picker offers. */
 export interface RecordOption {
@@ -31,6 +32,7 @@ export function RecordPicker({
   load,
   selected,
   onChange,
+  variant = 'field',
   className,
 }: {
   /** The picker's accessible name: what it picks. */
@@ -45,6 +47,11 @@ export function RecordPicker({
   /** The picked record; `null` for none. */
   selected: RecordOption | null;
   onChange: (option: RecordOption | null) => void;
+  /**
+   * `field` fills a form row; `filter` sits in a list's filter row, as tall
+   * as the other filters and as wide as its label.
+   */
+  variant?: 'field' | 'filter';
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -91,7 +98,13 @@ export function RecordPicker({
   const optionId = (i: number) => `${listId}-${i}`;
 
   return (
-    <div className={`flex items-center ${className ?? ''}`}>
+    <div
+      className={cn(
+        'flex items-center',
+        variant === 'filter' && 'w-auto max-w-64',
+        className,
+      )}
+    >
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -101,9 +114,11 @@ export function RecordPicker({
                 ? t('picker.selected', { name: label, value: selected.label })
                 : label
             }
-            className={`h-9 min-w-0 flex-1 justify-between gap-2 ${
-              selected ? 'rounded-r-none border-r-0' : ''
-            }`}
+            className={cn(
+              'min-w-0 flex-1 justify-between gap-2',
+              variant === 'filter' ? 'h-8 font-normal' : 'h-9',
+              selected && 'rounded-r-none border-r-0',
+            )}
           >
             <span className="flex min-w-0 items-center gap-2">
               {icon && <span className="text-muted-foreground">{icon}</span>}
@@ -214,7 +229,10 @@ export function RecordPicker({
           variant="outline"
           size="icon"
           aria-label={t('picker.clear', { name: label })}
-          className="h-9 w-9 shrink-0 rounded-l-none"
+          className={cn(
+            'shrink-0 rounded-l-none',
+            variant === 'filter' ? 'h-8 w-8' : 'h-9 w-9',
+          )}
           onClick={() => pick(null)}
         >
           <X className="h-3.5 w-3.5" />

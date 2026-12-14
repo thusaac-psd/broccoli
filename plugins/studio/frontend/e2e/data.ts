@@ -24,6 +24,16 @@ const NAMES = [
   '你说得对但是',
 ];
 
+/** Names past any sensible length, for the stress check. */
+const EXTREME_NAMES = [
+  '北京理工大学计算机学院第一届程序设计竞赛冠军候选超长队名测试用队伍',
+  'The Quick Brown Fox Jumps Over The Lazy Dog Again And Again Team',
+  'Supercalifragilisticexpialidociousandantidisestablishmentarianism',
+  '我们的队名非常非常非常非常非常非常非常非常长',
+];
+const EXTREME_SCHOOL =
+  'The University of Science and Technology of the Very Long Name Province';
+
 const SCHOOLS = [
   '清华大学',
   '北京大学',
@@ -48,13 +58,21 @@ export interface Cell {
   rejected?: number;
   pending?: number;
   solved_minute?: number;
+  score?: number;
 }
 
 /** The board at the freeze, or live when `heldBack` is false. */
-export function board(heldBack: boolean) {
+export function board(
+  heldBack: boolean,
+  {
+    extreme = false,
+    scored = false,
+  }: { extreme?: boolean; scored?: boolean } = {},
+) {
+  const labels = extreme ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') : LABELS;
   const rows = Array.from({ length: 200 }, (_, i) => {
     const solvedCount = Math.max(0, 11 - Math.floor(i / 20) - pick(i, 2));
-    const cells: Cell[] = LABELS.map((_, j) => {
+    const cells: Cell[] = labels.map((_, j) => {
       const seed = i * 31 + j * 7 + 1;
       // The easier problems first: a team solves its first `solvedCount`
       // in a shuffled order.
@@ -62,6 +80,7 @@ export function board(heldBack: boolean) {
         const rejected = pick(seed, 5) === 0 ? pick(seed, 3) + 1 : 0;
         return {
           status: 'solved',
+          ...(scored ? { score: 100 } : {}),
           rejected,
           solved_minute: 10 + pick(seed, 220),
           first_solve: i < 13 && j === (i * 5) % 13,
@@ -74,8 +93,11 @@ export function board(heldBack: boolean) {
           pending: 1 + pick(seed, 2),
         };
       }
-      if (pick(seed, 6) === 0)
-        return { status: 'rejected', rejected: 1 + pick(seed, 4) };
+      if (pick(seed, 6) === 0) {
+        return scored
+          ? { status: 'partial', score: 10 * (1 + pick(seed, 8)) }
+          : { status: 'rejected', rejected: 1 + pick(seed, 4) };
+      }
       return { status: 'untried' };
     });
     const solved = cells.filter((cell) => cell.status === 'solved').length;
@@ -84,13 +106,26 @@ export function board(heldBack: boolean) {
       user_id: 1000 + i,
       username: `team${String(i + 1).padStart(3, '0')}`,
       display_name:
-        i < NAMES.length ? NAMES[i] : `第 ${i + 1} 队 · Team ${i + 1}`,
-      organization: SCHOOLS[i % SCHOOLS.length],
+        extreme && i % 3 === 0
+          ? EXTREME_NAMES[(i / 3) % EXTREME_NAMES.length]!
+          : i < NAMES.length
+            ? NAMES[i]
+            : `第 ${i + 1} 队 · Team ${i + 1}`,
+      organization:
+        extreme && i % 2 === 0 ? EXTREME_SCHOOL : SCHOOLS[i % SCHOOLS.length],
       members: [0, 1, 2].map((k) => MEMBERS[(i + k * 2) % MEMBERS.length]!),
       logo_hash: logoHash(i),
       photo_hash: photoHash(i),
-      solved,
-      penalty_minutes: solved ? 600 + i * 37 + pick(i, 90) : 0,
+      // A scored board carries a score and neither solved nor penalty.
+      score: scored
+        ? cells.reduce((sum, cell) => sum + (cell.score ?? 0), 0)
+        : undefined,
+      solved: scored ? undefined : solved,
+      penalty_minutes: scored
+        ? undefined
+        : solved
+          ? 600 + i * 37 + pick(i, 90)
+          : 0,
       cells,
     };
   });
@@ -98,7 +133,7 @@ export function board(heldBack: boolean) {
     held_back: heldBack,
     holds_from_seconds: 240 * 60,
     full: true,
-    problems: LABELS.map((label, j) => ({ id: 100 + j, label })),
+    problems: labels.map((label, j) => ({ id: 100 + j, label })),
     rows,
   };
 }

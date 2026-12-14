@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, openFilters } from './api';
 
 const ISSUE = {
   plugin_id: 'beta-rules',
@@ -157,6 +157,69 @@ test('picked test cases are deleted together once confirmed', async ({
   await expect(page.getByText('Deleted 2 test cases.')).toBeVisible();
   expect(deleted).toEqual([
     { search: '?force=false', body: { test_case_ids: [7, 8] } },
+  ]);
+});
+
+// The test cases list narrows to samples or hidden tests, and a selection
+// spanning every match is marked as samples or given one score together.
+test('test cases filter to samples and take bulk edits across pages', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const listed: URLSearchParams[] = [];
+  const all = [TEST_CASE, { ...TEST_CASE, id: 8, label: 't3', position: 1 }];
+  await page.route('**/api/v1/problems/1/test-cases?**', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    listed.push(query);
+    const rows =
+      query.get('is_sample') === 'true'
+        ? []
+        : query.get('per_page') === '100'
+          ? all
+          : all.slice(0, 1);
+    return route.fulfill({
+      json: {
+        data: rows,
+        pagination: {
+          page: 1,
+          per_page: Number(query.get('per_page')),
+          total: query.get('is_sample') === 'true' ? 0 : 2,
+          total_pages: 1,
+        },
+      },
+    });
+  });
+  await page.route('**/api/v1/problems/1/config/issues', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  const edits: unknown[] = [];
+  await page.route('**/api/v1/problems/1/test-cases/bulk?**', (route) => {
+    edits.push(route.request().postDataJSON());
+    return route.fulfill({ json: { updated: 2 } });
+  });
+  await page.goto('/problems/1?tab=edit');
+  const tests = page.getByRole('region', { name: 'Test cases' });
+
+  await openFilters(page);
+  await tests.getByRole('button', { name: 'All tests' }).click();
+  await page.getByRole('menuitem', { name: 'Samples' }).click();
+  await expect(tests).toContainText('No test case matches these filters.');
+  expect(listed.at(-1)?.get('is_sample')).toBe('true');
+  await tests.getByRole('button', { name: 'Clear filters' }).click();
+
+  await tests.getByLabel('Select every test case').check();
+  const bar = tests.getByRole('region', { name: 'Selection' });
+  await bar.getByRole('button', { name: 'Select all 2 matches' }).click();
+  await expect(bar).toContainText('2 selected');
+  await bar.getByRole('button', { name: 'Mark as sample' }).click();
+  await expect(page.getByText('Updated 2 test cases.')).toBeVisible();
+  await bar.getByRole('button', { name: 'Set score' }).click();
+  await page.getByRole('spinbutton', { name: 'Score' }).fill('25');
+  await page.getByRole('button', { name: 'Apply' }).click();
+  await expect.poll(() => edits.length).toBe(2);
+  expect(edits).toEqual([
+    { test_case_ids: [7, 8], is_sample: true },
+    { test_case_ids: [7, 8], score: 25 },
   ]);
 });
 

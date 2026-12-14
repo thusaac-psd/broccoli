@@ -7,6 +7,7 @@
 
 pub mod crib;
 pub mod handlers;
+pub mod presets;
 pub mod refusal;
 pub mod schema;
 pub mod show;
@@ -43,4 +44,6 @@ mod entry {
     http_entry!(api_log => handlers::handle_log);
     http_entry!(api_crib => handlers::handle_crib);
     http_entry!(api_note => handlers::handle_note);
+    http_entry!(api_presets => handlers::handle_presets);
+    http_entry!(api_save_presets => handlers::handle_save_presets);
 }

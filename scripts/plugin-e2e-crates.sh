@@ -16,9 +16,11 @@
 #       one shard and a new crate needs no workflow edit
 set -euo pipefail
 
-# Crates whose tests alone take longer than a shard of the others: the
-# contest-day scenarios take about 8 minutes, the rest together about 10.
-SOLO=(plugin-e2e-support)
+# Crates whose tests alone take about as long as a shard of the others, so
+# each runs in a shard of its own and no shard waits on a second one: the
+# contest-day scenarios take about 6 minutes and the ICPC tests about 6, the
+# rest together about 15.
+SOLO=(plugin-e2e-support icpc-e2e)
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT_DIR}"

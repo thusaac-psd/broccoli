@@ -3,7 +3,11 @@ import type { ServerTableParams } from '@broccoli/web-sdk/hooks';
 
 export async function fetchProblems(
   apiClient: ApiClient,
-  params: ServerTableParams & { isPublic?: boolean },
+  params: ServerTableParams & {
+    isPublic?: boolean;
+    problemType?: string;
+    checkerFormat?: string;
+  },
 ) {
   const { data, error } = await apiClient.GET('/problems', {
     params: {
@@ -14,6 +18,8 @@ export async function fetchProblems(
         sort_by: params.sort_by,
         sort_order: params.sort_order,
         is_public: params.isPublic,
+        problem_type: params.problemType,
+        checker_format: params.checkerFormat,
       },
     },
   });

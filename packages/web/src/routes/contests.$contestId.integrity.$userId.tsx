@@ -544,9 +544,7 @@ function exportName(
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
-      </h2>
+      <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
   );

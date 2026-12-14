@@ -68,7 +68,7 @@ export function PausedCard({
     <>
       <div className="scrim" />
       <div className="panel fs">
-        <div className="letter hold">{t('studio.screen.paused.glyph')}</div>
+        <div className="letter brand">{t('studio.screen.paused.glyph')}</div>
         <div className="body">
           {reason ? <div className="kicker">{reason}</div> : null}
           <div className="head">{t('studio.screen.paused.head')}</div>

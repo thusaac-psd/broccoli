@@ -190,13 +190,13 @@ export function resolveSubmissionReturn({
   if (canViewContest && contestId != null && contestId > 0) {
     return {
       to: '/contests/' + contestId + '/submissions',
-      labelKey: 'submissionDetail.viewContestSubmissions',
+      labelKey: 'submissionDetail.backToContestSubmissions',
     };
   }
   if (canViewAll) {
     return {
       to: '/admin/submissions',
-      labelKey: 'submissionDetail.viewAllSubmissions',
+      labelKey: 'submissionDetail.backToAllSubmissions',
     };
   }
   if (canViewProblem && problemId != null && problemId > 0) {

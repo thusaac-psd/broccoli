@@ -1,0 +1,50 @@
+---
+title: The MC tablet
+sidebar_label: MC tablet
+sidebar_position: 3
+---
+
+# The MC tablet
+
+The MC tablet is a crib for whoever talks on air. It shows what is on air and
+what the director has ready next, and it has a card for every team and problem
+with what the board does not say, such as how to pronounce a team's name.
+
+To open it, scan the QR code of a tablet key from **Broadcast setup**. See
+[Make a key for the MC tablet](./setup.md#make-a-key-for-the-mc-tablet). The
+tablet needs no account. A page opened without a key asks for one.
+
+## On air and next
+
+The top of the page shows **On air**, what the stream shows, and **Next**,
+what the director has in Preview. The crib opens whatever is on air, so a team
+card on the stream brings up that team's card on the tablet. Open another team
+or problem to read ahead, and choose **Follow on air** to go back to following
+the stream.
+
+## The crib
+
+**Teams** lists every team on the public board with its rank, school and how
+to say its name. Use **Find a team** to search by team, username or member.
+A team's card shows how to say its name, its school, short name and members,
+where it stands on the board, and its latest runs with first solves marked.
+
+**Problems** lists every problem with how many teams solved and tried it. A
+problem's card shows those counts, the first team to solve it and when, and the
+idea and note from the desk notes. Problem titles and notes appear once the
+contest starts, so nothing gives a problem away early.
+
+**Talking points** lists the same moments the director sees, such as a new
+leader or a first solve. Tap one to open its team or problem in the crib.
+
+## When the tablet loses the network
+
+When the tablet stops getting updates for five seconds, a banner says how long
+it has been. Ranks and moments on screen may then be out of date, so check the
+tablet's network before reading them out.
+
+## Keeping the crib private
+
+A tablet key reads the desk notes and pronunciations, which never reach the
+stream. Keep the tablet and its QR code off camera. If a tablet goes missing,
+revoke its key in **Broadcast setup**.

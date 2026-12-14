@@ -163,6 +163,8 @@ Skills live in `.agents/skills/`, plain Markdown any agent can read.
   `broccoli-contest-archive` (keep a verified record, then tear down),
   `broccoli-contest-data-export` (pseudonymised data for others). Each covers
   cloud deployments and air-gapped labs.
+- Contest integrity: `broccoli-ai-use-review` (export a contest and read each
+  team's history for AI-written code).
 - Docs: `broccoli-docs` and its audience skills, `broccoli-diagrams`.
 
 ## Picking up work

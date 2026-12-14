@@ -39,7 +39,7 @@ validate = "validate_contest_config"
 
 [config.contest.properties.expected_problem_count]
 type = "integer"
-title = "Expected Problem Count"
+title = "Expected problem count"
 description = "Show a setup notice when the actual problem count differs. Set to 0 to disable this check."
 default = 20
 min = 0
@@ -47,7 +47,7 @@ max = 1000
 
 [config.contest.properties.slots_per_problem]
 type = "integer"
-title = "Scoring Slots per Problem"
+title = "Scoring slots per problem"
 description = "Maximum number of different eligible contestants who can earn credit on each problem"
 default = 2
 min = 1
@@ -55,7 +55,7 @@ max = 1000
 
 [config.contest.properties.solves_to_qualify]
 type = "integer"
-title = "Points to Qualify"
+title = "Points to qualify"
 description = "Total points from credited problems needed to qualify directly. Qualified contestants keep their slots but stop earning points."
 default = 3
 min = 1
@@ -63,7 +63,7 @@ max = 1000
 
 [config.contest.properties.advancement_slots]
 type = "integer"
-title = "Advancement Places"
+title = "Advancement places"
 description = "Total places, including direct qualifiers and end-of-contest reserves. Reserves are selected by points, then earliest last scoring submission."
 default = 16
 min = 1
@@ -71,7 +71,7 @@ max = 1000
 
 [config.contest.properties.scoreboard_refresh_seconds]
 type = "integer"
-title = "Scoreboard Refresh Interval"
+title = "Scoreboard refresh interval"
 description = "Automatic refresh interval in seconds. Set to 0 for manual refresh only."
 default = 5
 min = 0
@@ -84,7 +84,7 @@ scopes = ["contest_problem"]
 
 [config.problem.properties.points]
 type = "integer"
-title = "Points per Scoring Slot"
+title = "Points per scoring slot"
 description = "Each eligible solver who earns a scoring slot receives this many points."
 default = 1
 min = 1

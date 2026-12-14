@@ -64,3 +64,21 @@ test('every plugin names itself and its contest types in every UI language', () 
   }
   assert.deepEqual(missing, []);
 });
+
+// A setting's title is a label in sentence case ("Penalty minutes"), like
+// every other label in the UI. Acronyms and names keep their capitals.
+const TITLE_CASE_WORD = /\s[A-Z][a-z]/;
+
+test('every setting title reads in sentence case', () => {
+  const offenders: string[] = [];
+  for (const id of plugins) {
+    // The stress-test plugin mirrors titles as other tools write them.
+    if (id === 'config-ui-test') continue;
+    for (const [, title] of read(`${id}/plugin.toml`).matchAll(
+      /^title\s*=\s*"([^"]+)"/gm,
+    )) {
+      if (TITLE_CASE_WORD.test(title)) offenders.push(`${id}: ${title}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});

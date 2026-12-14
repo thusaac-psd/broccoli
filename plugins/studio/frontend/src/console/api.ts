@@ -45,6 +45,17 @@ export function useStudioApi(contestId: number) {
       log: (limit = 50) =>
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
       crib: () => api.get<Crib>(`${base}/crib`),
+      presets: () => api.get<Presets>(`${base}/presets`),
+      /** Replaces the desk's presets; answers them as saved. */
+      savePresets: async (presets: Presets): Promise<Presets> => {
+        const response = await api.fetch(`${base}/presets`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(presets),
+        });
+        if (!response.ok) throw await toRequestError(response);
+        return (await response.json()) as Presets;
+      },
       /** Writes a problem's desk note; both fields empty clear it. */
       saveNote: async (
         problemId: number,
@@ -59,6 +70,18 @@ export function useStudioApi(contestId: number) {
       },
     };
   }, [api, contestId]);
+}
+
+/** A lower third the desk saved: who is on camera. */
+export interface LowerThirdPreset {
+  name: string;
+  role: string;
+}
+
+/** The desk's presets, saved before the show and picked with a click. */
+export interface Presets {
+  lower_thirds: LowerThirdPreset[];
+  notices: string[];
 }
 
 /** One move in the show's log. */

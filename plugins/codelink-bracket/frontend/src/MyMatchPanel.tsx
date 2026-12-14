@@ -268,7 +268,7 @@ function CurrentTask({
       return (
         <div className="flex flex-wrap items-center gap-4 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
           <div className="min-w-0 flex-1">
-            <div className="text-xs font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+            <div className="text-xs font-medium text-emerald-700 dark:text-emerald-300">
               {gameName}
             </div>
             <div className="mt-0.5 truncate text-base font-semibold">

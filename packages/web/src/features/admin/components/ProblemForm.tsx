@@ -305,6 +305,7 @@ export function ProblemForm({
         <SwitchField
           id="problem-test-details"
           label={t('admin.field.showTestDetails')}
+          description={t('admin.field.showTestDetailsHelp')}
           checked={data.showTestDetails}
           onCheckedChange={handleShowTestDetailsChange}
         />

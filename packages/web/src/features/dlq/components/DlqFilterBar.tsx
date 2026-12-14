@@ -133,13 +133,13 @@ export function DlqFilterBar({
               problemId: id === idOf(value.contestId) ? value.problemId : '',
             })
           }
-          className="w-full sm:w-60"
+          variant="filter"
         />
         <ProblemPicker
           value={idOf(value.problemId)}
           contestId={idOf(value.contestId)}
           onChange={(id) => set({ problemId: id === null ? '' : String(id) })}
-          className="w-full sm:w-60"
+          variant="filter"
         />
       </FilterBar>
       <div className="grid max-w-xl gap-3 sm:grid-cols-2">

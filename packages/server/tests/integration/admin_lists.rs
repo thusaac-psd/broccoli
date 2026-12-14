@@ -61,6 +61,44 @@ mod problems {
     }
 
     #[tokio::test]
+    async fn problems_filter_by_type_and_checker_format() {
+        use sea_orm::{ActiveModelTrait, Set};
+        use server::entity::problem;
+
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "password123", "admin")
+            .await;
+        let standard = app.create_problem(&admin, "Standard").await;
+        let interactive = app.create_problem(&admin, "Interactive").await;
+        problem::ActiveModel {
+            id: Set(interactive),
+            problem_type: Set("interactive".into()),
+            checker_format: Set("testlib".into()),
+            ..Default::default()
+        }
+        .update(&app.db)
+        .await
+        .unwrap();
+
+        let res = app
+            .get_with_token(
+                &format!("{}?problem_type=interactive", routes::PROBLEMS),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(ids(&res.body), vec![i64::from(interactive)]);
+        let res = app
+            .get_with_token(
+                &format!("{}?checker_format=exact", routes::PROBLEMS),
+                &admin,
+            )
+            .await;
+        assert_eq!(ids(&res.body), vec![i64::from(standard)]);
+    }
+
+    #[tokio::test]
     async fn a_bulk_delete_deletes_each_problem_it_may_and_says_why_it_kept_the_rest() {
         let app = TestApp::spawn().await;
         let admin = app
@@ -236,6 +274,33 @@ mod contests {
             .get_with_token(&format!("{}?phase=someday", routes::CONTESTS), &admin)
             .await;
         assert_eq!(res.status, 400, "{}", res.text);
+    }
+
+    #[tokio::test]
+    async fn contests_filter_by_type() {
+        use sea_orm::{ActiveModelTrait, Set};
+        use server::entity::contest;
+
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("admin", "password123", "admin")
+            .await;
+        let relay = app.create_contest(&admin, "Regional", false, false).await;
+        let _other = app.create_contest(&admin, "Practice", false, false).await;
+        contest::ActiveModel {
+            id: Set(relay),
+            contest_type: Set(Some("relay".into())),
+            ..Default::default()
+        }
+        .update(&app.db)
+        .await
+        .unwrap();
+
+        let res = app
+            .get_with_token(&format!("{}?contest_type=relay", routes::CONTESTS), &admin)
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(ids(&res.body), vec![i64::from(relay)]);
     }
 
     #[tokio::test]

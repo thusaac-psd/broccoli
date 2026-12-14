@@ -168,6 +168,20 @@ pub struct ArchiveDownloadResponse {
 pub struct ListArchivesParams {
     pub page: Option<u64>,
     pub per_page: Option<u64>,
+    /// Only archives in this state.
+    pub status: Option<ArchiveStatus>,
+}
+
+impl ArchiveStatus {
+    /// How the database spells the state.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, utoipa::IntoParams)]

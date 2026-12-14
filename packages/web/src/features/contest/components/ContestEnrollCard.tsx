@@ -46,10 +46,7 @@ export function ContestEnrollCard({
               className={`h-1.5 w-1.5 shrink-0 rounded-full`}
               style={{ backgroundColor: ACCENT }}
             />
-            <span
-              className="text-2xs font-semibold uppercase tracking-[0.15em]"
-              style={{ color: ACCENT }}
-            >
+            <span className="text-sm font-semibold" style={{ color: ACCENT }}>
               {t('contests.enrollTitle')}
             </span>
           </div>

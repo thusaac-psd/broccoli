@@ -195,7 +195,7 @@ automatically. Applied rejudges recalculate both scores and reserves.
 
 If `over_capacity` is positive, problems or point values changed after the
 settings were saved, and more contestants qualified directly than there are
-places. Every direct qualifier is still listed and no reserve advances: the
+places. Every direct qualifier is still listed and no reserve advances. The
 organizers decide who advances.
 
 The plugin does not enroll qualifiers anywhere. Enroll the selected contestants

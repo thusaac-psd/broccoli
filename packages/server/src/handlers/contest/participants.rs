@@ -909,6 +909,9 @@ pub async fn list_roster(
             );
         }
     }
+    for condition in query.filters().sql_conditions("contest_user") {
+        select = select.filter(Expr::cust(condition));
+    }
     let order = if query.sort_order.as_deref() == Some("desc") {
         Order::Desc
     } else {

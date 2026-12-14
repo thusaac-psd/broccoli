@@ -228,6 +228,17 @@ export default defineConfig([
       'a11y/text-token-opacity': 'error',
     },
   },
+  {
+    files: [
+      'packages/web/src/**/*.tsx',
+      'packages/web-sdk/src/**/*.tsx',
+      'plugins/*/frontend/src/**/*.tsx',
+    ],
+    plugins: { a11y },
+    rules: {
+      'a11y/label-case': 'error',
+    },
+  },
 
   // The web app never imports a plugin, the SDK imports neither, and a
   // plugin frontend reaches the host only through the SDK's published

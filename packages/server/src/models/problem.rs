@@ -90,6 +90,9 @@ pub struct TestCaseListQuery {
     pub per_page: Option<u64>,
     #[param(example = "large")]
     pub search: Option<String>,
+    /// Only samples (`true`) or only hidden tests (`false`).
+    #[param(example = true)]
+    pub is_sample: Option<bool>,
 }
 
 #[derive(Deserialize, utoipa::IntoParams)]
@@ -108,6 +111,12 @@ pub struct ProblemListQuery {
     /// Only public problems (`true`) or only hidden ones (`false`).
     #[param(example = false)]
     pub is_public: Option<bool>,
+    /// Only problems of this type, such as `standard`.
+    #[param(example = "standard")]
+    pub problem_type: Option<String>,
+    /// Only problems with this checker format, such as `exact`.
+    #[param(example = "exact")]
+    pub checker_format: Option<String>,
 }
 
 /// The problems a bulk action acts on.
@@ -558,6 +567,39 @@ pub struct BulkDeleteTestCasesResponse {
 
 pub fn validate_bulk_delete_test_cases(req: &BulkDeleteTestCasesRequest) -> Result<(), AppError> {
     validate_bulk_ids(&req.test_case_ids, "test_case_ids", 1000)
+}
+
+/// What a bulk edit sets on each of the test cases; a field left out keeps
+/// each one's own value.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BulkUpdateTestCasesRequest {
+    #[schema(example = json!([5, 7, 9]))]
+    pub test_case_ids: Vec<i32>,
+    #[schema(example = 10)]
+    pub score: Option<i32>,
+    #[schema(example = false)]
+    pub is_sample: Option<bool>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct BulkUpdateTestCasesResponse {
+    #[schema(example = 3)]
+    pub updated: usize,
+}
+
+pub fn validate_bulk_update_test_cases(req: &BulkUpdateTestCasesRequest) -> Result<(), AppError> {
+    validate_bulk_ids(&req.test_case_ids, "test_case_ids", 1000)?;
+    if req.score.is_none() && req.is_sample.is_none() {
+        return Err(AppError::Validation(
+            "Set at least one of score and is_sample".into(),
+        ));
+    }
+    if let Some(score) = req.score
+        && !(0..=10_000).contains(&score)
+    {
+        return Err(AppError::Validation("Score must be 0-10000".into()));
+    }
+    Ok(())
 }
 
 pub fn validate_update_test_case(req: &UpdateTestCaseRequest) -> Result<(), AppError> {
