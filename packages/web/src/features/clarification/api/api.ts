@@ -116,6 +116,23 @@ export async function claimClarification(
   return data as Clarification;
 }
 
+export async function pinClarification(
+  apiClient: ApiClient,
+  contestId: number,
+  clarificationId: number,
+  pinned: boolean,
+): Promise<Clarification> {
+  const { data, error } = await apiClient.POST(
+    '/contests/{id}/clarifications/{clarification_id}/pin',
+    {
+      params: { path: { id: contestId, clarification_id: clarificationId } },
+      body: { pinned },
+    },
+  );
+  if (error) throw error;
+  return data as Clarification;
+}
+
 export async function answerClarifications(
   apiClient: ApiClient,
   contestId: number,

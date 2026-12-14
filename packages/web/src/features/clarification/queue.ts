@@ -76,6 +76,20 @@ export function waitingSince(c: Clarification): string {
   return since;
 }
 
+/**
+ * Pinned announcements before everything else, the most recently pinned
+ * first; 0 between two threads neither or both unpinned at the same time.
+ */
+export function byPin(
+  a: Pick<Clarification, 'pinned_at'>,
+  b: Pick<Clarification, 'pinned_at'>,
+): number {
+  const at = (c: Pick<Clarification, 'pinned_at'>) =>
+    c.pinned_at != null ? Date.parse(c.pinned_at) : -Infinity;
+  const diff = at(b) - at(a);
+  return Number.isNaN(diff) ? 0 : diff;
+}
+
 /** The latest thing written in a thread. */
 export function lastActivity(c: Clarification): string {
   return c.replies.at(-1)?.created_at ?? c.created_at;
@@ -122,8 +136,8 @@ export function matchesSearch(c: Clarification, query: string): boolean {
 
 /**
  * The threads a judge's view shows, in the order to work them: the queue
- * longest-waiting first, so nobody is starved, and every other view latest
- * activity first.
+ * longest-waiting first, so nobody is starved, and every other view pinned
+ * announcements first, as contestants see them, then latest activity first.
  */
 export function deskList(
   clarifications: readonly Clarification[],
@@ -143,7 +157,9 @@ export function deskList(
   }
   return shown.sort(
     (a, b) =>
-      Date.parse(lastActivity(b)) - Date.parse(lastActivity(a)) || b.id - a.id,
+      byPin(a, b) ||
+      Date.parse(lastActivity(b)) - Date.parse(lastActivity(a)) ||
+      b.id - a.id,
   );
 }
 
@@ -197,7 +213,7 @@ export function waitLevel(minutes: number): 'fresh' | 'aging' | 'overdue' {
 /**
  * What a contestant reading problem `problemId` (or the whole contest, with
  * `null`) should know: announcements and answers published to everyone,
- * plus their own threads, latest first.
+ * plus their own threads, pinned announcements first, then latest first.
  */
 export function clarificationsFor(
   clarifications: readonly Clarification[],
@@ -207,6 +223,7 @@ export function clarificationsFor(
     .filter((c) => inProblem(c, problem))
     .sort(
       (a, b) =>
+        byPin(a, b) ||
         Date.parse(lastActivity(b)) - Date.parse(lastActivity(a)) ||
         b.id - a.id,
     );

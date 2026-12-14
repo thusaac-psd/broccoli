@@ -113,7 +113,7 @@ async fn an_on_time_contestant_cannot_spend_a_token_after_their_own_end() {
 
 /// A submission whose current judgement is finalized as `verdict` and
 /// `score`, while the submission itself shows `status`.
-async fn seed_ioi_submission(
+pub(crate) async fn seed_ioi_submission(
     app: &E2eTestApp,
     username: &str,
     problem_id: i32,
@@ -176,7 +176,12 @@ async fn seed_ioi_submission(
 
 /// Sets the contest's IOI rules to `config`, every other setting taking the
 /// schema's default.
-async fn set_ioi_contest_config(app: &E2eTestApp, contest_id: i32, admin: &str, config: Value) {
+pub(crate) async fn set_ioi_contest_config(
+    app: &E2eTestApp,
+    contest_id: i32,
+    admin: &str,
+    config: Value,
+) {
     let config_path = format!("/api/v1/contests/{contest_id}/config/ioi/contest");
     let res = app
         .put_with_token(&config_path, &json!({ "config": config }), admin)

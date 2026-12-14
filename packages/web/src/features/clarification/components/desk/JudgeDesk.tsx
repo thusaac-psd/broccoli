@@ -11,6 +11,7 @@ import { useFillHeight } from '@/hooks/use-fill-height';
 import {
   useAnswerClarifications,
   useClaimClarification,
+  usePinClarification,
   useReplyClarification,
   useResolveClarification,
   useSetReplyPublic,
@@ -151,6 +152,7 @@ export function JudgeDesk({
   const claim = useClaimClarification(contestId);
   const claimInFlight = useRef<Promise<unknown>>(Promise.resolve());
   const resolve = useResolveClarification(contestId);
+  const pin = usePinClarification(contestId);
   const setPublic = useSetReplyPublic(contestId);
 
   const draftFor = (id: number) => drafts[id] ?? EMPTY_DRAFT;
@@ -365,6 +367,10 @@ export function JudgeDesk({
                   isPublic,
                 })
               }
+              onPin={(pinned) =>
+                pin.mutate({ clarificationId: selected.id, pinned })
+              }
+              pinning={pin.isPending}
               onBack={() => select(null)}
             />
           ) : (

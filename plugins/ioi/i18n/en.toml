@@ -264,5 +264,6 @@
 'ioi.apiError.NO_TOKENS_AVAILABLE' = 'You have no tokens left.'
 'ioi.apiError.ALREADY_TOKENED' = 'You already used a token on this submission.'
 'ioi.apiError.SIGN_IN_TO_SEE_SCORES' = 'Sign in to see the scores of this submission.'
+'ioi.apiError.RUNS_HIDDEN' = 'The run feed is shown only where the full ranklist is.'
 'ioi.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'ioi.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

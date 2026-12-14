@@ -1,0 +1,135 @@
+name = "studio"
+version = "0.1.0"
+description = "A contest’s broadcast: what is on air, held on the server"
+
+[translations]
+en = "i18n/en.toml"
+zh-CN = "i18n/zh-CN.toml"
+
+[server]
+entry = "studio_plugin.wasm"
+permissions = ["logger", "sql", "live"]
+
+# The show state is the same for every contest type: what is on air
+# (`program`), what the director has ready (`preview`), and whether the
+# overlays hold their frame. It never holds contest data; overlays read that
+# through the contest plugin's own spectator routes.
+
+# What is on air and in preview. Declared `spectator` so a broadcast key
+# reaches it; the handler answers only a key or the contest's staff, since
+# preview and a shot's params are typed by a director who sees live results.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/show"
+contest = "{contest_id}"
+handler = "api_show"
+access = "spectator"
+
+# The director's moves. Each answers the show as it stands after the move,
+# and tells the contest's pages so the overlays follow: `studio.show` for
+# what is on air (take, undo, hold), `studio.preview` for preview.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/preview"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_preview"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/take"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_take"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/undo"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_undo"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/hold"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_hold"
+
+# Every move, newest first: what was on air when, and who put it there.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/log"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_log"
+
+# The MC's crib: each team's pronunciation, each problem's title (staff, or
+# once the contest starts) and the desk's notes. Declared `spectator` so a
+# broadcast key reaches it; the handler answers only a key or the contest's
+# staff, since the notes may tell how a problem is solved.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/crib"
+contest = "{contest_id}"
+handler = "api_crib"
+access = "spectator"
+
+# One problem's notes for the desk; announces `studio.crib`.
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/problems/{problem_id}/note"
+contest = "{contest_id}"
+problem = "{problem_id}"
+permission = "contest:manage"
+handler = "api_note"
+
+[web]
+root = "frontend/dist"
+entry = "index.js"
+# fonts.css carries the overlays' two faces, shipped with the plugin so a
+# screen on a closed venue network fetches nothing from the internet.
+css = ["styles.css", "fonts.css"]
+
+[web.components]
+ProgramScreen = "ProgramScreen"
+StudioConsole = "StudioConsole"
+StudioNavItem = "StudioNavItem"
+BroadcastSetup = "BroadcastSetup"
+McScreen = "McScreen"
+
+# The director console, in the contest sidebar's Staff section.
+[[web.slots]]
+name = "sidebar.contest.staff"
+position = "append"
+component = "StudioNavItem"
+permission = "contest:manage"
+
+[[web.routes]]
+path = "/contests/:contestId/studio"
+component = "StudioConsole"
+title = "studio.console.title"
+
+# Setting the broadcast up: keys for OBS, the scene collection, the console
+# on a tablet, and the preflight.
+[[web.routes]]
+path = "/contests/:contestId/studio/setup"
+component = "BroadcastSetup"
+title = "studio.setup.title"
+
+# The program overlay OBS lays over the broadcast: what the director has on
+# air. Opened with the contest's broadcast key in the address's fragment
+# (`#key=bk_…`), never by a signed-in person.
+[[web.routes]]
+path = "/screen/contests/:contestId/program"
+component = "ProgramScreen"
+title = "studio.screen.program"
+frame = "none"
+
+# The MC's page, on a tablet at the desk: what is on air and next, and a crib
+# for every team and problem. Opened with a broadcast key, like the overlays.
+[[web.routes]]
+path = "/screen/contests/:contestId/mc"
+component = "McScreen"
+title = "studio.mc.title"
+frame = "none"

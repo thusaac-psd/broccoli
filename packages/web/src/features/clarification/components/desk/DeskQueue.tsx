@@ -24,6 +24,7 @@ import {
   needsAnswer,
 } from '../../queue';
 import { ListPager } from '../ListPager';
+import { PinnedMark } from '../PinnedMark';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ViewTabs } from '../ViewTabs';
 import { AccountName } from './AccountName';
@@ -339,6 +340,7 @@ function QueueRow({
         aria-current={selected || undefined}
       >
         <div className="flex items-center gap-1.5">
+          <PinnedMark clarification={c} compact />
           <ProblemTag problem={problem} />
           {c.clarification_type === 'direct_message' ? (
             <span className="flex min-w-0 items-baseline gap-1 text-sm">

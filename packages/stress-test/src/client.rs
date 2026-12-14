@@ -8,11 +8,11 @@ use tokio::sync::RwLock;
 use uuid::Uuid;
 
 use crate::dto::{
-    AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
-    ContestProblemResponse, ContestResponse, CreateContestRequest, CreateProblemRequest,
-    CreateSubmissionRequest, CreateTestCaseRequest, ErrorBody, LoginRequest, LoginResponse,
-    ProblemResponse, RegistriesResponse, RunCodeRequest, SubmissionResponse, TestCaseListItem,
-    TestCaseListResponse, TestCaseResponse,
+    AddContestProblemRequest, AssignSeatsRequest, AssignSeatsResponse, BulkAddParticipantsRequest,
+    BulkAddParticipantsResponse, ContestProblemResponse, ContestResponse, CreateContestRequest,
+    CreateProblemRequest, CreateSubmissionRequest, CreateTestCaseRequest, ErrorBody, LoginRequest,
+    LoginResponse, ProblemResponse, RegistriesResponse, RunCodeRequest, SubmissionResponse,
+    TestCaseListItem, TestCaseListResponse, TestCaseResponse,
 };
 use crate::dto::{ClarificationResponse, CreateClarificationRequest, SubmissionStatus, Withheld};
 use crate::error::{StressError, StressResult};
@@ -434,6 +434,20 @@ impl Client {
             reqwest::Method::DELETE,
             &format!("/api/v1/contests/{}", contest_id),
             None,
+        )
+        .await
+    }
+
+    /// Sets enrolled contestants' rooms, seats and team details.
+    pub async fn assign_seats(
+        &self,
+        contest_id: i32,
+        req: &AssignSeatsRequest,
+    ) -> StressResult<AssignSeatsResponse> {
+        self.send_json_with_retry(
+            reqwest::Method::PUT,
+            &format!("/api/v1/contests/{}/participants/seats", contest_id),
+            Some(req),
         )
         .await
     }
@@ -874,6 +888,17 @@ impl Client {
             )
             .await?;
         Ok(())
+    }
+
+    /// Deletes users `user_ids` (at most 1,000), each on its own; returns
+    /// the server's account of what it deleted and refused.
+    pub async fn delete_users(&self, user_ids: &[i32]) -> StressResult<serde_json::Value> {
+        self.send_json_with_retry(
+            reqwest::Method::DELETE,
+            "/api/v1/users/bulk",
+            Some(&serde_json::json!({ "user_ids": user_ids })),
+        )
+        .await
     }
 
     pub async fn disable_plugin(&self, plugin_id: &str) -> StressResult<()> {

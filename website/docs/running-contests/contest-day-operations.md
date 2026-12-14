@@ -146,3 +146,12 @@ waiting submissions in the order they arrived.
 
 Contestants see their submissions as waiting. To tell them why, post an
 announcement.
+
+## Pinning an announcement
+
+An announcement that holds for the whole contest, such as an FAQ or a rule
+contestants keep asking about, can stay on top. Open it on the Q&A desk under
+**Announcements** and choose **Pin**. Every contestant then sees it first in
+Q&A, marked **Pinned**, and a pinned announcement for the contest in general
+also leads the clarifications panel on every problem's statement. The most
+recently pinned comes first. **Unpin** puts it back in date order.
