@@ -15,6 +15,7 @@ import type { ReactNode } from 'react';
 import { useListPage } from '../../hooks/use-list-page';
 import { isAskerReply, lastActivity } from '../../queue';
 import { ListPager } from '../ListPager';
+import { PinnedMark } from '../PinnedMark';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ThreadStatus } from './ContestantThread';
 
@@ -181,6 +182,7 @@ function Row({
         />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
+            <PinnedMark clarification={c} compact />
             <ProblemTag problem={problem} />
             <span
               className={cn(

@@ -1,0 +1,502 @@
+import { readFile } from 'node:fs/promises';
+
+import {
+  expect,
+  mockApi,
+  type MockRoute,
+  type Page,
+  test,
+} from '../../../../packages/web/e2e/api';
+import { board, FEED, SHOW, show } from './data';
+
+// Broadcast setup: a key for OBS with its addresses and scene collection,
+// the keys the contest has, and the preflight before going on air.
+
+const CONSOLE_KEY = 'bk_console_e2e';
+const OBS_KEY = 'bk_obs_e2e';
+const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
+
+const CRIB = '/p/studio/api/plugins/studio/contests/1/crib';
+const CRIB_BODY = {
+  teams: [],
+  problems: [
+    {
+      problem_id: 11,
+      label: 'A',
+      title: 'Assignments',
+      idea: 'Greedy by deadline',
+      note: '',
+    },
+    { problem_id: 12, label: 'B', title: 'Bridges', idea: '', note: '' },
+  ],
+  limits: { idea: 200, note: 2000 },
+};
+
+const key = (
+  id: number,
+  label: string,
+  revoked = false,
+  scope: 'overlay' | 'desk' = 'overlay',
+) => ({
+  id,
+  label,
+  hint: `${id}abc`,
+  scope,
+  created_by: 1,
+  created_at: '2026-06-01T09:00:00Z',
+  revoked_at: revoked ? '2026-06-01T09:30:00Z' : null,
+  last_used_at: null,
+});
+
+const source = (health: string, release = 'studio@0.1.0') => ({
+  source: 'program@obs-main',
+  kind: 'overlay',
+  health,
+  key_label: 'OBS',
+  showing: 'board',
+  show_version: 1,
+  data_age_ms: 200,
+  release,
+  address: null,
+  first_seen_at: '2026-06-01T09:00:00Z',
+  last_seen_at: '2026-06-01T10:00:00Z',
+});
+
+async function open(
+  page: Page,
+  {
+    keys = [key(1, 'studio-console:admin')],
+    sources = [],
+    onAir = 'board',
+    routes = [],
+    locale = 'en',
+    consoleKey = true,
+    before,
+  }: {
+    keys?: unknown[];
+    sources?: unknown[];
+    onAir?: string;
+    routes?: MockRoute[];
+    locale?: string;
+    consoleKey?: boolean;
+    /** Routes of the check's own, over the mocked API's. */
+    before?: (page: Page) => Promise<unknown>;
+  } = {},
+) {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.addInitScript(
+    ([value, lang]) => {
+      if (value) localStorage.setItem('studio.console.key.1', value);
+      if (lang !== 'en') localStorage.setItem('broccoli-locale', lang!);
+    },
+    [consoleKey ? CONSOLE_KEY : null, locale] as const,
+  );
+  const unanswered = await mockApi(page, 'admin', {
+    plugins: ['studio'],
+    pluginRoutes: [
+      ...routes,
+      ['GET', /^\/contests\/1\/broadcast-keys$/, () => ({ keys })],
+      ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
+      ['GET', at(SHOW), () => show(onAir)],
+      ['GET', at(`${FEED}/board`), () => board(true)],
+    ],
+  });
+  await before?.(page);
+  await page.goto('/contests/1/studio/setup');
+  await expect(page.getByTestId('studio-setup')).toBeVisible();
+  return { unanswered };
+}
+
+const check = (page: Page, id: string) => page.locator(`[data-check="${id}"]`);
+
+test.describe('broadcast setup', () => {
+  test('says not ready until OBS has a key and an overlay reports', async ({
+    page,
+  }) => {
+    const { unanswered } = await open(page, { onAir: 'blank' });
+    await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+    // The console's own key is no key for OBS.
+    await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
+    await expect(check(page, 'overlays')).toHaveAttribute('data-state', 'fail');
+    await expect(check(page, 'onAir')).toHaveAttribute('data-state', 'warn');
+    await expect(check(page, 'boardTeams')).toContainText('200 teams');
+    await expect(page.getByText('Console', { exact: true })).toBeVisible();
+    expect(unanswered).toEqual([]);
+  });
+
+  test('says ready once a live overlay on this release shows the board', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(1, 'studio-console:admin'), key(2, 'OBS main')],
+      sources: [source('live')],
+    });
+    await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
+      'data-state',
+      'ok',
+    );
+    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(8);
+  });
+
+  test('warns of an overlay on an older release and flags a silent one', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live', 'studio@0.0.9')],
+    });
+    await expect(check(page, 'release')).toHaveAttribute('data-state', 'warn');
+    await expect(check(page, 'release')).toContainText('Refresh its browser');
+  });
+
+  test('makes a key for OBS with its addresses and a scene collection', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({ key: OBS_KEY, broadcast_key: key(3, 'OBS main') }),
+        ],
+      ],
+    });
+    const made = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys'),
+    );
+    await page.getByRole('button', { name: 'New key for OBS' }).click();
+    await page.getByLabel('Name').fill('OBS main');
+    await page.getByRole('button', { name: 'Make key' }).click();
+    expect((await made).postDataJSON()).toEqual({
+      label: 'OBS main',
+      scope: 'overlay',
+    });
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Key “OBS main” is ready');
+    const main = dialog.getByRole('textbox', {
+      name: 'Overlay address (main OBS)',
+    });
+    await expect(main).toHaveValue(
+      /\/screen\/contests\/1\/program#key=bk_obs_e2e&source=program%40obs-main$/,
+    );
+    await expect(
+      dialog.getByRole('textbox', { name: 'Check card address' }),
+    ).toHaveValue(/#key=bk_obs_e2e&source=check%40obs-main&check$/);
+    // An OBS key never opens the MC's page: that is a desk key's.
+    await expect(
+      dialog.getByRole('textbox', { name: 'MC tablet' }),
+    ).toHaveCount(0);
+    // These checks run at 127.0.0.1: the addresses reach no other machine.
+    await expect(dialog.getByTestId('loopback-warning')).toBeVisible();
+    // The key is shown only here: a stray Escape keeps it open.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+
+    const download = page.waitForEvent('download');
+    await page.getByTestId('download-obs').click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('broccoli-contest-1-broadcast.json');
+    const collection = JSON.parse(
+      await readFile((await file.path())!, 'utf8'),
+    ) as {
+      name: string;
+      current_scene: string;
+      sources: { id: string; settings: { url?: string } }[];
+    };
+    expect(collection.name).toBe('Broccoli broadcast · OBS main');
+    expect(collection.current_scene).toBe('Program');
+    const urls = collection.sources
+      .filter((s) => s.id === 'browser_source')
+      .map((s) => s.settings.url);
+    expect(urls).toEqual([
+      await main.inputValue(),
+      expect.stringMatching(/&check$/),
+    ]);
+  });
+
+  test('saves a desk note for one problem and keeps the others', async ({
+    page,
+  }) => {
+    const saved: unknown[] = [];
+    await open(page, {
+      routes: [['GET', at(CRIB), () => CRIB_BODY]],
+      before: (p) =>
+        p.route(/\/problems\/12\/note$/, (route, request) => {
+          if (request.method() !== 'PUT') return route.fallback();
+          saved.push(request.postDataJSON());
+          return route.fulfill({ status: 204 });
+        }),
+    });
+    await page.getByRole('tab', { name: 'Desk notes' }).click();
+    const row = page.getByTestId('note-B');
+    await expect(row).toContainText('B. Bridges');
+    const save = row.getByRole('button', { name: 'Save the note for B' });
+    await expect(save).toBeDisabled();
+    await row.getByRole('textbox', { name: 'Idea for B' }).fill('Euler path');
+    await save.click();
+    await expect.poll(() => saved).toEqual([{ idea: 'Euler path', note: '' }]);
+    await expect(
+      page.getByTestId('note-A').getByRole('textbox', { name: 'Idea for A' }),
+    ).toHaveValue('Greedy by deadline');
+    await expect(
+      page.getByTestId('note-A').getByRole('textbox', { name: 'Idea for A' }),
+    ).toHaveAttribute('maxlength', '200');
+  });
+
+  test('shows why a desk note was refused', async ({ page }) => {
+    await open(page, {
+      routes: [['GET', at(CRIB), () => CRIB_BODY]],
+      before: (p) =>
+        p.route(/\/problems\/12\/note$/, (route, request) =>
+          request.method() !== 'PUT'
+            ? route.fallback()
+            : route.fulfill({
+                status: 400,
+                json: {
+                  code: 'studio.NOTE_TOO_LONG',
+                  message: 'too long',
+                  details: { max: 200 },
+                },
+              }),
+        ),
+    });
+    await page.getByRole('tab', { name: 'Desk notes' }).click();
+    const row = page.getByTestId('note-B');
+    await row.getByRole('textbox', { name: 'Note for B' }).fill('x');
+    await row.getByRole('button', { name: 'Save the note for B' }).click();
+    await expect(
+      page.getByText('A problem’s idea or note is longer than 200 characters.'),
+    ).toBeVisible();
+  });
+
+  test('makes a key for the MC tablet with its address and QR code only', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({
+            key: 'bk_desk_e2e',
+            broadcast_key: key(5, 'MC tablet', false, 'desk'),
+          }),
+        ],
+      ],
+    });
+    const made = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys'),
+    );
+    await page.getByRole('button', { name: 'Key for the MC tablet' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    expect((await made).postDataJSON()).toEqual({
+      label: 'MC tablet',
+      scope: 'desk',
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByRole('textbox', { name: 'MC tablet' }),
+    ).toHaveValue(/\/screen\/contests\/1\/mc#key=bk_desk_e2e$/);
+    await expect(
+      dialog.getByRole('img', { name: 'QR code for the MC tablet' }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole('textbox', { name: 'Overlay address (main OBS)' }),
+    ).toHaveCount(0);
+    await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
+  });
+
+  test('lists who each key is for, and counts only OBS keys for OBS', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [
+        key(1, 'studio-console:admin'),
+        key(2, 'OBS main'),
+        key(3, 'MC tablet', false, 'desk'),
+      ],
+    });
+    const list = page.getByRole('list', { name: 'Broadcast keys' });
+    await expect(list.locator('[data-key-id="1"]')).toContainText('Console');
+    await expect(list.locator('[data-key-id="2"]')).toContainText('OBS');
+    await expect(list.locator('[data-key-id="3"]')).toContainText('MC tablet');
+  });
+
+  test('a key for the MC tablet is no key for OBS', async ({ page }) => {
+    await open(page, { keys: [key(3, 'MC tablet', false, 'desk')] });
+    await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
+  });
+
+  test('revokes a key only once confirmed', async ({ page }) => {
+    const revoked: string[] = [];
+    await open(page, {
+      keys: [key(2, 'OBS main'), key(4, 'Old laptop', true)],
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys\/2\/revoke$/,
+          (url) => {
+            revoked.push(url.pathname);
+            return {};
+          },
+        ],
+      ],
+    });
+    const list = page.getByRole('list', { name: 'Broadcast keys' });
+    await expect(list.getByRole('listitem')).toHaveCount(1);
+    await page.getByLabel('Show revoked keys').click();
+    await expect(list.getByRole('listitem')).toHaveCount(2);
+
+    await list
+      .locator('[data-key-id="2"]')
+      .getByRole('button', { name: 'Revoke' })
+      .click();
+    expect(revoked).toEqual([]);
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Revoke' })
+      .click();
+    await expect.poll(() => revoked.length).toBe(1);
+  });
+
+  test('offers the console to a tablet by QR code', async ({ page }) => {
+    await open(page);
+    await expect(
+      page.getByRole('img', { name: 'QR code for the director console' }),
+    ).toBeVisible();
+  });
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`tells a console's key from an OBS key in ${locale}`, async ({
+      page,
+    }) => {
+      // A console opened in another language made this key: it is still
+      // no key for OBS, and is named in this page's language.
+      await open(page, { keys: [key(1, 'studio-console:lihua')], locale });
+      await expect(check(page, 'key')).toHaveAttribute('data-state', 'fail');
+      await expect(page.locator('[data-key-id="1"]')).toContainText(
+        locale === 'en' ? 'Director console · lihua' : '导播台 · lihua',
+      );
+    });
+  }
+
+  test('names a board read that fails instead of checking forever', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      before: (p: Page) =>
+        p.route(/\/contests\/1\/board$/, (route) =>
+          route.fulfill({
+            status: 503,
+            json: { code: 'DATABASE_UNAVAILABLE' },
+          }),
+        ),
+    });
+    await expect(check(page, 'boardFeed')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+    await expect(check(page, 'boardFeed')).toContainText('status 503');
+    await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+  });
+
+  test('says a board the contest keeps private is private', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      routes: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => ({ ...board(true), full: false, rows: [] }),
+        ],
+      ],
+    });
+    await expect(check(page, 'boardTeams')).toHaveAttribute(
+      'data-state',
+      'fail',
+    );
+    await expect(check(page, 'boardTeams')).toContainText(
+      'does not show its board publicly',
+    );
+  });
+
+  test('offers a retry when the console key cannot be made', async ({
+    page,
+  }) => {
+    let tries = 0;
+    await open(page, {
+      consoleKey: false,
+      before: (p: Page) =>
+        p.route(/\/api\/v1\/contests\/1\/broadcast-keys$/, (route, request) => {
+          if (request.method() !== 'POST') return route.fallback();
+          tries += 1;
+          return tries === 1
+            ? route.fulfill({
+                status: 503,
+                json: { code: 'DATABASE_UNAVAILABLE' },
+              })
+            : route.fulfill({
+                json: {
+                  key: CONSOLE_KEY,
+                  broadcast_key: key(1, 'studio-console:admin'),
+                },
+              });
+        }),
+    });
+    await expect(page.getByTestId('console-key-failed')).toBeVisible();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByTestId('preflight-verdict')).toBeVisible();
+    expect(tries).toBe(2);
+  });
+
+  test('makes the page a new key once its own is revoked', async ({ page }) => {
+    const FRESH = 'bk_console_fresh';
+    const made: string[] = [];
+    await open(page, {
+      before: (p: Page) =>
+        Promise.all([
+          // The stored key is revoked: every read with it is refused.
+          p.route(/\/api\/v1\/.*/, (route, request) =>
+            request.headers()['x-broadcast-key'] === CONSOLE_KEY
+              ? route.fulfill({ status: 401, json: { code: 'UNAUTHORIZED' } })
+              : route.fallback(),
+          ),
+          p.route(
+            /\/api\/v1\/contests\/1\/broadcast-keys$/,
+            (route, request) => {
+              if (request.method() !== 'POST') return route.fallback();
+              made.push((request.postDataJSON() as { label: string }).label);
+              return route.fulfill({
+                json: {
+                  key: FRESH,
+                  broadcast_key: key(7, 'studio-console:admin'),
+                },
+              });
+            },
+          ),
+        ]),
+    });
+    await expect.poll(() => made).toEqual(['studio-console:admin']);
+    await expect
+      .poll(() =>
+        page.evaluate(() => localStorage.getItem('studio.console.key.1')),
+      )
+      .toBe(FRESH);
+    await expect(check(page, 'boardFeed')).toHaveAttribute('data-state', 'ok');
+  });
+});

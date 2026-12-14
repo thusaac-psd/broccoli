@@ -1,0 +1,57 @@
+import type { ScreenContest } from './feed/types.ts';
+
+/** Where the contest's clock stands for a screen. */
+export interface ClockView {
+  state: 'before' | 'running' | 'paused' | 'ended';
+  /** Before: until the start. Otherwise: contest time left. */
+  leftMs: number;
+  /** Contest time run so far. */
+  elapsedMs: number;
+  /** Contest time until the board holds results back, while that is ahead. */
+  toHoldMs: number | null;
+}
+
+/**
+ * The clock at `nowMs` (the server's clock): the time left counts down the
+ * contest's own time, so a pause stops it and moves the end.
+ */
+export function contestClock(
+  contest: ScreenContest,
+  nowMs: number,
+  holdsFromSeconds?: number,
+): ClockView {
+  const start = Date.parse(contest.start_time);
+  const length = Date.parse(contest.end_time) - start;
+  const endsAt = Date.parse(contest.timeline.ends_at);
+  const pausedSince = contest.timeline.paused_since
+    ? Date.parse(contest.timeline.paused_since)
+    : null;
+  if (nowMs < start) {
+    return {
+      state: 'before',
+      leftMs: start - nowMs,
+      elapsedMs: 0,
+      toHoldMs: null,
+    };
+  }
+  const left = Math.max(0, endsAt - (pausedSince ?? nowMs));
+  const elapsed = Math.max(0, length - left);
+  const toHold =
+    holdsFromSeconds === undefined ? null : holdsFromSeconds * 1000 - elapsed;
+  return {
+    state: pausedSince !== null ? 'paused' : left <= 0 ? 'ended' : 'running',
+    leftMs: left,
+    elapsedMs: elapsed,
+    toHoldMs: toHold !== null && toHold > 0 ? toHold : null,
+  };
+}
+
+/** `h:mm:ss`, or `mm:ss` under an hour; whole seconds, rounded up. */
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const two = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
+}

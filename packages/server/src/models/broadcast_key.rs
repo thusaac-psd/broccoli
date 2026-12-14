@@ -1,6 +1,8 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use broccoli_server_sdk::types::BroadcastScope;
+
 use crate::entity::broadcast_key;
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -9,6 +11,12 @@ pub struct CreateBroadcastKeyRequest {
     /// most 100 characters.
     #[schema(example = "OBS, production desk")]
     pub label: String,
+    /// Who the key is for: `overlay` (the default) for the on-air sources,
+    /// `desk` for the people presenting the broadcast. Both read the same
+    /// results; a plugin route may show a desk key more of the broadcast's
+    /// own material.
+    #[serde(default)]
+    pub scope: BroadcastScope,
 }
 
 /// A broadcast key as organizers list it. The key itself is never shown
@@ -21,6 +29,7 @@ pub struct BroadcastKeyResponse {
     pub label: String,
     #[schema(example = "x9Qa")]
     pub hint: String,
+    pub scope: BroadcastScope,
     /// Who made it; `None` once their account is gone.
     #[schema(example = "admin")]
     pub created_by: Option<String>,
@@ -38,6 +47,7 @@ impl BroadcastKeyResponse {
             contest_id: key.contest_id,
             label: key.label,
             hint: key.hint,
+            scope: key.scope,
             created_by,
             created_at: key.created_at,
             revoked_at: key.revoked_at,

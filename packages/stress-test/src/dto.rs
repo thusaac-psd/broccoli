@@ -6,8 +6,9 @@ pub use broccoli_api_types::auth::{LoginRequest, LoginResponse};
 pub use broccoli_api_types::clarification::{ClarificationResponse, CreateClarificationRequest};
 pub use broccoli_api_types::code_run::{CodeRunResponse, CustomTestCaseInput, RunCodeRequest};
 pub use broccoli_api_types::contest::{
-    AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
-    ContestProblemResponse, ContestResponse, CreateContestRequest, CreateUserEntry,
+    AddContestProblemRequest, AssignSeatsRequest, AssignSeatsResponse, BulkAddParticipantsRequest,
+    BulkAddParticipantsResponse, ContestProblemResponse, ContestResponse, CreateContestRequest,
+    CreateUserEntry, SeatAssignment,
 };
 pub use broccoli_api_types::dlq::DlqStatsResponse;
 pub use broccoli_api_types::error::ErrorBody;
@@ -17,8 +18,8 @@ pub use broccoli_api_types::problem::{
     TestCaseListResponse, TestCaseResponse,
 };
 pub use broccoli_api_types::submission::{
-    CreateSubmissionRequest, JudgeResultResponse, SubmissionFileDto, SubmissionResponse,
-    TestCaseResultResponse,
+    CreateSubmissionRequest, JudgeResultResponse, SubmissionFileDto, SubmissionListResponse,
+    SubmissionResponse, TestCaseResultResponse,
 };
 pub use broccoli_api_types::visibility::Withheld;
 pub use broccoli_api_types::{SubmissionStatus, Verdict};

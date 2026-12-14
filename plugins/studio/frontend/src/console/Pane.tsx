@@ -1,0 +1,95 @@
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+
+import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
+import type { Pictures } from '../feed/use-screen-feed.ts';
+import type { SceneShot } from '../shot.ts';
+import { ShotFrame } from '../ShotFrame.tsx';
+
+const FRAME_WIDTH = 1920;
+
+interface Props {
+  label: ReactNode;
+  /** `program` draws the on-air frame. */
+  tone: 'preview' | 'program';
+  shot: SceneShot;
+  contest: ScreenContest | null;
+  board: BoardFeed | null;
+  runs: RunFeed | null;
+  pictures: Pictures;
+  now: number;
+  /** Shown over the frame's corner: held, behind. */
+  flags?: ReactNode;
+}
+
+/**
+ * One 16:9 monitor of the console: the broadcast frame, scaled to the
+ * pane's width, over a checkerboard where the overlay is see-through.
+ */
+export function Pane({
+  label,
+  tone,
+  shot,
+  contest,
+  board,
+  runs,
+  pictures,
+  now,
+  flags,
+}: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const fit = () => setScale(el.clientWidth / FRAME_WIDTH);
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-1.5"
+      aria-label={typeof label === 'string' ? label : undefined}
+      data-pane={tone}
+    >
+      <div className="flex items-center gap-2 text-xs font-semibold">
+        <span
+          className={
+            tone === 'program'
+              ? 'rounded-sm bg-red-600 px-1.5 py-0.5 text-white'
+              : 'rounded-sm bg-emerald-600 px-1.5 py-0.5 text-white'
+          }
+        >
+          {label}
+        </span>
+        <div className="flex items-center gap-1.5">{flags}</div>
+      </div>
+      <div
+        ref={box}
+        className={
+          tone === 'program'
+            ? 'bc-monitor ring-2 ring-red-600'
+            : 'bc-monitor ring-2 ring-emerald-600'
+        }
+      >
+        {contest && scale > 0 ? (
+          <div
+            className="bc-monitor-frame"
+            style={{ transform: `scale(${scale})` }}
+          >
+            <ShotFrame
+              shot={shot}
+              contest={contest}
+              board={board}
+              runs={runs}
+              pictures={pictures}
+              now={now}
+            />
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}

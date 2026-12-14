@@ -348,6 +348,10 @@ pub mod routes {
         format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/claim")
     }
 
+    pub fn contest_clarification_pin(contest_id: i32, clar_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/pin")
+    }
+
     pub fn contest_clarifications_answer(contest_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/clarifications/answer")
     }

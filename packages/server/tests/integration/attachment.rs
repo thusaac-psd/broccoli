@@ -917,3 +917,80 @@ mod contest_based_access {
         assert_eq!(res.status, 403);
     }
 }
+
+mod blob_lock {
+    use super::*;
+    use sea_orm::sqlx::{Connection, PgConnection};
+
+    /// The upload's request, waiting on the blob's lock, is seen from a
+    /// connection of its own: the app's pool is in use.
+    async fn wait_for_a_lock_waiter(url: &str) {
+        let mut watcher = PgConnection::connect(url).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let waiting: i64 = sea_orm::sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+                )
+                .fetch_one(&mut watcher)
+                .await
+                .unwrap();
+                if waiting > 0 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the upload waits on the blob's lock");
+    }
+
+    #[tokio::test]
+    async fn an_upload_whose_bytes_a_forget_deletes_first_is_refused_to_be_sent_again() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("lock_admin", "pass1234", "admin")
+            .await;
+        let problem_id = app.create_problem(&token, "Raced attachment").await;
+        let bytes = b"bytes a forget is deleting".to_vec();
+        let hash = common::storage::ContentHash::compute(&bytes);
+
+        // A forget of the same bytes holds the blob's lock, as
+        // `forget_unreferenced` does from its check to its delete.
+        let mut forget = PgConnection::connect(app.database.url()).await.unwrap();
+        sea_orm::sqlx::query("BEGIN")
+            .execute(&mut forget)
+            .await
+            .unwrap();
+        sea_orm::sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("blob:{}", hash.to_hex()))
+            .execute(&mut forget)
+            .await
+            .unwrap();
+
+        let upload = app.upload_attachment(problem_id, "raced.txt", bytes.clone(), None, &token);
+        let forgets = async {
+            wait_for_a_lock_waiter(app.database.url()).await;
+            // The upload stored its bytes and waits: the forget deletes them
+            // and commits.
+            app.state.blob_store.delete(&hash).await.unwrap();
+            sea_orm::sqlx::query("COMMIT")
+                .execute(&mut forget)
+                .await
+                .unwrap();
+        };
+        let (res, ()) = tokio::join!(upload, forgets);
+        assert_eq!(res.status, 503, "{}", res.text);
+        assert_eq!(res.body["code"], "STORAGE_UNAVAILABLE");
+        let listed = app
+            .get_with_token(&routes::attachments(problem_id), &token)
+            .await;
+        assert_eq!(listed.body["attachments"].as_array().unwrap().len(), 0);
+
+        // Sent again, the bytes are stored again and the attachment names them.
+        let res = app
+            .upload_attachment(problem_id, "raced.txt", bytes, None, &token)
+            .await;
+        assert_eq!(res.status, 201, "{}", res.text);
+        assert!(app.state.blob_store.exists(&hash).await.unwrap());
+    }
+}

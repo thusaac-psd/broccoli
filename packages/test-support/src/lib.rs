@@ -12,6 +12,7 @@
 
 pub mod app;
 pub mod e2e;
+pub mod pictures;
 
 /// What a plugin-less test server registers in place of plugins, under the
 /// stand-in plugin id, so problems and contests can be created. Nothing they
