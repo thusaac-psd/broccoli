@@ -406,3 +406,97 @@ async fn operations_list_every_contests_sources_in_trouble_first() {
         .await;
     assert_eq!(res.status, 403, "{}", res.text);
 }
+
+async fn report_issue(app: &TestApp, contest: i32, key: &str, body: &Value) -> TestResponse {
+    let url = format!("{}/broadcast/issues", routes::contest(contest));
+    let req = app
+        .client
+        .post(app.url(&url))
+        .header("X-Broadcast-Key", key)
+        .json(body);
+    TestResponse::from_response(req.send().await.expect("POST")).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_source_reports_what_went_wrong_without_its_key_and_repeats_count() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bi_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let other = app.create_contest(&admin, "Other", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let others_key = make_key(&app, &admin, other).await;
+    let beat = json!({ "source": "program@obs", "kind": "overlay" });
+    assert_eq!(report(&app, contest, Some(&key), &beat).await.status, 204);
+
+    // The page's text carries its own address, key and all.
+    let crash = json!({
+        "source": "program@obs", "condition": "crash", "release": "overlay@1.0.0",
+        "summary": format!("TypeError at /screen/contests/{contest}/program#key={key}&source=program@obs"),
+        "detail": format!("at https://c.example/screen/x#key={key}:1:2\nkey {key}"),
+    });
+    for _ in 0..2 {
+        let res = report_issue(&app, contest, &key, &crash).await;
+        assert_eq!(res.status, 204, "{}", res.text);
+    }
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    assert!(!res.text.contains(&key), "{}", res.text);
+    assert!(!res.text.contains("source=program"), "{}", res.text);
+    let issues = &res.body["sources"][0]["issues"];
+    assert_eq!(issues.as_array().unwrap().len(), 1, "{}", res.text);
+    assert_eq!(issues[0]["condition"], "crash");
+    assert_eq!(issues[0]["count"], 2);
+    assert_eq!(issues[0]["release"], "overlay@1.0.0");
+    let watched = app
+        .get_with_token("/api/v1/admin/system/broadcast-sources", &admin)
+        .await;
+    assert_eq!(
+        watched.body["sources"][0]["issues"][0]["count"], 2,
+        "{}",
+        watched.text
+    );
+
+    // Only a key of the contest reports, and only a well-formed report.
+    let res = report_issue(&app, contest, &others_key, &crash).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    for bad in [
+        json!({ "source": "program@obs", "condition": "Crash", "summary": "x" }),
+        json!({ "source": "a b", "condition": "crash", "summary": "x" }),
+        json!({ "source": "program@obs", "condition": "crash", "summary": "  " }),
+    ] {
+        let res = report_issue(&app, contest, &key, &bad).await;
+        assert_eq!(res.status, 400, "{bad}: {}", res.text);
+    }
+    let huge = json!({
+        "source": "program@obs", "condition": "crash", "summary": "x",
+        "detail": "y".repeat(20 * 1024),
+    });
+    let res = report_issue(&app, contest, &key, &huge).await;
+    assert_eq!(res.status, 413, "{}", res.text);
+
+    // Forgetting the source forgets what it reported.
+    let forget = format!("{}/program@obs", sources(contest));
+    assert_eq!(app.delete_with_token(&forget, &admin).await.status, 204);
+    assert_eq!(report(&app, contest, Some(&key), &beat).await.status, 204);
+    let res = app.get_with_token(&sources(contest), &admin).await;
+    assert_eq!(res.body["sources"][0]["issues"], json!([]), "{}", res.text);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_key_sends_a_bounded_number_of_reports_a_minute() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bi_admin2", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let body = json!({ "source": "program", "condition": "feed", "summary": "feed down" });
+    for n in 0..30 {
+        let res = report_issue(&app, contest, &key, &body).await;
+        assert_eq!(res.status, 204, "report {n}: {}", res.text);
+    }
+    let res = report_issue(&app, contest, &key, &body).await;
+    assert_eq!(res.status, 429, "{}", res.text);
+    assert_eq!(res.body["code"], "RATE_LIMITED");
+}

@@ -10,6 +10,7 @@ import { useHeartbeat } from './heartbeat.ts';
 import { Check } from './scenes/Check.tsx';
 import { resolveShot, type SceneShot } from './shot.ts';
 import { ShotFrame, shotName } from './ShotFrame.tsx';
+import { useIssueReports } from './use-issue-reports.ts';
 
 /**
  * The program overlay: what the director has on air, drawn over the
@@ -52,15 +53,18 @@ export function ProgramScreen() {
 
   const checking = params.has('check');
   const showing = checking ? 'check' : fontsReady ? shotName(shot) : 'loading';
+  const source =
+    params.get('source')?.trim() || (checking ? 'check' : 'program');
   useHeartbeat({
     contestId,
     key,
     kind: checking ? 'check' : 'overlay',
-    source: params.get('source')?.trim() || (checking ? 'check' : 'program'),
+    source,
     showing,
     showVersion: feed.show.data?.version ?? null,
     dataAgeMs: () => dataAgeMs(feed, performance.now()),
   });
+  useIssueReports({ contestId, key, source, feed });
 
   if (checking) {
     return (

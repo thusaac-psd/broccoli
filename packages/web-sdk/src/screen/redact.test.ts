@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { withoutAddressFragment, withoutFragment } from './redact-address.ts';
+import { withoutAddressFragment, withoutFragment } from './redact.ts';
 
 test('a reported address keeps no fragment', () => {
   assert.equal(

@@ -28,6 +28,43 @@ pub struct BroadcastHeartbeatRequest {
     pub release: String,
 }
 
+/// What a broadcast source reports going wrong on its own page, with its
+/// broadcast key. Send a condition once when it starts, and again only once
+/// it has cleared and come back.
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct BroadcastIssueRequest {
+    /// The source's name, as its heartbeat gives it.
+    #[schema(example = "program@obs-main")]
+    pub source: String,
+    /// What went wrong, in the page's own word: 1 to 32 of `a-z`, `0-9`,
+    /// `_` and `-`. A repeat of a condition counts on its entry.
+    #[schema(example = "crash")]
+    pub condition: String,
+    /// One line on what happened; kept to 300 characters.
+    #[schema(example = "TypeError: Cannot read properties of undefined")]
+    pub summary: String,
+    /// More of it, such as a stack; kept to 4000 characters.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// The release it loaded; at most 64 characters.
+    #[serde(default)]
+    pub release: String,
+}
+
+/// A condition a source reported, as Operations lists it.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct BroadcastIssueResponse {
+    #[schema(example = "crash")]
+    pub condition: String,
+    pub summary: String,
+    pub detail: Option<String>,
+    pub release: String,
+    /// How many times it was reported.
+    pub count: i32,
+    pub first_at: DateTime<Utc>,
+    pub last_at: DateTime<Utc>,
+}
+
 /// How a source stands by its reports alone. A source that reports on time
 /// with fresh data but follows an older show version than the show's is
 /// still `live` here: the console compares `show_version` with the show's
@@ -65,6 +102,8 @@ pub struct BroadcastSourceResponse {
     pub address: Option<String>,
     pub first_seen_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
+    /// What it reported going wrong, the latest first.
+    pub issues: Vec<BroadcastIssueResponse>,
 }
 
 #[derive(Serialize, utoipa::ToSchema)]

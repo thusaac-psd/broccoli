@@ -149,7 +149,7 @@ test('a system admin sees each WeCom group bot with its key hidden', async ({
   await expect(dialog.getByRole('switch', { name: 'Q&A' })).not.toBeChecked();
 });
 
-test('a quiet on-air overlay alerts and the broadcast tab lists the sources in trouble first, by key label and hint', async ({
+test('a quiet on-air overlay alerts and the broadcast tab lists the sources in trouble first, by key label and hint, with what each reported', async ({
   page,
 }) => {
   await mockApi(page, 'admin');
@@ -187,6 +187,21 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
     address: '10.0.0.21',
     first_seen_at: '2026-06-01T08:00:00Z',
     last_seen_at: new Date(NOW - seenAgo * 1000).toISOString(),
+    issues:
+      health === 'silent'
+        ? [
+            {
+              condition: 'crash',
+              summary:
+                "TypeError: Cannot read properties of undefined (reading 'rows')",
+              detail: 'at Board (https://c.example/assets/overlay.js:1:42)',
+              release: '1.4.0',
+              count: 3,
+              first_at: new Date(NOW - 120_000).toISOString(),
+              last_at: new Date(NOW - 50_000).toISOString(),
+            },
+          ]
+        : [],
   });
   await page.route('**/api/v1/admin/system/broadcast-sources*', (route) =>
     route.fulfill({
@@ -217,6 +232,9 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
   await expect(rows.first()).toHaveAttribute('data-health', 'silent');
   await expect(rows.first()).toContainText('program@obs-main');
   await expect(rows.first()).toContainText('ends …x9Qa');
+  // What the silent overlay reported shows under it.
+  await expect(page.getByText('Page error')).toBeVisible();
+  await expect(page.getByText(/^3 times · 5\ds ago$/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Finals/ })).toContainText(
     '2 need attention',
   );
