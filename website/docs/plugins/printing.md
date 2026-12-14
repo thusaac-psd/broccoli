@@ -55,7 +55,7 @@ time.
 
 ### Print stations
 
-Each print station gets its own entry in the **Print stations** list: a name,
+Each print station gets its own entry in the **Print stations** list. It has a name,
 which the print queue shows next to every job the station claims, and a token,
 a password that lets that station fetch and print jobs. You choose the token.
 Any long, hard-to-guess string works, such as the output of a password
@@ -118,7 +118,7 @@ most setups this is all the configuration you need.
 ### The configuration file
 
 `print-client.toml` is a plain text file you can open and edit. A typical one is
-shown below. Note that a single station can list several servers and several
+shown below. A single station can list several servers and several
 printers.
 
 ```toml

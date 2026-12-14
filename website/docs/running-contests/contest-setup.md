@@ -44,7 +44,7 @@ submissions.
 The link works only while the contest is active, between its activate and
 deactivate times, and only while the setting is on. Anyone else who opens it
 reads that the contest's results are not public. The contest type's own
-scoreboard settings still apply: on an ICPC contest, a board that is not a
+scoreboard settings still apply. On an ICPC contest, a board that is not a
 public live board shows nobody's rows until the contest ends, and a frozen
 board stays frozen until you reveal it.
 
@@ -91,7 +91,7 @@ them under `attachments/`.
 
 The contest page shows administrators whether the contest is ready to run.
 When it is not, the line opens the contest's problems, where everything still
-missing is listed: a contest with no problems, a contest type no enabled
+missing is listed. That covers a contest with no problems, a contest type no enabled
 plugin provides, settings the plugins find wrong, and, problem by problem,
 what each one lacks. A problem lacks test cases, a plugin for its problem
 type or checker format (none installed, disabled, or loaded on no server), or

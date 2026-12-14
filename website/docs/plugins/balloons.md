@@ -25,7 +25,7 @@ queues under **Staff** in the contest sidebar. They cannot change the contest,
 read its problems or submissions, or ask questions in it.
 Admins have it already. For volunteers, open **Users** and give each runner's
 account the built-in `runner` role, which holds `contest:assist` and nothing
-more. Whoever sets balloons up needs `contest:manage` as well: the built-in
+more. Whoever sets balloons up needs `contest:manage` as well. The built-in
 `judge` role has both. Permissions are not per contest, so a judge can manage
 every contest on the server.
 
@@ -70,7 +70,7 @@ explains. A team with no seat still gets its balloons, and its row shows
 
 ## Run balloons
 
-Open **Balloons** in the main sidebar and pick the contest: it lists every open
+Open **Balloons** in the main sidebar and pick the contest. It lists every open
 contest that uses balloons, including private ones you are not registered in.
 Inside the contest, the number next to **Balloons** is how many balloons are
 waiting. If you cover one room, pick it at the top right. The page
@@ -134,7 +134,7 @@ in queue**, when the runner is not coming back with it, or **Mark delivered**,
 when the team already has it and the runner forgot to tap Delivered.
 
 **Delivered** lists every delivery, newest first, with who delivered it and
-when. Use **Undo** there to correct a wrong tap: the balloon goes back to the
+when. Use **Undo** there to correct a wrong tap. The balloon goes back to the
 runner who delivered it.
 
 ## Questions volunteers ask

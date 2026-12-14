@@ -13,7 +13,7 @@ by default; self-registration is opened only when a contest wants it.
 
 An admin with the user manage permission creates accounts on the **Users**
 page, one at a time or as a bulk import of up to 10,000 from a CSV or JSON
-roster. Each batch of a bulk import is all or nothing: when any username in it
+roster. Each batch of a bulk import is all or nothing. When any username in it
 is already taken, none of the batch is created and the error lists every taken
 username.
 
@@ -31,12 +31,12 @@ digit.
 
 A large import is sent in batches of 500. The dialog reports success only
 when every batch created its accounts. Otherwise it shows the credentials of
-the batches that did, and lists the others by their place in the roster: a
+the batches that did, and lists the others by their place in the roster. A
 batch the server refused created nothing, a batch whose answer was lost (a
 dropped connection or a timeout) may have created its accounts, and a batch
 after one of those was not sent. **Retry the users not created** sends exactly
 those batches again. If a retry answers that a username is already taken, the
-batch was created after all, but its passwords were never shown: reset those
+batch was created after all, but its passwords were never shown. Reset those
 accounts' passwords in the user list before handing out credentials.
 
 ## Enrolling contestants in a contest
@@ -49,7 +49,7 @@ roster of team names fixes accounts that were created with usernames only. The
 preview lists every name it will change, and a blank `display_name` keeps the
 account's name. A whole roster, up to 10,000 rows, is enrolled in one request.
 Rows that cannot be enrolled are listed by their row in the file, and the
-other rows are still enrolled: an invalid or repeated username is left out at
+other rows are still enrolled. An invalid or repeated username is left out at
 preview, and a username no account has is reported once the rest are
 enrolled. The **Bulk Import** tab still takes a JSON list, which can also
 create the accounts it names.
@@ -79,6 +79,24 @@ The **CSV Roster** tab also reads optional `room` and `seat` columns, so one
 file can enrol and seat a whole contest. To fix a single seat, click it in the
 **Seat** column of the participant list.
 
+## Changing many contestants at once
+
+Tick contestants in the participant list. To pick them by username instead,
+choose **Select from list** and paste one username per line, or a CSV whose
+first column holds them. The bar that appears offers **Move to room**, **Clear
+seats** and **Remove from contest**, and **Change time** as described in
+[Changing one contestant's time](./contestant-time.md).
+
+Moving, clearing and removing open a preview first. It lists who **Will change**, who is
+**Already done**, and who is **Kept** as they are and why. Nothing changes
+until you choose **Apply**. Removing a contestant keeps anyone who has
+submitted, run code or had their time changed, so no work is lost.
+
+**Batch changes**, beside the participant list, records every batch with who
+made it and when. **Undo** puts each contestant back as they were before it.
+A contestant changed again since, such as one enrolled again after a removal,
+is kept as they are and listed in the result.
+
 ## Team details
 
 Each contestant can also carry its team's details, which scoreboards and
@@ -96,7 +114,7 @@ clears it, and a column the file leaves out keeps what each team has. To edit
 one team, click its members, or the school under its display name, in the
 participant list.
 Members, school and short name are public wherever the contest's board is
-public: on its scoreboard and on the broadcast feeds overlays read. The
+public. On its scoreboard and on the broadcast feeds overlays read. The
 pronunciation is shown only to people who manage the contest, and on a
 broadcast's presenter screens, which open with a broadcast key made for the
 desk; an overlay's key never reads it.
@@ -143,7 +161,7 @@ successful sign-in clears them, so a venue whose contestants all reach the
 server through one NAT address signs every one of them in, however many of them
 mistype a password, with no setting changed. Each address may register 30 times
 a minute. CLI
-device codes have no rate: each address may have at most 1000 device codes that
+device codes have no rate. Each address may have at most 1000 device codes that
 a CLI is still waiting on. A code a contestant approves is collected at once,
 and a code whose CLI was stopped or gave up stops counting a minute after its
 last poll, so a whole venue can run `broccoli login` together, and run it again.

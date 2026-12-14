@@ -18,8 +18,8 @@ Both types share the **Communication** settings. For either type, use
 **Manager Protocol** to choose a CMS manager or a testlib interactor.
 Switching between the two types keeps all your settings.
 The type only sets the name contestants see on the problem, so match it to
-the protocol: **Interactive** for a testlib interactor, **Communication** for a
-CMS manager.
+the protocol. Use **Interactive** for a testlib interactor and
+**Communication** for a CMS manager.
 
 | Setting | What it does |
 | --- | --- |
@@ -38,7 +38,7 @@ submission in that language.
 ## A CMS manager
 
 The manager reads the test on its standard input. For contestant copy `i` it
-gets two FIFO paths as arguments: argument `2i + 1` is the one it writes to that
+gets two FIFO paths as arguments. Argument `2i + 1` is the one it writes to that
 copy, argument `2i + 2` the one it reads from it. It prints the score, a number
 from 0 to 1, as the first line of its standard output, and what it writes to
 standard error is shown to the contestant as the message.
@@ -85,7 +85,7 @@ on its standard output. A testlib interactor serves exactly one contestant, so
 the number of contestant processes must be 1.
 
 Its exit code is the verdict, as with a testlib checker. No checker runs after
-it: whatever it writes to `tout.txt` is not read, so the interactor decides the
+it. Whatever it writes to `tout.txt` is not read, so the interactor decides the
 verdict itself.
 
 | The interactor ends with | Verdict |

@@ -89,7 +89,7 @@ its editor.
 | Statements in LaTeX or Markdown | Markdown statements, with their images as attachments |
 | A PDF statement only | The PDF as an attachment, linked from the statement |
 
-A Polygon interactor runs here as it does on Polygon: the **Manager Protocol**
+A Polygon interactor runs here as it does on Polygon. The **Manager Protocol**
 setting is set to testlib interactor, with one solution process talking over
 its standard input and output. If the package also has a checker, the
 interactor's own verdict decides, so make sure the interactor judges the
