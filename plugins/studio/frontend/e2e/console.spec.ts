@@ -757,7 +757,7 @@ test.describe('director console', () => {
     await expect(
       page.getByText('Steps down the board 8 teams at a time'),
     ).toBeVisible();
-    await expect(preview.locator('.split.n8 .namebar')).toHaveCount(8);
+    await expect(preview.locator('.split.n8 .plate')).toHaveCount(8);
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'split', params: { rotate: 8 } });

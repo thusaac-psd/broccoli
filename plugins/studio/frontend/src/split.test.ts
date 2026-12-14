@@ -7,6 +7,7 @@ import {
   readTeams,
   ROTATE_EVERY_MS,
   rotation,
+  SPLIT_AREA,
   splitSlots,
   toggleTeam,
   topTeams,
@@ -25,14 +26,23 @@ const board = (n: number): BoardFeed => ({
   })),
 });
 
-test('four teams or fewer fill two by two, more four by two, inside the frame', () => {
+test('four teams or fewer fill two by two, more four by two, the whole area above the bar', () => {
   assert.equal(splitSlots(1).length, 4);
   assert.equal(splitSlots(4).length, 4);
   assert.equal(splitSlots(5).length, 8);
-  for (const slot of [...splitSlots(4), ...splitSlots(8)]) {
-    assert.ok(slot.x >= 64 && slot.x + slot.w <= 1920 - 64, `${slot.x}`);
-    assert.ok(slot.y >= 48 && slot.y + slot.h <= 1080 - 48 - 64, `${slot.y}`);
-    assert.equal(Math.round((slot.w / slot.h) * 9), 16);
+  for (const cells of [splitSlots(4), splitSlots(8)]) {
+    const right = Math.max(...cells.map(({ cell }) => cell.x + cell.w));
+    const bottom = Math.max(...cells.map(({ cell }) => cell.y + cell.h));
+    assert.equal(right, SPLIT_AREA.x + SPLIT_AREA.w);
+    assert.equal(bottom, SPLIT_AREA.y + SPLIT_AREA.h);
+    for (const { cell, video } of cells) {
+      assert.ok(cell.x >= 64 && cell.y >= 48, `${cell.x},${cell.y}`);
+      // Above the bar, which starts 48 + 64 px from the foot.
+      assert.ok(cell.y + cell.h <= 1080 - 48 - 64 - 16, `${cell.y}`);
+      assert.ok(video.x >= cell.x && video.x + video.w <= cell.x + cell.w);
+      assert.ok(video.y >= cell.y && video.y + video.h <= cell.y + cell.h);
+      assert.equal(Math.round((video.w / video.h) * 9), 16);
+    }
   }
 });
 

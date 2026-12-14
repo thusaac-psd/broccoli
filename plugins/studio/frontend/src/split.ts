@@ -9,8 +9,7 @@ export const SPLIT_MAX = 8;
 /** How long a rotating split shows each group of teams. */
 export const ROTATE_EVERY_MS = 20_000;
 
-/** A slot of the 1920×1080 frame, in px. Exported so a venue that plays a
-    slot through an OBS media source can place the source on it. */
+/** A rectangle of the 1920×1080 frame, in px. */
 export interface Slot {
   x: number;
   y: number;
@@ -18,24 +17,46 @@ export interface Slot {
   h: number;
 }
 
-/** Four slots, two by two, as the design spec places them. */
-const FOUR: Slot[] = [
-  { x: 170, y: 48, w: 782, h: 440 },
-  { x: 968, y: 48, w: 782, h: 440 },
-  { x: 170, y: 504, w: 782, h: 440 },
-  { x: 968, y: 504, w: 782, h: 440 },
-];
+/** One team's place in a split: its panel and, inside it, the video.
+    `video` is exported so a venue that plays a slot through an OBS media
+    source can place the source on it. */
+export interface SplitCell {
+  cell: Slot;
+  video: Slot;
+}
 
-/** Eight slots, four by two, centred above the bar. */
-const EIGHT: Slot[] = Array.from({ length: 8 }, (_, i) => ({
-  x: 68 + (i % 4) * 448,
-  y: 200 + Math.floor(i / 4) * 272,
-  w: 440,
-  h: 248,
-}));
+/** What a split covers: the safe area above the bar, all of it backed, so
+    no part of the frame is see-through. */
+export const SPLIT_AREA: Slot = { x: 64, y: 48, w: 1792, h: 904 };
+const GAP = 16;
 
-/** The slots for `count` teams: four for up to four, eight beyond. */
-export function splitSlots(count: number): Slot[] {
+/** `cols` by `rows` panels filling the area, each with its video. */
+function grid(
+  cols: number,
+  rows: number,
+  video: (w: number, h: number) => { w: number; h: number },
+): SplitCell[] {
+  const w = (SPLIT_AREA.w - GAP * (cols - 1)) / cols;
+  const h = (SPLIT_AREA.h - GAP * (rows - 1)) / rows;
+  return Array.from({ length: cols * rows }, (_, i) => {
+    const cell = {
+      x: SPLIT_AREA.x + (i % cols) * (w + GAP),
+      y: SPLIT_AREA.y + Math.floor(i / cols) * (h + GAP),
+      w,
+      h,
+    };
+    return { cell, video: { x: cell.x, y: cell.y, ...video(w, h) } };
+  });
+}
+
+/** Four panels, two by two: the video at the top left, the team's plate
+    beside and under it. */
+const FOUR = grid(2, 2, () => ({ w: 604, h: 340 }));
+/** Eight panels, four by two: the video across the top, the plate under. */
+const EIGHT = grid(4, 2, (w) => ({ w, h: Math.round((w * 9) / 16) }));
+
+/** The panels for `count` teams: four for up to four, eight beyond. */
+export function splitSlots(count: number): SplitCell[] {
   return count > 4 ? EIGHT : FOUR;
 }
 
