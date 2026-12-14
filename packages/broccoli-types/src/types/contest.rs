@@ -78,10 +78,12 @@ pub struct RouteContest {
 }
 
 /// Who a broadcast key is for, chosen when it is made. The host reads the
-/// same contest for both: what the public sees once the contest publishes
-/// its results. A route may show a desk key the broadcast's own material
-/// (notes for the people presenting it), which an overlay key, whose
-/// address sits in every on-air source, never reads.
+/// same contest for every scope: what the public sees once the contest
+/// publishes its results. A route may show a desk key the broadcast's own
+/// material (notes for the people presenting it), which an overlay key,
+/// whose address sits in every on-air source, never reads; and may take a
+/// relay key, held by the machine that serves the broadcast's media, for
+/// what only that machine does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
@@ -96,6 +98,8 @@ pub enum BroadcastScope {
     Overlay,
     /// The people presenting the broadcast, on their own screens.
     Desk,
+    /// The machine that serves the broadcast's media to its sources.
+    Relay,
 }
 
 impl BroadcastScope {
@@ -103,6 +107,7 @@ impl BroadcastScope {
         match self {
             Self::Overlay => "overlay",
             Self::Desk => "desk",
+            Self::Relay => "relay",
         }
     }
 }
@@ -113,7 +118,7 @@ impl std::fmt::Display for BroadcastScope {
     }
 }
 
-/// A scope name that is neither `overlay` nor `desk`.
+/// A scope name that is not `overlay`, `desk` or `relay`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownBroadcastScope(pub String);
 
@@ -132,6 +137,7 @@ impl std::str::FromStr for BroadcastScope {
         match s {
             "overlay" => Ok(Self::Overlay),
             "desk" => Ok(Self::Desk),
+            "relay" => Ok(Self::Relay),
             _ => Err(UnknownBroadcastScope(s.to_string())),
         }
     }
@@ -143,7 +149,11 @@ mod tests {
 
     #[test]
     fn a_broadcast_scope_reads_back_as_written() {
-        for scope in [BroadcastScope::Overlay, BroadcastScope::Desk] {
+        for scope in [
+            BroadcastScope::Overlay,
+            BroadcastScope::Desk,
+            BroadcastScope::Relay,
+        ] {
             assert_eq!(scope.as_str().parse::<BroadcastScope>(), Ok(scope));
             assert_eq!(
                 serde_json::to_string(&scope).unwrap(),

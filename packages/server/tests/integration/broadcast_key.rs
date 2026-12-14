@@ -186,6 +186,20 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["contest"]["broadcast"], "desk");
     assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
+    // So does a relay key.
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": "Relay", "scope": "relay" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["broadcast_key"]["scope"], "relay");
+    let relay = res.body["key"].as_str().unwrap().to_string();
+    let res = get_with_key(&app, &route, &relay, None).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["broadcast"], "relay");
     let res = app
         .post_with_token(
             &keys(contest),
