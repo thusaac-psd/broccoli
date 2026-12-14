@@ -107,7 +107,7 @@ export function ProblemFilterSelect({
     >
       <SelectTrigger
         aria-label={t('clarification.problem.filter')}
-        className={cn('h-9 w-full sm:w-44', className)}
+        className={cn('h-8 w-full sm:w-44', className)}
       >
         <SelectValue />
       </SelectTrigger>

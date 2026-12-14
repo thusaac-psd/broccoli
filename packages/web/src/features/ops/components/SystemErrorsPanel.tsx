@@ -44,7 +44,7 @@ export function SystemErrorsPanel() {
   const canView = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
   if (!canView) {
     return (
-      <EmptyState icon={<Lock className="mx-auto mb-2 h-6 w-6" aria-hidden />}>
+      <EmptyState icon={<Lock className="h-6 w-6" aria-hidden />}>
         {t('ops.errors.noPermission')}
       </EmptyState>
     );
@@ -101,10 +101,7 @@ function Errors() {
         empty={
           <EmptyState
             icon={
-              <CheckCircle2
-                className="mx-auto mb-2 h-6 w-6 text-emerald-600"
-                aria-hidden
-              />
+              <CheckCircle2 className="h-6 w-6 text-emerald-600" aria-hidden />
             }
           >
             {t('ops.errors.empty')}
