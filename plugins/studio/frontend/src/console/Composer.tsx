@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input, Label } from '@broccoli/web-sdk/ui';
+import { Button, Input, Label, Pager } from '@broccoli/web-sdk/ui';
 import { X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 
@@ -235,6 +235,7 @@ function BoardFields({
       ? rows.find((row) => row.user_id === params.around)
       : undefined;
   const page = typeof params.page === 'number' ? params.page : 0;
+  const pages = Math.max(1, Math.ceil(rows.length / BOARD_ROWS));
 
   return (
     <Group
@@ -252,29 +253,22 @@ function BoardFields({
         />
       ) : (
         <>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8"
-            disabled={page === 0}
-            onClick={() => set({ page: page - 1 || undefined })}
-          >
-            {t('studio.console.field.pagePrev')}
-          </Button>
-          <span className="min-w-14 text-center text-sm tabular-nums">
-            {t('studio.console.field.page', { page: page + 1 })}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8"
-            disabled={(page + 1) * BOARD_ROWS >= rows.length}
-            onClick={() => set({ page: page + 1 })}
-          >
-            {t('studio.console.field.pageNext')}
-          </Button>
+          <Pager
+            className="w-fit gap-3 px-0 py-0"
+            summary={t('studio.console.field.pageRows', {
+              from: Math.min(page * BOARD_ROWS + 1, rows.length),
+              to: Math.min((page + 1) * BOARD_ROWS, rows.length),
+              total: rows.length,
+            })}
+            page={page + 1}
+            pageCount={pages}
+            canPrevious={page > 0}
+            canNext={page + 1 < pages}
+            onFirst={() => set({ page: undefined })}
+            onPrevious={() => set({ page: page - 1 || undefined })}
+            onNext={() => set({ page: page + 1 })}
+            onLast={() => set({ page: pages - 1 || undefined })}
+          />
           <span className="text-xs text-muted-foreground">
             {t('studio.console.field.focusHint')}
           </span>
