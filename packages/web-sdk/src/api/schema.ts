@@ -12066,6 +12066,8 @@ export interface operations {
       query?: {
         page?: number;
         per_page?: number;
+        /** @description Only archives in this state. */
+        status?: components['schemas']['ArchiveStatus'];
       };
       header?: never;
       path?: never;

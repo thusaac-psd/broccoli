@@ -9,6 +9,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
+  FilterBar,
   PaginatedList,
   QueryView,
   Timestamp,
@@ -27,7 +28,13 @@ import {
   usePageInRange,
 } from '../paging';
 import { useDebounced } from '../use-debounced';
-import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
+import {
+  Chip,
+  DEFAULT_WINDOW,
+  SearchBox,
+  type Window,
+  WindowSelect,
+} from './OpsFilters';
 
 /** The code an error that recorded none is listed under (as the server
  * filters it). */
@@ -56,7 +63,7 @@ function Errors() {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const [code, setCode] = useState<string | null>(null);
-  const [since, setSince] = useState<Window>(15);
+  const [since, setSince] = useState<Window>(DEFAULT_WINDOW);
   const q = useDebounced(search.trim());
 
   const [page, setPage] = useFilteredPage(JSON.stringify([q, since, code]));
@@ -73,10 +80,16 @@ function Errors() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={search} onChange={setSearch} />
+      <FilterBar
+        search={<SearchBox value={search} onChange={setSearch} />}
+        active={since !== DEFAULT_WINDOW || code !== null}
+        onClear={() => {
+          setSince(DEFAULT_WINDOW);
+          setCode(null);
+        }}
+      >
         <WindowSelect value={since} onChange={setSince} />
-      </div>
+      </FilterBar>
       {codes.length > 0 && (
         <div className="flex flex-wrap gap-2">
           <Chip

@@ -14,6 +14,7 @@ import { getStatusLabel, isTerminalStatus } from '@broccoli/web-sdk/submission';
 import {
   Button,
   EmptyState,
+  FilterBar,
   Label,
   PaginatedList,
   QueryView,
@@ -51,7 +52,13 @@ import {
 } from '../paging';
 import { useDebounced } from '../use-debounced';
 import { useDuration } from '../use-duration';
-import { Chip, SearchBox, type Window, WindowSelect } from './OpsFilters';
+import {
+  Chip,
+  DEFAULT_WINDOW,
+  SearchBox,
+  type Window,
+  WindowSelect,
+} from './OpsFilters';
 import { StepList } from './StepList';
 
 const KINDS: readonly ClientIssueKind[] = [
@@ -90,7 +97,7 @@ export function ContestantIssuesPanel() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState<ClientIssueKind | null>(null);
   const [openOnly, setOpenOnly] = useState(false);
-  const [since, setSince] = useState<Window>(15);
+  const [since, setSince] = useState<Window>(DEFAULT_WINDOW);
   const q = useDebounced(search.trim());
 
   const [page, setPage] = useFilteredPage(
@@ -106,10 +113,17 @@ export function ContestantIssuesPanel() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <SearchBox value={search} onChange={setSearch} />
+      <FilterBar
+        search={<SearchBox value={search} onChange={setSearch} />}
+        active={since !== DEFAULT_WINDOW || openOnly || kind !== null}
+        onClear={() => {
+          setSince(DEFAULT_WINDOW);
+          setOpenOnly(false);
+          setKind(null);
+        }}
+      >
         <WindowSelect value={since} onChange={setSince} />
-        <div className="flex items-center gap-2 text-sm">
+        <div className="flex h-8 items-center gap-2 text-sm">
           <Switch
             id="ops-issues-open"
             checked={openOnly}
@@ -117,7 +131,7 @@ export function ContestantIssuesPanel() {
           />
           <Label htmlFor="ops-issues-open">{t('ops.issues.openOnly')}</Label>
         </div>
-      </div>
+      </FilterBar>
       <div className="flex flex-wrap gap-2">
         <Chip
           pressed={kind === null}
