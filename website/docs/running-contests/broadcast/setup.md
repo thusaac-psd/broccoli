@@ -1,0 +1,93 @@
+---
+title: Setting up a broadcast
+sidebar_label: Setting up
+sidebar_position: 1
+---
+
+# Setting up a broadcast
+
+Broccoli can run a contest's live stream. OBS shows Broccoli's overlays as a
+browser source, a director cuts between scenes from the director console, and
+the MC follows along on a tablet. Everything on air reads what the public
+scoreboard shows, so a frozen board stays frozen on the stream.
+
+You need the `contest:manage` permission for the contest. Open the contest,
+choose **Studio** in its staff sidebar, then **Setup** to reach **Broadcast
+setup**. Set up from Broccoli's network address, the one OBS and tablets will
+use. A page opened at `localhost` warns you, because the addresses it makes
+work on that machine alone.
+
+## Make a key for OBS
+
+A broadcast key lets a machine with no account open the contest's overlays.
+It reads only what the public can see, never live results during the freeze and
+never the desk notes.
+
+1. Under **Broadcast keys**, choose **New key for OBS**.
+2. Give it a name, such as the machine it is for, and choose **Make key**.
+3. Choose **Download OBS scene collection**.
+4. In OBS, open **Scene Collection**, choose **Import**, pick the file, then
+   switch to the new collection.
+
+The collection holds two scenes. **Program** carries the overlay, a 1920 by
+1080 browser source at 30 frames a second. **Check card** carries a test card
+that shows whether the page reached the server, accepted the key and receives
+live updates. Look at the check card first on each OBS machine.
+
+The key is shown only once. Download the scene collection or copy the
+addresses before you close the dialog. The dialog gives an overlay address for
+the main OBS and another for a backup OBS, so the director console can tell
+the two apart, and the address of the check card.
+
+## Make a key for the MC tablet
+
+The MC's tablet needs a key of its own. Choose **Key for the MC tablet**, then
+**Make key**, and scan the QR code on the tablet. It opens the MC crib with no
+sign in. A tablet key also reads how to say each team's name and, once the
+contest starts, the desk notes. Keep the QR code off camera, and never put a
+tablet key in OBS.
+
+See [The MC tablet](./mc-tablet.md) for what the tablet shows.
+
+## Open the console on a tablet
+
+The director can run the console from a tablet. Scan the code under **Console
+on a tablet** and sign in there with a staff account.
+
+## Write desk notes
+
+**Desk notes** holds a one line idea and a longer note for each problem, for
+the people talking on air. The MC tablet shows them beside the problem on air.
+They never reach the stream. An idea holds up to 200 characters and a note up
+to 2,000. Clear both fields to remove a problem's notes.
+
+## Run the preflight
+
+**Preflight** checks what must hold before you go live and says how to fix
+whatever does not.
+
+| Check                          | What it wants                                                    |
+| ------------------------------ | ---------------------------------------------------------------- |
+| A broadcast key for OBS        | At least one live key made for OBS.                              |
+| Overlays connected             | At least one overlay open in OBS.                                |
+| Overlays live and on Program   | Every overlay reporting, up to date and showing what is on air.  |
+| Overlays on this release       | No overlay left on an older release. Refresh its browser source. |
+| Board feed for broadcast       | The contest's format serves a board the overlays can read.       |
+| Teams on the board             | The board is public and lists teams.                             |
+| Run feed for broadcast         | The contest's format serves the runs behind first solves.        |
+| Something on air               | Program is not blank.                                            |
+
+The broadcast shows no standings while contestants see only their own row.
+For an ICPC contest, turn on **Public Live Scoreboard** in the contest's
+settings to show them.
+
+## Revoke a key
+
+Choose **Revoke** beside a key. Every overlay opened with it goes blank within
+seconds, and the key cannot be restored. Make a new key to put the overlays
+back. **Show revoked keys** lists the keys you have revoked. The list also
+shows when each key was last used.
+
+The director console makes a key of its own the first time a browser opens it
+and lists it as **Console**. Revoke it to sign that browser's console out of
+the broadcast. The console makes a new one the next time it opens.

@@ -33,12 +33,12 @@ labels the same way, so they always agree on which test cases it covers. Saving
 the config fails when a label names no test case, or names more than one (one
 test case's label is another's ID). When a test data change forced through
 (`force=true`) leaves such a label behind, that entry counts as a failed test
-worth 0 points: it fails a `group_min`, `all_or_nothing` or `group_mul` subtask, and adds nothing
+worth 0 points. It fails a `group_min`, `all_or_nothing` or `group_mul` subtask, and adds nothing
 to a `sum` subtask, which the subtask's other tests score as if it were not
 there. The problem's config issues list the entry until the config is fixed.
 
 - `group_min` (shown in the subtask editor as "Lowest share"), the subtask
-  scores its max score times its lowest test's share, as CMS GroupMin does: a
+  scores its max score times its lowest test's share, as CMS GroupMin does. A
   subtask whose tests all pass scores in full, one whose weakest test scores
   half scores half. A task ported from CMS with partial-score tests scores as
   it did there. Once one of its tests scores zero, the subtask's remaining
@@ -64,7 +64,7 @@ the best of each is taken. A result marks a subtask that scored 0 this way with
 the subtasks it needs. Saving the config fails when a dependency names no
 subtask, is listed twice, or closes a cycle (a subtask depending on itself
 counts). The error names the cycle. Judging stops early only as each subtask's
-own scoring method allows: a failed dependency does not skip the tests of the
+own scoring method allows. A failed dependency does not skip the tests of the
 subtasks that depend on it. Rejudge after changing dependencies, since stored
 results keep the scores they were judged with.
 
@@ -72,7 +72,7 @@ A problem's total is the sum of its subtask scores. A problem with no
 subtask config gets one `sum` subtask, shown as All tests in each viewer's
 language, covering every test case that is not a sample and is worth more than
 zero points, with a max score equal to the sum of those points. It has no
-stored name: the plugin's routes give it an empty `name`, which no configured
+stored name. The plugin's routes give it an empty `name`, which no configured
 subtask can have.
 
 A test case counts only toward the subtasks that name it, and the default
@@ -83,7 +83,7 @@ subtask's feedback. A test case worth points that no subtask names, sample or
 not, is listed on the problem's config issues, since those points count for
 nothing.
 
-A problem none of whose subtasks can score is not judged: every submission
+A problem none of whose subtasks can score is not judged. Every submission
 to it ends as a system error that stands (`NOTHING_TO_SCORE`), as does every
 submission to a problem with no test cases (`NO_TEST_CASES`). A subtask can
 score when its max score is above zero and one of its labels names a test
@@ -141,11 +141,11 @@ so its cells read against the current maximum; under the other scoring modes
 a cell holds one submission's result and reads against the maximum that
 result was judged with.
 
-A subtask that cannot score is worth nothing: it adds nothing to the
+A subtask that cannot score is worth nothing. It adds nothing to the
 problem's maximum and shows a maximum of 0, so a problem none of whose
 subtasks can score has a maximum of 0 on the scoreboard. The scoreboard names
 its columns by the contest's problem labels and counts only a submission's
-standing result: a submission still being judged, or one whose system error
+standing result. A submission still being judged, or one whose system error
 may still be judged again, leaves its cell at the last standing score.
 
 The scoreboard follows the same level. At `none` it shows a contestant no
@@ -217,7 +217,7 @@ which is what `equal_rank` does.
 
 :::note[Settings a contest never saved]
 
-Upgrading changes contests that never saved these settings: they score by the
+Upgrading changes contests that never saved these settings. They score by the
 best of each subtask, and equal scores share a rank. To keep best-submission
 scoring or a time tiebreak, save `scoring_mode` or `scoreboard_tiebreaker` on
 the contest.

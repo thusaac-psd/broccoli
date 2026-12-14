@@ -39,6 +39,6 @@ the page address, so a filtered list can be bookmarked or shared.
 | Submissions | rejudge the ones you tick, or every one the filters match |
 
 Each action asks you to confirm first and then says what it did. What it could
-not do is kept and named with the reason: a problem that is part of a contest
+not do is kept and named with the reason. A problem that is part of a contest
 is not deleted from the library, a problem already in the contest is not added
 twice, and your own account cannot be selected for deletion.

@@ -1,14 +1,18 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { DLQ_MANAGE } from '@broccoli/web-sdk/permissions';
-import { Skeleton, useConfirmDialog } from '@broccoli/web-sdk/ui';
-import { AlertCircle } from 'lucide-react';
+import {
+  BulkActionBar,
+  Button,
+  Skeleton,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
+import { AlertCircle, CheckCheck, Loader2, RotateCcw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
-import { DlqBulkBar } from '@/features/dlq/components/DlqBulkBar';
 import { DlqFilterBar } from '@/features/dlq/components/DlqFilterBar';
 import { DlqMessageDetailDialog } from '@/features/dlq/components/DlqMessageDetailDialog';
 import { DlqMessageList } from '@/features/dlq/components/DlqMessageList';
@@ -176,18 +180,39 @@ export default function AdminDlqPage() {
           </div>
         )}
 
-        <DlqBulkBar
-          pickedCount={picked.size}
+        <BulkActionBar
+          selectedCount={picked.size}
           allMatching={allMatching}
           matchingCount={matchingCount}
-          pageFullyPicked={pageFullyPicked}
-          canPickAllMatching={picksAllMatching(filter)}
-          pending={bulk.pending}
-          onPickAllMatching={() => setAllMatching(true)}
+          onSelectAllMatching={
+            pageFullyPicked && picksAllMatching(filter)
+              ? () => setAllMatching(true)
+              : undefined
+          }
           onClear={clearPicked}
-          onRetry={() => act('retry')}
-          onResolve={() => act('resolve')}
-        />
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={bulk.pending}
+            onClick={() => act('resolve')}
+          >
+            <CheckCheck className="h-4 w-4" />
+            {t('dlq.bulk.resolve')}
+          </Button>
+          <Button
+            size="sm"
+            disabled={bulk.pending}
+            onClick={() => act('retry')}
+          >
+            {bulk.pending ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <RotateCcw className="h-4 w-4" />
+            )}
+            {t('dlq.bulk.retry')}
+          </Button>
+        </BulkActionBar>
 
         {list.data && (
           <DlqMessageList

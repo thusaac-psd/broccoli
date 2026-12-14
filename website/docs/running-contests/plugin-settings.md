@@ -23,11 +23,11 @@ inside one contest.
 ## Which level wins
 
 A contest problem value beats a contest value, which beats a problem value,
-which beats the global value. The levels combine field by field: a level
+which beats the global value. The levels combine field by field. A level
 sets only the fields you saved there, and every field it leaves unset comes
 from the next broader level, down to the plugin's default. Say the global
 compilation setting names gcc-14 for C++ and one problem changes only the
-Python interpreter: that problem still compiles C++ with gcc-14.
+Python interpreter. That problem still compiles C++ with gcc-14.
 
 Take the cooldown plugin's submission cooldown. A contest sets it to sixty
 seconds, and one contest problem in that contest sets it to thirty seconds.
@@ -39,7 +39,7 @@ switch per plugin, at the top of its settings form: Inherit, Enabled or
 Disabled. It applies to all of the plugin's settings there and takes effect as
 soon as you pick it, whether or not that level sets any values. The most
 specific level whose switch you set decides whether the plugin runs, no matter
-what a broader level says. The global level comes last: in the plugin's own
+what a broader level says. The global level comes last. In the plugin's own
 settings, Default for problems and contests is Enabled or Disabled, and a
 plugin left Disabled there runs only where a level switches it on. Disabling a plugin at the
 contest level turns it off for that whole contest even if the problem level
@@ -55,14 +55,14 @@ Plugin settings, and Edit settings there opens the form.
 
 The form shows only the levels you may read. A contest manager without
 plugin manage does not see the global level, and one without problem edit
-does not see the problem level: a field set there shows as "hidden", with the
+does not see the problem level. A field set there shows as "hidden", with the
 level it comes from but not its value.
 
 A secret, such as a print station's token, is never shown at any level, to
 anyone. Its field stays empty with a note that the stored secret is kept:
 leave it empty to keep it, type a new one to replace it, or choose Clear to
 remove it when you save (a required secret, such as a station's token, has no
-Clear: replace it instead). A secret stays with its item: you can add, remove
+Clear, so replace it instead). A secret stays with its item. You can add, remove
 and reorder print stations, and each keeps its own token. A station you add,
 or rename, is a new station and needs its token entered, even if you removed
 one of that name in the same edit; once you save a station's removal, its
