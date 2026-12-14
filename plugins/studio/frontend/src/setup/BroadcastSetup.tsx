@@ -117,10 +117,18 @@ function Setup({ contestId }: { contestId: number }) {
       pageId="studio-setup"
       title={t('studio.setup.title')}
       leading={
-        <Button asChild variant="ghost" size="sm">
-          <Link to={`/contests/${contestId}/studio`}>
+        <Button
+          asChild
+          variant="ghost"
+          size="icon"
+          aria-label={t('studio.setup.back')}
+        >
+          <Link
+            to={`/contests/${contestId}/studio`}
+            aria-label={t('studio.setup.back')}
+            title={t('studio.setup.back')}
+          >
             <ArrowLeft />
-            {t('studio.setup.back')}
           </Link>
         </Button>
       }
@@ -683,16 +691,20 @@ function Preflight({
           {t('studio.setup.preflight.title')}
         </h2>
         <span
-          className={`rounded-sm px-1.5 py-0.5 text-xs font-semibold ${
+          className={`flex items-center gap-1.5 text-sm ${
             verdict === 'ok'
-              ? 'bg-emerald-600 text-white'
+              ? 'text-emerald-700 dark:text-emerald-400'
               : verdict === 'fail'
-                ? 'bg-red-600 text-white'
-                : 'bg-amber-500 text-black'
+                ? 'text-red-600 dark:text-red-400'
+                : 'text-amber-700 dark:text-amber-400'
           }`}
           data-testid="preflight-verdict"
           data-state={verdict}
         >
+          <span
+            className={`size-2 rounded-full ${MARK[verdict]}`}
+            aria-hidden
+          />
           {t(`studio.setup.preflight.verdict.${verdict}`)}
         </span>
       </div>
