@@ -10,6 +10,7 @@ import type {
 } from '../feed/types.ts';
 import {
   aboutToPass,
+  contextOf,
   firstSolves,
   FREEZE_AHEAD_SECONDS,
   freezeSoon,
@@ -182,7 +183,7 @@ test('a new leader is news only once the page saw another lead', () => {
   assert.equal(shown(400, lead(1)).length, 0);
 });
 
-test('moments rank by weight, and a team in two stories keeps its better one', () => {
+test('moments rank by kind, then weight, and a team in two stories keeps its better one', () => {
   const pending: BoardCell = { status: 'pending', pending: 1, rejected: 4 };
   const board = boardOf(
     [
@@ -205,4 +206,62 @@ test('moments rank by weight, and a team in two stories keeps its better one', (
       ['about-to-pass', 2],
     ],
   );
+});
+
+test('a kind always outranks the kinds after it, however strong their story', () => {
+  const tries: BoardCell = { status: 'pending', pending: 1, rejected: 9 };
+  const waiting: BoardCell = { status: 'pending', pending: 1 };
+  const board = boardOf([
+    // The leader, nine tries on B with one in judging: a strong story.
+    row(1, 1, 1, [solved, tries, untried]),
+    // Far down the board, a run in judging that passes the team above.
+    row(11, 11, 0, [untried, untried, untried]),
+    row(12, 12, 0, [waiting, untried, untried]),
+  ]);
+  const found = moments({
+    board,
+    runs: null,
+    elapsedSeconds: 1000,
+    leaderChange: null,
+  });
+  assert.deepEqual(
+    found.map((m) => [m.kind, m.team?.userId]),
+    [
+      ['about-to-pass', 12],
+      ['many-tries', 1],
+    ],
+  );
+});
+
+test('a talking point carries when, where the team stands and how the problem goes', () => {
+  const rejected: BoardCell = { status: 'rejected', rejected: 2 };
+  const board = boardOf([
+    row(1, 1, 2, [solved, solved, untried], { penalty_minutes: 90 }),
+    row(2, 2, 1, [solved, rejected, untried], { penalty_minutes: 30 }),
+    row(3, 3, 1, [solved, untried, untried], { penalty_minutes: 40 }),
+  ]);
+  const passing = {
+    id: 'x',
+    kind: 'many-tries' as const,
+    weight: 0,
+    team: { userId: 3, name: 'Team 3' },
+    problem: 'B',
+    shot: { scene: 'team', params: { team: 3 } },
+  };
+  assert.deepEqual(contextOf(passing, board), {
+    rank: 3,
+    above: { name: 'Team 2', problems: 0, minutes: 10 },
+    problem: { label: 'B', solved: 1, tried: 2 },
+  });
+  const first = { ...passing, kind: 'first-solve' as const, atSeconds: 600 };
+  assert.deepEqual(
+    contextOf({ ...first, team: { userId: 1, name: 'Team 1' } }, board),
+    {
+      atSeconds: 600,
+      rank: 1,
+      problem: { label: 'B', solved: 1, tried: 2 },
+    },
+  );
+  // Without a board, only what the moment itself knows.
+  assert.deepEqual(contextOf(first, null), { atSeconds: 600 });
 });
