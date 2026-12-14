@@ -126,6 +126,34 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_save_feeds"
 
+# A feed token for watching team feeds on the relay. Declared `spectator`
+# so a broadcast key reaches it; the handler answers only an overlay or
+# desk key or the contest's staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/feeds/token"
+contest = "{contest_id}"
+handler = "api_feed_token"
+access = "spectator"
+
+# The relay's MediaMTX config. Declared `spectator` so a broadcast key
+# reaches it; the handler answers only the contest's relay key.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/relay/config"
+contest = "{contest_id}"
+handler = "api_relay_config"
+access = "spectator"
+
+# The relay's sign-in check, called by MediaMTX with no user: the secret of
+# its config in the path names the contest, and the handler lets through
+# only a read with a feed token of that contest.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/relay/{secret}/auth"
+handler = "api_relay_auth"
+access = "public"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"

@@ -570,6 +570,7 @@ function Desk({
             teamRuns={feed.teamRuns}
             feeds={feed.feeds.data}
             screens={screens}
+            feedToken={feed.feedToken}
             now={now}
             pinnedRun={show?.pinned_run ?? null}
             flags={
@@ -606,6 +607,7 @@ function Desk({
             teamRuns={feed.teamRuns}
             feeds={feed.feeds.data}
             screens={screens}
+            feedToken={feed.feedToken}
             now={now}
             held={held}
             pinnedRun={show?.pinned_run ?? null}

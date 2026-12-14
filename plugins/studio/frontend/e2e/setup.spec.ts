@@ -287,8 +287,15 @@ test.describe('broadcast setup', () => {
   }) => {
     const saved: unknown[] = [];
     let relay: string | null = null;
+    let enforced = false;
     await open(page, {
-      routes: [['GET', at(FEEDS), () => ({ relay_url: relay })]],
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: relay, tokens_enforced: enforced }),
+        ],
+      ],
       before: (p) =>
         p.route(/\/studio\/contests\/1\/feeds$/, (route, request) => {
           if (request.method() !== 'PUT') return route.fallback();
@@ -301,7 +308,9 @@ test.describe('broadcast setup', () => {
             });
           }
           relay = body.relay_url;
-          return route.fulfill({ json: { relay_url: relay } });
+          return route.fulfill({
+            json: { relay_url: relay, tokens_enforced: enforced },
+          });
         }),
     });
     await page.getByRole('tab', { name: 'Team feeds' }).click();
@@ -322,6 +331,17 @@ test.describe('broadcast setup', () => {
     await expect(
       page.getByText('Overlays play team feeds from this relay.'),
     ).toBeVisible();
+    // Until the relay fetches its config, it checks no feed tokens: the
+    // page says anyone on the network can watch.
+    const warning = page.getByTestId('feeds-open');
+    await expect(warning).toContainText('anyone on the lab network');
+    enforced = true;
+    await page.reload();
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    await expect(
+      page.getByText('Overlays play team feeds from this relay.'),
+    ).toBeVisible();
+    await expect(warning).toHaveCount(0);
     await page.getByRole('button', { name: 'Turn feeds off' }).click();
     await expect(field).toHaveValue('');
     expect(saved).toEqual([

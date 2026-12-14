@@ -61,7 +61,9 @@ export function useStudioApi(contestId: number) {
       },
       feeds: () => api.get<FeedSettings>(`${base}/feeds`),
       /** Sets the relay team feeds play from; null takes them off. */
-      saveFeeds: async (feeds: FeedSettings): Promise<FeedSettings> => {
+      saveFeeds: async (feeds: {
+        relay_url: string | null;
+      }): Promise<FeedSettings> => {
         const response = await api.fetch(`${base}/feeds`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },

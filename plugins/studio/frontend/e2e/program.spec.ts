@@ -10,6 +10,7 @@ import {
   board,
   ceremony,
   FEED,
+  FEED_TOKEN,
   FEEDS,
   logoHash,
   photoHash,
@@ -36,11 +37,11 @@ const RELAY = 'http://relay.test:8889';
  * would send a team's feed.
  */
 async function serveRelay(page: Page, refuse = Number.POSITIVE_INFINITY) {
-  const offers: { path: string; keyed: boolean }[] = [];
+  const offers: { path: string; keyed: boolean; bearer: string | null }[] = [];
   const cors = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'POST, DELETE',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Expose-Headers': 'Location',
   };
   await page.route(`${RELAY}/**`, async (route, request) => {
@@ -51,6 +52,7 @@ async function serveRelay(page: Page, refuse = Number.POSITIVE_INFINITY) {
       path: new URL(request.url()).pathname,
       keyed:
         request.url().includes(KEY) || 'x-broadcast-key' in request.headers(),
+      bearer: request.headers()['authorization'] ?? null,
     });
     if (offers.length <= refuse) {
       return route.fulfill({ status: 503, headers: cors });
@@ -302,7 +304,7 @@ test.describe('program overlay', () => {
     const offers = await serveRelay(page, 2);
     const { leaked, unanswered } = await open(page, [
       ['GET', at(SHOW), () => show('team', { team: team.user_id })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
     ]);
     const screen = page.locator('.bc-screen');
     const feeds = screen.locator('.feed');
@@ -320,7 +322,15 @@ test.describe('program overlay', () => {
     expect(paths).toContain(`/c1/${team.username}/screen/whep`);
     expect(paths).toContain(`/c1/${team.username}/cam/whep`);
     expect(offers.length).toBeGreaterThanOrEqual(4);
+    // Each offer shows the relay the feed token, as a bearer token, and
+    // never the key or the token in the address.
     expect(offers.every((offer) => !offer.keyed)).toBe(true);
+    expect(
+      offers.every((offer) => offer.bearer === `Bearer ${FEED_TOKEN}`),
+    ).toBe(true);
+    expect(offers.every((offer) => !offer.path.includes(FEED_TOKEN))).toBe(
+      true,
+    );
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
   });
@@ -333,7 +343,7 @@ test.describe('program overlay', () => {
     const offers = await serveRelay(page);
     await open(page, [
       ['GET', at(SHOW), () => shot],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
       ['GET', at(`${FEED}/board`), () => board(true)],
     ]);
     const screen = page.locator('.bc-screen');
@@ -408,7 +418,7 @@ test.describe('program overlay', () => {
     await serveRelay(page);
     await open(page, [
       ['GET', at(SHOW), () => show('split', { teams })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
       ['GET', at(`${FEED}/board`), () => board(false, { extreme: true })],
     ]);
     const split = page.locator('.bc-screen .split.n8');
@@ -468,7 +478,7 @@ test.describe('program overlay', () => {
         at(SHOW),
         () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
       ],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
       [
         'GET',
         at(`${FEED}/board`),
@@ -511,7 +521,7 @@ test.describe('program overlay', () => {
     });
     await open(page, [
       ['GET', at(SHOW), () => show('team', { team: team.user_id })],
-      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
     ]);
     await expect.poll(() => offers.length).toBeGreaterThanOrEqual(2);
     await page.evaluate(() =>

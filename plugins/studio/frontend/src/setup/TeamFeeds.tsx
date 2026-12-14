@@ -36,6 +36,7 @@ export function TeamFeeds({ contestId }: { contestId: number }) {
             key={feeds.relay_url ?? ''}
             contestId={contestId}
             saved={feeds.relay_url}
+            enforced={feeds.tokens_enforced}
             justSaved={justSaved === feeds.relay_url}
             onSaved={setJustSaved}
           />
@@ -48,11 +49,13 @@ export function TeamFeeds({ contestId }: { contestId: number }) {
 function RelayForm({
   contestId,
   saved,
+  enforced,
   justSaved,
   onSaved,
 }: {
   contestId: number;
   saved: string | null;
+  enforced: boolean;
   justSaved: boolean;
   onSaved: (relay: string | null) => void;
 }) {
@@ -120,6 +123,15 @@ function RelayForm({
       <p className="text-xs text-muted-foreground">
         {saved ? t('studio.setup.feeds.on') : t('studio.setup.feeds.none')}
       </p>
+      {saved && !enforced ? (
+        <p
+          className="text-sm text-amber-700 dark:text-amber-400"
+          role="status"
+          data-testid="feeds-open"
+        >
+          {t('studio.setup.feeds.open')}
+        </p>
+      ) : null}
     </form>
   );
 }

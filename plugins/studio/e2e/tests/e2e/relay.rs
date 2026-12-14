@@ -1,0 +1,199 @@
+//! The media relay's access control: who gets a feed token, who reads the
+//! relay's config, and what the relay's sign-in check lets through.
+
+use sea_orm::ConnectionTrait;
+use serde_json::{Value, json};
+
+use crate::common::{E2eTestApp, TestResponse};
+
+fn studio(contest: i32, name: &str) -> String {
+    format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/{name}")
+}
+
+async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> String {
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": scope, "scope": scope }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    res.body["key"].as_str().unwrap().to_string()
+}
+
+async fn with_key(app: &E2eTestApp, path: &str, key: &str) -> TestResponse {
+    let res = app
+        .client
+        .get(format!("{}{path}", app.base_url))
+        .header("X-Broadcast-Key", key)
+        .send()
+        .await
+        .unwrap();
+    TestResponse::from_response(res).await
+}
+
+/// What MediaMTX sends its sign-in check for `action` on `path`.
+fn ask(action: &str, path: &str, token: &str) -> Value {
+    json!({
+        "ip": "10.0.0.9", "user": "", "password": "", "token": token,
+        "action": action, "path": path, "protocol": "webrtc",
+        "id": "6b6cf1fc-2416-4e11-a3dd-a809da6f8839", "query": "",
+        "userAgent": "test",
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_feed() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("relay_admin", "pass1234", "admin")
+        .await;
+    let contestant = app
+        .create_authenticated_user("relay_team", "pass1234")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let other = app
+        .create_typed_contest(&admin, "Warm-up", "ioi", true, false)
+        .await;
+    app.register_for_contest(contest, &contestant).await;
+    let overlay = make_key(&app, &admin, contest, "overlay").await;
+    let desk = make_key(&app, &admin, contest, "desk").await;
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let other_overlay = make_key(&app, &admin, other, "overlay").await;
+
+    // A feed token goes to an overlay or desk key and to staff; never to a
+    // relay key, a team or a stranger.
+    let token_route = studio(contest, "feeds/token");
+    let mut tokens = Vec::new();
+    for key in [&overlay, &desk] {
+        let res = with_key(&app, &token_route, key).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["expires_in_secs"], 600);
+        tokens.push(res.body["token"].as_str().unwrap().to_string());
+    }
+    let res = app.get_with_token(&token_route, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = with_key(&app, &token_route, &relay_key).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.RELAY_KEY", "{}", res.text);
+    let res = app.get_with_token(&token_route, &contestant).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app.get_without_token(&token_route).await;
+    assert_ne!(res.status, 200, "{}", res.text);
+    let res = with_key(&app, &studio(other, "feeds/token"), &other_overlay).await;
+    let other_token = res.body["token"].as_str().unwrap().to_string();
+
+    // A relay key reads nothing on air: not the show, the crib or the feeds.
+    for name in ["show", "crib", "feeds"] {
+        let res = with_key(&app, &studio(contest, name), &relay_key).await;
+        assert_eq!(res.status, 403, "{name}: {}", res.text);
+        assert_eq!(res.body["code"], "studio.RELAY_KEY", "{}", res.text);
+    }
+
+    // Only the relay key reads the relay's config.
+    let config_route = studio(contest, "relay/config");
+    for key in [&overlay, &desk] {
+        let res = with_key(&app, &config_route, key).await;
+        assert_eq!(res.status, 403, "{}", res.text);
+        assert_eq!(res.body["code"], "studio.NOT_RELAY", "{}", res.text);
+    }
+    let res = app.get_with_token(&config_route, &admin).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app.get_with_token(&studio(contest, "feeds"), &admin).await;
+    assert_eq!(res.body["tokens_enforced"], false, "{}", res.text);
+    let res = with_key(&app, &config_route, &relay_key).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let mediamtx = res.body["mediamtx"].as_str().unwrap();
+    assert!(mediamtx.contains("authMethod: http"), "{mediamtx}");
+    assert!(
+        mediamtx.contains(&format!("'~^c{contest}/[^/]+/(cam|screen)$'")),
+        "{mediamtx}"
+    );
+    let auth = res.body["auth_path"].as_str().unwrap().to_string();
+    assert!(auth.starts_with("/api/v1/p/studio/api/plugins/studio/relay/"));
+    let res = app.get_with_token(&studio(contest, "feeds"), &admin).await;
+    assert_eq!(res.body["tokens_enforced"], true, "{}", res.text);
+
+    // The check lets a feed token of this contest read this contest's team
+    // feeds, and nothing else through.
+    let feed = format!("c{contest}/relay_team/cam");
+    for token in &tokens {
+        let res = app
+            .post_without_token(&auth, &ask("read", &feed, token))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    let screen = format!("c{contest}/relay_team/screen");
+    let res = app
+        .post_without_token(&auth, &ask("read", &screen, &tokens[0]))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    // RTSP sends the token as the password.
+    let mut rtsp = ask("read", &feed, "");
+    rtsp["password"] = json!(tokens[0]);
+    let res = app.post_without_token(&auth, &rtsp).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let refused = [
+        ("a forged token", ask("read", &feed, "0123456789abcdef")),
+        ("no token", ask("read", &feed, "")),
+        ("another contest's token", ask("read", &feed, &other_token)),
+        (
+            "another contest's feed",
+            ask("read", &format!("c{other}/relay_team/cam"), &tokens[0]),
+        ),
+        ("a path that is no feed", ask("read", "all", &tokens[0])),
+        ("a publish", ask("publish", &feed, &tokens[0])),
+        ("a playback", ask("playback", &feed, &tokens[0])),
+        ("the API", ask("api", "", &tokens[0])),
+        // A contestant's session token is no feed token.
+        ("a contestant's session", ask("read", &feed, &contestant)),
+    ];
+    for (what, body) in &refused {
+        let res = app.post_without_token(&auth, body).await;
+        assert_eq!(res.status, 403, "{what}: {}", res.text);
+        assert_eq!(res.body["code"], "studio.FEED_REFUSED", "{}", res.text);
+    }
+    let forged_secret = "/api/v1/p/studio/api/plugins/studio/relay/0000/auth";
+    let res = app
+        .post_without_token(forged_secret, &ask("read", &feed, &tokens[0]))
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+
+    // An expired token reads nothing.
+    // The table lives in the plugin's own schema.
+    app.db
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format(\
+               'UPDATE %I.studio_feed_token SET expires_at = now() - interval ''1 second''', \
+               (SELECT table_schema FROM information_schema.tables \
+                WHERE table_name = 'studio_feed_token')); END $$",
+        )
+        .await
+        .unwrap();
+    let res = app
+        .post_without_token(&auth, &ask("read", &feed, &tokens[0]))
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+
+    // A new config fetch makes a new secret: the old one passes nothing.
+    let res = with_key(&app, &token_route, &overlay).await;
+    let fresh = res.body["token"].as_str().unwrap().to_string();
+    let res = app
+        .post_without_token(&auth, &ask("read", &feed, &fresh))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = with_key(&app, &config_route, &relay_key).await;
+    let new_auth = res.body["auth_path"].as_str().unwrap().to_string();
+    assert_ne!(new_auth, auth);
+    let res = app
+        .post_without_token(&auth, &ask("read", &feed, &fresh))
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app
+        .post_without_token(&new_auth, &ask("read", &feed, &fresh))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}

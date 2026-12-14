@@ -24,6 +24,14 @@ broccoli_server_sdk::refusal_codes! {
         InvalidPresets = "INVALID_PRESETS",
         /// The relay address is not a plain `http` or `https` address.
         InvalidRelay = "INVALID_RELAY",
+        /// A relay key asked for what only overlays, the desk and staff
+        /// read.
+        RelayKey = "RELAY_KEY",
+        /// A route only the relay calls was called with another key, or
+        /// none.
+        NotRelay = "NOT_RELAY",
+        /// The relay's sign-in check refused a publish or a read.
+        FeedRefused = "FEED_REFUSED",
     }
 }
 

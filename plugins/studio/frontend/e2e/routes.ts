@@ -2,13 +2,27 @@
 // these whenever it serves the plugin. A check's own show or board goes in
 // its `pluginRoutes`, which answer first.
 import type { MockRoute } from '../../../../packages/web/e2e/api';
-import { board, ceremony, FEED, FEEDS, runs, SHOW, show } from './data';
+import {
+  board,
+  ceremony,
+  FEED,
+  FEED_TOKEN,
+  FEEDS,
+  runs,
+  SHOW,
+  show,
+} from './data';
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
-  ['GET', at(FEEDS), () => ({ relay_url: null })],
+  ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
+  [
+    'GET',
+    at(`${FEEDS}/token`),
+    () => ({ token: FEED_TOKEN, expires_in_secs: 600 }),
+  ],
   ['GET', at(`${FEED}/board`), () => board(false)],
   ['GET', at(`${FEED}/runs`), () => runs(false)],
   ['GET', at(`${FEED}/ceremony`), () => ceremony({ started: false })],

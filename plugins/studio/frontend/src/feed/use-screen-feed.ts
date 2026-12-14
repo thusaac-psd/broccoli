@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { contestClock } from '../clock.ts';
 import { Coalescer } from './coalesce.ts';
+import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
 import { notUpdatingFor } from './stale.ts';
@@ -74,7 +75,12 @@ export interface ScreenFeed {
   pictures: Pictures;
   /** One team's runs, read on demand (the team timeline). */
   teamRuns: TeamRuns;
+  /** The feed token to show the relay, or null when none could be had. */
+  feedToken: FeedToken;
 }
+
+/** Hands out the page's current feed token (`FeedTokens`). */
+export type FeedToken = () => Promise<string | null>;
 
 /** Reads one team's runs from the contest plugin's run route. */
 export interface TeamRuns {
@@ -126,18 +132,18 @@ export function useScreenFeed(
 ): ScreenFeed {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
-  const [feed, setFeed] = useState<Omit<ScreenFeed, 'pictures' | 'teamRuns'>>(
-    () => ({
-      contest: empty(),
-      show: empty(),
-      board: empty(),
-      runs: empty(),
-      crib: empty(),
-      ceremony: empty(),
-      feeds: empty(),
-      live: 'polling',
-    }),
-  );
+  const [feed, setFeed] = useState<
+    Omit<ScreenFeed, 'pictures' | 'teamRuns' | 'feedToken'>
+  >(() => ({
+    contest: empty(),
+    show: empty(),
+    board: empty(),
+    runs: empty(),
+    crib: empty(),
+    ceremony: empty(),
+    feeds: empty(),
+    live: 'polling',
+  }));
   const contestType = feed.contest.data?.contest_type ?? null;
   const latest = useRef(feed);
   latest.current = feed;
@@ -327,9 +333,22 @@ export function useScreenFeed(
   );
   const version = feed.runs.okAt;
   const teamRuns = useMemo(() => ({ read, version }), [read, version]);
+  const feedToken = useMemo<FeedToken>(() => {
+    const tokens = new FeedTokens(
+      async () => {
+        const response = await keyedFetch(
+          `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds/token`,
+        );
+        if (!response.ok) throw new ReadFailed(response.status);
+        return (await response.json()) as IssuedToken;
+      },
+      () => performance.now(),
+    );
+    return () => tokens.get();
+  }, [keyedFetch, base, contestId]);
   return useMemo(
-    () => ({ ...feed, pictures, teamRuns }),
-    [feed, pictures, teamRuns],
+    () => ({ ...feed, pictures, teamRuns, feedToken }),
+    [feed, pictures, teamRuns, feedToken],
   );
 }
 

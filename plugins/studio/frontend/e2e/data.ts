@@ -9,6 +9,8 @@ export const FEED = `/p/${CONTEST_TYPE}/api/plugins/${CONTEST_TYPE}/contests/1`;
 export const SHOW = '/p/studio/api/plugins/studio/contests/1/show';
 /** Where team feeds play from: no relay unless a check sets one. */
 export const FEEDS = SHOW.replace(/\/show$/, '/feeds');
+/** The feed token the mocked studio hands a screen for the relay. */
+export const FEED_TOKEN = 'ft_e2e_token';
 
 const LABELS = 'ABCDEFGHIJKLM'.split('');
 const NAMES = [

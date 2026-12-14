@@ -73,6 +73,28 @@ const STATEMENTS: &[&str] = &[
         changed_by  TEXT        NOT NULL
     )
     "#,
+    // The relay's secret (its hash) and when it last fetched its config:
+    // feed tokens are checked from then on.
+    "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_secret_hash TEXT",
+    "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_seen_at TIMESTAMPTZ",
+    r#"
+    CREATE UNIQUE INDEX IF NOT EXISTS studio_feed_relay_secret
+        ON studio_feed (relay_secret_hash)
+    "#,
+    // Feed tokens (`relay`): what a broadcast key trades for watching team
+    // feeds on the relay, kept by hash until they expire.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_feed_token (
+        token_hash  TEXT PRIMARY KEY,
+        contest_id  INTEGER     NOT NULL,
+        kind        TEXT        NOT NULL,
+        expires_at  TIMESTAMPTZ NOT NULL
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_feed_token_expiry
+        ON studio_feed_token (expires_at)
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

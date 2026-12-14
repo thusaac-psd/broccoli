@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { boardCell } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
-import type { Pictures } from '../feed/use-screen-feed.ts';
+import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
 import { type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 
@@ -17,11 +17,14 @@ export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
  */
 export function Feed({
   url,
+  token,
   slot,
   fallback,
   children,
 }: {
   url: string | null;
+  /** The feed token to show the relay. */
+  token?: FeedToken;
   slot: Slot;
   fallback: ReactNode;
   /** Drawn over the feed: its name bar. */
@@ -32,8 +35,8 @@ export function Feed({
   useEffect(() => {
     const el = video.current;
     if (!url || !el) return;
-    return playWhep(url, el, setState);
-  }, [url]);
+    return playWhep(url, el, setState, token);
+  }, [url, token]);
   const shown = url ? state : 'none';
   return (
     <div
@@ -116,10 +119,13 @@ export function Split({
   teams,
   kind,
   address,
+  token,
   pictures,
 }: {
   board: BoardFeed;
   teams: number[];
+  /** The feed token to show the relay. */
+  token?: FeedToken;
   /** The screen only where it may go on air (`screensOnAir`). */
   kind: FeedKind;
   address: FeedAddress;
@@ -156,6 +162,7 @@ export function Split({
             <Feed
               key={kind}
               url={address(row, kind)}
+              token={token}
               slot={video}
               fallback={<FeedFallback row={row} pictures={pictures} />}
             />
