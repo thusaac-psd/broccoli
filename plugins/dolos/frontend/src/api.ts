@@ -10,6 +10,8 @@ import {
 import type {
   AnalysisRows,
   Cluster,
+  HabitFilters,
+  HabitPage,
   MatchFilters,
   NewReference,
   Overview,
@@ -102,6 +104,8 @@ export function useSimilarityApi(contestId: number) {
         api.get<Paged<ReferenceMatch>>(
           `${base}/reference-matches?${matchQueryString(filters, page)}`,
         ),
+      habits: (filters: HabitFilters, page: PageParams) =>
+        api.get<HabitPage>(`${base}/habits?${matchQueryString(filters, page)}`),
       match: (matchId: number) =>
         api
           .get<{
