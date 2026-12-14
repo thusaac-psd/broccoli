@@ -1,7 +1,12 @@
 import type { ReactNode } from 'react';
 
 import { contestClock } from './clock.ts';
-import type { BoardFeed, RunFeed, ScreenContest } from './feed/types.ts';
+import type {
+  BoardFeed,
+  CeremonyFeed,
+  RunFeed,
+  ScreenContest,
+} from './feed/types.ts';
 import type { Pictures } from './feed/use-screen-feed.ts';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
@@ -12,6 +17,7 @@ import {
   LowerThird,
   PausedCard,
 } from './scenes/Cards.tsx';
+import { Ceremony } from './scenes/Ceremony.tsx';
 import { Stats } from './scenes/Stats.tsx';
 import { TeamCard, teamOf } from './scenes/TeamCard.tsx';
 import { Ticker } from './scenes/Ticker.tsx';
@@ -23,6 +29,8 @@ interface Props {
   /** The public board and runs: what a broadcast key reads. */
   board: BoardFeed | null;
   runs: RunFeed | null;
+  /** The awards ceremony as revealed so far, where the contest has one. */
+  ceremony: CeremonyFeed | null;
   /** The board's team pictures, loaded with the key. */
   pictures: Pictures;
   /** Server time, epoch milliseconds. */
@@ -40,6 +48,7 @@ export function ShotFrame({
   contest,
   board,
   runs,
+  ceremony,
   pictures,
   now,
 }: Props) {
@@ -123,6 +132,18 @@ export function ShotFrame({
       break;
     case 'hold':
       scene = <HoldFrame text={shot.text ?? null} clock={clock} />;
+      break;
+    case 'ceremony':
+      // Before a presenter starts it, or where the contest has none, the
+      // desk stays up.
+      scene = ceremony?.started ? (
+        <>
+          <Ceremony feed={ceremony} />
+          {bar}
+        </>
+      ) : (
+        desk()
+      );
       break;
     case 'blank':
       scene = null;

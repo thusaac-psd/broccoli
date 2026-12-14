@@ -10,6 +10,7 @@ export const SCENES = [
   'paused',
   'lower-third',
   'hold',
+  'ceremony',
 ] as const;
 export type Scene = (typeof SCENES)[number];
 
