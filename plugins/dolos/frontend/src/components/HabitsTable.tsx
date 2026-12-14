@@ -5,7 +5,7 @@ import {
   type DataTableColumn,
   FilterDropdown,
 } from '@broccoli/web-sdk/ui';
-import { Columns2, ListChecks } from 'lucide-react';
+import { Bot, Columns2, ListChecks } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -23,12 +23,13 @@ import type {
 } from '../types';
 import { ProblemLabel } from './CompareDialog';
 import { ReferenceCompareDialog } from './ReferenceMatches';
+import { StructureCompareDialog } from './StructureCompare';
 
 const PER_PAGE = 25;
 
 /**
- * Submissions whose coding habits look most like the contest's AI references:
- * contestants flagged on the most problems first.
+ * Submissions whose coding habits or structure look most like the contest's AI
+ * references: contestants flagged on the most problems first.
  */
 export function HabitsTable({
   contestId,
@@ -46,6 +47,7 @@ export function HabitsTable({
   const table = useResultTable(filters, 'matches');
   const [page, setPage] = useState<HabitPage | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [likeness, setLikeness] = useState<number | null>(null);
 
   const fetchHabits = useCallback(
     async (_api: unknown, params: PageParams) => {
@@ -118,6 +120,7 @@ export function HabitsTable({
         cell: ({ row }) => (
           <div className="flex min-w-56 max-w-xl flex-col items-start gap-1">
             <Direct contestId={contestId} flagged={row.original} />
+            <Structure flagged={row.original} onCompare={setLikeness} />
             <Reasons reasons={row.original.reasons} />
           </div>
         ),
@@ -220,6 +223,11 @@ export function HabitsTable({
         flagThreshold={overview.reference_flag_threshold}
         onClose={() => setOpen(null)}
       />
+      <StructureCompareDialog
+        contestId={contestId}
+        submissionId={likeness}
+        onClose={() => setLikeness(null)}
+      />
     </div>
   );
 }
@@ -274,6 +282,43 @@ function Direct({
         </li>
       )}
     </ul>
+  );
+}
+
+/**
+ * The AI reference the submission is built most like, which opens the two
+ * side by side.
+ */
+function Structure({
+  flagged,
+  onCompare,
+}: {
+  flagged: FlaggedHabits;
+  onCompare: (submissionId: number) => void;
+}) {
+  const { t } = useTranslation();
+  const { structure } = flagged;
+  if (structure == null) return null;
+  const reference =
+    structure.reference_label || t('dolos.references.unlabelled');
+  return (
+    <button
+      type="button"
+      className="flex max-w-full items-center gap-1.5 text-left text-xs hover:text-primary"
+      onClick={() => onCompare(structure.submission_id)}
+    >
+      <Bot className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="min-w-0 break-words">
+        <span className="font-medium">
+          {t('dolos.habits.structure', { reference })}
+        </span>{' '}
+        <span className="whitespace-nowrap text-muted-foreground">
+          {t('dolos.habits.structureAlike', {
+            share: percent(structure.alike),
+          })}
+        </span>
+      </span>
+    </button>
   );
 }
 

@@ -45,5 +45,26 @@
     "model": "gemini-4-hydrogen",
     "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
     "api_key_env": "GEMINI_API_KEY"
+  },
+  {
+    "name": "hunyuan",
+    "provider": "openai",
+    "model": "hy4",
+    "base_url": "https://tokenhub.tencentmaas.com/v1",
+    "api_key_env": "HUNYUAN_API_KEY"
+  },
+  {
+    "name": "hunyuan-flash",
+    "provider": "openai",
+    "model": "hy4-flash",
+    "base_url": "https://tokenhub.tencentmaas.com/v1",
+    "api_key_env": "HUNYUAN_API_KEY"
+  },
+  {
+    "name": "doubao",
+    "provider": "openai",
+    "model": "doubao-seed-2-1-pro-260915",
+    "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+    "api_key_env": "ARK_API_KEY"
   }
 ]

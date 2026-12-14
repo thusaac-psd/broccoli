@@ -129,6 +129,13 @@ permission = "contest:manage"
 handler = "api_get_match"
 
 [[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/habits/structure/{submission_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_get_likeness"
+
+[[server.routes]]
 method = "POST"
 path = "/api/plugins/dolos/contests/{contest_id}/reference-reviews"
 contest = "{contest_id}"
@@ -223,7 +230,7 @@ unit = "%"
 [config.similarity.properties.habit_flag_one_in]
 type = "integer"
 title = "Flag by coding habits: one submission in"
-description = "How many submissions it takes to flag the one whose habits look most like the AI references. A larger number flags fewer."
+description = "How many submissions it takes to flag the one whose habits look most like the AI references. Accepted submissions built most like them are flagged at the same rate. A larger number flags fewer."
 default = 200
 min = 20
 max = 5000

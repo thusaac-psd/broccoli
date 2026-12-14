@@ -232,11 +232,41 @@ export interface FlaggedHabits {
   stripped_from: number | null;
   /** The word hidden in a statement that it repeats. */
   marker: string | null;
+  /** Set when the structure of a version is among the closest to the AI references. */
+  structure: FlaggedStructure | null;
   versions: number;
   problems: number;
   match_id: number | null;
   reference_similarity: number | null;
   reasons: HabitReason[];
+}
+
+/** How a contestant's closest version on a problem sits beside the AI references. */
+export interface FlaggedStructure {
+  submission_id: number;
+  score: number;
+  reference_id: number;
+  reference_label: string;
+  /** The share of the two programs' shapes that both have, 0..=1. */
+  alike: number;
+}
+
+/** A structure-flagged submission beside the reference it is most like. */
+export interface Likeness {
+  problem_id: number;
+  label: string | null;
+  title: string | null;
+  user_id: number;
+  username: string;
+  display_name: string | null;
+  submission_id: number;
+  score: number;
+  alike: number;
+  reference_id: number;
+  reference_label: string;
+  fragments: Fragment[];
+  left: { language: string; source: string };
+  right: { language: string; source: string };
 }
 
 export interface HabitProfile {

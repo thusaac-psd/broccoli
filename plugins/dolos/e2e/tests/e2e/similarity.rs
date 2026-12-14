@@ -1973,3 +1973,128 @@ async fn a_submission_in_the_habits_of_the_references_is_flagged() {
     let res = app.get_with_token(&url("habits"), &contestant).await;
     assert_eq!(res.status, 403, "{}", res.text);
 }
+
+/// An accepted submission built like a problem's AI references is flagged
+/// with the reference it is most like, and opens beside it.
+#[tokio::test]
+async fn an_accepted_submission_built_like_the_references_is_flagged() {
+    let app = E2eTestApp::start(crate::common::stack().workers(Vec::new())).await;
+    let admin = app
+        .create_user_with_role("shape_admin", "password", "admin")
+        .await;
+    let problem_id = app.create_problem(&admin, "Sum").await;
+    app.create_test_case(problem_id, &admin).await;
+    let contest_id = app.create_contest(&admin, "Shape Cup", true, false).await;
+    app.add_problem_to_contest(contest_id, problem_id, &admin)
+        .await;
+    let url = |path: &str| format!("{}/{path}", base(contest_id));
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/config/dolos/similarity"),
+            &json!({ "config": { "habit_flag_one_in": 20 } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // One contestant submits a reference's code under other names. The
+    // contestant whose copy of it is rejected is never scored.
+    let renamed = model_program(1000)
+        .replace("values", "xs")
+        .replace("solve", "go")
+        .replace("out", "res");
+    let mut built_like = 0;
+    let mut rejected = 0;
+    for seed in 0..20 {
+        let name = format!("shape{seed}");
+        let token = app.create_authenticated_user(&name, "password").await;
+        app.register_for_contest(contest_id, &token).await;
+        for version in 0..2 {
+            let code = match (seed, version) {
+                (7 | 9, 1) => renamed.clone(),
+                _ => native_program(seed * 2 + version),
+            };
+            let id = app
+                .create_contest_submission(contest_id, problem_id, &token, "cpp", &code)
+                .await;
+            match (seed, version) {
+                (7, 1) => built_like = id,
+                (9, 1) => rejected = id,
+                _ => {}
+            }
+        }
+    }
+    sql(
+        &app,
+        &format!(
+            "UPDATE submission SET verdict='Accepted',score=100 \
+             WHERE contest_id={contest_id} AND id<>{rejected}"
+        ),
+    )
+    .await;
+
+    // Too few references for a habit profile, enough for the structure.
+    let references: Vec<Value> = (0..6)
+        .map(|seed| {
+            json!({ "problem_id": problem_id, "language": "cpp",
+                    "label": format!("model #{seed}"), "source": model_program(seed) })
+        })
+        .collect();
+    let res = app
+        .post_with_token(
+            &url("references"),
+            &json!({ "references": references }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.post_with_token(&url("runs"), &json!({}), &admin).await;
+    checks_finished(&app, contest_id, &admin).await;
+
+    // One in twenty of the 39 scored is one place, and people's own
+    // programs sit under the floor whatever their place.
+    let res = app.get_with_token(&url("habits"), &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["profile"]["fitted"], false, "{}", res.text);
+    let rows = res.body["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{}", res.text);
+    let row = &rows[0];
+    assert_eq!(row["username"], "shape7");
+    assert_eq!(row["submission_id"], built_like);
+    assert_eq!(row["score"], Value::Null);
+    assert_eq!(row["reasons"], json!([]));
+    let structure = &row["structure"];
+    assert_eq!(structure["submission_id"], built_like, "{}", res.text);
+    assert!(structure["score"].as_f64().unwrap() >= 3.0, "{}", res.text);
+    assert_eq!(structure["alike"], 1.0, "{}", res.text);
+    assert!(
+        structure["reference_label"]
+            .as_str()
+            .unwrap()
+            .starts_with("model #"),
+        "{}",
+        res.text
+    );
+
+    let res = app
+        .get_with_token(&url(&format!("habits/structure/{built_like}")), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let detail = &res.body["data"];
+    assert_eq!(detail["username"], "shape7");
+    assert_eq!(detail["reference_label"], structure["reference_label"]);
+    assert_eq!(detail["left"]["source"], renamed);
+    assert!(
+        detail["right"]["source"]
+            .as_str()
+            .unwrap()
+            .contains("solve(values)")
+    );
+    assert!(!detail["fragments"].as_array().unwrap().is_empty());
+
+    let res = app
+        .get_with_token(&url(&format!("habits/structure/{rejected}")), &admin)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    assert_eq!(res.body["code"], "dolos.RECORD_NOT_FOUND", "{}", res.text);
+}

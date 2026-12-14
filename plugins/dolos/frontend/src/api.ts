@@ -12,6 +12,7 @@ import type {
   Cluster,
   HabitFilters,
   HabitPage,
+  Likeness,
   MatchFilters,
   NewReference,
   Overview,
@@ -111,6 +112,12 @@ export function useSimilarityApi(contestId: number) {
           .get<{
             data: ReferenceMatchDetail;
           }>(`${base}/reference-matches/${matchId}`)
+          .then((r) => r.data),
+      likeness: (submissionId: number) =>
+        api
+          .get<{
+            data: Likeness;
+          }>(`${base}/habits/structure/${submissionId}`)
           .then((r) => r.data),
       reviewMatches: (matchIds: number[], status: Review, note?: string) =>
         api.post<{ data: { updated: number } }>(`${base}/reference-reviews`, {
