@@ -157,6 +157,8 @@ Skills live in `.agents/skills/`, plain Markdown any agent can read.
   `broccoli-ci-failures` (read a failing job with `gh api`).
 - Process: `broccoli-multi-agent` (parallel streams, review, merge order, the
   release bar).
+- Contest integrity: `broccoli-ai-use-review` (export a contest and read each
+  team's history for AI-written code).
 - Docs: `broccoli-docs` and its audience skills, `broccoli-diagrams`.
 
 ## Picking up work
