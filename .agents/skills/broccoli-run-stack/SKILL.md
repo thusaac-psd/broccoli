@@ -44,8 +44,12 @@ curl -fsS http://127.0.0.1:3000/healthz    # deep check: database, Redis, storag
 
 ## 3. Worker
 
-With isolate installed (Linux, cgroup v2), `just worker`. Without it, run the
-mock sandbox, which runs programs unsandboxed and is for local checks only:
+With isolate installed (Linux, cgroup v2), `just worker`. Without it (macOS),
+`just up-worker` runs the worker image, isolate included, in a privileged
+container on the compose network (the `worker` profile); it shares the database,
+Redis and blob store with the server on the host. For a quick check without
+building that image, run the mock sandbox, which runs programs unsandboxed and
+is for local checks only:
 
 ```bash
 cargo build -p broccoli-compare

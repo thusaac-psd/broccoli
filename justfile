@@ -140,9 +140,13 @@ print-client *args:
 up:
     docker compose up -d
 
-# Stop all services
+# Start the services and the judge worker with isolate in a privileged container (macOS, or Linux without isolate)
+up-worker:
+    docker compose --profile worker up -d --build
+
+# Stop all services, the worker container included
 down:
-    docker compose down
+    docker compose --profile worker down
 
 # Dry-run publish the shared types crate to crates.io
 publish-types-dry:
