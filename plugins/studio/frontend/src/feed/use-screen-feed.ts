@@ -1,7 +1,7 @@
 import { useApiBasePath, useApiFetch } from '@broccoli/web-sdk/api';
 import { LiveConnection, type LiveState } from '@broccoli/web-sdk/live';
 import { sleep } from '@broccoli/web-sdk/utils';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Coalescer } from './coalesce.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
@@ -65,6 +65,15 @@ export interface ScreenFeed {
   live: LiveState;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
+  /** One team's runs, read on demand (the team timeline). */
+  teamRuns: TeamRuns;
+}
+
+/** Reads one team's runs from the contest plugin's run route. */
+export interface TeamRuns {
+  read: (team: number) => Promise<RunFeed>;
+  /** Moves whenever the run feed is read again, so a team's runs follow. */
+  version: number | null;
 }
 
 const empty = <T>(): Source<T> => ({
@@ -103,15 +112,17 @@ export function useScreenFeed(
 ): ScreenFeed {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
-  const [feed, setFeed] = useState<Omit<ScreenFeed, 'pictures'>>(() => ({
-    contest: empty(),
-    show: empty(),
-    board: empty(),
-    runs: empty(),
-    crib: empty(),
-    ceremony: empty(),
-    live: 'polling',
-  }));
+  const [feed, setFeed] = useState<Omit<ScreenFeed, 'pictures' | 'teamRuns'>>(
+    () => ({
+      contest: empty(),
+      show: empty(),
+      board: empty(),
+      runs: empty(),
+      crib: empty(),
+      ceremony: empty(),
+      live: 'polling',
+    }),
+  );
   const contestType = feed.contest.data?.contest_type ?? null;
   const latest = useRef(feed);
   latest.current = feed;
@@ -286,7 +297,23 @@ export function useScreenFeed(
     };
   }, [base, contestId, contestType, keyedFetch, withCrib]);
 
-  return useMemo(() => ({ ...feed, pictures }), [feed, pictures]);
+  const read = useCallback(
+    async (team: number): Promise<RunFeed> => {
+      if (!contestType) throw new ReadFailed(0);
+      const response = await keyedFetch(
+        `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/runs?user_id=${team}`,
+      );
+      if (!response.ok) throw new ReadFailed(response.status);
+      return (await response.json()) as RunFeed;
+    },
+    [keyedFetch, base, contestType, contestId],
+  );
+  const version = feed.runs.okAt;
+  const teamRuns = useMemo(() => ({ read, version }), [read, version]);
+  return useMemo(
+    () => ({ ...feed, pictures, teamRuns }),
+    [feed, pictures, teamRuns],
+  );
 }
 
 /**

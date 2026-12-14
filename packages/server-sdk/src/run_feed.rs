@@ -5,10 +5,36 @@
 //! A plugin builds a [`RunFeed`] and serves it as its route's JSON body. A
 //! field the plugin does not know, or the viewer may not see, is left out of
 //! the JSON rather than sent as `null`.
+//!
+//! The route takes one query parameter, [`TEAM_PARAM`]: with it, the feed
+//! holds that team's runs alone, up to [`TEAM_RUNS`], under the same rules,
+//! so an overlay can draw one team's history (its timeline).
+
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::types::Verdict;
+
+/// The run route's query parameter naming one team, by user id.
+pub const TEAM_PARAM: &str = "user_id";
+
+/// The most runs a run route serves for one team.
+pub const TEAM_RUNS: usize = 200;
+
+/// The team a run route's `query` names, if any. `Err` holds the value that
+/// is not a user id, which the route refuses.
+pub fn team_of(query: &HashMap<String, String>) -> Result<Option<i32>, String> {
+    match query.get(TEAM_PARAM) {
+        None => Ok(None),
+        Some(value) => value
+            .parse::<i32>()
+            .ok()
+            .filter(|id| *id > 0)
+            .map(Some)
+            .ok_or_else(|| value.clone()),
+    }
+}
 
 /// A contest's run feed, as one viewer may see it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -80,6 +106,21 @@ pub struct FeedRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_route_reads_its_team_from_the_query() {
+        let query = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect::<HashMap<_, _>>()
+        };
+        assert_eq!(team_of(&query(&[])), Ok(None));
+        assert_eq!(team_of(&query(&[("user_id", "42")])), Ok(Some(42)));
+        for bad in ["", "0", "-3", "4x", "99999999999"] {
+            assert_eq!(team_of(&query(&[("user_id", bad)])), Err(bad.to_owned()));
+        }
+    }
 
     /// A field unknown or hidden is left out, never `null`, and a run that
     /// is not a first solve says nothing of it.

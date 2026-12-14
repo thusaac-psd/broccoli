@@ -3204,6 +3204,47 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     };
     on_air_is_frozen("frozen").await;
 
+    // One team's runs alone, under the same freeze: ben's held run stays
+    // pending. A team that is no user id is refused.
+    let ben_runs = read_on_air(&app, &key, &format!("{base}/runs?user_id={ben_id}")).await;
+    assert_eq!(ben_runs.status, 200, "{}", ben_runs.text);
+    assert_eq!(ben_runs.body["held_back"], true, "{}", ben_runs.text);
+    assert_eq!(
+        feed(&ben_runs.body),
+        vec![
+            (s("icpc_air_ben"), s("B"), pending(), Value::Null),
+            (s("icpc_air_ben"), s("B"), s("judged"), json!("WrongAnswer")),
+        ],
+        "{}",
+        ben_runs.text
+    );
+    assert!(
+        ben_runs.body["runs"][0].get("judged_at_ms").is_none(),
+        "{}",
+        ben_runs.text
+    );
+    // Read at once after ben's, inside the shared answer's 2 s: the host
+    // keeps one answer per team, so ana's read never gets ben's runs.
+    let ana_runs = read_on_air(&app, &key, &format!("{base}/runs?user_id={ana_id}")).await;
+    assert_eq!(ana_runs.status, 200, "{}", ana_runs.text);
+    let names: Vec<String> = feed(&ana_runs.body).into_iter().map(|run| run.0).collect();
+    assert!(!names.is_empty(), "{}", ana_runs.text);
+    assert!(
+        names.iter().all(|name| name == "icpc_air_ana"),
+        "{}",
+        ana_runs.text
+    );
+    let ben_again = read_on_air(&app, &key, &format!("{base}/runs?user_id={ben_id}")).await;
+    assert_eq!(
+        feed(&ben_again.body),
+        feed(&ben_runs.body),
+        "{}",
+        ben_again.text
+    );
+    let bad = read_on_air(&app, &key, &format!("{base}/runs?user_id=ben")).await;
+    assert_eq!(bad.status, 400, "{}", bad.text);
+    assert_eq!(bad.body["code"], "icpc.BAD_TEAM", "{}", bad.text);
+
     // Organizers read the same feed judged; a contestant reads none.
     let res = app.get_with_token(&format!("{base}/runs"), &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);

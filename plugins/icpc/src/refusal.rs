@@ -12,6 +12,8 @@ broccoli_server_sdk::refusal_codes! {
         TriesHidden = "TRIES_HIDDEN",
         /// The run feed is shown to whoever may open a cell's tries.
         RunsHidden = "RUNS_HIDDEN",
+        /// The run feed's team parameter is not a user id.
+        BadTeam = "BAD_TEAM",
         /// The team or the problem a cell names is not on the board.
         NotOnBoard = "NOT_ON_BOARD",
         /// A ceremony write that is not one, or names no beat of its steps.

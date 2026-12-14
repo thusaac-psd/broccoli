@@ -46,6 +46,16 @@ export function contestClock(
   };
 }
 
+/** The contest's own length in whole seconds: its time, pauses taken out. */
+export function contestLength(contest: ScreenContest): number {
+  return Math.max(
+    0,
+    Math.round(
+      (Date.parse(contest.end_time) - Date.parse(contest.start_time)) / 1000,
+    ),
+  );
+}
+
 /** `h:mm:ss`, or `mm:ss` under an hour; whole seconds, rounded up. */
 export function formatClock(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));

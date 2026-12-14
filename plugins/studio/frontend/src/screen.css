@@ -481,6 +481,36 @@
   color: var(--bc-paper-3);
 }
 
+/* The team's timeline: one mark per run along the contest, the freeze
+   shaded from where the board holds results. 48 px, counted in TeamCard. */
+.bc-screen .tc .timeline {
+  height: 48px;
+  padding: 8px var(--bc-2);
+}
+.bc-screen .tc .timeline .track {
+  position: relative;
+  height: 32px;
+  background: var(--bc-ink-2);
+  border-radius: var(--bc-radius);
+  overflow: hidden;
+}
+.bc-screen .tc .timeline .frozen {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  background: var(--bc-pending);
+  opacity: 0.35;
+}
+.bc-screen .tc .timeline .mark {
+  position: absolute;
+  top: 4px;
+  width: 6px;
+  height: 24px;
+  margin: 0;
+  border-radius: 1px;
+}
+
 /* Problem stats: 1280 wide where the board stands. */
 .bc-screen .stats {
   left: var(--bc-safe-x);
