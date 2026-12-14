@@ -202,11 +202,10 @@ test.describe('director console', () => {
     await expect(page.getByTestId('studio-console')).not.toContainText(
       'LIVE RESULT LEAK',
     );
-    // The team search finds teams from the frozen board too.
-    await page.getByLabel('Focus on a team').fill('LIVE');
-    await expect(
-      page.getByRole('list', { name: 'Matching teams' }),
-    ).toHaveCount(0);
+    // The standings filter finds teams on the frozen board only.
+    await page.getByLabel('Filter teams').fill('LIVE');
+    await expect(page.getByTestId('standings')).not.toContainText('LIVE');
+    await expect(page.getByText('No team matches.')).toBeVisible();
   });
 
   test('Take readies the shot in preview, then puts it on air, in one order', async ({
@@ -234,37 +233,79 @@ test.describe('director console', () => {
     await expect(pane(page, 'program').locator('.board')).toBeVisible();
   });
 
-  test('a team card finds its team by school, and the search key keeps it', async ({
+  test('a team’s row readies its card, and the filter finds it by school', async ({
     page,
   }) => {
     const { state } = await open(page);
     await page.locator('[role="radio"][data-scene="team"]').click();
-    await expect(page.getByText('Pick a team: until then')).toBeVisible();
+    await expect(
+      page.getByText('Pick a team in the standings: until then'),
+    ).toBeVisible();
     await expect(pane(page, 'preview').locator('.board')).toBeVisible();
-    await page.getByRole('textbox', { name: /^Team/ }).fill('Zhejiang');
-    const found = page.getByRole('list', { name: 'Matching teams' });
-    // Teams of one school, best ranked first.
-    await expect(found.getByRole('button').first()).toContainText('今天也要AC');
+    // `/` goes to the filter; Enter readies the best-ranked match.
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('/');
+    await page.clock.runFor(10);
+    const filter = page.getByLabel('Filter teams');
+    await expect(filter).toBeFocused();
+    await filter.fill('Zhejiang');
+    const standings = page.getByTestId('standings');
+    await expect(standings.locator('tr[data-team]').first()).toContainText(
+      '今天也要AC',
+    );
     await page.keyboard.press('Enter');
     await expect(pane(page, 'preview').locator('.tc .name')).toHaveText(
       '今天也要AC',
     );
     await expect(pane(page, 'preview').locator('.tc img.photo')).toBeVisible();
-    // `/` searches the card's teams, not the board's.
-    await page.locator('body').click({ position: { x: 5, y: 5 } });
-    await page.keyboard.press('/');
-    await expect(
-      page.locator('[role="radio"][data-scene="team"]'),
-    ).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('textbox', { name: /^Team/ })).toBeFocused();
+    // Before Take, the director sees where the team stands.
+    await expect(page.getByTestId('team-brief')).toContainText('#4');
     await page.getByTestId('take').click();
     await expect(pane(page, 'program').locator('.tc .name')).toHaveText(
       '今天也要AC',
     );
-    expect(state.program).toEqual({
-      scene: 'team',
-      params: { team: 1003 },
+    expect(state.program).toEqual({ scene: 'team', params: { team: 1003 } });
+    await expect(standings.locator('tr[aria-current="true"]')).toContainText(
+      '今天也要AC',
+    );
+  });
+
+  test('a problem’s heading readies its stats, and a row’s board icon centres the board', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page
+      .getByRole('button', { name: 'Problem D stats to preview' })
+      .click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'stats', params: { problem: 'D' } });
+    const row = page.getByTestId('standings').locator('tr[data-team]').nth(5);
+    await row.hover();
+    await row.getByRole('button', { name: /^Board around/ }).click();
+    const team = Number(await row.getAttribute('data-team'));
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'board', params: { around: team } });
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('a run readies its team’s card; only a first solve’s own button readies the first-solve card', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
+    await page.getByRole('tab', { name: 'Runs' }).click();
+    const runs = page.getByRole('list', { name: 'Runs' });
+    await runs.getByRole('button', { name: 'Show 今天也要AC on C' }).click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'team', params: { team: 1003 } });
+    await runs.getByRole('button', { name: 'First solve' }).click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
   });
 
   test('problem stats mark a problem, and pressing it again clears the mark', async ({
@@ -343,6 +384,8 @@ test.describe('director console', () => {
     const list = page.getByRole('list', { name: 'Moments' });
     const first = list.getByRole('button').first();
     await expect(first).toContainText('今天也要AC solves C first');
+    // Each suggestion names the shot it readies.
+    await expect(first).toContainText('First solve');
     await first.click();
     await expect
       .poll(() => state.preview)
