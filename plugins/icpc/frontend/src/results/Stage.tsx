@@ -130,11 +130,9 @@ const MIN_NAME_SCALE = 0.6;
 export const MEDAL_STYLE: Record<
   Medal,
   {
-    /** The medal's face, lit from the top left. */
+    /** The medal's colour, used flat. */
     face: string;
-    /** Its milled rim, catching the light around the edge. */
-    rim: string;
-    /** The engraved number's colour. */
+    /** Type set on it. */
     ink: string;
     edge: string;
     line: string;
@@ -145,59 +143,39 @@ export const MEDAL_STYLE: Record<
   }
 > = {
   gold: {
-    face: 'radial-gradient(circle at 34% 28%, #FFF8DC 0%, #F7D366 30%, #D9A52C 62%, #9C6D12 100%)',
-    rim: 'conic-gradient(from 210deg, #FFF3C4, #B8860B, #FFE08A, #8A6212, #FFF3C4, #A87A16, #FFF3C4)',
-    ink: '#4A3205',
-    edge: 'border-l-[#E5B83B]',
-    line: 'bg-[#E5B83B]/70',
-    tag: 'bg-[#E5B83B]',
-    text: 'text-[#F2C94C]',
-    tint: 'bg-[#E5B83B]/[0.09]',
+    face: '#d4a72c',
+    ink: '#241a04',
+    edge: 'border-l-[#d4a72c]',
+    line: 'bg-[#d4a72c]',
+    tag: 'bg-[#d4a72c]',
+    text: 'text-[#d4a72c]',
+    tint: 'bg-[#d4a72c]/[0.08]',
   },
   silver: {
-    face: 'radial-gradient(circle at 34% 28%, #FFFFFF 0%, #E1E6EC 30%, #A9B3BF 62%, #6B7682 100%)',
-    rim: 'conic-gradient(from 210deg, #FFFFFF, #8D97A3, #EEF1F5, #66707C, #FFFFFF, #7F8995, #FFFFFF)',
-    ink: '#2E3640',
-    edge: 'border-l-[#C3CAD3]',
-    line: 'bg-[#C3CAD3]/60',
-    tag: 'bg-[#C3CAD3]',
-    text: 'text-[#D5DBE3]',
-    tint: 'bg-[#C3CAD3]/[0.07]',
+    face: '#b9c0c9',
+    ink: '#1b2027',
+    edge: 'border-l-[#b9c0c9]',
+    line: 'bg-[#b9c0c9]',
+    tag: 'bg-[#b9c0c9]',
+    text: 'text-[#b9c0c9]',
+    tint: 'bg-[#b9c0c9]/[0.07]',
   },
   bronze: {
-    face: 'radial-gradient(circle at 34% 28%, #FFE6CF 0%, #E9AC74 30%, #B5713A 62%, #7A4520 100%)',
-    rim: 'conic-gradient(from 210deg, #FFE0C2, #8A4F22, #F2B88A, #6B3A16, #FFE0C2, #9A5A2A, #FFE0C2)',
-    ink: '#3D210B',
-    edge: 'border-l-[#CD8A4E]',
-    line: 'bg-[#CD8A4E]/70',
-    tag: 'bg-[#CD8A4E]',
-    text: 'text-[#E3A270]',
-    tint: 'bg-[#CD8A4E]/[0.09]',
+    face: '#b87333',
+    ink: '#1f1004',
+    edge: 'border-l-[#b87333]',
+    line: 'bg-[#b87333]',
+    tag: 'bg-[#b87333]',
+    text: 'text-[#b87333]',
+    tint: 'bg-[#b87333]/[0.08]',
   },
 };
 
-/**
- * A medal as a struck disc: a milled rim around a domed face, the number
- * engraved in it. Sized by the element's font size.
- */
+/** A medal as a solid block in its colour, the place set in it. */
 export function medalDisc(medal: Medal): CSSProperties {
-  const { face, rim, ink } = MEDAL_STYLE[medal];
-  return {
-    background: `${face} padding-box, ${rim} border-box`,
-    border: '0.1em solid transparent',
-    color: ink,
-    textShadow: '0 0.05em 0 rgba(255, 255, 255, 0.55)',
-    boxShadow:
-      'inset 0 0 0 0.035em rgba(0, 0, 0, 0.22), inset 0 0.07em 0.08em rgba(255, 255, 255, 0.55), 0 0.08em 0.25em rgba(0, 0, 0, 0.5)',
-  };
+  const { face, ink } = MEDAL_STYLE[medal];
+  return { background: face, color: ink, borderRadius: '2px' };
 }
-
-/** Each medal's colour as a plain value, for borders and type. */
-const MEDAL_ACCENT: Record<Medal, string> = {
-  gold: '#E5B83B',
-  silver: '#C3CAD3',
-  bronze: '#CD8A4E',
-};
 
 export interface ShowControls {
   state: ShowState;
@@ -571,25 +549,22 @@ export function StageView({
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-[#0b0d12] text-white select-none"
+      className="icpc-stage relative h-full w-full overflow-hidden select-none"
       style={{ containerType: 'size' }}
     >
-      <div className="icpc-aurora pointer-events-none absolute inset-[-25%]" />
-      {/* Behind the board, so the final standings stay clear to read. */}
-      {finished && animate && <Confetti key="final" pieces={70} />}
       <div className="absolute inset-0 flex flex-col">
         <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
           <div className="min-w-0">
-            <p className="text-[clamp(9px,1.1cqw,16px)] font-semibold text-sky-300/80">
+            <p className="text-[clamp(12px,1.3cqw,24px)] text-[var(--icpc-paper-3)]">
               {finished
                 ? t('icpc.results.stage.final')
                 : t('icpc.results.stage.kicker')}
             </p>
-            <h1 className="truncate text-[clamp(14px,2.6cqw,44px)] font-bold leading-tight">
+            <h1 className="truncate text-[clamp(16px,2.6cqw,48px)] font-semibold leading-tight">
               {title}
             </h1>
           </div>
-          <div className="flex shrink-0 items-center gap-4 pb-1 text-[clamp(9px,1cqw,15px)] text-white/60">
+          <div className="flex shrink-0 items-center gap-[1.4cqw] pb-1 text-[clamp(12px,1.3cqw,24px)] text-[var(--icpc-paper-2)]">
             <Legend finished={finished} />
           </div>
         </header>
@@ -648,9 +623,12 @@ export function StageView({
           }
         />
 
-        <div className="h-[0.5cqh] w-full bg-white/5" aria-hidden="true">
+        <div
+          className="h-[0.4cqh] w-full bg-[var(--icpc-ink-3)]"
+          aria-hidden="true"
+        >
           <div
-            className="h-full bg-sky-400/70 transition-[width] duration-500"
+            className="h-full bg-[var(--icpc-paper-3)] transition-[width] duration-300"
             style={{ width: `${progress * 100}%` }}
           />
         </div>
@@ -796,10 +774,10 @@ export function Stage({
 }
 
 const LEGEND = [
-  ['bg-emerald-500', 'icpc.results.legend.solved'],
-  ['bg-emerald-300 ring-2 ring-emerald-100', 'icpc.results.legend.first'],
-  ['bg-red-500/80', 'icpc.results.legend.failed'],
-  ['bg-amber-400', 'icpc.results.legend.pending'],
+  ['bg-[var(--icpc-solved)]', 'icpc.results.legend.solved'],
+  ['bg-[var(--icpc-first)]', 'icpc.results.legend.first'],
+  ['bg-[var(--icpc-rejected)]', 'icpc.results.legend.failed'],
+  ['bg-[var(--icpc-pending)]', 'icpc.results.legend.pending'],
 ] as const;
 
 function Legend({ finished }: { finished: boolean }) {
@@ -808,8 +786,13 @@ function Legend({ finished }: { finished: boolean }) {
     <>
       {/* Nothing is pending on the final board. */}
       {(finished ? LEGEND.slice(0, 3) : LEGEND).map(([swatch, label]) => (
-        <span key={label} className="flex items-center gap-1.5">
-          <span className={cn('inline-block h-3 w-3 rounded-sm', swatch)} />
+        <span key={label} className="flex items-center gap-[0.4em]">
+          <span
+            className={cn(
+              'inline-block h-[0.8em] w-[0.8em] rounded-[2px]',
+              swatch,
+            )}
+          />
           {t(label)}
         </span>
       ))}
@@ -844,9 +827,9 @@ interface BoardViewProps {
 }
 
 const COLOUR_FADES =
-  'background-color 500ms ease, box-shadow 500ms ease, border-color 600ms ease';
+  'background-color 300ms ease-out, border-color 300ms ease-out';
 const LIFT_FADES =
-  'background-color 280ms ease-out, box-shadow 450ms ease-out, border-color 600ms ease';
+  'background-color 200ms ease-out, border-color 300ms ease-out';
 
 /**
  * A row's transitions: its move, and its colours' fades on a press. A
@@ -972,7 +955,7 @@ function BoardView({
   const columns: CSSProperties = {
     gridTemplateColumns: `${em(3.4)} minmax(${em(10)}, 1fr) ${em(3.2)} ${em(4.4)} repeat(${problems}, minmax(${em(2.2)}, ${em(3.3)}))`,
   };
-  const label: CSSProperties = { fontSize: Math.max(8, fontSize * 0.6) };
+  const label: CSSProperties = { fontSize: Math.max(12, fontSize * 0.7) };
   const ease = EASE;
   // The result lands first, then the team climbs.
   const landMs = LAND_MS / speed;
@@ -983,7 +966,7 @@ function BoardView({
     // Isolated, so a climbing row never rises above the award card.
     <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3cqw]">
       <div
-        className="grid items-end gap-x-[0.35em] border-b border-l-[0.3em] border-white/10 border-l-transparent px-1 pb-2 font-semibold text-white/50"
+        className="grid items-end gap-x-[0.35em] border-b-2 border-l-[0.3em] border-b-[var(--icpc-rule)] border-l-transparent px-1 pb-2 text-[var(--icpc-paper-3)]"
         // The rows' type size and padding, so its columns are theirs to
         // the pixel; the labels shrink inside them.
         style={{ ...columns, fontSize }}
@@ -1013,14 +996,14 @@ function BoardView({
             transition: glide ? `transform ${panMs}ms ${ease}` : 'none',
             // Stripes belong to the places, not the teams: rows slide over
             // them.
-            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.028) 0 ${rowHeight}px, transparent ${rowHeight}px ${2 * rowHeight}px)`,
+            backgroundImage: `repeating-linear-gradient(to bottom, var(--icpc-ink) 0 ${rowHeight}px, var(--icpc-ink-2) ${rowHeight}px ${2 * rowHeight}px)`,
           }}
         >
           {/* The cursor is a place, not a team: a climbing team leaves the
               band and the next one slides into it, so the band never jumps. */}
           {cursor !== null && (
             <div
-              className="pointer-events-none absolute inset-x-0 border-l-[0.3em] border-l-sky-400 bg-sky-400/[0.16]"
+              className="pointer-events-none absolute inset-x-0 border-l-[0.3em] border-l-[var(--icpc-paper)] bg-[var(--icpc-ink-3)]"
               style={{
                 height: rowHeight,
                 transform: `translate3d(0, ${cursor * rowHeight}px, 0)`,
@@ -1043,7 +1026,7 @@ function BoardView({
                 className={cn(
                   // Over the rows, so a row sliding past or the band
                   // never hides the line; under the climbing team only.
-                  'pointer-events-none absolute inset-x-0 z-10 h-[2px]',
+                  'pointer-events-none absolute inset-x-0 z-10 h-[3px]',
                   MEDAL_STYLE[tier].line,
                 )}
                 style={{ top: places * rowHeight - 1, fontSize }}
@@ -1053,7 +1036,7 @@ function BoardView({
                   className={cn(
                     // In the rank column's margin, clear of the ranks and names above
                     // and below it.
-                    'absolute left-[0.15em] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full px-[0.6em] py-[0.12em] text-[0.55em] font-bold leading-tight text-[#1a1408] shadow-[0_0.1em_0.4em_rgba(0,0,0,0.5)]',
+                    'absolute left-[0.15em] top-1/2 -translate-y-1/2 whitespace-nowrap rounded-[2px] px-[0.5em] py-[0.1em] text-[max(12px,0.6em)] font-semibold leading-tight text-[var(--icpc-ink)]',
                     MEDAL_STYLE[tier].tag,
                   )}
                 >
@@ -1104,13 +1087,13 @@ function BoardView({
         {/* Soft edges where rows run on past the screen: painted over the
             board rather than masking it, so moving rows stay cheap. */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[0.6em] bg-gradient-to-b from-[#0b0d12] to-transparent transition-opacity duration-300"
-          style={{ fontSize, opacity: top > 0 ? 1 : 0 }}
+          className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] bg-[var(--icpc-rule)] transition-opacity duration-300"
+          style={{ opacity: top > 0 ? 1 : 0 }}
           aria-hidden="true"
         />
         <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-[#0b0d12] to-transparent transition-opacity duration-300"
-          style={{ height: rowHeight, opacity: top < maxTop ? 1 : 0 }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 h-[2px] bg-[var(--icpc-rule)] transition-opacity duration-300"
+          style={{ opacity: top < maxTop ? 1 : 0 }}
           aria-hidden="true"
         />
       </div>
@@ -1124,7 +1107,7 @@ function BoardView({
         {caption && (
           <div
             style={{ animationDelay: `${landMs + climbMs / 2}ms` }}
-            className="icpc-rise max-w-[90cqw] truncate rounded-[0.5em] bg-emerald-950/95 px-[1em] py-[0.4em] text-[clamp(13px,2cqw,34px)] font-semibold text-emerald-50 shadow-2xl ring-1 ring-emerald-400/40"
+            className="icpc-rise max-w-[90cqw] truncate rounded-[2px] border-l-[0.3em] border-l-[var(--icpc-solved)] bg-[var(--icpc-ink-3)] px-[1em] py-[0.4em] text-[clamp(14px,2cqw,36px)] text-[var(--icpc-paper)]"
           >
             {caption}
           </div>
@@ -1183,17 +1166,14 @@ const Row = memo(function Row({
   rankDelay,
 }: RowProps) {
   const { t } = useTranslation();
-  const solved =
-    resolvedProblem !== null && (cells[resolvedProblem]?.solved ?? false);
   return (
     <div
       className={cn(
-        'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1 transition-colors duration-300',
+        'absolute inset-x-0 grid items-center gap-x-[0.35em] border-l-[0.3em] border-l-transparent px-1',
         medal && MEDAL_STYLE[medal].edge,
         medal && !lifting && MEDAL_STYLE[medal].tint,
         settling && 'icpc-settle',
-        lifting &&
-          'z-20 bg-[#10283a] shadow-[0_0_0_1px_rgba(56,189,248,0.45),0_0.3em_1.2em_rgba(56,189,248,0.25)]',
+        lifting && 'z-20 border-l-[var(--icpc-paper)] bg-[var(--icpc-ink-3)]',
       )}
       style={{
         ...columns,
@@ -1208,27 +1188,11 @@ const Row = memo(function Row({
         transition: rowTransitions(transition, fade, lifting),
       }}
     >
-      {resolvedKey !== null && (
-        <span
-          className="pointer-events-none absolute inset-0 overflow-hidden"
-          aria-hidden="true"
-        >
-          <span
-            key={resolvedKey}
-            className={cn(
-              'icpc-sweep absolute inset-y-0 w-[40%]',
-              solved
-                ? 'bg-gradient-to-r from-transparent via-emerald-300/25 to-transparent'
-                : 'bg-gradient-to-r from-transparent via-red-400/15 to-transparent',
-            )}
-          />
-        </span>
-      )}
       <span className="flex justify-center">
         {medal ? (
           <span
             className={cn(
-              'flex aspect-square h-[1.7em] items-center justify-center rounded-full font-extrabold',
+              'flex h-[1.5em] min-w-[1.7em] items-center justify-center px-[0.2em] font-semibold',
               settling && 'icpc-medal-in',
             )}
             style={medalDisc(medal)}
@@ -1238,9 +1202,10 @@ const Row = memo(function Row({
         ) : (
           <span
             className={cn(
-              'font-mono tabular-nums transition-colors duration-500',
-              final ? 'font-semibold text-white' : 'text-white/55',
-              settling && 'icpc-rank-in',
+              'transition-colors duration-300',
+              final
+                ? 'font-semibold text-[var(--icpc-paper)]'
+                : 'text-[var(--icpc-paper-3)]',
             )}
           >
             <Rolling value={rank} roll={fade} delay={rankDelay} />
@@ -1254,7 +1219,7 @@ const Row = memo(function Row({
           // settles; a medal team's card names its first solves instead.
           <span
             className={cn(
-              'flex aspect-square h-[1.15em] shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950',
+              'flex aspect-square h-[1.15em] shrink-0 items-center justify-center rounded-[2px] bg-[var(--icpc-first)] text-[var(--icpc-first-ink)]',
               settling && 'icpc-badge-in',
             )}
           >
@@ -1263,17 +1228,16 @@ const Row = memo(function Row({
           </span>
         )}
       </span>
-      <span className="text-center font-mono text-[1.1em] font-bold tabular-nums">
+      <span className="text-center text-[1.1em] font-semibold">
         <Rolling value={score.solved} roll={fade} />
       </span>
-      <span className="text-center font-mono tabular-nums text-white/60">
+      <span className="text-center text-[var(--icpc-paper-2)]">
         <Rolling value={score.penalty} roll={fade} />
       </span>
       {cells.map((cell, i) => (
         <Cell
           key={i}
           cell={cell}
-          glow={settling && (cell?.first_solve ?? false)}
           armed={armedProblem === i}
           flashKey={resolvedProblem === i ? resolvedKey : null}
         />
@@ -1362,68 +1326,45 @@ function RowName({
     }
   }, [name, fontSize]);
   return (
-    <span ref={box} className="min-w-0 truncate font-semibold" title={username}>
+    <span ref={box} className="min-w-0 truncate" title={username}>
       {name}
     </span>
   );
 }
 
-/** Where each spark of a solve flies, in ems from the cell's centre. */
-const SPARKS = Array.from({ length: 10 }, (_, i) => {
-  const angle = (i / 10) * Math.PI * 2 + 0.3;
-  const reach = 1.6 + (i % 3) * 0.45;
-  return {
-    '--dx': `${(Math.cos(angle) * reach).toFixed(2)}em`,
-    '--dy': `${(Math.sin(angle) * reach).toFixed(2)}em`,
-  } as CSSProperties;
-});
-
+/**
+ * A problem's result in a team's row. Flat, in the verdict's colour; a
+ * result that lands on this press lights once (`flashKey`).
+ */
 function Cell({
   cell,
-  glow,
   armed,
   flashKey,
 }: {
   cell: ProblemCell | null;
-  /** A first solve whose team's place just settled. */
-  glow: boolean;
   armed: boolean;
   flashKey: number | null;
 }) {
   const base =
-    'relative flex h-[82%] flex-col items-center justify-center rounded-[0.3em] font-mono leading-none tabular-nums';
+    'relative flex h-[82%] flex-col items-center justify-center rounded-[2px] leading-none';
   if (!cell) return <span className={cn(base, 'bg-white/[0.03]')} />;
+  const flash = flashKey !== null && 'icpc-flash';
   if (cell.solved) {
     return (
       <span
         key={flashKey ?? 'solved'}
         className={cn(
           base,
-          flashKey !== null && 'icpc-flip',
-          glow && 'icpc-first-glow',
+          flash,
           cell.first_solve
-            ? 'bg-gradient-to-br from-emerald-200 to-emerald-400 text-emerald-950 ring-2 ring-emerald-100'
-            : 'bg-gradient-to-br from-emerald-400 to-emerald-600 text-emerald-950',
+            ? 'bg-[var(--icpc-first)] text-[var(--icpc-first-ink)]'
+            : 'bg-[var(--icpc-solved)] text-[var(--icpc-paper)]',
         )}
       >
-        <span className="text-[0.85em] font-bold">
+        <span className="text-[0.85em] font-semibold">
           {cell.attempts > 0 ? `+${cell.attempts}` : '+'}
         </span>
-        <span className="mt-[0.15em] text-[0.6em] opacity-80">{cell.time}</span>
-        {flashKey !== null && (
-          <span
-            className="pointer-events-none absolute inset-0"
-            aria-hidden="true"
-          >
-            {SPARKS.map((style, i) => (
-              <span
-                key={i}
-                className="icpc-spark absolute left-1/2 top-1/2 h-[0.32em] w-[0.32em] rounded-full bg-emerald-200"
-                style={style}
-              />
-            ))}
-          </span>
-        )}
+        <span className="mt-[0.15em] text-[0.65em]">{cell.time}</span>
       </span>
     );
   }
@@ -1432,13 +1373,12 @@ function Cell({
       <span
         className={cn(
           base,
-          'overflow-hidden bg-amber-400 text-amber-950',
-          // One animation each: picked, the cell pulses instead of glinting.
-          armed ? 'icpc-armed ring-[0.15em] ring-white' : 'icpc-pending',
+          'bg-[var(--icpc-pending)] text-[var(--icpc-paper)]',
+          armed && 'icpc-armed',
         )}
       >
-        <span className="text-[0.9em] font-bold">?</span>
-        <span className="mt-[0.15em] text-[0.55em] opacity-80">
+        <span className="text-[0.9em] font-semibold">?</span>
+        <span className="mt-[0.15em] text-[0.65em]">
           {cell.attempts > 0 ? `-${cell.attempts} ` : ''}({cell.pending})
         </span>
       </span>
@@ -1449,85 +1389,12 @@ function Cell({
       key={flashKey ?? 'failed'}
       className={cn(
         base,
-        flashKey !== null && 'icpc-shake',
-        'bg-gradient-to-br from-red-500 to-red-700 text-white',
+        flash,
+        'bg-[var(--icpc-rejected)] text-[var(--icpc-paper)]',
       )}
     >
-      <span className="text-[0.85em] font-bold">-{cell.attempts}</span>
+      <span className="text-[0.85em] font-semibold">-{cell.attempts}</span>
     </span>
-  );
-}
-
-/** A deterministic scatter in [0, 1): the same confetti every time. */
-const scatter = (n: number) => {
-  const x = Math.sin(n * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
-};
-
-/** Foil, mostly gold: the medals' metals, not a party's colours. */
-const FOILS = [
-  'linear-gradient(135deg, #FFF6D5, #E5B83B 45%, #9C6D12)',
-  'linear-gradient(135deg, #FFF6D5, #F2C94C 50%, #B8860B)',
-  'linear-gradient(135deg, #FFF3C4, #D9A52C 55%, #8A6212)',
-  'linear-gradient(135deg, #FFFFFF, #E9DFC6 50%, #B8A27A)',
-  'linear-gradient(135deg, #FFFFFF, #D5DBE3 50%, #8D97A3)',
-];
-
-/**
- * Gold foil drifting down once over the stage, for the moments that earn
- * it: each flake sways as it falls and turns over, catching the light.
- */
-function Confetti({ pieces }: { pieces: number }) {
-  const items = useMemo(
-    () =>
-      Array.from({ length: pieces }, (_, i) => {
-        const size = 0.45 + scatter(i + 501) * 0.5;
-        return {
-          fall: {
-            left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
-            '--delay': `${(scatter(i + 101) * 1.4).toFixed(2)}s`,
-            '--dur': `${(3.6 + scatter(i + 201) * 2.6).toFixed(2)}s`,
-            '--drift': `${((scatter(i + 301) - 0.5) * 10).toFixed(1)}cqw`,
-          },
-          sway: {
-            '--sway': `${(0.6 + scatter(i + 601) * 1.6).toFixed(2)}cqw`,
-            animationDuration: `${(1.4 + scatter(i + 701) * 1.4).toFixed(2)}s`,
-            animationDelay: `${(-scatter(i + 801) * 2).toFixed(2)}s`,
-          },
-          flake: {
-            width: `${size.toFixed(2)}cqw`,
-            height: `${(size * (scatter(i + 901) < 0.6 ? 1.7 : 1)).toFixed(2)}cqw`,
-            background: FOILS[Math.floor(scatter(i + 401) * FOILS.length)],
-            animationDuration: `${(0.7 + scatter(i + 1001) * 1.1).toFixed(2)}s`,
-            animationDelay: `${(-scatter(i + 1101) * 1.5).toFixed(2)}s`,
-          },
-        };
-      }),
-    [pieces],
-  );
-  return (
-    <div
-      className="icpc-confetti pointer-events-none absolute inset-0 overflow-hidden"
-      aria-hidden="true"
-    >
-      {items.map(({ fall, sway, flake }, i) => (
-        <span
-          key={i}
-          className="icpc-confetti-piece absolute top-[-4cqh]"
-          style={fall as CSSProperties}
-        >
-          <span
-            className="icpc-confetti-sway block"
-            style={sway as CSSProperties}
-          >
-            <span
-              className="icpc-confetti-flake block rounded-[0.08cqw] shadow-[0_0_0.4cqw_rgba(255,224,138,0.35)]"
-              style={flake as CSSProperties}
-            />
-          </span>
-        </span>
-      ))}
-    </div>
   );
 }
 
@@ -1564,7 +1431,7 @@ function AwardCard({
         ? t(`icpc.results.award.${medal}`)
         : t('icpc.results.award.firstSolve');
   const champion = rank === 1;
-  const accent = medal ? MEDAL_ACCENT[medal] : '#34D399';
+  const accent = medal ? MEDAL_STYLE[medal].face : 'var(--icpc-first)';
   const line = (delay: number): CSSProperties => ({
     animationDelay: `${delay}ms`,
   });
@@ -1574,7 +1441,7 @@ function AwardCard({
     // camera keeps the team low on the screen, so its row stays in view.
     <div
       className={cn(
-        'absolute inset-0 z-[5] bg-gradient-to-b from-black/90 via-black/60 to-black/20',
+        'absolute inset-0 z-[5] bg-[var(--icpc-scrim)]',
         leaving ? 'icpc-award-out' : 'icpc-dim-in',
       )}
       aria-hidden={leaving || undefined}
@@ -1582,32 +1449,21 @@ function AwardCard({
         if (leaving && event.target === event.currentTarget) onGone();
       }}
     >
-      {/* Kept for the champion, so the last award is the biggest. */}
-      {champion && <Confetti pieces={110} />}
       <div
         className={cn(
           // The wipe is the entrance only: leaving, the bar fades whole.
           !leaving && 'icpc-award',
-          'absolute inset-x-0 top-[15cqh] z-[6] flex flex-wrap items-center gap-x-[3cqw] gap-y-[2cqh] overflow-hidden bg-[#0d1016] py-[3.4cqh] pl-[5cqw] pr-[4cqw] shadow-[0_2cqh_8cqh_rgba(0,0,0,0.55)]',
+          'absolute inset-x-0 top-[15cqh] z-[6] flex flex-wrap items-center gap-x-[3cqw] gap-y-[2cqh] overflow-hidden bg-[var(--icpc-ink)] py-[3.4cqh] pl-[5cqw] pr-[4cqw]',
           champion && 'py-[4.6cqh]',
         )}
-        style={{
-          borderLeft: `1.1cqw solid ${accent}`,
-          backgroundImage: `linear-gradient(90deg, ${accent}26, transparent 45%)`,
-        }}
+        style={{ borderLeft: `1.1cqw solid ${accent}` }}
       >
-        {/* The light catches the band once as it lands. */}
-        <span
-          className="icpc-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 -skew-x-12 bg-gradient-to-r from-transparent via-white/[0.09] to-transparent"
-          style={{ animationDelay: '450ms' }}
-          aria-hidden="true"
-        />
         <span
           className={cn(
-            'icpc-medal-in relative flex aspect-square shrink-0 items-center justify-center overflow-hidden rounded-full font-black',
-            champion ? 'h-[22cqh] text-[8cqh]' : 'h-[16cqh] text-[6.4cqh]',
+            'icpc-medal-in relative flex aspect-square shrink-0 items-center justify-center overflow-hidden font-semibold',
+            champion ? 'h-[22cqh] text-[11cqh]' : 'h-[16cqh] text-[8cqh]',
             !medal &&
-              'bg-gradient-to-br from-emerald-100 to-emerald-400 text-emerald-950 shadow-[0_1cqh_4cqh_rgba(0,0,0,0.5)]',
+              'rounded-[2px] bg-[var(--icpc-first)] text-[var(--icpc-first-ink)]',
           )}
           style={{
             ...(medal ? medalDisc(medal) : null),
@@ -1615,17 +1471,17 @@ function AwardCard({
           }}
           aria-hidden="true"
         >
-          {champion ? <Trophy /> : medal ? rank : <Bolt />}
+          {medal || champion ? rank : <Bolt />}
         </span>
         <div className="flex min-w-0 flex-1 basis-[40cqw] flex-col gap-[0.6cqh] text-left">
           <p
             className={cn(
-              'icpc-line-in font-black',
+              'icpc-line-in font-semibold',
               champion
-                ? 'icpc-shimmer text-[clamp(18px,2.6cqw,48px)]'
-                : 'text-[clamp(14px,1.9cqw,34px)]',
+                ? 'text-[clamp(18px,2.6cqw,48px)]'
+                : 'text-[clamp(14px,2cqw,36px)]',
             )}
-            style={{ ...line(320), color: champion ? undefined : accent }}
+            style={{ ...line(320), color: accent }}
           >
             {heading}
           </p>
@@ -1635,7 +1491,7 @@ function AwardCard({
         </div>
         {/* The citation as figures, each under its own label. */}
         <dl
-          className="icpc-line-in flex shrink-0 items-stretch gap-[2.4cqw] border-l border-white/15 pl-[2.6cqw]"
+          className="icpc-line-in flex shrink-0 items-stretch gap-[2.4cqw] border-l-2 border-[var(--icpc-rule)] pl-[2.6cqw]"
           style={line(480)}
         >
           <Stat label={t('icpc.results.award.stat.rank')} value={rank} />
@@ -1649,14 +1505,14 @@ function AwardCard({
           />
           {firsts.length > 0 && (
             <div className="flex flex-col justify-between gap-[0.8cqh]">
-              <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold text-emerald-300/80">
+              <dt className="text-[clamp(12px,1.3cqw,24px)] text-[var(--icpc-paper-3)]">
                 {t('icpc.results.award.stat.first')}
               </dt>
               <dd className="flex gap-[0.5cqw]" aria-label={list(firsts)}>
                 {firsts.map((label) => (
                   <span
                     key={label}
-                    className="flex h-[5.2cqh] min-w-[5.2cqh] items-center justify-center rounded-[0.8cqh] bg-emerald-300 px-[0.6cqw] text-[clamp(14px,1.9cqw,34px)] font-black text-emerald-950"
+                    className="flex h-[5.2cqh] min-w-[5.2cqh] items-center justify-center rounded-[2px] bg-[var(--icpc-first)] px-[0.6cqw] text-[clamp(14px,2cqw,36px)] font-semibold text-[var(--icpc-first-ink)]"
                     aria-hidden="true"
                   >
                     {label}
@@ -1675,10 +1531,10 @@ function AwardCard({
 function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex flex-col justify-between gap-[0.8cqh]">
-      <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold text-white/50">
+      <dt className="text-[clamp(12px,1.3cqw,24px)] text-[var(--icpc-paper-3)]">
         {label}
       </dt>
-      <dd className="text-[clamp(18px,3.2cqw,58px)] font-bold leading-none tabular-nums text-white">
+      <dd className="text-[clamp(18px,3.2cqw,58px)] font-semibold leading-none text-[var(--icpc-paper)]">
         {value}
       </dd>
     </div>
@@ -1719,7 +1575,7 @@ function FitName({ name, big }: { name: string; big: boolean }) {
     <h2
       ref={box}
       className={cn(
-        'relative w-full font-black leading-[1.1] [overflow-wrap:anywhere] [text-wrap:balance]',
+        'relative w-full font-semibold leading-[1.1] [overflow-wrap:anywhere] [text-wrap:balance]',
         big
           ? 'text-[calc(clamp(32px,6.2cqw,110px)*var(--fit,1))]'
           : 'text-[calc(clamp(28px,5cqw,90px)*var(--fit,1))]',
@@ -1740,20 +1596,6 @@ function Bolt() {
       aria-hidden="true"
     >
       <path d="M13.5 2 4 14h6.5L9.5 22 20 9.5h-6.6L13.5 2Z" />
-    </svg>
-  );
-}
-
-/** The champion's cup, drawn in the medal's own colour. */
-function Trophy() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="h-[58%] w-[58%]"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M7 3h10v2h3v2.5A4.5 4.5 0 0 1 16.3 12a5.5 5.5 0 0 1-3.3 2.9V17h2.5a1.5 1.5 0 0 1 1.5 1.5V21H7v-2.5A1.5 1.5 0 0 1 8.5 17H11v-2.1A5.5 5.5 0 0 1 7.7 12 4.5 4.5 0 0 1 4 7.5V5h3V3Zm10 4v3.2A2.5 2.5 0 0 0 18 7.5V7h-1ZM6 7v.5a2.5 2.5 0 0 0 1 2.7V7H6Z" />
     </svg>
   );
 }
