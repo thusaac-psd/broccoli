@@ -292,6 +292,76 @@ async fn an_on_air_source_in_trouble_alerts_until_it_recovers_or_is_forgotten() 
     assert_eq!(alert(&app, &admin, "broadcast_silent").await, None);
 }
 
+/// A contest's stream is watched as one: nobody streaming yet and a backup
+/// taking over stay quiet; a stream that drops with nothing in its place
+/// alerts after 30 seconds, until any source streams again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_contests_stream_alerts_only_when_it_drops_with_nothing_in_its_place() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bs_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let send = |source: &'static str, streaming: Option<bool>| {
+        let mut body = json!({ "source": source, "kind": "encoder" });
+        if let Some(streaming) = streaming {
+            body["streaming"] = json!(streaming);
+        }
+        let app = &app;
+        let key = &key;
+        async move {
+            let res = report(app, contest, Some(key), &body).await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+    };
+    // Moves every report of streaming `secs` seconds into the past.
+    let age = |secs: u32| {
+        let app = &app;
+        async move {
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE broadcast_source SET last_streamed_at = \
+                     last_streamed_at - interval '{secs} seconds' WHERE contest_id = {contest}"
+                ))
+                .await
+                .unwrap();
+        }
+    };
+    let off = || alert(&app, &admin, "broadcast_not_streaming");
+
+    // Nobody has streamed yet: main and backup both off, no alert.
+    send("main@obs", Some(false)).await;
+    send("backup@obs", Some(false)).await;
+    assert_eq!(off().await, None);
+
+    // Main streams, backup stands by: no alert however long.
+    send("main@obs", Some(true)).await;
+    send("backup@obs", Some(false)).await;
+    assert_eq!(off().await, None);
+
+    // Main fails and backup takes over: still no alert.
+    age(60).await;
+    send("main@obs", Some(false)).await;
+    send("backup@obs", Some(true)).await;
+    assert_eq!(off().await, None);
+
+    // Backup drops too, nothing in its place: quiet for 30 seconds, then
+    // an alert naming the contest.
+    send("backup@obs", Some(false)).await;
+    age(29).await;
+    assert_eq!(off().await, None);
+    age(2).await;
+    let alert = off().await.expect("not streaming");
+    assert_eq!(alert["severity"], "warning");
+    assert_eq!(alert["count"], 1);
+    assert_eq!(alert["contest_id"], contest);
+
+    // Any source streaming again clears it.
+    send("main@obs", Some(true)).await;
+    assert_eq!(off().await, None);
+}
+
 /// A contest's sources are watched only from half an hour before its start
 /// until its end.
 #[tokio::test(flavor = "multi_thread")]

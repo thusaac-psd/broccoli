@@ -28,6 +28,9 @@ interface Beat {
   showVersion: number | null;
   /** How old its contest data is, or null before the first read. */
   dataAgeMs: () => number | null;
+  /** For the dock: whether OBS is sending the stream, or null when it
+      cannot tell. Operations is alerted when it stays off in a contest. */
+  streaming?: boolean | null;
 }
 
 /**
@@ -55,6 +58,7 @@ export function useHeartbeat(beat: Beat) {
           show_version: now.showVersion ?? undefined,
           data_age_ms: now.dataAgeMs() ?? undefined,
           release: RELEASE,
+          streaming: now.streaming ?? undefined,
         };
         try {
           await apiFetch(`${base}/contests/${contestId}/broadcast/heartbeat`, {

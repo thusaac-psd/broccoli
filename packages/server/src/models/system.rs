@@ -349,6 +349,8 @@ pub enum AlertKind {
     /// `count` broadcast sources that go on air show data well behind the
     /// feed.
     BroadcastBehind,
+    /// `count` contests whose stream went off with no source sending it.
+    BroadcastNotStreaming,
 }
 
 /// Who an alert is for: what a staff member's permissions answer for, and
@@ -396,7 +398,8 @@ impl AlertKind {
             | Self::ContestantsDisconnected
             | Self::TechnicalReports
             | Self::BroadcastSilent
-            | Self::BroadcastBehind => AlertTopic::System,
+            | Self::BroadcastBehind
+            | Self::BroadcastNotStreaming => AlertTopic::System,
         }
     }
 }

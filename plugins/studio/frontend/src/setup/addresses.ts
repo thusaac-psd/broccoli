@@ -37,13 +37,18 @@ export function mcAddress(
   return `${origin}/screen/contests/${contestId}/mc#${fragment.toString()}`;
 }
 
-/** The dock OBS shows beside its scenes, with the overlays' key. */
+/**
+ * The dock OBS shows beside its scenes, with the overlays' key. Each OBS
+ * has its own `source`: a dock judges its own reach by it, and says whether
+ * its OBS is streaming under it.
+ */
 export function dockAddress(
   origin: string,
   contestId: number,
   key: string,
+  source: string,
 ): string {
-  const fragment = new URLSearchParams({ key, source: 'dock@obs-main' });
+  const fragment = new URLSearchParams({ key, source });
   return `${origin}/screen/contests/${contestId}/dock#${fragment.toString()}`;
 }
 
@@ -57,6 +62,9 @@ export const OVERLAY_SOURCES = [
   'program@obs-main',
   'program@obs-backup',
 ] as const;
+
+/** The docks of the same OBS machines, in the same order. */
+export const DOCK_SOURCES = ['dock@obs-main', 'dock@obs-backup'] as const;
 
 /**
  * The check card's own source name: never an overlay's, so a live check card

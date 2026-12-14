@@ -282,6 +282,14 @@ test.describe('OBS dock', () => {
     ]);
     await signIn(page);
     await expect(page.getByText('Not streaming')).toBeVisible();
+    // Off says so, for Operations to alert on in a contest.
+    await page.clock.runFor(3_000);
+    await expect
+      .poll(
+        () =>
+          posted.findLast((p) => p.url.endsWith('/broadcast/heartbeat'))?.body,
+      )
+      .toMatchObject({ streaming: false });
 
     obs.stream = { ...obs.stream, outputActive: true };
     await page.clock.runFor(6_000);
@@ -296,11 +304,19 @@ test.describe('OBS dock', () => {
         kind: 'dock',
         source: 'dock@obs-main',
         showing: 'stream live 6000 kbps',
+        streaming: true,
       });
 
     obs.stream = { ...obs.stream, outputReconnecting: true };
     await page.clock.runFor(2_000);
     await expect(page.getByText('Reconnecting')).toBeVisible();
+    await page.clock.runFor(3_000);
+    await expect
+      .poll(
+        () =>
+          posted.findLast((p) => p.url.endsWith('/broadcast/heartbeat'))?.body,
+      )
+      .toMatchObject({ streaming: false });
     await page.clock.runFor(6_000);
     await expect
       .poll(() =>

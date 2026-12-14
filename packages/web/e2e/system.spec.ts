@@ -165,6 +165,13 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
             count: 1,
             contest_id: 1,
           },
+          {
+            kind: 'broadcast_not_streaming',
+            topic: 'system',
+            severity: 'warning',
+            count: 1,
+            contest_id: 1,
+          },
         ],
       },
     }),
@@ -230,7 +237,11 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
   );
   await page.goto('/admin/system');
   await expect(page.getByText('1 on-air overlay has gone quiet')).toBeVisible();
-  await page.getByRole('link', { name: 'View broadcast sources' }).click();
+  await expect(page.getByText('1 stream is off')).toBeVisible();
+  await page
+    .getByRole('link', { name: 'View broadcast sources' })
+    .first()
+    .click();
   await expect(page).toHaveURL(/tab=broadcast/);
   await expect(page.getByRole('tab', { name: /Broadcast/ })).toHaveAttribute(
     'aria-selected',

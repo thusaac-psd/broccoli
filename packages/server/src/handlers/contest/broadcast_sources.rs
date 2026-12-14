@@ -166,6 +166,7 @@ pub async fn report_broadcast_heartbeat(
         address: Set(client.addr),
         first_seen_at: Set(now),
         last_seen_at: Set(now),
+        last_streamed_at: Set((payload.streaming == Some(true)).then_some(now)),
         ..Default::default()
     };
     broadcast_source::Entity::insert(row)
@@ -184,6 +185,13 @@ pub async fn report_broadcast_heartbeat(
                 broadcast_source::Column::Address,
                 broadcast_source::Column::LastSeenAt,
             ])
+            // Only a report that it is sending moves when it last streamed.
+            .value(
+                broadcast_source::Column::LastStreamedAt,
+                sea_query::Expr::cust(
+                    "COALESCE(excluded.last_streamed_at, broadcast_source.last_streamed_at)",
+                ),
+            )
             .to_owned(),
         )
         .exec_without_returning(&state.db)

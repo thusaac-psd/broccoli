@@ -188,6 +188,13 @@ test.describe('broadcast setup', () => {
     await expect(
       dialog.getByRole('textbox', { name: 'Check card address' }),
     ).toHaveValue(/#key=bk_obs_e2e&source=check%40obs-main&check$/);
+    // Each OBS has its own dock, which reports under its own name.
+    await expect(
+      dialog.getByRole('textbox', { name: 'OBS dock address (main OBS)' }),
+    ).toHaveValue(/\/dock#key=bk_obs_e2e&source=dock%40obs-main$/);
+    await expect(
+      dialog.getByRole('textbox', { name: 'OBS dock address (backup OBS)' }),
+    ).toHaveValue(/\/dock#key=bk_obs_e2e&source=dock%40obs-backup$/);
     // An OBS key never opens the MC's page: that is a desk key's.
     await expect(
       dialog.getByRole('textbox', { name: 'MC tablet' }),

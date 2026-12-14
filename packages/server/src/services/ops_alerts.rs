@@ -231,6 +231,12 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
             on_air.behind,
             on_air.behind_contest,
         ),
+        (
+            K::BroadcastNotStreaming,
+            Warning,
+            on_air.not_streaming,
+            on_air.not_streaming_contest,
+        ),
     ] {
         if count > 0 {
             alerts.push(OpsAlert {
@@ -619,6 +625,8 @@ mod tests {
                 silent_contest: Some(7),
                 behind: 1,
                 behind_contest: None,
+                not_streaming: 1,
+                not_streaming_contest: Some(7),
             },
             ..Default::default()
         });
@@ -640,6 +648,12 @@ mod tests {
                     AlertSeverity::Warning,
                     Some(1),
                     None
+                ),
+                (
+                    AlertKind::BroadcastNotStreaming,
+                    AlertSeverity::Warning,
+                    Some(1),
+                    Some(7)
                 ),
             ]
         );

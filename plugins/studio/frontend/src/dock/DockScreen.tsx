@@ -175,6 +175,8 @@ export function DockScreen() {
       obs.link === 'connected' ? streamShowing(stream) : `obs ${obs.link}`,
     showVersion: show?.version ?? null,
     dataAgeMs: () => dataAgeMs(feed, performance.now()),
+    streaming:
+      obs.link === 'connected' && stream ? stream.state === 'live' : null,
   });
   useIssueReports({ contestId, key, source, feed, standing });
 

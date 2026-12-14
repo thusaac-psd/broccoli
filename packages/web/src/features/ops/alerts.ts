@@ -150,6 +150,7 @@ export function alertPresentation(
       };
     case 'broadcast_silent':
     case 'broadcast_behind':
+    case 'broadcast_not_streaming':
       return {
         title: `ops.alert.${kind}.title`,
         hint: `ops.alert.${kind}.hint`,

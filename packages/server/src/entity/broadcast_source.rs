@@ -38,6 +38,10 @@ pub struct Model {
 
     pub first_seen_at: DateTimeUtc,
     pub last_seen_at: DateTimeUtc,
+
+    /// When a source that sends the stream itself last reported it was
+    /// sending (migration m0061); none if it never has.
+    pub last_streamed_at: Option<DateTimeUtc>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}
