@@ -43,7 +43,6 @@ export function Ceremony({ feed }: { feed: CeremonyFeed }) {
               {line.row.solved !== undefined ? (
                 <div className="sub">
                   {t('studio.screen.ceremony.citation', {
-                    rank: line.rank,
                     solved: line.row.solved,
                     penalty: line.row.penalty_minutes ?? 0,
                   })}

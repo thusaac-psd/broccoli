@@ -30,11 +30,12 @@ import { notUpdatingFor } from '../feed/stale.ts';
 import type {
   BoardFeed,
   BoardRow,
+  CeremonyFeed,
   RunFeed,
   Shot,
   Show,
 } from '../feed/types.ts';
-import { useScreenFeed } from '../feed/use-screen-feed.ts';
+import { ceremonyOffered, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
@@ -139,14 +140,17 @@ function usePinned(
   held: boolean,
   board: BoardFeed | null,
   runs: RunFeed | null,
+  ceremony: CeremonyFeed | null,
 ) {
-  const pinned = useRef<{ board: BoardFeed | null; runs: RunFeed | null }>({
-    board: null,
-    runs: null,
-  });
+  const pinned = useRef<{
+    board: BoardFeed | null;
+    runs: RunFeed | null;
+    ceremony: CeremonyFeed | null;
+  }>({ board: null, runs: null, ceremony: null });
   pinned.current = {
     board: held ? (pinned.current.board ?? board) : board,
     runs: held ? (pinned.current.runs ?? runs) : runs,
+    ceremony: held ? (pinned.current.ceremony ?? ceremony) : ceremony,
   };
   return pinned.current;
 }
@@ -163,6 +167,15 @@ function Desk({
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const feed = useScreenFeed(contestId, consoleKey);
+  // The ceremony is offered only where the contest's plugin serves it.
+  const offersCeremony = ceremonyOffered(feed) === true;
+  const scenes = useMemo(
+    () =>
+      CONSOLE_SCENES.filter((scene) => scene !== 'ceremony' || offersCeremony),
+    [offersCeremony],
+  );
+  const scenesRef = useRef(scenes);
+  scenesRef.current = scenes;
   const now = useServerNow(250);
   // When the console opened, for reads never answered.
   const [openedAt] = useState(() => performance.now());
@@ -346,7 +359,7 @@ function Desk({
         event.preventDefault();
         searchRef.current?.focus();
       } else if (/^[1-9]$/.test(event.key)) {
-        const scene = CONSOLE_SCENES[Number(event.key) - 1];
+        const scene = scenesRef.current[Number(event.key) - 1];
         if (scene) setDraft({ scene, params: {} });
       }
     };
@@ -376,7 +389,12 @@ function Desk({
   lastPreview.current = preview;
 
   const held = show?.held ?? false;
-  const onAir = usePinned(held, feed.board.data, feed.runs.data);
+  const onAir = usePinned(
+    held,
+    feed.board.data,
+    feed.runs.data,
+    feed.ceremony.data,
+  );
   const contest = feed.contest.data;
   const clock = contest
     ? contestClock(contest, now, feed.board.data?.holds_from_seconds)
@@ -527,6 +545,7 @@ function Desk({
             contest={contest}
             board={feed.board.data}
             runs={feed.runs.data}
+            ceremony={feed.ceremony.data}
             pictures={feed.pictures}
             now={now}
             flags={
@@ -558,6 +577,7 @@ function Desk({
             contest={contest}
             board={onAir.board}
             runs={onAir.runs}
+            ceremony={onAir.ceremony}
             pictures={feed.pictures}
             now={now}
             flags={
@@ -631,6 +651,7 @@ function Desk({
         {draft ? (
           <section className="shrink-0" aria-label={t('studio.console.next')}>
             <Composer
+              scenes={scenes}
               draft={draft}
               onChange={setDraft}
               board={feed.board.data}

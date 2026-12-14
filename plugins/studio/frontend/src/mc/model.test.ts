@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardFeed } from '../feed/types.ts';
-import { problemCribs, sameSubject, subjectOf } from './model.ts';
+import { problemCribs, sameSubject, subjectOf, subjectOnAir } from './model.ts';
 
 test('a shot is about the team it shows or the problem it names', () => {
   assert.deepEqual(subjectOf({ scene: 'team', params: { team: 7 } }), {
@@ -73,4 +73,29 @@ test('a problem joins the board’s counts with the desk’s notes by id', () =>
   assert.equal(b?.title, 'Bridges');
   assert.equal(b?.idea, 'Euler path');
   assert.deepEqual(problemCribs(null, null), []);
+});
+
+test('on the ceremony, the MC follows the team the presenter is on', () => {
+  const ceremony = {
+    started: true,
+    ended: false,
+    problems: [],
+    rows: [],
+    focus: { user_id: 7, moment: 'armed' as const },
+  };
+  assert.deepEqual(subjectOnAir({ scene: 'ceremony', params: {} }, ceremony), {
+    kind: 'team',
+    userId: 7,
+  });
+  assert.equal(
+    subjectOnAir(
+      { scene: 'ceremony', params: {} },
+      { ...ceremony, started: false },
+    ),
+    null,
+  );
+  assert.deepEqual(
+    subjectOnAir({ scene: 'team', params: { team: 3 } }, ceremony),
+    { kind: 'team', userId: 3 },
+  );
 });
