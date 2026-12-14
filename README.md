@@ -146,7 +146,8 @@ container images, the mainland China mirror and air-gapped venues.
 
 You need Rust nightly with the `wasm32-wasip1` target, Node.js 24 with pnpm 10,
 Docker, and [`just`](https://github.com/casey/just). The judge worker needs
-`isolate`, so it runs on Linux only.
+`isolate` and cgroup v2, so it runs natively on Linux only; on macOS, run it in
+Docker (below).
 
 ```bash
 docker compose up -d                                  # PostgreSQL, Redis, SeaweedFS
@@ -156,6 +157,38 @@ just server                                           # http://127.0.0.1:3000
 just dev-web                                          # http://localhost:5173, in another terminal
 ```
 
+#### Judge with isolate on macOS
+
+`just up-worker` builds the worker image, with isolate and the contest
+toolchains, and runs it in a privileged Linux container beside the other
+services:
+
+```bash
+just up-worker                  # docker compose --profile worker up -d --build
+docker compose logs -f worker   # "cgroup v2 setup complete", then the worker's log
+just down                       # stops the worker too
+```
+
+It judges for the server `just server` runs on the host: it reaches the same
+PostgreSQL and Redis by service name and reads blobs from the same store. That
+is the example config's `database` backend; if your `config/config.toml` uses
+`object_storage`, start it with `BROCCOLI_STORAGE_BACKEND=object_storage`. Until
+the server runs, the worker logs that it is waiting for the platform clock. Run
+`just up-worker` again after changing the worker to rebuild it.
+
+- Use a Docker that runs a cgroup v2 Linux VM and allows privileged containers.
+  [OrbStack](https://orbstack.dev) is the quickest on a Mac; Docker Desktop and
+  Colima run the same compose file. If the VM lacks something, the container
+  exits with an `ERROR:` line saying what.
+- On Apple Silicon the image is built for arm64, so programs run natively, but
+  run and compile times are an ARM CPU's in a VM. Set time limits on the x86_64
+  Linux hardware the contest uses.
+- Leave `DOCKER_DEFAULT_PLATFORM` unset: an amd64 image runs under emulation,
+  where isolate cannot load its seccomp filter.
+- The first build compiles the worker in release mode and takes a while.
+  `BROCCOLI_WORKER_TARGET=runtime-icpc just up-worker` builds a smaller image
+  with only C, C++, Python and Java.
+
 <details>
 <summary><b>Everyday commands</b></summary>
 
@@ -164,6 +197,7 @@ just dev-web                                          # http://localhost:5173, i
 ```bash
 just server              # Run the API server
 just worker              # Run the judge worker (Linux only)
+just up-worker           # Run the judge worker in Docker (macOS)
 just dev-web             # Frontend dev server with hot reload
 just dev                 # All JS packages in parallel dev mode
 

@@ -40,30 +40,55 @@ services:
       timeout: 5s
       retries: 5
 
-  # worker:
-  #   build:
-  #     context: .
-  #     dockerfile: Dockerfile.worker
-  #   privileged: true
-  #   depends_on:
-  #     db:
-  #       condition: service_healthy
-  #     redis:
-  #       condition: service_healthy
-  #   environment:
-  #     BROCCOLI__DATABASE__URL: "postgres://postgres:password@db:5432/broccoli"
-  #     BROCCOLI__MQ__URL: "redis://:broccoli_redis_secret@redis:6379"
-  #     BROCCOLI__WORKER__SANDBOX_BACKEND: "isolate"
-  #     BROCCOLI__WORKER__ISOLATE_BIN: "isolate"
-  #     BROCCOLI__WORKER__ENABLE_CGROUPS: "true"
-  #     BROCCOLI__STORAGE__DATA_DIR: "/data"
-  #     # Every worker container on this host mounts the same volume here
-  #     # (see `box_id_lock_dir` in packages/worker/src/config.rs).
-  #     BROCCOLI__WORKER__BOX_ID_LOCK_DIR: "/var/lib/broccoli/box-ids"
-  #     RUST_LOG: "info"
-  #   volumes:
-  #     - worker_data:/data
-  #     - worker_box_ids:/var/lib/broccoli/box-ids
+  # The worker with the real isolate sandbox, for machines that cannot run
+  # isolate themselves (macOS, or Linux without cgroup v2). Opt in with
+  # `docker compose --profile worker up -d` (or `just up-worker`). It judges
+  # for a server started on the host with config/config.example.toml: it uses
+  # the same database, Redis and blob storage, reached by service name.
+  # README.md, "Judge with isolate on macOS", has the details.
+  worker:
+    profiles: ['worker']
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+      # runtime-full has every language the contest images carry; set
+      # BROCCOLI_WORKER_TARGET=runtime-icpc for a quicker build with only C,
+      # C++, Python and Java.
+      target: ${BROCCOLI_WORKER_TARGET:-runtime-full}
+    image: broccoli-worker:local
+    # isolate creates namespaces and cgroups for every box, which takes a
+    # privileged container. The container's own cgroup namespace (Docker's
+    # default on cgroup v2) is what the entrypoint hands to isolate; with the
+    # host's, it would rewrite the host's cgroup tree.
+    privileged: true
+    cgroup: private
+    # Retries until the server, started on the host, has migrated the database.
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      BROCCOLI__DATABASE__URL: postgres://${BROCCOLI_DB_USER:-broccoli}:${BROCCOLI_DB_PASSWORD:-broccoli_app_secret}@db:5432/${POSTGRES_DB:-broccoli}
+      BROCCOLI__MQ__URL: redis://:${REDIS_PASSWORD:-broccoli_redis_secret}@redis:6379
+      # Must match the server's storage.backend. The example config's
+      # "database" keeps blobs in Postgres; "object_storage" uses SeaweedFS
+      # below.
+      BROCCOLI__STORAGE__BACKEND: ${BROCCOLI_STORAGE_BACKEND:-database}
+      BROCCOLI__STORAGE__OBJECT_STORAGE__BUCKET: broccoli-blobs
+      BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT: http://seaweedfs:8333
+      BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY: broccoli_s3_access
+      BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY: broccoli_s3_secret
+      BROCCOLI__STORAGE__OBJECT_STORAGE__PATH_STYLE: 'true'
+      # Every container on this host that judges on isolate mounts this volume
+      # here, so no two pick the same box id (see `box_id_lock_dir` in
+      # packages/worker/src/config.rs).
+      BROCCOLI__WORKER__BOX_ID_LOCK_DIR: /var/lib/broccoli/box-ids
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - worker_data:/data
+      - worker_box_ids:/var/lib/broccoli/box-ids
 
   seaweedfs:
     image: chrislusf/seaweedfs:4.15
@@ -89,6 +114,6 @@ services:
 volumes:
   pg_data:
   redis_data:
-  # worker_data:
-  # worker_box_ids:
+  worker_data:
+  worker_box_ids:
   seaweed_data:

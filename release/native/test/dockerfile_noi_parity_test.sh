@@ -16,7 +16,10 @@ check '^ARG RUNTIME_IMAGE=ubuntu:20\.04@sha256:[0-9a-f]{64}'
 refute 'ARG DEBIAN_IMAGE=debian:bookworm'
 
 # --- musl worker + broccoli-compare ---
-check 'ARG MUSL_TARGET=x86_64-unknown-linux-musl'
+# x86_64 unless the image is built for arm64 (a local build on Apple Silicon)
+check '^ARG MUSL_TARGET=$'
+check '\*\) MUSL_TARGET=x86_64-unknown-linux-musl'
+check 'arm64\) MUSL_TARGET=aarch64-unknown-linux-musl'
 # the musl target goes on the pinned toolchain (release/image/cn-mirrors.sh)
 check 'install_pinned_toolchain .*\$\{?MUSL_TARGET\}?'
 check 'musl-tools'
