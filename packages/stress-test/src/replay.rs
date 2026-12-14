@@ -3,7 +3,8 @@
 //!
 //! The replay creates a contest of the same type with the same problems and
 //! contest configs, enrolls one new user per participant of the past contest
-//! under that participant's display name, and submits every submission the
+//! under that participant's display name and team details (members, school,
+//! short name and pronunciation), and submits every submission the
 //! participants made again, from the new user, at its contest time divided
 //! by `--speed`. Judging, the boards, the live updates and the overlays all
 //! run as they would on the day; only the contest's length shrinks.
@@ -28,8 +29,9 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::cli::AdminCreds;
 use crate::client::{AuthCreds, Client, Pace};
 use crate::dto::{
-    AddContestProblemRequest, BulkAddParticipantsRequest, ContestResponse, CreateContestRequest,
-    CreateSubmissionRequest, CreateUserEntry, SubmissionListResponse, Verdict,
+    AddContestProblemRequest, AssignSeatsRequest, BulkAddParticipantsRequest, ContestResponse,
+    CreateContestRequest, CreateSubmissionRequest, CreateUserEntry, SeatAssignment,
+    SubmissionListResponse, Verdict,
 };
 use crate::workload::{contestant_password, contestant_prefix, contestant_username};
 
@@ -117,6 +119,34 @@ struct StoredConfig {
 struct Participant {
     user_id: i32,
     display_name: String,
+    members: Vec<String>,
+    organization: Option<String>,
+    short_name: Option<String>,
+    pronunciation: Option<String>,
+}
+
+/// The seat plan that gives each copy its participant's team details, so the
+/// board and team cards on air read as they did; rooms and seats stay empty.
+fn team_details(run_id: &str, participants: &[Participant]) -> Vec<SeatAssignment> {
+    participants
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            !p.members.is_empty()
+                || p.organization.is_some()
+                || p.short_name.is_some()
+                || p.pronunciation.is_some()
+        })
+        .map(|(index, p)| SeatAssignment {
+            username: contestant_username(run_id, index as u32),
+            room: None,
+            seat: None,
+            members: p.members.clone(),
+            organization: p.organization.clone(),
+            short_name: p.short_name.clone(),
+            pronunciation: p.pronunciation.clone(),
+        })
+        .collect()
 }
 
 /// One submission to make again.
@@ -481,6 +511,22 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
                 response.not_found.join(", ")
             );
         }
+        let details = team_details(&run_id, &participants);
+        for chunk in details.chunks(1_000) {
+            let response = admin
+                .assign_seats(
+                    contest.id,
+                    &AssignSeatsRequest {
+                        seats: chunk.to_vec(),
+                    },
+                )
+                .await?;
+            ensure!(
+                response.not_enrolled.is_empty(),
+                "the copy enrolled no user named {}",
+                response.not_enrolled.join(", ")
+            );
+        }
         anyhow::Ok((summary, index_of))
     }
     .await;
@@ -769,6 +815,38 @@ mod tests {
             summary.judged_p50_ms
         );
         assert!(summary.judged_p95_ms >= 20_990, "{}", summary.judged_p95_ms);
+    }
+
+    #[test]
+    fn each_copy_gets_its_participants_team_details() {
+        let participant = |user_id, organization: Option<&str>| Participant {
+            user_id,
+            display_name: format!("team {user_id}"),
+            members: if organization.is_some() {
+                vec!["Ana".into(), "Bo".into()]
+            } else {
+                Vec::new()
+            },
+            organization: organization.map(str::to_owned),
+            short_name: organization.map(|_| "T".to_owned()),
+            pronunciation: None,
+        };
+        let plan = team_details(
+            "01a2b3",
+            &[
+                participant(7, None),
+                participant(9, Some("Tsinghua University")),
+            ],
+        );
+        assert_eq!(plan.len(), 1, "a team with no details is left alone");
+        assert_eq!(plan[0].username, contestant_username("01a2b3", 1));
+        assert_eq!(plan[0].organization.as_deref(), Some("Tsinghua University"));
+        assert_eq!(plan[0].short_name.as_deref(), Some("T"));
+        assert_eq!(plan[0].members, ["Ana", "Bo"]);
+        assert_eq!(
+            (plan[0].room.as_deref(), plan[0].seat.as_deref()),
+            (None, None)
+        );
     }
 
     #[test]
