@@ -1,11 +1,10 @@
-import type { Page } from '@playwright/test';
-
 import {
   contest,
   expect,
   mockApi,
   type MockRoute,
   NOW,
+  type Page,
   runClockUntil,
   test,
 } from '../../../../packages/web/e2e/api';
