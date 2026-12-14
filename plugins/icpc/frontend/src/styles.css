@@ -328,6 +328,32 @@
   animation: icpc-confetti var(--dur) cubic-bezier(0.35, 0.2, 0.6, 1)
     var(--delay) both;
 }
+/* Thrown from a corner: fast up to its apex, then a slow fall past the
+   bottom edge. */
+@keyframes icpc-confetti-thrown {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+    animation-timing-function: cubic-bezier(0.15, 0.7, 0.35, 1);
+  }
+  4% {
+    opacity: 1;
+  }
+  32% {
+    transform: translate3d(var(--x), var(--y), 0);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.75, 0.6);
+  }
+  88% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--x2), 12cqh, 0);
+  }
+}
+.icpc-confetti-thrown {
+  animation: icpc-confetti-thrown var(--dur) linear var(--delay) both;
+}
 @keyframes icpc-confetti-sway {
   from {
     transform: translateX(calc(var(--sway) * -1)) rotate(-12deg);

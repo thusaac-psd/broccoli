@@ -589,7 +589,7 @@ export function StageView({
     >
       <div className="icpc-aurora pointer-events-none absolute inset-[-25%]" />
       {/* Behind the board, so the final standings stay clear to read. */}
-      {finished && animate && <Confetti key="final" pieces={70} />}
+      {finished && animate && <Confetti key="final" pieces={260} burst={160} />}
       <div className="absolute inset-0 flex flex-col">
         <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
           <div className="min-w-0">
@@ -1265,7 +1265,7 @@ const Row = memo(function Row({
         )}
       </span>
       <span className="flex min-w-0 items-center gap-[0.35em]">
-        <RowName name={name} username={username} fontSize={fontSize} />
+        <RowName name={name} username={username} />
         {firsts && !medal && (
           // A first solve is honoured in the row, as the team's place
           // settles; a medal team's card names its first solves instead.
@@ -1352,34 +1352,16 @@ function Rolling({
   );
 }
 
-/** The smallest a long team name shrinks to in its row before it is cut. */
-const MIN_ROW_NAME_SCALE = 0.72;
-
 /**
- * A team's name in its row: shrunk to fit when it is long, so two teams of
- * one school that differ only at the end stay told apart.
+ * A team's name in its row, at the row's one size: a long name takes a
+ * second line rather than shrinking, so it reads as large as any other.
  */
-function RowName({
-  name,
-  username,
-  fontSize,
-}: {
-  name: string;
-  username: string;
-  fontSize: number;
-}) {
-  const box = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    el.style.fontSize = '';
-    const scale = el.clientWidth / el.scrollWidth || 1;
-    if (scale < 1) {
-      el.style.fontSize = `${Math.max(MIN_ROW_NAME_SCALE, scale)}em`;
-    }
-  }, [name, fontSize]);
+function RowName({ name, username }: { name: string; username: string }) {
   return (
-    <span ref={box} className="min-w-0 truncate font-semibold" title={username}>
+    <span
+      className="line-clamp-2 min-w-0 leading-[1.1] [overflow-wrap:anywhere]"
+      title={username}
+    >
       {name}
     </span>
   );
@@ -1491,21 +1473,41 @@ const FOILS = [
 ];
 
 /**
- * Gold foil drifting down once over the stage, for the moments that earn
- * it: each flake sways as it falls and turns over, catching the light.
+ * Gold and silver foil thrown up from both bottom corners and drifting down
+ * over the whole stage, once, for the moments that earn it: `burst` of the
+ * `pieces` fly from the corners, the rest fall from the top. Each flake
+ * sways and turns over as it falls, catching the light. Only transforms and
+ * opacity move, so it holds its frame rate on a venue's laptop.
  */
-function Confetti({ pieces }: { pieces: number }) {
+function Confetti({ pieces, burst }: { pieces: number; burst: number }) {
   const items = useMemo(
     () =>
       Array.from({ length: pieces }, (_, i) => {
-        const size = 0.45 + scatter(i + 501) * 0.5;
+        const size = 0.7 + scatter(i + 501) * 0.9;
+        const thrown = i < burst;
+        const left = thrown && i % 2 === 0;
+        // A thrown flake rises to its apex, then falls past the bottom.
+        const reach = 15 + scatter(i + 1201) * 60;
+        const fall: Record<string, string> = thrown
+          ? {
+              [left ? 'left' : 'right']: '-1cqw',
+              bottom: '-3cqh',
+              '--delay': `${(scatter(i + 101) * 0.5).toFixed(2)}s`,
+              '--dur': `${(3.2 + scatter(i + 201) * 2.2).toFixed(2)}s`,
+              '--x': `${((left ? 1 : -1) * reach).toFixed(1)}cqw`,
+              '--y': `${(-(55 + scatter(i + 1301) * 45)).toFixed(1)}cqh`,
+              '--x2': `${((left ? 1 : -1) * (reach + 4 + scatter(i + 301) * 14)).toFixed(1)}cqw`,
+            }
+          : {
+              left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
+              top: '-4cqh',
+              '--delay': `${(0.6 + scatter(i + 101) * 2.2).toFixed(2)}s`,
+              '--dur': `${(3.6 + scatter(i + 201) * 2.6).toFixed(2)}s`,
+              '--drift': `${((scatter(i + 301) - 0.5) * 10).toFixed(1)}cqw`,
+            };
         return {
-          fall: {
-            left: `${(scatter(i + 1) * 100).toFixed(2)}%`,
-            '--delay': `${(scatter(i + 101) * 1.4).toFixed(2)}s`,
-            '--dur': `${(3.6 + scatter(i + 201) * 2.6).toFixed(2)}s`,
-            '--drift': `${((scatter(i + 301) - 0.5) * 10).toFixed(1)}cqw`,
-          },
+          thrown,
+          fall,
           sway: {
             '--sway': `${(0.6 + scatter(i + 601) * 1.6).toFixed(2)}cqw`,
             animationDuration: `${(1.4 + scatter(i + 701) * 1.4).toFixed(2)}s`,
@@ -1520,17 +1522,20 @@ function Confetti({ pieces }: { pieces: number }) {
           },
         };
       }),
-    [pieces],
+    [pieces, burst],
   );
   return (
     <div
       className="icpc-confetti pointer-events-none absolute inset-0 overflow-hidden"
       aria-hidden="true"
     >
-      {items.map(({ fall, sway, flake }, i) => (
+      {items.map(({ thrown, fall, sway, flake }, i) => (
         <span
           key={i}
-          className="icpc-confetti-piece absolute top-[-4cqh]"
+          className={cn(
+            'absolute',
+            thrown ? 'icpc-confetti-thrown' : 'icpc-confetti-piece',
+          )}
           style={fall as CSSProperties}
         >
           <span
@@ -1599,8 +1604,12 @@ function AwardCard({
         if (leaving && event.target === event.currentTarget) onGone();
       }}
     >
-      {/* Kept for the champion, so the last award is the biggest. */}
-      {champion && <Confetti pieces={110} />}
+      {/* The champion gets the biggest; a gold medal its own. */}
+      {champion ? (
+        <Confetti pieces={300} burst={180} />
+      ) : (
+        medal === 'gold' && <Confetti pieces={160} burst={110} />
+      )}
       <div
         className={cn(
           // The wipe is the entrance only: leaving, the bar fades whole.
@@ -1655,7 +1664,10 @@ function AwardCard({
           className="icpc-line-in flex shrink-0 items-stretch gap-[2.4cqw] border-l border-white/15 pl-[2.6cqw]"
           style={line(480)}
         >
-          <Stat label={t('icpc.results.award.stat.rank')} value={rank} />
+          {/* The tile shows a medal's place; the heading names the champion. */}
+          {!medal && !champion && (
+            <Stat label={t('icpc.results.award.stat.rank')} value={rank} />
+          )}
           <Stat
             label={t('icpc.results.award.stat.solved')}
             value={score.solved}
