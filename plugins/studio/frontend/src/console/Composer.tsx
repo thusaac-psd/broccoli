@@ -1,5 +1,6 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, Label } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import { X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 
@@ -65,6 +66,10 @@ export function Composer({
           ? { notice: params.notice }
           : {},
     });
+  // The board has fields only while it is centred on a team on it.
+  const alone =
+    scene === 'board' &&
+    !board?.rows.some((row) => row.user_id === params.around);
 
   return (
     <div className="flex flex-col gap-2">
@@ -102,8 +107,13 @@ export function Composer({
         ))}
       </div>
 
-      <div className="grid items-start gap-x-6 gap-y-2 lg:grid-cols-2">
-        <div className="min-w-0">
+      <div
+        className={cn(
+          'grid items-start gap-x-6 gap-y-2',
+          !alone && 'lg:grid-cols-2',
+        )}
+      >
+        <div className={cn('min-w-0', alone && 'hidden')}>
           {scene === 'board' ? (
             <BoardFields params={params} set={set} board={board} />
           ) : null}
@@ -179,6 +189,7 @@ export function Composer({
             board={board}
             presets={presets}
             onSave={onSavePresets}
+            wide={alone}
           />
         ) : null}
       </div>
@@ -436,12 +447,15 @@ function NoticeField({
   board,
   presets,
   onSave,
+  wide,
 }: {
   params: Record<string, unknown>;
   set: Set;
   board: BoardFeed | null;
   presets: Presets | null;
   onSave: (next: Presets) => void;
+  /** No fields beside it: the whole row is the notice's. */
+  wide: boolean;
 }) {
   const { t } = useTranslation();
   const problem = typeof params.problem === 'string' ? params.problem : null;
@@ -458,61 +472,82 @@ function NoticeField({
   ].filter((text): text is string => text !== null);
   const id = useId();
   const typed = typeof params.notice === 'string' ? params.notice.trim() : '';
+  const field = (
+    <div className={cn('flex gap-1.5', wide ? 'w-full max-w-xl' : 'min-w-0')}>
+      <Input
+        id={id}
+        className="min-w-0 flex-1"
+        value={typeof params.notice === 'string' ? params.notice : ''}
+        maxLength={200}
+        onChange={(event) => set({ notice: event.target.value })}
+      />
+      {presets && typed && !presets.notices.includes(typed) ? (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() =>
+            onSave({ ...presets, notices: [...presets.notices, typed] })
+          }
+        >
+          {t('studio.console.presets.save')}
+        </Button>
+      ) : null}
+    </div>
+  );
+  const picks = (
+    <>
+      {templates.map((text) => (
+        <Button
+          key={text}
+          type="button"
+          variant="secondary"
+          size="sm"
+          className="h-9 text-sm font-normal"
+          onClick={() => set({ notice: text })}
+        >
+          {text}
+        </Button>
+      ))}
+      {presets?.notices.map((text) => (
+        <Chip
+          key={text}
+          label={text}
+          removeLabel={t('studio.console.presets.remove', { what: text })}
+          onPick={() => set({ notice: text })}
+          onRemove={() =>
+            onSave({
+              ...presets,
+              notices: presets.notices.filter((n) => n !== text),
+            })
+          }
+        />
+      ))}
+    </>
+  );
+  const label = (
+    <Label htmlFor={id} className="text-xs">
+      {t('studio.console.field.notice')}
+    </Label>
+  );
+  // Alone in the composer, the notice and its picks share one line.
+  if (wide) {
+    return (
+      <div className="flex min-w-0 flex-col gap-1">
+        {label}
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          {field}
+          {picks}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 flex-col gap-1">
-        <Label htmlFor={id} className="text-xs">
-          {t('studio.console.field.notice')}
-        </Label>
-        <div className="flex min-w-0 gap-1.5">
-          <Input
-            id={id}
-            className="min-w-0 flex-1"
-            value={typeof params.notice === 'string' ? params.notice : ''}
-            maxLength={200}
-            onChange={(event) => set({ notice: event.target.value })}
-          />
-          {presets && typed && !presets.notices.includes(typed) ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() =>
-                onSave({ ...presets, notices: [...presets.notices, typed] })
-              }
-            >
-              {t('studio.console.presets.save')}
-            </Button>
-          ) : null}
-        </div>
+        {label}
+        {field}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {templates.map((text) => (
-          <Button
-            key={text}
-            type="button"
-            variant="secondary"
-            size="sm"
-            className="h-8 text-sm font-normal"
-            onClick={() => set({ notice: text })}
-          >
-            {text}
-          </Button>
-        ))}
-        {presets?.notices.map((text) => (
-          <Chip
-            key={text}
-            label={text}
-            removeLabel={t('studio.console.presets.remove', { what: text })}
-            onPick={() => set({ notice: text })}
-            onRemove={() =>
-              onSave({
-                ...presets,
-                notices: presets.notices.filter((n) => n !== text),
-              })
-            }
-          />
-        ))}
-      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{picks}</div>
     </div>
   );
 }
@@ -530,7 +565,7 @@ function Chip({
   onRemove: () => void;
 }) {
   return (
-    <span className="inline-flex h-8 max-w-64 items-center rounded-md bg-secondary text-sm">
+    <span className="inline-flex h-9 max-w-64 items-center rounded-md bg-secondary text-sm">
       <button
         type="button"
         className="min-w-0 truncate py-1 pl-2.5 pr-1 text-left"
