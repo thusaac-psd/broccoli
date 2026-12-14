@@ -505,14 +505,13 @@ function Desk({
               ) : null
             }
           />
-          <div className="flex min-w-0 flex-col gap-2 lg:pt-6">
+          <div className="flex min-w-0 flex-col gap-2 lg:pt-[26px]">
             <Button
               type="button"
-              size="lg"
               className={
-                'h-14 justify-between text-base ' +
+                'h-11 justify-between px-4 text-base font-semibold ' +
                 (onProgram
-                  ? 'bg-red-600/40 text-white hover:bg-red-600/60'
+                  ? 'border border-red-600/50 bg-transparent text-red-700 hover:bg-red-600/10 dark:text-red-400'
                   : 'bg-red-600 text-white hover:bg-red-700')
               }
               disabled={!show || !cleanDraft}
@@ -520,7 +519,12 @@ function Desk({
               data-testid="take"
             >
               {t('studio.console.take')}
-              <kbd className="rounded border border-white/40 px-1 font-mono text-2xs">
+              <kbd
+                className={
+                  'rounded border px-1.5 font-mono text-xs font-normal ' +
+                  (onProgram ? 'border-current/40' : 'border-white/60')
+                }
+              >
                 {t('studio.console.keys.space')}
               </kbd>
             </Button>
@@ -533,7 +537,7 @@ function Desk({
               >
                 <Undo2 />
                 {t('studio.console.undo')}
-                <kbd className="ml-auto rounded border px-1 font-mono text-2xs text-muted-foreground">
+                <kbd className="ml-auto rounded border px-1 font-mono text-xs text-muted-foreground">
                   {t('studio.console.keys.undo')}
                 </kbd>
               </Button>
@@ -546,7 +550,7 @@ function Desk({
               >
                 {held ? <Play /> : <Pause />}
                 {held ? t('studio.console.release') : t('studio.console.hold')}
-                <kbd className="ml-auto rounded border px-1 font-mono text-2xs text-muted-foreground">
+                <kbd className="ml-auto rounded border px-1 font-mono text-xs text-muted-foreground">
                   {t('studio.console.keys.hold')}
                 </kbd>
               </Button>
