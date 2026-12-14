@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use broccoli_server_sdk::board_feed::{BoardCell, CellStatus};
 use broccoli_server_sdk::prelude::{SubmissionLifecycle, UserIdentity, Verdict};
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
 use serde::Serialize;
@@ -274,6 +275,38 @@ pub fn problem_cell(
         first_solve: None,
         pending,
     })
+}
+
+/// The broadcast board's cell for a team's cell on `/standings`
+/// ([`problem_cell`]; `None` for a problem never tried): the same two
+/// counts, rejected tries and tries whose result is not shown, in the
+/// contest-neutral shape.
+pub fn board_cell(cell: Option<&ProblemCell>) -> BoardCell {
+    let Some(cell) = cell else {
+        return BoardCell::untried();
+    };
+    let rejected = u32::try_from(cell.attempts).unwrap_or(0);
+    let pending = cell
+        .pending
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0);
+    let status = if cell.solved {
+        CellStatus::Solved
+    } else if pending > 0 {
+        CellStatus::Pending
+    } else if rejected > 0 {
+        CellStatus::Rejected
+    } else {
+        CellStatus::Untried
+    };
+    BoardCell {
+        status,
+        first_solve: cell.solved && cell.first_solve == Some(true),
+        rejected,
+        pending,
+        solved_minute: cell.solved.then(|| cell.time.map(i64::from)).flatten(),
+        score: None,
+    }
 }
 
 /// How many teams solved and how many tried one problem, as the board's
@@ -686,6 +719,33 @@ mod tests {
 
     /// Only the first solver's earliest solve carries the balloon: a second
     /// accepted run of the same team does not.
+    #[test]
+    fn a_board_cell_keeps_both_counts_of_the_standings_cell() {
+        let cell = |attempts, solved, pending: Option<i32>| ProblemCell {
+            attempts,
+            solved,
+            time: solved.then_some(37),
+            penalty: solved.then_some(57),
+            first_solve: solved.then_some(true),
+            pending,
+        };
+        assert_eq!(board_cell(None), BoardCell::untried());
+        let solved = board_cell(Some(&cell(1, true, None)));
+        assert_eq!(solved.status, CellStatus::Solved);
+        assert_eq!((solved.rejected, solved.pending), (1, 0));
+        assert_eq!(solved.solved_minute, Some(37));
+        assert!(solved.first_solve);
+        // A frozen cell: four rejected before the freeze, one held.
+        let frozen = board_cell(Some(&cell(4, false, Some(1))));
+        assert_eq!(frozen.status, CellStatus::Pending);
+        assert_eq!((frozen.rejected, frozen.pending), (4, 1));
+        assert_eq!(frozen.solved_minute, None);
+        assert!(!frozen.first_solve);
+        let rejected = board_cell(Some(&cell(2, false, None)));
+        assert_eq!(rejected.status, CellStatus::Rejected);
+        assert_eq!(rejected.rejected, 2);
+    }
+
     #[test]
     fn a_first_solve_is_marked_on_one_run() {
         let subs = vec![

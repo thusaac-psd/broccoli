@@ -3,10 +3,11 @@
 //!
 //! A key rides the `X-Broadcast-Key` header, never `Authorization`, so it is
 //! never mistaken for a sign-in and never forwarded to a plugin. On plugin
-//! routes and `spectateContest`, the only routes that read the header, a
+//! routes, `spectateContest` and `getTeamImage`, the routes that read it, a
 //! request that carries one is the key's, not a user's: its bearer token, if
 //! any, is ignored, so an organizer previewing an overlay sees exactly what
-//! goes on air. Every other route ignores the header. The key reads its contest's spectator routes and `spectateContest`
+//! goes on air. Every other route ignores the header. The key reads its
+//! contest's spectator routes, `spectateContest` and its teams' pictures
 //! whether or not the contest publishes its results, and nothing else. It
 //! does not expire; an organizer revokes it, and a revoked key is refused on
 //! its next request.
@@ -14,6 +15,7 @@
 use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use broccoli_server_sdk::types::BroadcastScope;
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::prelude::Expr;
 use sea_orm::*;
@@ -39,6 +41,7 @@ const LAST_USED_GRANULARITY: Duration = Duration::seconds(60);
 pub struct BroadcastPass {
     pub key_id: i32,
     pub contest_id: i32,
+    pub scope: BroadcastScope,
 }
 
 /// A new key's secret, shown once, and what is stored of it.
@@ -103,6 +106,7 @@ pub async fn authenticate<C: ConnectionTrait>(
     Ok(Some(BroadcastPass {
         key_id: key.id,
         contest_id: key.contest_id,
+        scope: key.scope,
     }))
 }
 

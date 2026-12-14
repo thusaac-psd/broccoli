@@ -27,6 +27,7 @@ const PAGES: Record<Viewer, string[]> = {
     '/contests/1/qa',
     '/contests/1/integrity',
     '/contests/1/integrity/2',
+    '/contests/1/report',
     '/submissions/1',
     // A system error shows the operator's diagnostics.
     '/submissions/5',
@@ -47,7 +48,7 @@ const PAGES: Record<Viewer, string[]> = {
 // (`plugins/<plugin>/frontend/e2e`).
 const PLUGIN_PAGES: Record<Viewer, string[]> = {
   guest: [],
-  admin: ['/admin/plugins', '/contests/1/rankings'],
+  admin: ['/admin/plugins', '/contests/1/rankings', '/contests/1/report'],
   contestant: ['/contests/1/rankings', '/contests/1/problems/2'],
 };
 

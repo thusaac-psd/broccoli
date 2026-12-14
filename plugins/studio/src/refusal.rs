@@ -17,6 +17,8 @@ broccoli_server_sdk::refusal_codes! {
         /// The show was read by neither a broadcast key nor the contest's
         /// staff.
         ShowHidden = "SHOW_HIDDEN",
+        /// A problem's idea or note is longer than it may be.
+        NoteTooLong = "NOTE_TOO_LONG",
     }
 }
 

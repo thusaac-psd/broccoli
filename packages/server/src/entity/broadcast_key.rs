@@ -1,3 +1,4 @@
+use broccoli_server_sdk::types::BroadcastScope;
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,10 @@ pub struct Model {
     /// The key's last four characters.
     #[sea_orm(column_type = "Text")]
     pub hint: String,
+
+    /// Who the key is for (m0058).
+    #[sea_orm(column_type = "Text")]
+    pub scope: BroadcastScope,
 
     pub created_by: Option<i32>,
     pub created_at: DateTimeUtc,

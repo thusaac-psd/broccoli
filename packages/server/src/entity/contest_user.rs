@@ -34,6 +34,22 @@ pub struct Model {
     /// order (m0052).
     #[sea_orm(column_type = "JsonBinary")]
     pub members: ParticipantMembers,
+    /// The school or organisation the team comes from (m0056).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub organization: Option<String>,
+    /// The team's name where a full one does not fit: a tight board column,
+    /// a broadcast's lower third (m0056).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub short_name: Option<String>,
+    /// How to say the team's name, for whoever announces it (m0056).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub pronunciation: Option<String>,
+    /// The content hash of the team's school logo in blob storage (m0057).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub logo_hash: Option<String>,
+    /// The content hash of the team's photo in blob storage (m0057).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub photo_hash: Option<String>,
     /// When organizers disqualified this contestant, while they stand
     /// disqualified (m0053): their contest's type leaves them off its
     /// ranking. Set and cleared only by `services::disqualification`.

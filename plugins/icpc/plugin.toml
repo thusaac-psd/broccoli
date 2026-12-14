@@ -68,6 +68,19 @@ contest_type = "icpc"
 handler = "api_attempts"
 access = "spectator"
 
+# The board in the contest-neutral shape broadcast overlays read: the rows
+# `/standings` gives the same viewer, in one shape for every contest type.
+# A broadcast key reads it as a spectator does, frozen cells held back; with
+# public_standings off it gets no rows.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/board"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_board"
+access = "spectator"
+shared = { max_age_ms = 2000 }
+
 # The contest's run feed for broadcast overlays, in the shape every contest
 # plugin serves (`broccoli_server_sdk::run_feed`): the latest runs, latest
 # first, each as the board shows it. On a frozen board a run made in the
