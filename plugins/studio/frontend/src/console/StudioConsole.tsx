@@ -451,6 +451,19 @@ function Desk({
       };
     });
   const inPreview = teamOf(cleanDraft);
+  const boardView =
+    cleanDraft?.scene === 'board'
+      ? {
+          page:
+            typeof cleanDraft.params.page === 'number'
+              ? cleanDraft.params.page
+              : 0,
+          around:
+            typeof cleanDraft.params.around === 'number'
+              ? cleanDraft.params.around
+              : undefined,
+        }
+      : null;
   const onAirTeam = teamOf(show?.program ?? null);
 
   return (
@@ -613,6 +626,8 @@ function Desk({
             onTeam={(row) => pick('team', { team: row.user_id })}
             onBoardAround={(row) => pick('board', { around: row.user_id })}
             onProblem={(label) => pick('stats', { problem: label })}
+            boardView={boardView}
+            onBoardPage={(page) => pick('board', { page: page || undefined })}
           />
           <Tabs defaultValue="moments" className="flex min-h-0 flex-col">
             <TabsList className="self-start">

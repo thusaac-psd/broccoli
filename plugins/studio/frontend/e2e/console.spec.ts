@@ -507,6 +507,25 @@ test.describe('director console', () => {
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
+  test('the board scene pages from the foot of the standings', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    const standings = page.getByTestId('standings');
+    const pager = page.getByRole('navigation', { name: 'Pagination' });
+    await expect(pager).toContainText('On the board: 1–12 of');
+    await pager.getByRole('button', { name: 'Next page' }).click();
+    await expect(pager).toContainText('On the board: 13–24 of');
+    await expect(
+      pane(page, 'preview').locator('.board .row .rank').first(),
+    ).toHaveText('13');
+    // The rows on the board are the ones marked in the standings.
+    await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(
+      12,
+    );
+  });
+
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {
     await open(page, {
       sources: [

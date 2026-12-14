@@ -1,10 +1,9 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input, Label, Pager } from '@broccoli/web-sdk/ui';
+import { Button, Input, Label } from '@broccoli/web-sdk/ui';
 import { X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
-import { BOARD_ROWS } from '../scenes/Board.tsx';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
 import type { Presets } from './api.ts';
@@ -234,46 +233,17 @@ function BoardFields({
     typeof params.around === 'number'
       ? rows.find((row) => row.user_id === params.around)
       : undefined;
-  const page = typeof params.page === 'number' ? params.page : 0;
-  const pages = Math.max(1, Math.ceil(rows.length / BOARD_ROWS));
 
+  // The board pages from the foot of the standings; here it shows only the
+  // team it is centred on.
+  if (!focused) return null;
   return (
-    <Group
-      label={
-        focused
-          ? t('studio.console.field.focusOn')
-          : t('studio.console.field.boardPage')
-      }
-    >
-      {focused ? (
-        <Chosen
-          row={focused}
-          clearLabel={t('studio.console.field.focusClear')}
-          onClear={() => set({ around: undefined })}
-        />
-      ) : (
-        <>
-          <Pager
-            className="w-fit gap-3 px-0 py-0"
-            summary={t('studio.console.field.pageRows', {
-              from: Math.min(page * BOARD_ROWS + 1, rows.length),
-              to: Math.min((page + 1) * BOARD_ROWS, rows.length),
-              total: rows.length,
-            })}
-            page={page + 1}
-            pageCount={pages}
-            canPrevious={page > 0}
-            canNext={page + 1 < pages}
-            onFirst={() => set({ page: undefined })}
-            onPrevious={() => set({ page: page - 1 || undefined })}
-            onNext={() => set({ page: page + 1 })}
-            onLast={() => set({ page: pages - 1 || undefined })}
-          />
-          <span className="text-xs text-muted-foreground">
-            {t('studio.console.field.focusHint')}
-          </span>
-        </>
-      )}
+    <Group label={t('studio.console.field.focusOn')}>
+      <Chosen
+        row={focused}
+        clearLabel={t('studio.console.field.focusClear')}
+        onClear={() => set({ around: undefined })}
+      />
     </Group>
   );
 }
