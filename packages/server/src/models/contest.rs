@@ -8,11 +8,11 @@ use super::shared::{
 };
 use crate::error::AppError;
 pub use broccoli_api_types::contest::{
-    AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
-    BulkParticipantAdded, BulkParticipantCreated, ContestListItem, ContestListResponse,
-    ContestPauseResponse, ContestProblemResponse, ContestResponse, ContestTimeline,
-    ContestUserContextResponse, ContestWindow, CreateContestRequest, CreateUserEntry,
-    PauseContestRequest,
+    AddContestProblemRequest, AssignSeatsRequest, AssignSeatsResponse, BulkAddParticipantsRequest,
+    BulkAddParticipantsResponse, BulkParticipantAdded, BulkParticipantCreated, ContestListItem,
+    ContestListResponse, ContestPauseResponse, ContestProblemResponse, ContestResponse,
+    ContestTimeline, ContestUserContextResponse, ContestWindow, CreateContestRequest,
+    CreateUserEntry, PauseContestRequest, SeatAssignment,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -125,6 +125,14 @@ pub struct ContestParticipantResponse {
     /// contest managers.
     #[schema(example = "ching-hwa one")]
     pub pronunciation: Option<String>,
+    /// The content hash of the team's school logo; `getTeamImage` serves
+    /// it. Shown only to contest managers here; a contest's type may show
+    /// it on its board.
+    pub logo_hash: Option<String>,
+    /// The content hash of the team's photo; `getTeamImage` serves it.
+    /// Shown only to contest managers here; a contest's type may show it on
+    /// its board.
+    pub photo_hash: Option<String>,
     /// Set while organizers have the contestant disqualified. Shown only to
     /// contest managers here; a contest's type marks them on its board.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -469,26 +477,28 @@ pub struct SetParticipantSeatRequest {
     pub seat: Option<String>,
 }
 
-/// One row of a seat plan: an enrolled contestant, by username, where they
-/// sit and who they are. A blank or missing field clears it.
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct SeatAssignment {
-    #[schema(example = "team042")]
-    pub username: String,
-    #[schema(example = "Hall B")]
-    pub room: Option<String>,
-    #[schema(example = "B12")]
-    pub seat: Option<String>,
-    /// The team's members, in order; see [`SetParticipantMembersRequest`].
-    #[serde(default)]
-    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
-    pub members: Vec<String>,
-    /// The school or organisation; see [`SetParticipantProfileRequest`].
-    #[schema(example = "Tsinghua University")]
-    pub organization: Option<String>,
-    #[schema(example = "THU-1")]
-    pub short_name: Option<String>,
-    pub pronunciation: Option<String>,
+/// Which of a team's pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamImageKind {
+    /// The logo of the school or organisation the team comes from.
+    Logo,
+    /// A photo of the team.
+    Photo,
+}
+
+/// What `setTeamImages` set.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SetTeamImagesResponse {
+    /// The picture's content hash, for `getTeamImage`.
+    #[schema(example = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")]
+    pub hash: String,
+    /// How many enrolled participants now have it.
+    #[schema(example = 4)]
+    pub updated: usize,
+    /// The user ids the request names that are not enrolled in the contest,
+    /// in request order.
+    pub not_enrolled: Vec<i32>,
 }
 
 /// The longest organization a participant may have.
@@ -607,22 +617,6 @@ pub fn normalize_members(members: &[String]) -> Result<Vec<String>, AppError> {
         }
     }
     Ok(names)
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct AssignSeatsRequest {
-    pub seats: Vec<SeatAssignment>,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct AssignSeatsResponse {
-    /// How many enrolled contestants the plan seated.
-    #[schema(example = 118)]
-    pub updated: usize,
-    /// Usernames the plan names that are not enrolled in the contest, in
-    /// request order.
-    #[schema(example = json!(["team999"]))]
-    pub not_enrolled: Vec<String>,
 }
 
 /// A room or seat as stored: trimmed, and `None` when blank.

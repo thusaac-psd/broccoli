@@ -1434,6 +1434,8 @@ struct Team {
     members: Vec<String>,
     organization: Option<String>,
     short_name: Option<String>,
+    logo_hash: Option<String>,
+    photo_hash: Option<String>,
     /// Why organizers disqualified the team, while they stand disqualified
     /// (`contest_user.disqualified_at` set): the board shows the team
     /// unranked and counts none of its results.
@@ -1460,7 +1462,7 @@ fn load_participants(
     };
     let sql = format!(
         "SELECT cu.user_id, u.username, u.display_name, cu.members, \
-                cu.organization, cu.short_name, \
+                cu.organization, cu.short_name, cu.logo_hash, cu.photo_hash, \
                 cu.disqualified_at IS NOT NULL AS disqualified, cu.disqualified_reason \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
@@ -1580,6 +1582,8 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
                     members: entry.members.clone(),
                     organization: entry.organization.clone(),
                     short_name: entry.short_name.clone(),
+                    logo_hash: entry.logo_hash.clone(),
+                    photo_hash: entry.photo_hash.clone(),
                     solved: u32::try_from(entry.solved).ok(),
                     penalty_minutes: Some(i64::from(entry.penalty)),
                     score: None,
@@ -1971,6 +1975,11 @@ struct StandingsEntry {
     /// The team's name where its full one does not fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     short_name: Option<String>,
+    /// The content hashes of the team's school logo and photo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    photo_hash: Option<String>,
     solved: i32,
     penalty: i32,
     problems: HashMap<String, ProblemCell>,
@@ -2158,6 +2167,8 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
             members: participant.members.clone(),
             organization: participant.organization.clone(),
             short_name: participant.short_name.clone(),
+            logo_hash: participant.logo_hash.clone(),
+            photo_hash: participant.photo_hash.clone(),
             solved: score.solved,
             penalty: score.penalty,
             problems: problem_cells,

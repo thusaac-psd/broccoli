@@ -898,6 +898,8 @@ mod tests {
             organization: None,
             short_name: None,
             pronunciation: None,
+            logo_hash: None,
+            photo_hash: None,
             disqualified_at: None,
             disqualified_reason: None,
             disqualified_by: None,

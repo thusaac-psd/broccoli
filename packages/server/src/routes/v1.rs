@@ -381,6 +381,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
         .routes(routes!(handlers::contest::spectate_contest))
+        .routes(routes!(handlers::contest::get_team_image))
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))
@@ -518,6 +519,12 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::run_participant_batch))
         .routes(routes!(handlers::contest::list_participant_batches))
         .routes(routes!(handlers::contest::undo_participant_batch))
+        .routes(routes!(handlers::contest::clear_team_image))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(handlers::contest::set_team_images))
+                .body_limit(handlers::contest::team_image_upload_body_limit()),
+        )
 }
 
 fn submission_routes() -> OpenApiRouter<AppState> {

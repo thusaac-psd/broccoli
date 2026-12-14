@@ -1874,6 +1874,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/images': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Give participants a logo or photo
+     * @description Stores one picture and gives it to every enrolled participant the request names: a school's logo to all of its teams at once, or one team's photo. Multipart fields: `kind` (`logo` or `photo`), one `user_id` field per participant (up to 10,000), and `file`, a PNG, JPEG or WebP image of at most 1 MiB. The picture replaces the one each participant had. User ids that are not enrolled are reported in `not_enrolled` and change nothing. Requires `contest:manage` permission.
+     */
+    post: operations['setTeamImages'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/roster': {
     parameters: {
       query?: never;
@@ -1989,6 +2009,26 @@ export interface paths {
     put?: never;
     post?: never;
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/images/{kind}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove a participant's logo or photo
+     * @description Removes an enrolled participant's logo or photo; the other teams of its school keep theirs. Requires `contest:manage` permission.
+     */
+    delete: operations['clearTeamImage'];
     options?: never;
     head?: never;
     patch?: never;
@@ -2517,6 +2557,26 @@ export interface paths {
      * @description Returns one cursor page of a contest's submissions. A page holds only submissions the caller is shown; pass `pagination.next_cursor` as `cursor` for the next one. `pagination.total` and `pagination.total_pages` are null when a visibility plugin may hide matching submissions from the caller, since a count would disclose them.
      */
     get: operations['listContestSubmissions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/team-images/{hash}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a team's logo or photo
+     * @description Serves a picture a participant of the contest has (`logo_hash` or `photo_hash`), to whoever may read the contest's board: a broadcast key for the contest (the `X-Broadcast-Key` header), anyone while the contest is active and publishes its results, or a signed-in user who can read the contest. A picture never changes under its hash, so it may be cached for good. Any other hash, or a reader who may not see it, answers 404.
+     */
+    get: operations['getTeamImage'];
     put?: never;
     post?: never;
     delete?: never;
@@ -5225,6 +5285,12 @@ export interface components {
         | null;
       is_deleted: boolean;
       /**
+       * @description The content hash of the team's school logo; `getTeamImage` serves
+       *     it. Shown only to contest managers here; a contest's type may show
+       *     it on its board.
+       */
+      logo_hash?: string | null;
+      /**
        * @description The people this account stands for, a team's members, in roster
        *     order. Shown only to contest managers here; a contest's type may name
        *     them on its board.
@@ -5240,6 +5306,12 @@ export interface components {
        * @example Tsinghua University
        */
       organization?: string | null;
+      /**
+       * @description The content hash of the team's photo; `getTeamImage` serves it.
+       *     Shown only to contest managers here; a contest's type may show it on
+       *     its board.
+       */
+      photo_hash?: string | null;
       /**
        * @description How to say the team's name, for whoever announces it. Shown only to
        *     contest managers.
@@ -8201,7 +8273,7 @@ export interface components {
      */
     SeatAssignment: {
       /**
-       * @description The team's members, in order; see [`SetParticipantMembersRequest`].
+       * @description The team's members, in order.
        * @example [
        *       "Alice Wang",
        *       "Bob Li"
@@ -8209,7 +8281,7 @@ export interface components {
        */
       members?: string[];
       /**
-       * @description The school or organisation; see [`SetParticipantProfileRequest`].
+       * @description The school or organisation the team comes from.
        * @example Tsinghua University
        */
       organization?: string | null;
@@ -8348,6 +8420,24 @@ export interface components {
     SetReplyPublicRequest: {
       /** @example true */
       is_public: boolean;
+    };
+    /** @description What `setTeamImages` set. */
+    SetTeamImagesResponse: {
+      /**
+       * @description The picture's content hash, for `getTeamImage`.
+       * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+       */
+      hash: string;
+      /**
+       * @description The user ids the request names that are not enrolled in the contest,
+       *     in request order.
+       */
+      not_enrolled: number[];
+      /**
+       * @description How many enrolled participants now have it.
+       * @example 4
+       */
+      updated: number;
     };
     /** @description An address more than one participant used during the window. */
     SharedAddress: {
@@ -15750,6 +15840,79 @@ export interface operations {
       };
     };
   };
+  setTeamImages: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    /** @description `kind`, `user_id` fields and the image `file` */
+    requestBody?: {
+      content: {
+        'multipart/form-data': unknown;
+      };
+    };
+    responses: {
+      /** @description Picture set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SetTeamImagesResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listContestRoster: {
     parameters: {
       query?: {
@@ -16124,6 +16287,60 @@ export interface operations {
         };
       };
       /** @description Contest or participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  clearTeamImage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+        /** @description Which picture */
+        kind: 'logo' | 'photo';
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Picture removed */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -18247,6 +18464,59 @@ export interface operations {
         };
       };
       /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getTeamImage: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The picture's content hash */
+        hash: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The picture */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/*': unknown;
+        };
+      };
+      /** @description Not modified */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such picture for this reader (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

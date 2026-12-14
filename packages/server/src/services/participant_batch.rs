@@ -35,11 +35,14 @@ pub struct RestoreRow {
     pub registered_at: DateTime<Utc>,
     pub room: Option<String>,
     pub seat: Option<String>,
-    /// The team's members and profile, so an undo gives the team back whole.
+    /// The team's members, profile and pictures, so an undo gives the team
+    /// back whole.
     pub members: Vec<String>,
     pub organization: Option<String>,
     pub short_name: Option<String>,
     pub pronunciation: Option<String>,
+    pub logo_hash: Option<String>,
+    pub photo_hash: Option<String>,
 }
 
 /// Where the reverse of a seat change puts a participant back.
@@ -582,13 +585,14 @@ async fn write(
                 DbBackend::Postgres,
                 "INSERT INTO contest_user \
                    (contest_id, user_id, registered_at, room, seat, members, \
-                    organization, short_name, pronunciation) \
+                    organization, short_name, pronunciation, logo_hash, photo_hash) \
                  SELECT $1, r.user_id, r.registered_at, r.room, r.seat, r.members, \
-                        r.organization, r.short_name, r.pronunciation \
+                        r.organization, r.short_name, r.pronunciation, r.logo_hash, \
+                        r.photo_hash \
                  FROM jsonb_to_recordset($2::jsonb) \
                       AS r(user_id int, registered_at timestamptz, room text, seat text, \
                            members jsonb, organization text, short_name text, \
-                           pronunciation text) \
+                           pronunciation text, logo_hash text, photo_hash text) \
                  ON CONFLICT (contest_id, user_id) DO NOTHING",
                 [contest_id.into(), json.into()],
             ))
@@ -609,6 +613,8 @@ async fn write(
                         organization: r.organization.clone(),
                         short_name: r.short_name.clone(),
                         pronunciation: r.pronunciation.clone(),
+                        logo_hash: r.logo_hash.clone(),
+                        photo_hash: r.photo_hash.clone(),
                     }
                 })
                 .collect();

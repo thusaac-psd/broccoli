@@ -57,6 +57,8 @@ route.
 | `members`            | array, optional   | The people the team stands for, in roster order. Left out when empty.                                                                   |
 | `organization`       | string, optional  | The school or organisation the team comes from (`contest_user.organization`).                                                           |
 | `short_name`         | string, optional  | The team's name where its full one does not fit, such as a tight column or a lower third (`contest_user.short_name`).                   |
+| `logo_hash`          | string, optional  | The content hash of the team's school logo (`contest_user.logo_hash`). An overlay reads it from `/api/v1/contests/{id}/team-images/{hash}` with its broadcast key. |
+| `photo_hash`         | string, optional  | The content hash of the team's photo (`contest_user.photo_hash`), read the same way.                                                   |
 | `solved`             | integer, optional | Problems solved, in a contest that counts them.                                                                                         |
 | `penalty_minutes`    | integer, optional | Penalty time, in a contest that charges it.                                                                                             |
 | `score`              | number, optional  | The total score, in a contest that scores problems.                                                                                     |

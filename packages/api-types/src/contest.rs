@@ -397,6 +397,44 @@ pub struct BulkAddParticipantsResponse {
     pub not_found: Vec<String>,
 }
 
+/// One row of a seat plan: an enrolled contestant, by username, where they
+/// sit and who they are. A blank or missing field clears it.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SeatAssignment {
+    #[schema(example = "team042")]
+    pub username: String,
+    #[schema(example = "Hall B")]
+    pub room: Option<String>,
+    #[schema(example = "B12")]
+    pub seat: Option<String>,
+    /// The team's members, in order.
+    #[serde(default)]
+    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
+    pub members: Vec<String>,
+    /// The school or organisation the team comes from.
+    #[schema(example = "Tsinghua University")]
+    pub organization: Option<String>,
+    #[schema(example = "THU-1")]
+    pub short_name: Option<String>,
+    pub pronunciation: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AssignSeatsRequest {
+    pub seats: Vec<SeatAssignment>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AssignSeatsResponse {
+    /// How many enrolled contestants the plan seated.
+    #[schema(example = 118)]
+    pub updated: usize,
+    /// Usernames the plan names that are not enrolled in the contest, in
+    /// request order.
+    #[schema(example = json!(["team999"]))]
+    pub not_enrolled: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ContestListItem, ContestTimeline};
