@@ -53,11 +53,14 @@ Reading every team of a large contest is rarely worth it. Read in this order and
 stop where the person's budget ends. Say which groups you read.
 
 1. Every team with anything in `direct`.
-2. Every team with a `reference_matches` or `habit_problems` entry.
-3. The top teams by `solved`, down to the rank where prizes or advancement end.
+2. Every team flagged on two or more problems, by `reference_matches`,
+   `habit_problems` or a detector outside the platform. One flag is often a
+   person's style; flags on several problems rarely are.
+3. Every other team with a `reference_matches` or `habit_problems` entry.
+4. The top teams by `solved`, down to the rank where prizes or advancement end.
    Ask the person for that rank.
-4. Teams whose `first_try` covers four or more problems.
-5. A random sample of twenty other teams, as controls. Their scores tell you and
+5. Teams whose `first_try` covers four or more problems.
+6. A random sample of twenty other teams, as controls. Their scores tell you and
    the person how much the scale means in this contest.
 
 For a small contest, read everyone.
@@ -97,8 +100,9 @@ Moderate, count them together:
   another submission, by a team that needed many tries on easier problems.
 - Code written for a reader the contest does not have: a comment on every block,
   explanatory names thirty characters long, helper functions with `const&`
-  parameters and return values, input validation the statement makes
-  unnecessary, `static_cast`, `size_t`, `.reserve()`, `std::` on everything.
+  parameters and return values, input validation the statement makes unnecessary
+  (`if (!(cin >> n)) return 0;`, `if (scanf("%d", &n) != 1) return 0;`),
+  `static_cast`, `size_t`, `.reserve()`, `std::` on everything.
 - The same habits as the contest's AI reference answers. Open two or three of
   them from the similarity page to see how models write these problems.
 
