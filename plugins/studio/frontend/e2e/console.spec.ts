@@ -43,6 +43,7 @@ class FakeShow {
   preview: Shot = { scene: 'board', params: {} };
   previous: Shot | null = null;
   held = false;
+  pinned_run: number | null = null;
   moves: { action: string; version: number }[] = [];
   presets: {
     lower_thirds: { name: string; role: string }[];
@@ -55,6 +56,7 @@ class FakeShow {
       preview: this.preview,
       previous: this.previous,
       held: this.held,
+      pinned_run: this.pinned_run,
       changed_by: 'admin',
     };
   }
@@ -113,13 +115,14 @@ async function open(
   // The moves, answered from the fake show, refusing a stale version as
   // the server does.
   await page.route(
-    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/(preview|take|undo|hold)$/,
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/(preview|take|undo|hold|pin)$/,
     (route, request) => {
       const action = new URL(request.url()).pathname.split('/').pop()!;
       const body = request.postDataJSON() as {
         version: number;
         shot?: Shot;
         held?: boolean;
+        run?: number | null;
       };
       if (body.version !== state.version) {
         return route.fulfill({
@@ -138,6 +141,7 @@ async function open(
         [state.program, state.previous] = [state.previous, state.program];
       }
       if (action === 'hold') state.held = body.held!;
+      if (action === 'pin') state.pinned_run = body.run ?? null;
       return route.fulfill({ json: state.body() });
     },
   );
@@ -320,6 +324,32 @@ test.describe('director console', () => {
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
+  });
+
+  test('a run pinned from the feed stays marked on the ticker until let go', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.getByRole('tab', { name: 'Runs' }).click();
+    const list = page.getByRole('list', { name: 'Runs' });
+    const feed = runs(false);
+    const target = feed.runs[3]!;
+    const pin = list.getByRole('button', {
+      name: `Keep ${target.display_name} on ${target.label} on the ticker`,
+    });
+    await pin.click();
+    await expect.poll(() => state.pinned_run).toBe(target.id);
+    await expect(pin).toHaveAttribute('aria-pressed', 'true');
+    await expect(pin).toHaveText('Pinned');
+    // Both monitors mark the pinned run on the ticker.
+    await expect(
+      pane(page, 'program').locator('.ticker .item.pinned'),
+    ).toHaveCount(1);
+    await pin.click();
+    await expect.poll(() => state.pinned_run).toBe(null);
+    await expect(
+      pane(page, 'program').locator('.ticker .item.pinned'),
+    ).toHaveCount(0);
   });
 
   test('problem stats mark a problem, and pressing it again clears the mark', async ({

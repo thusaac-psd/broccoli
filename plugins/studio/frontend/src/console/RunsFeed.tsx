@@ -7,14 +7,21 @@ import { RunVerdict } from './RunVerdict.tsx';
 
 /**
  * The public run feed, newest first: a run's row puts its team's card in
- * preview, and a first solve has its own button for the first-solve card.
+ * preview, a first solve has its own button for the first-solve card, and
+ * any run can be pinned to stay on the ticker until it is let go.
  */
 export function RunsFeed({
   runs,
+  pinned,
+  onPin,
   onTeam,
   onFirstSolve,
 }: {
   runs: RunFeed | null;
+  /** The run kept on the ticker, if any. */
+  pinned: number | null;
+  /** Keeps a run on the ticker, or (null) lets the pinned one go. */
+  onPin: (run: number | null) => void;
   /** A run's row: its team's card. */
   onTeam: (run: FeedRun) => void;
   /** A first solve's own button: its first-solve card. */
@@ -69,6 +76,22 @@ export function RunsFeed({
                 heldBack={heldBack}
                 className="shrink-0 text-xs"
               />
+            </button>
+            <button
+              type="button"
+              className={`mr-2 shrink-0 rounded border px-1.5 py-0.5 text-xs hover:bg-accent${
+                run.id === pinned ? ' border-primary bg-primary/10' : ''
+              }`}
+              aria-pressed={run.id === pinned}
+              aria-label={t('studio.console.runs.pinLabel', {
+                team: run.display_name,
+                problem: run.label,
+              })}
+              onClick={() => onPin(run.id === pinned ? null : run.id)}
+            >
+              {run.id === pinned
+                ? t('studio.console.runs.pinned')
+                : t('studio.console.runs.pin')}
             </button>
             {run.first_solve && run.accepted ? (
               <button

@@ -1,25 +1,73 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { runLook } from '../cells.ts';
-import type { RunFeed } from '../feed/types.ts';
-
-/** Runs the ticker shows: as many as fill the space above the MC's frame. */
-export const TICKER_RUNS = 8;
+import { advance, emptyQueue, onScreen, type Queue } from '../feed/queue.ts';
+import type { BoardFeed, BoardRow, FeedRun, RunFeed } from '../feed/types.ts';
 
 /**
- * The latest runs, newest on top: a pending run, then its verdict. While
- * the board holds results back, a run says only that it was submitted.
+ * The runs on the ticker, kept by the queue's rules (`feed/queue.ts`) and
+ * moved on once a second. A held frame keeps the runs it shows.
  */
-export function Ticker({ feed }: { feed: RunFeed }) {
+function useRunQueue(
+  feed: RunFeed,
+  now: number,
+  held: boolean,
+  pinned: number | null,
+): Queue {
+  const [queue, setQueue] = useState(emptyQueue);
+  const second = Math.floor(now / 1000);
+  const at = useRef(now);
+  at.current = now;
+  useEffect(() => {
+    if (held) return;
+    setQueue((was) => advance(was, feed, at.current, pinned));
+  }, [feed, second, held, pinned]);
+  return queue;
+}
+
+/** The team's name as the ticker shows it: its school's short name first,
+    unless the name already carries it. */
+function teamName(run: FeedRun, row: BoardRow | undefined): string {
+  const school = row?.short_name?.trim();
+  if (!school || run.display_name.startsWith(school)) return run.display_name;
+  return `${school}: ${run.display_name}`;
+}
+
+/**
+ * The runs worth seeing, newest on top: a pending run, then its verdict,
+ * each with its team's place and count from the public board. While the
+ * board holds results back, a run says only that it was submitted.
+ */
+export function Ticker({
+  feed,
+  board,
+  now,
+  held = false,
+  pinned = null,
+}: {
+  feed: RunFeed;
+  board: BoardFeed | null;
+  /** Server time, epoch milliseconds. */
+  now: number;
+  /** The frame is held: the ticker keeps what it shows. */
+  held?: boolean;
+  /** The run the director keeps on the ticker. */
+  pinned?: number | null;
+}) {
   const { t } = useTranslation();
-  const runs = feed.runs.slice(0, TICKER_RUNS);
+  const queue = useRunQueue(feed, now, held, pinned);
+  const rows = useMemo(
+    () => new Map((board?.rows ?? []).map((row) => [row.user_id, row])),
+    [board],
+  );
+  const runs = onScreen(queue);
   // A run that arrives slides in; the first list on screen does not.
   const known = useRef<Set<number> | null>(null);
   const fresh = known.current;
   useEffect(() => {
-    known.current = new Set(feed.runs.map((run) => run.id));
-  }, [feed]);
+    known.current = new Set(queue.entries.map((entry) => entry.run.id));
+  }, [queue]);
   return (
     <div className="panel ticker">
       <div className="head">
@@ -27,15 +75,25 @@ export function Ticker({ feed }: { feed: RunFeed }) {
           ? t('studio.screen.ticker.held')
           : t('studio.screen.ticker.latest')}
       </div>
-      {runs.map((run) => {
+      {runs.map(({ run }) => {
         const look = runLook(run, feed.held_back);
+        const row = rows.get(run.user_id);
+        const count = row?.solved ?? row?.score;
         return (
           <div
             key={run.id}
-            className={`item${fresh && !fresh.has(run.id) ? ' new' : ''}`}
+            className={`item${fresh && !fresh.has(run.id) ? ' new' : ''}${
+              run.id === pinned ? ' pinned' : ''
+            }`}
           >
+            <div className="rank">{row?.rank ?? ''}</div>
             <div className={`cell ${look.kind}`}>{run.label}</div>
-            <div className="who">{run.display_name}</div>
+            <div className="who">
+              <span className="name">{teamName(run, row)}</span>
+              {count !== undefined ? (
+                <span className="count">{count}</span>
+              ) : null}
+            </div>
             <div
               className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
             >

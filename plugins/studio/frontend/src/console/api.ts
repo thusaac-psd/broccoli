@@ -15,7 +15,8 @@ export type Move =
   | { kind: 'preview'; shot: Shot }
   | { kind: 'take' }
   | { kind: 'undo' }
-  | { kind: 'hold'; held: boolean };
+  | { kind: 'hold'; held: boolean }
+  | { kind: 'pin'; run: number | null };
 
 /** A move's outcome: the show after it, or `unknown` when the answer was lost. */
 export type Moved = { show: Show } | { unknown: true };
@@ -34,7 +35,9 @@ export function useStudioApi(contestId: number) {
           ? ['preview', { version, shot: mv.shot }]
           : mv.kind === 'hold'
             ? ['hold', { version, held: mv.held }]
-            : [mv.kind, { version }];
+            : mv.kind === 'pin'
+              ? ['pin', { version, run: mv.run }]
+              : [mv.kind, { version }];
       const result = await api.post<Show>(`${base}/${path}`, body);
       if (result.settled && result.data) return { show: result.data };
       return { unknown: true };

@@ -35,6 +35,10 @@ interface Props {
   pictures: Pictures;
   /** Server time, epoch milliseconds. */
   now: number;
+  /** The frame is held: what moves on by itself (the ticker) stays. */
+  held?: boolean;
+  /** The run the director keeps on the ticker. */
+  pinnedRun?: number | null;
 }
 
 /**
@@ -51,6 +55,8 @@ export function ShotFrame({
   ceremony,
   pictures,
   now,
+  held = false,
+  pinnedRun = null,
 }: Props) {
   const clock = contestClock(contest, now, board?.holds_from_seconds);
   const bar = (
@@ -66,7 +72,15 @@ export function ShotFrame({
       {board ? (
         <Board board={board} page={shot.page} around={shot.around} />
       ) : null}
-      {runs ? <Ticker feed={runs} /> : null}
+      {runs ? (
+        <Ticker
+          feed={runs}
+          board={board}
+          now={now}
+          held={held}
+          pinned={pinnedRun}
+        />
+      ) : null}
       {bar}
     </>
   );

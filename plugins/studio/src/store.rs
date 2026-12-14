@@ -24,6 +24,7 @@ struct Row {
     preview: Shot,
     previous: Option<Shot>,
     held: bool,
+    pinned_run: Option<i64>,
     changed_at_ms: i64,
     changed_by: String,
 }
@@ -37,6 +38,7 @@ impl From<Row> for Stored {
                 preview: row.preview,
                 previous: row.previous,
                 held: row.held,
+                pinned_run: row.pinned_run,
             },
             changed_at_ms: Some(row.changed_at_ms),
             changed_by: Some(row.changed_by),
@@ -44,7 +46,7 @@ impl From<Row> for Stored {
     }
 }
 
-const COLUMNS: &str = "version, program, preview, previous, held, \
+const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, \
      (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by";
 
 /// `contest_id`'s show; the blank one while nothing was ever moved.
@@ -102,7 +104,8 @@ pub fn make_move<R>(
     // A read answers SELECTs only: write, then read the row back.
     txn.execute_with_args(
         "UPDATE studio_show SET version = $2, program = $3::jsonb, preview = $4::jsonb, \
-           previous = $5::jsonb, held = $6, changed_at = now(), changed_by = $7 \
+           previous = $5::jsonb, held = $6, changed_at = now(), changed_by = $7, \
+           pinned_run = $8::bigint \
          WHERE contest_id = $1",
         &[
             Value::from(contest_id),
@@ -112,6 +115,7 @@ pub fn make_move<R>(
             next.previous.as_ref().map_or(Value::Null, json),
             Value::from(next.held),
             Value::from(by.name),
+            next.pinned_run.map_or(Value::Null, Value::from),
         ],
     )?;
     let updated: Option<Row> = txn.query_one_with_args(
@@ -122,6 +126,7 @@ pub fn make_move<R>(
         Move::Preview(_) => Some(json(&next.preview)),
         Move::Take | Move::Undo => Some(json(&next.program)),
         Move::Hold(_) => None,
+        Move::Pin(_) => None,
     };
     txn.execute_with_args(
         "INSERT INTO studio_show_log \

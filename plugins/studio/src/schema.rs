@@ -14,6 +14,7 @@ const STATEMENTS: &[&str] = &[
         preview     JSONB       NOT NULL,
         previous    JSONB,
         held        BOOLEAN     NOT NULL,
+        pinned_run  BIGINT,
         changed_at  TIMESTAMPTZ NOT NULL,
         changed_by  TEXT        NOT NULL
     )

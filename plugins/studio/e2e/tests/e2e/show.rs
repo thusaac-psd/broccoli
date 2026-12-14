@@ -121,10 +121,19 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(on_air(&s).await["held"], true);
 
+    // A pinned run is the key's to read, so the ticker keeps it; a take
+    // leaves it, and a pin of nothing lets it go.
+    let res = director(&s, "pin", json!({ "version": 4, "run": 77 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(on_air(&s).await["pinned_run"], 77);
+    let res = director(&s, "pin", json!({ "version": 5, "run": null })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(on_air(&s).await["pinned_run"].is_null());
+
     let res = director(
         &s,
         "preview",
-        json!({ "version": 4, "shot": { "scene": "Board" } }),
+        json!({ "version": 6, "shot": { "scene": "Board" } }),
     )
     .await;
     assert_eq!(res.status, 400, "{}", res.text);
@@ -142,9 +151,9 @@ async fn the_director_previews_takes_undoes_and_holds_and_the_key_reads_it() {
         .iter()
         .map(|e| e["action"].as_str().unwrap())
         .collect();
-    assert_eq!(actions, ["hold", "undo", "take", "preview"]);
-    assert_eq!(res.body["entries"][2]["shot"], team);
-    assert_eq!(res.body["entries"][2]["by"], "show_admin");
+    assert_eq!(actions, ["unpin", "pin", "hold", "undo", "take", "preview"]);
+    assert_eq!(res.body["entries"][4]["shot"], team);
+    assert_eq!(res.body["entries"][4]["by"], "show_admin");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -172,6 +181,7 @@ async fn a_contestant_never_reads_or_moves_the_show() {
             json!({ "version": 0, "shot": { "scene": "board" } }),
         ),
         ("hold", json!({ "version": 0, "held": true })),
+        ("pin", json!({ "version": 0, "run": 1 })),
     ] {
         let res = s
             .app
