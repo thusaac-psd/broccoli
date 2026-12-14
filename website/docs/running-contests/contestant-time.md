@@ -21,7 +21,7 @@ they are paused. Click it to change one contestant's time, or tick several
 contestants and choose Change time to change them all at once. Every change
 takes an optional reason.
 
-The Time log tab lists every change: who it was for, what changed, who made
+The Time log tab lists every change, with who it was for, what changed, who made
 it, when and why.
 
 ## Late start
@@ -34,7 +34,7 @@ their own start:
 - their countdown and schedule show their own start and end
 - their submission times, their ICPC penalty and their IOI token
   regeneration count from their own start
-- until their own start they see the contest as not started yet: no
+- until their own start they see the contest as not started yet, with no
   problems, nobody's results on the scoreboard or submissions list, and no
   clarifications or announcements, and they cannot ask a question
 
@@ -64,7 +64,7 @@ cannot submit or run code, and they see that an organizer has paused their
 time. When you resume them their end has moved by the time they stood
 paused, so they keep the time they had left.
 
-A pause is the tool for a failure near the end: you can pause a contestant
+A pause is the tool for a failure near the end. You can pause a contestant
 while they still have time, and resume them after everyone else has finished.
 You can resume a contestant after the contest has ended for everyone; every
 other change is refused then, since it would reopen the contest.

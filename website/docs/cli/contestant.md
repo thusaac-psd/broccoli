@@ -90,7 +90,7 @@ flow, pass them and Broccoli skips the browser.
 broccoli login --server https://judge.example.com -u alice -p secret
 ```
 
-When a login fails, the message says why: nothing answered at the address, the
+When a login fails, the message says why. Either nothing answered at the address, the
 address answers but is not a Broccoli server, or the username or password is
 wrong.
 
@@ -172,7 +172,7 @@ answer from an error. Add
 works offline once you have downloaded the problem. `--local` checks a sample by
 comparing your program's output with the expected output, so it is refused for
 a problem only the server can judge, such as one where your solution talks to a
-manager or an interactor: test those without `--local`. `broccoli contest
+manager or an interactor. Test those without `--local`. `broccoli contest
 problems` suggests `--local` only for problems it can check.
 
 ```bash
@@ -202,10 +202,10 @@ it releases them (during a freeze, for example), it says the result is hidden
 and exits with status 5; `broccoli status` shows the verdict once the contest
 releases it.
 
-While it waits, Broccoli says what for: a free judge while the submission is
-queued, the judge while it runs, or the contest's plugin while an organiser has
-it switched off. After 5 minutes without a verdict it stops waiting and exits
-with status 4. The submission is not cancelled: it is judged as soon as a judge
+While it waits, Broccoli says what it waits for. That is a free judge while the submission
+is queued, the judge while it runs, or the contest's plugin while an organiser
+has it switched off. After 5 minutes without a verdict it stops waiting and exits
+with status 4. The submission is not cancelled. It is judged as soon as a judge
 or the plugin is free, and `broccoli status` shows the verdict then. A remote
 `test` waits the same way, for up to 2 minutes.
 
@@ -273,7 +273,7 @@ It refreshes on its own and has three tabs, your submissions, the problems, and
 clarifications, with a countdown to the start and then to the end. Opened
 before the start, it lists the problems as soon as the contest starts. Open any row for details, read a
 problem in a pager, and ask a clarification without leaving the screen. It needs
-a terminal: from a script or through a pipe, use `broccoli contest info`.
+a terminal. From a script or through a pipe, use `broccoli contest info`.
 
 | Key                | What it does                                  |
 | ------------------ | --------------------------------------------- |

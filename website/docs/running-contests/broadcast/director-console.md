@@ -1,0 +1,96 @@
+---
+title: Directing the broadcast
+sidebar_label: Director console
+sidebar_position: 2
+---
+
+# Directing the broadcast
+
+The director console decides what the stream shows. Open the contest and choose
+**Studio** in its staff sidebar. You need the `contest:manage` permission.
+
+The console reads the contest the way the overlays do, through a broadcast key
+of its own, so what you see in it is what goes on air. A frozen board stays
+frozen here even when your account could see live results.
+
+## Preview, then Take
+
+The console has two monitors. **Program** shows what is on air now.
+**Preview** shows the shot you are building. Pick a scene, fill in its fields,
+check Preview, then choose **Take** to put it on air. Every overlay follows
+within a moment.
+
+**Undo** puts the previous shot back on air. **Hold frame** freezes the
+overlays on what they show now, contest data included, while the clock keeps
+running. Use it when something on the board should not go out yet.
+**Release frame** lets them move again.
+
+When two people direct at once, the console that moves first wins. The other
+console tells you the show changed and keeps your Preview, so check Program
+before you take again.
+
+## Scenes
+
+| Key | Scene         | What it shows                                                                                   |
+| --- | ------------- | ----------------------------------------------------------------------------------------------- |
+| 1   | Board         | The standings. Centre the board on a team, turn its pages, and mark a problem.                  |
+| 2   | Team card     | One team, with its photo, rank, school and logo, members, problems and latest runs.                                 |
+| 3   | Problem stats | How many teams solved and tried each problem, and who solved it first. Mark one problem if you like. |
+| 4   | First solve   | The first team to solve a problem. The board stays up until the public board shows the solve.  |
+| 5   | Lower third   | A name and a role, for whoever is on camera.                                                    |
+| 6   | Paused        | The contest is paused, with a reason and what happens next.                                     |
+| 7   | Hold card     | A full screen card with your text, **Back shortly** by default.                                 |
+| 8   | Clear         | Nothing. OBS shows only its own sources.                                                        |
+
+Every scene but the hold card and Clear carries a bar along the bottom with the
+contest clock. Add a **Notice on the bar** to put a line of text there. The
+console offers a few ready lines, such as **One hour to go**.
+
+A team card or first solve that has nothing to show keeps the board up. A
+team that is not on the public board, or a problem nobody has solved there yet,
+never reaches the stream.
+
+## Keys
+
+The console works from the keyboard. Keys do nothing while you type in a field.
+
+| Key       | Does                                                 |
+| --------- | ---------------------------------------------------- |
+| Space     | Take. Holding it down takes once.                    |
+| U         | Undo.                                                |
+| H         | Hold frame, or release it.                           |
+| M         | Put the top suggested moment in Preview.             |
+| /         | Search for a team on the board or the team card.     |
+| 1 to 8    | Pick a scene, in the order of the table above.       |
+
+## Moments
+
+**Moments** suggests what is worth a cut right now, read from the public board
+and runs alone, with the most newsworthy first.
+
+- A team solves a problem first. It stays a moment for ten minutes.
+- A team takes the lead. It also stays for ten minutes.
+- The board freezes in five minutes or less.
+- A team level with the team above it has a run being judged that would put
+  it ahead.
+- A team has three or more rejected tries on one problem it has not solved.
+
+Click a moment, or press M for the top one, to put its shot in Preview. When
+the board stops updating, the list dims and says its moments may be out of
+date. Disqualified teams never make a moment.
+
+## Overlay health
+
+**Overlays** lists every overlay page that has reported to Broccoli, and the
+status strip along the top counts them.
+
+| Status         | Means                                                                             |
+| -------------- | --------------------------------------------------------------------------------- |
+| Live           | Reporting, up to date and showing Program.                                        |
+| Not on Program | Live, but still showing something else five seconds after a take.                |
+| Behind         | Its data is more than two seconds older than the server's.                        |
+| Silent         | No report for ten seconds. It still shows its last frame.                          |
+
+A silent overlay usually means its OBS machine lost the network or the browser
+source was hidden. Refresh the source in OBS. **Log** lists every move, newest
+first, with who made it and when.

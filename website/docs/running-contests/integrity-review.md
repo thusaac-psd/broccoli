@@ -39,7 +39,7 @@ A browser and the CLI logged in from one network, or one session that moves to
 a new IP, is not flagged. IPs are compared by network (the same /24 for IPv4,
 /64 for IPv6), and two sessions ever seen on one network count as one place,
 because a VPN or proxy hands out a different exit IP from one connection to the
-next. A refresh does not depend on the IP either: a contestant whose VPN
+next. A refresh does not depend on the IP either. A contestant whose VPN
 changes exit stays logged in, and the change shows only as **IP changed** on
 the timeline. The **Shared IPs** tab lists every IP that 2 to 4
 participants used. An IP used by more than 4, such as a venue or school
@@ -59,12 +59,33 @@ how it logged in and every IP it used. A device's colour marks its entries in
 the timeline. Click an IP anywhere on the page to show only what happened
 there, and **Show** on a flag to jump to that moment in the timeline.
 
+Once a [similarity check](./similarity-check.md) has run, a submission whose
+code resembles someone else's shows that contestant's name under it, marked
+**≈**, or **AI reference** when it matches one of the AI solutions. Click the
+name to compare the two programs. The button beside it jumps to the other
+submission when it is on this timeline, or puts the other contestant on the
+timeline to compare their activity.
+
 ## Compare two contestants
 
 Choose **Compare…** to put a second contestant on the same timeline. **In
 common** lists the IPs both used and the problems both solved, with how far
 apart their first accepted submissions were. **Compare** on a pair in **Shared
 IPs** opens this view directly.
+
+## Compare two submissions
+
+To see what changed between two programs, open the contest's submission list
+and choose **Compare**, pick two submissions, then choose **Compare** again.
+**Compare code** on a submission's page does the same from there, and its
+search finds a submission by contestant, problem or `#ID`. Narrow a long list
+first by verdict, by contestant, or with the search box.
+
+The comparison shows both programs **Side by side** or **Unified**. **Hide
+unchanged** folds the lines they share, **Ignore whitespace** skips spacing
+changes, and **Previous change** and **Next change** step through the
+differences. When both submissions come from one contestant on one problem,
+**Older pair** and **Newer pair** walk through their attempts in order.
 
 ## Keep a record
 
@@ -85,3 +106,21 @@ part in the results presentation.
 **Reinstate** undoes it, again with a reason. Every disqualification and
 reinstatement is kept with who made it and when, and the contest's archive
 holds the log. A disqualified contestant shows **DQ** on the roster too.
+
+### Disqualify from a script
+
+To disqualify several contestants at once, send their user ids to the
+contest's disqualification route as a user with `contest:manage`. A reason is
+required, up to 500 characters. Send `"disqualified": false` to reinstate them.
+
+```bash
+curl -X POST \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  "$BROCCOLI/api/v1/contests/$CONTEST/participants/disqualification" \
+  -d '{"disqualified": true, "reason": "Copied code on problem B", "user_ids": [7, 9]}'
+```
+
+The change applies to every contestant named or to none, and a contestant
+already in the state asked for is left as they are. The answer says how many
+changed. `GET /api/v1/contests/$CONTEST/participants/disqualification-log`
+lists the history.

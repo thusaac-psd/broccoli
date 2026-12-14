@@ -52,7 +52,7 @@ Choose **Compare** to see both programs side by side. Choose a matching stretch
 to jump to it in both programs. Then
 record what you decided.
 
-Code shows **Formatted** at first: both programs are laid out by clang-format in
+Code shows **Formatted** at first. Both programs are laid out by clang-format in
 one style, so a program squeezed onto one line or indented oddly reads like any
 other, and the matches still highlight the code that matched. For C and C++,
 **Macros expanded** also replaces each `#define` with what it stands for, so
