@@ -16,12 +16,27 @@ use serde::{Deserialize, Serialize};
 use crate::resolver::{Resolution, Step};
 use crate::standings::{ProblemCell, Score, board_cell};
 
-/// The storage key of a contest's pinned ceremony ([`Pinned`]) of
-/// `generation`: created once when that ceremony starts and never
-/// rewritten, so a start that loses the race to another never touches the
-/// ceremony on air.
-pub fn pin_key(contest_id: i32, generation: u64) -> String {
-    format!("ceremony_pin:{contest_id}:{generation}")
+/// The storage key of a contest's pinned ceremony ([`Pinned`]) by its id
+/// ([`pin_id`]): written once when that ceremony starts and named by the
+/// cursor that moves it.
+pub fn pin_key(contest_id: i32, pin: &str) -> String {
+    format!("ceremony_pin:{contest_id}:{pin}")
+}
+
+/// The id of the pin a start writes: its generation and the write that
+/// started it. A presenter numbers every write afresh, so no two starts
+/// share one: a start racing another, or one that died before its cursor
+/// landed, never writes over a pin on air or blocks the next.
+pub fn pin_id(generation: u64, presenter: &str, seq: u64) -> String {
+    format!("{generation}-{presenter}-{seq}")
+}
+
+/// Whether `presenter` may name a presenter: it goes into a storage key.
+pub fn presenter_ok(presenter: &str) -> bool {
+    (1..=64).contains(&presenter.len())
+        && presenter
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The storage key of a contest's cursor ([`Stored`]), written on every
@@ -154,6 +169,8 @@ pub struct Cursor {
 pub struct Stored {
     /// The [`Pinned::generation`] it moves.
     pub generation: u64,
+    /// The [`pin_id`] of the pin it moves.
+    pub pin: String,
     pub cursor: Cursor,
 }
 

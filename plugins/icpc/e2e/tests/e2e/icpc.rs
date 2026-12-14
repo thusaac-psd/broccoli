@@ -3519,4 +3519,32 @@ async fn the_ceremony_on_air_shows_only_what_the_presenter_revealed() {
     let stop = write(json!({"action": "stop", "presenter": "p2"})).await;
     assert_eq!(stop.status, 200, "{}", stop.text);
     assert_eq!(on_air().await["started"], json!(false));
+
+    // A start that died before its cursor landed leaves its pin behind: the
+    // next start goes on air all the same, even under the very same id.
+    plugin_storage::ActiveModel {
+        plugin_id: Set("icpc".into()),
+        collection: Set("default".into()),
+        revision: Set(0),
+        key: Set(format!("ceremony_pin:{contest_id}:1-p9-1")),
+        data: Set(json!("{}")),
+        created_at: Set(now),
+    }
+    .insert(&app.db)
+    .await
+    .expect("plant an orphan pin");
+    let fresh = write(json!({
+        "action": "start", "presenter": "p9", "seq": 1,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(fresh.status, 200, "{}", fresh.text);
+    assert_eq!(on_air().await["started"], json!(true));
+
+    // A presenter names a storage key: only a plain id is taken.
+    let odd = write(json!({
+        "action": "move", "presenter": "p9:x", "seq": 2, "spot": {"at": "end"},
+    }))
+    .await;
+    assert_eq!(odd.status, 400, "{}", odd.text);
 }
