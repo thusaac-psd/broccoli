@@ -52,6 +52,8 @@ async fn a_key_is_shown_once_listed_by_hint_and_revoked() {
     assert_eq!(made["label"], "OBS");
     assert_eq!(made["hint"], key[key.len() - 4..]);
     assert_eq!(made["created_by"], "bk_admin");
+    // A key made without a scope is for the on-air sources.
+    assert_eq!(made["scope"], "overlay");
     assert!(made["revoked_at"].is_null());
     let id = made["id"].as_i64().unwrap();
 
@@ -155,7 +157,7 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["contest"]["id"], contest);
     assert_eq!(res.body["contest"]["participant"], false);
-    assert_eq!(res.body["contest"]["broadcast"], true);
+    assert_eq!(res.body["contest"]["broadcast"], "overlay");
     assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
     let res = get_with_key(&app, &spectate, &key, None).await;
     assert_eq!(res.status, 200, "{}", res.text);
@@ -167,7 +169,31 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     let res = get_with_key(&app, &route, &key, Some(&admin)).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
-    assert_eq!(res.body["contest"]["broadcast"], true);
+    assert_eq!(res.body["contest"]["broadcast"], "overlay");
+
+    // A desk key reads the same contest, and the route is told its scope.
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": "MC", "scope": "desk" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["broadcast_key"]["scope"], "desk");
+    let desk = res.body["key"].as_str().unwrap().to_string();
+    let res = get_with_key(&app, &route, &desk, None).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["broadcast"], "desk");
+    assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": "MC", "scope": "staff" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
 
     // Another contest's key reads this one as no key does.
     let res = get_with_key(&app, &route, &other_key, None).await;

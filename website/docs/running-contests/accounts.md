@@ -96,8 +96,10 @@ clears it, and a column the file leaves out keeps what each team has. To edit
 one team, click its members, or the school under its display name, in the
 participant list.
 Members, school and short name are public wherever the contest's board is
-public: on its scoreboard and on the broadcast feeds overlays read. Only
-people who manage the contest ever see the pronunciation.
+public: on its scoreboard and on the broadcast feeds overlays read. The
+pronunciation is shown only to people who manage the contest, and on a
+broadcast's presenter screens, which open with a broadcast key made for the
+desk; an overlay's key never reads it.
 
 ### Logos and photos
 

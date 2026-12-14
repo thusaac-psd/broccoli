@@ -2237,7 +2237,7 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
 /// the key to put these results on air.
 #[cfg(target_arch = "wasm32")]
 fn publishes_results(host: &Host, info: &RouteContest) -> Result<bool, ApiError> {
-    if info.broadcast {
+    if info.broadcast.is_some() {
         return Ok(true);
     }
     if !info.phase.is_active() {
