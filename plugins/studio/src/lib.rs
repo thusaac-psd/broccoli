@@ -54,4 +54,5 @@ mod entry {
     http_entry!(api_feed_token => handlers::handle_feed_token);
     http_entry!(api_relay_config => handlers::handle_relay_config);
     http_entry!(api_relay_auth => handlers::handle_relay_auth);
+    http_entry!(api_relay_report => handlers::handle_relay_report);
 }

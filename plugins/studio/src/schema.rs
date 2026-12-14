@@ -73,10 +73,12 @@ const STATEMENTS: &[&str] = &[
         changed_by  TEXT        NOT NULL
     )
     "#,
-    // The relay's secret (its hash) and when it last fetched its config:
-    // feed tokens are checked from then on.
+    // The relay's secret (its hash) and when it was last heard, by its
+    // config fetch or its report: feed tokens are checked from its first.
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_secret_hash TEXT",
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_seen_at TIMESTAMPTZ",
+    // The feeds the relay last reported (`relay::FeedReport`).
+    "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_feeds JSONB",
     r#"
     CREATE UNIQUE INDEX IF NOT EXISTS studio_feed_relay_secret
         ON studio_feed (relay_secret_hash)
