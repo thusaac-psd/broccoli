@@ -11,7 +11,7 @@
 //! The sequence is computed here, from the same states and [`Score`] the
 //! board ranks by, so the ceremony ends on exactly the final board.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::ProblemState;
 use crate::standings::{
@@ -27,7 +27,7 @@ pub struct ResolverTeam {
 }
 
 /// One team's row on the frozen board the ceremony starts from.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InitialRow {
     /// Index of the team in the teams the ceremony was computed for.
     pub team: usize,
@@ -38,7 +38,7 @@ pub struct InitialRow {
 }
 
 /// One step of the ceremony.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
     /// The team at board position `from` opens the pending cell of problem
@@ -64,7 +64,7 @@ pub enum Step {
 
 /// The ceremony: the frozen board in board order and the steps that turn it
 /// into the final one.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Resolution {
     pub initial: Vec<InitialRow>,
     pub steps: Vec<Step>,

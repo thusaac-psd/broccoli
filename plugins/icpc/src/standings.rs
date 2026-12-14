@@ -115,7 +115,7 @@ pub fn counts_as_live(sub: &StandingsSubmission, freeze_start_ms: i64) -> bool {
 /// compare in whole minutes from the contest start, the granularity the
 /// board shows, so a viewer can check every place from the board itself.
 /// Teams equal in all of these share a rank.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct Score {
     pub solved: i32,
     pub penalty: i32,
@@ -230,7 +230,7 @@ pub fn shared_board_ranks(
 }
 
 /// One team's cell for one problem, as a board draws it.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProblemCell {
     pub attempts: i32,
     pub solved: bool,

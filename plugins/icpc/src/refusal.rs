@@ -14,6 +14,14 @@ broccoli_server_sdk::refusal_codes! {
         RunsHidden = "RUNS_HIDDEN",
         /// The team or the problem a cell names is not on the board.
         NotOnBoard = "NOT_ON_BOARD",
+        /// A ceremony write that is not one, or names no beat of its steps.
+        InvalidCeremonyWrite = "INVALID_CEREMONY_WRITE",
+        /// Another presenter drives the ceremony.
+        CeremonyTaken = "CEREMONY_TAKEN",
+        /// The ceremony moved while the write was read.
+        CeremonyMoved = "CEREMONY_MOVED",
+        /// A move with no ceremony running.
+        NoCeremony = "NO_CEREMONY",
     }
 }
 
