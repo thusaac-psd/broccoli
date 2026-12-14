@@ -36,7 +36,7 @@
 'studio.screen.run.compileError' = 'Compile error'
 'studio.screen.run.rejected' = 'Rejected'
 'studio.screen.team.runs' = 'Latest runs'
-'studio.screen.team.minute' = 'Min {minute}'
+'studio.screen.team.minute' = '{minute} min'
 'studio.screen.stats.problem' = 'Problem'
 'studio.screen.stats.solved' = 'Solved'
 'studio.screen.stats.tried' = 'Tried'
