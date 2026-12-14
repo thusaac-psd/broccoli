@@ -20,20 +20,13 @@ import {
   Button,
   FilterBar,
   FilterDropdown,
-  Input,
   QueryView,
+  SearchInput,
   SignInPrompt,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import {
-  BookOpen,
-  CircleCheck,
-  Code2,
-  ListFilter,
-  Search,
-  X,
-} from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BookOpen, CircleCheck, Code2, ListFilter, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { UserPicker } from '@/components/RecordPickers';
@@ -45,20 +38,16 @@ import {
 } from '@/features/submission/api/fetch-all-pages';
 import { fetchContestSubmissions } from '@/features/submission/api/fetch-contest-submissions';
 import type { SubmissionListPage } from '@/features/submission/api/fetch-submissions';
-import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
-import { useCompareSelection } from '@/features/submission/hooks/use-compare-selection';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
+import { useSubmissionSelection } from '@/features/submission/hooks/use-submission-selection';
 import { filterOptions } from '@/features/submission/utils/filter-options';
 
-import { BulkRejudgeBar, BulkRejudgeToggle } from './BulkRejudge';
-import {
-  CompareSelectionBar,
-  CompareSelectionToggle,
-} from './CompareSelection';
 import { SubmissionListPager } from './SubmissionListPager';
+import { SubmissionSelectionBar } from './SubmissionSelectionBar';
 import { SubmissionsTable } from './SubmissionsTable';
 
 const PER_PAGE = 20;
+const SEARCH_DEBOUNCE_MS = 300;
 
 function parsePositiveInt(value: string | null) {
   if (!value) return null;
@@ -103,34 +92,18 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
   const appliedStatus = parseStatus(searchParams.get('status'));
   const appliedVerdict = parseVerdictFilter(searchParams.get('verdict'));
 
+  // The search box applies once typing pauses; every other filter applies
+  // as it changes.
   const [draftQ, setDraftQ] = useState(appliedQ);
-  const [draftUser, setDraftUser] = useState<number | null>(appliedUser);
-  const [draftProblemId, setDraftProblemId] = useState<string>(
-    appliedProblemId ? String(appliedProblemId) : 'all',
-  );
-  const [draftLanguage, setDraftLanguage] = useState<string>(
-    appliedLanguage ?? 'all',
-  );
-  const [draftStatus, setDraftStatus] =
-    useState<SubmissionStatusFilterValue>(appliedStatus);
-  const [draftVerdict, setDraftVerdict] =
-    useState<VerdictFilterValue>(appliedVerdict);
+  const lastEditRef = useRef(0);
 
+  // Follow the URL when it changes from elsewhere (back and forward), but
+  // not while the viewer is typing.
   useEffect(() => {
-    setDraftQ(appliedQ);
-    setDraftUser(appliedUser);
-    setDraftProblemId(appliedProblemId ? String(appliedProblemId) : 'all');
-    setDraftLanguage(appliedLanguage ?? 'all');
-    setDraftStatus(appliedStatus);
-    setDraftVerdict(appliedVerdict);
-  }, [
-    appliedLanguage,
-    appliedProblemId,
-    appliedQ,
-    appliedStatus,
-    appliedUser,
-    appliedVerdict,
-  ]);
+    if (performance.now() - lastEditRef.current > SEARCH_DEBOUNCE_MS + 50) {
+      setDraftQ(appliedQ);
+    }
+  }, [appliedQ]);
 
   const updateSearchParams = useCallback(
     (
@@ -201,6 +174,15 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     ],
   );
 
+  useEffect(() => {
+    const trimmed = draftQ.trim();
+    if (trimmed === appliedQ) return;
+    const handle = setTimeout(() => {
+      updateSearchParams({ q: trimmed || null }, { replace: true });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(handle);
+  }, [appliedQ, draftQ, updateSearchParams]);
+
   // Filter options only; the list itself reports its own failure.
   const problems = useContestProblems(contestId);
 
@@ -244,7 +226,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     ),
   });
 
-  const bulk = useBulkRejudge({
+  const selection = useSubmissionSelection({
     listKey: submissionViewKeys.list('contest', String(contestId)),
     filterKey: ['contest', filters],
     fetchMatching: () =>
@@ -258,8 +240,6 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
         }),
       ),
   });
-
-  const compare = useCompareSelection();
 
   const pagination = submissionsQuery.data?.pagination;
 
@@ -312,19 +292,6 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     [t],
   );
 
-  const applyFilters = () => {
-    const nextProblemId =
-      draftProblemId === 'all' ? null : Number(draftProblemId);
-    updateSearchParams({
-      q: draftQ.trim() || null,
-      user: canPickUser ? draftUser : appliedUser,
-      problem: nextProblemId,
-      language: draftLanguage === 'all' ? null : draftLanguage,
-      status: draftStatus,
-      verdict: draftVerdict,
-    });
-  };
-
   return (
     <div className="flex flex-col gap-4">
       <FilterBar
@@ -336,7 +303,8 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
           appliedStatus !== 'all' ||
           appliedVerdict !== 'all'
         }
-        onClear={() =>
+        onClear={() => {
+          setDraftQ('');
           updateSearchParams({
             q: null,
             user: null,
@@ -344,92 +312,78 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
             language: null,
             status: 'all',
             verdict: 'all',
-          })
-        }
+          });
+        }}
         search={
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-            <Input
-              aria-label={t('submissions.filters.searchContestPlaceholder')}
-              type="search"
-              placeholder={t('submissions.filters.searchContestPlaceholder')}
-              value={draftQ}
-              onChange={(e) => setDraftQ(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') applyFilters();
-              }}
-              className="h-8 pl-8"
-            />
-          </div>
+          <SearchInput
+            type="search"
+            placeholder={t('submissions.filters.searchContestPlaceholder')}
+            value={draftQ}
+            onChange={(next) => {
+              lastEditRef.current = performance.now();
+              setDraftQ(next);
+            }}
+          />
         }
+        // The viewer's own rows stay in view on a phone, where the filters
+        // fold away.
         actions={
-          <>
-            <Button className="h-9 shrink-0" onClick={applyFilters}>
-              <Search className="mr-1 h-4 w-4" />
-              {t('submissions.filters.search')}
+          onlyMine && (
+            <Button
+              variant="secondary"
+              className="h-8 shrink-0"
+              onClick={() => updateSearchParams({ user: null })}
+            >
+              {t('submissions.filters.mine')}
+              <X className="ml-1 h-4 w-4" aria-hidden />
             </Button>
-            {onlyMine && (
-              <Button
-                variant="secondary"
-                className="h-9 shrink-0"
-                onClick={() => updateSearchParams({ user: null })}
-              >
-                {t('submissions.filters.mine')}
-                <X className="ml-1 h-4 w-4" aria-hidden />
-              </Button>
-            )}
-            <CompareSelectionToggle
-              compare={compare}
-              onEnter={() => bulk.active && bulk.toggle()}
-            />
-            <BulkRejudgeToggle
-              bulk={bulk}
-              onEnter={() => compare.active && compare.toggle()}
-            />
-          </>
+          )
         }
       >
         {canPickUser && (
           <UserPicker
-            value={draftUser}
-            onChange={setDraftUser}
-            className="w-full sm:w-52"
+            value={appliedUser}
+            onChange={(next) => updateSearchParams({ user: next })}
+            variant="filter"
           />
         )}
         <FilterDropdown
           icon={<BookOpen className="h-4 w-4" />}
-          value={draftProblemId}
+          value={appliedProblemId ? String(appliedProblemId) : 'all'}
           options={problemOptions}
-          onChange={setDraftProblemId}
-          className="w-[260px]"
+          onChange={(next) =>
+            updateSearchParams({
+              problem: next === 'all' ? null : Number(next),
+            })
+          }
         />
         <FilterDropdown
           icon={<Code2 className="h-4 w-4" />}
-          value={draftLanguage}
+          value={appliedLanguage ?? 'all'}
           options={languageOptions}
-          onChange={setDraftLanguage}
-          className="w-[220px]"
+          onChange={(next) =>
+            updateSearchParams({ language: next === 'all' ? null : next })
+          }
         />
         <FilterDropdown
           icon={<ListFilter className="h-4 w-4" />}
-          value={draftStatus}
+          value={appliedStatus}
           options={statusOptions}
           onChange={(next) =>
-            setDraftStatus(next as SubmissionStatusFilterValue)
+            updateSearchParams({ status: next as SubmissionStatusFilterValue })
           }
-          className="w-[220px]"
         />
         <FilterDropdown
           icon={<CircleCheck className="h-4 w-4" />}
-          value={draftVerdict}
+          value={appliedVerdict}
           options={verdictOptions}
-          onChange={(next) => setDraftVerdict(next as VerdictFilterValue)}
-          className="w-[220px]"
+          onChange={(next) =>
+            updateSearchParams({ verdict: next as VerdictFilterValue })
+          }
         />
       </FilterBar>
 
-      <BulkRejudgeBar bulk={bulk} contestId={contestId} />
-      <CompareSelectionBar compare={compare} contestId={contestId} />
+      <SubmissionSelectionBar selection={selection} contestId={contestId} />
 
       {/* Table */}
       <div className="border rounded-lg overflow-hidden">
@@ -458,7 +412,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
                   ? SubmissionsTable.peerColumns
                   : SubmissionsTable.fullColumns
               }
-              {...(compare.tableSelection ?? bulk.tableSelection)}
+              {...selection.tableSelection}
               linkBuilder={(sub) =>
                 `/contests/${contestId}/submissions/${sub.id}`
               }

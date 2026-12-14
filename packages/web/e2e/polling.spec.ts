@@ -39,13 +39,13 @@ test('a submission whose polls fail stays on screen and is asked for ever more s
   });
   await page.goto('/submissions/1');
   await expect(
-    page.getByRole('heading', { name: '#1', exact: true }),
+    page.getByRole('heading', { name: 'Submission #1', exact: true }),
   ).toBeVisible();
 
   await page.clock.runFor(60_000);
   await expect(page.getByText('Could not refresh')).toBeVisible();
   await expect(
-    page.getByRole('heading', { name: '#1', exact: true }),
+    page.getByRole('heading', { name: 'Submission #1', exact: true }),
   ).toBeVisible();
   // At a steady second apart, a minute would have been sixty polls.
   expect(polls).toBeLessThan(20);
@@ -71,7 +71,9 @@ test('a submission opened while the server fails keeps being asked for, and show
 
   down = false;
   await runClockUntil(page, () =>
-    expect(page.getByRole('heading', { name: '#1', exact: true })).toBeVisible({
+    expect(
+      page.getByRole('heading', { name: 'Submission #1', exact: true }),
+    ).toBeVisible({
       timeout: 500,
     }),
   );

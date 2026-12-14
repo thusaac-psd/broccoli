@@ -13,6 +13,8 @@ interface PickerProps {
   /** The picked record's id; `null` for none. */
   value: number | null;
   onChange: (id: number | null) => void;
+  /** `filter` in a list's filter row; see `RecordPicker`. */
+  variant?: 'field' | 'filter';
   className?: string;
 }
 
@@ -23,7 +25,12 @@ function idDetail(id: number) {
 /**
  * Picks a contest by its title or id.
  */
-export function ContestPicker({ value, onChange, className }: PickerProps) {
+export function ContestPicker({
+  value,
+  onChange,
+  variant,
+  className,
+}: PickerProps) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const picked = useQuery({
@@ -65,6 +72,7 @@ export function ContestPicker({ value, onChange, className }: PickerProps) {
       }}
       selected={selectedOption(value, picked.data)}
       onChange={(option) => onChange(option ? Number(option.value) : null)}
+      variant={variant}
       className={className}
     />
   );
@@ -78,6 +86,7 @@ export function ProblemPicker({
   value,
   onChange,
   contestId = null,
+  variant,
   className,
 }: PickerProps & { contestId?: number | null }) {
   const { t } = useTranslation();
@@ -140,6 +149,7 @@ export function ProblemPicker({
       }}
       selected={selectedOption(value, picked.data)}
       onChange={(option) => onChange(option ? Number(option.value) : null)}
+      variant={variant}
       className={className}
     />
   );
@@ -148,7 +158,12 @@ export function ProblemPicker({
 /**
  * Picks a user by username, display name or id, found on the server.
  */
-export function UserPicker({ value, onChange, className }: PickerProps) {
+export function UserPicker({
+  value,
+  onChange,
+  variant,
+  className,
+}: PickerProps) {
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const lookUp = async (search: string) => {
@@ -190,6 +205,7 @@ export function UserPicker({ value, onChange, className }: PickerProps) {
       load={async (search) => (await lookUp(search)).map(option)}
       selected={selectedOption(value, picked.data)}
       onChange={(next) => onChange(next ? Number(next.value) : null)}
+      variant={variant}
       className={className}
     />
   );

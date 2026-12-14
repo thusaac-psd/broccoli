@@ -45,7 +45,7 @@ export function FilterBar({
       className={cn('flex flex-wrap items-center gap-2', className)}
     >
       {search && (
-        <div className="min-w-0 flex-1 sm:max-w-sm sm:flex-initial sm:basis-72">
+        <div className="min-w-0 flex-1 sm:max-w-sm sm:flex-initial sm:basis-64">
           {search}
         </div>
       )}
