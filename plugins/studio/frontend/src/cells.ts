@@ -6,7 +6,7 @@ export interface CellLook {
   sign: string;
 }
 
-const MINUS = '−';
+export const MINUS = '−';
 
 function scoreText(score: number): string {
   return Number.isInteger(score) ? String(score) : score.toFixed(1);

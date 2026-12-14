@@ -5,7 +5,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, SHOW, show } from './data';
+import { board, FEED, servePictures, SHOW, show } from './data';
 
 // The director console: preview and program drawn from what a broadcast key
 // reads, the next shot built below, Take, Undo and Hold, and every overlay's
@@ -120,6 +120,7 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
+  await servePictures(page, KEY);
   await before?.(page);
   const keyed: string[] = [];
   page.on('request', (request) => {
@@ -215,11 +216,61 @@ test.describe('director console', () => {
     await expect(pane(page, 'program').locator('.board')).toBeVisible();
   });
 
+  test('a team card finds its team by school, and the search key keeps it', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.locator('[role="radio"][data-scene="team"]').click();
+    await expect(page.getByText('Pick a team: until then')).toBeVisible();
+    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+    await page.getByRole('textbox', { name: /^Team/ }).fill('Zhejiang');
+    const found = page.getByRole('list', { name: 'Matching teams' });
+    // Teams of one school, best ranked first.
+    await expect(found.getByRole('button').first()).toContainText('今天也要AC');
+    await page.keyboard.press('Enter');
+    await expect(pane(page, 'preview').locator('.tc .name')).toHaveText(
+      '今天也要AC',
+    );
+    await expect(pane(page, 'preview').locator('.tc img.photo')).toBeVisible();
+    // `/` searches the card's teams, not the board's.
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('/');
+    await expect(
+      page.locator('[role="radio"][data-scene="team"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('textbox', { name: /^Team/ })).toBeFocused();
+    await page.getByTestId('take').click();
+    await expect(pane(page, 'program').locator('.tc .name')).toHaveText(
+      '今天也要AC',
+    );
+    expect(state.program).toEqual({
+      scene: 'team',
+      params: { team: 1003 },
+    });
+  });
+
+  test('problem stats mark a problem, and pressing it again clears the mark', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[role="radio"][data-scene="stats"]').click();
+    const marks = page.getByRole('radiogroup', { name: 'Mark a problem' });
+    await marks.getByRole('radio', { name: /^D/ }).click();
+    await expect(
+      pane(page, 'preview').locator('.stats .row.featured .lbl'),
+    ).toHaveText('D');
+    await marks.getByRole('radio', { name: /^D/ }).click();
+    await expect(pane(page, 'preview').locator('.stats .row')).toHaveCount(13);
+    await expect(
+      pane(page, 'preview').locator('.stats .row.featured'),
+    ).toHaveCount(0);
+  });
+
   test('the keys pick a scene, take and hold, but never while typing', async ({
     page,
   }) => {
     const { state } = await open(page);
-    await page.keyboard.press('5');
+    await page.keyboard.press('7');
     await expect(
       page.locator('[role="radio"][data-scene="hold"]'),
     ).toHaveAttribute('aria-checked', 'true');

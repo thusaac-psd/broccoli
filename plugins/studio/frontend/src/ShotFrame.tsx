@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { contestClock } from './clock.ts';
 import type { BoardFeed, RunFeed, ScreenContest } from './feed/types.ts';
+import type { Pictures } from './feed/use-screen-feed.ts';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
 import {
@@ -11,6 +12,8 @@ import {
   LowerThird,
   PausedCard,
 } from './scenes/Cards.tsx';
+import { Stats } from './scenes/Stats.tsx';
+import { TeamCard, teamOf } from './scenes/TeamCard.tsx';
 import { Ticker } from './scenes/Ticker.tsx';
 import type { SceneShot } from './shot.ts';
 
@@ -20,6 +23,8 @@ interface Props {
   /** The public board and runs: what a broadcast key reads. */
   board: BoardFeed | null;
   runs: RunFeed | null;
+  /** The board's team pictures, loaded with the key. */
+  pictures: Pictures;
   /** Server time, epoch milliseconds. */
   now: number;
 }
@@ -30,7 +35,14 @@ interface Props {
  * same frame, scaled, for preview and program, so what the director sees is
  * what goes on air.
  */
-export function ShotFrame({ shot, contest, board, runs, now }: Props) {
+export function ShotFrame({
+  shot,
+  contest,
+  board,
+  runs,
+  pictures,
+  now,
+}: Props) {
   const clock = contestClock(contest, now, board?.holds_from_seconds);
   const bar = (
     <Bar
@@ -54,6 +66,29 @@ export function ShotFrame({ shot, contest, board, runs, now }: Props) {
   switch (shot.scene) {
     case 'board':
       scene = desk();
+      break;
+    case 'team': {
+      // A team the public board does not list keeps the desk up.
+      const row =
+        board && shot.team !== undefined ? teamOf(board, shot.team) : null;
+      scene =
+        board && row ? (
+          <>
+            <TeamCard board={board} row={row} runs={runs} pictures={pictures} />
+            {bar}
+          </>
+        ) : (
+          desk()
+        );
+      break;
+    }
+    case 'stats':
+      scene = (
+        <>
+          {board ? <Stats board={board} problem={shot.problem} /> : null}
+          {bar}
+        </>
+      );
       break;
     case 'first-solve':
       // The card alone over the hall, in type a phone's portrait player
@@ -108,6 +143,11 @@ export function ShotFrame({ shot, contest, board, runs, now }: Props) {
 /** A shot as the studio's list of sources shows it: `first-solve:C`. */
 export function shotName(shot: SceneShot): string {
   const detail =
-    shot.problem ?? (shot.page !== undefined ? `p${shot.page + 1}` : null);
+    shot.problem ??
+    (shot.team !== undefined
+      ? String(shot.team)
+      : shot.page !== undefined
+        ? `p${shot.page + 1}`
+        : null);
   return (detail ? `${shot.scene}:${detail}` : shot.scene).slice(0, 200);
 }

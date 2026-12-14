@@ -532,7 +532,9 @@ function Preflight({
 }) {
   const { t } = useTranslation();
   const broadcast = useBroadcastApi(contestId);
-  const feed = useScreenFeed(contestId, consoleKey);
+  const feed = useScreenFeed(contestId, consoleKey, {
+    withPictures: false,
+  });
   // This browser's console key revoked (from the list below, say): make a
   // new one, once, as the console does.
   useEffect(() => {

@@ -1,6 +1,7 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
+import type { Pictures } from '../feed/use-screen-feed.ts';
 import type { SceneShot } from '../shot.ts';
 import { ShotFrame } from '../ShotFrame.tsx';
 
@@ -14,6 +15,7 @@ interface Props {
   contest: ScreenContest | null;
   board: BoardFeed | null;
   runs: RunFeed | null;
+  pictures: Pictures;
   now: number;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
@@ -30,6 +32,7 @@ export function Pane({
   contest,
   board,
   runs,
+  pictures,
   now,
   flags,
 }: Props) {
@@ -81,6 +84,7 @@ export function Pane({
               contest={contest}
               board={board}
               runs={runs}
+              pictures={pictures}
               now={now}
             />
           </div>
