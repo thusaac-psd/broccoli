@@ -16,10 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::resolver::{Resolution, Step};
 use crate::standings::{ProblemCell, Score, board_cell};
 
-/// The storage key of a contest's pinned ceremony ([`Pinned`]), written
-/// once when it starts.
-pub fn pin_key(contest_id: i32) -> String {
-    format!("ceremony_pin:{contest_id}")
+/// The storage key of a contest's pinned ceremony ([`Pinned`]) of
+/// `generation`: created once when that ceremony starts and never
+/// rewritten, so a start that loses the race to another never touches the
+/// ceremony on air.
+pub fn pin_key(contest_id: i32, generation: u64) -> String {
+    format!("ceremony_pin:{contest_id}:{generation}")
 }
 
 /// The storage key of a contest's cursor ([`Stored`]), written on every

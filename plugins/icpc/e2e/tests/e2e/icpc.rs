@@ -3479,6 +3479,42 @@ async fn the_ceremony_on_air_shows_only_what_the_presenter_revealed() {
     );
     assert_eq!(ceremony_counts(&on_air().await), (4, 2));
 
+    // A start sent again late (a retry after a timeout) neither re-pins nor
+    // puts the cursor back; a later start moves the ceremony on its pin.
+    let resent = write(json!({
+        "action": "start", "presenter": "p2", "seq": 1,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(resent.status, 200, "{}", resent.text);
+    assert_eq!(resent.body["ceremony"]["spot"], json!({"at": "end"}));
+    assert_eq!(ceremony_counts(&on_air().await), (4, 2));
+    let again = write(json!({
+        "action": "start", "presenter": "p2", "seq": 2,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    let kept = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(kept.body["steps"], json!(steps), "{}", kept.text);
+    assert_eq!(kept.body["ceremony"]["board_changed"], json!(true));
+    assert_eq!(ceremony_counts(&on_air().await), (1, 0));
+
+    // Only an explicit restart pins the board as it stands now.
+    let restart = write(json!({
+        "action": "start", "presenter": "p2", "seq": 3, "restart": true,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(restart.status, 200, "{}", restart.text);
+    let repinned = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(repinned.body["ceremony"]["board_changed"], json!(false));
+    assert_ne!(repinned.body["steps"], json!(steps), "{}", repinned.text);
+
     // Stopped, the board on air is the viewer's own board again.
     let stop = write(json!({"action": "stop", "presenter": "p2"})).await;
     assert_eq!(stop.status, 200, "{}", stop.text);
