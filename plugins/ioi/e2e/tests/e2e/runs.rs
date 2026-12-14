@@ -235,6 +235,20 @@ async fn nothing_on_air_shows_a_score_the_board_hides() {
     let res = read_on_air(&app, &key, &format!("{IOI}/{open}/runs")).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(feed(&res.body), scored_feed("air_open"), "{}", res.text);
+    // One contestant's runs alone, with the same scores; a team that is no
+    // user id is refused.
+    let ana_id = res.body["runs"][1]["user_id"].as_i64().unwrap();
+    let res = read_on_air(&app, &key, &format!("{IOI}/{open}/runs?user_id={ana_id}")).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        feed(&res.body),
+        scored_feed("air_open")[1..],
+        "{}",
+        res.text
+    );
+    let res = read_on_air(&app, &key, &format!("{IOI}/{open}/runs?user_id=0")).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "ioi.BAD_TEAM", "{}", res.text);
     let board = app
         .get_with_token(&format!("{IOI}/{open}/scoreboard"), &ana)
         .await;

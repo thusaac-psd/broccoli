@@ -3204,6 +3204,29 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     };
     on_air_is_frozen("frozen").await;
 
+    // One team's runs alone, under the same freeze: ben's held run stays
+    // pending. A team that is no user id is refused.
+    let ben = read_on_air(&app, &key, &format!("{base}/runs?user_id={ben_id}")).await;
+    assert_eq!(ben.status, 200, "{}", ben.text);
+    assert_eq!(ben.body["held_back"], true, "{}", ben.text);
+    assert_eq!(
+        feed(&ben.body),
+        vec![
+            (s("icpc_air_ben"), s("B"), pending(), Value::Null),
+            (s("icpc_air_ben"), s("B"), s("judged"), json!("WrongAnswer")),
+        ],
+        "{}",
+        ben.text
+    );
+    assert!(
+        ben.body["runs"][0].get("judged_at_ms").is_none(),
+        "{}",
+        ben.text
+    );
+    let bad = read_on_air(&app, &key, &format!("{base}/runs?user_id=ben")).await;
+    assert_eq!(bad.status, 400, "{}", bad.text);
+    assert_eq!(bad.body["code"], "icpc.BAD_TEAM", "{}", bad.text);
+
     // Organizers read the same feed judged; a contestant reads none.
     let res = app.get_with_token(&format!("{base}/runs"), &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);

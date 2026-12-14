@@ -2,7 +2,9 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import { boardCell, MINUS, runLook } from '../cells.ts';
 import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
-import type { Pictures } from '../feed/use-screen-feed.ts';
+import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
+import { useTeamRuns } from '../feed/use-team-runs.ts';
+import { freezeAt, timelineMarks } from '../timeline.ts';
 
 /** The column the card fills: from the frame's top to above the bar. */
 const COLUMN_PX = 1080 - 48 - (64 + 24 + 48);
@@ -13,6 +15,8 @@ const TILE_GAP_PX = 8;
 const TILES_PER_LINE = 7;
 const PROBLEMS_PAD_PX = 32;
 const RUNS_HEAD_PX = 48;
+/** The timeline strip under the problems. */
+const TIMELINE_PX = 48;
 const RUN_PX = 64;
 /** At most this many runs: the card is about the team, not a ticker. */
 const MOST_RUNS = 4;
@@ -29,6 +33,7 @@ export function runsThatFit(problems: number, photo: boolean): number {
     (photo ? PHOTO_PX : 0) +
     IDENTITY_PX +
     PROBLEMS_PAD_PX +
+    TIMELINE_PX +
     lines * TILE_PX +
     (lines - 1) * TILE_GAP_PX +
     RUNS_HEAD_PX;
@@ -43,6 +48,12 @@ interface Props {
   row: BoardRow;
   runs: RunFeed | null;
   pictures: Pictures;
+  /** The team's own runs, read for its timeline. */
+  teamRuns?: TeamRuns;
+  /** The contest's length in seconds, the timeline's span. */
+  lengthSeconds: number;
+  /** The frame is held: the team's runs stay as they are. */
+  held?: boolean;
 }
 
 /**
@@ -53,15 +64,30 @@ interface Props {
  * shows its held tries, with the tries rejected before the hold beside its
  * label.
  */
-export function TeamCard({ board, row, runs, pictures }: Props) {
+export function TeamCard({
+  board,
+  row,
+  runs,
+  pictures,
+  teamRuns,
+  lengthSeconds,
+  held = false,
+}: Props) {
   const { t } = useTranslation();
+  const own = useTeamRuns(teamRuns, row.user_id, held);
+  // Until the team's own runs are read, the latest runs stand in.
+  const history = own ?? runs;
   const photo = pictures(row.photo_hash);
   const logo = pictures(row.logo_hash);
   const scored = row.score !== undefined;
   const fit = runsThatFit(board.problems.length, photo !== null);
-  const recent = (runs?.runs ?? [])
-    .filter((run) => run.user_id === row.user_id)
-    .slice(0, fit);
+  const mine = (history?.runs ?? []).filter(
+    (run) => run.user_id === row.user_id,
+  );
+  const recent = mine.slice(0, fit);
+  const heldBack = history?.held_back ?? false;
+  const marks = timelineMarks(mine, heldBack, lengthSeconds);
+  const freeze = freezeAt(board.holds_from_seconds, lengthSeconds);
 
   return (
     <div className={`panel tc${row.disqualified ? ' out' : ''}`}>
@@ -127,11 +153,25 @@ export function TeamCard({ board, row, runs, pictures }: Props) {
           );
         })}
       </div>
+      <div className="timeline" data-testid="timeline">
+        <div className="track">
+          {freeze !== null ? (
+            <div className="frozen" style={{ left: freeze }} />
+          ) : null}
+          {marks.map((mark) => (
+            <div
+              key={mark.id}
+              className={`mark cell ${mark.kind}`}
+              style={{ left: mark.x }}
+            />
+          ))}
+        </div>
+      </div>
       {recent.length > 0 ? (
         <div className="runs">
           <div className="head">{t('studio.screen.team.runs')}</div>
           {recent.map((run) => {
-            const look = runLook(run, runs?.held_back ?? false);
+            const look = runLook(run, heldBack);
             return (
               <div key={run.id} className="item">
                 <div className={`cell ${look.kind}`}>{run.label}</div>

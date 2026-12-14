@@ -547,6 +547,7 @@ function Desk({
             runs={feed.runs.data}
             ceremony={feed.ceremony.data}
             pictures={feed.pictures}
+            teamRuns={feed.teamRuns}
             now={now}
             pinnedRun={show?.pinned_run ?? null}
             flags={
@@ -580,6 +581,7 @@ function Desk({
             runs={onAir.runs}
             ceremony={onAir.ceremony}
             pictures={feed.pictures}
+            teamRuns={feed.teamRuns}
             now={now}
             held={held}
             pinnedRun={show?.pinned_run ?? null}

@@ -6,7 +6,7 @@ import type {
   RunFeed,
   ScreenContest,
 } from '../feed/types.ts';
-import type { Pictures } from '../feed/use-screen-feed.ts';
+import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import type { SceneShot } from '../shot.ts';
 import { ShotFrame } from '../ShotFrame.tsx';
 
@@ -27,6 +27,8 @@ interface Props {
   held?: boolean;
   /** The run kept on the ticker. */
   pinnedRun?: number | null;
+  /** One team's runs, for the team card's timeline. */
+  teamRuns?: TeamRuns;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
 }
@@ -47,6 +49,7 @@ export function Pane({
   now,
   held = false,
   pinnedRun = null,
+  teamRuns,
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -103,6 +106,7 @@ export function Pane({
               now={now}
               held={held}
               pinnedRun={pinnedRun}
+              teamRuns={teamRuns}
             />
           </div>
         ) : null}

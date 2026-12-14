@@ -23,6 +23,8 @@ broccoli_server_sdk::refusal_codes! {
         SignInToSeeScores = "SIGN_IN_TO_SEE_SCORES",
         /// The run feed is shown to whoever reads the full scoreboard.
         RunsHidden = "RUNS_HIDDEN",
+        /// The run feed's team parameter is not a user id.
+        BadTeam = "BAD_TEAM",
     }
 }
 
