@@ -1,10 +1,11 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { boardCell } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
 import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
-import { type Slot, splitSlots } from '../split.ts';
+import { type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 
 /** A team feed's address, or null where no relay is set. */
 export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
@@ -47,7 +48,8 @@ export function Feed({
   );
 }
 
-/** What stands in for a feed: the team photo, or a plain tile. */
+/** What stands in for a feed: the team photo, else the school logo on
+    the panel, else the panel alone. */
 export function FeedFallback({
   row,
   pictures,
@@ -56,7 +58,9 @@ export function FeedFallback({
   pictures: Pictures;
 }) {
   const photo = row ? pictures(row.photo_hash) : null;
-  return photo ? <img src={photo} alt="" /> : null;
+  if (photo) return <img src={photo} alt="" />;
+  const logo = row ? pictures(row.logo_hash) : null;
+  return logo ? <img className="emblem" src={logo} alt="" /> : null;
 }
 
 /** A team's name and standing along the foot of its feed. */
@@ -89,10 +93,23 @@ export function NameBar({ row, held }: { row: BoardRow; held: boolean }) {
   );
 }
 
+/** A rectangle as inline style. */
+const place = (slot: Slot) => ({
+  left: slot.x,
+  top: slot.y,
+  width: slot.w,
+  height: slot.h,
+});
+
+/** The most problems whose tiles carry their letter: past it, the tiles
+    are colour alone, so none is drawn under 28px. */
+const LETTERED = { 4: 15, 8: 13 } as const;
+
 /**
- * Up to eight teams side by side, each slot playing the team's `kind` of
- * feed. A team off the board leaves its slot dark, so the others never
- * move.
+ * Up to eight teams side by side over one backing panel, each team's panel
+ * playing its `kind` of feed with a plate of its standing: rank, logo,
+ * name, school, count and a tile per problem. A team off the board leaves
+ * its panel empty, so the others never move.
  */
 export function Split({
   board,
@@ -108,11 +125,14 @@ export function Split({
   address: FeedAddress;
   pictures: Pictures;
 }) {
-  const slots = splitSlots(teams.length);
+  const cells = splitSlots(teams.length);
+  const size = cells.length === 4 ? 4 : 8;
   const rows = new Map(board.rows.map((row) => [row.user_id, row]));
+  const lettered = board.problems.length <= LETTERED[size];
   return (
-    <div className={`split n${slots.length}`}>
-      {slots.map((slot, i) => {
+    <div className={`split n${size}`}>
+      <div className="backing" style={place(SPLIT_AREA)} />
+      {cells.map(({ cell, video }, i) => {
         const row = teams[i] !== undefined ? rows.get(teams[i]!) : undefined;
         if (!row) {
           return (
@@ -120,26 +140,85 @@ export function Split({
               key={`empty-${i}`}
               className="feed"
               data-state="empty"
-              style={{
-                left: slot.x,
-                top: slot.y,
-                width: slot.w,
-                height: slot.h,
-              }}
+              style={place(cell)}
             />
           );
         }
         return (
-          <Feed
-            key={`${row.user_id}-${kind}`}
-            url={address(row, kind)}
-            slot={slot}
-            fallback={<FeedFallback row={row} pictures={pictures} />}
-          >
-            <NameBar row={row} held={board.held_back} />
-          </Feed>
+          <div key={row.user_id} className="slot" data-team={row.user_id}>
+            <Plate
+              row={row}
+              board={board}
+              cell={cell}
+              pictures={pictures}
+              lettered={lettered}
+            />
+            <Feed
+              key={kind}
+              url={address(row, kind)}
+              slot={video}
+              fallback={<FeedFallback row={row} pictures={pictures} />}
+            />
+          </div>
         );
       })}
+    </div>
+  );
+}
+
+/** A team's plate in its split panel: everything but the video. */
+function Plate({
+  row,
+  board,
+  cell,
+  pictures,
+  lettered,
+}: {
+  row: BoardRow;
+  board: BoardFeed;
+  cell: Slot;
+  pictures: Pictures;
+  lettered: boolean;
+}) {
+  const { t } = useTranslation();
+  const logo = pictures(row.logo_hash);
+  const school = row.organization?.trim() || row.short_name?.trim();
+  return (
+    <div className="plate" style={place(cell)}>
+      <div className="rank">{row.rank ?? '–'}</div>
+      <div className="logo">{logo ? <img src={logo} alt="" /> : null}</div>
+      <div className="name">{row.display_name}</div>
+      <div className="meta">
+        <span className="school">{school}</span>
+        <span className="count">
+          {board.held_back ? (
+            <span className="frozen">{t('studio.screen.board.held')}</span>
+          ) : null}
+          {row.score !== undefined ? (
+            <b>{row.score}</b>
+          ) : (
+            <>
+              <b>{row.solved ?? 0}</b>
+              <span className="pen">{row.penalty_minutes ?? 0}</span>
+            </>
+          )}
+        </span>
+      </div>
+      <div className={lettered ? 'tiles' : 'tiles dense'}>
+        {board.problems.map((problem, j) => {
+          const cellState = row.cells[j];
+          const look = cellState ? boardCell(cellState) : null;
+          return (
+            <div
+              key={problem.id}
+              className={`cell ${look?.kind ?? 'none'}`}
+              data-problem={problem.label}
+            >
+              {lettered ? problem.label : null}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

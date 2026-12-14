@@ -344,7 +344,7 @@ test.describe('program overlay', () => {
     });
     await page.reload();
     await expect(screen.locator('.split .feed')).toHaveCount(4);
-    await expect(screen.locator('.split .namebar .frozen')).toHaveCount(4);
+    await expect(screen.locator('.split .plate .frozen')).toHaveCount(4);
     await expect
       .poll(() => new Set(offers.map((offer) => offer.path)).size)
       .toBe(5);
@@ -353,7 +353,53 @@ test.describe('program overlay', () => {
     );
   });
 
-  test('a split of eight keeps long names inside their slots and leaves a team off the board dark', async ({
+  /** Checks every split panel: nothing see-through, and each team's
+      plate inside its panel with its name and school on one line each, at
+      28px or larger. */
+  async function checkSplit(page: Page, size: 4 | 8, empty: number[]) {
+    const split = page.locator(`.bc-screen .split.n${size}`);
+    // One backing covers the area above the bar.
+    const back = split.locator('.backing');
+    await expect(back).toHaveCSS('left', '64px');
+    await expect(back).toHaveCSS('top', '48px');
+    await expect(back).toHaveCSS('width', '1792px');
+    await expect(back).toHaveCSS('height', '904px');
+    const backing = (await back.boundingBox())!;
+    const bar = (await page.locator('.bc-screen .bar').boundingBox())!;
+    expect(backing.y + backing.height).toBeLessThanOrEqual(bar.y + 0.5);
+    const plates = split.locator('.plate');
+    await expect(plates).toHaveCount(size - empty.length);
+    for (let i = 0; i < size - empty.length; i += 1) {
+      const plate = plates.nth(i);
+      const box = (await plate.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(backing.x);
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        backing.y + backing.height,
+      );
+      for (const part of ['.name', '.school', '.count', '.rank']) {
+        const el = plate.locator(part);
+        const at = (await el.boundingBox())!;
+        expect(at.x).toBeGreaterThanOrEqual(box.x - 0.5);
+        expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        expect(at.y + at.height).toBeLessThanOrEqual(box.y + box.height + 0.5);
+        const size = await el.evaluate((node) =>
+          parseFloat(getComputedStyle(node).fontSize),
+        );
+        expect(size, part).toBeGreaterThanOrEqual(28);
+      }
+      // A name too long for its plate ends in an ellipsis on one line.
+      const name = (await plate.locator('.name').boundingBox())!;
+      expect(name.height).toBeLessThanOrEqual(56);
+    }
+    for (const i of empty) {
+      await expect(split.locator('.feed').nth(i)).toHaveAttribute(
+        'data-state',
+        'empty',
+      );
+    }
+  }
+
+  test('a split of eight fills the frame above the bar, keeps long names inside their plates and leaves a team off the board empty', async ({
     page,
   }) => {
     const rows = board(false, { extreme: true }).rows;
@@ -366,33 +412,18 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/board`), () => board(false, { extreme: true })],
     ]);
     const split = page.locator('.bc-screen .split.n8');
-    const slots = split.locator('.feed');
-    await expect(slots).toHaveCount(8);
-    await expect(slots.nth(4)).toHaveAttribute('data-state', 'empty');
-    await expect(slots.nth(4)).toHaveText('');
-    for (const i of [0, 1, 2, 3, 5, 6, 7]) {
-      const slot = (await slots.nth(i).boundingBox())!;
-      const bar = slots.nth(i).locator('.namebar');
-      const box = (await bar.boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(slot.x);
-      expect(box.x + box.width).toBeLessThanOrEqual(slot.x + slot.width + 0.5);
-      expect(box.y + box.height).toBeLessThanOrEqual(
-        slot.y + slot.height + 0.5,
-      );
-      // A name too long for its slot ends in an ellipsis on one line.
-      const who = bar.locator('.who');
-      const whoBox = (await who.boundingBox())!;
-      expect(whoBox.x + whoBox.width).toBeLessThanOrEqual(box.x + box.width);
-      expect(whoBox.height).toBeLessThanOrEqual(box.height);
-      // On air, nothing under 28px.
-      const size = await who.evaluate((el) =>
-        parseFloat(getComputedStyle(el).fontSize),
-      );
-      expect(size).toBeGreaterThanOrEqual(28);
-    }
+    await expect(split.locator('.feed')).toHaveCount(8);
+    await expect(split.locator('.feed').nth(4)).toHaveText('');
+    await checkSplit(page, 8, [4]);
+    // 26 problems are too many for lettered tiles in a panel of eight: the
+    // tiles are colour alone, never type under 28px.
+    const tiles = split.locator('.plate').first().locator('.tiles');
+    await expect(tiles).toHaveClass(/dense/);
+    await expect(tiles.locator('.cell')).toHaveCount(26);
+    await expect(tiles).toHaveText('');
   });
 
-  test('a split without a relay draws each team’s photo and bar, and asks no relay', async ({
+  test('a split of four carries each team’s rank, logo and a lettered tile per problem', async ({
     page,
   }) => {
     const rows = board(false).rows;
@@ -404,13 +435,23 @@ test.describe('program overlay', () => {
         () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
       ],
     ]);
-    const slots = page.locator('.bc-screen .split.n4 .feed');
+    const split = page.locator('.bc-screen .split.n4');
+    const slots = split.locator('.feed');
     await expect(slots).toHaveCount(4);
     await expect(slots.first()).toHaveAttribute('data-state', 'none');
-    await expect(slots.first().locator('.namebar .name')).toHaveText(
-      rows[0]!.display_name,
-    );
     await expect(slots.first().locator('.fallback img')).toBeVisible();
+    const plate = split.locator('.plate').first();
+    await expect(plate.locator('.name')).toHaveText(rows[0]!.display_name);
+    await expect(plate.locator('.rank')).toHaveText('1');
+    await expect(plate.locator('.logo img')).toHaveAttribute('src', /^blob:/);
+    const tiles = plate.locator('.tiles .cell');
+    await expect(tiles).toHaveCount(13);
+    await expect(tiles.first()).toHaveText('A');
+    // A solved problem's tile is filled as on the board.
+    const solved = rows[0]!.cells.findIndex((c) => c.status === 'solved');
+    await expect(tiles.nth(solved)).toHaveClass(/\b(ok|first)\b/);
+    await checkSplit(page, 4, []);
+    // Without a relay, no feed is asked for.
     expect(offers).toEqual([]);
     expect(unanswered).toEqual([]);
   });
