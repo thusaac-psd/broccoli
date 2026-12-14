@@ -53,7 +53,27 @@ export interface ResolverResponse {
   teams: ResolverTeam[];
   initial: InitialRow[];
   steps: ResolverStep[];
+  /** The ceremony on air, while one runs: the board and steps above are
+      the ones it started with. */
+  ceremony?: CeremonyStatus | null;
 }
+
+/** Where the ceremony on air stands, as the server last took it. */
+export interface CeremonyStatus {
+  presenter: string;
+  seq: number;
+  spot: WireSpot;
+  medals: Medals;
+  /** The board as it stands now differs from the one on air: a rejudge
+      since the start. */
+  board_changed: boolean;
+}
+
+/** A spot as the server names it: a step's beat, not a beat's index. */
+export type WireSpot =
+  | { at: 'start' }
+  | { at: 'end' }
+  | { at: 'beat'; step: number; beat: Beat['kind'] };
 
 /** The board at some point of the ceremony. Mutated in place by `seek`. */
 export interface Board {

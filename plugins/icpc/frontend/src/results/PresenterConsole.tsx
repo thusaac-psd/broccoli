@@ -1,6 +1,13 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   appliedAt,
@@ -23,6 +30,7 @@ import {
 import {
   Hud,
   JumpDialog,
+  type Seek,
   ShortcutHelp,
   StageView,
   useCommandKeys,
@@ -41,6 +49,10 @@ export interface PresenterConsoleProps {
   initialBeat: number;
   revealed: boolean;
   onBeat: (beat: number) => void;
+  /** Moves the show to a beat from outside the presses. */
+  seek?: Seek | null;
+  /** How the stream stands with the presses, for the header. */
+  onAir: ReactNode;
   /** Opens the audience screen again, from a click. */
   onReopen: () => void;
   onExit: () => void;
@@ -62,6 +74,8 @@ export function PresenterConsole({
   initialBeat,
   revealed,
   onBeat,
+  seek,
+  onAir,
   onReopen,
   onExit,
   onPublish,
@@ -82,6 +96,7 @@ export function PresenterConsole({
     initialBeat,
     onBeat,
     hold: jumpOpen || helpOpen,
+    seek,
   });
   const { run, setPlaying, state } = show;
 
@@ -214,6 +229,7 @@ export function PresenterConsole({
           onPublish={onPublish}
         />
         <AudienceStatus connected={audience !== null} onReopen={onReopen} />
+        {onAir}
       </header>
 
       <div className="grid min-h-0 flex-1 gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
