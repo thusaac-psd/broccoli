@@ -530,6 +530,13 @@
 .bc-screen .feed video {
   background: transparent;
 }
+/* A logo standing in for a feed sits small in the middle of the panel. */
+.bc-screen .feed .fallback img.emblem {
+  inset: 25%;
+  width: 50%;
+  height: 50%;
+  object-fit: contain;
+}
 .bc-screen .feed[data-state='playing'] video {
   object-fit: contain;
   background: #000;
@@ -593,18 +600,136 @@
   background: var(--bc-pending);
   font-size: var(--bc-size-s);
 }
-/* Eight slots are small: the bar keeps the type no smaller than 28 px. */
-.bc-screen .split.n8 .namebar {
-  height: var(--bc-6);
-  font-size: var(--bc-size-s);
+/* Split: one backing panel over the whole area above the bar, so nothing
+   is see-through, and a panel per team: the video, and a plate of the
+   team's standing around it. */
+.bc-screen .split .backing {
+  position: absolute;
+  background: var(--bc-ink);
+}
+.bc-screen .split .plate {
+  position: absolute;
+  display: grid;
+  overflow: hidden;
+  background: var(--bc-ink-2);
+}
+.bc-screen .split .plate .rank {
+  grid-area: rank;
+  display: grid;
+  place-items: center;
+  background: var(--bc-brand);
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .split .plate .logo {
+  grid-area: logo;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--bc-1);
+}
+.bc-screen .split .plate .logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.bc-screen .split .plate .name {
+  grid-area: name;
+  align-self: end;
+  min-width: 0;
+  padding: 0 var(--bc-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .split .plate .meta {
+  grid-area: meta;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--bc-2);
+  padding: 0 var(--bc-2);
+}
+.bc-screen .split .plate .school {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--bc-paper-2);
+}
+.bc-screen .split .plate .count {
+  flex-shrink: 0;
+  display: flex;
+  align-items: baseline;
   gap: var(--bc-1);
-  padding-right: var(--bc-1);
 }
-.bc-screen .split.n8 .namebar .rank {
-  min-width: var(--bc-6);
+.bc-screen .split .plate .count b {
+  font-size: var(--bc-size-m);
 }
-.bc-screen .split.n8 .namebar .school {
-  display: none;
+.bc-screen .split .plate .count .pen {
+  color: var(--bc-paper-2);
+}
+.bc-screen .split .plate .count .frozen {
+  align-self: center;
+  padding: 0 var(--bc-1);
+  background: var(--bc-pending);
+}
+.bc-screen .split .plate .tiles {
+  grid-area: tiles;
+  display: grid;
+  gap: 4px;
+  padding: var(--bc-2);
+}
+.bc-screen .split .plate .tiles .cell {
+  height: auto;
+  margin: 0;
+  font-size: var(--bc-size-s);
+}
+/* An untried problem still shows its tile, a step off the plate. */
+.bc-screen .split .plate .tiles .cell.none {
+  background: var(--bc-ink-3);
+}
+/* Eight panels: the video across the top; rank and logo beside the name
+   and school under it; the problems in one row along the foot. */
+.bc-screen .split.n8 .plate {
+  grid-template-columns: 72px 80px minmax(0, 1fr);
+  grid-template-rows: 245px 56px 48px minmax(0, 1fr);
+  grid-template-areas:
+    'video video video'
+    'rank logo name'
+    'rank logo meta'
+    'tiles tiles tiles';
+}
+.bc-screen .split.n8 .plate .tiles {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  padding-top: var(--bc-1);
+}
+/* Four panels: rank, logo and the problems beside the video; name and
+   school across the foot. */
+.bc-screen .split.n4 .plate {
+  grid-template-columns: 604px 120px minmax(0, 1fr);
+  grid-template-rows: 96px minmax(0, 1fr) 56px 48px;
+  grid-template-areas:
+    'video rank logo'
+    'video tiles tiles'
+    'name name name'
+    'meta meta meta';
+}
+.bc-screen .split.n4 .plate .rank {
+  font-size: var(--bc-size-xl);
+}
+.bc-screen .split.n4 .plate .tiles {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-rows: 60px;
+  align-content: start;
+}
+.bc-screen .split.n4 .plate .tiles.dense {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: 40px;
 }
 /* Team focus: the name bar under the big slot. */
 .bc-screen .focusbar {
