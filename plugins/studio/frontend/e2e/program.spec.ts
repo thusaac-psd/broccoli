@@ -183,6 +183,52 @@ test.describe('program overlay', () => {
     await expect(card.locator('.score .frozen')).toBeVisible();
   });
 
+  test("a team card draws the team's whole history on its timeline, held runs held", async ({
+    page,
+  }) => {
+    const latest = runs(true);
+    const team = latest.runs[2]!.user_id;
+    // The team's own read reaches past the latest runs: 30 runs, the last
+    // ones in the freeze and held.
+    const history = {
+      held_back: true,
+      runs: Array.from({ length: 30 }, (_, i) => ({
+        ...latest.runs[2]!,
+        id: 9000 - i,
+        contest_seconds: 3600 * 4 - i * 400,
+        ...(i < 5
+          ? { status: 'pending', accepted: undefined, verdict: undefined }
+          : {
+              status: 'judged',
+              accepted: i % 4 === 0,
+              verdict: i % 4 === 0 ? 'Accepted' : 'WrongAnswer',
+            }),
+      })),
+    };
+    let asked: string | null = null;
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      ['GET', at(`${FEED}/board`), () => board(true)],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) => {
+          if (!url.searchParams.has('user_id')) return latest;
+          asked = url.searchParams.get('user_id');
+          return history;
+        },
+      ],
+    ]);
+    const marks = page.locator('.bc-screen .tc .timeline .mark');
+    await expect(marks).toHaveCount(30);
+    expect(asked).toBe(String(team));
+    await expect(marks.and(page.locator('.wait'))).toHaveCount(5);
+    await expect(marks.and(page.locator('.ok'))).toHaveCount(6);
+    await expect(
+      page.locator('.bc-screen .tc .timeline .frozen'),
+    ).toBeVisible();
+  });
+
   test('a team card keeps its place without a picture that fails to load', async ({
     page,
   }) => {

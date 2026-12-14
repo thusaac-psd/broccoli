@@ -78,7 +78,7 @@ contest = "{contest_id}"
 contest_type = "ioi"
 handler = "api_runs"
 access = "spectator"
-shared = { max_age_ms = 2000 }
+shared = { max_age_ms = 2000, query = ["user_id"] }
 
 [[server.routes]]
 method = "GET"

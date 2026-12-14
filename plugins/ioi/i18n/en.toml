@@ -265,5 +265,6 @@
 'ioi.apiError.ALREADY_TOKENED' = 'You already used a token on this submission.'
 'ioi.apiError.SIGN_IN_TO_SEE_SCORES' = 'Sign in to see the scores of this submission.'
 'ioi.apiError.RUNS_HIDDEN' = 'The run feed is shown only where the full ranklist is.'
+'ioi.apiError.BAD_TEAM' = 'The run feed names a contestant by their user id.'
 'ioi.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'ioi.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

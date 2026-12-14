@@ -91,6 +91,7 @@ export function ProgramScreen() {
       now={now}
       held={held}
       pinnedRun={feed.show.data?.pinned_run ?? null}
+      teamRuns={feed.teamRuns}
     />
   );
 }

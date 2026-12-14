@@ -1632,6 +1632,14 @@ pub fn api_runs(input: String) -> FnResult<String> {
 /// pending until the reveal, as its cell's "?" does.
 #[cfg(target_arch = "wasm32")]
 fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let team = broccoli_server_sdk::run_feed::team_of(&req.query).map_err(|_| -> ApiError {
+        PluginHttpResponse::refuse(
+            400,
+            crate::refusal::Refusal::BadTeam,
+            "user_id names no user",
+        )
+        .into()
+    })?;
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -1691,13 +1699,26 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         .iter()
         .map(|p| (p.identity.user_id, &p.identity))
         .collect();
+    // One team's runs, where the query names one: first solves stay
+    // decided over every team's.
+    let (shown, length) = match team {
+        Some(user_id) => (
+            submissions
+                .iter()
+                .filter(|s| s.user_id == user_id)
+                .cloned()
+                .collect(),
+            broccoli_server_sdk::run_feed::TEAM_RUNS,
+        ),
+        None => (submissions, RUN_FEED_LENGTH),
+    };
     let mut feed = run_feed(
-        &submissions,
+        &shown,
         fview.freeze_start_ms,
         &first_solvers,
         &teams,
         &labels,
-        RUN_FEED_LENGTH,
+        length,
     );
     // A disqualified team's runs stay on the feed, marked, as its row stays
     // on the board.

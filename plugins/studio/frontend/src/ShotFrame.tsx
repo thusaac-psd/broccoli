@@ -1,13 +1,13 @@
 import type { ReactNode } from 'react';
 
-import { contestClock } from './clock.ts';
+import { contestClock, contestLength } from './clock.ts';
 import type {
   BoardFeed,
   CeremonyFeed,
   RunFeed,
   ScreenContest,
 } from './feed/types.ts';
-import type { Pictures } from './feed/use-screen-feed.ts';
+import type { Pictures, TeamRuns } from './feed/use-screen-feed.ts';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
 import {
@@ -39,6 +39,8 @@ interface Props {
   held?: boolean;
   /** The run the director keeps on the ticker. */
   pinnedRun?: number | null;
+  /** One team's runs, read for the team card's timeline. */
+  teamRuns?: TeamRuns;
 }
 
 /**
@@ -57,6 +59,7 @@ export function ShotFrame({
   now,
   held = false,
   pinnedRun = null,
+  teamRuns,
 }: Props) {
   const clock = contestClock(contest, now, board?.holds_from_seconds);
   const bar = (
@@ -97,7 +100,15 @@ export function ShotFrame({
       scene =
         board && row ? (
           <>
-            <TeamCard board={board} row={row} runs={runs} pictures={pictures} />
+            <TeamCard
+              board={board}
+              row={row}
+              runs={runs}
+              pictures={pictures}
+              teamRuns={teamRuns}
+              lengthSeconds={contestLength(contest)}
+              held={held}
+            />
             {bar}
           </>
         ) : (

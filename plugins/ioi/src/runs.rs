@@ -233,14 +233,16 @@ pub(crate) fn run_feed(
 #[cfg(target_arch = "wasm32")]
 const RUN_FEED_LENGTH: i64 = 100;
 
-/// The contest's `RUN_FEED_LENGTH` latest runs on `problem_ids`, latest
-/// first, each with its contestant's name and own time: one statement. A
-/// removed contestant's runs and staff's stay off, as off the board.
+/// The contest's `RUN_FEED_LENGTH` latest runs on `problem_ids`, or
+/// `TEAM_RUNS` of `team`'s alone, latest first, each with its contestant's
+/// name and own time: one statement. A removed contestant's runs and
+/// staff's stay off, as off the board.
 #[cfg(target_arch = "wasm32")]
 fn load_latest_runs(
     host: &Host,
     contest_id: i32,
     problem_ids: &[i32],
+    team: Option<i32>,
 ) -> Result<Vec<LatestRun>, SdkError> {
     if problem_ids.is_empty() {
         return Ok(Vec::new());
@@ -248,7 +250,14 @@ fn load_latest_runs(
     let mut p = Params::new();
     let contest_placeholder = p.bind(contest_id);
     let problem_placeholders: Vec<String> = problem_ids.iter().map(|id| p.bind(*id)).collect();
-    let limit_placeholder = p.bind(RUN_FEED_LENGTH);
+    let team_filter = match team {
+        Some(user_id) => format!(" AND s.user_id = {}", p.bind(user_id)),
+        None => String::new(),
+    };
+    let limit_placeholder = p.bind(match team {
+        Some(_) => broccoli_server_sdk::run_feed::TEAM_RUNS as i64,
+        None => RUN_FEED_LENGTH,
+    });
     let sql = format!(
         "SELECT s.id, s.user_id, s.problem_id, \
                 {created} AS created_ms, {judged} AS judged_ms, \
@@ -259,7 +268,7 @@ fn load_latest_runs(
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN \"user\" u ON u.id = s.user_id \
          WHERE s.contest_id = {contest_placeholder} \
-           AND s.problem_id IN ({problems}) \
+           AND s.problem_id IN ({problems}){team_filter} \
          ORDER BY s.created_at DESC, s.id DESC \
          LIMIT {limit_placeholder}",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
@@ -339,6 +348,14 @@ pub(crate) fn handle_runs(
     use crate::config::{ContestConfig, ScoringMode};
     use crate::scoreboard::{OwnClocks, elapsed_seconds, load_tokened};
 
+    let team = broccoli_server_sdk::run_feed::team_of(&req.query).map_err(|_| -> ApiError {
+        PluginHttpResponse::refuse(
+            400,
+            crate::refusal::Refusal::BadTeam,
+            "user_id names no user",
+        )
+        .into()
+    })?;
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -368,7 +385,7 @@ pub(crate) fn handle_runs(
         .into_iter()
         .map(|p| (p.problem_id, p.label))
         .collect();
-    let latest = load_latest_runs(host, contest_id, &problem_ids)?;
+    let latest = load_latest_runs(host, contest_id, &problem_ids, team)?;
 
     // What the board's cells read, only where the board shows them, and only
     // for the cells, contestants and problems of the latest runs.
