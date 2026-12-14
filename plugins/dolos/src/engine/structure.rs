@@ -23,7 +23,7 @@ const SCORED_TOKENS: usize = 200;
 const COMMON: f64 = 0.2;
 /// The accepted submissions the common shapes are first looked for in, and
 /// the share of them that has to show one. The share is lower than
-/// [`COMMON`] so that a shape near it is not lost to the sample.
+/// `COMMON` so that a shape near it is not lost to the sample.
 pub const SAMPLE: usize = 200;
 const SAMPLE_COMMON: f64 = 0.15;
 /// Fewer references or accepted submissions than these fit nothing.
