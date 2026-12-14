@@ -16,6 +16,7 @@ use crate::engine::{
     Document, Fragment, Grammar, Options,
     analyze::fragments,
     coverage::{Counts, Coverage},
+    habits::{WEIGHED_CHARS, read},
 };
 use crate::jobs::{SubmissionRow, joined_source};
 
@@ -96,6 +97,30 @@ struct Prepared {
     revision: i32,
     doc: Document,
     counts: Counts,
+}
+
+/// What one program long enough to weigh shows.
+#[derive(Serialize)]
+struct Shown {
+    /// The submission or the reference.
+    id: i64,
+    user_id: i32,
+    habits: u64,
+    code_hash: i64,
+    comment_chars: i32,
+    note: Option<String>,
+}
+
+fn shown(id: i64, user_id: i32, grammar: Grammar, source: &str) -> Option<Shown> {
+    let reading = read(grammar, source)?;
+    (reading.chars >= WEIGHED_CHARS).then(|| Shown {
+        id,
+        user_id,
+        habits: reading.habits.bits(),
+        code_hash: i64::from_ne_bytes(reading.code_hash.to_ne_bytes()),
+        comment_chars: i32::try_from(reading.comment_chars).unwrap_or(i32::MAX),
+        note: reading.note,
+    })
 }
 
 #[derive(Serialize)]
@@ -260,8 +285,10 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     let empty = HashSet::new();
     let mask = |g: Grammar| pass.ignored.get(g.as_str()).unwrap_or(&empty);
     let mut refs: HashMap<Grammar, Vec<Prepared>> = HashMap::new();
+    let mut reference_habits = Vec::new();
     for row in rows {
         let g = Grammar::for_language(&row.language);
+        reference_habits.extend(shown(row.reference_id, 0, g, &row.source));
         let doc = Document::parse(0, g, &row.source, &options);
         let counts = Counts::filtered(&doc, mask(g));
         if counts.sufficient(options.min_distinct) {
@@ -275,6 +302,7 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     }
     let mut cursor = pass.compared_through;
     let mut hits = Vec::new();
+    let mut submission_habits = Vec::new();
     let mut finished = refs.is_empty();
     for _ in 0..BATCH / PAGE {
         if finished {
@@ -296,8 +324,14 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
         for row in rows {
             cursor = row.id;
             let g = Grammar::for_language(&row.language);
-            if let Some(choices) = refs.get(&g) {
-                let doc = Document::parse(row.user_id, g, &joined_source(&row.files)?, &options);
+            let choices = refs.get(&g);
+            if choices.is_none() && g != Grammar::Cpp {
+                continue;
+            }
+            let source = joined_source(&row.files)?;
+            submission_habits.extend(shown(i64::from(row.id), row.user_id, g, &source));
+            if let Some(choices) = choices {
+                let doc = Document::parse(row.user_id, g, &source, &options);
                 if let Some(hit) = closest(row.id, &doc, choices, mask(g), &options) {
                     hits.push(hit);
                 }
@@ -337,8 +371,34 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
             ],
         )?;
     }
+    if pass.compared_through == 0 {
+        tx.execute_with_args(
+            "UPDATE dolos_pass_reference r SET habits = x.habits \
+             FROM jsonb_to_recordset($2::jsonb) AS x(id bigint, habits bigint) \
+             WHERE r.pass_id = $1 AND r.reference_id = x.id",
+            &[json!(pass.id), serde_json::to_value(&reference_habits)?],
+        )?;
+    }
+    for chunk in submission_habits.chunks(256) {
+        tx.execute_with_args(
+            "INSERT INTO dolos_pass_habit (pass_id, contest_id, problem_id, submission_id, \
+               user_id, habits, code_hash, comment_chars, note) \
+             SELECT $1, $2, $3, x.id, x.user_id, x.habits, x.code_hash, x.comment_chars, \
+               x.note \
+             FROM jsonb_to_recordset($4::jsonb) AS x(id int, user_id int, habits bigint, \
+               code_hash bigint, comment_chars int, note text) \
+             ON CONFLICT (pass_id, submission_id) DO NOTHING",
+            &[
+                json!(pass.id),
+                json!(pass.contest_id),
+                json!(pass.problem_id),
+                serde_json::to_value(chunk)?,
+            ],
+        )?;
+    }
     if finished {
         publish(&tx, pass.id)?;
+        crate::habits::refit(&tx, pass.contest_id)?;
     } else {
         tx.execute_with_args(
             "UPDATE dolos_reference_pass SET status = 'queued', started_at = NULL WHERE id = $1",

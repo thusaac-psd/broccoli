@@ -9,6 +9,7 @@ import { useLocation } from 'react-router';
 import { boardCell, runLook } from '../cells.ts';
 import { type ClockView, contestClock, formatClock } from '../clock.ts';
 import { findTeams } from '../console/model.ts';
+import { notUpdatingFor } from '../feed/stale.ts';
 import type { BoardFeed, BoardRow, RunFeed, Shot } from '../feed/types.ts';
 import {
   dataAgeMs,
@@ -16,12 +17,11 @@ import {
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
-import { MomentList } from '../moments/MomentList.tsx';
+import { MomentList, useMomentDetail } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
-  notUpdatingFor,
   type ProblemCrib,
   problemCribs,
   pronunciations,
@@ -100,6 +100,8 @@ export function McScreen() {
     clock && clock.state !== 'before' ? clock.elapsedMs / 1000 : null,
   );
 
+  const momentDetail = useMomentDetail(board);
+
   const open = (subject: Subject) => {
     setChosen(subject);
     setFollow(false);
@@ -169,6 +171,7 @@ export function McScreen() {
                   const subject = subjectOfMoment(moment);
                   if (subject) open(subject);
                 }}
+                detail={momentDetail}
                 className="border-0"
               />
             </div>

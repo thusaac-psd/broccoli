@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, openFilters } from './api';
 
 function message(id: number) {
   return {
@@ -60,6 +60,7 @@ test('the DLQ filters by error code, contest and problem by name, and retries ev
   });
 
   await page.goto('/admin/dlq');
+  await openFilters(page);
   await page.getByRole('button', { name: 'All error codes' }).click();
   await page.getByRole('menuitem', { name: 'PLUGIN_TRAP' }).click();
   // A contest is picked by its title, and a problem in it by its label.
@@ -93,13 +94,9 @@ test('the DLQ filters by error code, contest and problem by name, and retries ev
   expect(listed.at(-1)?.get('resolved')).toBe('false');
 
   await page.getByLabel('Select every message on this page').check();
-  await expect(page.getByText('25 messages selected')).toBeVisible();
-  await page
-    .getByRole('button', { name: 'Select all 30 matching the filters' })
-    .click();
-  await expect(
-    page.getByText('All 30 open messages matching the filters are selected'),
-  ).toBeVisible();
+  await expect(page.getByText('25 selected')).toBeVisible();
+  await page.getByRole('button', { name: 'Select all 30 matches' }).click();
+  await expect(page.getByText('All 30 matches are selected')).toBeVisible();
 
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   const dialog = page.getByRole('dialog');

@@ -36,6 +36,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  FilterDropdown,
   Input,
   Label,
   PaginatedList,
@@ -63,6 +64,7 @@ import {
 import {
   Armchair,
   ArrowLeft,
+  Ban,
   ChevronDown,
   Clock,
   Download,
@@ -80,6 +82,7 @@ import {
   UserMinus,
   UserPlus,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
@@ -210,6 +213,30 @@ async function fetchUsersNamed(apiClient: ApiClient, usernames: string[]) {
 // -- Enrolled Participants Tab --
 
 type RosterItem = ParticipantItem & { time?: ParticipantTime | null };
+/** The roster's yes-or-no filters, as its endpoint and a batch take them. */
+type RosterFilters = Partial<
+  Record<'seated' | 'time_adjusted' | 'disqualified' | 'has_members', boolean>
+>;
+
+/** The roster's yes-or-no filters, in the order the filter row shows them. */
+const ROSTER_FILTERS = [
+  'seated',
+  'time_adjusted',
+  'disqualified',
+  'has_members',
+] as const satisfies readonly (keyof RosterFilters)[];
+
+const ROSTER_FILTER_ICONS = {
+  seated: Armchair,
+  time_adjusted: Clock,
+  disqualified: Ban,
+  has_members: UsersRound,
+} as const;
+
+/** A filter's value in its dropdown: unset, or the yes or no it asks for. */
+function filterValue(value: boolean | null | undefined) {
+  return value == null ? 'any' : value ? 'yes' : 'no';
+}
 
 async function fetchRoster(
   apiClient: ApiClient,
@@ -220,7 +247,7 @@ async function fetchRoster(
     search?: string;
     sort_by?: string;
     sort_order?: 'asc' | 'desc';
-  },
+  } & RosterFilters,
 ) {
   const { data, error } = await apiClient.GET(
     '/contests/{id}/participants/roster',
@@ -252,6 +279,8 @@ function EnrolledTab({
     () => new Map(),
   );
   const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
+  const [filters, setFilters] = useState<RosterFilters>({});
+  const filtersKey = JSON.stringify(filters);
   // What the roster's search matches, so the selection can take every match.
   const [matching, setMatching] = useState({ search: '', total: 0 });
   const [allMatching, setAllMatching] = useState(false);
@@ -265,10 +294,10 @@ function EnrolledTab({
   const [pickingList, setPickingList] = useState(false);
   // The contestants the bulk bar acts on: every match, or the rows picked.
   const targets: BatchTargets = allMatching
-    ? { by: 'search', search: matching.search }
+    ? { by: 'search', search: matching.search, ...filters }
     : { by: 'user_ids', user_ids: [...selected.keys()] };
   // Every match of one search is not every match of the next.
-  useEffect(() => setAllMatching(false), [matching.search]);
+  useEffect(() => setAllMatching(false), [matching.search, filtersKey]);
   const clearSelection = () => {
     setSelected(new Map());
     setAllMatching(false);
@@ -435,9 +464,12 @@ function EnrolledTab({
     <>
       <DataTable
         columns={columns}
-        queryKey={rosterKey}
+        queryKey={[...rosterKey, filtersKey]}
         fetchFn={async (api, params) => {
-          const page = await fetchRoster(api, contest.id, params);
+          const page = await fetchRoster(api, contest.id, {
+            ...params,
+            ...filters,
+          });
           const search = params.search ?? '';
           setMatching({ search, total: page.pagination.total });
           // A picked row keeps the time it was picked with up to date.
@@ -544,19 +576,40 @@ function EnrolledTab({
         }
         searchable
         searchPlaceholder={t('admin.participants.searchEnrolled')}
+        toolbar={ROSTER_FILTERS.map((key) => {
+          const Icon = ROSTER_FILTER_ICONS[key];
+          return (
+            <FilterDropdown
+              key={key}
+              icon={<Icon className="h-4 w-4" />}
+              value={filterValue(filters[key])}
+              options={(['any', 'yes', 'no'] as const).map((value) => ({
+                value,
+                label: t(`admin.participants.filter.${key}.${value}`),
+              }))}
+              onChange={(next) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  [key]: next === 'any' ? undefined : next === 'yes',
+                }))
+              }
+            />
+          );
+        })}
+        filtersActive={ROSTER_FILTERS.some((key) => filters[key] != null)}
+        onClearFilters={() => setFilters({})}
         defaultPerPage={20}
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
         emptyMessage={t('admin.participants.empty')}
-        toolbar={
+        actions={
           <>
             <Button
               variant="outline"
               size="sm"
-              className="ml-auto"
               onClick={() => setPickingList(true)}
             >
-              <ListChecks className="mr-1.5 h-4 w-4" />
+              <ListChecks className="h-4 w-4" />
               {t('admin.batch.selectFromList')}
             </Button>
             {toolbar}

@@ -1,4 +1,3 @@
-import { Search } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import { useAuth } from '@/auth';
@@ -8,8 +7,8 @@ import type {
   ScoreboardPaging,
 } from '@/contest/scoreboard-paging';
 import { useTranslation } from '@/i18n';
-import { Input } from '@/ui/input';
 import { PaginatedList } from '@/ui/paginated-list';
+import { SearchInput } from '@/ui/search-input';
 
 /** What a scoreboard's table draws for one page of a [`ScoreboardPager`]. */
 export interface ScoreboardPage<T> {
@@ -29,9 +28,12 @@ export interface ScoreboardPage<T> {
   viewerDescriptionId: string;
 }
 
+/** A board this long offers a search box, so a team is found without scrolling. */
+const SEARCH_FROM = 10;
+
 /**
  * A scoreboard the server pages, usable at any size: a page of entries, a
- * search over the entries' names once the board outgrows a page, and the
+ * search over the entries' names once the board runs past ten rows, and the
  * viewer's own entry pinned above a page it is not on. `empty` shows when
  * the board has no entries at all.
  */
@@ -77,18 +79,14 @@ export function ScoreboardPager<T>({
     <div className="space-y-2">
       {(searching ||
         paging.search !== '' ||
-        pagination.total > pagination.per_page) && (
-        <div className="relative max-w-xs">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="search"
-            value={paging.search}
-            onChange={(event) => paging.setSearch(event.target.value)}
-            placeholder={t('ranking.find')}
-            aria-label={t('ranking.find')}
-            className="h-8 pl-8 text-sm"
-          />
-        </div>
+        pagination.total > SEARCH_FROM) && (
+        <SearchInput
+          type="search"
+          value={paging.search}
+          onChange={paging.setSearch}
+          placeholder={t('ranking.find')}
+          className="max-w-xs"
+        />
       )}
       <span id={viewerDescriptionId} hidden>
         {t('ranking.yourRow')}

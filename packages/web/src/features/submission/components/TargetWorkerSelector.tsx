@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Badge, Button } from '@broccoli/web-sdk/ui';
+import { Badge, Button, WithTooltip } from '@broccoli/web-sdk/ui';
 import { Pin, X } from 'lucide-react';
 
 import { WorkerPicker } from '@/features/system/components/WorkerPicker';
@@ -41,15 +41,17 @@ export function TargetWorkerSelector({ selected, onChange, disabled }: Props) {
           className="gap-1 font-mono text-2xs py-0.5"
         >
           {id}
-          <button
-            type="button"
-            onClick={() => remove(id)}
-            disabled={disabled}
-            className="ml-0.5 rounded-sm hover:bg-muted/60"
-            aria-label={t('submit.removeWorker', { id })}
-          >
-            <X className="h-3 w-3" />
-          </button>
+          <WithTooltip content={t('submit.removeWorker', { id })}>
+            <button
+              type="button"
+              onClick={() => remove(id)}
+              disabled={disabled}
+              className="ml-0.5 rounded-sm hover:bg-muted/60"
+              aria-label={t('submit.removeWorker', { id })}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </WithTooltip>
         </Badge>
       ))}
 

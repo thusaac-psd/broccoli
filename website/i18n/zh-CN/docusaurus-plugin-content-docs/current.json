@@ -22,5 +22,9 @@
   "sidebar.docs.category.Internals": {
     "message": "内部原理",
     "description": "The label for category 'Internals' in sidebar 'docs'"
+  },
+  "sidebar.docs.category.Broadcast": {
+    "message": "直播",
+    "description": "The label for category 'Broadcast' in sidebar 'docs'"
   }
 }

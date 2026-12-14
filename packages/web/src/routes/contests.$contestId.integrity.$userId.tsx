@@ -11,15 +11,10 @@ import {
   QueryView,
   ShowMoreList,
   Skeleton,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn, downloadCsv } from '@broccoli/web-sdk/utils';
-import {
-  ArrowLeft,
-  Download,
-  GitCompareArrows,
-  Loader2,
-  X,
-} from 'lucide-react';
+import { Download, GitCompareArrows, Loader2, X } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -275,16 +270,10 @@ export default function ContestantActivityPage() {
                 ? t('integrity.compare.title', { a: names[0], b: names[1] })
                 : names[0]
             }
-            leading={
-              <Link
-                to={`/contests/${contestId}/integrity`}
-                aria-label={t('integrity.title')}
-                title={t('integrity.title')}
-                className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <ArrowLeft className="size-5" aria-hidden />
-              </Link>
-            }
+            back={{
+              label: t('page.backTo', { name: t('integrity.title') }),
+              link: <Link to={`/contests/${contestId}/integrity`} />,
+            }}
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <ScopeToggle
@@ -555,9 +544,7 @@ function exportName(
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {title}
-      </h2>
+      <h2 className="text-sm font-semibold">{title}</h2>
       {children}
     </section>
   );
@@ -695,14 +682,16 @@ function SolveRow({
         ] as const
       ).map(([iso, at, name]) => (
         <td key={iso + name} className="py-1.5 pr-2">
-          <button
-            type="button"
-            className="hover:underline"
-            aria-label={t('integrity.compare.jump', { name })}
-            onClick={() => onJump(iso)}
-          >
-            <ClockTime at={at} />
-          </button>
+          <WithTooltip content={t('integrity.compare.jump', { name })}>
+            <button
+              type="button"
+              className="hover:underline"
+              aria-label={t('integrity.compare.jump', { name })}
+              onClick={() => onJump(iso)}
+            >
+              <ClockTime at={at} />
+            </button>
+          </WithTooltip>
         </td>
       ))}
       <td

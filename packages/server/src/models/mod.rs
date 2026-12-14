@@ -9,6 +9,7 @@ pub mod code_run;
 pub mod config_upload;
 pub mod contest;
 pub mod contest_activity;
+pub mod contest_report;
 pub mod dlq;
 pub mod import_job;
 pub mod plugin;

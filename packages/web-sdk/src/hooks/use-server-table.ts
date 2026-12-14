@@ -193,6 +193,8 @@ export function useServerTable<T>({
      * tells an empty page from one that failed or has not loaded.
      */
     data: data?.data ?? [],
+    /** What the page was fetched with: its search, sort and page. */
+    params,
     /** The page as a `QueryState`: loading, failed, empty or rows. */
     view,
     pagination,

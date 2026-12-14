@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import * as React from 'react';
 
 import { useTranslation } from '@/i18n';
+import { WithTooltip } from '@/ui/tooltip';
 import { cn } from '@/utils';
 
 export interface NumberInputProps {
@@ -174,26 +175,30 @@ function NumberInput({
         </span>
       )}
       <div className="flex w-7 shrink-0 flex-col border-l border-input">
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={t('common.increase')}
-          disabled={disabled || atMax}
-          onClick={() => increment(step)}
-          className="flex flex-1 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
-        >
-          <ChevronUp className="h-3 w-3" />
-        </button>
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label={t('common.decrease')}
-          disabled={disabled || atMin}
-          onClick={() => increment(-step)}
-          className="flex flex-1 items-center justify-center border-t border-input text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
-        >
-          <ChevronDown className="h-3 w-3" />
-        </button>
+        <WithTooltip content={t('common.increase')}>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t('common.increase')}
+            disabled={disabled || atMax}
+            onClick={() => increment(step)}
+            className="flex flex-1 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ChevronUp className="h-3 w-3" />
+          </button>
+        </WithTooltip>
+        <WithTooltip content={t('common.decrease')}>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={t('common.decrease')}
+            disabled={disabled || atMin}
+            onClick={() => increment(-step)}
+            className="flex flex-1 items-center justify-center border-t border-input text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+        </WithTooltip>
       </div>
     </div>
   );

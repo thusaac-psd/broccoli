@@ -4,19 +4,11 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table';
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  Search,
-} from 'lucide-react';
-import { useMemo } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 
-import type { ApiClient } from '@/api';
+import { type ApiClient, useApiClient } from '@/api';
 import type {
   ControlledServerTableState,
   PaginationMeta,
@@ -24,10 +16,12 @@ import type {
 } from '@/hooks/use-server-table';
 import { useServerTable } from '@/hooks/use-server-table';
 import { useTranslation } from '@/i18n';
-import { Button } from '@/ui/button';
+import { BulkActionBar } from '@/ui/bulk-action-bar';
 import { Checkbox } from '@/ui/checkbox';
-import { Input } from '@/ui/input';
+import { FilterBar } from '@/ui/filter-bar';
+import { Pager } from '@/ui/pager';
 import { QueryErrorState, RefreshFailedNotice } from '@/ui/query-view';
+import { SearchInput } from '@/ui/search-input';
 import { Skeleton } from '@/ui/skeleton';
 import { TABLE_HEAD_CELL, TABLE_HEAD_ROW } from '@/ui/table-styles';
 import { cn } from '@/utils';
@@ -46,18 +40,25 @@ function RowCheckbox({
   disabled?: boolean;
   onChange: (checked: boolean) => void;
 }) {
+  // In a box of its own, so it centres on the row instead of sitting on
+  // the text baseline.
   return (
-    <Checkbox
-      aria-label={label}
-      checked={indeterminate ? 'indeterminate' : checked}
-      disabled={disabled}
-      onCheckedChange={(next) => onChange(next === true)}
-    />
+    <div className="flex items-center">
+      <Checkbox
+        aria-label={label}
+        checked={indeterminate ? 'indeterminate' : checked}
+        disabled={disabled}
+        onCheckedChange={(next) => onChange(next === true)}
+      />
+    </div>
   );
 }
 
 // Re-export ColumnDef for consumers
 export type { ColumnDef } from '@tanstack/react-table';
+
+/** The most rows one request lists. */
+const MAX_PER_PAGE = 100;
 
 export type DataTableColumn<TData> = ColumnDef<TData, unknown> & {
   sortKey?: string;
@@ -91,7 +92,14 @@ export interface DataTableProps<TData> {
   defaultSortBy?: string;
   defaultSortOrder?: 'asc' | 'desc';
   emptyMessage?: string;
+  /** The list's filters, beside the search box. */
   toolbar?: React.ReactNode;
+  /** A filter in `toolbar` is set, so "Clear filters" is offered. */
+  filtersActive?: boolean;
+  /** Resets every filter in `toolbar`; the search is cleared with it. */
+  onClearFilters?: () => void;
+  /** Actions on the list that are not filters, such as Create, at the end. */
+  actions?: React.ReactNode;
   /** Fetch the page again this often (backing off while it fails). */
   pollEveryMs?: number;
   state?: ControlledServerTableState;
@@ -103,7 +111,14 @@ export interface DataTableProps<TData> {
   ) => void;
   /** Adds a checkbox to each row and one that picks the whole page. */
   selection?: DataTableSelection<TData>;
-  /** Shown above the rows, such as a `BulkActionBar` for the selection. */
+  /**
+   * The actions on the selection. The table shows them in the shared
+   * selection bar while anything is selected, which also offers to select
+   * every row the search and filters match.
+   */
+  bulkActions?: React.ReactNode;
+  /** Shown above the rows in place of the shared bar, for a list that
+   * builds its own. */
   bulkBar?: React.ReactNode;
   /** Each row's accessible name for its checkbox, such as its title. */
   rowLabel?: (row: TData) => string;
@@ -148,61 +163,24 @@ function PaginationControls({
 }) {
   const { total, total_pages } = pagination;
   const { t } = useTranslation();
-  const canPrev = page > 1;
-  const canNext = page < total_pages;
-
   return (
-    <div className="flex items-center justify-between px-3 py-2 border-t">
-      <span className="text-xs text-muted-foreground">
-        {t('table.results', { count: total })}
-        {isFetching && ` · ${t('table.loading')}`}
-      </span>
-      <div className="flex items-center gap-1">
-        <Button
-          aria-label={t('table.firstPage')}
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => setPage(1)}
-          disabled={!canPrev}
-        >
-          <ChevronsLeft className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          aria-label={t('table.previousPage')}
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => setPage(page - 1)}
-          disabled={!canPrev}
-        >
-          <ChevronLeft className="h-3.5 w-3.5" />
-        </Button>
-        <span className="text-xs px-2 text-muted-foreground">
-          {page} / {total_pages || 1}
-        </span>
-        <Button
-          aria-label={t('table.nextPage')}
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => setPage(page + 1)}
-          disabled={!canNext}
-        >
-          <ChevronRight className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          aria-label={t('table.lastPage')}
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          onClick={() => setPage(total_pages)}
-          disabled={!canNext}
-        >
-          <ChevronsRight className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-    </div>
+    <Pager
+      className="border-t"
+      summary={
+        <>
+          {t('table.results', { count: total })}
+          {isFetching && ` · ${t('table.loading')}`}
+        </>
+      }
+      page={page}
+      pageCount={total_pages}
+      canPrevious={page > 1}
+      canNext={page < total_pages}
+      onFirst={() => setPage(1)}
+      onPrevious={() => setPage(page - 1)}
+      onNext={() => setPage(page + 1)}
+      onLast={() => setPage(total_pages)}
+    />
   );
 }
 
@@ -217,12 +195,16 @@ export function DataTable<TData>({
   defaultSortOrder = 'desc',
   emptyMessage,
   toolbar,
+  filtersActive = false,
+  onClearFilters,
+  actions,
   pollEveryMs,
   state,
   onPageChange,
   onSearchChange,
   onSortChange,
   selection,
+  bulkActions,
   bulkBar,
   rowLabel,
   layout = 'auto',
@@ -231,6 +213,7 @@ export function DataTable<TData>({
   const { t } = useTranslation();
   const {
     data,
+    params,
     view,
     pagination,
     isFetching,
@@ -253,6 +236,47 @@ export function DataTable<TData>({
     onSearchChange,
     onSortChange,
   });
+
+  const apiClient = useApiClient();
+  const [selectingAll, setSelectingAll] = useState(false);
+  /** Adds every row the search and filters match, on all pages. */
+  async function selectAllMatching() {
+    if (!selection) return;
+    setSelectingAll(true);
+    try {
+      const next = new Set(selection.selected);
+      for (let page = 1; ; page++) {
+        const result = await fetchFn(apiClient, {
+          ...params,
+          page,
+          per_page: MAX_PER_PAGE,
+        });
+        for (const row of result.data) {
+          if (selection.isSelectable?.(row) ?? true)
+            next.add(selection.getRowId(row));
+        }
+        if (page >= result.pagination.total_pages) break;
+      }
+      selection.onSelectedChange(next);
+    } catch {
+      toast.error(t('bulk.selectAllFailed'));
+    } finally {
+      setSelectingAll(false);
+    }
+  }
+  const sharedBar =
+    selection && bulkActions ? (
+      <BulkActionBar
+        selectedCount={selection.selected.size}
+        matchingCount={selectingAll ? undefined : pagination.total}
+        onSelectAllMatching={() => void selectAllMatching()}
+        onClear={() => selection.onSelectedChange(new Set())}
+      >
+        {bulkActions}
+      </BulkActionBar>
+    ) : null;
+  const shownBar =
+    bulkBar ?? (sharedBar && selection?.selected.size ? sharedBar : null);
 
   const allColumns = useMemo<DataTableColumn<TData>[]>(() => {
     if (!selection) return columns;
@@ -319,29 +343,27 @@ export function DataTable<TData>({
 
   return (
     <div className="rounded-md border">
-      {(searchable || toolbar) && (
-        <div className="flex flex-wrap items-center gap-2 p-3 border-b">
-          {searchable && (
-            <div className="relative w-full sm:w-auto sm:flex-1 sm:max-w-sm">
-              <Search
-                className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-                style={{ insetInlineStart: '0.625rem' }}
-              />
-              <Input
-                aria-label={searchPlaceholder ?? t('table.search')}
-                placeholder={searchPlaceholder ?? t('table.search')}
+      {(searchable || toolbar || actions) && (
+        <FilterBar
+          className="border-b p-3"
+          search={
+            searchable && (
+              <SearchInput
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="h-8 text-sm"
-                style={{ paddingInlineStart: '2rem' }}
+                onChange={setSearch}
+                placeholder={searchPlaceholder ?? t('table.search')}
               />
-            </div>
-          )}
+            )
+          }
+          active={filtersActive}
+          onClear={() => onClearFilters?.()}
+          actions={actions}
+        >
           {toolbar}
-        </div>
+        </FilterBar>
       )}
 
-      {bulkBar && <div className="border-b p-3">{bulkBar}</div>}
+      {shownBar && <div className="border-b p-3">{shownBar}</div>}
       {(view.status === 'data' || view.status === 'empty') &&
         view.refreshError != null && (
           <RefreshFailedNotice retry={view.retry} className="m-3" />
@@ -452,7 +474,7 @@ export function DataTable<TData>({
                     <td
                       key={cell.id}
                       className={cn(
-                        'px-3 py-2 [&_time]:whitespace-nowrap',
+                        'px-3 py-1.5 [&_time]:whitespace-nowrap',
                         fixed && 'overflow-hidden',
                       )}
                     >

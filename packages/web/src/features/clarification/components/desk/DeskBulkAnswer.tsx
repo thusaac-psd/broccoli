@@ -1,6 +1,6 @@
 import type { Clarification } from '@broccoli/web-sdk/clarification';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, WithTooltip } from '@broccoli/web-sdk/ui';
 import { ArrowLeft, X } from 'lucide-react';
 
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
@@ -76,18 +76,25 @@ export function DeskBulkAnswer({
                 {c.content}
               </p>
             </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 w-7 shrink-0 p-0"
-              aria-label={t('clarification.desk.removeFromBulk', {
+            <WithTooltip
+              content={t('clarification.desk.removeFromBulk', {
                 name:
                   c.author_name ?? t('clarification.contestant.askedByOther'),
               })}
-              onClick={() => onUncheck(c.id)}
             >
-              <X className="h-4 w-4" />
-            </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 w-7 shrink-0 p-0"
+                aria-label={t('clarification.desk.removeFromBulk', {
+                  name:
+                    c.author_name ?? t('clarification.contestant.askedByOther'),
+                })}
+                onClick={() => onUncheck(c.id)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </WithTooltip>
           </li>
         ))}
       </ul>

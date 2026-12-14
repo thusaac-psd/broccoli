@@ -1436,6 +1436,7 @@ mod tests {
             problem_id: None,
             claimed_by: None,
             claimed_at: None,
+            pinned_at: None,
             created_at: now,
             updated_at: now,
         }

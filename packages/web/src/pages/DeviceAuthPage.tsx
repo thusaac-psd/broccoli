@@ -527,7 +527,7 @@ export function DeviceAuthPage() {
           }}
         >
           <form onSubmit={handleContinue}>
-            <label className="mb-3 block text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
+            <label className="mb-3 block text-center text-sm font-medium text-muted-foreground">
               {t('auth.device.codeLabel')}
             </label>
 
@@ -555,7 +555,7 @@ export function DeviceAuthPage() {
                     onFocus={() => setFocusedIndex(i)}
                     onPaste={i === 0 ? handlePaste : undefined}
                     autoFocus={i === 0}
-                    className={`h-10 min-w-0 flex-1 rounded-lg border bg-background text-center font-mono text-base font-semibold tracking-wide transition-all duration-150 focus:outline-hidden sm:h-12 sm:max-w-10 sm:text-lg ${
+                    className={`h-10 min-w-0 flex-1 rounded-lg border bg-background text-center font-mono text-base font-semibold transition-all duration-150 focus:outline-hidden sm:h-12 sm:max-w-10 sm:text-lg ${
                       focusedIndex === i
                         ? 'border-primary/80 shadow-[0_0_0_1px_hsl(var(--primary)/0.3)] ring-0'
                         : char

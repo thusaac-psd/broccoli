@@ -36,7 +36,7 @@ import {
   SheetTitle,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Filter, Search, Upload } from 'lucide-react';
+import { Filter, Search, Upload } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
@@ -138,16 +138,12 @@ export function ProblemImportView({ contestId }: { contestId?: number }) {
           ? t('packageImport.subtitleContest')
           : t('packageImport.subtitle')
       }
-      actions={
-        <Button variant="ghost" size="sm" asChild>
-          <Link to={listPath(contestId)}>
-            <ArrowLeft className="h-3.5 w-3.5 mr-1" />
-            {contestId
-              ? t('packageImport.backToContestProblems')
-              : t('packageImport.backToProblems')}
-          </Link>
-        </Button>
-      }
+      back={{
+        label: contestId
+          ? t('packageImport.backToContestProblems')
+          : t('packageImport.backToProblems'),
+        link: <Link to={listPath(contestId)} />,
+      }}
     >
       <ImportWorkspace contestId={contestId} />
     </PageLayout>

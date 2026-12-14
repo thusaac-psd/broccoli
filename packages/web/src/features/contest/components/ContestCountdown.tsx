@@ -99,7 +99,7 @@ export function ContestCountdown() {
           />
         )}
         <span
-          className="text-2xs font-semibold uppercase tracking-[0.15em]"
+          className="text-sm font-semibold"
           style={{ color: active ? ACCENT : undefined }}
         >
           {phaseLabel}
@@ -129,7 +129,7 @@ export function ContestCountdown() {
                   >
                     {String(seg.value).padStart(2, '0')}
                   </span>
-                  <span className="mt-1 text-[8px] font-medium uppercase tracking-widest text-muted-foreground">
+                  <span className="mt-1 text-2xs text-muted-foreground">
                     {seg.label}
                   </span>
                 </div>
@@ -228,10 +228,7 @@ export function ContestCountdownMini() {
           style={{ backgroundColor: ACCENT }}
         />
         {/* label */}
-        <span
-          className="text-2xs font-semibold uppercase tracking-[0.15em]"
-          style={{ color: ACCENT }}
-        >
+        <span className="text-sm font-semibold" style={{ color: ACCENT }}>
           {phaseLabel}
         </span>
         {/* digits */}
@@ -245,7 +242,7 @@ export function ContestCountdownMini() {
                 >
                   {String(seg.value).padStart(2, '0')}
                 </span>
-                <span className="text-[8px] font-medium uppercase tracking-widest text-muted-foreground">
+                <span className="text-2xs text-muted-foreground">
                   {seg.label}
                 </span>
               </div>

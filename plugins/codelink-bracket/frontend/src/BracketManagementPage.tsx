@@ -4,7 +4,6 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { PageLayout, Skeleton } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
 import { Link, useMatch, useNavigate } from 'react-router';
 
 import { useBracket } from './hooks/useBracket';
@@ -73,15 +72,10 @@ export function BracketManagementPage() {
   return (
     <PageLayout
       pageId="codelink-bracket-manage"
-      leading={
-        <Link
-          to={home}
-          aria-label={t('codelink-bracket.manage.back')}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
-      }
+      back={{
+        label: t('codelink-bracket.manage.back'),
+        link: <Link to={home} />,
+      }}
       title={t('codelink-bracket.manage.title')}
       subtitle={contest.data.title}
     >

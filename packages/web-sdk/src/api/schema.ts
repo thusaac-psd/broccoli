@@ -1513,6 +1513,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/clarifications/{clarification_id}/pin': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pin an announcement on top of the Q&A, or unpin it
+     * @description Requires `contest:manage` permission. A pinned announcement lists before every other thread for contestants and staff alike, the most recently pinned first; use it for an FAQ or a rule that holds for the whole contest. Only an announcement can be pinned. Pinning one already pinned keeps when it was first pinned.
+     */
+    post: operations['pinClarification'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications/{clarification_id}/replies/{reply_id}/public': {
     parameters: {
       query?: never;
@@ -2485,6 +2505,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/report': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contest's post-contest report
+     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.
+     */
+    get: operations['getContestReport'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/resume': {
     parameters: {
       query?: never;
@@ -2946,7 +2986,7 @@ export interface paths {
     };
     /**
      * List problems with pagination and search
-     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
+     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
      */
     get: operations['listProblems'];
     put?: never;
@@ -3303,7 +3343,11 @@ export interface paths {
     delete: operations['bulkDeleteTestCases'];
     options?: never;
     head?: never;
-    patch?: never;
+    /**
+     * Bulk-edit test cases
+     * @description Sets the score, whether it is a sample, or both on multiple test cases in a single operation. Requires `problem:edit` permission.
+     */
+    patch: operations['bulkUpdateTestCases'];
     trace?: never;
   };
   '/problems/{id}/test-cases/reorder': {
@@ -4561,6 +4605,31 @@ export interface components {
        */
       user_ids: number[];
     };
+    /**
+     * @description What a bulk edit sets on each of the test cases; a field left out keeps
+     *     each one's own value.
+     */
+    BulkUpdateTestCasesRequest: {
+      /** @example false */
+      is_sample?: boolean | null;
+      /**
+       * Format: int32
+       * @example 10
+       */
+      score?: number | null;
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      test_case_ids: number[];
+    };
+    BulkUpdateTestCasesResponse: {
+      /** @example 3 */
+      updated: number;
+    };
     /** @description Users a bulk action acts on. */
     BulkUsersRequest: {
       /**
@@ -4670,6 +4739,13 @@ export interface components {
       id: number;
       /** @example false */
       is_public: boolean;
+      /**
+       * Format: date-time
+       * @description When staff pinned this announcement on top of the Q&A; null while it
+       *     is not pinned. Pinned announcements list before everything else, the
+       *     most recently pinned first.
+       */
+      pinned_at?: string | null;
       /**
        * Format: int32
        * @description The contest problem it is about; `None` for the contest in general.
@@ -5414,6 +5490,42 @@ export interface components {
       issues: components['schemas']['ReadinessIssue'][];
       problems: components['schemas']['ProblemReadiness'][];
       ready: boolean;
+    };
+    /**
+     * @description What a contest's participants submitted and how it was judged: the
+     *     numbers staff keep after the contest's servers are gone.
+     */
+    ContestReport: {
+      /** Format: int32 */
+      contest_id: number;
+      /** Format: date-time */
+      end_time: string;
+      /**
+       * Format: date-time
+       * @description When the report was read, on the database clock.
+       */
+      generated_at: string;
+      /**
+       * Format: int64
+       * @description The contest's scheduled length, in milliseconds of contest time.
+       */
+      length_ms: number;
+      /**
+       * Format: int64
+       * @description Registered participants.
+       */
+      participants: number;
+      phase: components['schemas']['ContestPhase'];
+      problems: components['schemas']['ReportProblem'][];
+      /** Format: date-time */
+      start_time: string;
+      /**
+       * Format: int64
+       * @description Participants who submitted at least once.
+       */
+      submitters: number;
+      timeline: components['schemas']['ReportTimeline'];
+      title: string;
     };
     ContestResponse: {
       /**
@@ -7261,11 +7373,12 @@ export interface components {
           by: 'user_ids';
           user_ids: number[];
         }
-      | {
+      | (components['schemas']['RosterFilters'] & {
+          search: string;
+        } & {
           /** @enum {string} */
           by: 'search';
-          search: string;
-        };
+        });
     /** @description A user a batch change reached. */
     ParticipantBatchUser: {
       display_name: string;
@@ -7342,6 +7455,14 @@ export interface components {
     PermissionGrantRequest: {
       /** @example manage_users */
       permission: string;
+    };
+    /**
+     * @description Whether an announcement should be pinned. A desired state, not a flip,
+     *     so a double click or a retry leaves it as asked.
+     */
+    PinClarificationRequest: {
+      /** @example true */
+      pinned: boolean;
     };
     /** @description `POST /admin/system/holds`. */
     PlaceHoldRequest: {
@@ -8138,6 +8259,18 @@ export interface components {
        */
       resolve?: boolean;
     };
+    /** @description Submissions sent in one slice of contest time. */
+    ReportBucket: {
+      /** Format: int64 */
+      accepted: number;
+      /**
+       * Format: int64
+       * @description The slice's start, in milliseconds of contest time.
+       */
+      start_ms: number;
+      /** Format: int64 */
+      submissions: number;
+    };
     /** @description `POST /telemetry/issues`. */
     ReportClientIssueRequest: {
       /**
@@ -8158,6 +8291,55 @@ export interface components {
        */
       summary: string;
     };
+    /** @description How many of a problem's submissions ended one way. */
+    ReportOutcomeCount: {
+      /** Format: int64 */
+      count: number;
+      /**
+       * @description The submission's verdict when it was judged (`Accepted`,
+       *     `WrongAnswer`, a plugin's own verdict, ...), `CompilationError` or
+       *     `SystemError` when it ended without one, or `Pending` while it is
+       *     still queued or being judged.
+       */
+      outcome: string;
+    };
+    /** @description One problem of the contest, in contest order. */
+    ReportProblem: {
+      /**
+       * Format: int64
+       * @description Participants who submitted to it at least once.
+       */
+      attempted_users: number;
+      /**
+       * Format: int64
+       * @description The earliest accepted submission, in milliseconds of its
+       *     contestant's own contest time (pauses taken out).
+       */
+      first_solve_ms?: number | null;
+      label: string;
+      /** @description Its submissions by outcome, most first. */
+      outcomes: components['schemas']['ReportOutcomeCount'][];
+      /** Format: int32 */
+      problem_id: number;
+      /**
+       * Format: int64
+       * @description Participants with an accepted submission.
+       */
+      solved_users: number;
+      /** Format: int64 */
+      submissions: number;
+      title: string;
+    };
+    /** @description Submissions over the contest, in equal slices of contest time. */
+    ReportTimeline: {
+      /** Format: int64 */
+      bucket_ms: number;
+      /**
+       * @description Every slice from the start to the scheduled end (and past it, while
+       *     a contestant's extra time ran), empty ones included.
+       */
+      buckets: components['schemas']['ReportBucket'][];
+    };
     ResolveClarificationRequest: {
       /** @example true */
       resolved: boolean;
@@ -8171,6 +8353,33 @@ export interface components {
      * @enum {string}
      */
     RoleChange: 'add' | 'remove';
+    /**
+     * @description Narrows a contest's roster, each by whether the participant has the
+     *     thing (`true`) or lacks it (`false`); a filter left out narrows nothing.
+     */
+    RosterFilters: {
+      /**
+       * @description They stand disqualified.
+       * @example false
+       */
+      disqualified?: boolean | null;
+      /**
+       * @description The account names its team's members.
+       * @example true
+       */
+      has_members?: boolean | null;
+      /**
+       * @description A seat is set.
+       * @example true
+       */
+      seated?: boolean | null;
+      /**
+       * @description Their own time differs from the contest's: extra time, a late start
+       *     or a pause of theirs.
+       * @example true
+       */
+      time_adjusted?: boolean | null;
+    };
     /**
      * @description The `access` key of a route.
      * @enum {string}
@@ -11857,6 +12066,8 @@ export interface operations {
       query?: {
         page?: number;
         per_page?: number;
+        /** @description Only archives in this state. */
+        status?: components['schemas']['ArchiveStatus'];
       };
       header?: never;
       path?: never;
@@ -12638,6 +12849,11 @@ export interface operations {
          * @example running
          */
         phase?: string;
+        /**
+         * @description Only contests of this registered type.
+         * @example my-contest-type
+         */
+        contest_type?: string;
       };
       header?: never;
       path?: never;
@@ -14470,6 +14686,80 @@ export interface operations {
       };
     };
   };
+  pinClarification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Clarification ID */
+        clarification_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PinClarificationRequest'];
+      };
+    };
+    responses: {
+      /** @description Pin updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an announcement can be pinned (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Clarification not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   setReplyPublic: {
     parameters: {
       query?: never;
@@ -15842,6 +16132,27 @@ export interface operations {
         sort_by?: string;
         /** @example asc */
         sort_order?: string;
+        /**
+         * @description A seat is set (`true`) or not (`false`).
+         * @example true
+         */
+        seated?: boolean;
+        /**
+         * @description Their own time differs from the contest's: extra time, a late start
+         *     or a pause of theirs.
+         * @example true
+         */
+        time_adjusted?: boolean;
+        /**
+         * @description They stand disqualified.
+         * @example false
+         */
+        disqualified?: boolean;
+        /**
+         * @description The account names its team's members.
+         * @example true
+         */
+        has_members?: boolean;
       };
       header?: never;
       path: {
@@ -18198,6 +18509,56 @@ export interface operations {
       };
     };
   };
+  getContestReport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's report */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReport'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   resumeContest: {
     parameters: {
       query?: never;
@@ -20153,6 +20514,16 @@ export interface operations {
          * @example false
          */
         is_public?: boolean;
+        /**
+         * @description Only problems of this type, such as `standard`.
+         * @example standard
+         */
+        problem_type?: string;
+        /**
+         * @description Only problems with this checker format, such as `exact`.
+         * @example exact
+         */
+        checker_format?: string;
       };
       header?: never;
       path?: never;
@@ -21609,6 +21980,11 @@ export interface operations {
         per_page?: number;
         /** @example large */
         search?: string;
+        /**
+         * @description Only samples (`true`) or only hidden tests (`false`).
+         * @example true
+         */
+        is_sample?: boolean;
       };
       header?: never;
       path: {
@@ -21775,6 +22151,85 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['BulkDeleteTestCasesResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found or test case IDs not in problem (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkUpdateTestCases: {
+    parameters: {
+      query?: {
+        /**
+         * @description Make the change even if it leaves stored configs of the problem
+         *     refused by their plugins, which it otherwise refuses with
+         *     `CONFIG_WOULD_BREAK`; the problem's config issues then list them.
+         */
+        force?: boolean;
+      };
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkUpdateTestCasesRequest'];
+      };
+    };
+    responses: {
+      /** @description Test cases updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkUpdateTestCasesResponse'];
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */

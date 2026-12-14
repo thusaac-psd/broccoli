@@ -10,6 +10,7 @@ import {
   useAsyncDialog,
   useIdempotentRequest,
   useQueryState,
+  useRegistries,
   useSelection,
 } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
@@ -17,7 +18,6 @@ import { CONTEST_MANAGE, PROBLEM_CREATE } from '@broccoli/web-sdk/permissions';
 import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import {
   Badge,
-  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -40,11 +40,13 @@ import { formatKibibytes } from '@broccoli/web-sdk/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Eye,
+  ListChecks,
   MoreHorizontal,
   PackageOpen,
   Pencil,
   Plus,
   Settings,
+  Shapes,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -75,6 +77,9 @@ import { toastUnsettled } from '@/lib/idempotency-feedback';
 
 const VISIBILITIES = ['all', 'public', 'hidden'] as const;
 type Visibility = (typeof VISIBILITIES)[number];
+
+/** The filter value that filters nothing. */
+const ALL = 'all';
 
 function visibilityOf(value: string | null): Visibility {
   return VISIBILITIES.find((v) => v === value) ?? 'all';
@@ -442,15 +447,39 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     else params.set('visibility', next);
     setSearchParams(params, { replace: true });
   };
+  const problemType = searchParams.get('type') ?? ALL;
+  const checkerFormat = searchParams.get('checker') ?? ALL;
+  const setParam = (key: 'type' | 'checker', next: string) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    if (next === ALL) params.delete(key);
+    else params.set(key, next);
+    setSearchParams(params, { replace: true });
+  };
+  const registries = useRegistries();
+  const identifierLabel = useIdentifierLabel();
+  const registryOptions = (
+    ids: readonly string[] | undefined,
+    kind: 'problemType' | 'checker',
+    all: string,
+    current: string,
+  ) => [
+    { value: ALL, label: all },
+    ...[...new Set([...(ids ?? []), ...(current === ALL ? [] : [current])])]
+      .sort()
+      .map((id) => ({ value: id, label: identifierLabel(kind, id) })),
+  ];
   const problemsQueryKey = contestId
     ? ['admin-problems', 'contest', String(contestId)]
-    : ['admin-problems', visibility];
+    : ['admin-problems', visibility, problemType, checkerFormat];
 
   // Picked problems, kept across pages until an action takes them or the
   // list shows other problems.
   const [selected, setSelected] = useSelection<number>([
     contestId,
     visibility,
+    problemType,
+    checkerFormat,
     searchParams.get('query'),
   ]);
   const dropFromSelection = (ids: number[]) =>
@@ -475,27 +504,19 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
     }
     return `#${id}`;
   };
-  const bulkBar =
-    selected.size > 0 ? (
-      <BulkActionBar
-        selectedCount={selected.size}
-        onClear={() => setSelected(new Set())}
-      >
-        {contestId ? (
-          <ContestProblemsBulkActions
-            contestId={contestId}
-            selected={selected}
-            onDone={dropFromSelection}
-          />
-        ) : (
-          <ProblemLibraryBulkActions
-            selected={selected}
-            nameOf={nameOf}
-            onDone={dropFromSelection}
-          />
-        )}
-      </BulkActionBar>
-    ) : null;
+  const bulkActions = contestId ? (
+    <ContestProblemsBulkActions
+      contestId={contestId}
+      selected={selected}
+      onDone={dropFromSelection}
+    />
+  ) : (
+    <ProblemLibraryBulkActions
+      selected={selected}
+      nameOf={nameOf}
+      onDone={dropFromSelection}
+    />
+  );
 
   function handleDeleteProblem(problem: ProblemSummary) {
     confirm({
@@ -604,14 +625,14 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
           onPageChange={table.setPage}
           onSearchChange={table.setSearch}
           onSortChange={table.setSort}
-          toolbar={<div className="ml-auto">{createButton}</div>}
+          actions={createButton}
           selection={{
             getRowId: (row) => row.problem_id,
             selected,
             onSelectedChange: (next) => setSelected(next as Set<number>),
           }}
           rowLabel={(row) => contestProblemTitle(row, t)}
-          bulkBar={bulkBar}
+          bulkActions={bulkActions}
         />
       ) : (
         <DataTable
@@ -622,6 +643,8 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
               ...params,
               isPublic:
                 visibility === 'all' ? undefined : visibility === 'public',
+              problemType: problemType === ALL ? undefined : problemType,
+              checkerFormat: checkerFormat === ALL ? undefined : checkerFormat,
             })
           }
           searchable
@@ -644,18 +667,48 @@ export function AdminProblemsTab({ contestId }: { contestId?: number }) {
                   label: t(`problems.visibility.${v}`),
                 }))}
                 onChange={(next) => setVisibility(visibilityOf(next))}
-                className="h-8 w-44"
               />
-              <div className="ml-auto">{createButton}</div>
+              <FilterDropdown
+                icon={<Shapes className="h-4 w-4" />}
+                value={problemType}
+                options={registryOptions(
+                  registries.data?.problem_types,
+                  'problemType',
+                  t('problems.filter.allTypes'),
+                  problemType,
+                )}
+                onChange={(next) => setParam('type', next)}
+              />
+              <FilterDropdown
+                icon={<ListChecks className="h-4 w-4" />}
+                value={checkerFormat}
+                options={registryOptions(
+                  registries.data?.checker_formats,
+                  'checker',
+                  t('problems.filter.allCheckers'),
+                  checkerFormat,
+                )}
+                onChange={(next) => setParam('checker', next)}
+              />
             </>
           }
+          filtersActive={
+            visibility !== 'all' || problemType !== ALL || checkerFormat !== ALL
+          }
+          onClearFilters={() => {
+            const params = new URLSearchParams(searchParams);
+            for (const key of ['visibility', 'type', 'checker', 'page'])
+              params.delete(key);
+            setSearchParams(params, { replace: true });
+          }}
+          actions={createButton}
           selection={{
             getRowId: (row) => row.id,
             selected,
             onSelectedChange: (next) => setSelected(next as Set<number>),
           }}
           rowLabel={(row) => row.title}
-          bulkBar={bulkBar}
+          bulkActions={bulkActions}
         />
       )}
       <CreateProblemDialog

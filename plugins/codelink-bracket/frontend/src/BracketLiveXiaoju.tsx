@@ -118,7 +118,7 @@ export function BracketLiveXiaoju({
   return (
     <div className="mb-4 rounded-md border border-border p-3">
       <div className="mb-1 flex items-center justify-between">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <h4 className="text-sm font-semibold">
           {t('codelink-bracket.live.title', { status: t(status.labelKey) })}
         </h4>
         <span className="font-mono text-xs tabular-nums text-muted-foreground">

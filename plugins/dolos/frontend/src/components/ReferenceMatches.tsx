@@ -310,7 +310,7 @@ export function ReferenceMatchesTable({
     filters.userId != null;
 
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+    <>
       <FilterDropdown
         icon={<ListChecks className="h-4 w-4" />}
         value={filters.problemId == null ? 'all' : String(filters.problemId)}
@@ -349,17 +349,11 @@ export function ReferenceMatchesTable({
         }
         className="w-auto"
       />
-      <ExportCsv
-        contestId={contestId}
-        kind="matches"
-        query={table.query}
-        selected={selected}
-      />
       {active && (
         <Button
           variant="ghost"
           size="sm"
-          className="h-9 text-xs"
+          className="h-8 text-xs"
           onClick={() =>
             setFilter({ minSimilarity: flag, review: 'unreviewed' })
           }
@@ -367,7 +361,16 @@ export function ReferenceMatchesTable({
           {t('dolos.filter.reset')}
         </Button>
       )}
-    </div>
+    </>
+  );
+
+  const exportButton = (
+    <ExportCsv
+      contestId={contestId}
+      kind="matches"
+      query={table.query}
+      selected={selected}
+    />
   );
 
   const openIndex = rows.findIndex((r) => r.id === open);
@@ -430,6 +433,7 @@ export function ReferenceMatchesTable({
             : t('dolos.matches.noReferences')
         }
         toolbar={toolbar}
+        actions={exportButton}
       />
 
       <ReferenceCompareDialog

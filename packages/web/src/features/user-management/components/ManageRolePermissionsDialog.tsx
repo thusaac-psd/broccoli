@@ -13,6 +13,7 @@ import {
   Input,
   QueryErrorState,
   useConfirmDialog,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Plus, Trash2 } from 'lucide-react';
@@ -186,17 +187,19 @@ export function ManageRolePermissionsDialog({
                     <Badge variant="secondary" className="font-mono text-xs">
                       {permission}
                     </Badge>
-                    <Button
-                      aria-label={t('users.roles.revokePermission')}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="text-destructive hover:text-destructive"
-                      disabled={isFetching || isGranting}
-                      onClick={() => handleRevokePermission(permission)}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
+                    <WithTooltip content={t('users.roles.revokePermission')}>
+                      <Button
+                        aria-label={t('users.roles.revokePermission')}
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-destructive hover:text-destructive"
+                        disabled={isFetching || isGranting}
+                        onClick={() => handleRevokePermission(permission)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </WithTooltip>
                   </div>
                 ))}
               </div>

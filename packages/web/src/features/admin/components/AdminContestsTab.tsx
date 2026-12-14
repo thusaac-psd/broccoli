@@ -27,7 +27,6 @@ import type { ProblemSummary } from '@broccoli/web-sdk/problem';
 import { Slot } from '@broccoli/web-sdk/slot';
 import {
   Badge,
-  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -73,6 +72,7 @@ import {
   Plus,
   Search,
   Settings,
+  Shapes,
   Trash2,
 } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
@@ -130,9 +130,12 @@ const PHASE_LABELS = {
   deactivated: 'contests.deactivated',
 } as const satisfies Record<PhaseFilter, MessageKey>;
 
+/** The type filter's value that filters nothing. */
+const ALL_TYPES = 'all';
+
 async function fetchContests(
   apiClient: ApiClient,
-  params: ServerTableParams & { phase?: string },
+  params: ServerTableParams & { phase?: string; contestType?: string },
 ) {
   const { data, error } = await apiClient.GET('/contests', {
     params: {
@@ -143,6 +146,7 @@ async function fetchContests(
         sort_by: params.sort_by,
         sort_order: params.sort_order,
         phase: params.phase,
+        contest_type: params.contestType,
       },
     },
   });
@@ -1273,11 +1277,33 @@ export function AdminContestsTab() {
     else params.set('phase', next);
     setSearchParams(params, { replace: true });
   };
+  const contestType = searchParams.get('type') ?? ALL_TYPES;
+  const setContestType = (next: string) => {
+    const params = new URLSearchParams(searchParams);
+    params.delete('page');
+    if (next === ALL_TYPES) params.delete('type');
+    else params.set('type', next);
+    setSearchParams(params, { replace: true });
+  };
+  const registries = useRegistries();
+  const identifierLabel = useIdentifierLabel();
+  const typeOptions = (ids: readonly string[] | undefined) => [
+    { value: ALL_TYPES, label: t('contests.filter.allTypes') },
+    ...[
+      ...new Set([
+        ...(ids ?? []),
+        ...(contestType === ALL_TYPES ? [] : [contestType]),
+      ]),
+    ]
+      .sort()
+      .map((id) => ({ value: id, label: identifierLabel('contestType', id) })),
+  ];
   const [selected, setSelected] = useSelection<number>([
     phase,
+    contestType,
     searchParams.get('query'),
   ]);
-  const contestsQueryKey = ['admin-contests', phase];
+  const contestsQueryKey = ['admin-contests', phase, contestType];
   const nameOf = (id: number) => {
     for (const [, page] of queryClient.getQueriesData<{
       data: ContestSummary[];
@@ -1299,6 +1325,7 @@ export function AdminContestsTab() {
           fetchContests(api, {
             ...params,
             phase: phase === 'all' ? undefined : phase,
+            contestType: contestType === ALL_TYPES ? undefined : contestType,
           })
         }
         searchable
@@ -1321,13 +1348,26 @@ export function AdminContestsTab() {
                 label: t(PHASE_LABELS[p]),
               }))}
               onChange={(next) => setPhase(phaseOf(next))}
-              className="h-8 w-48"
             />
-            <Button size="sm" className="ml-auto" onClick={handleCreateContest}>
-              <Plus className="h-4 w-4 mr-1" />
-              {t('admin.createContest')}
-            </Button>
+            <FilterDropdown
+              icon={<Shapes className="h-4 w-4" />}
+              value={contestType}
+              options={typeOptions(registries.data?.contest_types)}
+              onChange={setContestType}
+            />
           </>
+        }
+        filtersActive={phase !== 'all' || contestType !== ALL_TYPES}
+        onClearFilters={() => {
+          const params = new URLSearchParams(searchParams);
+          for (const key of ['phase', 'type', 'page']) params.delete(key);
+          setSearchParams(params, { replace: true });
+        }}
+        actions={
+          <Button size="sm" onClick={handleCreateContest}>
+            <Plus className="h-4 w-4" />
+            {t('admin.createContest')}
+          </Button>
         }
         selection={{
           getRowId: (row) => row.id,
@@ -1335,25 +1375,18 @@ export function AdminContestsTab() {
           onSelectedChange: (next) => setSelected(next as Set<number>),
         }}
         rowLabel={(row) => row.title}
-        bulkBar={
-          selected.size > 0 ? (
-            <BulkActionBar
-              selectedCount={selected.size}
-              onClear={() => setSelected(new Set())}
-            >
-              <BulkDeleteContests
-                selected={selected}
-                nameOf={nameOf}
-                onDone={(ids) =>
-                  setSelected((prev) => {
-                    const next = new Set(prev);
-                    for (const id of ids) next.delete(id);
-                    return next;
-                  })
-                }
-              />
-            </BulkActionBar>
-          ) : null
+        bulkActions={
+          <BulkDeleteContests
+            selected={selected}
+            nameOf={nameOf}
+            onDone={(ids) =>
+              setSelected((prev) => {
+                const next = new Set(prev);
+                for (const id of ids) next.delete(id);
+                return next;
+              })
+            }
+          />
         }
       />
       <CreateContestDialog open={createOpen} onOpenChange={setCreateOpen} />

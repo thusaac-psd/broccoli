@@ -12,6 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
   Switch,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -318,17 +319,19 @@ function SetupForm({
                       {t('codelink-bracket.match.number', { n: index / 2 + 1 })}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setSeeds(seedList.filter((s) => s !== id))}
-                    className={cn(
-                      'shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground',
-                      index % 2 !== 0 && 'ml-auto',
-                    )}
-                    aria-label={t('codelink-bracket.setup.remove')}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                  <WithTooltip content={t('codelink-bracket.setup.remove')}>
+                    <button
+                      type="button"
+                      onClick={() => setSeeds(seedList.filter((s) => s !== id))}
+                      className={cn(
+                        'shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground',
+                        index % 2 !== 0 && 'ml-auto',
+                      )}
+                      aria-label={t('codelink-bracket.setup.remove')}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </WithTooltip>
                 </div>
               )}
             />
@@ -403,7 +406,7 @@ function SetupForm({
                   key={i}
                   className="rounded-lg border border-border p-3 disabled:opacity-60"
                 >
-                  <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <div className="mb-2 text-sm font-semibold">
                     {t(roundNameKey(i + 1, stageCount))}
                   </div>
                   <div className="mb-3 space-y-1.5">
@@ -853,14 +856,16 @@ function SlotRow({
           </Select>
         ))}
         {onAdd && (
-          <button
-            type="button"
-            onClick={onAdd}
-            className="inline-flex h-8 items-center rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground hover:text-foreground"
-            aria-label={t('codelink-bracket.setup.addTiebreak')}
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          <WithTooltip content={t('codelink-bracket.setup.addTiebreak')}>
+            <button
+              type="button"
+              onClick={onAdd}
+              className="inline-flex h-8 items-center rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground hover:text-foreground"
+              aria-label={t('codelink-bracket.setup.addTiebreak')}
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </WithTooltip>
         )}
       </div>
     </>

@@ -4,7 +4,6 @@ import { useSelection } from '@broccoli/web-sdk/hooks';
 import { useIdentifierLabel, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Badge,
-  BulkActionBar,
   Button,
   DataTable,
   type DataTableColumn,
@@ -272,17 +271,16 @@ export function UsersManagementTab() {
                 ...roles.map((r) => ({ value: r, label: label('role', r) })),
               ]}
               onChange={setRole}
-              className="h-8 w-44"
             />
-            <Button
-              size="sm"
-              className="ml-auto"
-              onClick={() => setCreateDialogOpen(true)}
-            >
-              <UserPlus className="mr-1 h-4 w-4" />
-              {t('users.create.title')}
-            </Button>
           </>
+        }
+        filtersActive={role !== ANY_ROLE}
+        onClearFilters={() => setRole(ANY_ROLE)}
+        actions={
+          <Button size="sm" onClick={() => setCreateDialogOpen(true)}>
+            <UserPlus className="h-4 w-4" />
+            {t('users.create.title')}
+          </Button>
         }
         selection={{
           getRowId: (row) => row.id,
@@ -292,26 +290,19 @@ export function UsersManagementTab() {
           isSelectable: (row) => row.id !== viewer?.id,
         }}
         rowLabel={(row) => row.username}
-        bulkBar={
-          selected.size > 0 ? (
-            <BulkActionBar
-              selectedCount={selected.size}
-              onClear={() => setSelected(new Set())}
-            >
-              <UserBulkActions
-                selected={selected}
-                roles={roles}
-                nameOf={nameOf}
-                onDone={(ids) =>
-                  setSelected((prev) => {
-                    const next = new Set(prev);
-                    for (const id of ids) next.delete(id);
-                    return next;
-                  })
-                }
-              />
-            </BulkActionBar>
-          ) : null
+        bulkActions={
+          <UserBulkActions
+            selected={selected}
+            roles={roles}
+            nameOf={nameOf}
+            onDone={(ids) =>
+              setSelected((prev) => {
+                const next = new Set(prev);
+                for (const id of ids) next.delete(id);
+                return next;
+              })
+            }
+          />
         }
         searchPlaceholder={t('users.users.searchPlaceholder')}
         defaultPerPage={20}

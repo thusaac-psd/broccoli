@@ -16,7 +16,7 @@ import {
 } from '@broccoli/web-sdk/i18n';
 import { useLiveTopic } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
-import { Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
+import { Label, QueryView, Switch, WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
 import {
   keepPreviousData,
@@ -117,25 +117,27 @@ function PhaseBanner({
           ? t('ioi.scoreboard.phaseChange.ended')
           : t('ioi.scoreboard.phaseChange.started')}
       </span>
-      <button
-        onClick={onDismiss}
-        aria-label={t('ioi.scoreboard.phaseChange.dismiss')}
-        className="border-none bg-transparent cursor-pointer opacity-50 text-inherit p-0 px-1 leading-none flex items-center"
-      >
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+      <WithTooltip content={t('ioi.scoreboard.phaseChange.dismiss')}>
+        <button
+          onClick={onDismiss}
+          aria-label={t('ioi.scoreboard.phaseChange.dismiss')}
+          className="border-none bg-transparent cursor-pointer opacity-50 text-inherit p-0 px-1 leading-none flex items-center"
         >
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
-      </button>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </WithTooltip>
     </div>
   );
 }

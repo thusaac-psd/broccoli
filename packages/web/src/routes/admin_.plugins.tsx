@@ -21,8 +21,8 @@ import {
   Checkbox,
   FilterBar,
   FilterDropdown,
-  Input,
   QueryErrorState,
+  SearchInput,
   ShowMoreList,
   Skeleton,
   Timestamp,
@@ -35,7 +35,6 @@ import {
   Power,
   PowerOff,
   RefreshCw,
-  Search,
   Upload,
 } from 'lucide-react';
 import { useCallback, useState } from 'react';
@@ -524,22 +523,15 @@ export default function PluginsPage() {
             nextParams.delete('status');
             setSearchParams(nextParams, { replace: true });
           }}
-        >
-          <div className="relative w-full max-w-sm">
-            <Search
-              className="pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-              style={{ insetInlineStart: '0.625rem' }}
-            />
-            <Input
+          search={
+            <SearchInput
               type="search"
-              aria-label={t('plugins.filter.search')}
-              placeholder={t('plugins.filter.search')}
               value={search}
-              onChange={(e) => setFilter('q', e.target.value)}
-              className="h-9"
-              style={{ paddingInlineStart: '2rem' }}
+              onChange={(next) => setFilter('q', next)}
+              placeholder={t('plugins.filter.search')}
             />
-          </div>
+          }
+        >
           <FilterDropdown
             icon={<ListFilter className="h-4 w-4" />}
             value={status}
@@ -548,7 +540,6 @@ export default function PluginsPage() {
               label: t(`plugins.filter.${s}`),
             }))}
             onChange={(next) => setFilter('status', next)}
-            className="w-48"
           />
         </FilterBar>
       )}

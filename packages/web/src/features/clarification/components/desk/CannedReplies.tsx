@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
   Input,
   Label,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { BookmarkPlus, MessageSquareQuote, Trash2 } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -152,20 +153,26 @@ export function CannedReplies({
                       {tpl.content}
                     </span>
                   </span>
-                  <button
-                    type="button"
-                    aria-label={t('clarification.canned.delete', {
+                  <WithTooltip
+                    content={t('clarification.canned.delete', {
                       title: tpl.title,
                     })}
-                    className="rounded p-1 text-muted-foreground opacity-60 hover:bg-muted hover:text-destructive group-hover:opacity-100"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      remove.mutate(tpl.id);
-                    }}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                    <button
+                      type="button"
+                      aria-label={t('clarification.canned.delete', {
+                        title: tpl.title,
+                      })}
+                      className="rounded p-1 text-muted-foreground opacity-60 hover:bg-muted hover:text-destructive group-hover:opacity-100"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        remove.mutate(tpl.id);
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </WithTooltip>
                 </DropdownMenuItem>
               ))}
               <DropdownMenuSeparator />

@@ -1,4 +1,5 @@
 import {
+  ErrorReply,
   expect,
   mockApi,
   type MockRoute,
@@ -12,6 +13,22 @@ import { board, FEED, runs, servePictures, SHOW, show } from './data';
 // health.
 
 const KEY = 'bk_console_e2e';
+/** The runs feed with 今天也要AC's first solve of C, a top moment. */
+function firstSolveOfC() {
+  const feed = runs(false);
+  feed.runs[1] = {
+    ...feed.runs[1]!,
+    status: 'judged',
+    accepted: true,
+    verdict: 'Accepted',
+    first_solve: true,
+    label: 'C',
+    user_id: 1003,
+    display_name: '今天也要AC',
+  };
+  return feed;
+}
+
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 interface Shot {
@@ -27,6 +44,10 @@ class FakeShow {
   previous: Shot | null = null;
   held = false;
   moves: { action: string; version: number }[] = [];
+  presets: {
+    lower_thirds: { name: string; role: string }[];
+    notices: string[];
+  } = { lower_thirds: [], notices: [] };
 
   body() {
     return {
@@ -120,6 +141,16 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
+  // The desk's presets, read and replaced whole.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/presets$/,
+    (route, request) => {
+      if (request.method() === 'PUT') {
+        state.presets = request.postDataJSON() as FakeShow['presets'];
+      }
+      return route.fulfill({ json: state.presets });
+    },
+  );
   await servePictures(page, KEY);
   await before?.(page);
   const keyed: string[] = [];
@@ -185,11 +216,10 @@ test.describe('director console', () => {
     await expect(page.getByTestId('studio-console')).not.toContainText(
       'LIVE RESULT LEAK',
     );
-    // The team search finds teams from the frozen board too.
-    await page.getByLabel('Focus on a team').fill('LIVE');
-    await expect(
-      page.getByRole('list', { name: 'Matching teams' }),
-    ).toHaveCount(0);
+    // The standings filter finds teams on the frozen board only.
+    await page.getByLabel('Filter teams').fill('LIVE');
+    await expect(page.getByTestId('standings')).not.toContainText('LIVE');
+    await expect(page.getByText('No team matches.')).toBeVisible();
   });
 
   test('Take readies the shot in preview, then puts it on air, in one order', async ({
@@ -217,37 +247,79 @@ test.describe('director console', () => {
     await expect(pane(page, 'program').locator('.board')).toBeVisible();
   });
 
-  test('a team card finds its team by school, and the search key keeps it', async ({
+  test('a team’s row readies its card, and the filter finds it by school', async ({
     page,
   }) => {
     const { state } = await open(page);
     await page.locator('[role="radio"][data-scene="team"]').click();
-    await expect(page.getByText('Pick a team: until then')).toBeVisible();
+    await expect(
+      page.getByText('Pick a team in the standings: until then'),
+    ).toBeVisible();
     await expect(pane(page, 'preview').locator('.board')).toBeVisible();
-    await page.getByRole('textbox', { name: /^Team/ }).fill('Zhejiang');
-    const found = page.getByRole('list', { name: 'Matching teams' });
-    // Teams of one school, best ranked first.
-    await expect(found.getByRole('button').first()).toContainText('今天也要AC');
+    // `/` goes to the filter; Enter readies the best-ranked match.
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('/');
+    await page.clock.runFor(10);
+    const filter = page.getByLabel('Filter teams');
+    await expect(filter).toBeFocused();
+    await filter.fill('Zhejiang');
+    const standings = page.getByTestId('standings');
+    await expect(standings.locator('tr[data-team]').first()).toContainText(
+      '今天也要AC',
+    );
     await page.keyboard.press('Enter');
     await expect(pane(page, 'preview').locator('.tc .name')).toHaveText(
       '今天也要AC',
     );
     await expect(pane(page, 'preview').locator('.tc img.photo')).toBeVisible();
-    // `/` searches the card's teams, not the board's.
-    await page.locator('body').click({ position: { x: 5, y: 5 } });
-    await page.keyboard.press('/');
-    await expect(
-      page.locator('[role="radio"][data-scene="team"]'),
-    ).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('textbox', { name: /^Team/ })).toBeFocused();
+    // Before Take, the director sees where the team stands.
+    await expect(page.getByTestId('team-brief')).toContainText('#4');
     await page.getByTestId('take').click();
     await expect(pane(page, 'program').locator('.tc .name')).toHaveText(
       '今天也要AC',
     );
-    expect(state.program).toEqual({
-      scene: 'team',
-      params: { team: 1003 },
+    expect(state.program).toEqual({ scene: 'team', params: { team: 1003 } });
+    await expect(standings.locator('tr[aria-current="true"]')).toContainText(
+      '今天也要AC',
+    );
+  });
+
+  test('a problem’s heading readies its stats, and a row’s board icon centres the board', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page
+      .getByRole('button', { name: 'Problem D stats to preview' })
+      .click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'stats', params: { problem: 'D' } });
+    const row = page.getByTestId('standings').locator('tr[data-team]').nth(5);
+    await row.hover();
+    await row.getByRole('button', { name: /^Board around/ }).click();
+    const team = Number(await row.getAttribute('data-team'));
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'board', params: { around: team } });
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('a run readies its team’s card; only a first solve’s own button readies the first-solve card', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
+    await page.getByRole('tab', { name: 'Runs' }).click();
+    const runs = page.getByRole('list', { name: 'Runs' });
+    await runs.getByRole('button', { name: 'Show 今天也要AC on C' }).click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'team', params: { team: 1003 } });
+    await runs.getByRole('button', { name: 'First solve' }).click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
   });
 
   test('problem stats mark a problem, and pressing it again clears the mark', async ({
@@ -321,36 +393,180 @@ test.describe('director console', () => {
     page,
   }) => {
     const { state } = await open(page, {
-      routes: [
-        [
-          'GET',
-          at(`${FEED}/runs`),
-          () => {
-            const feed = runs(false);
-            feed.runs[1] = {
-              ...feed.runs[1]!,
-              status: 'judged',
-              accepted: true,
-              verdict: 'Accepted',
-              first_solve: true,
-              label: 'C',
-              user_id: 1003,
-              display_name: '今天也要AC',
-            };
-            return feed;
-          },
-        ],
-      ],
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
     const list = page.getByRole('list', { name: 'Moments' });
     const first = list.getByRole('button').first();
     await expect(first).toContainText('今天也要AC solves C first');
+    // Each suggestion names the shot it readies.
+    await expect(first).toContainText('First solve');
     await first.click();
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
     // Taking it is the director's own move: a suggestion never goes on air.
     expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('M readies the top moment in preview, but never while typing', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    await expect(list.getByRole('button').first()).toContainText(
+      '今天也要AC solves C first',
+    );
+    // The team search takes the focus: an M typed there stays in it.
+    await page.keyboard.press('/');
+    await page.clock.runFor(10);
+    await page.keyboard.type('m');
+    await expect(page.locator('input:focus')).toHaveValue('m');
+    expect(state.preview).toEqual({ scene: 'board', params: {} });
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+
+    await page.keyboard.press('m');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('the moments dim while the board is not updating, until it is', async ({
+    page,
+  }) => {
+    let down = false;
+    await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/runs`), firstSolveOfC],
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () =>
+            down
+              ? new ErrorReply(503, {
+                  code: 'DATABASE_UNAVAILABLE',
+                  message: 'down',
+                })
+              : board(false),
+        ],
+      ],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    await expect(list.getByRole('button').first()).toContainText(
+      '今天也要AC solves C first',
+    );
+    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+
+    down = true;
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('moments-stale')).toBeVisible();
+    await expect(list).toHaveAttribute('data-stale', 'true');
+
+    down = false;
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+    await expect(list).not.toHaveAttribute('data-stale');
+  });
+
+  test('a lower third and a notice saved once are picked with a click', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.presets.notices = ['Lunch is served'];
+    await open(page, { state });
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page.getByLabel('Name').fill('Li Hua');
+    await page.getByLabel('Role').fill('Head judge');
+    await page
+      .getByRole('button', { name: 'Save', exact: true })
+      .first()
+      .click();
+    await expect
+      .poll(() => state.presets.lower_thirds)
+      .toEqual([{ name: 'Li Hua', role: 'Head judge' }]);
+
+    // Another shot, then back: the saved lower third is one click.
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page
+      .getByRole('button', { name: 'Li Hua · Head judge', exact: true })
+      .click();
+    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await page
+      .getByRole('button', { name: 'Lunch is served', exact: true })
+      .click();
+    await expect(page.getByLabel('Notice on the bar')).toHaveValue(
+      'Lunch is served',
+    );
+
+    await page
+      .getByRole('button', { name: 'Forget “Lunch is served”' })
+      .click();
+    await expect.poll(() => state.presets.notices).toEqual([]);
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('the board scene pages from the foot of the standings', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    const standings = page.getByTestId('standings');
+    const pager = page.getByRole('navigation', { name: 'Pagination' });
+    await expect(pager).toContainText('On the board: 1–12 of');
+    await pager.getByRole('button', { name: 'Next page' }).click();
+    await expect(pager).toContainText('On the board: 13–24 of');
+    await expect(
+      pane(page, 'preview').locator('.board .row .rank').first(),
+    ).toHaveText('13');
+    // The rows on the board are the ones marked in the standings.
+    await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(
+      12,
+    );
+  });
+
+  test('long team names and 26 problems keep the standings readable', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [['GET', /board$/, () => board(false, { extreme: true })]],
+    });
+    const name = page
+      .getByTestId('standings')
+      .locator('tbody tr')
+      .first()
+      .locator('td')
+      .nth(1);
+    expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(200);
+  });
+
+  test('a scored contest speaks in points, and a held run says only that it was submitted', async ({
+    page,
+  }) => {
+    const held = runs(true);
+    const team = held.runs[0]!.user_id;
+    await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true, { scored: true })],
+        ['GET', at(`${FEED}/runs`), () => held],
+      ],
+    });
+    const standings = page.getByTestId('standings');
+    await expect(
+      standings.getByRole('columnheader', { name: 'Score' }),
+    ).toBeVisible();
+    await expect(
+      standings.getByRole('columnheader', { name: 'Time' }),
+    ).toHaveCount(0);
+    await standings.locator(`tr[data-team="${team}"]`).click();
+    const brief = page.getByTestId('team-brief');
+    await expect(brief).toContainText('pts');
+    await expect(brief).not.toContainText('solved');
+    await expect(brief).not.toContainText(' min');
+    // Results held back by the freeze are never "judging".
+    await expect(brief).toContainText('Submitted');
+    await expect(brief).not.toContainText('Judging');
   });
 
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {

@@ -280,7 +280,7 @@ function PreviewContent({ tc }: { tc: TestCaseListItem }) {
           </span>
         )}
         {tc.is_sample && (
-          <span className="text-2xs font-bold uppercase tracking-wide px-1.5 py-px rounded bg-indigo-500/10 text-indigo-500">
+          <span className="text-2xs font-bold px-1.5 py-px rounded bg-indigo-500/10 text-indigo-500">
             {t('ioi.subtask.preview.sample')}
           </span>
         )}
@@ -452,7 +452,7 @@ function PoolCard({
               </span>
             )}
             {tc.is_sample && (
-              <span className="text-[8px] font-bold uppercase tracking-tight px-[5px] py-px rounded-[3px] bg-indigo-500/10 text-indigo-500">
+              <span className="text-[8px] font-bold tracking-tight px-[5px] py-px rounded-[3px] bg-indigo-500/10 text-indigo-500">
                 {t('ioi.subtask.sampleAbbr')}
               </span>
             )}
@@ -797,7 +797,7 @@ function UnifiedSearch({
                 onClick={() => addLabels(item.labels!)}
                 onMouseEnter={() => setActiveIndex(idx)}
                 className={cn(
-                  'px-2.5 py-1.5 cursor-pointer text-2xs font-bold text-indigo-600 uppercase tracking-tight border-b border-border box-border',
+                  'px-2.5 py-1.5 cursor-pointer text-2xs font-bold text-indigo-600 tracking-tight border-b border-border box-border',
                   isActive ? 'bg-indigo-600/[0.12]' : 'bg-indigo-600/[0.04]',
                 )}
               >
@@ -838,7 +838,7 @@ function UnifiedSearch({
                 {tc.label ? `#${tc.position + 1}` : ''}
               </span>
               {tc.is_sample && (
-                <span className="text-[8px] font-bold uppercase px-1 rounded-[3px] bg-indigo-500/10 text-indigo-500">
+                <span className="text-[8px] font-bold px-1 rounded-[3px] bg-indigo-500/10 text-indigo-500">
                   {t('ioi.subtask.sampleAbbr')}
                 </span>
               )}
@@ -1843,7 +1843,7 @@ export function SubtaskEditor({
                         setOpenPools((p) => ({ ...p, [idx]: !p[idx] }))
                       }
                       className={cn(
-                        'text-2xs font-semibold uppercase tracking-tight transition-all duration-150 h-auto py-[3px] px-2.5',
+                        'text-2xs font-semibold tracking-tight transition-all duration-150 h-auto py-[3px] px-2.5',
                         isPoolOpen
                           ? 'bg-indigo-600/[0.08] border-indigo-600/30 text-indigo-600'
                           : 'opacity-50',
@@ -1957,7 +1957,7 @@ export function SubtaskEditor({
                               ],
                             });
                           }}
-                          className="text-2xs font-semibold opacity-50 uppercase tracking-tight h-auto py-0.5 px-2"
+                          className="text-2xs font-semibold opacity-50 tracking-tight h-auto py-0.5 px-2"
                         >
                           {t('ioi.subtask.addAllUnassigned')}
                         </Button>
@@ -1978,7 +1978,7 @@ export function SubtaskEditor({
                                 updateSubtask(idx, { test_cases: [] }),
                             });
                           }}
-                          className="text-2xs font-semibold opacity-50 uppercase tracking-tight h-auto py-0.5 px-2"
+                          className="text-2xs font-semibold opacity-50 tracking-tight h-auto py-0.5 px-2"
                         >
                           {t('ioi.subtask.clear')}
                         </Button>

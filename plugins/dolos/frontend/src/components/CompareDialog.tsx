@@ -16,6 +16,7 @@ import {
   QueryView,
   Textarea,
   toast,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -208,28 +209,32 @@ export function StepButtons({
   const { t } = useTranslation();
   return (
     <div className="ml-auto flex items-center gap-1">
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-8 w-8 p-0"
-        disabled={!onPrev}
-        onClick={onPrev}
-        aria-label={t('dolos.compare.prev')}
-        title={t('dolos.compare.prev')}
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-8 w-8 p-0"
-        disabled={!onNext}
-        onClick={onNext}
-        aria-label={t('dolos.compare.next')}
-        title={t('dolos.compare.next')}
-      >
-        <ChevronRight className="h-4 w-4" />
-      </Button>
+      <WithTooltip content={t('dolos.compare.prev')}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0"
+          disabled={!onPrev}
+          onClick={onPrev}
+          aria-label={t('dolos.compare.prev')}
+          title={t('dolos.compare.prev')}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+      </WithTooltip>
+      <WithTooltip content={t('dolos.compare.next')}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0"
+          disabled={!onNext}
+          onClick={onNext}
+          aria-label={t('dolos.compare.next')}
+          title={t('dolos.compare.next')}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </WithTooltip>
     </div>
   );
 }
@@ -456,7 +461,7 @@ function FragmentList({
   const { t } = useTranslation();
   return (
     <div className="flex shrink-0 flex-col rounded-lg border lg:w-56">
-      <p className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className="border-b px-3 py-2 text-sm font-semibold">
         {t('dolos.compare.fragments', { count: fragments.length })}
       </p>
       {fragments.length === 0 ? (

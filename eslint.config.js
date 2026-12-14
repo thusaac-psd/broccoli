@@ -221,10 +221,22 @@ export default defineConfig([
     plugins: { a11y },
     rules: {
       'a11y/icon-button-label': 'error',
+      'a11y/icon-button-tooltip': 'error',
       'a11y/img-alt': 'error',
       'a11y/input-label': 'error',
       'a11y/select-label': 'error',
       'a11y/text-token-opacity': 'error',
+    },
+  },
+  {
+    files: [
+      'packages/web/src/**/*.tsx',
+      'packages/web-sdk/src/**/*.tsx',
+      'plugins/*/frontend/src/**/*.tsx',
+    ],
+    plugins: { a11y },
+    rules: {
+      'a11y/label-case': 'error',
     },
   },
 

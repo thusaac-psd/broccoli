@@ -66,21 +66,24 @@ export function SubmissionTestCases({
       onPageChange={setPage}
       loading={query.isFetching}
     >
-      {(rows, offset) =>
-        rows.map((tc, index) => (
-          <div key={tc.id} className="space-y-1">
-            {comparison.isSuccess &&
-              renderDiff?.(tc, current.get(tc.test_case_id))}
+      {(rows, offset) => (
+        <div className="divide-y overflow-hidden rounded-md border">
+          {rows.map((tc, index) => (
             <TestCaseRow
+              key={tc.id}
               testCase={tc}
               index={offset + index + 1}
               submissionId={submissionId}
               judgementId={judgementId}
               status={status}
+              note={
+                comparison.isSuccess &&
+                renderDiff?.(tc, current.get(tc.test_case_id))
+              }
             />
-          </div>
-        ))
-      }
+          ))}
+        </div>
+      )}
     </PaginatedList>
   );
 }

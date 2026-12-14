@@ -7,8 +7,8 @@ sidebar_position: 5
 # Contest-day operations
 
 On contest day, keep **Admin → Operations** open. It answers three questions
-in order: does anything need you, what do contestants feel right now, and who
-ran into what. It refreshes every 5 seconds.
+in order. Does anything need you? What do contestants feel right now? Who ran
+into what? It refreshes every 5 seconds.
 
 You need the system view permission to open it. Placing a judging hold needs
 the rejudge permission, and seeing who each system error hit needs permission
@@ -44,11 +44,11 @@ per browser, so the laptop on the operations desk can beep while your phone
 stays quiet. It works on any page of the app while the app is open.
 
 An alert counts as new when it appears, when it turns critical, and when
-something new arrives behind it: another question while questions already
+something new arrives behind it. Another question while questions already
 wait, or another technical report.
 
 Judges, who don't see the Operations page, get the same alerts for the
-questions waiting: the **Alerts** menu is also at the top of a contest's Q&A
+questions waiting. The **Alerts** menu is also at the top of a contest's Q&A
 desk, and the count shows in the tab title on every page.
 
 ### Posting alerts to a WeCom group
@@ -59,16 +59,16 @@ Broccoli page open. In WeCom, add a group bot to the group and copy its
 webhook address. Then open **Group bots** at the top of the Operations page,
 add the bot, and choose what it takes:
 
-- **System alerts** for the operators' group: workers, judging, servers and
+- **System alerts** for the operators' group, about workers, judging, servers and
   what contestants' browsers ran into or reported.
-- **Q&A** for the judges' and setters' group: the questions waiting.
+- **Q&A** for the judges' and setters' group, with the questions waiting.
 
 A group can take both. Each bot's messages are in the language you choose for
-it. Use **Test** to check that the server can reach WeCom: the server posts
+it. Use **Test** to check that the server can reach WeCom. The server posts
 from its own network, so on a lab network with no internet access nothing
 reaches the group, while the alerts in the app work as before.
 
-Each message shows what arrived: every new question or follow-up with the
+Each message shows what arrived. That is every new question or follow-up with the
 contestant, the problem and the first 150 characters of what they wrote, and
 every new technical report with its text, up to five of each, the rest
 counted. A question links straight to it on the Q&A desk, and reports link to
@@ -83,7 +83,7 @@ count.
 
 ## What contestants feel
 
-Six tiles give the figures contestants feel: how long verdicts take, how many
+Six tiles give the figures contestants feel. They show how long verdicts take, how many
 submissions wait, how many are judged per minute, how many workers take work,
 system errors, and how many contestants ran into trouble. A tile turns amber
 or red when an alert concerns it. Under them, **The last hour** charts
@@ -95,21 +95,21 @@ against the warning line.
 The tabs at the bottom are where you look someone up.
 
 - **Queue** lists each submission and "Run" waiting to be judged, the longest
-  waiting first, and says why one is not judged yet: a hold covers it, a
-  plugin it needs is unavailable, or it is scheduled to retry. **Judging**
+  waiting first, and says why one is not judged yet, such as a hold that covers it,
+  a plugin it needs being unavailable, or a retry it is scheduled for. **Judging**
   lists what is being judged, the longest running first, with the server
   running it. A row that has waited or run far longer than the rest is the
   one stuck. Search by submission number, contestant or problem.
-- **Contestant issues** lists what contestants' browsers ran into: a page
+- **Contestant issues** lists what contestants' browsers ran into, such as a page
   that crashed, a request the server failed, a stretch without the server, an
   outdated copy of the app, and reports contestants sent themselves. Search
-  by name when a proctor tells you who raised a hand: you see what happened
+  by name when a proctor tells you who raised a hand. You see what happened
   on their machine, the page they were on, their browser and address, their
   latest submission, and what went wrong shortly before, without walking to
   the classroom first. Many contestants at once usually means the network or
   the server; one usually means their own machine. Mark an issue handled once
   you have dealt with it.
-- **System errors** lists every system error in the window: who it hit, the
+- **System errors** lists every system error in the window, with who it hit, the
   problem, the error code and message, and whether the contestant sees it or
   it is still being retried. The codes on top show at a glance whether one
   cause hits everyone, for example one problem's broken checker.
@@ -146,3 +146,12 @@ waiting submissions in the order they arrived.
 
 Contestants see their submissions as waiting. To tell them why, post an
 announcement.
+
+## Pinning an announcement
+
+An announcement that holds for the whole contest, such as an FAQ or a rule
+contestants keep asking about, can stay on top. Open it on the Q&A desk under
+**Announcements** and choose **Pin**. Every contestant then sees it first in
+Q&A, marked **Pinned**, and a pinned announcement for the contest in general
+also leads the clarifications panel on every problem's statement. The most
+recently pinned comes first. **Unpin** puts it back in date order.

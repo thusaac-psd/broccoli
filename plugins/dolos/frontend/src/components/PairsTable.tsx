@@ -298,9 +298,7 @@ export function PairsTable({
     filters.withUserId != null;
 
   const toolbar = (
-    // On a phone the filters wrap onto their own rows, so search keeps its
-    // width.
-    <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+    <>
       <FilterDropdown
         icon={<ListChecks className="h-4 w-4" />}
         value={filters.problemId == null ? 'all' : String(filters.problemId)}
@@ -345,23 +343,26 @@ export function PairsTable({
         }
         className="w-auto"
       />
-      <ExportCsv
-        contestId={contestId}
-        kind="pairs"
-        query={table.query}
-        selected={selected}
-      />
       {active && (
         <Button
           variant="ghost"
           size="sm"
-          className="h-9 text-xs"
+          className="h-8 text-xs"
           onClick={() => setFilter({ flagged: true, review: 'unreviewed' })}
         >
           {t('dolos.filter.reset')}
         </Button>
       )}
-    </div>
+    </>
+  );
+
+  const exportButton = (
+    <ExportCsv
+      contestId={contestId}
+      kind="pairs"
+      query={table.query}
+      selected={selected}
+    />
   );
 
   const openIndex = rows.findIndex((r) => r.id === openPair);
@@ -411,6 +412,7 @@ export function PairsTable({
         defaultPerPage={PER_PAGE}
         emptyMessage={t('dolos.pairs.empty')}
         toolbar={toolbar}
+        actions={exportButton}
       />
 
       <CompareDialog

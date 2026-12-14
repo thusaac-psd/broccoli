@@ -2,15 +2,18 @@ import { useLanguageName, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { getVerdictBadge, submissionPhase } from '@broccoli/web-sdk/submission';
 import {
+  type BackTarget,
   Badge,
   QueryErrorState,
   RefreshFailedNotice,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
 import { formatKibibytes } from '@broccoli/web-sdk/utils';
-import { ArrowLeft, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 
+import { PageLayout } from '@/components/PageLayout';
 import { useCanReviewActivity } from '@/features/integrity/hooks';
 import { useContestTypeScoring } from '@/features/submission/hooks/use-contest-type-scoring';
 import { useJudgementConfigIssues } from '@/features/submission/hooks/use-judgement-config-issues';
@@ -52,26 +55,36 @@ export function SubmissionDetailView({
     detail.status === 'loading',
     contestId,
   );
+  const backTarget = useBackTarget();
   const judgedWithConfigIssues = useJudgementConfigIssues(
     submissionId,
     submission?.result?.judgement_id,
   );
 
+  const page = (actions: ReactNode, children: ReactNode) => (
+    <PageLayout
+      pageId="submission-detail"
+      title={t('submissionDetail.title', { id: submissionId })}
+      back={returnTarget ? backTarget(returnTarget) : undefined}
+      actions={actions}
+    >
+      {children}
+    </PageLayout>
+  );
+
   if (detail.status === 'loading' || detail.status === 'idle') {
-    return (
-      <div className="space-y-4">
-        <BackLink target={returnTarget} />
-        <div className="flex items-center justify-center py-20">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-        </div>
-      </div>
+    return page(
+      null,
+      <div className="flex items-center justify-center py-20">
+        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+      </div>,
     );
   }
 
   if (detail.status === 'error' || !submission) {
-    return (
-      <div className="space-y-4">
-        <BackLink target={returnTarget} />
+    return page(
+      null,
+      <>
         {detail.status === 'error' && (
           <QueryErrorState
             className="py-20"
@@ -80,7 +93,7 @@ export function SubmissionDetailView({
             failure={t('submissionDetail.loadFailed')}
           />
         )}
-      </div>
+      </>,
     );
   }
 
@@ -108,12 +121,9 @@ export function SubmissionDetailView({
     ? `/contests/${contestId}/problems/${submission.problem_id}`
     : `/problems/${submission.problem_id}`;
 
-  return (
+  return page(
+    <CompareWithButton submission={submission} contestId={contestId} />,
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <BackLink target={returnTarget} />
-        <CompareWithButton submission={submission} contestId={contestId} />
-      </div>
       {detail.refreshError != null && (
         <RefreshFailedNotice retry={detail.retry} />
       )}
@@ -122,7 +132,6 @@ export function SubmissionDetailView({
       <div className="rounded-lg border bg-card">
         <div className="px-4 py-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h1 className="text-xl font-bold tabular-nums">#{submission.id}</h1>
             <Badge variant={verdictVariant} className="text-sm">
               {phase === 'judging' && (
                 <Loader2 className="mr-1 h-3 w-3 animate-spin" />
@@ -219,7 +228,7 @@ export function SubmissionDetailView({
         submissionId={submission.id}
         scoring={scoringOf(submission.contest_type)}
       />
-    </div>
+    </div>,
   );
 }
 
@@ -238,46 +247,34 @@ function MetaItem({
   );
 }
 
-function BackLink({ target }: { target: SubmissionReturnTarget | null }) {
+/** The header's back link: back through history when that is where the
+ * viewer came from, so the list keeps its filters and scroll. */
+function useBackTarget() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const previousKey = usePreviousLocationKey();
-
-  if (!target) {
-    return (
-      <span
-        role="status"
-        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
-      >
-        <Loader2 className="h-4 w-4 animate-spin" />
-        {t('admin.loading')}
-      </span>
-    );
-  }
-
-  return (
-    <Link
-      to={target.to}
-      replace
-      state={submissionReturnState(target)}
-      onClick={(event) => {
-        if (
-          target.source &&
-          previousKey === target.source.locationKey &&
-          event.button === 0 &&
-          !event.metaKey &&
-          !event.ctrlKey &&
-          !event.shiftKey &&
-          !event.altKey
-        ) {
-          event.preventDefault();
-          navigate(-1);
-        }
-      }}
-      className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-    >
-      <ArrowLeft className="h-4 w-4" />
-      {t(target.labelKey)}
-    </Link>
-  );
+  return (target: SubmissionReturnTarget): BackTarget => ({
+    label: t(target.labelKey),
+    link: (
+      <Link
+        to={target.to}
+        replace
+        state={submissionReturnState(target)}
+        onClick={(event) => {
+          if (
+            target.source &&
+            previousKey === target.source.locationKey &&
+            event.button === 0 &&
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
+            event.preventDefault();
+            void navigate(-1);
+          }
+        }}
+      />
+    ),
+  });
 }

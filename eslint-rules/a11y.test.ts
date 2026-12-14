@@ -34,6 +34,26 @@ test('icon-only controls need an accessible name', () => {
   });
 });
 
+test('icon-only controls show their name in a tooltip', () => {
+  tester.run('icon-button-tooltip', a11y.rules['icon-button-tooltip'], {
+    valid: [
+      '<Button>{t("save")}</Button>',
+      '<Button size="icon" aria-label={t("save")}><Save /></Button>',
+      '<WithTooltip content={t("x")}><button aria-label={t("x")}><X /></button></WithTooltip>',
+      '<TooltipTrigger asChild><Button aria-label={t("x")}><X /></Button></TooltipTrigger>',
+      '<WithTooltip content={t("x")}><Menu asChild><a aria-label={t("x")} href="/"><X /></a></Menu></WithTooltip>',
+      '<WithTooltip content={t("x")}>{open && <button aria-label={t("x")}><X /></button>}</WithTooltip>',
+      '<Button {...props}><Save /></Button>',
+    ],
+    invalid: [
+      '<Button size="sm" aria-label={t("x")}><Trash2 /></Button>',
+      '<button type="button" aria-label={t("x")}><Plus /></button>',
+      '<Link to="/" aria-label={t("x")}><ArrowLeft /></Link>',
+      '<div><button title={t("x")} aria-label={t("x")}><X /></button></div>',
+    ].map((code) => ({ code, errors: [{ messageId: 'missing' }] })),
+  });
+});
+
 test('images need alt text', () => {
   tester.run('img-alt', a11y.rules['img-alt'], {
     valid: ['<img src={a} alt={t("x")} />', '<img src={a} alt="" />'],
@@ -88,5 +108,21 @@ test('text tokens keep their contrast', () => {
       '<a className="text-xs text-primary/60" />',
       '<p className={`a ${b} text-muted-foreground/50`} />',
     ].map((code) => ({ code, errors: [{ messageId: 'dimmed' }] })),
+  });
+});
+
+test('labels are set apart by size and weight, not case or spacing', () => {
+  tester.run('label-case', a11y.rules['label-case'], {
+    valid: [
+      '<h2 className="text-sm font-semibold" />',
+      '<span className="text-4xl tracking-tight" />',
+      '<span className="tracking-tighter" />',
+    ],
+    invalid: [
+      '<p className="text-xs uppercase" />',
+      '<p className="text-2xs tracking-[0.15em]" />',
+      'cn("font-semibold tracking-wide")',
+      '<p className={`a ${b} uppercase`} />',
+    ].map((code) => ({ code, errors: [{ messageId: 'shouted' }] })),
   });
 });

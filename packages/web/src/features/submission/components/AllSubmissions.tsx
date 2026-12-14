@@ -17,11 +17,11 @@ import {
 import {
   FilterBar,
   FilterDropdown,
-  Input,
   QueryView,
+  SearchInput,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
-import { CircleCheck, Code2, ListFilter, Search } from 'lucide-react';
+import { CircleCheck, Code2, ListFilter } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
@@ -41,17 +41,12 @@ import {
   type SubmissionListPage,
   type SubmissionPageParams,
 } from '@/features/submission/api/fetch-submissions';
-import { useBulkRejudge } from '@/features/submission/hooks/use-bulk-rejudge';
-import { useCompareSelection } from '@/features/submission/hooks/use-compare-selection';
 import { useCursorPages } from '@/features/submission/hooks/use-cursor-pages';
+import { useSubmissionSelection } from '@/features/submission/hooks/use-submission-selection';
 import { filterOptions } from '@/features/submission/utils/filter-options';
 
-import { BulkRejudgeBar, BulkRejudgeToggle } from './BulkRejudge';
-import {
-  CompareSelectionBar,
-  CompareSelectionToggle,
-} from './CompareSelection';
 import { SubmissionListPager } from './SubmissionListPager';
+import { SubmissionSelectionBar } from './SubmissionSelectionBar';
 import { SubmissionsTable } from './SubmissionsTable';
 
 const PER_PAGE = 25;
@@ -203,7 +198,7 @@ export function AllSubmissions() {
     ),
   });
 
-  const bulk = useBulkRejudge({
+  const selection = useSubmissionSelection({
     listKey: submissionViewKeys.list('admin'),
     filterKey: ['all', filters, appliedContest],
     fetchMatching: () =>
@@ -216,8 +211,6 @@ export function AllSubmissions() {
         }),
       ),
   });
-
-  const compare = useCompareSelection();
 
   const pagination = submissionsQuery.data?.pagination;
 
@@ -277,21 +270,18 @@ export function AllSubmissions() {
             user: null,
           });
         }}
-      >
-        <div className="relative flex-1 min-w-[260px] max-w-[480px]">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            aria-label={t('submissions.filters.searchPlaceholder')}
+        search={
+          <SearchInput
             type="search"
             placeholder={t('submissions.filters.searchPlaceholder')}
             value={searchInput}
-            onChange={(e) => {
+            onChange={(next) => {
               lastUserEditRef.current = performance.now();
-              setSearchInput(e.target.value);
+              setSearchInput(next);
             }}
-            className="pl-8 h-9"
           />
-        </div>
+        }
+      >
         <FilterDropdown
           icon={<Code2 className="h-4 w-4" />}
           value={appliedLanguage ?? 'all'}
@@ -301,7 +291,6 @@ export function AllSubmissions() {
               language: next === 'all' ? null : next,
             })
           }
-          className="w-[200px]"
         />
         <FilterDropdown
           icon={<ListFilter className="h-4 w-4" />}
@@ -312,7 +301,6 @@ export function AllSubmissions() {
               status: next as SubmissionStatusFilterValue,
             })
           }
-          className="w-[200px]"
         />
         <FilterDropdown
           icon={<CircleCheck className="h-4 w-4" />}
@@ -321,7 +309,6 @@ export function AllSubmissions() {
           onChange={(next) =>
             updateSearchParams({ verdict: next as VerdictFilterValue })
           }
-          className="w-[200px]"
         />
         <ContestPicker
           value={appliedContest}
@@ -332,31 +319,22 @@ export function AllSubmissions() {
               problem: contest === appliedContest ? undefined : null,
             })
           }
-          className="w-full sm:w-60"
+          variant="filter"
         />
         <ProblemPicker
           value={appliedProblem}
           contestId={appliedContest}
           onChange={(problem) => updateSearchParams({ problem })}
-          className="w-full sm:w-60"
+          variant="filter"
         />
         <UserPicker
           value={appliedUser}
           onChange={(user) => updateSearchParams({ user })}
-          className="w-full sm:w-52"
-        />
-        <CompareSelectionToggle
-          compare={compare}
-          onEnter={() => bulk.active && bulk.toggle()}
-        />
-        <BulkRejudgeToggle
-          bulk={bulk}
-          onEnter={() => compare.active && compare.toggle()}
+          variant="filter"
         />
       </FilterBar>
 
-      <BulkRejudgeBar bulk={bulk} />
-      <CompareSelectionBar compare={compare} />
+      <SubmissionSelectionBar selection={selection} />
 
       <div className="border rounded-lg overflow-hidden">
         <QueryView
@@ -377,7 +355,7 @@ export function AllSubmissions() {
             <SubmissionsTable
               submissions={result.data}
               columns={SubmissionsTable.peerColumns}
-              {...(compare.tableSelection ?? bulk.tableSelection)}
+              {...selection.tableSelection}
               linkBuilder={(sub) =>
                 sub.contest_id
                   ? `/contests/${sub.contest_id}/submissions/${sub.id}`

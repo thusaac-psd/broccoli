@@ -69,6 +69,7 @@ mod participant_batch;
 mod participants;
 mod pauses;
 mod problems;
+mod report;
 mod samples;
 mod team_images;
 
@@ -81,6 +82,7 @@ pub use participant_batch::*;
 pub use participants::*;
 pub use pauses::*;
 pub use problems::*;
+pub use report::*;
 pub use samples::*;
 pub use team_images::*;
 
@@ -205,6 +207,9 @@ pub async fn list_contests(
             crate::utils::contest::phase_sql("contest", "NOW()"),
             crate::utils::contest::phase_sql_label(phase),
         )));
+    }
+    if let Some(ref contest_type) = query.contest_type {
+        select = select.filter(contest::Column::ContestType.eq(contest_type.as_str()));
     }
 
     let sort_by = query.sort_by.as_deref().unwrap_or("created_at");
