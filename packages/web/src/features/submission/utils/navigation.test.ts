@@ -168,13 +168,13 @@ test('direct links fall back from an accessible contest to all submissions, prob
   };
   assert.deepEqual(resolveSubmissionReturn(input), {
     to: '/contests/3/submissions',
-    labelKey: 'submissionDetail.viewContestSubmissions',
+    labelKey: 'submissionDetail.backToContestSubmissions',
   });
   assert.deepEqual(
     resolveSubmissionReturn({ ...input, canViewContest: false }),
     {
       to: '/admin/submissions',
-      labelKey: 'submissionDetail.viewAllSubmissions',
+      labelKey: 'submissionDetail.backToAllSubmissions',
     },
   );
   assert.deepEqual(

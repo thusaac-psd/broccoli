@@ -34,12 +34,12 @@ title = "C++"
 
 [config.compilation.properties.cpp.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/g++"
 
 [config.compilation.properties.cpp.properties.flags]
 type = "array"
-title = "Compile Flags"
+title = "Compile flags"
 default = ["-O2"]
 items = { type = "string" }
 
@@ -57,12 +57,12 @@ title = "C"
 
 [config.compilation.properties.c.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/gcc"
 
 [config.compilation.properties.c.properties.flags]
 type = "array"
-title = "Compile Flags"
+title = "Compile flags"
 default = ["-O2", "-std=c17"]
 items = { type = "string" }
 
@@ -80,7 +80,7 @@ title = "Python 3"
 
 [config.compilation.properties.python3.properties.interpreter]
 type = "string"
-title = "Interpreter Path"
+title = "Interpreter path"
 default = "/usr/bin/python3"
 
 [config.compilation.properties.java]
@@ -89,17 +89,17 @@ title = "Java"
 
 [config.compilation.properties.java.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/javac"
 
 [config.compilation.properties.java.properties.runner]
 type = "string"
-title = "Runtime Path"
+title = "Runtime path"
 default = "/usr/bin/java"
 
 [config.compilation.properties.java.properties.flags]
 type = "array"
-title = "Compile Flags"
+title = "Compile flags"
 default = []
 items = { type = "string" }
 
@@ -109,17 +109,17 @@ title = "Kotlin"
 
 [config.compilation.properties.kotlin.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/local/bin/kotlinc"
 
 [config.compilation.properties.kotlin.properties.runner]
 type = "string"
-title = "Runtime Path"
+title = "Runtime path"
 default = "/usr/bin/java"
 
 [config.compilation.properties.kotlin.properties.flags]
 type = "array"
-title = "Compile Flags"
+title = "Compile flags"
 default = []
 items = { type = "string" }
 
@@ -129,12 +129,12 @@ title = "Rust"
 
 [config.compilation.properties.rust.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/rustc"
 
 [config.compilation.properties.rust.properties.flags]
 type = "array"
-title = "Compile Flags"
+title = "Compile flags"
 default = ["-O", "--edition=2021"]
 items = { type = "string" }
 
@@ -144,12 +144,12 @@ title = "Go"
 
 [config.compilation.properties.go.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/go"
 
 [config.compilation.properties.go.properties.flags]
 type = "array"
-title = "Build Flags"
+title = "Build flags"
 default = []
 items = { type = "string" }
 
@@ -159,12 +159,12 @@ title = "Pascal"
 
 [config.compilation.properties.pascal.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/fpc"
 
 [config.compilation.properties.pascal.properties.flags]
 type = "array"
-title = "Compile Flags"
+title = "Compile flags"
 default = ["-O2"]
 items = { type = "string" }
 
@@ -174,7 +174,7 @@ title = "JavaScript (Node.js)"
 
 [config.compilation.properties.javascript.properties.interpreter]
 type = "string"
-title = "Interpreter Path"
+title = "Interpreter path"
 default = "/usr/bin/node"
 
 [config.entry-points]
@@ -189,12 +189,12 @@ title = "C++"
 
 [config.entry-points.properties.cpp.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing main(). Leave empty to use the default."
 
 [config.entry-points.properties.cpp.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -205,12 +205,12 @@ title = "C"
 
 [config.entry-points.properties.c.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing main(). Leave empty to use the default."
 
 [config.entry-points.properties.c.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -221,7 +221,7 @@ title = "Python 3"
 
 [config.entry-points.properties.python3.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File to run. Leave empty to use the default."
 
 [config.entry-points.properties.java]
@@ -230,12 +230,12 @@ title = "Java"
 
 [config.entry-points.properties.java.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing main(). Leave empty to use the default."
 
 [config.entry-points.properties.java.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -246,12 +246,12 @@ title = "Kotlin"
 
 [config.entry-points.properties.kotlin.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing the program entry. Leave empty to use the default."
 
 [config.entry-points.properties.kotlin.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -262,12 +262,12 @@ title = "Rust"
 
 [config.entry-points.properties.rust.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing the program entry. Leave empty to use the default."
 
 [config.entry-points.properties.rust.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -278,12 +278,12 @@ title = "Go"
 
 [config.entry-points.properties.go.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing the program entry. Leave empty to use the default."
 
 [config.entry-points.properties.go.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -294,12 +294,12 @@ title = "Pascal"
 
 [config.entry-points.properties.pascal.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File containing the program entry. Leave empty to use the default."
 
 [config.entry-points.properties.pascal.properties.extra_compile_flags]
 type = "array"
-title = "Extra Compile Flags"
+title = "Extra compile flags"
 description = "Additional flags appended to the compile command."
 default = []
 items = { type = "string" }
@@ -310,5 +310,5 @@ title = "JavaScript (Node.js)"
 
 [config.entry-points.properties.javascript.properties.entry_point]
 type = "string"
-title = "Entry Point"
+title = "Entry point"
 description = "File to run. Leave empty to use the default."

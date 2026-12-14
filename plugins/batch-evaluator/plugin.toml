@@ -18,7 +18,7 @@ scopes = ["plugin"]
 
 [config.sandbox.properties.compile_time_limit_s]
 type = "number"
-title = "Compile Time Limit"
+title = "Compile time limit"
 description = "Maximum compilation time in seconds"
 default = 30.0
 min = 1.0
@@ -28,7 +28,7 @@ unit = "s"
 
 [config.sandbox.properties.compile_wall_time_multiplier]
 type = "number"
-title = "Compile Wall Time Multiplier"
+title = "Compile wall time multiplier"
 description = "Multiplier applied to compile time limit for wall clock limit"
 default = 2.0
 min = 1.0
@@ -37,7 +37,7 @@ precision = 1
 
 [config.sandbox.properties.compile_extra_time_s]
 type = "number"
-title = "Compile Extra Time"
+title = "Compile extra time"
 description = "Additional compile grace time in seconds after the CPU limit"
 default = 0.0
 min = 0.0
@@ -47,7 +47,7 @@ unit = "s"
 
 [config.sandbox.properties.compile_memory_limit_kb]
 type = "integer"
-title = "Compile Memory Limit"
+title = "Compile memory limit"
 description = "Maximum compilation memory in KB"
 default = 524288
 min = 1024
@@ -56,7 +56,7 @@ unit = "KB"
 
 [config.sandbox.properties.compile_stack_limit_kb]
 type = "integer"
-title = "Compile Stack Limit"
+title = "Compile stack limit"
 description = "Maximum compilation stack size in KB. Set to 0 to leave isolate's default stack limit unchanged."
 default = 0
 min = 0
@@ -65,21 +65,21 @@ unit = "KB"
 
 [config.sandbox.properties.compile_process_limit]
 type = "integer"
-title = "Compile Process Limit"
+title = "Compile process limit"
 description = "Maximum number of processes during compilation (compilers may fork)"
 default = 32
 min = 1
 
 [config.sandbox.properties.compile_open_files_limit]
 type = "integer"
-title = "Compile Open Files Limit"
+title = "Compile open files limit"
 description = "Maximum open file descriptors during compilation"
 default = 256
 min = 16
 
 [config.sandbox.properties.compile_file_size_limit_kb]
 type = "integer"
-title = "Compile File Size Limit"
+title = "Compile file size limit"
 description = "Maximum output file size during compilation in KB"
 default = 524288
 min = 1024
@@ -88,7 +88,7 @@ unit = "KB"
 
 [config.sandbox.properties.exec_extra_time_s]
 type = "number"
-title = "Exec Extra Time"
+title = "Exec extra time"
 description = "Additional execution grace time in seconds after the CPU limit"
 default = 0.0
 min = 0.0
@@ -98,7 +98,7 @@ unit = "s"
 
 [config.sandbox.properties.exec_stack_limit_kb]
 type = "integer"
-title = "Exec Stack Limit"
+title = "Exec stack limit"
 description = "Maximum contestant program stack size in KB. Set to 0 to leave isolate's default stack limit unchanged."
 default = 0
 min = 0
@@ -107,21 +107,21 @@ unit = "KB"
 
 [config.sandbox.properties.exec_process_limit]
 type = "integer"
-title = "Exec Process Limit"
+title = "Exec process limit"
 description = "Maximum number of processes during execution (1 = no forking)"
 default = 1
 min = 1
 
 [config.sandbox.properties.exec_open_files_limit]
 type = "integer"
-title = "Exec Open Files Limit"
+title = "Exec open files limit"
 description = "Maximum open file descriptors during execution"
 default = 64
 min = 4
 
 [config.sandbox.properties.exec_file_size_limit_kb]
 type = "integer"
-title = "Exec File Size Limit"
+title = "Exec file size limit"
 description = "Maximum output file size during execution in KB"
 default = 65536
 min = 64
@@ -130,7 +130,7 @@ unit = "KB"
 
 [config.sandbox.properties.exec_wall_time_multiplier]
 type = "number"
-title = "Wall Time Multiplier"
+title = "Wall time multiplier"
 description = "Multiplier applied to problem time limit for wall clock limit (accounts for I/O and system overhead)"
 default = 3.0
 min = 1.0
@@ -139,7 +139,7 @@ precision = 1
 
 [config.sandbox.properties.result_timeout_ms]
 type = "integer"
-title = "Result Timeout"
+title = "Result timeout"
 description = "Minimum time in milliseconds to wait for the sandbox to return a result. The evaluator also derives a larger execution timeout from compile wall time, run wall time, and checker slack when needed. Queue wait is tracked by the host."
 default = 240000
 min = 1000

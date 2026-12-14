@@ -315,7 +315,7 @@ function SubmissionRow({
   );
 
   const px = compact ? 'px-2' : 'px-3';
-  const py = compact ? 'py-2' : 'py-2.5';
+  const py = 'py-1.5';
   const badgeSize = compact ? 'text-2xs px-1.5 py-0 h-4' : 'text-xs';
 
   const cellRenderers: Record<

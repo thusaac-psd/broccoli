@@ -32,7 +32,7 @@ validate = "validate_communication_config"
 
 [config.communication.properties.num_processes]
 type = "integer"
-title = "Number of Contestant Processes"
+title = "Number of contestant processes"
 description = "Number of contestant process instances to run in parallel via FIFOs"
 default = 1
 min = 1
@@ -40,7 +40,7 @@ max = 10
 
 [config.communication.properties.communication_mode]
 type = "string"
-title = "Communication Mode"
+title = "Communication mode"
 description = "redirect: contestant uses stdin/stdout (FIFOs redirected). fifo_args: contestant receives FIFO paths as arguments."
 enum = ["redirect", "fifo_args"]
 enum_titles = ["Standard input and output", "FIFO paths as arguments"]
@@ -48,7 +48,7 @@ default = "redirect"
 
 [config.communication.properties.manager_protocol]
 type = "string"
-title = "Manager Protocol"
+title = "Manager protocol"
 description = "cms: the manager reads the test on stdin, gets each contestant's FIFOs as arguments and prints the score (0 to 1) on the first line of stdout and a message on stderr. testlib: the manager is a testlib interactor (registerInteraction) for one contestant, run as `interactor input.txt tout.txt`, that talks to the contestant on its stdin and stdout and gives its verdict by exit code."
 enum = ["cms", "testlib"]
 enum_titles = ["CMS manager", "testlib interactor"]
@@ -56,13 +56,13 @@ default = "cms"
 
 [config.communication.properties.manager_language]
 type = "string"
-title = "Manager Language"
+title = "Manager language"
 description = "Language ID to compile the manager source (e.g., cpp)"
 default = "cpp"
 
 [config.communication.properties.manager_sources]
 type = "array"
-title = "Manager Source Files"
+title = "Manager source files"
 description = "Manager source files to compile. The first entry is the primary source used for language resolution. Each entry needs a filename and the SHA-256 content hash of the file in the blob store."
 default = []
 
@@ -79,13 +79,13 @@ min_length = 1
 
 [config.communication.properties.manager_sources.items.properties.hash]
 type = "string"
-title = "Content Hash"
+title = "Content hash"
 description = "SHA-256 content hash of the file in the blob store"
 min_length = 1
 
 [config.communication.properties.manager_time_limit_s]
 type = "number"
-title = "Manager Time Limit (seconds)"
+title = "Manager time limit (seconds)"
 description = "CPU time the manager may use. Its wall time is this times the sandbox's execution wall time multiplier, and always longer than any contestant may run."
 default = 30.0
 min = 1.0
@@ -95,7 +95,7 @@ unit = "s"
 
 [config.communication.properties.manager_memory_limit_kb]
 type = "integer"
-title = "Manager Memory Limit (KB)"
+title = "Manager memory limit (KB)"
 description = "Maximum memory for the manager process"
 default = 524288
 min = 1024
@@ -110,7 +110,7 @@ scopes = ["plugin"]
 
 [config.sandbox.properties.compile_time_limit_s]
 type = "number"
-title = "Compile Time Limit"
+title = "Compile time limit"
 default = 30.0
 min = 1.0
 step = 1.0
@@ -119,7 +119,7 @@ unit = "s"
 
 [config.sandbox.properties.compile_wall_time_multiplier]
 type = "number"
-title = "Compile Wall Time Multiplier"
+title = "Compile wall time multiplier"
 default = 2.0
 min = 1.0
 step = 0.5
@@ -127,7 +127,7 @@ precision = 1
 
 [config.sandbox.properties.compile_extra_time_s]
 type = "number"
-title = "Compile Extra Time"
+title = "Compile extra time"
 description = "Additional compile grace time in seconds after the CPU limit"
 default = 0.0
 min = 0.0
@@ -137,7 +137,7 @@ unit = "s"
 
 [config.sandbox.properties.compile_memory_limit_kb]
 type = "integer"
-title = "Compile Memory Limit"
+title = "Compile memory limit"
 default = 524288
 min = 1024
 step = 1024
@@ -145,7 +145,7 @@ unit = "KB"
 
 [config.sandbox.properties.compile_stack_limit_kb]
 type = "integer"
-title = "Compile Stack Limit"
+title = "Compile stack limit"
 description = "Maximum compilation stack size in KB. Set to 0 to leave isolate's default stack limit unchanged."
 default = 0
 min = 0
@@ -154,20 +154,20 @@ unit = "KB"
 
 [config.sandbox.properties.compile_process_limit]
 type = "integer"
-title = "Compile Process Limit"
+title = "Compile process limit"
 default = 32
 min = 1
 
 [config.sandbox.properties.compile_open_files_limit]
 type = "integer"
-title = "Compile Open Files Limit"
+title = "Compile open files limit"
 description = "Maximum open file descriptors during compilation"
 default = 256
 min = 16
 
 [config.sandbox.properties.compile_file_size_limit_kb]
 type = "integer"
-title = "Compile File Size Limit"
+title = "Compile file size limit"
 description = "Maximum output file size during compilation in KB"
 default = 524288
 min = 1024
@@ -176,7 +176,7 @@ unit = "KB"
 
 [config.sandbox.properties.exec_extra_time_s]
 type = "number"
-title = "Exec Extra Time"
+title = "Exec extra time"
 description = "Additional execution grace time in seconds after the CPU limit"
 default = 0.0
 min = 0.0
@@ -186,7 +186,7 @@ unit = "s"
 
 [config.sandbox.properties.exec_wall_time_multiplier]
 type = "number"
-title = "Exec Wall Time Multiplier"
+title = "Exec wall time multiplier"
 description = "Multiplier for contestant wall-time limit (generous for FIFO I/O blocking)"
 default = 5.0
 min = 1.0
@@ -195,7 +195,7 @@ precision = 1
 
 [config.sandbox.properties.exec_stack_limit_kb]
 type = "integer"
-title = "Exec Stack Limit"
+title = "Exec stack limit"
 description = "Maximum contestant and manager stack size in KB. Set to 0 to leave isolate's default stack limit unchanged."
 default = 0
 min = 0
@@ -204,20 +204,20 @@ unit = "KB"
 
 [config.sandbox.properties.exec_process_limit]
 type = "integer"
-title = "Exec Process Limit"
+title = "Exec process limit"
 default = 1
 min = 1
 
 [config.sandbox.properties.exec_open_files_limit]
 type = "integer"
-title = "Exec Open Files Limit"
+title = "Exec open files limit"
 description = "Maximum open file descriptors during execution"
 default = 64
 min = 4
 
 [config.sandbox.properties.exec_file_size_limit_kb]
 type = "integer"
-title = "Exec File Size Limit"
+title = "Exec file size limit"
 description = "Maximum output file size during execution in KB"
 default = 65536
 min = 64
@@ -226,7 +226,7 @@ unit = "KB"
 
 [config.sandbox.properties.result_timeout_ms]
 type = "integer"
-title = "Result Timeout"
+title = "Result timeout"
 description = "Minimum time in milliseconds to wait for the sandbox to return a result. The evaluator also derives a larger execution timeout from compile wall time, run wall time, manager wall time, and checker slack when needed. Queue wait is tracked by the host."
 default = 240000
 min = 1000

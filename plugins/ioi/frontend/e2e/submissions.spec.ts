@@ -308,7 +308,7 @@ test('a token at subtask scores shows the test case rows of the submission it un
   await expect(page.getByText('Test Case #1')).toBeVisible();
   await expect(page.getByText(/37\s?ms/)).toHaveCount(0);
   // Spend the token on the problem's page and come back without a reload.
-  await page.getByRole('link', { name: 'View contest submissions' }).click();
+  await page.getByRole('link', { name: 'Back to contest submissions' }).click();
   await page.getByRole('link', { name: 'A Sum of Two Integers' }).click();
   await page.getByRole('button', { name: 'Submit' }).click();
   await page

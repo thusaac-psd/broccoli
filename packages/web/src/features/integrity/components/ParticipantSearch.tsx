@@ -62,7 +62,7 @@ export function ParticipantSearch({
         autoFocus={autoFocus}
         value={text}
         placeholder={placeholder}
-        className="pl-9 pr-9"
+        className="h-8 pl-9 pr-9"
         onChange={(e) => {
           setText(e.target.value);
           setOpen(true);

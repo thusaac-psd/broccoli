@@ -5,12 +5,27 @@ export type Archive = ApiSchemas['ArchiveResponse'];
 
 export const ARCHIVES_QUERY_KEY = ['admin-archives'];
 
+export type ArchiveStatus = Archive['status'];
+
+export const ARCHIVE_STATUSES: readonly ArchiveStatus[] = [
+  'queued',
+  'running',
+  'done',
+  'failed',
+];
+
 export async function fetchArchives(
   apiClient: ApiClient,
-  params: ServerTableParams,
+  params: ServerTableParams & { status?: ArchiveStatus },
 ) {
   const { data, error } = await apiClient.GET('/archives', {
-    params: { query: { page: params.page, per_page: params.per_page } },
+    params: {
+      query: {
+        page: params.page,
+        per_page: params.per_page,
+        status: params.status,
+      },
+    },
   });
   if (error) throw error;
   return { data: data.data, pagination: data.pagination };

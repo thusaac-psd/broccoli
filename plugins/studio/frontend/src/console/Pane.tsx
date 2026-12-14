@@ -54,14 +54,15 @@ export function Pane({
       aria-label={typeof label === 'string' ? label : undefined}
       data-pane={tone}
     >
-      <div className="flex items-center gap-2 text-xs font-semibold">
-        <span
-          className={
-            tone === 'program'
-              ? 'rounded-sm bg-red-600 px-1.5 py-0.5 text-white'
-              : 'rounded-sm bg-emerald-600 px-1.5 py-0.5 text-white'
-          }
-        >
+      <div className="flex h-5 items-center gap-2 text-sm">
+        <span className="flex items-center gap-1.5 font-semibold">
+          <span
+            className={
+              'size-2 rounded-full ' +
+              (tone === 'program' ? 'bg-red-600' : 'bg-emerald-600')
+            }
+            aria-hidden
+          />
           {label}
         </span>
         <div className="flex items-center gap-1.5">{flags}</div>

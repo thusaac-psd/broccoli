@@ -62,7 +62,6 @@ test('staff narrow a contest submissions list to a user they pick by name', asyn
     .getByRole('combobox', { name: 'Search by username, name or ID' })
     .fill('ali');
   await page.getByRole('option', { name: /alice/ }).click();
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
 
   await expect(page).toHaveURL(/user=2/);
   await expect.poll(() => listed.at(-1)?.searchParams.get('user_id')).toBe('2');
@@ -306,7 +305,7 @@ test('a judgement whose problem had no config issues shows no notice', async ({
   await judgementOne(page, false);
   await page.goto('/submissions/1');
   await expect(
-    page.getByRole('heading', { name: '#1', exact: true }),
+    page.getByRole('heading', { name: 'Submission #1', exact: true }),
   ).toBeVisible();
   await expect(page.getByText(JUDGED_WITH_ISSUES)).toHaveCount(0);
 });

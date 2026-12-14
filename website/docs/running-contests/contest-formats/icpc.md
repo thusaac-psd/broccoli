@@ -11,13 +11,13 @@ Every test is judged all or nothing.
 
 ## Settings
 
-All five settings below are set per contest. The defaults are the ICPC
-rules: a public live board, the last hour frozen, 20 minutes per rejected
-attempt and compile errors free.
+All five settings below are set per contest. The defaults follow the ICPC
+rules, with a public live board, the last hour frozen, 20 minutes per
+rejected attempt and compile errors free.
 
 :::note[Settings a contest never saved]
 
-Upgrading changes contests that never saved these settings: they get a public
+Upgrading changes contests that never saved these settings. They get a public
 live board with the last hour frozen. To keep a private board or no freeze,
 save `public_standings` or `freeze_minutes` on the contest. The default freeze
 applies only when it is at most half the contest; a saved one applies as set.
@@ -33,7 +33,7 @@ applies only when it is at most half the contest; a saved one applies as set.
 | `freeze_minutes`       | 60      | minutes before the end when the standings stop updating publicly; 0 turns the freeze off |
 
 These settings decide the public ranking too, when the contest's results are
-public (see [Setting up a contest](../contest-setup.md)): a spectator sees what
+public (see [Setting up a contest](../contest-setup.md)). A spectator sees what
 a contestant sees of other teams, so with `public_standings` off the public
 ranking shows no rows until the contest ends, and it freezes with the board.
 
@@ -58,39 +58,52 @@ Finals rules and DOMjudge do. Solve times compare in whole minutes from the
 contest start, as the board shows them. Teams tied on all of these share a
 rank, the next rank skips past them, and the board lists them by username.
 
-Only a rejected attempt costs penalty: a wrong answer, a time or memory
-limit, a runtime error or a custom rejection verdict. A compile error costs
+Only a rejected attempt costs penalty. That means a wrong answer, a time or
+memory limit, a runtime error or a custom rejection verdict. A compile error costs
 penalty only with `count_compile_error` on. A system error, a skipped or
 cancelled run and every submission after the first accepted one cost
-nothing. A rejudge changes the board once its new judgement is final: until
+nothing. A rejudge changes the board once its new judgement is final. Until
 then the board keeps the earlier result.
 
 The team that solves a problem first is highlighted on the board. The
 highlight waits while another team's earlier submission on that problem is
 still being judged, since that one may turn out to be the first solve, as in
 DOMjudge. On a frozen board only solves before the freeze count for it, until
-the board is revealed. A submission still being judged is no attempt yet: it
+the board is revealed. A submission still being judged is no attempt yet. It
 counts once it has a verdict.
 
 A contestant who sees only their own row, with `public_standings` off, sees
 no rank on it, since one row cannot be placed among the others.
+
+## Reading the board
+
+The row under the problem letters, **Accepted / Attempted**, counts for each
+problem the teams that solved it and the teams that tried it. It counts the
+whole board whatever page you are on, and on a frozen board a try after the
+freeze counts as a try and never as a solve. A contestant who sees only their
+own row sees no counts.
+
+Click a team's name to see its members, rank, solved problems and penalty.
+Organizers, and anyone on the public ranklist, can also click a cell to list
+that team's tries on the problem, each with its minute and verdict. On a
+frozen board, tries since the freeze stay pending until the reveal.
 
 ## Freezing the standings
 
 With `freeze_minutes` set, the standings a contestant sees stop updating that
 many minutes before the contest ends. A submission made during that window
 shows as pending rather than its real verdict, until the board is revealed.
-The pending count covers every such submission, whatever its result: a
+The pending count covers every such submission, whatever its result. A
 compile error counts even while `count_compile_error` is off, as in DOMjudge,
 so the frozen board never tells one result from another. Whether it cost a try
 shows at the reveal. A submission still being judged also shows as pending,
 whenever it was made.
 In the submission list another team's frozen submission shows only when it
-was submitted: it reads as running, with no verdict or compile result, and a
+was submitted. It reads as running, with no verdict or compile result, and a
 list filtered or sorted by status leaves it out. A team always sees the
 verdicts of its own submissions in its submission list, and organizers always
 see the real board, frozen or not. On the frozen board a team's own row is
-frozen like every other, as on DOMjudge's team scoreboard: its submissions
+frozen like every other, as on DOMjudge's team scoreboard. Its submissions
 inside the window show as pending, and its solved count, penalty and rank all
 come from the submissions made before the freeze, so a row never shows a solve
 its rank does not count.
@@ -110,7 +123,7 @@ revealed.
 Once the contest has ended, an organizer can reveal the board from the
 standings page; before the end the server refuses with 409. Revealing plays
 every frozen submission back to its real verdict. A reveal covers the freeze
-window that was in effect when it was made: if you later change the contest's
+window that was in effect when it was made. If you later change the contest's
 start or end time or `freeze_minutes`, the board freezes again until you reveal
 it once more.
 
@@ -126,23 +139,23 @@ check them before the ceremony. Set the number of gold, silver and bronze
 medals and the place to start revealing live; the preview shows both.
 
 With a projector, choose **Open audience screen**. It opens a window that
-shows only the board: drag it to the projector and press **F** for full
+shows only the board. Drag it to the projector and press **F** for full
 screen. Your own tab becomes the presenter view, with a copy of what the
 audience sees, the controls, and the next few results in words, so you know
 what is coming before the room does. Without a second screen, choose
-**Present on this screen**: the board fills the screen and the controls hide
+**Present on this screen**. The board fills the screen and the controls hide
 while the mouse rests.
 
-Each press opens one pending result, starting from the team in last place:
-the cell is highlighted, the next press shows its verdict, and a team that
+Each press opens one pending result, starting from the team in last place.
+The cell is highlighted, the next press shows its verdict, and a team that
 solves it climbs to its new place. Once a team has nothing left pending its
 place is final, and medal winners, the champion and (if you choose) every
 team that solved a problem first get a card of their own to announce. A
-presentation clicker works, as do the arrow keys and the space bar; press
+presentation clicker works, as do the arrow keys and the space bar. Press
 **?** for every shortcut, including auto-play, jumping to a team and blacking
 out the screen. The presentation remembers where it was, so a reload resumes
 it.
 
-Presenting reveals nothing to contestants: their board stays frozen until you
+Presenting reveals nothing to contestants. Their board stays frozen until you
 choose **Reveal final board** at the end, which is the same reveal as on
 the standings page.

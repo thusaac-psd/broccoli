@@ -43,6 +43,18 @@ export const PER_KIND = 3;
 /** Ranks that count as the top of the board. */
 const TOP_RANKS = 10;
 
+/**
+ * The order the kinds always come in, whatever else the board says, so the
+ * director can predict the list: a weight only orders moments of one kind.
+ */
+const KIND_ORDER: readonly MomentKind[] = [
+  'first-solve',
+  'new-leader',
+  'freeze-soon',
+  'about-to-pass',
+  'many-tries',
+];
+
 const WEIGHT: Record<MomentKind, number> = {
   'first-solve': 100,
   'new-leader': 90,
@@ -269,7 +281,12 @@ export function moments({
   // A team in two stories keeps its better one.
   const teams = new Set<number>();
   return found
-    .sort((a, b) => b.weight - a.weight || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) =>
+        KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) ||
+        b.weight - a.weight ||
+        a.id.localeCompare(b.id),
+    )
     .filter((moment) => {
       const team = moment.team?.userId;
       if (team === undefined || moment.kind === 'first-solve') return true;
@@ -277,4 +294,60 @@ export function moments({
       teams.add(team);
       return true;
     });
+}
+
+/** What the MC can add to a moment from the public board. */
+export interface MomentContext {
+  /** first-solve, new-leader: contest seconds it happened at. */
+  atSeconds?: number;
+  /** The team's place now. */
+  rank?: number;
+  /** The team just above, and how far: in problems, else in minutes. */
+  above?: { name: string; problems: number; minutes: number };
+  /** The problem's teams solved and tried on the public board. */
+  problem?: { label: string; solved: number; tried: number };
+}
+
+/**
+ * The facts around `moment` on `board`: when it happened, where its team
+ * stands and how far the team above is, and how the problem goes for
+ * everyone. Only what the public board shows.
+ */
+export function contextOf(
+  moment: Moment,
+  board: BoardFeed | null,
+): MomentContext {
+  const context: MomentContext = {};
+  if (moment.atSeconds !== undefined) context.atSeconds = moment.atSeconds;
+  if (!board) return context;
+  const rows = ranked(board);
+  const index = moment.team
+    ? rows.findIndex((row) => row.user_id === moment.team?.userId)
+    : -1;
+  const row = rows[index];
+  if (row) {
+    if (row.rank !== undefined) context.rank = row.rank;
+    const above = rows[index - 1];
+    if (above) {
+      context.above = {
+        name: above.display_name,
+        problems: (above.solved ?? 0) - (row.solved ?? 0),
+        minutes: (row.penalty_minutes ?? 0) - (above.penalty_minutes ?? 0),
+      };
+    }
+  }
+  const j = board.problems.findIndex((p) => p.label === moment.problem);
+  const label = board.problems[j]?.label;
+  if (label !== undefined) {
+    let solved = 0;
+    let tried = 0;
+    for (const each of board.rows) {
+      const cell = each.cells[j];
+      if (!cell || cell.status === 'untried') continue;
+      tried += 1;
+      if (cell.status === 'solved') solved += 1;
+    }
+    context.problem = { label, solved, tried };
+  }
+  return context;
 }

@@ -2430,6 +2430,110 @@ mod test_case_zip_upload {
     }
 }
 
+mod bulk_update_test_cases {
+    use super::*;
+
+    #[tokio::test]
+    async fn sets_score_and_sample_on_each_and_lists_samples_alone() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("admin_bulk_edit1", "password123", "admin")
+            .await;
+
+        let pid = app.create_problem(&token, "Bulk Edit TC").await;
+        let tc1 = app.create_test_case(pid, &token).await;
+        let tc2 = app.create_test_case(pid, &token).await;
+        let tc3 = app.create_test_case(pid, &token).await;
+
+        let res = app
+            .patch_with_token(
+                &routes::test_cases_bulk(pid),
+                &json!({"test_case_ids": [tc1, tc3], "score": 25, "is_sample": true}),
+                &token,
+            )
+            .await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["updated"], 2);
+
+        // A field left out keeps each test case's own value.
+        let res = app
+            .patch_with_token(
+                &routes::test_cases_bulk(pid),
+                &json!({"test_case_ids": [tc2], "is_sample": false}),
+                &token,
+            )
+            .await;
+        assert_eq!(res.status, 200);
+
+        let samples = app
+            .get_with_token(
+                &format!("{}?is_sample=true", routes::test_cases(pid)),
+                &token,
+            )
+            .await;
+        assert_eq!(samples.status, 200);
+        assert_eq!(samples.body["pagination"]["total"], 2);
+        for case in samples.body["data"].as_array().unwrap() {
+            assert!(case["id"] == tc1 || case["id"] == tc3);
+            assert_eq!(case["score"], 25);
+        }
+
+        let hidden = app
+            .get_with_token(
+                &format!("{}?is_sample=false", routes::test_cases(pid)),
+                &token,
+            )
+            .await;
+        let hidden = hidden.body["data"].as_array().unwrap();
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0]["id"], tc2);
+        assert_eq!(hidden[0]["score"], 10);
+    }
+
+    #[tokio::test]
+    async fn refuses_an_edit_that_sets_nothing_or_a_score_out_of_range() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("admin_bulk_edit2", "password123", "admin")
+            .await;
+        let pid = app.create_problem(&token, "Bulk Edit TC").await;
+        let tc1 = app.create_test_case(pid, &token).await;
+
+        for body in [
+            json!({"test_case_ids": [tc1]}),
+            json!({"test_case_ids": [tc1], "score": -1}),
+            json!({"test_case_ids": [], "score": 1}),
+        ] {
+            let res = app
+                .patch_with_token(&routes::test_cases_bulk(pid), &body, &token)
+                .await;
+            assert_eq!(res.status, 400, "{body}");
+            assert_eq!(res.body["code"], "VALIDATION_ERROR");
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_ids_of_another_problem() {
+        let app = TestApp::spawn().await;
+        let token = app
+            .create_user_with_role("admin_bulk_edit3", "password123", "admin")
+            .await;
+        let pid = app.create_problem(&token, "Bulk Edit TC").await;
+        let other = app.create_problem(&token, "Other").await;
+        let theirs = app.create_test_case(other, &token).await;
+
+        let res = app
+            .patch_with_token(
+                &routes::test_cases_bulk(pid),
+                &json!({"test_case_ids": [theirs], "score": 5}),
+                &token,
+            )
+            .await;
+        assert_eq!(res.status, 404);
+        assert_eq!(res.body["code"], "NOT_FOUND");
+    }
+}
+
 mod bulk_delete_test_cases {
     use super::*;
 
