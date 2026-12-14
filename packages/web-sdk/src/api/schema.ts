@@ -4389,8 +4389,8 @@ export interface components {
       /**
        * @description For a source that sends the stream itself, such as the control page
        *     of an encoder: whether it is sending now. Leave it out otherwise, or
-       *     when it cannot tell. A stream reported off for 30 seconds in a
-       *     contest's broadcast window alerts Operations.
+       *     when it cannot tell. Once a contest has streamed in its broadcast
+       *     window, 30 seconds with no source streaming alerts Operations.
        */
       streaming?: boolean | null;
     };

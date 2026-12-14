@@ -3,15 +3,20 @@
 //!
 //! Only sources of kind [`ON_AIR_KIND`] count as on air: what a stream
 //! shows. A check page, a tablet or a console going quiet is its own
-//! person's to notice. A source of any kind that sends the stream itself and
-//! reports it off for [`STREAM_OFF_ALERT_AFTER`] counts too, while it still
-//! reports: the stream is what the audience sees. The thresholds are longer than the director's live list uses
+//! person's to notice.
+//!
+//! The stream is watched per contest, not per source: a backup encoder
+//! standing by, or the main one before anyone starts streaming, is normal.
+//! A contest's stream is off once one of its sources has streamed in the
+//! watch window and none has for [`STREAM_OFF_ALERT_AFTER`]. A backup taking
+//! over keeps it on; an encoder whose own page went quiet counts as not
+//! streaming, since nothing says it still does. The thresholds are longer than the director's live list uses
 //! (`handlers::contest::broadcast_sources`), so a reload or a slow read never
 //! pages anyone, and only contests from [`WATCH_BEFORE_START`] before their
 //! start until their end are watched, so a forgotten test overlay of last
 //! week stays quiet. Forgetting a source removes it, and its alert with it.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::{ColumnTrait, Condition, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
@@ -27,7 +32,7 @@ pub const SILENT_ALERT_AFTER: Duration = Duration::seconds(30);
 /// A source whose data is this old alerts: it has been behind the feed
 /// (more than `BEHIND_AFTER_MS`) for most of this time.
 pub const BEHIND_ALERT_MS: i32 = 15_000;
-/// A stream reported off this long alerts, so a reconnect that recovers
+/// A contest's stream off this long alerts, so a reconnect that recovers
 /// pages no one.
 pub const STREAM_OFF_ALERT_AFTER: Duration = Duration::seconds(30);
 /// How long before a contest's start its sources are watched.
@@ -44,10 +49,10 @@ pub struct OnAir {
     pub behind: u64,
     /// The contest, when every source behind is in one.
     pub behind_contest: Option<i32>,
-    /// Sources still reporting whose stream has been off for
-    /// [`STREAM_OFF_ALERT_AFTER`].
+    /// Contests whose stream has been off for [`STREAM_OFF_ALERT_AFTER`],
+    /// after streaming in their watch window.
     pub not_streaming: u64,
-    /// The contest, when every source not streaming is in one.
+    /// The contest, when there is one.
     pub not_streaming_contest: Option<i32>,
 }
 
@@ -58,24 +63,24 @@ pub fn watched(start: DateTime<Utc>, ended: bool, now: DateTime<Utc>) -> bool {
     !ended && now >= start - WATCH_BEFORE_START
 }
 
-/// How the on-air sources of `sources` in the `watching` contests stand at
-/// `now`.
+/// How the sources of `sources` in the `watching` contests (each with when
+/// its watch began) stand at `now`.
 pub fn assess(
     sources: &[broadcast_source::Model],
-    watching: &HashSet<i32>,
+    watching: &HashMap<i32, DateTime<Utc>>,
     now: DateTime<Utc>,
 ) -> OnAir {
     let mut silent = Vec::new();
     let mut behind = Vec::new();
-    let mut not_streaming = Vec::new();
-    for source in sources.iter().filter(|s| watching.contains(&s.contest_id)) {
-        let reporting = now - source.last_seen_at < SILENT_ALERT_AFTER;
-        if reporting
-            && source
-                .not_streaming_since
-                .is_some_and(|since| now - since >= STREAM_OFF_ALERT_AFTER)
-        {
-            not_streaming.push(source.contest_id);
+    // Each contest's latest stream report in its watch window.
+    let mut streamed: BTreeMap<i32, DateTime<Utc>> = BTreeMap::new();
+    for source in sources {
+        let Some(&from) = watching.get(&source.contest_id) else {
+            continue;
+        };
+        if let Some(at) = source.last_streamed_at.filter(|&at| at >= from) {
+            let latest = streamed.entry(source.contest_id).or_insert(at);
+            *latest = (*latest).max(at);
         }
         if source.kind != ON_AIR_KIND {
             continue;
@@ -86,6 +91,11 @@ pub fn assess(
             behind.push(source.contest_id);
         }
     }
+    let not_streaming: Vec<i32> = streamed
+        .into_iter()
+        .filter(|&(_, at)| now - at >= STREAM_OFF_ALERT_AFTER)
+        .map(|(contest, _)| contest)
+        .collect();
     OnAir {
         silent: silent.len() as u64,
         silent_contest: one_contest(&silent),
@@ -108,7 +118,7 @@ pub async fn read<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<OnAi
         .filter(
             Condition::any()
                 .add(broadcast_source::Column::Kind.eq(ON_AIR_KIND))
-                .add(broadcast_source::Column::NotStreamingSince.is_not_null()),
+                .add(broadcast_source::Column::LastStreamedAt.is_not_null()),
         )
         .all(db)
         .await?;
@@ -122,7 +132,7 @@ pub async fn read<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<OnAi
         .await?
         .into_iter()
         .filter(|c| watched(c.start_time, contest_phase(c, now).has_ended(), now))
-        .map(|c| c.id)
+        .map(|c| (c.id, c.start_time - WATCH_BEFORE_START))
         .collect();
     Ok(assess(&sources, &watching, now))
 }
@@ -149,12 +159,12 @@ mod tests {
             address: None,
             first_seen_at: at(0),
             last_seen_at: at(seen),
-            not_streaming_since: None,
+            last_streamed_at: None,
         }
     }
 
-    fn watching(ids: &[i32]) -> HashSet<i32> {
-        ids.iter().copied().collect()
+    fn watching(ids: &[i32]) -> HashMap<i32, DateTime<Utc>> {
+        ids.iter().map(|&id| (id, at(0))).collect()
     }
 
     #[test]
@@ -212,33 +222,79 @@ mod tests {
         assert_eq!((two.silent, two.silent_contest), (2, None));
     }
 
-    #[test]
-    fn a_stream_off_alerts_once_it_lasts_and_only_while_its_source_reports() {
-        let now = at(1_000);
-        let off_for = |secs: i64, seen: i64| broadcast_source::Model {
-            not_streaming_since: Some(at(1_000 - secs)),
+    /// An encoder of contest 1 that reports at `seen`, last streaming at
+    /// `streamed`.
+    fn encoder(seen: i64, streamed: Option<i64>) -> broadcast_source::Model {
+        broadcast_source::Model {
+            last_streamed_at: streamed.map(at),
             ..source(1, "encoder", seen, None)
-        };
+        }
+    }
+
+    fn off(sources: &[broadcast_source::Model]) -> (u64, Option<i32>) {
+        let on_air = assess(sources, &watching(&[1]), at(1_000));
+        (on_air.not_streaming, on_air.not_streaming_contest)
+    }
+
+    #[test]
+    fn nobody_streaming_yet_is_not_an_alert() {
+        // Main and backup reporting, neither started: before the start.
+        assert_eq!(
+            off(&[encoder(1_000, None), encoder(1_000, None)]),
+            (0, None)
+        );
+    }
+
+    #[test]
+    fn a_backup_taking_over_keeps_the_stream_on() {
+        // Main stopped long ago; backup streams now.
+        let main = encoder(1_000, Some(400));
+        let backup = encoder(1_000, Some(1_000));
+        assert_eq!(off(&[main, backup]), (0, None));
+        // A backup standing by while the main one streams: no alert either.
+        assert_eq!(
+            off(&[encoder(1_000, Some(1_000)), encoder(1_000, None)]),
+            (0, None)
+        );
+    }
+
+    #[test]
+    fn a_stream_dropping_with_nothing_in_its_place_alerts_once_it_lasts() {
         // A reconnect that recovers within the threshold pages no one.
         assert_eq!(
-            assess(&[off_for(29, 1_000)], &watching(&[1]), now),
-            OnAir::default()
+            off(&[encoder(1_000, Some(971)), encoder(1_000, None)]),
+            (0, None)
         );
-        let off = assess(&[off_for(30, 1_000)], &watching(&[1]), now);
-        assert_eq!((off.not_streaming, off.not_streaming_contest), (1, Some(1)));
-        // Its own page gone quiet, the source cannot say: not counted.
         assert_eq!(
-            assess(&[off_for(600, 900)], &watching(&[1]), now),
-            OnAir::default()
+            off(&[encoder(1_000, Some(970)), encoder(1_000, None)]),
+            (1, Some(1))
         );
-        // Not in a watched contest.
+        // An encoder gone quiet with it: nothing says it still streams.
+        assert_eq!(off(&[encoder(900, Some(900))]), (1, Some(1)));
+    }
+
+    #[test]
+    fn any_source_streaming_again_clears_it() {
         assert_eq!(
-            assess(&[off_for(600, 1_000)], &watching(&[2]), now),
+            off(&[encoder(1_000, Some(500)), encoder(1_000, Some(999))]),
+            (0, None)
+        );
+    }
+
+    #[test]
+    fn only_streams_in_the_watch_window_count() {
+        // A rehearsal stream before the window opened at 600.
+        let rehearsal = encoder(1_000, Some(100));
+        let window = HashMap::from([(1, at(600))]);
+        assert_eq!(
+            assess(std::slice::from_ref(&rehearsal), &window, at(1_000)),
             OnAir::default()
         );
-        // Sending again.
-        let sending = source(1, "encoder", 1_000, None);
-        assert_eq!(assess(&[sending], &watching(&[1]), now), OnAir::default());
+        // Not a watched contest at all.
+        assert_eq!(
+            assess(&[rehearsal], &watching(&[2]), at(1_000)),
+            OnAir::default()
+        );
     }
 
     #[test]

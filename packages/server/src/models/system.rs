@@ -349,7 +349,7 @@ pub enum AlertKind {
     /// `count` broadcast sources that go on air show data well behind the
     /// feed.
     BroadcastBehind,
-    /// `count` broadcast sources that send the stream report it off.
+    /// `count` contests whose stream went off with no source sending it.
     BroadcastNotStreaming,
 }
 
