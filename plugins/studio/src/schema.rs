@@ -50,6 +50,16 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (contest_id, problem_id)
     )
     "#,
+    // The desk's presets (`presets::Presets`): lower thirds and notices the
+    // director picks instead of typing.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_preset (
+        contest_id  INTEGER PRIMARY KEY,
+        presets     JSONB       NOT NULL,
+        changed_at  TIMESTAMPTZ NOT NULL,
+        changed_by  TEXT        NOT NULL
+    )
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

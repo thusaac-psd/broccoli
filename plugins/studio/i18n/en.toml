@@ -8,6 +8,7 @@
 'studio.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'studio.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
 'studio.apiError.SHOW_HIDDEN' = 'The show is read by the broadcast and the contest’s staff only.'
+'studio.apiError.INVALID_PRESETS' = 'A lower third needs a name and a notice some text. Names and roles hold 80 characters, notices 200, and each kind at most 50.'
 'studio.apiError.NOTE_TOO_LONG' = 'A problem’s idea or note is longer than {max} characters.'
 'studio.screen.program' = 'Program overlay'
 'studio.mc.title' = 'MC crib'

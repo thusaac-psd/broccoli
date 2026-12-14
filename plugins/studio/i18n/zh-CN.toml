@@ -8,6 +8,7 @@
 'studio.apiError.INVALID_PATH_PARAMETER' = '链接无效。'
 'studio.apiError.SIGN_IN_REQUIRED' = '请先登录。'
 'studio.apiError.SHOW_HIDDEN' = '直播画面仅供直播和比赛工作人员读取。'
+'studio.apiError.INVALID_PRESETS' = '字幕条需填写姓名，底栏通知不能为空。姓名和身份最多 80 个字符，通知最多 200 个字符，每类最多 50 个。'
 'studio.apiError.NOTE_TOO_LONG' = '题目思路或备注不能超过 {max} 个字符。'
 'studio.screen.program' = '直播叠加画面'
 'studio.mc.title' = '主持人提词'

@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::crib;
+use crate::presets::{self, Invalid, Presets};
 use crate::refusal::Refusal;
 use crate::show::{self, Move, Shot};
 use crate::store::{self, Mover, Stored};
@@ -129,6 +130,49 @@ pub fn handle_note(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             .info(&format!("Could not announce the desk's notes: {error}"));
     }
     ok(serde_json::json!({ "idea": note.idea, "note": note.note }))
+}
+
+/// The desk's presets.
+pub fn handle_presets(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let presets = presets::read(host, contest_id(req)?)?;
+    ok(serde_json::to_value(&presets).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+/// Replaces the desk's presets and answers them as saved.
+pub fn handle_save_presets(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: Presets = parse_body(req)?;
+    let checked = body.checked().map_err(|invalid| {
+        let refusal = match invalid {
+            Invalid::TooMany => PluginHttpResponse::refuse(
+                400,
+                Refusal::InvalidPresets,
+                format!("At most {} presets of each kind", presets::PRESETS_MAX),
+            )
+            .detail("max", presets::PRESETS_MAX as i64),
+            Invalid::TooLong(max) => PluginHttpResponse::refuse(
+                400,
+                Refusal::InvalidPresets,
+                format!("A preset's field is longer than {max} characters"),
+            )
+            .detail("max", max as i64),
+            Invalid::Empty => PluginHttpResponse::refuse(
+                400,
+                Refusal::InvalidPresets,
+                "A lower third needs a name, and a notice some text",
+            ),
+        };
+        ApiError::from(refusal)
+    })?;
+    let name = req.auth.as_ref().map_or("", |a| a.username.as_str());
+    presets::write(host, contest_id, &checked, name)?;
+    ok(serde_json::to_value(&checked).map_err(|e| ApiError::internal(e.to_string()))?)
 }
 
 #[derive(Deserialize)]
