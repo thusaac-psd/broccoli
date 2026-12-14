@@ -30,8 +30,11 @@ export interface OnAirControls {
   goOnAir: () => void;
   /** Takes the ceremony off the stream: presses send nothing after it. */
   goOffAir: () => void;
-  /** Drives the stream another presenter holds, from the press shown now. */
+  /** Drives the stream another presenter holds: this window moves to the
+      stream's spot, and the next press goes on from there. */
   takeOver: () => void;
+  /** Settles once no write is on its way to the server. */
+  settled: () => Promise<void>;
 }
 
 /**
@@ -41,7 +44,10 @@ export interface OnAirControls {
  * a late send never undoes a newer one. Only the latest press is sent; a
  * failed send is retried with a growing wait. A reload sends nothing until
  * the next press, so the stream stays where it was. Another presenter's
- * ceremony is left alone until `takeOver`.
+ * ceremony is left alone until `takeOver`, which reads the board the stream
+ * pinned and where it stands, and moves this window there through `onMeet`. Each run waits for
+ * the write still on its way, so going off the stream while a start is in
+ * flight stops the ceremony that start put on it.
  */
 export function useOnAir({
   contestId,
@@ -49,6 +55,7 @@ export function useOnAir({
   medals,
   spot,
   live: wanted,
+  onMeet,
 }: {
   contestId: number;
   data: ResolverResponse;
@@ -57,6 +64,10 @@ export function useOnAir({
   spot: WireSpot;
   /** Whether the presenter chose to put the ceremony on the stream. */
   live: boolean;
+  /** Moves this window to the stream's spot on the board it pinned (`data`,
+      read afresh), sending nothing; returns the spot the window then
+      shows. */
+  onMeet: (spot: WireSpot, data: ResolverResponse) => WireSpot;
 }): OnAirControls {
   const api = useIcpcApi();
   const [me] = useState(() => presenterId(contestId));
@@ -85,14 +96,28 @@ export function useOnAir({
   const blocked = useRef(met.action === 'taken');
   // A reload meets the stream where it is: nothing goes until a press.
   const pressed = useRef(!mine);
-  const first = useRef(true);
+  // The spot shown last, by value: a new board that shows the same spot is
+  // no press.
+  const seen = useRef(JSON.stringify(spot));
+  // The spot a meeting moves this window to: until it shows, nothing the
+  // window shows is a press.
+  const met_ = useRef<string | null>(null);
+  // Set by `takeOver`: read the stream's spot before anything is sent.
+  const meeting = useRef(false);
+  const meetRef = useRef(onMeet);
+  meetRef.current = onMeet;
+  // The write on its way, settled either way.
+  const inflight = useRef<Promise<void>>(Promise.resolve());
   // Wakes the sender when a press comes in while it waits.
   const wake = useRef<(() => void) | null>(null);
   const [run, setRun] = useState(0);
 
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
+    const shown = JSON.stringify(spot);
+    if (shown === seen.current) return;
+    seen.current = shown;
+    if (met_.current !== null) {
+      if (met_.current === shown) met_.current = null;
       return;
     }
     pressed.current = true;
@@ -115,20 +140,32 @@ export function useOnAir({
       }).then(() => {
         wake.current = null;
       });
+    // Every write goes through here, so whether a ceremony is on the
+    // stream follows each one that lands, even after this run is gone.
+    const send = async (write: CeremonyWrite) => {
+      const sent = api.writeCeremony(contestId, write).then((result) => {
+        if (result.settled) started.current = write.action !== 'stop';
+        return result;
+      });
+      inflight.current = sent.then(
+        () => undefined,
+        () => undefined,
+      );
+      return sent;
+    };
     void (async () => {
       let landed: WireSpot | null = resumed.current;
       let failures = 0;
+      // What the last run sent decides what this one does.
+      await inflight.current;
+      if (controller.signal.aborted) return;
       // Off the stream: the ceremony this window started comes off it.
       if (!live.current) {
         while (started.current && !controller.signal.aborted) {
           setOnAir({ kind: 'leaving' });
           try {
-            const result = await api.writeCeremony(contestId, {
-              action: 'stop',
-              presenter: me,
-            });
+            const result = await send({ action: 'stop', presenter: me });
             if (!result.settled) throw new Error(result.outcome);
-            started.current = false;
           } catch (error) {
             if (controller.signal.aborted) return;
             const code = error instanceof RequestError ? error.code : '';
@@ -141,6 +178,36 @@ export function useOnAir({
         return;
       }
       while (!controller.signal.aborted) {
+        if (meeting.current) {
+          setOnAir({ kind: 'sending', landed: null });
+          try {
+            const fresh = await api.getResolver(contestId);
+            const now = fresh.ceremony;
+            if (controller.signal.aborted) return;
+            meeting.current = false;
+            failures = 0;
+            if (!now) {
+              // The ceremony came off the stream meanwhile.
+              started.current = false;
+              takingOver.current = false;
+              live.current = false;
+              setOnAir({ kind: 'off' });
+              return;
+            }
+            started.current = true;
+            pressed.current = false;
+            landed = now.spot;
+            resumed.current = now.spot;
+            const landing = JSON.stringify(meetRef.current(now.spot, fresh));
+            met_.current = landing === seen.current ? null : landing;
+          } catch {
+            if (controller.signal.aborted) return;
+            failures += 1;
+            setOnAir({ kind: 'retrying', landed: null });
+            await waitFor(retryDelay(failures));
+          }
+          continue;
+        }
         if (!pressed.current) {
           setOnAir({ kind: 'synced', landed: landed ?? { at: 'start' } });
           await waitFor(null);
@@ -169,9 +236,8 @@ export function useOnAir({
           now.kind === 'retrying' ? now : { kind: 'sending', landed },
         );
         try {
-          const result = await api.writeCeremony(contestId, write);
+          const result = await send(write);
           if (!result.settled) throw new Error(result.outcome);
-          started.current = true;
           takingOver.current = false;
           failures = 0;
           const held = result.data?.ceremony;
@@ -222,12 +288,12 @@ export function useOnAir({
   const takeOver = useCallback(() => {
     blocked.current = false;
     live.current = true;
-    pressed.current = true;
+    meeting.current = true;
     takingOver.current = true;
-    started.current = true;
     setOnAir({ kind: 'sending', landed: null });
     setRun((n) => n + 1);
   }, []);
+  const settled = useCallback(() => inflight.current, []);
 
-  return { onAir, goOnAir, goOffAir, takeOver };
+  return { onAir, goOnAir, goOffAir, takeOver, settled };
 }
