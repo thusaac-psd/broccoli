@@ -493,6 +493,38 @@ pub fn handle_list_matches(
     }))
 }
 
+/// A page of submissions flagged by their coding habits, with the state of
+/// the contest's profile.
+pub fn handle_list_habits(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let cfg = crate::config::load(host, contest_id)?;
+    let pairs = pair_query(req)?;
+    let q = crate::habits::HabitQuery {
+        problem_id: pairs.problem_id,
+        user_id: pairs.user_id,
+        search: pairs.search,
+        page: pairs.page,
+        per_page: pairs.per_page,
+    };
+    let (rows, total, profile) =
+        crate::habits::list(host, contest_id, cfg.habit_flag_one_in, &cfg.markers(), &q)?;
+    let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
+    ok(serde_json::json!({
+        "data": rows,
+        "profile": profile,
+        "flag_one_in": cfg.habit_flag_one_in,
+        "pagination": {
+            "page": q.page,
+            "per_page": q.per_page,
+            "total": total,
+            "total_pages": total_pages,
+        }
+    }))
+}
+
 /// One match with the submission, the reference and the matched fragments,
 /// in the shape of a pair: the submission on the left.
 pub fn handle_get_match(

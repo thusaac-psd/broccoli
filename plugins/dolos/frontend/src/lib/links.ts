@@ -7,7 +7,7 @@ export function similarityPath(
   open: {
     problemId?: number;
     userId?: number;
-    tab?: 'history' | 'matches' | 'common' | 'references';
+    tab?: 'history' | 'matches' | 'habits' | 'common' | 'references';
   } = {},
 ): string {
   const q = new URLSearchParams();
