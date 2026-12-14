@@ -10,6 +10,7 @@ import { useSearchParams } from 'react-router';
 import { ClampedText } from '@/features/clarification/components/ClampedText';
 import { ContestantList } from '@/features/clarification/components/contestant/ContestantList';
 import { ContestantThread } from '@/features/clarification/components/contestant/ContestantThread';
+import { PinnedMark } from '@/features/clarification/components/PinnedMark';
 import {
   type ProblemChoice,
   ProblemFilterSelect,
@@ -254,6 +255,7 @@ export function AnnouncementItem({
       <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
       <div className="min-w-0 flex-1 space-y-1">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <PinnedMark clarification={announcement} compact />
           <ProblemTag problem={problem} />
           <Timestamp value={announcement.created_at} format="time" />
         </div>

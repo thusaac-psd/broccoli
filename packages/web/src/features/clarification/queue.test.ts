@@ -6,6 +6,7 @@ import type { Clarification } from '@broccoli/web-sdk/clarification';
 import {
   CLAIM_LAPSE_MS,
   claimNeedsRenewal,
+  contestantList,
   deskList,
   foldReplies,
   isAskerReply,
@@ -47,6 +48,7 @@ function question(
     claimed_by: null,
     claimed_by_name: null,
     claimed_at: null,
+    pinned_at: null,
     created_at: `2026-06-01T10:${String(id).padStart(2, '0')}:00Z`,
     updated_at: `2026-06-01T10:${String(id).padStart(2, '0')}:00Z`,
     ...extra,
@@ -235,4 +237,39 @@ test('a judge drafting renews their own claim before it lapses', () => {
   assert.equal(claimNeedsRenewal(c, 7, at + CLAIM_LAPSE_MS / 2 - 1), false);
   assert.equal(claimNeedsRenewal(c, 7, at + CLAIM_LAPSE_MS / 2), true);
   assert.equal(claimNeedsRenewal(c, 8, at + CLAIM_LAPSE_MS), false);
+});
+
+test('pinned announcements list first for contestants, latest pin first', () => {
+  const announcement = (id: number, pinnedAt: string | null) =>
+    question(id, { clarification_type: 'announcement', pinned_at: pinnedAt });
+  const all = [
+    announcement(1, '2026-06-01T11:00:00Z'),
+    announcement(2, null),
+    announcement(3, '2026-06-01T12:00:00Z'),
+    question(4, { is_public: true }),
+  ];
+  assert.deepEqual(
+    contestantList(all, ASKER, 'all', 'all', '').map((c) => c.id),
+    [3, 1, 4, 2],
+  );
+  assert.deepEqual(
+    contestantList(all, ASKER, 'announcements', 'all', '').map((c) => c.id),
+    [3, 1, 2],
+  );
+});
+
+test('pins order the desk views but not the queue', () => {
+  const pinned = question(1, {
+    clarification_type: 'announcement',
+    pinned_at: '2026-06-01T12:00:00Z',
+  });
+  const waiting = [question(2), question(3)];
+  assert.deepEqual(
+    deskList([pinned, ...waiting], 'all', 'all', '').map((c) => c.id),
+    [1, 3, 2],
+  );
+  assert.deepEqual(
+    deskList([pinned, ...waiting], 'open', 'all', '').map((c) => c.id),
+    [2, 3],
+  );
 });

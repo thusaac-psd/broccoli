@@ -23,6 +23,8 @@ import {
   Mail,
   Megaphone,
   MoreHorizontal,
+  Pin,
+  PinOff,
   RotateCcw,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -34,6 +36,7 @@ import {
   liveClaimant,
   needsAnswer,
 } from '../../queue';
+import { PinnedMark } from '../PinnedMark';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { AccountName } from './AccountName';
 import type { AnswerDraft } from './answer-draft';
@@ -58,6 +61,8 @@ export function DeskThread({
   onClaim,
   onResolve,
   onSetPublic,
+  onPin,
+  pinning,
   onBack,
 }: {
   contestId: number;
@@ -71,6 +76,9 @@ export function DeskThread({
   onClaim: (claimed: boolean) => void;
   onResolve: (resolved: boolean) => void;
   onSetPublic: (replyId: number, isPublic: boolean) => void;
+  /** Pins the announcement on top of the contestants' Q&A, or unpins it. */
+  onPin: (pinned: boolean) => void;
+  pinning: boolean;
   /** Back to the list, on a phone where the list and thread take turns. */
   onBack: () => void;
 }) {
@@ -175,6 +183,7 @@ export function DeskThread({
           <Timestamp value={c.created_at} format="time" />
         </span>
         <span className="ml-auto flex shrink-0 items-center gap-2">
+          <PinnedMark clarification={c} />
           {isQuestion && needsAnswer(c) && <WaitBadge clarification={c} />}
           {c.is_public ? (
             <Badge
@@ -198,6 +207,24 @@ export function DeskThread({
               <CheckCircle2 className="h-3 w-3" />
               {t('clarification.statusResolved')}
             </Badge>
+          )}
+          {isAnnouncement && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1"
+              disabled={pinning}
+              onClick={() => onPin(c.pinned_at == null)}
+            >
+              {c.pinned_at == null ? (
+                <Pin className="h-3.5 w-3.5" />
+              ) : (
+                <PinOff className="h-3.5 w-3.5" />
+              )}
+              {c.pinned_at == null
+                ? t('clarification.pin.pin')
+                : t('clarification.pin.unpin')}
+            </Button>
           )}
         </span>
       </div>
