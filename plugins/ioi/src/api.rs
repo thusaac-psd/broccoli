@@ -476,10 +476,61 @@ pub(crate) fn load_participants(
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn handle_scoreboard(
+#[derive(Serialize)]
+pub(crate) struct ProblemScore {
+    pub(crate) problem_id: i32,
+    pub(crate) score: f64,
+    /// The maximum this cell's score was judged against.
+    pub(crate) max_score: f64,
+    /// Whether the participant has a judged submission to the problem: a
+    /// cell of 0 they tried is rejected, one they did not is untried.
+    #[serde(skip)]
+    pub(crate) tried: bool,
+}
+
+/// A row's score. Absent when the viewer's feedback level shows no
+/// total, which withholds the row's place on the board as well.
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize)]
+pub(crate) struct RankScore {
+    pub(crate) total_score: f64,
+    pub(crate) total_time_seconds: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) problems: Option<Vec<ProblemScore>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize)]
+pub(crate) struct RankEntry {
+    /// `None` on a board restricted to the viewer's own row, which cannot
+    /// place that row among the others, and on a board without scores.
+    pub(crate) rank: Option<usize>,
+    pub(crate) user_id: i32,
+    pub(crate) username: String,
+    pub(crate) display_name: String,
+    #[serde(flatten)]
+    pub(crate) score: Option<RankScore>,
+}
+
+/// The board a viewer reads, as `/scoreboard` and `/board` both serve it.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Scoreboard {
+    pub(crate) phase: &'static str,
+    pub(crate) live: bool,
+    pub(crate) config: ContestConfig,
+    pub(crate) max_scores: HashMap<i32, f64>,
+    pub(crate) problems: Vec<contest::ContestProblem>,
+    /// Whether `entries` holds every participant, rather than only the
+    /// viewer's own row (or nothing, for a viewer with none).
+    pub(crate) full: bool,
+    pub(crate) entries: Vec<RankEntry>,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn compute_scoreboard(
     host: &Host,
     req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
+) -> Result<Option<Scoreboard>, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -494,36 +545,6 @@ pub(crate) fn handle_scoreboard(
         let task_config = load_task_config(host, contest_id, pid)?;
         let (test_cases, subtasks) = load_effective_subtasks(host, pid, &task_config)?;
         max_scores.insert(pid, problem_max_score(&subtasks, &test_cases));
-    }
-
-    #[derive(Serialize)]
-    struct ProblemScore {
-        problem_id: i32,
-        score: f64,
-        /// The maximum this cell's score was judged against.
-        max_score: f64,
-    }
-
-    /// A row's score. Absent when the viewer's feedback level shows no
-    /// total, which withholds the row's place on the board as well.
-    #[derive(Serialize)]
-    struct RankScore {
-        total_score: f64,
-        total_time_seconds: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        problems: Option<Vec<ProblemScore>>,
-    }
-
-    #[derive(Serialize)]
-    struct RankEntry {
-        /// `None` on a board restricted to the viewer's own row, which cannot
-        /// place that row among the others, and on a board without scores.
-        rank: Option<usize>,
-        user_id: i32,
-        username: String,
-        display_name: String,
-        #[serde(flatten)]
-        score: Option<RankScore>,
     }
 
     let entry = |participant: &UserIdentity, rank, score| RankEntry {
@@ -547,7 +568,7 @@ pub(crate) fn handle_scoreboard(
     // shared read does not: a signed-in viewer is asked again with their own
     // request.
     if !full_scoreboard_visible && req.is_shared() && req.is_signed_in() {
-        return Ok(PluginHttpResponse::per_viewer());
+        return Ok(None);
     }
     // A board restricted to the viewer's own row reads only that row: on a
     // contest-day board every signed-in viewer asks for theirs, and reading
@@ -583,14 +604,14 @@ pub(crate) fn handle_scoreboard(
                 let mut problem_score_times = Vec::with_capacity(problem_ids.len());
                 let mut prob_scores = Vec::with_capacity(problem_ids.len());
                 for &pid in &problem_ids {
-                    let cell = scoreboard_cells
-                        .get(&(participant.user_id, pid))
-                        .copied()
-                        .unwrap_or_default();
+                    let stored = scoreboard_cells.get(&(participant.user_id, pid)).copied();
+                    let tried = stored.is_some();
+                    let cell = stored.unwrap_or_default();
                     total += cell.score;
                     problem_score_times.push(cell.score_time_seconds);
                     prob_scores.push(ProblemScore {
                         problem_id: pid,
+                        tried,
                         score: round_score(cell.score),
                         max_score: round_score(
                             cell.judged_max_score
@@ -657,13 +678,41 @@ pub(crate) fn handle_scoreboard(
             .collect()
     };
 
+    Ok(Some(Scoreboard {
+        phase,
+        live: contest::results_may_change(host, contest_id, info.phase)?,
+        config: contest_config,
+        max_scores,
+        problems,
+        full: full_scoreboard_visible,
+        entries,
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn handle_scoreboard(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let Some(board) = compute_scoreboard(host, req)? else {
+        return Ok(PluginHttpResponse::per_viewer());
+    };
+    let Scoreboard {
+        phase,
+        live,
+        config: contest_config,
+        max_scores,
+        problems,
+        full: full_scoreboard_visible,
+        entries,
+    } = board;
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({
             "phase": phase,
             // Whether the board may still change: the contest runs or a
             // submission is still being judged. The board polls while it does.
-            "live": contest::results_may_change(host, contest_id, info.phase)?,
+            "live": live,
             "scoring_mode": contest_config.scoring_mode,
             "feedback_level": contest_config.feedback_level,
             "scoreboard_visibility": contest_config.scoreboard_visibility,
@@ -680,6 +729,109 @@ pub(crate) fn handle_scoreboard(
             "full_board": full_scoreboard_visible,
             "rankings": entries,
         })),
+        per_viewer: false,
+    })
+}
+
+/// A team's roster details a board row carries: who it stands for and where
+/// it comes from.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default, Deserialize)]
+struct TeamProfile {
+    user_id: i32,
+    members: Vec<String>,
+    organization: Option<String>,
+    short_name: Option<String>,
+}
+
+/// Every participant's [`TeamProfile`], by user id.
+#[cfg(target_arch = "wasm32")]
+fn load_team_profiles(host: &Host, contest_id: i32) -> Result<HashMap<i32, TeamProfile>, ApiError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT user_id, members, organization, short_name \
+         FROM contest_user WHERE contest_id = {}",
+        p.bind(contest_id)
+    );
+    let rows: Vec<TeamProfile> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.into_iter().map(|row| (row.user_id, row)).collect())
+}
+
+/// The board in the contest-neutral shape broadcast overlays read
+/// (`broccoli_server_sdk::board_feed`): the rows, ranks and scores
+/// `/scoreboard` gives the same viewer, so the two never disagree. An IOI
+/// board holds nothing back for a later reveal; a board this viewer may not
+/// read whole is `full: false` with no rows, and a feedback level that shows
+/// no problem's score leaves every cell untried.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn handle_board(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    use broccoli_server_sdk::board_feed::{BoardCell, BoardFeed, BoardProblem, BoardRow};
+
+    use crate::scoreboard::board_cell;
+
+    let Some(board) = compute_scoreboard(host, req)? else {
+        return Ok(PluginHttpResponse::per_viewer());
+    };
+    let columns = board.problems.len();
+    let rows = if board.full {
+        let mut teams = load_team_profiles(host, req.contest()?.id)?;
+        board
+            .entries
+            .into_iter()
+            .map(|entry| {
+                let cells = match entry.score.as_ref().and_then(|s| s.problems.as_ref()) {
+                    Some(problems) => problems
+                        .iter()
+                        .map(|p| board_cell(p.tried, p.score, p.max_score))
+                        .collect(),
+                    None => vec![BoardCell::untried(); columns],
+                };
+                let team = teams.remove(&entry.user_id).unwrap_or_default();
+                BoardRow {
+                    rank: entry.rank.map(|rank| rank as u32),
+                    user_id: entry.user_id,
+                    username: entry.username,
+                    display_name: entry.display_name,
+                    members: team.members,
+                    organization: team.organization,
+                    short_name: team.short_name,
+                    solved: None,
+                    penalty_minutes: None,
+                    score: entry.score.as_ref().map(|s| s.total_score),
+                    disqualified: false,
+                    cells,
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let feed = BoardFeed {
+        held_back: false,
+        holds_from_seconds: None,
+        full: board.full,
+        problems: board
+            .problems
+            .iter()
+            .map(|p| BoardProblem {
+                id: p.problem_id,
+                label: p.label.clone(),
+                // A problem with no scored tests has no ceiling to draw.
+                max_score: board
+                    .max_scores
+                    .get(&p.problem_id)
+                    .copied()
+                    .filter(|max| *max > 0.0),
+            })
+            .collect(),
+        rows,
+    };
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::to_value(&feed)?),
         per_viewer: false,
     })
 }

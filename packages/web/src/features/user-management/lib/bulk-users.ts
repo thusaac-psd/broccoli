@@ -128,6 +128,35 @@ export const IMPORT_MAX_USERS = 10_000;
  */
 export const IMPORT_BATCH_SIZE = 500;
 
+/**
+ * A team's profile, as a roster's columns and the server name it: where it
+ * comes from, its name for tight columns, and how to say it.
+ */
+export const PROFILE_FIELDS = [
+  'organization',
+  'short_name',
+  'pronunciation',
+] as const;
+
+export type ProfileField = (typeof PROFILE_FIELDS)[number];
+
+/** The longest each profile field may be, as the server limits them. */
+export const PROFILE_MAX_CHARS: Record<ProfileField, number> = {
+  organization: 128,
+  short_name: 32,
+  pronunciation: 128,
+};
+
+/** Whether `value` is a profile field `field` can hold. */
+export function isValidProfileField(
+  field: ProfileField,
+  value: string,
+): boolean {
+  return (
+    [...value].length <= PROFILE_MAX_CHARS[field] && !/\p{Cc}/u.test(value)
+  );
+}
+
 /** The columns a CSV roster of new accounts may name in its header. */
 const CSV_COLUMNS = ['username', 'display_name', 'password'] as const;
 
@@ -136,7 +165,13 @@ const CSV_COLUMNS = ['username', 'display_name', 'password'] as const;
  * where the contestant sits. The user import refuses the seat columns, since
  * a seat belongs to a contest, not to an account.
  */
-const ENROLL_COLUMNS = [...CSV_COLUMNS, 'room', 'seat', 'members'] as const;
+const ENROLL_COLUMNS = [
+  ...CSV_COLUMNS,
+  'room',
+  'seat',
+  'members',
+  ...PROFILE_FIELDS,
+] as const;
 
 /** The most members one contestant may list (`MEMBERS_MAX` on the server). */
 export const MEMBERS_MAX = 10;
@@ -298,18 +333,27 @@ export interface RosterEntry {
   seat?: string | null;
   /** The team's members (`splitMembers`); left out when the roster has no such column. */
   members?: string[];
+  /** The team's profile, blank as null; each left out when the roster has no such column. */
+  organization?: string | null;
+  short_name?: string | null;
+  pronunciation?: string | null;
 }
 
 /** A roster row left out of an enrolment, and why. */
 export interface SkippedRosterRow extends RosterEntry {
-  reason: 'invalid' | 'invalidName' | 'invalidMembers' | 'duplicate';
+  reason:
+    | 'invalid'
+    | 'invalidName'
+    | 'invalidMembers'
+    | 'invalidProfile'
+    | 'duplicate';
 }
 
 /** A CSV roster read for enrolment. */
 export interface EnrollmentRoster {
   entries: RosterEntry[];
   skipped: SkippedRosterRow[];
-  /** Whether the roster names a `room`, `seat` or `members` column. */
+  /** Whether the roster names a `room`, `seat`, `members` or profile column. */
   hasSeats: boolean;
 }
 
@@ -353,7 +397,14 @@ function readRoster(
   const roomColumn = columns.indexOf('room');
   const seatColumn = columns.indexOf('seat');
   const membersColumn = columns.indexOf('members');
-  const hasSeats = roomColumn >= 0 || seatColumn >= 0 || membersColumn >= 0;
+  const profileColumns = PROFILE_FIELDS.map(
+    (field) => [field, columns.indexOf(field)] as const,
+  ).filter(([, index]) => index >= 0);
+  const hasSeats =
+    roomColumn >= 0 ||
+    seatColumn >= 0 ||
+    membersColumn >= 0 ||
+    profileColumns.length > 0;
   const cell = (fields: string[], index: number) =>
     (fields[index] ?? '').trim() || null;
   const entries: RosterEntry[] = [];
@@ -365,12 +416,21 @@ function readRoster(
     const displayName = nameColumn >= 0 ? cell(fields, nameColumn) : null;
     const members =
       membersColumn >= 0 ? splitMembers(fields[membersColumn] ?? '') : null;
+    const profile = Object.fromEntries(
+      profileColumns.map(([field, index]) => [field, cell(fields, index)]),
+    ) as Partial<Record<ProfileField, string | null>>;
+    const profileValid = profileColumns.every(([field]) => {
+      const value = profile[field];
+      return value == null || isValidProfileField(field, value);
+    });
     if (!username || !isValidUsername(username)) {
       skipped.push({ row, username, reason: 'invalid' });
     } else if (displayName !== null && !isValidDisplayName(displayName)) {
       skipped.push({ row, username, reason: 'invalidName' });
     } else if (members !== null && !isValidMembers(members)) {
       skipped.push({ row, username, reason: 'invalidMembers' });
+    } else if (!profileValid) {
+      skipped.push({ row, username, reason: 'invalidProfile' });
     } else if (seen.has(key)) {
       skipped.push({ row, username, reason: 'duplicate' });
     } else {
@@ -382,6 +442,7 @@ function readRoster(
         ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
         ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
         ...(members !== null && { members }),
+        ...profile,
       });
     }
   }
@@ -389,9 +450,10 @@ function readRoster(
 }
 
 /**
- * The seats to send for `entries`: a room, seat or members the roster has
- * no column for keep what the contestant has in `current` (none for one not
- * yet enrolled), so a plan of only seats leaves the rooms and members alone.
+ * The seats to send for `entries`: a room, seat, members or profile field
+ * the roster has no column for keeps what the contestant has in `current`
+ * (none for one not yet enrolled), so a plan of only seats leaves the rest
+ * alone.
  */
 export function seatsToAssign(
   entries: readonly RosterEntry[],
@@ -400,12 +462,18 @@ export function seatsToAssign(
     room?: string | null;
     seat?: string | null;
     members?: readonly string[];
+    organization?: string | null;
+    short_name?: string | null;
+    pronunciation?: string | null;
   }[],
 ): {
   username: string;
   room: string | null;
   seat: string | null;
   members: string[];
+  organization: string | null;
+  short_name: string | null;
+  pronunciation: string | null;
 }[] {
   const now = new Map(current.map((p) => [p.username.toLowerCase(), p]));
   return entries.map((entry) => {
@@ -415,6 +483,18 @@ export function seatsToAssign(
       room: entry.room === undefined ? (had?.room ?? null) : entry.room,
       seat: entry.seat === undefined ? (had?.seat ?? null) : entry.seat,
       members: entry.members ?? [...(had?.members ?? [])],
+      organization:
+        entry.organization === undefined
+          ? (had?.organization ?? null)
+          : entry.organization,
+      short_name:
+        entry.short_name === undefined
+          ? (had?.short_name ?? null)
+          : entry.short_name,
+      pronunciation:
+        entry.pronunciation === undefined
+          ? (had?.pronunciation ?? null)
+          : entry.pronunciation,
     };
   });
 }

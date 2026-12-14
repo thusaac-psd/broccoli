@@ -514,6 +514,7 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::list_disqualifications))
         .routes(routes!(handlers::contest::set_participant_seat))
         .routes(routes!(handlers::contest::set_participant_members))
+        .routes(routes!(handlers::contest::set_participant_profile))
         .routes(routes!(handlers::contest::run_participant_batch))
         .routes(routes!(handlers::contest::list_participant_batches))
         .routes(routes!(handlers::contest::undo_participant_batch))

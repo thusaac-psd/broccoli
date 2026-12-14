@@ -1883,7 +1883,7 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
     put?: never;
@@ -1904,7 +1904,7 @@ export interface paths {
     get?: never;
     /**
      * Seat a contest's participants from a seat plan
-     * @description Sets the room, seat and members of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     * @description Sets the room, seat, members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
      */
     put: operations['assignSeats'];
     post?: never;
@@ -2007,6 +2007,26 @@ export interface paths {
      * @description Sets the members of an enrolled participant, a team's members, in order: each name trimmed, blank names dropped, at most 10 of at most 64 characters. An empty list clears them. Contest types may name them on their boards. Requires `contest:manage` permission.
      */
     put: operations['setParticipantMembers'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/profile': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set a participant's team profile
+     * @description Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a blank or missing one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.
+     */
+    put: operations['setParticipantProfile'];
     post?: never;
     delete?: never;
     options?: never;
@@ -5215,6 +5235,18 @@ export interface components {
        */
       members: string[];
       /**
+       * @description The school or organisation the team comes from. Shown only to
+       *     contest managers here; a contest's type may name it on its board.
+       * @example Tsinghua University
+       */
+      organization?: string | null;
+      /**
+       * @description How to say the team's name, for whoever announces it. Shown only to
+       *     contest managers.
+       * @example ching-hwa one
+       */
+      pronunciation?: string | null;
+      /**
        * Format: date-time
        * @example 2025-09-30T12:00:00Z
        */
@@ -5229,6 +5261,12 @@ export interface components {
        * @example B12
        */
       seat?: string | null;
+      /**
+       * @description The team's name where its full one does not fit. Shown only to
+       *     contest managers here; a contest's type may use it on its board.
+       * @example THU-1
+       */
+      short_name?: string | null;
       time?: components['schemas']['ParticipantTimeSummary'] | null;
       /**
        * Format: int32
@@ -7026,6 +7064,11 @@ export interface components {
       score: number;
       tests: number;
     };
+    /**
+     * @description What the host draws around a plugin page.
+     * @enum {string}
+     */
+    PageFrame: 'app' | 'none';
     Pagination: {
       /**
        * Format: int64
@@ -8165,10 +8208,18 @@ export interface components {
        *     ]
        */
       members?: string[];
+      /**
+       * @description The school or organisation; see [`SetParticipantProfileRequest`].
+       * @example Tsinghua University
+       */
+      organization?: string | null;
+      pronunciation?: string | null;
       /** @example Hall B */
       room?: string | null;
       /** @example B12 */
       seat?: string | null;
+      /** @example THU-1 */
+      short_name?: string | null;
       /** @example team042 */
       username: string;
     };
@@ -8251,6 +8302,29 @@ export interface components {
        *     ]
        */
       members: string[];
+    };
+    /**
+     * @description A team's profile: where it comes from and how it is named and said. A
+     *     blank or missing field clears it.
+     */
+    SetParticipantProfileRequest: {
+      /**
+       * @description The school or organisation the team comes from, at most 128
+       *     characters.
+       * @example Tsinghua University
+       */
+      organization?: string | null;
+      /**
+       * @description How to say the team's name, at most 128 characters.
+       * @example ching-hwa one
+       */
+      pronunciation?: string | null;
+      /**
+       * @description The team's name where its full one does not fit, at most 32
+       *     characters.
+       * @example THU-1
+       */
+      short_name?: string | null;
     };
     /** @description Where one contestant sits. A blank field clears it. */
     SetParticipantSeatRequest: {
@@ -9392,6 +9466,12 @@ export interface components {
     };
     WebRouteConfig: {
       component: string;
+      /**
+       * @description What the host draws around the page: the app (sidebar, sign-in, the
+       *     contest's banners) by default, or nothing, for a page a screen shows
+       *     on its own, such as a browser source in streaming software.
+       */
+      frame?: components['schemas']['PageFrame'];
       path: string;
       /** @description Translation key of the page's name, shown in the browser tab. */
       title: string;
@@ -16073,6 +16153,71 @@ export interface operations {
     };
     responses: {
       /** @description Members set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setParticipantProfile: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetParticipantProfileRequest'];
+      };
+    };
+    responses: {
+      /** @description Profile set */
       200: {
         headers: {
           [name: string]: unknown;

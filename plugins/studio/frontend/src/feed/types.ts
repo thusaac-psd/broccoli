@@ -1,0 +1,96 @@
+// The contracts a screen reads: the host's contest, the studio's show, and
+// the contest plugin's board and run feeds in their contest-neutral shapes
+// (`broccoli_server_sdk::board_feed`, `run_feed`). A screen never reads a
+// contest plugin's own JSON.
+
+/** The contest as `spectateContest` answers it, the fields a screen uses. */
+export interface ScreenContest {
+  id: number;
+  title: string;
+  contest_type: string;
+  start_time: string;
+  end_time: string;
+  phase: 'before' | 'during' | 'after' | string;
+  timeline: {
+    ends_at: string;
+    paused_since?: string | null;
+  };
+}
+
+/** One shot of the show: a scene and what it shows. */
+export interface Shot {
+  scene: string;
+  params: Record<string, unknown>;
+}
+
+export interface Show {
+  version: number;
+  program: Shot;
+  /** What the director has ready to take. */
+  preview: Shot;
+  /** What undo puts back on air. */
+  previous?: Shot | null;
+  held: boolean;
+  /** Epoch milliseconds of the last move; absent before the first. */
+  changed_at_ms?: number | null;
+  /** Who made the last move: read by staff only. */
+  changed_by?: string | null;
+}
+
+export type CellStatus =
+  | 'untried'
+  | 'solved'
+  | 'partial'
+  | 'rejected'
+  | 'pending';
+
+export interface BoardCell {
+  status: CellStatus;
+  first_solve?: boolean;
+  rejected?: number;
+  pending?: number;
+  solved_minute?: number;
+  score?: number;
+}
+
+export interface BoardRow {
+  rank?: number;
+  user_id: number;
+  username: string;
+  display_name: string;
+  members?: string[];
+  solved?: number;
+  penalty_minutes?: number;
+  score?: number;
+  disqualified?: boolean;
+  cells: BoardCell[];
+}
+
+export interface BoardFeed {
+  held_back: boolean;
+  holds_from_seconds?: number;
+  full: boolean;
+  problems: { id: number; label: string; max_score?: number }[];
+  rows: BoardRow[];
+}
+
+export interface FeedRun {
+  id: number;
+  user_id: number;
+  username: string;
+  display_name: string;
+  problem_id: number;
+  label: string;
+  contest_seconds: number;
+  status: 'pending' | 'judged';
+  accepted?: boolean;
+  verdict?: string;
+  score?: number;
+  first_solve?: boolean;
+  disqualified?: boolean;
+}
+
+export interface RunFeed {
+  held_back: boolean;
+  runs: FeedRun[];
+}

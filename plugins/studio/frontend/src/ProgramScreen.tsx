@@ -1,0 +1,84 @@
+import { useServerNow } from '@broccoli/web-sdk/api';
+import { screenKey, screenParams } from '@broccoli/web-sdk/screen';
+import { useMemo, useRef } from 'react';
+import { useLocation } from 'react-router';
+
+import type { BoardFeed, RunFeed } from './feed/types.ts';
+import { dataAgeMs, useScreenFeed } from './feed/use-screen-feed.ts';
+import { useFontsReady } from './fonts.ts';
+import { useHeartbeat } from './heartbeat.ts';
+import { Check } from './scenes/Check.tsx';
+import { resolveShot, type SceneShot } from './shot.ts';
+import { ShotFrame, shotName } from './ShotFrame.tsx';
+
+/**
+ * The program overlay: what the director has on air, drawn over the
+ * broadcast's video at 1920×1080 with a transparent background. OBS opens
+ * it as a browser source at `/screen/contests/{id}/program#key=bk_…`;
+ * `#lang=` picks its language, `#source=` names it in the studio's list of
+ * sources, and `#check` shows what it found instead of the show, reporting
+ * itself as a check card so it never stands in for a program overlay.
+ */
+export function ProgramScreen() {
+  // The host matches the page by its pattern but passes no params: the
+  // contest comes from the address.
+  const { pathname } = useLocation();
+  const contestId = Number(/\/contests\/(\d+)\//.exec(pathname)?.[1]);
+  const params = useMemo(() => screenParams(), []);
+  const key = screenKey(params);
+  const feed = useScreenFeed(contestId, key);
+  const now = useServerNow(250);
+  const fontsReady = useFontsReady();
+
+  // What is on air: an unknown scene (a newer console's) keeps the last one
+  // this screen knows, so the frame never goes blank by surprise.
+  const known = useRef<SceneShot>({ scene: 'blank' });
+  const shot = resolveShot(feed.show.data?.program, known.current);
+  known.current = shot;
+
+  // A held show keeps the contest data it had when the hold began; the
+  // clock still runs. A screen that opens while the show is held has no
+  // such data, so it keeps the first it reads.
+  const held = feed.show.data?.held ?? false;
+  const pinned = useRef<{ board: BoardFeed | null; runs: RunFeed | null }>({
+    board: null,
+    runs: null,
+  });
+  pinned.current = {
+    board: held ? (pinned.current.board ?? feed.board.data) : feed.board.data,
+    runs: held ? (pinned.current.runs ?? feed.runs.data) : feed.runs.data,
+  };
+  const { board, runs } = pinned.current;
+
+  const checking = params.has('check');
+  const showing = checking ? 'check' : fontsReady ? shotName(shot) : 'loading';
+  useHeartbeat({
+    contestId,
+    key,
+    kind: checking ? 'check' : 'overlay',
+    source: params.get('source')?.trim() || (checking ? 'check' : 'program'),
+    showing,
+    showVersion: feed.show.data?.version ?? null,
+    dataAgeMs: () => dataAgeMs(feed, performance.now()),
+  });
+
+  if (checking) {
+    return (
+      <div className="bc-screen">
+        <Check contestId={contestId} hasKey={key !== null} feed={feed} />
+      </div>
+    );
+  }
+  // Nothing until both faces are in, so no face swaps on air.
+  if (!fontsReady || !feed.contest.data) return <div className="bc-screen" />;
+
+  return (
+    <ShotFrame
+      shot={shot}
+      contest={feed.contest.data}
+      board={board}
+      runs={runs}
+      now={now}
+    />
+  );
+}

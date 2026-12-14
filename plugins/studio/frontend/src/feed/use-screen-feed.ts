@@ -1,0 +1,206 @@
+import { useApiBasePath, useApiFetch } from '@broccoli/web-sdk/api';
+import { LiveConnection, type LiveState } from '@broccoli/web-sdk/live';
+import { sleep } from '@broccoli/web-sdk/utils';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { Coalescer } from './coalesce.ts';
+import type { BoardFeed, RunFeed, ScreenContest, Show } from './types.ts';
+
+/** The header a broadcast key rides. */
+const KEY_HEADER = 'X-Broadcast-Key';
+
+/** How often each read runs while the live stream is down. */
+const POLL_MS = { show: 1_000, board: 2_000, runs: 2_000, contest: 15_000 };
+/** How often each read runs anyway while the stream is up. */
+const LIVE_POLL_MS = 15_000;
+
+/** What one read last did. */
+export interface Source<T> {
+  /** The last good answer: kept through any failure, so the screen holds
+      its last frame. */
+  data: T | null;
+  /** The status of the last failed read, while the last read failed; 0 for
+      a read that reached no server. Never the key or a message that could
+      carry it. */
+  failed: number | null;
+  /** When (performance.now) the last read succeeded. */
+  okAt: number | null;
+  /** When a change was heard that no read since has answered. */
+  dirtySince: number | null;
+}
+
+export interface ScreenFeed {
+  contest: Source<ScreenContest>;
+  show: Source<Show>;
+  board: Source<BoardFeed>;
+  runs: Source<RunFeed>;
+  live: LiveState;
+}
+
+const empty = <T>(): Source<T> => ({
+  data: null,
+  failed: null,
+  okAt: null,
+  dirtySince: null,
+});
+
+type Name = 'contest' | 'show' | 'board' | 'runs';
+
+class ReadFailed {
+  readonly status: number;
+  constructor(status: number) {
+    this.status = status;
+  }
+}
+
+/**
+ * Everything a screen of contest `contestId` reads with broadcast key
+ * `key`: the contest, the show, and the contest plugin's board and run
+ * feeds. Each read is refetched when the live stream says it changed, at
+ * most one in flight and one queued (`Coalescer`), and polled while the
+ * stream is down. A failed read keeps the last good answer.
+ */
+export function useScreenFeed(
+  contestId: number,
+  key: string | null,
+): ScreenFeed {
+  const base = useApiBasePath();
+  const apiFetch = useApiFetch();
+  const [feed, setFeed] = useState<ScreenFeed>(() => ({
+    contest: empty(),
+    show: empty(),
+    board: empty(),
+    runs: empty(),
+    live: 'polling',
+  }));
+  const contestType = feed.contest.data?.contest_type ?? null;
+  const latest = useRef(feed);
+  latest.current = feed;
+
+  const keyedFetch = useMemo(
+    () =>
+      (url: string, init: RequestInit = {}) => {
+        const headers = new Headers(init.headers);
+        if (key) headers.set(KEY_HEADER, key);
+        return apiFetch(url, { ...init, headers, cache: 'no-store' });
+      },
+    [apiFetch, key],
+  );
+
+  useEffect(() => {
+    const urls: Record<Name, string | null> = {
+      contest: `${base}/contests/${contestId}/spectate`,
+      show: `${base}/p/studio/api/plugins/studio/contests/${contestId}/show`,
+      board: contestType
+        ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/board`
+        : null,
+      runs: contestType
+        ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/runs`
+        : null,
+    };
+    const update = (name: Name, change: (source: Source<never>) => object) =>
+      setFeed((current) => ({
+        ...current,
+        [name]: { ...current[name], ...change(current[name] as Source<never>) },
+      }));
+
+    const readers = {} as Record<Name, Coalescer>;
+    for (const name of Object.keys(urls) as Name[]) {
+      const url = urls[name];
+      readers[name] = new Coalescer(async () => {
+        if (!url) return;
+        const startedAt = performance.now();
+        try {
+          const response = await keyedFetch(url);
+          if (!response.ok) throw new ReadFailed(response.status);
+          const data: unknown = await response.json();
+          update(name, (source) => ({
+            data,
+            failed: null,
+            okAt: performance.now(),
+            dirtySince:
+              source.dirtySince !== null && source.dirtySince > startedAt
+                ? source.dirtySince
+                : null,
+          }));
+        } catch (error) {
+          update(name, () => ({
+            failed: error instanceof ReadFailed ? error.status : 0,
+          }));
+        }
+      });
+    }
+    const heard = (name: Name) => {
+      update(name, (source) => ({
+        dirtySince: source.dirtySince ?? performance.now(),
+      }));
+      readers[name].request();
+    };
+
+    // The stream: what changed, as it changes.
+    const connection = new LiveConnection(
+      `${base}/contests/${contestId}/events`,
+      {
+        fetch: keyedFetch,
+        sleep,
+        // A browser source in OBS may report itself hidden while it is on
+        // air; a screen listens whatever it reports.
+        visibility: { shown: () => true, onChange: () => () => {} },
+      },
+    );
+    const stops = [
+      connection.subscribe('studio.show', () => heard('show')),
+      ...(contestType
+        ? [
+            connection.subscribe(`${contestType}.board`, () => {
+              heard('board');
+              heard('runs');
+            }),
+          ]
+        : []),
+      connection.subscribe('contest', () => heard('contest')),
+      connection.onState(() =>
+        setFeed((current) => ({ ...current, live: connection.getState() })),
+      ),
+    ];
+
+    // The poll: every read now, then on its own pace.
+    const controller = new AbortController();
+    for (const name of Object.keys(urls) as Name[]) {
+      readers[name].request();
+      void (async () => {
+        while (!controller.signal.aborted) {
+          const live = connection.getState() === 'live';
+          await sleep(live ? LIVE_POLL_MS : POLL_MS[name], controller.signal);
+          if (!controller.signal.aborted) readers[name].request();
+        }
+      })();
+    }
+    return () => {
+      controller.abort();
+      stops.forEach((stop) => stop());
+      Object.values(readers).forEach((reader) => reader.stop());
+    };
+  }, [base, contestId, contestType, keyedFetch]);
+
+  return feed;
+}
+
+/**
+ * How old the newest contest data on screen is, in milliseconds: while the
+ * stream is up, how long a heard change has waited for its read; while it
+ * is down, how long since the board was last read.
+ */
+export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
+  const sources = [feed.board, feed.runs];
+  if (sources.some((source) => source.okAt === null)) return null;
+  if (feed.live === 'live') {
+    const waiting = sources
+      .map((source) => source.dirtySince)
+      .filter((since): since is number => since !== null);
+    return waiting.length ? Math.round(now - Math.min(...waiting)) : 0;
+  }
+  return Math.round(
+    now - Math.min(...sources.map((source) => source.okAt ?? now)),
+  );
+}

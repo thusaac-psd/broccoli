@@ -87,7 +87,8 @@ mod m0052_participant_members;
 mod m0053_participant_disqualification;
 mod m0054_broadcast_key;
 mod m0055_broadcast_source;
-mod m0056_clarification_pin;
+mod m0056_participant_profile;
+mod m0057_clarification_pin;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -316,7 +317,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0053_participant_disqualification::Migration),
             Box::new(m0054_broadcast_key::Migration),
             Box::new(m0055_broadcast_source::Migration),
-            Box::new(m0056_clarification_pin::Migration),
+            Box::new(m0056_participant_profile::Migration),
+            Box::new(m0057_clarification_pin::Migration),
         ]
     }
 }

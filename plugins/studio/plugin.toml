@@ -63,3 +63,44 @@ path = "/api/plugins/studio/contests/{contest_id}/log"
 contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_log"
+
+[web]
+root = "frontend/dist"
+entry = "index.js"
+# fonts.css carries the overlays' two faces, shipped with the plugin so a
+# screen on a closed venue network fetches nothing from the internet.
+css = ["styles.css", "fonts.css"]
+
+[web.components]
+ProgramScreen = "ProgramScreen"
+StudioConsole = "StudioConsole"
+StudioNavItem = "StudioNavItem"
+BroadcastSetup = "BroadcastSetup"
+
+# The director console, in the contest sidebar's Staff section.
+[[web.slots]]
+name = "sidebar.contest.staff"
+position = "append"
+component = "StudioNavItem"
+permission = "contest:manage"
+
+[[web.routes]]
+path = "/contests/:contestId/studio"
+component = "StudioConsole"
+title = "studio.console.title"
+
+# Setting the broadcast up: keys for OBS, the scene collection, the console
+# on a tablet, and the preflight.
+[[web.routes]]
+path = "/contests/:contestId/studio/setup"
+component = "BroadcastSetup"
+title = "studio.setup.title"
+
+# The program overlay OBS lays over the broadcast: what the director has on
+# air. Opened with the contest's broadcast key in the address's fragment
+# (`#key=bk_…`), never by a signed-in person.
+[[web.routes]]
+path = "/screen/contests/:contestId/program"
+component = "ProgramScreen"
+title = "studio.screen.program"
+frame = "none"
