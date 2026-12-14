@@ -31,9 +31,14 @@ interface Write {
  * Takes every write the presenter sends the ceremony on air, as a server
  * that is `up()` would, and refuses each while it is not.
  */
-async function ceremonyServer(page: Page, up: () => boolean = () => true) {
+async function ceremonyServer(
+  page: Page,
+  up: () => boolean = () => true,
+  /** Holds the answer to each start until it settles. */
+  startAnswered: Promise<void> = Promise.resolve(),
+) {
   const writes: Write[] = [];
-  await page.route(CEREMONY, (route) => {
+  await page.route(CEREMONY, async (route) => {
     if (!up()) {
       return route.fulfill({
         status: 500,
@@ -42,11 +47,21 @@ async function ceremonyServer(page: Page, up: () => boolean = () => true) {
     }
     const write = route.request().postDataJSON() as Write;
     writes.push(write);
+    if (write.action === 'start') await startAnswered;
     return route.fulfill({
       json: { ceremony: { presenter: write.presenter, seq: write.seq } },
     });
   });
   return writes;
+}
+
+/** Opens the presenter view, with the audience screen in another window. */
+async function presenterView(page: Page, context: ReturnType<Page['context']>) {
+  const opened = context.waitForEvent('page');
+  await page.getByRole('button', { name: 'Open audience screen' }).click();
+  const audience = await opened;
+  await mockApi(audience, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  await expect(page.getByText('Audience screen connected')).toBeVisible();
 }
 
 /** Puts the presentation on the stream, as the presenter chooses to. */
@@ -440,9 +455,13 @@ test("another presenter's stream is left alone until taken over", async ({
   await mockApi(page, 'admin', {
     plugins: ['icpc'],
     contestType: 'icpc',
-    pluginRoutes: [pinned({})],
+    pluginRoutes: [pinned({ spot: { at: 'beat', step: 0, beat: 'resolve' } })],
   });
   const writes = await ceremonyServer(page);
+  let reads = 0;
+  page.on('requestfinished', (request) => {
+    if (request.url().endsWith('/contests/1/resolver')) reads += 1;
+  });
   await page.goto(PAGE);
   await page.getByRole('button', { name: 'Present on this screen' }).click();
   await expect(
@@ -452,16 +471,23 @@ test("another presenter's stream is left alone until taken over", async ({
   await expect(page.getByText(/Carol/).first()).toBeVisible();
   expect(writes).toEqual([]);
 
+  const before = reads;
   await page.getByRole('button', { name: 'Take over' }).click();
-  // A take-over moves the ceremony on air, on the board it pinned.
+  // Taking over reads where the stream stands and moves this window there,
+  // sending nothing: the stream stays on the result it shows.
+  await expect.poll(() => reads).toBe(before + 1);
+  await expect(page.locator('[data-on-air]')).toHaveCount(0);
+  expect(writes).toEqual([]);
+  // The next press is the one after it, taking the stream over.
+  await page.keyboard.press('ArrowRight');
   await expect
     .poll(() => writes.at(-1))
     .toMatchObject({
       action: 'move',
       take_over: true,
-      spot: { at: 'beat', step: 0, beat: 'arm' },
+      spot: { at: 'beat', step: 1, beat: 'arm' },
     });
-  await expect(page.locator('[data-on-air]')).toHaveCount(0);
+  expect(writes).toHaveLength(1);
 });
 
 test('a board changed under the stream can restart it', async ({ page }) => {
@@ -546,4 +572,71 @@ test('the setup takes a ceremony off the stream', async ({ page }) => {
   await expect
     .poll(() => writes)
     .toEqual([expect.objectContaining({ action: 'stop', take_over: true })]);
+});
+
+for (const choice of ['back', 'here'] as const) {
+  test(`going on air past the opening asks first (${choice})`, async ({
+    page,
+    context,
+  }) => {
+    await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+    const writes = await ceremonyServer(page);
+    await page.goto(PAGE);
+    await presenterView(page, context);
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByText('Carol solves B → #2')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Go on air' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(
+      'The stream will show step 1 of 5 at once.',
+    );
+    expect(writes).toEqual([]);
+    if (choice === 'back') {
+      await dialog
+        .getByRole('button', { name: 'Back to the start and go on air' })
+        .click();
+      await expect.poll(() => writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({
+        action: 'start',
+        spot: { at: 'start' },
+      });
+      // The window went back with it: the next result is the first again.
+      await expect(page.getByText('Carol solves B → #2')).toBeVisible();
+    } else {
+      await dialog.getByRole('button', { name: 'Show step 1' }).click();
+      await expect.poll(() => writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({
+        action: 'start',
+        spot: { at: 'beat', step: 0, beat: 'resolve' },
+      });
+    }
+    await expect(page.getByText('On the stream, in step')).toBeVisible();
+  });
+}
+
+test('off air while the start is on its way takes the start back off', async ({
+  page,
+  context,
+}) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  let answer = () => {};
+  const writes = await ceremonyServer(
+    page,
+    () => true,
+    new Promise<void>((resolve) => (answer = resolve)),
+  );
+  await page.goto(PAGE);
+  await presenterView(page, context);
+  await page.getByRole('button', { name: 'Go on air' }).click();
+  await expect(page.getByText('Sending to the stream')).toBeVisible();
+  await expect.poll(() => writes.map((w) => w.action)).toEqual(['start']);
+  await page.getByRole('button', { name: 'Off air' }).click();
+  // Nothing is decided until the start lands; then it comes off.
+  expect(writes.map((w) => w.action)).toEqual(['start']);
+  answer();
+  await expect
+    .poll(() => writes.map((w) => w.action))
+    .toEqual(['start', 'stop']);
+  await expect(page.getByText('Not on the stream')).toBeVisible();
 });

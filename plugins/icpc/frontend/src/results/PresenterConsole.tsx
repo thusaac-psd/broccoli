@@ -30,6 +30,7 @@ import {
 import {
   Hud,
   JumpDialog,
+  type Seek,
   ShortcutHelp,
   StageView,
   useCommandKeys,
@@ -48,6 +49,8 @@ export interface PresenterConsoleProps {
   initialBeat: number;
   revealed: boolean;
   onBeat: (beat: number) => void;
+  /** Moves the show to a beat from outside the presses. */
+  seek?: Seek | null;
   /** How the stream stands with the presses, for the header. */
   onAir: ReactNode;
   /** Opens the audience screen again, from a click. */
@@ -71,6 +74,7 @@ export function PresenterConsole({
   initialBeat,
   revealed,
   onBeat,
+  seek,
   onAir,
   onReopen,
   onExit,
@@ -92,6 +96,7 @@ export function PresenterConsole({
     initialBeat,
     onBeat,
     hold: jumpOpen || helpOpen,
+    seek,
   });
   const { run, setPlaying, state } = show;
 

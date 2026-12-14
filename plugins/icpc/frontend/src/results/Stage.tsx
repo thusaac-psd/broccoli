@@ -199,6 +199,12 @@ const MEDAL_ACCENT: Record<Medal, string> = {
   bronze: '#CD8A4E',
 };
 
+/** A beat the show is moved to from outside the presses. */
+export interface Seek {
+  beat: number;
+  id: number;
+}
+
 export interface ShowControls {
   state: ShowState;
   playing: boolean;
@@ -226,12 +232,16 @@ export function useShow({
   initialBeat,
   onBeat,
   hold,
+  seek,
 }: {
   data: ResolverResponse;
   beats: Beat[];
   initialBeat: number;
   onBeat: (beat: number) => void;
   hold: boolean;
+  /** A beat to rest at, asked for from outside the presses: each new `id`
+      moves the show there once. */
+  seek?: Seek | null;
 }): ShowControls {
   const [state, setState] = useState<ShowState>({
     beat: initialBeat,
@@ -326,6 +336,9 @@ export function useShow({
   );
 
   useEffect(() => onBeat(beat), [beat, onBeat]);
+  useEffect(() => {
+    if (seek) go(seek.beat, false, true);
+  }, [seek, go]);
 
   useEffect(() => {
     if (!playing || hold || blackout) return;
@@ -687,6 +700,8 @@ export interface StageProps {
   /** Whether contestants already see the final board. */
   revealed: boolean;
   onBeat: (beat: number) => void;
+  /** Moves the show to a beat from outside the presses. */
+  seek?: Seek | null;
   onExit: () => void;
   onPublish: () => void;
 }
@@ -705,6 +720,7 @@ export function Stage({
   initialBeat,
   revealed,
   onBeat,
+  seek,
   onExit,
   onPublish,
 }: StageProps) {
@@ -719,6 +735,7 @@ export function Stage({
     initialBeat,
     onBeat,
     hold: jumpOpen || helpOpen,
+    seek,
   });
   const { run, setPlaying } = show;
 
