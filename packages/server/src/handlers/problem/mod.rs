@@ -151,7 +151,7 @@ pub(crate) async fn new_problem(
     tag = "Problems",
     operation_id = "listProblems",
     summary = "List problems with pagination and search",
-    description = "Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.",
+    description = "Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.",
     params(ProblemListQuery),
     responses(
         (status = 200, description = "List of problems", body = ProblemListResponse),
@@ -182,6 +182,12 @@ pub async fn list_problems(
     }
     if let Some(is_public) = query.is_public {
         select = select.filter(problem::Column::IsPublic.eq(is_public));
+    }
+    if let Some(ref problem_type) = query.problem_type {
+        select = select.filter(problem::Column::ProblemType.eq(problem_type.as_str()));
+    }
+    if let Some(ref checker_format) = query.checker_format {
+        select = select.filter(problem::Column::CheckerFormat.eq(checker_format.as_str()));
     }
 
     let sort_by = query.sort_by.as_deref().unwrap_or("created_at");

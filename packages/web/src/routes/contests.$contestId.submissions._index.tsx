@@ -28,9 +28,11 @@ export default function ContestSubmissionsPage() {
     return <QueryLoading className="p-6" />;
   }
 
-  if (!user) {
-    return (
-      <PageLayout pageId="contest-submissions" title={t('sidebar.submissions')}>
+  return (
+    <PageLayout pageId="contest-submissions" title={t('sidebar.submissions')}>
+      {user ? (
+        <ContestSubmissions contestId={id} />
+      ) : (
         <div className="flex flex-col items-center justify-center py-16 text-center">
           <LogIn className="h-10 w-10 text-muted-foreground mb-4" />
           <p className="text-muted-foreground mb-4">
@@ -40,9 +42,7 @@ export default function ContestSubmissionsPage() {
             <Link to={signInPath(currentPath())}>{t('nav.signIn')}</Link>
           </Button>
         </div>
-      </PageLayout>
-    );
-  }
-
-  return <ContestSubmissions contestId={id} />;
+      )}
+    </PageLayout>
+  );
 }

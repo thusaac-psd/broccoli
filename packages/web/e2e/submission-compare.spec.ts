@@ -150,7 +150,7 @@ test('staff compare a submission with the previous attempt and step through the 
   // Stepping and swapping replace the history entry, so Back leaves the
   // comparison for the page it was opened from, and the diff goes away
   // cleanly.
-  await page.getByRole('link', { name: 'Back' }).click();
+  await page.getByRole('link', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(/\/contests\/1\/submissions\/13$/);
   await expect(
     page.getByRole('button', { name: 'Compare code' }),
@@ -187,28 +187,27 @@ test('staff pick two rows of the contest submissions to compare', async ({
   await mockAttempts(page);
 
   await page.goto('/contests/1/submissions');
-  await page.getByRole('button', { name: 'Compare', exact: true }).click();
-  await expect(page.getByText('Pick 2 submissions')).toBeVisible();
-  for (const id of [16, 13, 10]) {
-    await page
+  const bar = page.getByRole('region', { name: 'Selection' });
+  await expect(bar).toHaveCount(0);
+  const pick = (id: number) =>
+    page
       .getByRole('checkbox', { name: `Toggle selection for submission #${id}` })
       .click();
-  }
-  // A third pick replaces the oldest, so the last two clicks are compared.
-  await expect(
-    page.getByRole('checkbox', { name: 'Toggle selection for submission #16' }),
-  ).not.toBeChecked();
-  await page
-    .getByRole('button', { name: 'Compare', exact: true })
-    .last()
-    .click();
+  // Comparing takes exactly two rows.
+  for (const id of [16, 13, 10]) await pick(id);
+  const compare = bar.getByRole('button', { name: 'Compare', exact: true });
+  await expect(compare).toBeDisabled();
+  await pick(16);
+  await compare.click();
   await expect(page).toHaveURL(/compare\?a=10&b=13$/);
 });
 
 test('a contestant sees no compare action', async ({ page }) => {
   await mockApi(page, 'contestant');
   await page.goto('/contests/1/submissions/1');
-  await expect(page.getByText('#1', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Submission #1' }),
+  ).toBeVisible();
   await expect(page.getByRole('button', { name: 'Compare code' })).toHaveCount(
     0,
   );
@@ -253,7 +252,6 @@ test('staff narrow the contest submissions and the picker by verdict', async ({
   await openFilters(page);
   await page.getByRole('button', { name: 'All verdicts' }).click();
   await page.getByRole('menuitem', { name: 'Wrong Answer' }).click();
-  await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page).toHaveURL(/verdict=WrongAnswer/);
   await expect
     .poll(() => listed.at(-1)?.searchParams.get('verdict'))

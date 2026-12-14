@@ -195,6 +195,19 @@ advanced overrides.
 
 </details>
 
+## Tools
+
+Besides the server and the web app, Broccoli comes with these command line
+tools. Each release includes builds of the first three for Linux, macOS and
+Windows.
+
+| Tool                    | What it does                                                                                                      | Docs                                                                                                                           |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `broccoli`              | The contestant CLI: log in, read problems, test against samples, submit, ask questions and watch the contest live | [Contestant CLI](https://docs.broccoli.run/cli/contestant/)                                                                    |
+| `broccoli-stress-test`  | Drives a server with simulated contestants and checks every verdict, to rehearse a contest's peak load            | [Stress test](https://docs.broccoli.run/downloads/#stress-test), [README](packages/stress-test/README.md)                      |
+| `broccoli-print-client` | Runs beside a printer and turns each print request into a syntax-highlighted PDF                                  | [Print stations](https://docs.broccoli.run/downloads/#print-stations), [Printing](https://docs.broccoli.run/plugins/printing/) |
+| `broccoli-dev`          | Scaffolds, builds and watches plugins (build it from this repository)                                             | [README](packages/dev-cli/README.md)                                                                                           |
+
 ## Built on plugins
 
 <picture>

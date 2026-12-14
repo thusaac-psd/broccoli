@@ -70,7 +70,7 @@ scopes = ["problem", "contest", "contest_problem"]
 
 [config.limits.properties.max_submissions]
 type = "integer"
-title = "Maximum Submissions"
+title = "Maximum submissions"
 description = "Maximum submissions per task. Set to 0 for unlimited."
 default = 50
 min = 0

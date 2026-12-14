@@ -150,6 +150,9 @@ pub async fn list_test_cases(
                 .add(matches(test_case::Column::Description)),
         );
     }
+    if let Some(is_sample) = query.is_sample {
+        select = select.filter(test_case::Column::IsSample.eq(is_sample));
+    }
     let total = select.clone().count(&state.db).await?;
 
     let preview_end_index = PREVIEW_LENGTH + 1;
@@ -596,6 +599,86 @@ pub async fn bulk_delete_test_cases(
 
     Ok(Json(BulkDeleteTestCasesResponse {
         deleted: deleted as usize,
+    }))
+}
+
+#[utoipa::path(
+    patch,
+    path = "/bulk",
+    tag = "Test Cases",
+    operation_id = "bulkUpdateTestCases",
+    summary = "Bulk-edit test cases",
+    description = "Sets the score, whether it is a sample, or both on multiple test cases in a single operation. Requires `problem:edit` permission.",
+    params(("id" = i32, Path, description = "Problem ID"), TestDataWriteQuery),
+    request_body = BulkUpdateTestCasesRequest,
+    responses(
+        (status = 200, description = "Test cases updated", body = BulkUpdateTestCasesResponse),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Problem not found or test case IDs not in problem (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload), fields(problem_id))]
+pub async fn bulk_update_test_cases(
+    auth_user: Authorized<ProblemEdit>,
+    State(state): State<AppState>,
+    AppPath(problem_id): AppPath<i32>,
+    AppQuery(write): AppQuery<TestDataWriteQuery>,
+    AppJson(payload): AppJson<BulkUpdateTestCasesRequest>,
+) -> Result<Json<BulkUpdateTestCasesResponse>, AppError> {
+    validate_bulk_update_test_cases(&payload)?;
+
+    let edit = TestDataEdit::begin(&state.db, problem_id).await?;
+    let txn = edit.db();
+
+    let existing: std::collections::HashSet<i32> = test_case::Entity::find()
+        .filter(test_case::Column::ProblemId.eq(problem_id))
+        .filter(test_case::Column::Id.is_in(payload.test_case_ids.clone()))
+        .select_only()
+        .column(test_case::Column::Id)
+        .into_tuple::<i32>()
+        .all(txn)
+        .await?
+        .into_iter()
+        .collect();
+    let missing: Vec<i32> = payload
+        .test_case_ids
+        .iter()
+        .filter(|id| !existing.contains(id))
+        .copied()
+        .collect();
+    if !missing.is_empty() {
+        return Err(AppError::NotFound(format!(
+            "Test case IDs not found in problem {problem_id}: {missing:?}"
+        )));
+    }
+
+    let mut update = test_case::Entity::update_many()
+        .filter(test_case::Column::ProblemId.eq(problem_id))
+        .filter(test_case::Column::Id.is_in(payload.test_case_ids));
+    if let Some(score) = payload.score {
+        update = update.col_expr(test_case::Column::Score, Expr::value(score));
+    }
+    if let Some(is_sample) = payload.is_sample {
+        update = update.col_expr(test_case::Column::IsSample, Expr::value(is_sample));
+    }
+    let updated = update.exec(txn).await?.rows_affected;
+
+    edit.commit(&ConfigChecker::of(&state), write.on_config_break())
+        .await?;
+
+    tracing::info!(
+        problem_id,
+        updated,
+        user_id = auth_user.user_id,
+        "Bulk updated test cases"
+    );
+
+    Ok(Json(BulkUpdateTestCasesResponse {
+        updated: updated as usize,
     }))
 }
 

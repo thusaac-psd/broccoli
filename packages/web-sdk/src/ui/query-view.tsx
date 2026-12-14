@@ -189,7 +189,11 @@ export function EmptyState({
         className,
       )}
     >
-      {icon}
+      {icon && (
+        <div aria-hidden className="mb-2 flex justify-center">
+          {icon}
+        </div>
+      )}
       {children}
     </div>
   );

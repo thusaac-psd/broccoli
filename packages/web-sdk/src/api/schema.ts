@@ -2986,7 +2986,7 @@ export interface paths {
     };
     /**
      * List problems with pagination and search
-     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
+     * @description Returns a paginated list of problems with optional search and sorting. Requires `problem:create` or `problem:edit` permission. Supports case-insensitive title search, filters by visibility, problem type and checker format, and sorting by `created_at` (default, desc), `updated_at`, or `title`. Problem content is omitted from list results.
      */
     get: operations['listProblems'];
     put?: never;
@@ -3343,7 +3343,11 @@ export interface paths {
     delete: operations['bulkDeleteTestCases'];
     options?: never;
     head?: never;
-    patch?: never;
+    /**
+     * Bulk-edit test cases
+     * @description Sets the score, whether it is a sample, or both on multiple test cases in a single operation. Requires `problem:edit` permission.
+     */
+    patch: operations['bulkUpdateTestCases'];
     trace?: never;
   };
   '/problems/{id}/test-cases/reorder': {
@@ -4600,6 +4604,31 @@ export interface components {
        *     ]
        */
       user_ids: number[];
+    };
+    /**
+     * @description What a bulk edit sets on each of the test cases; a field left out keeps
+     *     each one's own value.
+     */
+    BulkUpdateTestCasesRequest: {
+      /** @example false */
+      is_sample?: boolean | null;
+      /**
+       * Format: int32
+       * @example 10
+       */
+      score?: number | null;
+      /**
+       * @example [
+       *       5,
+       *       7,
+       *       9
+       *     ]
+       */
+      test_case_ids: number[];
+    };
+    BulkUpdateTestCasesResponse: {
+      /** @example 3 */
+      updated: number;
     };
     /** @description Users a bulk action acts on. */
     BulkUsersRequest: {
@@ -7344,11 +7373,12 @@ export interface components {
           by: 'user_ids';
           user_ids: number[];
         }
-      | {
+      | (components['schemas']['RosterFilters'] & {
+          search: string;
+        } & {
           /** @enum {string} */
           by: 'search';
-          search: string;
-        };
+        });
     /** @description A user a batch change reached. */
     ParticipantBatchUser: {
       display_name: string;
@@ -8323,6 +8353,33 @@ export interface components {
      * @enum {string}
      */
     RoleChange: 'add' | 'remove';
+    /**
+     * @description Narrows a contest's roster, each by whether the participant has the
+     *     thing (`true`) or lacks it (`false`); a filter left out narrows nothing.
+     */
+    RosterFilters: {
+      /**
+       * @description They stand disqualified.
+       * @example false
+       */
+      disqualified?: boolean | null;
+      /**
+       * @description The account names its team's members.
+       * @example true
+       */
+      has_members?: boolean | null;
+      /**
+       * @description A seat is set.
+       * @example true
+       */
+      seated?: boolean | null;
+      /**
+       * @description Their own time differs from the contest's: extra time, a late start
+       *     or a pause of theirs.
+       * @example true
+       */
+      time_adjusted?: boolean | null;
+    };
     /**
      * @description The `access` key of a route.
      * @enum {string}
@@ -12790,6 +12847,11 @@ export interface operations {
          * @example running
          */
         phase?: string;
+        /**
+         * @description Only contests of this registered type.
+         * @example my-contest-type
+         */
+        contest_type?: string;
       };
       header?: never;
       path?: never;
@@ -16068,6 +16130,27 @@ export interface operations {
         sort_by?: string;
         /** @example asc */
         sort_order?: string;
+        /**
+         * @description A seat is set (`true`) or not (`false`).
+         * @example true
+         */
+        seated?: boolean;
+        /**
+         * @description Their own time differs from the contest's: extra time, a late start
+         *     or a pause of theirs.
+         * @example true
+         */
+        time_adjusted?: boolean;
+        /**
+         * @description They stand disqualified.
+         * @example false
+         */
+        disqualified?: boolean;
+        /**
+         * @description The account names its team's members.
+         * @example true
+         */
+        has_members?: boolean;
       };
       header?: never;
       path: {
@@ -20429,6 +20512,16 @@ export interface operations {
          * @example false
          */
         is_public?: boolean;
+        /**
+         * @description Only problems of this type, such as `standard`.
+         * @example standard
+         */
+        problem_type?: string;
+        /**
+         * @description Only problems with this checker format, such as `exact`.
+         * @example exact
+         */
+        checker_format?: string;
       };
       header?: never;
       path?: never;
@@ -21885,6 +21978,11 @@ export interface operations {
         per_page?: number;
         /** @example large */
         search?: string;
+        /**
+         * @description Only samples (`true`) or only hidden tests (`false`).
+         * @example true
+         */
+        is_sample?: boolean;
       };
       header?: never;
       path: {
@@ -22051,6 +22149,85 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['BulkDeleteTestCasesResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Problem not found or test case IDs not in problem (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The change would leave stored configs of the problem refused by their plugins, listed in `details.issues`, which `force=true` makes anyway (CONFIG_WOULD_BREAK) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  bulkUpdateTestCases: {
+    parameters: {
+      query?: {
+        /**
+         * @description Make the change even if it leaves stored configs of the problem
+         *     refused by their plugins, which it otherwise refuses with
+         *     `CONFIG_WOULD_BREAK`; the problem's config issues then list them.
+         */
+        force?: boolean;
+      };
+      header?: never;
+      path: {
+        /** @description Problem ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BulkUpdateTestCasesRequest'];
+      };
+    };
+    responses: {
+      /** @description Test cases updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BulkUpdateTestCasesResponse'];
         };
       };
       /** @description Validation error (VALIDATION_ERROR) */

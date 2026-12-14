@@ -22,14 +22,14 @@ scopes = ["contest"]
 
 [config.contest.properties.penalty_minutes]
 type = "integer"
-title = "Penalty Minutes"
+title = "Penalty minutes"
 default = 20
 min = 0
 max = 1440
 
 [config.contest.properties.freeze_minutes]
 type = "integer"
-title = "Scoreboard Freeze (minutes)"
+title = "Scoreboard freeze (minutes)"
 default = 0
 min = 0
 ```

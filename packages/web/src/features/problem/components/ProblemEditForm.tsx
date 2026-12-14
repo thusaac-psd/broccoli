@@ -109,7 +109,7 @@ function ProblemEditor({
   const sectionTitle = useEditorSectionTitles();
   useEffect(onReady, [onReady]);
   return (
-    <div className="space-y-10">
+    <div className="space-y-6">
       <ProblemReadinessPanel problemId={problemId} onFix={onFix} />
 
       <EditorSection id="statement" title={sectionTitle.statement}>
@@ -159,10 +159,10 @@ function EditorSection({
     <section
       id={elementId}
       aria-labelledby={headingId}
-      className="scroll-mt-16 space-y-4 border-t pt-8 first-of-type:border-t-0 first-of-type:pt-0"
+      className="scroll-mt-16 space-y-3 border-t pt-6 first-of-type:border-t-0 first-of-type:pt-0"
     >
       <div className="space-y-1">
-        <h2 id={headingId} className="text-lg font-semibold">
+        <h2 id={headingId} className="text-base font-semibold">
           {title}
         </h2>
         {description && (

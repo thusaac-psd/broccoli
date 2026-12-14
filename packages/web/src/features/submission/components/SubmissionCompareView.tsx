@@ -16,6 +16,7 @@ import {
 } from '@broccoli/web-sdk/submission';
 import { useTheme } from '@broccoli/web-sdk/theme';
 import {
+  type BackTarget,
   Badge,
   Button,
   Popover,
@@ -29,7 +30,6 @@ import {
 import { cn, formatKibibytes } from '@broccoli/web-sdk/utils';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowLeftRight,
   ArrowUp,
   ChevronLeft,
@@ -42,10 +42,18 @@ import {
   Plus,
   Rows2,
 } from 'lucide-react';
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  type ReactNode,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 
 import { lazyImpl } from '@/components/lazy-impl';
+import { PageLayout } from '@/components/PageLayout';
 import { Unauthorized } from '@/components/Unauthorized';
 import {
   attemptNumbers,
@@ -82,60 +90,67 @@ export function SubmissionCompareView({ contestId }: { contestId?: number }) {
   const { t } = useTranslation();
   const { user, isLoading } = useAuth();
   const [searchParams] = useSearchParams();
+  const back = useCompareBack(contestId);
   const a = parseSubmissionId(searchParams.get('a'));
   const b = parseSubmissionId(searchParams.get('b'));
 
+  let content: ReactNode;
   if (isLoading) {
-    return (
+    content = (
       <div className="flex justify-center py-20">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
     );
+  } else if (!user || !isStaff(user.permissions)) {
+    content = <Unauthorized />;
+  } else if (a === null) {
+    content = (
+      <p className="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
+        {t('submissionCompare.missing')}
+      </p>
+    );
+  } else if (b === null || b === a) {
+    content = <PickSecond id={a} contestId={contestId} />;
+  } else {
+    content = (
+      <ComparePair key={`${a}-${b}`} a={a} b={b} contestId={contestId} />
+    );
   }
-  if (!user || !isStaff(user.permissions)) return <Unauthorized />;
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      {(a === null || b === null || b === a) && (
-        <BackLink contestId={contestId} />
-      )}
-      {a === null ? (
-        <p className="rounded-lg border px-4 py-10 text-center text-sm text-muted-foreground">
-          {t('submissionCompare.missing')}
-        </p>
-      ) : b === null || b === a ? (
-        <PickSecond id={a} contestId={contestId} />
-      ) : (
-        <ComparePair key={`${a}-${b}`} a={a} b={b} contestId={contestId} />
-      )}
-    </div>
+    <PageLayout
+      pageId="submission-compare"
+      title={t('submissionCompare.title')}
+      back={back}
+    >
+      <div className="flex min-w-0 flex-col gap-3">{content}</div>
+    </PageLayout>
   );
 }
 
-function BackLink({ contestId }: { contestId?: number }) {
+/** Back to wherever the comparison was opened from, when that is in this
+ * tab's history, else to the submissions list. */
+function useCompareBack(contestId?: number): BackTarget {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const fallback = contestId
     ? `/contests/${contestId}/submissions`
     : '/admin/submissions';
-  return (
-    <Link
-      to={fallback}
-      onClick={(event) => {
-        // Back to wherever the comparison was opened from, when that is in
-        // this tab's history.
-        if (location.key !== 'default' && event.button === 0) {
-          event.preventDefault();
-          void navigate(-1);
-        }
-      }}
-      className="inline-flex w-fit items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-    >
-      <ArrowLeft className="h-4 w-4" />
-      {t('submissionCompare.back')}
-    </Link>
-  );
+  return {
+    label: t('submissionCompare.back'),
+    link: (
+      <Link
+        to={fallback}
+        onClick={(event) => {
+          if (location.key !== 'default' && event.button === 0) {
+            event.preventDefault();
+            void navigate(-1);
+          }
+        }}
+      />
+    ),
+  };
 }
 
 /** Only one id given: show it and pick the other. */
@@ -309,46 +324,41 @@ function ComparePair({
 
   return (
     <>
-      <div className="flex items-center justify-between gap-3">
-        <BackLink contestId={contestId} />
-        {sameAttempts && (older || newer || numbers) && (
-          <div className="flex items-center gap-0.5">
-            <IconButton
-              label={t('submissionCompare.stepOlder')}
-              disabled={!older}
-              onClick={() => older && go(older[0], older[1])}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </IconButton>
-            {numbers && (
-              <WithTooltip
-                content={t('submissionCompare.attemptPair', numbers)}
+      {sameAttempts && (older || newer || numbers) && (
+        <div className="flex items-center justify-end gap-0.5">
+          <IconButton
+            label={t('submissionCompare.stepOlder')}
+            disabled={!older}
+            onClick={() => older && go(older[0], older[1])}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </IconButton>
+          {numbers && (
+            <WithTooltip content={t('submissionCompare.attemptPair', numbers)}>
+              <span
+                tabIndex={0}
+                aria-label={t('submissionCompare.attemptPair', numbers)}
+                className="rounded-sm px-1 text-xs tabular-nums text-muted-foreground"
               >
-                <span
-                  tabIndex={0}
-                  aria-label={t('submissionCompare.attemptPair', numbers)}
-                  className="rounded-sm px-1 text-xs tabular-nums text-muted-foreground"
-                >
-                  {t('submissionCompare.attemptPairShort', {
-                    pair:
-                      numbers.right === numbers.left + 1
-                        ? `${numbers.left}–${numbers.right}`
-                        : `${numbers.left}, ${numbers.right}`,
-                    total: numbers.total,
-                  })}
-                </span>
-              </WithTooltip>
-            )}
-            <IconButton
-              label={t('submissionCompare.stepNewer')}
-              disabled={!newer}
-              onClick={() => newer && go(newer[0], newer[1])}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </IconButton>
-          </div>
-        )}
-      </div>
+                {t('submissionCompare.attemptPairShort', {
+                  pair:
+                    numbers.right === numbers.left + 1
+                      ? `${numbers.left}–${numbers.right}`
+                      : `${numbers.left}, ${numbers.right}`,
+                  total: numbers.total,
+                })}
+              </span>
+            </WithTooltip>
+          )}
+          <IconButton
+            label={t('submissionCompare.stepNewer')}
+            disabled={!newer}
+            onClick={() => newer && go(newer[0], newer[1])}
+          >
+            <ChevronRight className="h-4 w-4" />
+          </IconButton>
+        </div>
+      )}
       <div className="grid gap-3 md:grid-cols-2">
         <SideHeader
           side="left"

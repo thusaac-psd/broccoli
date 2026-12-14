@@ -94,7 +94,7 @@ export function LogsPanel({ servers }: { servers: ServerReadiness[] }) {
   const { user } = useAuth();
   if (!user?.permissions.includes(SYSTEM_ADMIN)) {
     return (
-      <EmptyState icon={<Lock className="mx-auto mb-2 h-6 w-6" aria-hidden />}>
+      <EmptyState icon={<Lock className="h-6 w-6" aria-hidden />}>
         {t('ops.logs.noPermission')}
       </EmptyState>
     );
@@ -189,9 +189,7 @@ function Logs({ servers }: { servers: ServerReadiness[] }) {
       {node ? (
         <NodeLog node={node} level={level} q={q} following={following} />
       ) : (
-        <EmptyState
-          icon={<ScrollText className="mx-auto mb-2 h-6 w-6" aria-hidden />}
-        >
+        <EmptyState icon={<ScrollText className="h-6 w-6" aria-hidden />}>
           {t('ops.logs.empty')}
         </EmptyState>
       )}

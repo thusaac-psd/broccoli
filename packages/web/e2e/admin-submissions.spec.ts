@@ -56,11 +56,13 @@ test('all submissions filter by contest, problem and user by name, and a bulk re
     page.getByRole('button', { name: 'Problem: Matrix' }),
   ).toBeVisible();
 
-  await page.getByRole('button', { name: 'Rejudge', exact: true }).click();
   await page
-    .getByRole('button', { name: 'Select matched', exact: true })
+    .getByRole('checkbox', { name: 'Toggle selection for submission #2' })
     .click();
-  await page.getByRole('button', { name: 'Bulk rejudge' }).click();
+  await page
+    .getByRole('region', { name: 'Selection' })
+    .getByRole('button', { name: 'Rejudge', exact: true })
+    .click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toContainText('Rejudge 1 submission?');
   await expect(dialog).toContainText('replaces the current one');

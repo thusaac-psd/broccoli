@@ -63,39 +63,39 @@ scopes = ["plugin"]
 
 [config.testlib.properties.cpp]
 type = "object"
-title = "C++ Checker Compiler"
+title = "C++ checker compiler"
 description = "Compiler settings for C++ testlib checkers"
 
 [config.testlib.properties.cpp.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/g++"
 
 [config.testlib.properties.cpp.properties.flags]
 type = "array"
-title = "Compiler Flags"
+title = "Compiler flags"
 default = ["-O2", "-std=c++17"]
 items = { type = "string" }
 
 [config.testlib.properties.c]
 type = "object"
-title = "C Checker Compiler"
+title = "C checker compiler"
 description = "Compiler settings for C testlib checkers"
 
 [config.testlib.properties.c.properties.compiler]
 type = "string"
-title = "Compiler Path"
+title = "Compiler path"
 default = "/usr/bin/gcc"
 
 [config.testlib.properties.c.properties.flags]
 type = "array"
-title = "Compiler Flags"
+title = "Compiler flags"
 default = ["-O2", "-std=c11"]
 items = { type = "string" }
 
 [config.testlib.properties.compile_time_limit_s]
 type = "number"
-title = "Compile Time Limit"
+title = "Compile time limit"
 description = "Maximum compilation time in seconds"
 default = 10.0
 min = 0.0
@@ -105,7 +105,7 @@ unit = "s"
 
 [config.testlib.properties.compile_memory_limit_kb]
 type = "integer"
-title = "Compile Memory Limit"
+title = "Compile memory limit"
 description = "Maximum compilation memory in KB"
 default = 524288
 min = 0
@@ -114,7 +114,7 @@ unit = "KB"
 
 [config.testlib.properties.run_time_limit_s]
 type = "number"
-title = "Run Time Limit"
+title = "Run time limit"
 description = "Maximum checker run time in seconds"
 default = 20.0
 min = 0.0
@@ -124,7 +124,7 @@ unit = "s"
 
 [config.testlib.properties.run_memory_limit_kb]
 type = "integer"
-title = "Run Memory Limit"
+title = "Run memory limit"
 description = "Maximum checker run memory in KB"
 default = 1048576
 min = 0
@@ -139,14 +139,14 @@ scopes = ["problem"]
 
 [config.checker.properties.abs_tol]
 type = "number"
-title = "Absolute Tolerance"
+title = "Absolute tolerance"
 description = "Largest absolute difference accepted between a number in the output and the answer."
 default = 1e-9
 min = 0.0
 
 [config.checker.properties.rel_tol]
 type = "number"
-title = "Relative Tolerance"
+title = "Relative tolerance"
 description = "Largest difference accepted relative to the larger of the two numbers."
 default = 1e-6
 min = 0.0

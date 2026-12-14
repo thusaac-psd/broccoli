@@ -66,14 +66,9 @@ export default function ContestOverviewPage() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-[1fr_20rem]">
         <div className="min-w-0 space-y-4">
           <PluginOutageNotice outage={contest?.plugin_outage} />
-          {!assistsOnly && (
-            <>
-              <ContestProblemsCard contestId={id} />
-              <ContestAttachmentsCard contestId={id} />
-            </>
-          )}
+          {!assistsOnly && <ContestProblemsCard contestId={id} />}
         </div>
-        <div className="space-y-4 md:sticky md:top-6 h-fit">
+        <div className="h-fit space-y-4">
           <ContestCountdown />
           {enrollState.canShowEnrollCard && (
             <ContestEnrollCard
@@ -91,6 +86,7 @@ export default function ContestOverviewPage() {
             />
           )}
           <ContestAdminActions />
+          {!assistsOnly && <ContestAttachmentsCard contestId={id} />}
         </div>
       </div>
     </PageLayout>
