@@ -1,9 +1,9 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, Label } from '@broccoli/web-sdk/ui';
 import { X } from 'lucide-react';
-import { type RefObject, useId, useState } from 'react';
+import { type ReactNode, type RefObject, useId, useState } from 'react';
 
-import type { BoardFeed, Shot } from '../feed/types.ts';
+import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { BOARD_ROWS } from '../scenes/Board.tsx';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
@@ -12,6 +12,8 @@ import { findTeams } from './model.ts';
 /** The scenes in the order the console offers them; the digit keys follow it. */
 export const CONSOLE_SCENES: readonly Scene[] = [
   'board',
+  'team',
+  'stats',
   'first-solve',
   'lower-third',
   'paused',
@@ -22,6 +24,8 @@ export const CONSOLE_SCENES: readonly Scene[] = [
 /** Scenes that carry the bottom bar, and with it a notice. */
 const WITH_NOTICE: readonly Scene[] = [
   'board',
+  'team',
+  'stats',
   'first-solve',
   'lower-third',
   'paused',
@@ -93,6 +97,22 @@ export function Composer({ draft, onChange, board, searchRef }: Props) {
           set={set}
           board={board}
           searchRef={searchRef}
+        />
+      ) : null}
+      {scene === 'team' ? (
+        <TeamFields
+          params={params}
+          set={set}
+          board={board}
+          searchRef={searchRef}
+        />
+      ) : null}
+      {scene === 'stats' ? (
+        <ProblemPicker
+          board={board}
+          chosen={typeof params.problem === 'string' ? params.problem : null}
+          onChoose={(problem) => set({ problem })}
+          optional
         />
       ) : null}
       {scene === 'first-solve' ? (
@@ -188,10 +208,7 @@ function BoardFields({
   searchRef: RefObject<HTMLInputElement | null>;
 }) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
-  const id = useId();
   const rows = board?.rows ?? [];
-  const found = findTeams(rows, query);
   const focused =
     typeof params.around === 'number'
       ? rows.find((row) => row.user_id === params.around)
@@ -199,11 +216,127 @@ function BoardFields({
   const page = typeof params.page === 'number' ? params.page : 0;
 
   return (
+    <TeamSearch
+      label={t('studio.console.field.team')}
+      rows={rows}
+      searchRef={searchRef}
+      onPick={(row) => set({ around: row.user_id, page: undefined })}
+      chosen={focused}
+      chosenLabel={t('studio.console.field.focusOn')}
+      clearLabel={t('studio.console.field.focusClear')}
+      onClear={() => set({ around: undefined })}
+    >
+      <div className="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={focused !== undefined || page === 0}
+          onClick={() => set({ page: page - 1 || undefined })}
+        >
+          {t('studio.console.field.pagePrev')}
+        </Button>
+        <span className="min-w-16 text-center text-sm tabular-nums">
+          {focused
+            ? t('studio.console.field.pageFocused')
+            : t('studio.console.field.page', { page: page + 1 })}
+        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={
+            focused !== undefined || (page + 1) * BOARD_ROWS >= rows.length
+          }
+          onClick={() => set({ page: page + 1 })}
+        >
+          {t('studio.console.field.pageNext')}
+        </Button>
+      </div>
+    </TeamSearch>
+  );
+}
+
+function TeamFields({
+  params,
+  set,
+  board,
+  searchRef,
+}: {
+  params: Record<string, unknown>;
+  set: Set;
+  board: BoardFeed | null;
+  searchRef: RefObject<HTMLInputElement | null>;
+}) {
+  const { t } = useTranslation();
+  const rows = board?.rows ?? [];
+  const chosen =
+    typeof params.team === 'number'
+      ? rows.find((row) => row.user_id === params.team)
+      : undefined;
+  return (
+    <div className="flex flex-col gap-2">
+      <TeamSearch
+        label={t('studio.console.field.cardTeam')}
+        rows={rows}
+        searchRef={searchRef}
+        onPick={(row) => set({ team: row.user_id })}
+        chosen={chosen}
+        chosenLabel={t('studio.console.field.cardOn')}
+        clearLabel={t('studio.console.field.cardClear')}
+        onClear={() => set({ team: undefined })}
+      />
+      {chosen === undefined ? (
+        <p className="text-sm text-amber-600 dark:text-amber-400">
+          {typeof params.team === 'number'
+            ? t('studio.console.field.cardGone')
+            : t('studio.console.field.cardNone')}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Finds a team on the public board by name, school, username or member,
+ * and shows the one chosen.
+ */
+function TeamSearch({
+  label,
+  rows,
+  searchRef,
+  onPick,
+  chosen,
+  chosenLabel,
+  clearLabel,
+  onClear,
+  children,
+}: {
+  label: string;
+  rows: BoardRow[];
+  searchRef: RefObject<HTMLInputElement | null>;
+  onPick: (row: BoardRow) => void;
+  chosen: BoardRow | undefined;
+  chosenLabel: string;
+  clearLabel: string;
+  onClear: () => void;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState('');
+  const id = useId();
+  const found = findTeams(rows, query);
+  const pick = (row: BoardRow) => {
+    onPick(row);
+    setQuery('');
+  };
+
+  return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <Label htmlFor={id} className="text-xs">
-            {t('studio.console.field.team')}
+            {label}
             <kbd className="ml-1.5 rounded border px-1 font-mono text-2xs text-muted-foreground">
               /
             </kbd>
@@ -215,41 +348,12 @@ function BoardFields({
             placeholder={t('studio.console.field.teamHint')}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && found[0]) {
-                set({ around: found[0].user_id, page: undefined });
-                setQuery('');
-              }
+              if (event.key === 'Enter' && found[0]) pick(found[0]);
               if (event.key === 'Escape') setQuery('');
             }}
           />
         </div>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={focused !== undefined || page === 0}
-            onClick={() => set({ page: page - 1 || undefined })}
-          >
-            {t('studio.console.field.pagePrev')}
-          </Button>
-          <span className="min-w-16 text-center text-sm tabular-nums">
-            {focused
-              ? t('studio.console.field.pageFocused')
-              : t('studio.console.field.page', { page: page + 1 })}
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={
-              focused !== undefined || (page + 1) * BOARD_ROWS >= rows.length
-            }
-            onClick={() => set({ page: page + 1 })}
-          >
-            {t('studio.console.field.pageNext')}
-          </Button>
-        </div>
+        {children}
       </div>
       {found.length > 0 ? (
         <ul
@@ -261,35 +365,35 @@ function BoardFields({
               <button
                 type="button"
                 className="flex w-full items-center gap-3 px-3 py-1.5 text-left text-sm hover:bg-accent"
-                onClick={() => {
-                  set({ around: row.user_id, page: undefined });
-                  setQuery('');
-                }}
+                onClick={() => pick(row)}
               >
                 <span className="w-8 shrink-0 text-right tabular-nums text-muted-foreground">
                   {row.rank ?? '–'}
                 </span>
                 <span className="truncate font-medium">{row.display_name}</span>
                 <span className="truncate text-xs text-muted-foreground">
-                  {row.username}
+                  {row.organization ?? row.username}
                 </span>
               </button>
             </li>
           ))}
         </ul>
       ) : null}
-      {focused ? (
+      {chosen ? (
         <div className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">
-            {t('studio.console.field.focusOn')}
-          </span>
-          <span className="font-medium">{focused.display_name}</span>
+          <span className="text-muted-foreground">{chosenLabel}</span>
+          <span className="font-medium">{chosen.display_name}</span>
+          {chosen.organization ? (
+            <span className="truncate text-muted-foreground">
+              {chosen.organization}
+            </span>
+          ) : null}
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            aria-label={t('studio.console.field.focusClear')}
-            onClick={() => set({ around: undefined })}
+            aria-label={clearLabel}
+            onClick={onClear}
           >
             <X />
           </Button>
@@ -309,52 +413,16 @@ function FirstSolveFields({
   board: BoardFeed | null;
 }) {
   const { t } = useTranslation();
-  if (!board || board.problems.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t('studio.console.field.noProblems')}
-      </p>
-    );
-  }
   const chosen = typeof params.problem === 'string' ? params.problem : null;
-  const solve = chosen ? firstSolveOf(board, chosen) : null;
+  const solve = board && chosen ? firstSolveOf(board, chosen) : null;
   return (
     <div className="flex flex-col gap-2">
-      <div
-        className="flex flex-wrap gap-1.5"
-        role="radiogroup"
-        aria-label={t('studio.console.field.problem')}
-      >
-        {board.problems.map((problem) => {
-          const solved = firstSolveOf(board, problem.label) !== null;
-          return (
-            <button
-              key={problem.id}
-              type="button"
-              role="radio"
-              aria-checked={chosen === problem.label}
-              onClick={() => set({ problem: problem.label })}
-              className={
-                'min-w-9 rounded-md border px-2 py-1 text-sm font-semibold tabular-nums ' +
-                (chosen === problem.label
-                  ? 'border-emerald-600 bg-emerald-600/10'
-                  : solved
-                    ? 'hover:bg-accent'
-                    : 'text-muted-foreground hover:bg-accent')
-              }
-            >
-              {problem.label}
-              {solved ? (
-                <span
-                  className="ml-1 inline-block size-1.5 rounded-full bg-emerald-600 align-middle"
-                  aria-hidden
-                />
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-      {chosen ? (
+      <ProblemPicker
+        board={board}
+        chosen={chosen}
+        onChoose={(problem) => set({ problem })}
+      />
+      {board && chosen ? (
         <p className="text-sm">
           {solve ? (
             t('studio.console.field.firstSolveBy', {
@@ -367,6 +435,72 @@ function FirstSolveFields({
           )}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The board's problems, a dot on each solved on the public board. An
+ * `optional` choice clears when it is pressed again.
+ */
+function ProblemPicker({
+  board,
+  chosen,
+  onChoose,
+  optional = false,
+}: {
+  board: BoardFeed | null;
+  chosen: string | null;
+  onChoose: (label: string | undefined) => void;
+  optional?: boolean;
+}) {
+  const { t } = useTranslation();
+  if (!board || board.problems.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t('studio.console.field.noProblems')}
+      </p>
+    );
+  }
+  return (
+    <div
+      className="flex flex-wrap gap-1.5"
+      role="radiogroup"
+      aria-label={
+        optional
+          ? t('studio.console.field.problemMark')
+          : t('studio.console.field.problem')
+      }
+    >
+      {board.problems.map((problem) => {
+        const solved = firstSolveOf(board, problem.label) !== null;
+        const on = chosen === problem.label;
+        return (
+          <button
+            key={problem.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChoose(optional && on ? undefined : problem.label)}
+            className={
+              'min-w-9 rounded-md border px-2 py-1 text-sm font-semibold tabular-nums ' +
+              (on
+                ? 'border-emerald-600 bg-emerald-600/10'
+                : solved
+                  ? 'hover:bg-accent'
+                  : 'text-muted-foreground hover:bg-accent')
+            }
+          >
+            {problem.label}
+            {solved ? (
+              <span
+                className="ml-1 inline-block size-1.5 rounded-full bg-emerald-600 align-middle"
+                aria-hidden
+              />
+            ) : null}
+          </button>
+        );
+      })}
     </div>
   );
 }

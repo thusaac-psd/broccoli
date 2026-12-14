@@ -4,6 +4,7 @@ import { sleep } from '@broccoli/web-sdk/utils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Coalescer } from './coalesce.ts';
+import { PictureCache, pictureHashes } from './pictures.ts';
 import type { BoardFeed, RunFeed, ScreenContest, Show } from './types.ts';
 
 /** The header a broadcast key rides. */
@@ -13,6 +14,14 @@ const KEY_HEADER = 'X-Broadcast-Key';
 const POLL_MS = { show: 1_000, board: 2_000, runs: 2_000, contest: 15_000 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
+
+/** How long arrivals gather before a screen redraws with them. */
+const PICTURE_DRAW_MS = 150;
+
+/** A team picture's object URL by its content hash, once it has loaded. */
+export type Pictures = (hash: string | null | undefined) => string | null;
+
+const NO_PICTURES: Pictures = () => null;
 
 /** What one read last did. */
 export interface Source<T> {
@@ -35,6 +44,8 @@ export interface ScreenFeed {
   board: Source<BoardFeed>;
   runs: Source<RunFeed>;
   live: LiveState;
+  /** The board's team pictures, fetched with the key. */
+  pictures: Pictures;
 }
 
 const empty = <T>(): Source<T> => ({
@@ -58,15 +69,18 @@ class ReadFailed {
  * `key`: the contest, the show, and the contest plugin's board and run
  * feeds. Each read is refetched when the live stream says it changed, at
  * most one in flight and one queued (`Coalescer`), and polled while the
- * stream is down. A failed read keeps the last good answer.
+ * stream is down. A failed read keeps the last good answer. With
+ * `withPictures`, it also loads every team picture the board names (a page
+ * that draws no scene leaves it off).
  */
 export function useScreenFeed(
   contestId: number,
   key: string | null,
+  { withPictures = true }: { withPictures?: boolean } = {},
 ): ScreenFeed {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
-  const [feed, setFeed] = useState<ScreenFeed>(() => ({
+  const [feed, setFeed] = useState<Omit<ScreenFeed, 'pictures'>>(() => ({
     contest: empty(),
     show: empty(),
     board: empty(),
@@ -82,10 +96,59 @@ export function useScreenFeed(
       (url: string, init: RequestInit = {}) => {
         const headers = new Headers(init.headers);
         if (key) headers.set(KEY_HEADER, key);
-        return apiFetch(url, { ...init, headers, cache: 'no-store' });
+        return apiFetch(url, {
+          ...init,
+          headers,
+          cache: init.cache ?? 'no-store',
+        });
       },
     [apiFetch, key],
   );
+
+  // Team pictures: an image address cannot carry the key, so each picture
+  // is fetched with it and drawn from an object URL. A hash names its bytes
+  // for good, so the browser's cache may answer, and a renewed key keeps
+  // the pictures loaded with the old one.
+  const fetchRef = useRef(keyedFetch);
+  fetchRef.current = keyedFetch;
+  const [cache, setCache] = useState<PictureCache | null>(null);
+  // A new lookup each time pictures arrive, so the screen redraws with them.
+  const [pictures, setPictures] = useState<Pictures>(() => NO_PICTURES);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = new PictureCache({
+      load: async (hash) => {
+        const response = await fetchRef.current(
+          `${base}/contests/${contestId}/team-images/${hash}`,
+          { cache: 'default' },
+        );
+        if (!response.ok) throw new ReadFailed(response.status);
+        return response.blob();
+      },
+      toUrl: (blob) => URL.createObjectURL(blob),
+      revoke: (url) => URL.revokeObjectURL(url),
+      onChange: () => {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          setPictures(
+            () => (hash: string | null | undefined) => next.url(hash),
+          );
+        }, PICTURE_DRAW_MS);
+      },
+    });
+    setCache(next);
+    setPictures(() => NO_PICTURES);
+    return () => {
+      clearTimeout(timer);
+      next.close();
+    };
+  }, [base, contestId]);
+  const boardRows = feed.board.data?.rows;
+  useEffect(() => {
+    if (withPictures && cache && boardRows) {
+      cache.want(pictureHashes(boardRows));
+    }
+  }, [withPictures, cache, boardRows]);
 
   useEffect(() => {
     const urls: Record<Name, string | null> = {
@@ -183,7 +246,7 @@ export function useScreenFeed(
     };
   }, [base, contestId, contestType, keyedFetch]);
 
-  return feed;
+  return useMemo(() => ({ ...feed, pictures }), [feed, pictures]);
 }
 
 /**

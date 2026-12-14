@@ -90,17 +90,21 @@ export function tally(
 const fold = (text: string) => text.normalize('NFKC').toLowerCase();
 
 /**
- * The board rows a search finds, best first: by name, username or a
- * member's name; a match at the start of a name before one inside it.
+ * The board rows a search finds, best first: by name, username, short
+ * name, school or a member's name; a match at the start of a name before one inside it.
  */
 export function findTeams(rows: BoardRow[], query: string, max = 8) {
   const q = fold(query.trim());
   if (!q) return [];
   const scored: { row: BoardRow; score: number }[] = [];
   for (const row of rows) {
-    const names = [row.display_name, row.username, ...(row.members ?? [])].map(
-      fold,
-    );
+    const names = [
+      row.display_name,
+      row.username,
+      row.short_name ?? '',
+      row.organization ?? '',
+      ...(row.members ?? []),
+    ].map(fold);
     let score = -1;
     for (const name of names) {
       if (name.startsWith(q)) score = Math.max(score, 2);

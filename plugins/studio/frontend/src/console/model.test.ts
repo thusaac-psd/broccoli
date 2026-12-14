@@ -108,6 +108,23 @@ test('a team search matches names, usernames and members, starts of names first'
   assert.deepEqual(findTeams(rows, '  '), []);
 });
 
+test('a team search matches a school and a short name', () => {
+  const rows = [
+    { ...row(1, 'Nuggets', 2), organization: '清华大学', short_name: 'THU1' },
+    { ...row(2, 'Fries', 1), organization: '清华大学' },
+    row(3, 'Thunder', 3),
+  ];
+  // Teams of one school come by rank.
+  assert.deepEqual(
+    findTeams(rows, '清华').map((r) => r.user_id),
+    [2, 1],
+  );
+  assert.deepEqual(
+    findTeams(rows, 'thu1').map((r) => r.user_id),
+    [1],
+  );
+});
+
 test('shots compare by what they draw, empty fields left out', () => {
   assert.ok(
     sameShot(

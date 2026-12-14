@@ -1,7 +1,9 @@
 // A finals board as the overlays' browser checks see it: 200 teams and 13
 // problems in the contest-neutral feed shapes, with the long names a real
 // board has, so every scene is checked against them.
-import { CONTEST_TYPE, NOW } from '../../../../packages/web/e2e/api';
+import { crc32, deflateSync } from 'node:zlib';
+
+import { CONTEST_TYPE, NOW, type Page } from '../../../../packages/web/e2e/api';
 
 export const FEED = `/p/${CONTEST_TYPE}/api/plugins/${CONTEST_TYPE}/contests/1`;
 export const SHOW = '/p/studio/api/plugins/studio/contests/1/show';
@@ -21,6 +23,21 @@ const NAMES = [
   '小绿瓶',
   '你说得对但是',
 ];
+
+const SCHOOLS = [
+  '清华大学',
+  '北京大学',
+  '上海交通大学',
+  'Zhejiang University',
+  '中国科学技术大学',
+  'Harbin Institute of Technology',
+];
+const MEMBERS = ['李华', 'Wang Fang', '张伟', 'Chen Jie', '刘洋', 'Zhao Lei'];
+
+/** The content hash a mocked board names for team `i`'s school logo. */
+export const logoHash = (i: number) => `logo${i % SCHOOLS.length}`;
+/** The content hash of team `i`'s photo: the first twelve teams have one. */
+export const photoHash = (i: number) => (i < 12 ? `photo${i}` : undefined);
 
 /** A number from `seed`, the same on every run. */
 const pick = (seed: number, n: number) => ((seed * 2654435761) >>> 0) % n;
@@ -68,6 +85,10 @@ export function board(heldBack: boolean) {
       username: `team${String(i + 1).padStart(3, '0')}`,
       display_name:
         i < NAMES.length ? NAMES[i] : `第 ${i + 1} 队 · Team ${i + 1}`,
+      organization: SCHOOLS[i % SCHOOLS.length],
+      members: [0, 1, 2].map((k) => MEMBERS[(i + k * 2) % MEMBERS.length]!),
+      logo_hash: logoHash(i),
+      photo_hash: photoHash(i),
       solved,
       penalty_minutes: solved ? 600 + i * 37 + pick(i, 90) : 0,
       cells,
@@ -134,4 +155,90 @@ export function show(
     held: false,
     changed_at_ms: NOW,
   };
+}
+
+/**
+ * A PNG of `width`×`height` whose pixel at (x, y) is `paint(x, y)`, so a
+ * check serves pictures without files in the repo.
+ */
+export function png(
+  width: number,
+  height: number,
+  paint: (x: number, y: number) => [number, number, number],
+): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, 'ascii');
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // bit depth
+  header[9] = 2; // truecolour
+  const raw = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * (width * 3 + 1);
+    for (let x = 0; x < width; x++) {
+      const [r, g, b] = paint(x, y);
+      raw[row + 1 + x * 3] = r;
+      raw[row + 2 + x * 3] = g;
+      raw[row + 3 + x * 3] = b;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** A school seal: a coloured ring on white. */
+export const LOGO = png(128, 128, (x, y) => {
+  const d = Math.hypot(x - 63.5, y - 63.5);
+  if (d > 60) return [255, 255, 255];
+  if (d > 50) return [102, 8, 116];
+  if (d > 44) return [255, 255, 255];
+  return d > 20 ? [148, 70, 160] : [255, 255, 255];
+});
+
+/** A team photo: a wall, three figures and a desk, in flat tones. */
+export const PHOTO = png(320, 180, (x, y) => {
+  if (y > 140) return [92, 72, 58];
+  for (const cx of [100, 160, 220]) {
+    if (Math.hypot(x - cx, y - 70) < 16) return [222, 190, 160];
+    if (Math.abs(x - cx) < 26 && y > 88) return [40, 60, 98];
+  }
+  return [196, 204, 212];
+});
+
+/**
+ * Serves the board's team pictures to reads that carry `key`, refusing the
+ * rest as the server does, and records each read's hash. `fail` names
+ * hashes that answer 503.
+ */
+export async function servePictures(
+  page: Page,
+  key: string,
+  fail: Set<string> = new Set(),
+) {
+  const reads: { hash: string; keyed: boolean }[] = [];
+  await page.route(/\/api\/v1\/contests\/1\/team-images\/[^/]+$/, (route) => {
+    const request = route.request();
+    const hash = new URL(request.url()).pathname.split('/').pop()!;
+    const keyed = request.headers()['x-broadcast-key'] === key;
+    reads.push({ hash, keyed });
+    if (!keyed) return route.fulfill({ status: 403, json: {} });
+    if (fail.has(hash)) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({
+      body: hash.startsWith('photo') ? PHOTO : LOGO,
+      contentType: 'image/png',
+      headers: { 'cache-control': 'private, max-age=31536000, immutable' },
+    });
+  });
+  return reads;
 }
