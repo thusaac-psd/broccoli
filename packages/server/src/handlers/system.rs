@@ -370,6 +370,7 @@ pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResp
     let intake = state.worker_slots.intake();
     let client_issues = crate::services::client_issues::recent(&state.db).await?;
     let questions = crate::services::waiting_questions::read(&state.db, state.clock.now()).await?;
+    let on_air = crate::services::broadcast_watch::read(&state.db, state.clock.now()).await?;
 
     let alerts = crate::services::ops_alerts::assess(&crate::services::ops_alerts::Inputs {
         queue_unreachable: queue_state == QueueState::Unreachable,
@@ -391,6 +392,7 @@ pub(crate) async fn read_overview(state: &AppState) -> Result<SystemOverviewResp
         open_reports: count(client_issues.open_reports),
         newest_report_at: client_issues.newest_report_at,
         questions,
+        on_air,
     });
 
     Ok(SystemOverviewResponse {

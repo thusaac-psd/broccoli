@@ -153,6 +153,7 @@ fn system_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::system::list_workers))
         .routes(routes!(handlers::system::list_fleet))
         .routes(routes!(handlers::system::list_queues))
+        .routes(routes!(handlers::contest::list_watched_broadcast_sources))
         .routes(routes!(handlers::system::system_overview))
         .routes(routes!(handlers::system::place_judging_hold))
         .routes(routes!(handlers::system::release_judging_hold))

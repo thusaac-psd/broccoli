@@ -181,3 +181,147 @@ async fn only_a_key_of_the_contest_reports_and_only_organizers_read() {
     let res = app.get_with_token(&sources(contest), &admin).await;
     assert_eq!(res.body["sources"], json!([]), "{}", res.text);
 }
+
+/// The broadcast alert of `kind` in the caller's alerts, if raised.
+async fn alert(app: &TestApp, token: &str, kind: &str) -> Option<Value> {
+    let res = app.get_with_token("/api/v1/alerts", token).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    res.body["alerts"]
+        .as_array()
+        .expect("alerts")
+        .iter()
+        .find(|a| a["kind"] == kind)
+        .cloned()
+}
+
+/// Ages every source of `contest` by `secs` seconds of silence.
+async fn silence(app: &TestApp, contest: i32, secs: u32) {
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE broadcast_source SET last_seen_at = last_seen_at - interval '{secs} seconds' \
+             WHERE contest_id = {contest}"
+        ))
+        .await
+        .unwrap();
+}
+
+/// An on-air source that stops reporting, or lags far behind, alerts the
+/// operators until it recovers or is forgotten; other kinds of source and
+/// contests far from their start never do.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_on_air_source_in_trouble_alerts_until_it_recovers_or_is_forgotten() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bw_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let beat = |source: &str, kind: &str, age: i64| json!({ "source": source, "kind": kind, "showing": "board", "data_age_ms": age });
+
+    for (source, kind) in [("program@obs", "overlay"), ("check@laptop", "check")] {
+        let res = report(&app, contest, Some(&key), &beat(source, kind, 0)).await;
+        assert_eq!(res.status, 204, "{}", res.text);
+    }
+    assert_eq!(alert(&app, &admin, "broadcast_silent").await, None);
+
+    // Silent past the director's 10 seconds but not the alert's 30: quiet.
+    silence(&app, contest, 20).await;
+    assert_eq!(alert(&app, &admin, "broadcast_silent").await, None);
+    // Past 30: only the overlay counts, not the check page.
+    silence(&app, contest, 11).await;
+    let silent = alert(&app, &admin, "broadcast_silent")
+        .await
+        .expect("silent");
+    assert_eq!(silent["severity"], "critical");
+    assert_eq!(silent["count"], 1);
+    assert_eq!(silent["contest_id"], contest);
+
+    // Reporting again clears it.
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &beat("program@obs", "overlay", 0),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert_eq!(alert(&app, &admin, "broadcast_silent").await, None);
+
+    // Behind for a moment is the director's to see; data 15 s old alerts.
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &beat("program@obs", "overlay", 5_000),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert_eq!(alert(&app, &admin, "broadcast_behind").await, None);
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &beat("program@obs", "overlay", 15_000),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    let behind = alert(&app, &admin, "broadcast_behind")
+        .await
+        .expect("behind");
+    assert_eq!(behind["severity"], "warning");
+    let res = report(
+        &app,
+        contest,
+        Some(&key),
+        &beat("program@obs", "overlay", 300),
+    )
+    .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert_eq!(alert(&app, &admin, "broadcast_behind").await, None);
+
+    // Forgotten while silent, it alerts no more.
+    silence(&app, contest, 60).await;
+    assert!(alert(&app, &admin, "broadcast_silent").await.is_some());
+    let forget = format!("{}/program@obs", sources(contest));
+    let res = app.delete_with_token(&forget, &admin).await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert_eq!(alert(&app, &admin, "broadcast_silent").await, None);
+}
+
+/// A contest's sources are watched only from half an hour before its start
+/// until its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn sources_alert_only_from_half_an_hour_before_the_start_to_the_end() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bw_admin2", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let beat = json!({ "source": "program@obs", "kind": "overlay", "showing": "board" });
+    let res = report(&app, contest, Some(&key), &beat).await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    silence(&app, contest, 60).await;
+    let schedule = |start: &str, end: &str| {
+        format!(
+            "UPDATE contest SET start_time = now() + interval '{start}', \
+             end_time = now() + interval '{end}' WHERE id = {contest}"
+        )
+    };
+
+    for (start, end, alerts) in [
+        ("31 minutes", "5 hours", false),
+        ("29 minutes", "5 hours", true),
+        ("-5 hours", "-1 minute", false),
+    ] {
+        app.db
+            .execute_unprepared(&schedule(start, end))
+            .await
+            .unwrap();
+        assert_eq!(
+            alert(&app, &admin, "broadcast_silent").await.is_some(),
+            alerts,
+            "starting in {start}, ending in {end}"
+        );
+    }
+}
