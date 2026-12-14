@@ -1,5 +1,6 @@
 pub mod api;
 pub mod board_feed;
+pub mod ceremony_feed;
 pub mod contest;
 pub mod run_feed;
 pub mod score;

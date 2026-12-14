@@ -110,6 +110,28 @@ contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_reveal"
 
+# The awards ceremony as it stands on air, in the contest-neutral shape
+# broadcast overlays read (`broccoli_server_sdk::ceremony_feed`): the board
+# the presenter's last press shows, built from the ceremony's steps up to it
+# and none past. The board's own access: a viewer who reads no full board
+# reads no rows here either. Not shared: every read is the latest press.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/icpc/contests/{contest_id}/ceremony"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_ceremony"
+access = "spectator"
+
+# The presenter starts, moves and stops the ceremony.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/icpc/contests/{contest_id}/ceremony"
+permission = "contest:manage"
+contest = "{contest_id}"
+contest_type = "icpc"
+handler = "api_ceremony_write"
+
 # The awards-ceremony reveal: every frozen result, so organizers only.
 [[server.routes]]
 method = "GET"

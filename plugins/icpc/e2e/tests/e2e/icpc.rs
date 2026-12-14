@@ -3229,3 +3229,322 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     assert_eq!(res.status, 200, "{}", res.text);
     on_air_is_frozen("paused").await;
 }
+
+/// The cells a ceremony feed shows opened (solved or rejected), and its rows
+/// with a final place.
+fn ceremony_counts(feed: &Value) -> (usize, usize) {
+    let rows = feed["rows"]
+        .as_array()
+        .unwrap_or_else(|| panic!("rows: {feed}"));
+    let opened = rows
+        .iter()
+        .flat_map(|r| r["cells"].as_array().unwrap())
+        .filter(|c| c["status"] == "solved" || c["status"] == "rejected")
+        .count();
+    let placed = rows.iter().filter(|r| r.get("rank").is_some()).count();
+    (opened, placed)
+}
+
+/// The ceremony on air: a broadcast key reads the board the presenter's last
+/// press shows and nothing past it. Before a start it is the frozen board;
+/// an arm opens no cell, each resolve one; no row has a place or an award
+/// before its own step. A step back lands, a late write does not, and a
+/// second presenter moves it only by taking over. A rejudge after the start
+/// changes nothing on air, and the presenter is told the board changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_ceremony_on_air_shows_only_what_the_presenter_revealed() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_cer_admin", "password", "admin")
+        .await;
+    let ana = app
+        .create_authenticated_user("icpc_cer_ana", "password")
+        .await;
+    let ben = app
+        .create_authenticated_user("icpc_cer_ben", "password")
+        .await;
+    let problem_a = app.create_problem(&admin, "Ceremony A").await;
+    let problem_b = app.create_problem(&admin, "Ceremony B").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "Ceremony Contest", "icpc", true, false)
+        .await;
+    for (problem_id, label) in [(problem_a, "A"), (problem_b, "B")] {
+        app.add_problem_to_contest_with_label(contest_id, problem_id, label, &admin)
+            .await;
+    }
+    app.register_for_contest(contest_id, &ana).await;
+    app.register_for_contest(contest_id, &ben).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put = app
+        .put_with_token(
+            &config_path,
+            &json!({"config": {"public_standings": true, "freeze_minutes": 60}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(put.status, 200, "{}", put.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
+
+    // 300 minutes, freeze from minute 240, ended 10 minutes ago.
+    let now = whole_second_now();
+    let start = now - Duration::minutes(310);
+    schedule_with_pauses(&app, contest_id, start, 300, &[]).await;
+    let at = |m: i64| start + Duration::minutes(m);
+    let ana_id = user_id_by_username(&app, "icpc_cer_ana").await;
+    let ben_id = user_id_by_username(&app, "icpc_cer_ben").await;
+    // Before the freeze: ana solves A. In it: ben solves A and B, ana
+    // fails B.
+    for (user_id, problem_id, verdict, minute) in [
+        (ana_id, problem_a, Verdict::Accepted, 30),
+        (ben_id, problem_a, Verdict::Accepted, 250),
+        (ben_id, problem_b, Verdict::Accepted, 260),
+        (ana_id, problem_b, Verdict::WrongAnswer, 270),
+    ] {
+        seed_current_icpc_submission(
+            &app,
+            user_id,
+            problem_id,
+            contest_id,
+            verdict,
+            at(minute),
+            1,
+        )
+        .await;
+    }
+
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/broadcast-keys"),
+            &json!({ "label": "OBS" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}");
+    let on_air = || async {
+        let res = read_on_air(&app, &key, &format!("{base}/ceremony")).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        res.body
+    };
+    let write = |body: Value| {
+        let (app, admin, base) = (&app, &admin, &base);
+        async move {
+            app.post_with_token(&format!("{base}/ceremony"), &body, admin)
+                .await
+        }
+    };
+
+    // Before a start: the frozen board, only the solve before the freeze
+    // opened, no place.
+    let before = on_air().await;
+    assert_eq!(before["started"], json!(false), "{before}");
+    assert_eq!(ceremony_counts(&before), (1, 0), "{before}");
+
+    // Only organizers drive it.
+    let team = app
+        .post_with_token(
+            &format!("{base}/ceremony"),
+            &json!({"action": "stop", "presenter": "x"}),
+            &ana,
+        )
+        .await;
+    assert_eq!(team.status, 403, "{}", team.text);
+
+    let resolver = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(resolver.status, 200, "{}", resolver.text);
+    assert_eq!(resolver.body["ceremony"], Value::Null, "{}", resolver.text);
+    let steps = resolver.body["steps"].as_array().unwrap().clone();
+    let reveals: Vec<usize> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s["kind"] == "reveal")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(reveals.len(), 3, "{}", resolver.text);
+
+    let medals = json!({"gold": 1, "silver": 0, "bronze": 0});
+    let res = write(json!({
+        "action": "start", "presenter": "p1", "seq": 1,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let started = on_air().await;
+    assert_eq!(started["started"], json!(true), "{started}");
+    assert_eq!(ceremony_counts(&started), (1, 0), "{started}");
+
+    // Each arm opens nothing, each resolve one cell; no place yet.
+    let mut seq = 1;
+    for (k, &step) in reveals.iter().enumerate() {
+        for (beat, opened) in [("arm", 1 + k), ("resolve", 2 + k)] {
+            seq += 1;
+            let res = write(json!({
+                "action": "move", "presenter": "p1", "seq": seq,
+                "spot": {"at": "beat", "step": step, "beat": beat},
+            }))
+            .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            let feed = on_air().await;
+            let (shown, placed) = ceremony_counts(&feed);
+            assert_eq!(shown, opened, "{beat} of step {step}: {feed}");
+            let finalized_before = steps[..step]
+                .iter()
+                .filter(|s| s["kind"] == "finalize")
+                .count();
+            assert_eq!(placed, finalized_before, "{beat} of step {step}: {feed}");
+            assert!(
+                feed["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r.get("award").is_none()),
+                "{feed}"
+            );
+            assert_eq!(
+                feed["focus"]["moment"],
+                json!(if beat == "arm" { "armed" } else { "revealed" })
+            );
+        }
+    }
+
+    // A step back lands; a late write of an earlier number does not.
+    seq += 1;
+    let back = write(json!({
+        "action": "move", "presenter": "p1", "seq": seq, "spot": {"at": "start"},
+    }))
+    .await;
+    assert_eq!(back.status, 200, "{}", back.text);
+    let late = write(json!({
+        "action": "move", "presenter": "p1", "seq": seq - 1,
+        "spot": {"at": "end"},
+    }))
+    .await;
+    assert_eq!(late.status, 200, "{}", late.text);
+    assert_eq!(
+        late.body["ceremony"]["spot"],
+        json!({"at": "start"}),
+        "{}",
+        late.text
+    );
+    assert_eq!(ceremony_counts(&on_air().await), (1, 0));
+
+    // A second presenter is refused until it takes over.
+    let other = write(json!({
+        "action": "move", "presenter": "p2", "seq": 1, "spot": {"at": "end"},
+    }))
+    .await;
+    assert_eq!(other.status, 409, "{}", other.text);
+    assert_eq!(
+        other.body["code"],
+        json!("icpc.CEREMONY_TAKEN"),
+        "{}",
+        other.text
+    );
+    let taken = write(json!({
+        "action": "move", "presenter": "p2", "seq": 1, "spot": {"at": "end"},
+        "take_over": true,
+    }))
+    .await;
+    assert_eq!(taken.status, 200, "{}", taken.text);
+    let end = on_air().await;
+    assert_eq!(end["ended"], json!(true), "{end}");
+    assert_eq!(ceremony_counts(&end), (4, 2), "{end}");
+    assert_eq!(end["rows"][0]["award"]["id"], json!("gold"), "{end}");
+    assert_eq!(end["rows"][1].get("award"), None, "{end}");
+
+    // A rejudge after the start: on air keeps the pinned board, and the
+    // presenter reads the pinned steps with word that the board changed.
+    seed_current_icpc_submission(
+        &app,
+        ana_id,
+        problem_b,
+        contest_id,
+        Verdict::Accepted,
+        at(280),
+        1,
+    )
+    .await;
+    let pinned = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(pinned.body["steps"], json!(steps), "{}", pinned.text);
+    assert_eq!(
+        pinned.body["ceremony"]["board_changed"],
+        json!(true),
+        "{}",
+        pinned.text
+    );
+    assert_eq!(ceremony_counts(&on_air().await), (4, 2));
+
+    // A start sent again late (a retry after a timeout) neither re-pins nor
+    // puts the cursor back; a later start moves the ceremony on its pin.
+    let resent = write(json!({
+        "action": "start", "presenter": "p2", "seq": 1,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(resent.status, 200, "{}", resent.text);
+    assert_eq!(resent.body["ceremony"]["spot"], json!({"at": "end"}));
+    assert_eq!(ceremony_counts(&on_air().await), (4, 2));
+    let again = write(json!({
+        "action": "start", "presenter": "p2", "seq": 2,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(again.status, 200, "{}", again.text);
+    let kept = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(kept.body["steps"], json!(steps), "{}", kept.text);
+    assert_eq!(kept.body["ceremony"]["board_changed"], json!(true));
+    assert_eq!(ceremony_counts(&on_air().await), (1, 0));
+
+    // Only an explicit restart pins the board as it stands now.
+    let restart = write(json!({
+        "action": "start", "presenter": "p2", "seq": 3, "restart": true,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(restart.status, 200, "{}", restart.text);
+    let repinned = app
+        .get_with_token(&format!("{base}/resolver"), &admin)
+        .await;
+    assert_eq!(repinned.body["ceremony"]["board_changed"], json!(false));
+    assert_ne!(repinned.body["steps"], json!(steps), "{}", repinned.text);
+
+    // Stopped, the board on air is the viewer's own board again.
+    let stop = write(json!({"action": "stop", "presenter": "p2"})).await;
+    assert_eq!(stop.status, 200, "{}", stop.text);
+    assert_eq!(on_air().await["started"], json!(false));
+
+    // A start that died before its cursor landed leaves its pin behind: the
+    // next start goes on air all the same, even under the very same id.
+    plugin_storage::ActiveModel {
+        plugin_id: Set("icpc".into()),
+        collection: Set("default".into()),
+        revision: Set(0),
+        key: Set(format!("ceremony_pin:{contest_id}:1-p9-1")),
+        data: Set(json!("{}")),
+        created_at: Set(now),
+    }
+    .insert(&app.db)
+    .await
+    .expect("plant an orphan pin");
+    let fresh = write(json!({
+        "action": "start", "presenter": "p9", "seq": 1,
+        "spot": {"at": "start"}, "medals": medals,
+    }))
+    .await;
+    assert_eq!(fresh.status, 200, "{}", fresh.text);
+    assert_eq!(on_air().await["started"], json!(true));
+
+    // A presenter names a storage key: only a plain id is taken.
+    let odd = write(json!({
+        "action": "move", "presenter": "p9:x", "seq": 2, "spot": {"at": "end"},
+    }))
+    .await;
+    assert_eq!(odd.status, 400, "{}", odd.text);
+}

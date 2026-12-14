@@ -1,3 +1,4 @@
+pub mod ceremony;
 pub mod config;
 pub mod evaluate;
 pub mod persist;
@@ -1546,62 +1547,73 @@ pub fn api_board(input: String) -> FnResult<String> {
 /// disagree.
 #[cfg(target_arch = "wasm32")]
 fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
-    use broccoli_server_sdk::board_feed::{BoardFeed, BoardProblem, BoardRow};
-    let columns = |problems: &[contest::ContestProblem]| -> Vec<BoardProblem> {
-        problems
-            .iter()
-            .map(|p| BoardProblem {
-                id: p.problem_id,
-                label: p.label.clone(),
-                max_score: None,
-            })
-            .collect()
-    };
     let feed = match compute_standings(host, req)? {
         Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
-        Standings::Hidden(hidden) => BoardFeed {
+        Standings::Hidden(hidden) => broccoli_server_sdk::board_feed::BoardFeed {
             held_back: false,
             holds_from_seconds: None,
             full: false,
-            problems: columns(&hidden.problems),
+            problems: board_columns(&hidden.problems),
             rows: Vec::new(),
         },
-        Standings::Board(board) => BoardFeed {
-            held_back: board.frozen,
-            holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
-            full: board.full_board,
-            problems: columns(&board.problems),
-            rows: board
-                .entries
-                .iter()
-                .map(|entry| BoardRow {
-                    rank: entry.rank.and_then(|rank| u32::try_from(rank).ok()),
-                    user_id: entry.user_id,
-                    username: entry.username.clone(),
-                    display_name: entry.display_name.clone(),
-                    members: entry.members.clone(),
-                    organization: entry.organization.clone(),
-                    short_name: entry.short_name.clone(),
-                    logo_hash: entry.logo_hash.clone(),
-                    photo_hash: entry.photo_hash.clone(),
-                    solved: u32::try_from(entry.solved).ok(),
-                    penalty_minutes: Some(i64::from(entry.penalty)),
-                    score: None,
-                    disqualified: entry.disqualified,
-                    cells: board
-                        .problem_labels
-                        .iter()
-                        .map(|label| board_cell(entry.problems.get(label)))
-                        .collect(),
-                })
-                .collect(),
-        },
+        Standings::Board(board) => board_feed_of(&board),
     };
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::to_value(&feed)?),
         per_viewer: false,
     })
+}
+
+/// A contest's problems as the contest-neutral feeds name their columns.
+#[cfg(target_arch = "wasm32")]
+fn board_columns(
+    problems: &[contest::ContestProblem],
+) -> Vec<broccoli_server_sdk::board_feed::BoardProblem> {
+    problems
+        .iter()
+        .map(|p| broccoli_server_sdk::board_feed::BoardProblem {
+            id: p.problem_id,
+            label: p.label.clone(),
+            max_score: None,
+        })
+        .collect()
+}
+
+/// A board one viewer reads, in the contest-neutral shape.
+#[cfg(target_arch = "wasm32")]
+fn board_feed_of(board: &Board) -> broccoli_server_sdk::board_feed::BoardFeed {
+    use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow};
+    BoardFeed {
+        held_back: board.frozen,
+        holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
+        full: board.full_board,
+        problems: board_columns(&board.problems),
+        rows: board
+            .entries
+            .iter()
+            .map(|entry| BoardRow {
+                rank: entry.rank.and_then(|rank| u32::try_from(rank).ok()),
+                user_id: entry.user_id,
+                username: entry.username.clone(),
+                display_name: entry.display_name.clone(),
+                members: entry.members.clone(),
+                organization: entry.organization.clone(),
+                short_name: entry.short_name.clone(),
+                logo_hash: entry.logo_hash.clone(),
+                photo_hash: entry.photo_hash.clone(),
+                solved: u32::try_from(entry.solved).ok(),
+                penalty_minutes: Some(i64::from(entry.penalty)),
+                score: None,
+                disqualified: entry.disqualified,
+                cells: board
+                    .problem_labels
+                    .iter()
+                    .map(|label| board_cell(entry.problems.get(label)))
+                    .collect(),
+            })
+            .collect(),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1715,6 +1727,94 @@ pub fn api_resolver(input: String) -> FnResult<String> {
 fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
+    let computed = compute_resolution(host, req)?;
+    let config = ContestConfig::load(host, contest_id)?;
+    // While a ceremony runs, the presenter reads the board it started from:
+    // a rejudge since then changes nothing on air until a restart.
+    let ceremony = read_ceremony(host, contest_id)?;
+    let (frozen_since_ms, labels, teams, resolution, status) = match &ceremony {
+        Some(c) => (
+            c.pinned.frozen_since_ms,
+            c.pinned.problem_labels.clone(),
+            c.pinned
+                .teams
+                .iter()
+                .map(|t| (t.user_id, t.username.clone(), t.display_name.clone()))
+                .collect::<Vec<_>>(),
+            &c.pinned.resolution,
+            Some(serde_json::json!({
+                "presenter": c.cursor.presenter,
+                "seq": c.cursor.seq,
+                "spot": c.cursor.spot,
+                "medals": c.pinned.medals,
+                // The board as it stands now differs from the one on air.
+                "board_changed": c.pinned.resolution != computed.resolution
+                    || c.pinned.frozen_since_ms != computed.frozen_since_ms,
+            })),
+        ),
+        None => (
+            computed.frozen_since_ms,
+            computed.problems.iter().map(|p| p.label.clone()).collect(),
+            computed
+                .participants
+                .iter()
+                .map(|p| {
+                    (
+                        p.identity.user_id,
+                        p.identity.username.clone(),
+                        p.identity.display_label().to_string(),
+                    )
+                })
+                .collect(),
+            &computed.resolution,
+            None,
+        ),
+    };
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({
+            // Whether contestants already see the final board.
+            "revealed": computed.revealed,
+            // Whether a result may still change: a submission is still being
+            // judged or rejudged, so the ceremony would not end on the
+            // final board.
+            "judging": contest::results_may_change(host, contest_id, info.phase)?,
+            // The freeze window's key, not an instant to show: the window's
+            // scheduled start, unmoved by pauses or start offsets. The
+            // ceremony fingerprints its steps with it, so a changed window
+            // starts a new ceremony.
+            "frozen_since_ms": frozen_since_ms,
+            "penalty_minutes": config.penalty_minutes,
+            "problem_labels": labels,
+            "teams": teams.iter().map(|(user_id, username, display_name)| serde_json::json!({
+                "user_id": user_id,
+                "username": username,
+                "display_name": display_name,
+            })).collect::<Vec<_>>(),
+            "initial": resolution.initial,
+            "steps": resolution.steps,
+            "ceremony": status,
+        })),
+        per_viewer: false,
+    })
+}
+
+/// The ceremony the board as it stands calls for.
+#[cfg(target_arch = "wasm32")]
+struct Computed {
+    revealed: bool,
+    frozen_since_ms: i64,
+    problems: Vec<contest::ContestProblem>,
+    participants: Vec<Team>,
+    resolution: crate::resolver::Resolution,
+}
+
+/// Computes the ceremony of a contest that has ended with a freeze, from
+/// the board as it stands now (`resolver::resolve`).
+#[cfg(target_arch = "wasm32")]
+fn compute_resolution(host: &Host, req: &PluginHttpRequest) -> Result<Computed, ApiError> {
+    let info = req.contest()?;
+    let contest_id = info.id;
     if !info.phase.has_ended() {
         return Err(PluginHttpResponse::refuse(
             409,
@@ -1773,33 +1873,444 @@ fn handle_resolver(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         count_compile_error: config.count_compile_error,
         penalty_minutes: config.penalty_minutes,
     });
+    Ok(Computed {
+        revealed,
+        frozen_since_ms: window.from_ms,
+        problems,
+        participants,
+        resolution,
+    })
+}
 
+/// A contest's running ceremony, if one is, with its cursor as stored, so a
+/// write can swap it only if nothing moved since. The cursor names the pin
+/// it moves; a pin it names that is missing or of another generation reads
+/// as none.
+#[cfg(target_arch = "wasm32")]
+fn read_ceremony_held(
+    host: &Host,
+    contest_id: i32,
+) -> Result<(Option<String>, Option<crate::ceremony::Ceremony>), ApiError> {
+    use crate::ceremony::{Ceremony, Pinned, Stored, cursor_key, pin_key};
+    let Some(held) = host.storage.get_one(&cursor_key(contest_id))? else {
+        return Ok((None, None));
+    };
+    let stored: Stored = serde_json::from_str(&held)?;
+    let Some(pin) = host.storage.get_one(&pin_key(contest_id, &stored.pin))? else {
+        return Ok((Some(held), None));
+    };
+    let pinned: Pinned = serde_json::from_str(&pin)?;
+    let ceremony = (stored.generation == pinned.generation).then_some(Ceremony {
+        pinned,
+        cursor: stored.cursor,
+    });
+    Ok((Some(held), ceremony))
+}
+
+/// A contest's running ceremony, if one is.
+#[cfg(target_arch = "wasm32")]
+fn read_ceremony(
+    host: &Host,
+    contest_id: i32,
+) -> Result<Option<crate::ceremony::Ceremony>, ApiError> {
+    Ok(read_ceremony_held(host, contest_id)?.1)
+}
+
+// -- API: /contests/{contest_id}/ceremony --------------------------------
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_ceremony(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_ceremony)
+}
+
+/// The ceremony as it stands on air, in the contest-neutral shape broadcast
+/// overlays read (`broccoli_server_sdk::ceremony_feed`): the board the
+/// presenter's last press shows, from the ceremony's steps up to it and none
+/// past. Read with the board's own access: a viewer who reads no full board
+/// reads no rows here either. Before a ceremony starts it is the board this
+/// viewer reads.
+#[cfg(target_arch = "wasm32")]
+fn handle_ceremony(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    use broccoli_server_sdk::board_feed::BoardRow;
+    use broccoli_server_sdk::ceremony_feed::{CeremonyFeed, CeremonyRow};
+    let contest_id = req.contest()?.id;
+    let board = match compute_standings(host, req)? {
+        Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
+        Standings::Hidden(hidden) => {
+            return feed_response(&CeremonyFeed {
+                started: false,
+                ended: false,
+                problems: board_columns(&hidden.problems),
+                rows: Vec::new(),
+                focus: None,
+            });
+        }
+        Standings::Board(board) => board_feed_of(&board),
+    };
+    if !board.full {
+        return feed_response(&CeremonyFeed {
+            started: false,
+            ended: false,
+            problems: board.problems,
+            rows: Vec::new(),
+            focus: None,
+        });
+    }
+    let Some(ceremony) = read_ceremony(host, contest_id)? else {
+        return feed_response(&CeremonyFeed {
+            started: false,
+            ended: false,
+            problems: board.problems,
+            rows: board
+                .rows
+                .into_iter()
+                // A place in the ceremony's shape is a final one, which no
+                // row has before it starts.
+                .map(|row| CeremonyRow {
+                    row: BoardRow { rank: None, ..row },
+                    award: None,
+                })
+                .collect(),
+            focus: None,
+        });
+    };
+    // The board gives each team its name, school and pictures; ranks,
+    // scores and cells come from the ceremony alone.
+    let rows: HashMap<i32, BoardRow> = board.rows.into_iter().map(|r| (r.user_id, r)).collect();
+    let problems = board.problems;
+    feed_response(&ceremony.feed(problems, &rows))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn feed_response(
+    feed: &broccoli_server_sdk::ceremony_feed::CeremonyFeed,
+) -> Result<PluginHttpResponse, ApiError> {
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::to_value(feed)?),
+        per_viewer: false,
+    })
+}
+
+/// A presenter's write to the ceremony.
+#[cfg(target_arch = "wasm32")]
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum CeremonyWrite {
+    /// Pin the board as it stands now and put the cursor at `spot`. Over a
+    /// ceremony already running it is a move, keeping that ceremony's pin,
+    /// unless `restart` says to pin afresh: a start sent again late can then
+    /// never re-pin or put the cursor back.
+    Start {
+        presenter: String,
+        seq: u64,
+        spot: crate::ceremony::Spot,
+        medals: crate::ceremony::Medals,
+        #[serde(default)]
+        take_over: bool,
+        #[serde(default)]
+        restart: bool,
+    },
+    /// Move the cursor.
+    Move {
+        presenter: String,
+        seq: u64,
+        spot: crate::ceremony::Spot,
+        #[serde(default)]
+        take_over: bool,
+    },
+    /// End the ceremony: the board on air is the viewer's own board again.
+    Stop {
+        presenter: String,
+        #[serde(default)]
+        take_over: bool,
+    },
+}
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_ceremony_write(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_ceremony_write)
+}
+
+/// Starts, moves or stops a contest's ceremony, for organizers. A move is
+/// taken from the presenter driving it when it is that presenter's latest,
+/// so a step back lands and a late write never undoes a newer one; another
+/// presenter moves it only by taking over. Answers where the cursor stands.
+#[cfg(target_arch = "wasm32")]
+fn handle_ceremony_write(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    use crate::ceremony::{
+        Ceremony, Cursor, Pinned, PinnedTeam, Stored, cursor_key, pin_id, pin_key,
+    };
+    use crate::refusal::Refusal;
+    let contest_id = req.contest()?.id;
+    let write: CeremonyWrite = serde_json::from_value(req.body.clone().unwrap_or_default())
+        .map_err(|e| {
+            PluginHttpResponse::refuse(
+                400,
+                Refusal::InvalidCeremonyWrite,
+                format!("Invalid ceremony write: {e}"),
+            )
+        })?;
+    let taken = || -> ApiError {
+        PluginHttpResponse::refuse(
+            409,
+            Refusal::CeremonyTaken,
+            "Another presenter drives the ceremony",
+        )
+        .into()
+    };
+    let presenter_named = match &write {
+        CeremonyWrite::Start { presenter, .. }
+        | CeremonyWrite::Move { presenter, .. }
+        | CeremonyWrite::Stop { presenter, .. } => presenter,
+    };
+    if !crate::ceremony::presenter_ok(presenter_named) {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::InvalidCeremonyWrite,
+            "A presenter is 1 to 64 of a-z, A-Z, 0-9, '-' and '_'",
+        )
+        .into());
+    }
+    let (held, current) = read_ceremony_held(host, contest_id)?;
+    let held_stored = held
+        .as_deref()
+        .map(serde_json::from_str::<Stored>)
+        .transpose()?;
+    let held_generation = held_stored.as_ref().map_or(0, |s| s.generation);
+    let held_pin = held_stored.map(|s| s.pin);
+    let cursor_key = cursor_key(contest_id);
+    // The pin a start created, to drop if its cursor never lands.
+    let mut created_pin: Option<String> = None;
+
+    let ceremony = match write {
+        CeremonyWrite::Start {
+            presenter,
+            seq,
+            spot,
+            medals,
+            take_over,
+            restart,
+        } => match current {
+            Some(c) if !restart => {
+                match moved(
+                    c,
+                    Cursor {
+                        presenter,
+                        seq,
+                        spot,
+                    },
+                    take_over,
+                )? {
+                    Ok(c) => c,
+                    Err(stale) => return Ok(stale),
+                }
+            }
+            current => {
+                if let Some(c) = &current {
+                    if c.cursor.presenter != presenter && !take_over {
+                        return Err(taken());
+                    }
+                    if c.cursor.presenter == presenter && seq <= c.cursor.seq {
+                        return cursor_response(c);
+                    }
+                }
+                let computed = compute_resolution(host, req)?;
+                let pinned = Pinned {
+                    generation: held_generation + 1,
+                    frozen_since_ms: computed.frozen_since_ms,
+                    teams: computed
+                        .participants
+                        .iter()
+                        .map(|p| PinnedTeam {
+                            user_id: p.identity.user_id,
+                            username: p.identity.username.clone(),
+                            display_name: p.identity.display_label().to_string(),
+                        })
+                        .collect(),
+                    problem_ids: computed.problems.iter().map(|p| p.problem_id).collect(),
+                    problem_labels: computed.problems.iter().map(|p| p.label.clone()).collect(),
+                    resolution: computed.resolution,
+                    medals,
+                };
+                if !spot.fits(&pinned.resolution.steps) {
+                    return Err(no_such_spot());
+                }
+                // Under an id of its own, so it never lands on a pin on air;
+                // the cursor swap below decides which start wins.
+                let id = pin_id(pinned.generation, &presenter, seq);
+                host.storage.set(&[(
+                    pin_key(contest_id, &id).as_str(),
+                    serde_json::to_string(&pinned)?.as_str(),
+                )])?;
+                created_pin = Some(id);
+                Ceremony {
+                    pinned,
+                    cursor: Cursor {
+                        presenter,
+                        seq,
+                        spot,
+                    },
+                }
+            }
+        },
+        CeremonyWrite::Move {
+            presenter,
+            seq,
+            spot,
+            take_over,
+        } => {
+            let Some(c) = current else {
+                return Err(PluginHttpResponse::refuse(
+                    409,
+                    Refusal::NoCeremony,
+                    "No ceremony is running",
+                )
+                .into());
+            };
+            match moved(
+                c,
+                Cursor {
+                    presenter,
+                    seq,
+                    spot,
+                },
+                take_over,
+            )? {
+                Ok(c) => c,
+                Err(stale) => return Ok(stale),
+            }
+        }
+        CeremonyWrite::Stop {
+            presenter,
+            take_over,
+        } => {
+            if let Some(c) = &current
+                && c.cursor.presenter != presenter
+                && !take_over
+            {
+                return Err(taken());
+            }
+            let mut keys = vec![cursor_key.clone()];
+            keys.extend(held_pin.as_deref().map(|pin| pin_key(contest_id, pin)));
+            host.storage
+                .delete(&keys.iter().map(String::as_str).collect::<Vec<_>>())?;
+            announce_ceremony(host, contest_id);
+            return Ok(PluginHttpResponse {
+                status: 200,
+                body: Some(serde_json::json!({ "ceremony": null })),
+                per_viewer: false,
+            });
+        }
+    };
+    let pin = match (&created_pin, &held_pin) {
+        (Some(created), _) => created.clone(),
+        (None, Some(held)) => held.clone(),
+        // A move needs a running ceremony, which has a cursor.
+        (None, None) => return Err(moved_refusal()),
+    };
+    let stored = serde_json::to_string(&Stored {
+        generation: ceremony.pinned.generation,
+        pin,
+        cursor: ceremony.cursor.clone(),
+    })?;
+    // Another write landed since this one read the cursor: the presenter
+    // sends its latest again.
+    if !host
+        .storage
+        .compare_and_set(&cursor_key, held.as_deref(), &stored)?
+    {
+        if let Some(id) = &created_pin {
+            host.storage.delete(&[pin_key(contest_id, id).as_str()])?;
+        }
+        return Err(moved_refusal());
+    }
+    // A new ceremony replaced the one before: its pin goes.
+    if let (Some(_), Some(old)) = (&created_pin, &held_pin) {
+        host.storage.delete(&[pin_key(contest_id, old).as_str()])?;
+    }
+    announce_ceremony(host, contest_id);
+    cursor_response(&ceremony)
+}
+
+/// A move of the running ceremony: the ceremony as it moves, or, for a
+/// write older than the presenter's latest, the answer that says where the
+/// cursor stands.
+#[cfg(target_arch = "wasm32")]
+fn moved(
+    mut ceremony: crate::ceremony::Ceremony,
+    cursor: crate::ceremony::Cursor,
+    take_over: bool,
+) -> Result<Result<crate::ceremony::Ceremony, PluginHttpResponse>, ApiError> {
+    use crate::ceremony::{Moved, Refused};
+    match ceremony.write(cursor, take_over) {
+        Ok(Moved::Moved) => Ok(Ok(ceremony)),
+        Ok(Moved::Stale) => Ok(Err(cursor_response(&ceremony)?)),
+        Err(Refused::Taken) => Err(PluginHttpResponse::refuse(
+            409,
+            crate::refusal::Refusal::CeremonyTaken,
+            "Another presenter drives the ceremony",
+        )
+        .into()),
+        Err(Refused::NoSuchSpot) => Err(no_such_spot()),
+    }
+}
+
+/// Another write landed since this one read the cursor: the presenter sends
+/// its latest again.
+#[cfg(target_arch = "wasm32")]
+fn moved_refusal() -> ApiError {
+    PluginHttpResponse::refuse(
+        409,
+        crate::refusal::Refusal::CeremonyMoved,
+        "The ceremony moved while this write was read; send it again",
+    )
+    .into()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn no_such_spot() -> ApiError {
+    PluginHttpResponse::refuse(
+        400,
+        crate::refusal::Refusal::InvalidCeremonyWrite,
+        "The spot names no beat of the ceremony's steps",
+    )
+    .into()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn cursor_response(ceremony: &crate::ceremony::Ceremony) -> Result<PluginHttpResponse, ApiError> {
     Ok(PluginHttpResponse {
         status: 200,
         body: Some(serde_json::json!({
-            // Whether contestants already see the final board.
-            "revealed": revealed,
-            // Whether a result may still change: a submission is still being
-            // judged or rejudged, so the ceremony would not end on the
-            // final board.
-            "judging": contest::results_may_change(host, contest_id, info.phase)?,
-            // The freeze window's key, not an instant to show: the window's
-            // scheduled start, unmoved by pauses or start offsets. The
-            // ceremony fingerprints its steps with it, so a changed window
-            // starts a new ceremony.
-            "frozen_since_ms": window.from_ms,
-            "penalty_minutes": config.penalty_minutes,
-            "problem_labels": problems.iter().map(|p| p.label.clone()).collect::<Vec<_>>(),
-            "teams": participants.iter().map(|p| serde_json::json!({
-                "user_id": p.identity.user_id,
-                "username": p.identity.username,
-                "display_name": p.identity.display_label(),
-            })).collect::<Vec<_>>(),
-            "initial": resolution.initial,
-            "steps": resolution.steps,
+            "ceremony": {
+                "presenter": ceremony.cursor.presenter,
+                "seq": ceremony.cursor.seq,
+                "spot": ceremony.cursor.spot,
+            }
         })),
         per_viewer: false,
     })
+}
+
+/// Tells the contest's pages the ceremony moved. The event carries nothing:
+/// a page reads where it stands through `/ceremony`, which shows it no more
+/// than its board allows.
+#[cfg(target_arch = "wasm32")]
+fn announce_ceremony(host: &Host, contest_id: i32) {
+    if let Err(error) = host
+        .live
+        .publish(contest_id, "ceremony", LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the ceremony: {error}"));
+    }
 }
 
 /// The freeze a board of `contest_id` is under for a viewer: whether it is

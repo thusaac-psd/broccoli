@@ -74,6 +74,13 @@
 'icpc.apiError.TRIES_HIDDEN' = 'A team’s tries are shown to organizers and on the public ranklist only.'
 'icpc.apiError.RUNS_HIDDEN' = 'The run feed is shown to organizers and on the public ranklist only.'
 'icpc.apiError.NOT_ON_BOARD' = 'That team or problem is not on this board.'
+'icpc.apiError.INVALID_CEREMONY_WRITE' = 'The presenter sent a step the ceremony does not have.'
+'icpc.apiError.CEREMONY_TAKEN' = 'Another presenter is running the ceremony.'
+'icpc.apiError.CEREMONY_MOVED' = 'The ceremony moved at the same moment. Sending again.'
+'icpc.apiError.NO_CEREMONY' = 'No ceremony is running.'
+'icpc.ceremony.award.gold' = 'Gold medal'
+'icpc.ceremony.award.silver' = 'Silver medal'
+'icpc.ceremony.award.bronze' = 'Bronze medal'
 'icpc.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'icpc.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'
 
