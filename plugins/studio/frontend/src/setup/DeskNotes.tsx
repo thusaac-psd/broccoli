@@ -130,7 +130,8 @@ function NoteRow({
           id={`${id}-note`}
           value={note}
           maxLength={limits.note}
-          rows={2}
+          rows={1}
+          className="field-sizing-content min-h-9"
           placeholder={t('studio.setup.notes.notePlaceholder')}
           onChange={(event) => {
             setNote(event.target.value);
