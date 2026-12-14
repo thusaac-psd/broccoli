@@ -8,7 +8,8 @@ export interface CellLook {
 
 export const MINUS = '−';
 
-function scoreText(score: number): string {
+/** A score as the broadcast writes it: whole, else to one decimal. */
+export function scoreText(score: number): string {
   return Number.isInteger(score) ? String(score) : score.toFixed(1);
 }
 

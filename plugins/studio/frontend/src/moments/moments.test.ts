@@ -250,8 +250,8 @@ test('a talking point carries when, where the team stands and how the problem go
   };
   assert.deepEqual(contextOf(passing, board), {
     rank: 3,
-    above: { name: 'Team 2', problems: 0, minutes: 10 },
-    problem: { label: 'B', solved: 1, tried: 2 },
+    above: { name: 'Team 2', gap: { by: 'minutes', count: 10 } },
+    problem: { label: 'B', solved: 1, tried: 2, scored: false },
   });
   const first = { ...passing, kind: 'first-solve' as const, atSeconds: 600 };
   assert.deepEqual(
@@ -259,9 +259,34 @@ test('a talking point carries when, where the team stands and how the problem go
     {
       atSeconds: 600,
       rank: 1,
-      problem: { label: 'B', solved: 1, tried: 2 },
+      problem: { label: 'B', solved: 1, tried: 2, scored: false },
     },
   );
   // Without a board, only what the moment itself knows.
   assert.deepEqual(contextOf(first, null), { atSeconds: 600 });
+});
+
+test('on a scored board the facts are in points', () => {
+  const scoredBoard: BoardFeed = {
+    held_back: false,
+    full: true,
+    problems: [{ id: 1, label: 'A', max_score: 100 }],
+    rows: [
+      row(1, 1, 0, [{ status: 'solved', score: 100 }], { score: 300 }),
+      row(2, 2, 0, [{ status: 'partial', score: 40 }], { score: 240 }),
+    ],
+  };
+  const moment = {
+    id: 'x',
+    kind: 'many-tries' as const,
+    weight: 0,
+    team: { userId: 2, name: 'Team 2' },
+    problem: 'A',
+    shot: { scene: 'team', params: { team: 2 } },
+  };
+  assert.deepEqual(contextOf(moment, scoredBoard), {
+    rank: 2,
+    above: { name: 'Team 1', gap: { by: 'points', count: 60 } },
+    problem: { label: 'A', solved: 1, tried: 2, scored: true },
+  });
 });

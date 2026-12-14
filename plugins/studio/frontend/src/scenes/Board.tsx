@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 
 import { boardCell } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
+import { isScored } from '../standing.ts';
 
 /** Rows the board shows at once: at most 12 on air, for a phone to read. */
 export const BOARD_ROWS = 12;
@@ -46,7 +47,7 @@ interface BoardProps {
  */
 export function Board({ board, page, around }: BoardProps) {
   const { t } = useTranslation();
-  const scored = board.rows.some((row) => row.score !== undefined);
+  const scored = isScored(board);
   const count = board.problems.length;
   const cellPx = Math.max(
     24,

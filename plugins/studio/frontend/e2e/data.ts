@@ -58,12 +58,16 @@ export interface Cell {
   rejected?: number;
   pending?: number;
   solved_minute?: number;
+  score?: number;
 }
 
 /** The board at the freeze, or live when `heldBack` is false. */
 export function board(
   heldBack: boolean,
-  { extreme = false }: { extreme?: boolean } = {},
+  {
+    extreme = false,
+    scored = false,
+  }: { extreme?: boolean; scored?: boolean } = {},
 ) {
   const labels = extreme ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') : LABELS;
   const rows = Array.from({ length: 200 }, (_, i) => {
@@ -76,6 +80,7 @@ export function board(
         const rejected = pick(seed, 5) === 0 ? pick(seed, 3) + 1 : 0;
         return {
           status: 'solved',
+          ...(scored ? { score: 100 } : {}),
           rejected,
           solved_minute: 10 + pick(seed, 220),
           first_solve: i < 13 && j === (i * 5) % 13,
@@ -88,8 +93,11 @@ export function board(
           pending: 1 + pick(seed, 2),
         };
       }
-      if (pick(seed, 6) === 0)
-        return { status: 'rejected', rejected: 1 + pick(seed, 4) };
+      if (pick(seed, 6) === 0) {
+        return scored
+          ? { status: 'partial', score: 10 * (1 + pick(seed, 8)) }
+          : { status: 'rejected', rejected: 1 + pick(seed, 4) };
+      }
       return { status: 'untried' };
     });
     const solved = cells.filter((cell) => cell.status === 'solved').length;
@@ -108,8 +116,12 @@ export function board(
       members: [0, 1, 2].map((k) => MEMBERS[(i + k * 2) % MEMBERS.length]!),
       logo_hash: logoHash(i),
       photo_hash: photoHash(i),
-      solved,
-      penalty_minutes: solved ? 600 + i * 37 + pick(i, 90) : 0,
+      ...(scored
+        ? { score: cells.reduce((sum, cell) => sum + (cell.score ?? 0), 0) }
+        : {
+            solved,
+            penalty_minutes: solved ? 600 + i * 37 + pick(i, 90) : 0,
+          }),
       cells,
     };
   });

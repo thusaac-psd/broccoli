@@ -541,6 +541,34 @@ test.describe('director console', () => {
     expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(200);
   });
 
+  test('a scored contest speaks in points, and a held run says only that it was submitted', async ({
+    page,
+  }) => {
+    const held = runs(true);
+    const team = held.runs[0]!.user_id;
+    await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true, { scored: true })],
+        ['GET', at(`${FEED}/runs`), () => held],
+      ],
+    });
+    const standings = page.getByTestId('standings');
+    await expect(
+      standings.getByRole('columnheader', { name: 'Score' }),
+    ).toBeVisible();
+    await expect(
+      standings.getByRole('columnheader', { name: 'Time' }),
+    ).toHaveCount(0);
+    await standings.locator(`tr[data-team="${team}"]`).click();
+    const brief = page.getByTestId('team-brief');
+    await expect(brief).toContainText('pts');
+    await expect(brief).not.toContainText('solved');
+    await expect(brief).not.toContainText(' min');
+    // Results held back by the freeze are never "judging".
+    await expect(brief).toContainText('Submitted');
+    await expect(brief).not.toContainText('Judging');
+  });
+
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {
     await open(page, {
       sources: [

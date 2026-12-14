@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 
+import { scoreText } from '../cells.ts';
 import { contestTime } from '../clock.ts';
 import type { BoardFeed } from '../feed/types.ts';
 import { contextOf, type Moment, type MomentKind } from './moments.ts';
@@ -62,21 +63,31 @@ export function useMomentDetail(
       parts.push(t('studio.moments.context.rank', { rank: context.rank }));
     }
     if (context.above) {
-      const { name, problems, minutes } = context.above;
+      const { name, gap } = context.above;
       parts.push(
-        problems > 0
-          ? t('studio.moments.context.problemsBehind', {
-              count: problems,
+        gap.by === 'points'
+          ? t('studio.moments.context.pointsBehind', {
+              count: scoreText(gap.count),
               team: name,
             })
-          : t('studio.moments.context.minutesBehind', {
-              count: minutes,
-              team: name,
-            }),
+          : gap.by === 'problems'
+            ? t('studio.moments.context.problemsBehind', {
+                count: gap.count,
+                team: name,
+              })
+            : t('studio.moments.context.minutesBehind', {
+                count: gap.count,
+                team: name,
+              }),
       );
     }
     if (context.problem) {
-      parts.push(t('studio.moments.context.problem', context.problem));
+      const { scored, ...problem } = context.problem;
+      parts.push(
+        scored
+          ? t('studio.moments.context.problemScored', problem)
+          : t('studio.moments.context.problem', problem),
+      );
     }
     return parts.join(' · ');
   };

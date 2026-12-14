@@ -3,6 +3,7 @@ import { Button, Input, Pager } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { LayoutList } from 'lucide-react';
 import {
+  memo,
   type RefObject,
   useEffect,
   useId,
@@ -11,9 +12,10 @@ import {
   useState,
 } from 'react';
 
-import { boardCell, type CellLook } from '../cells.ts';
+import { boardCell, type CellLook, scoreText } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import { BOARD_ROWS, boardWindow } from '../scenes/Board.tsx';
+import { isScored } from '../standing.ts';
 import { findTeams } from './model.ts';
 
 /** How a cell looks on the console: a tint, never the broadcast's fill. */
@@ -49,7 +51,7 @@ interface Props {
  * row puts its card in preview, a problem's heading its stats. A filter
  * narrows it to the teams a name, school, username or member matches.
  */
-export function Standings({
+export const Standings = memo(function Standings({
   board,
   inPreview,
   onAir,
@@ -69,6 +71,7 @@ export function Standings({
     return query.trim() ? findTeams(all, query, all.length) : all;
   }, [all, query]);
   const problems = board?.problems ?? [];
+  const scored = board ? isScored(board) : false;
   const shown = boardView && all ? boardWindow(all, boardView) : null;
   const onBoard = new Set(shown?.rows.map((row) => row.user_id));
   const pages = Math.max(1, Math.ceil((all?.length ?? 0) / BOARD_ROWS));
@@ -134,12 +137,20 @@ export function Standings({
               <th className="min-w-56 border-b px-2 py-1 text-left font-normal">
                 {t('studio.console.standings.team')}
               </th>
-              <th className="w-10 border-b px-1 py-1 text-right font-normal">
-                {t('studio.console.standings.solved')}
-              </th>
-              <th className="w-14 border-b px-2 py-1 text-right font-normal">
-                {t('studio.console.standings.time')}
-              </th>
+              {scored ? (
+                <th className="w-14 border-b px-2 py-1 text-right font-normal">
+                  {t('studio.console.standings.score')}
+                </th>
+              ) : (
+                <>
+                  <th className="w-10 border-b px-1 py-1 text-right font-normal">
+                    {t('studio.console.standings.solved')}
+                  </th>
+                  <th className="w-14 border-b px-2 py-1 text-right font-normal">
+                    {t('studio.console.standings.time')}
+                  </th>
+                </>
+              )}
               {problems.map((problem) => (
                 <th key={problem.id} className="w-9 border-b p-0.5">
                   <button
@@ -201,12 +212,20 @@ export function Standings({
                     ) : null}
                   </button>
                 </td>
-                <td className="border-b px-1 py-1 text-right tabular-nums">
-                  {row.score ?? row.solved ?? 0}
-                </td>
-                <td className="border-b px-2 py-1 text-right tabular-nums text-muted-foreground">
-                  {row.penalty_minutes ?? ''}
-                </td>
+                {scored ? (
+                  <td className="border-b px-2 py-1 text-right tabular-nums">
+                    {scoreText(row.score ?? 0)}
+                  </td>
+                ) : (
+                  <>
+                    <td className="border-b px-1 py-1 text-right tabular-nums">
+                      {row.solved ?? 0}
+                    </td>
+                    <td className="border-b px-2 py-1 text-right tabular-nums text-muted-foreground">
+                      {row.penalty_minutes ?? ''}
+                    </td>
+                  </>
+                )}
                 {row.cells.map((cell, index) => {
                   const look = boardCell(cell);
                   return (
@@ -275,4 +294,4 @@ export function Standings({
       ) : null}
     </section>
   );
-}
+});

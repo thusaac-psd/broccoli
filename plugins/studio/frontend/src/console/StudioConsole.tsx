@@ -27,7 +27,13 @@ import { Link, useLocation } from 'react-router';
 
 import { contestClock } from '../clock.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
-import type { BoardFeed, RunFeed, Shot, Show } from '../feed/types.ts';
+import type {
+  BoardFeed,
+  BoardRow,
+  RunFeed,
+  Shot,
+  Show,
+} from '../feed/types.ts';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
@@ -439,31 +445,48 @@ function Desk({
 
   // What a pick from the standings, a run or a moment sets: the shot, with
   // the notice the bar already carries.
-  const pick = (scene: Scene, params: Record<string, unknown>) =>
-    setDraft((current) => {
-      const notice = current?.params.notice;
-      return {
-        scene,
-        params:
-          typeof notice === 'string' && WITH_NOTICE.includes(scene)
-            ? { ...params, notice }
-            : params,
-      };
-    });
+  const pick = useCallback(
+    (scene: Scene, params: Record<string, unknown>) =>
+      setDraft((current) => {
+        const notice = current?.params.notice;
+        return {
+          scene,
+          params:
+            typeof notice === 'string' && WITH_NOTICE.includes(scene)
+              ? { ...params, notice }
+              : params,
+        };
+      }),
+    [setDraft],
+  );
   const inPreview = teamOf(cleanDraft);
-  const boardView =
-    cleanDraft?.scene === 'board'
-      ? {
-          page:
-            typeof cleanDraft.params.page === 'number'
-              ? cleanDraft.params.page
-              : 0,
-          around:
-            typeof cleanDraft.params.around === 'number'
-              ? cleanDraft.params.around
-              : undefined,
-        }
-      : null;
+  const boardPage =
+    cleanDraft?.scene === 'board' && typeof cleanDraft.params.page === 'number'
+      ? cleanDraft.params.page
+      : 0;
+  const boardAround =
+    cleanDraft?.scene === 'board' &&
+    typeof cleanDraft.params.around === 'number'
+      ? cleanDraft.params.around
+      : undefined;
+  // The standings redraw only for a new board, filter or selection, never
+  // for the clock's tick: these keep their identity between ticks.
+  const boardView = useMemo(
+    () =>
+      cleanDraft?.scene === 'board'
+        ? { page: boardPage, around: boardAround }
+        : null,
+    [cleanDraft?.scene, boardPage, boardAround],
+  );
+  const standingsPicks = useMemo(
+    () => ({
+      onTeam: (row: BoardRow) => pick('team', { team: row.user_id }),
+      onBoardAround: (row: BoardRow) => pick('board', { around: row.user_id }),
+      onProblem: (label: string) => pick('stats', { problem: label }),
+      onBoardPage: (page: number) => pick('board', { page: page || undefined }),
+    }),
+    [pick],
+  );
   const onAirTeam = teamOf(show?.program ?? null);
 
   return (
@@ -623,11 +646,8 @@ function Desk({
             inPreview={inPreview}
             onAir={onAirTeam}
             filterRef={searchRef}
-            onTeam={(row) => pick('team', { team: row.user_id })}
-            onBoardAround={(row) => pick('board', { around: row.user_id })}
-            onProblem={(label) => pick('stats', { problem: label })}
             boardView={boardView}
-            onBoardPage={(page) => pick('board', { page: page || undefined })}
+            {...standingsPicks}
           />
           <Tabs defaultValue="moments" className="flex min-h-0 flex-col">
             <TabsList className="self-start">
