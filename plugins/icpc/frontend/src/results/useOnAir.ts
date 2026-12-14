@@ -24,6 +24,10 @@ export function presenterId(contestId: number): string {
   }
 }
 
+/** How long a take-over's seek has to show the stream's spot before a
+    change of spot counts as a press again. */
+const MEET_SETTLE_MS = 1_000;
+
 export interface OnAirControls {
   onAir: OnAir;
   /** Puts this presenter's presses on the stream, from the one shown now. */
@@ -200,6 +204,11 @@ export function useOnAir({
             resumed.current = now.spot;
             const landing = JSON.stringify(meetRef.current(now.spot, fresh));
             met_.current = landing === seen.current ? null : landing;
+            // A seek that never shows its spot must not swallow every press
+            // after it.
+            setTimeout(() => {
+              if (met_.current === landing) met_.current = null;
+            }, MEET_SETTLE_MS);
           } catch {
             if (controller.signal.aborted) return;
             failures += 1;
