@@ -550,15 +550,15 @@ function Chip({
       >
         {label}
       </button>
-      <button
-        type="button"
-        className="rounded p-1 text-muted-foreground hover:text-foreground"
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-6 text-muted-foreground hover:bg-transparent hover:text-foreground [&_svg]:size-3.5"
         aria-label={removeLabel}
-        title={removeLabel}
         onClick={onRemove}
       >
-        <X className="size-3.5" />
-      </button>
+        <X />
+      </Button>
     </span>
   );
 }
