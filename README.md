@@ -26,23 +26,16 @@ submission to the awards ceremony.**
 
 </div>
 
-## Why Broccoli
+## About
 
-Most judges are built to host problems. Broccoli is built to run a contest: the
-five hours when hundreds of teams submit at once, judges answer questions,
-volunteers carry balloons, and a stream goes out to the audience.
-
-- **Fair judging under load.** Every submission runs in an
-  [isolate](https://github.com/ioi/isolate) sandbox on a worker that judges one
-  program at a time, so every team gets the same machine. Add workers to go
-  faster.
-- **Ready for a closed lab network.** Release bundles carry every image and
-  dependency, so a venue with no internet and no NTP still works.
-- **Everything the contest floor needs.** Scoreboard freeze and the reveal, Q&A,
-  balloons, printing, a broadcast studio, similarity checks and an operations
-  dashboard ship with the platform.
-- **Extensible from end to end.** Contest formats, languages, checkers and whole
-  pages are WebAssembly plugins with their own React frontends.
+Broccoli covers a contest day from start to finish: teams submit, judges answer
+questions, volunteers deliver balloons, a stream goes out, and the results are
+revealed at the end. Submissions are judged in an
+[isolate](https://github.com/ioi/isolate) sandbox, and each worker judges one at
+a time so every team gets the same machine; add workers to judge faster. Release
+bundles include every image and dependency, so it also runs in a lab with no
+internet access. Contest formats, languages and checkers are WebAssembly
+plugins, and so are most of the features below.
 
 ## Features
 
