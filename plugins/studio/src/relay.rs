@@ -89,31 +89,35 @@ pub struct AuthRequest {
     pub password: String,
 }
 
-/// A team feed's path on the relay: `c{contest}/{username}/{cam|screen}`.
+/// A team feed's path on the relay: `c{contest}/u{user}/{cam|screen}`, by
+/// the team's user id, which never changes and is safe in any path.
 #[derive(Debug, PartialEq, Eq)]
 pub struct FeedPath<'a> {
     pub contest_id: i32,
-    pub username: &'a str,
+    pub user_id: i32,
     pub kind: &'a str,
+}
+
+/// The positive id `digits` spells, with no sign, space or leading zero.
+fn id_of(digits: &str) -> Option<i32> {
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|id: &i32| *id > 0)
 }
 
 /// The feed `path` names, if it is a team feed's path.
 pub fn feed_path(path: &str) -> Option<FeedPath<'_>> {
     let mut parts = path.split('/');
-    let contest = parts.next()?.strip_prefix('c')?;
-    let username = parts.next()?;
+    let contest_id = id_of(parts.next()?.strip_prefix('c')?)?;
+    let user_id = id_of(parts.next()?.strip_prefix('u')?)?;
     let kind = parts.next()?;
-    if parts.next().is_some()
-        || username.is_empty()
-        || !matches!(kind, "cam" | "screen")
-        || !contest.bytes().all(|b| b.is_ascii_digit())
-    {
+    if parts.next().is_some() || !matches!(kind, "cam" | "screen") {
         return None;
     }
-    let contest_id = contest.parse().ok().filter(|id: &i32| *id > 0)?;
     Some(FeedPath {
         contest_id,
-        username,
+        user_id,
         kind,
     })
 }
@@ -191,7 +195,7 @@ pub fn mediamtx_config(contest_id: i32) -> String {
          authHTTPExclude:\n\
          - action: api\n\
          paths:\n\
-         \x20 '~^c{contest_id}/[^/]+/(cam|screen)$': {{}}\n"
+         \x20 '~^c{contest_id}/u[1-9][0-9]*/(cam|screen)$': {{}}\n"
     )
 }
 
@@ -202,23 +206,30 @@ mod tests {
     #[test]
     fn a_feed_path_names_a_contest_a_team_and_cam_or_screen() {
         assert_eq!(
-            feed_path("c12/team001/cam"),
+            feed_path("c12/u345/cam"),
             Some(FeedPath {
                 contest_id: 12,
-                username: "team001",
+                user_id: 345,
                 kind: "cam"
             })
         );
-        assert!(feed_path("c12/team001/screen").is_some());
+        assert!(feed_path("c12/u345/screen").is_some());
         for path in [
-            "c12/team001/audio",
-            "c12/team001",
+            "c12/u345/audio",
+            "c12/u345",
             "c12//cam",
-            "c12/team001/cam/x",
-            "12/team001/cam",
-            "c0/team001/cam",
-            "c-1/team001/cam",
-            "c1x/team001/cam",
+            "c12/u/cam",
+            "c12/team001/cam",
+            "c12/u0/cam",
+            "c12/u012/cam",
+            "c12/u-3/cam",
+            "c12/u3x/cam",
+            "c12/u345/cam/x",
+            "12/u345/cam",
+            "c0/u345/cam",
+            "c012/u345/cam",
+            "c-1/u345/cam",
+            "c1x/u345/cam",
             "",
         ] {
             assert_eq!(feed_path(path), None, "{path}");
@@ -230,7 +241,7 @@ mod tests {
         let config = mediamtx_config(7);
         assert!(config.contains("authMethod: http\n"));
         assert!(config.contains("apiAddress: 127.0.0.1:9997\n"));
-        assert!(config.contains("'~^c7/[^/]+/(cam|screen)$': {}"));
+        assert!(config.contains("'~^c7/u[1-9][0-9]*/(cam|screen)$': {}"));
         assert!(!config.contains("all_others"));
         assert!(!config.contains("authHTTPAddress"));
     }

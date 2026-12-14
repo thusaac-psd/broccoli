@@ -14,9 +14,9 @@ test('a feed is asked for again sooner at first, then every ten seconds', () => 
   ]);
 });
 
-test("a team's feed lives at its contest, username and kind on the relay", () => {
+test("a team's feed lives at its contest, user id and kind on the relay", () => {
   assert.equal(
-    feedUrl('http://10.0.0.5:8889', 7, 'team 1/x', 'screen'),
-    'http://10.0.0.5:8889/c7/team%201%2Fx/screen/whep',
+    feedUrl('http://10.0.0.5:8889', 7, 42, 'screen'),
+    'http://10.0.0.5:8889/c7/u42/screen/whep',
   );
 });

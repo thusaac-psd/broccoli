@@ -86,7 +86,7 @@ export function ShotFrame({
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
-    relay ? feedUrl(relay, contest.id, row.username, kind) : null;
+    relay ? feedUrl(relay, contest.id, row.user_id, kind) : null;
   const clock = contestClock(contest, now, board?.holds_from_seconds);
   const bar = (
     <Bar
