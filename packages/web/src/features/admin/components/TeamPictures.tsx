@@ -6,6 +6,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -277,27 +278,28 @@ export function TeamPicturesCell({
   });
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          className="rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {shown ? (
-            <TeamPicture
-              contestId={contestId}
-              hash={shown}
-              alt=""
-              className="h-8 w-8"
-            />
-          ) : (
-            <span className="flex h-8 w-8 items-center justify-center rounded border border-dashed text-muted-foreground hover:bg-muted">
-              <ImagePlus className="h-3.5 w-3.5" />
-            </span>
-          )}
-        </button>
-      </PopoverTrigger>
+      <WithTooltip content={label}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={label}
+            className="rounded focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {shown ? (
+              <TeamPicture
+                contestId={contestId}
+                hash={shown}
+                alt=""
+                className="h-8 w-8"
+              />
+            ) : (
+              <span className="flex h-8 w-8 items-center justify-center rounded border border-dashed text-muted-foreground hover:bg-muted">
+                <ImagePlus className="h-3.5 w-3.5" />
+              </span>
+            )}
+          </button>
+        </PopoverTrigger>
+      </WithTooltip>
       <PopoverContent align="start" className="w-80 space-y-3 p-4">
         <p className="text-sm font-medium leading-none">{label}</p>
         <PictureSlot contestId={contestId} team={team} kind="logo" />
