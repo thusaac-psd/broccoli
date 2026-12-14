@@ -16,6 +16,22 @@ const CONSOLE_KEY = 'bk_console_e2e';
 const OBS_KEY = 'bk_obs_e2e';
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
+const CRIB = '/p/studio/api/plugins/studio/contests/1/crib';
+const CRIB_BODY = {
+  teams: [],
+  problems: [
+    {
+      problem_id: 11,
+      label: 'A',
+      title: 'Assignments',
+      idea: 'Greedy by deadline',
+      note: '',
+    },
+    { problem_id: 12, label: 'B', title: 'Bridges', idea: '', note: '' },
+  ],
+  limits: { idea: 200, note: 2000 },
+};
+
 const key = (id: number, label: string, revoked = false) => ({
   id,
   label,
@@ -163,6 +179,12 @@ test.describe('broadcast setup', () => {
     await expect(
       dialog.getByRole('textbox', { name: 'Check card address' }),
     ).toHaveValue(/#key=bk_obs_e2e&source=check%40obs-main&check$/);
+    await expect(
+      dialog.getByRole('textbox', { name: 'MC tablet' }),
+    ).toHaveValue(/\/screen\/contests\/1\/mc#key=bk_obs_e2e$/);
+    await expect(
+      dialog.getByRole('img', { name: 'QR code for the MC tablet' }),
+    ).toBeVisible();
     // These checks run at 127.0.0.1: the addresses reach no other machine.
     await expect(dialog.getByTestId('loopback-warning')).toBeVisible();
     // The key is shown only here: a stray Escape keeps it open.
@@ -189,6 +211,61 @@ test.describe('broadcast setup', () => {
       await main.inputValue(),
       expect.stringMatching(/&check$/),
     ]);
+  });
+
+  test('saves a desk note for one problem and keeps the others', async ({
+    page,
+  }) => {
+    const saved: unknown[] = [];
+    await open(page, {
+      routes: [['GET', at(CRIB), () => CRIB_BODY]],
+      before: (p) =>
+        p.route(/\/problems\/12\/note$/, (route, request) => {
+          if (request.method() !== 'PUT') return route.fallback();
+          saved.push(request.postDataJSON());
+          return route.fulfill({ status: 204 });
+        }),
+    });
+    await page.getByRole('tab', { name: 'Desk notes' }).click();
+    const row = page.getByTestId('note-B');
+    await expect(row).toContainText('B. Bridges');
+    const save = row.getByRole('button', { name: 'Save the note for B' });
+    await expect(save).toBeDisabled();
+    await row.getByRole('textbox', { name: 'Idea for B' }).fill('Euler path');
+    await save.click();
+    await expect.poll(() => saved).toEqual([{ idea: 'Euler path', note: '' }]);
+    await expect(
+      page.getByTestId('note-A').getByRole('textbox', { name: 'Idea for A' }),
+    ).toHaveValue('Greedy by deadline');
+    await expect(
+      page.getByTestId('note-A').getByRole('textbox', { name: 'Idea for A' }),
+    ).toHaveAttribute('maxlength', '200');
+  });
+
+  test('shows why a desk note was refused', async ({ page }) => {
+    await open(page, {
+      routes: [['GET', at(CRIB), () => CRIB_BODY]],
+      before: (p) =>
+        p.route(/\/problems\/12\/note$/, (route, request) =>
+          request.method() !== 'PUT'
+            ? route.fallback()
+            : route.fulfill({
+                status: 400,
+                json: {
+                  code: 'studio.NOTE_TOO_LONG',
+                  message: 'too long',
+                  details: { max: 200 },
+                },
+              }),
+        ),
+    });
+    await page.getByRole('tab', { name: 'Desk notes' }).click();
+    const row = page.getByTestId('note-B');
+    await row.getByRole('textbox', { name: 'Note for B' }).fill('x');
+    await row.getByRole('button', { name: 'Save the note for B' }).click();
+    await expect(
+      page.getByText('A problem’s idea or note is longer than 200 characters.'),
+    ).toBeVisible();
   });
 
   test('revokes a key only once confirmed', async ({ page }) => {

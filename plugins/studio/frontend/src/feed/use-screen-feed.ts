@@ -5,13 +5,19 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Coalescer } from './coalesce.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
-import type { BoardFeed, RunFeed, ScreenContest, Show } from './types.ts';
+import type { BoardFeed, Crib, RunFeed, ScreenContest, Show } from './types.ts';
 
 /** The header a broadcast key rides. */
 const KEY_HEADER = 'X-Broadcast-Key';
 
 /** How often each read runs while the live stream is down. */
-const POLL_MS = { show: 1_000, board: 2_000, runs: 2_000, contest: 15_000 };
+const POLL_MS = {
+  show: 1_000,
+  board: 2_000,
+  runs: 2_000,
+  contest: 15_000,
+  crib: 15_000,
+};
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
 
@@ -43,6 +49,8 @@ export interface ScreenFeed {
   show: Source<Show>;
   board: Source<BoardFeed>;
   runs: Source<RunFeed>;
+  /** The MC's crib, read only by a page that asks for it. */
+  crib: Source<Crib>;
   live: LiveState;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
@@ -55,7 +63,7 @@ const empty = <T>(): Source<T> => ({
   dirtySince: null,
 });
 
-type Name = 'contest' | 'show' | 'board' | 'runs';
+type Name = 'contest' | 'show' | 'board' | 'runs' | 'crib';
 
 class ReadFailed {
   readonly status: number;
@@ -71,12 +79,16 @@ class ReadFailed {
  * most one in flight and one queued (`Coalescer`), and polled while the
  * stream is down. A failed read keeps the last good answer. With
  * `withPictures`, it also loads every team picture the board names (a page
- * that draws no scene leaves it off).
+ * that draws no scene leaves it off); with `withCrib`, it reads the MC's
+ * crib too.
  */
 export function useScreenFeed(
   contestId: number,
   key: string | null,
-  { withPictures = true }: { withPictures?: boolean } = {},
+  {
+    withPictures = true,
+    withCrib = false,
+  }: { withPictures?: boolean; withCrib?: boolean } = {},
 ): ScreenFeed {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
@@ -85,6 +97,7 @@ export function useScreenFeed(
     show: empty(),
     board: empty(),
     runs: empty(),
+    crib: empty(),
     live: 'polling',
   }));
   const contestType = feed.contest.data?.contest_type ?? null;
@@ -160,6 +173,9 @@ export function useScreenFeed(
       runs: contestType
         ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/runs`
         : null,
+      crib: withCrib
+        ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/crib`
+        : null,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({
@@ -213,6 +229,9 @@ export function useScreenFeed(
     );
     const stops = [
       connection.subscribe('studio.show', () => heard('show')),
+      ...(withCrib
+        ? [connection.subscribe('studio.crib', () => heard('crib'))]
+        : []),
       ...(contestType
         ? [
             connection.subscribe(`${contestType}.board`, () => {
@@ -244,7 +263,7 @@ export function useScreenFeed(
       stops.forEach((stop) => stop());
       Object.values(readers).forEach((reader) => reader.stop());
     };
-  }, [base, contestId, contestType, keyedFetch]);
+  }, [base, contestId, contestType, keyedFetch, withCrib]);
 
   return useMemo(() => ({ ...feed, pictures }), [feed, pictures]);
 }

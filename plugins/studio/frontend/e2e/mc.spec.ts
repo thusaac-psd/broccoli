@@ -1,0 +1,95 @@
+import {
+  expect,
+  mockApi,
+  type MockRoute,
+  type Page,
+  test,
+} from '../../../../packages/web/e2e/api';
+import { servePictures, SHOW, show } from './data';
+
+// The MC's tablet: the crib for what is on air, read with the broadcast key
+// in the address's fragment, with no sign-in.
+
+const KEY = 'bk_mc_secret';
+const PAGE = `/screen/contests/1/mc#key=${KEY}`;
+const CRIB = '/p/studio/api/plugins/studio/contests/1/crib';
+
+const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
+
+const crib = {
+  teams: [{ user_id: 1003, pronunciation: 'jīn tiān yě yào A C' }],
+  problems: [
+    {
+      problem_id: 100,
+      label: 'A',
+      title: 'Assignments',
+      idea: 'Greedy by deadline',
+      note: 'Setter expects this first.',
+    },
+    { problem_id: 101, label: 'B', title: 'Bridges', idea: '', note: '' },
+  ],
+  limits: { idea: 200, note: 2000 },
+};
+
+async function open(page: Page, routes: MockRoute[] = []) {
+  await page.setViewportSize({ width: 1180, height: 820 });
+  const unanswered = await mockApi(page, 'guest', {
+    plugins: ['studio'],
+    pluginRoutes: [...routes, ['GET', at(CRIB), () => crib]],
+  });
+  await servePictures(page, KEY, new Set());
+  const unkeyed: string[] = [];
+  page.on('request', (request) => {
+    const url = request.url();
+    if (!url.includes('/p/studio/') || !url.includes('/contests/1/')) return;
+    if (request.headers()['x-broadcast-key'] !== KEY) unkeyed.push(url);
+  });
+  await page.goto(PAGE);
+  await expect(page.getByTestId('mc')).toBeVisible();
+  return { unanswered, unkeyed };
+}
+
+test.describe('MC tablet', () => {
+  test('opens the team on air with how to say its name, reading with the key', async ({
+    page,
+  }) => {
+    const { unanswered, unkeyed } = await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: 1003 })],
+    ]);
+    const team = page.getByTestId('mc-team');
+    await expect(team).toContainText('今天也要AC');
+    await expect(team).toContainText('Zhejiang University');
+    await expect(page.getByTestId('mc-says')).toHaveText('jīn tiān yě yào A C');
+    expect(unkeyed).toEqual([]);
+    expect(unanswered).toEqual([]);
+  });
+
+  test('stays on a picked problem until told to follow the air again', async ({
+    page,
+  }) => {
+    await open(page, [['GET', at(SHOW), () => show('team', { team: 1003 })]]);
+    await page.getByRole('tab', { name: 'Problems' }).click();
+    await page
+      .getByRole('list', { name: 'Problems' })
+      .getByRole('button', { name: /^A/ })
+      .click();
+    const problem = page.getByTestId('mc-problem');
+    await expect(problem).toContainText('Assignments');
+    await expect(problem).toContainText('Greedy by deadline');
+    await expect(problem).toContainText('Setter expects this first.');
+    await expect(page.getByTestId('mc-team')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Follow on air' }).click();
+    await expect(page.getByTestId('mc-team')).toContainText('今天也要AC');
+  });
+
+  test('asks for the MC address when opened without a key', async ({
+    page,
+  }) => {
+    await mockApi(page, 'guest', { plugins: ['studio'] });
+    await page.goto('/screen/contests/1/mc');
+    await expect(
+      page.getByText('This page opens with a broadcast key'),
+    ).toBeVisible();
+  });
+});

@@ -17,6 +17,10 @@ import {
   PageLayout,
   QueryView,
   Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Timestamp,
   toast,
   useConfirmDialog,
@@ -39,9 +43,11 @@ import {
   CHECK_SOURCE,
   consoleAddress,
   isLoopback,
+  mcAddress,
   OVERLAY_SOURCES,
   overlayAddress,
 } from './addresses.ts';
+import { DeskNotes } from './DeskNotes.tsx';
 import { collectionFileName, sceneCollection } from './obs.ts';
 import {
   type Check as PreflightCheck,
@@ -139,17 +145,32 @@ function Setup({ contestId }: { contestId: number }) {
               />
             </section>
           ) : null}
-          <section
-            className="flex flex-col gap-2"
-            aria-labelledby="studio-keys"
-          >
-            <h2 id="studio-keys" className="text-sm font-semibold">
-              {t('studio.setup.keys.title')}
-            </h2>
-            <QueryView query={keysQuery}>
-              {(list) => <KeyList contestId={contestId} keys={list} />}
-            </QueryView>
-          </section>
+          <Tabs defaultValue="keys" className="flex flex-col gap-3">
+            <TabsList className="self-start">
+              <TabsTrigger value="keys">
+                {t('studio.setup.keys.title')}
+              </TabsTrigger>
+              <TabsTrigger value="notes">
+                {t('studio.setup.notes.title')}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="keys">
+              <section
+                className="flex flex-col gap-2"
+                aria-labelledby="studio-keys"
+              >
+                <h2 id="studio-keys" className="sr-only">
+                  {t('studio.setup.keys.title')}
+                </h2>
+                <QueryView query={keysQuery}>
+                  {(list) => <KeyList contestId={contestId} keys={list} />}
+                </QueryView>
+              </section>
+            </TabsContent>
+            <TabsContent value="notes">
+              <DeskNotes contestId={contestId} />
+            </TabsContent>
+          </Tabs>
         </div>
         <section
           className="flex flex-col items-start gap-2"
@@ -270,6 +291,7 @@ function MadeKeyDialog({
     source: CHECK_SOURCE,
     check: true,
   });
+  const mcUrl = mcAddress(origin, contestId, made.key);
 
   const download = () => {
     const collection = sceneCollection({
@@ -318,6 +340,15 @@ function MadeKeyDialog({
           <Address label={t('studio.setup.made.backup')} value={backupUrl} />
           <Address label={t('studio.setup.made.check')} value={checkUrl} />
           <Address label={t('studio.setup.made.key')} value={made.key} />
+          <div className="flex flex-wrap items-start gap-3">
+            <Qr text={mcUrl} label={t('studio.setup.made.mcQr')} />
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <Address label={t('studio.setup.made.mc')} value={mcUrl} />
+              <p className="text-xs text-muted-foreground">
+                {t('studio.setup.made.mcHint')}
+              </p>
+            </div>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="button" onClick={download} data-testid="download-obs">
               <Download />

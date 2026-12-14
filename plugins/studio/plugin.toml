@@ -64,6 +64,26 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_log"
 
+# The MC's crib: each team's pronunciation, each problem's title (staff, or
+# once the contest starts) and the desk's notes. Declared `spectator` so a
+# broadcast key reaches it; the handler answers only a key or the contest's
+# staff, since the notes may tell how a problem is solved.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/crib"
+contest = "{contest_id}"
+handler = "api_crib"
+access = "spectator"
+
+# One problem's notes for the desk; announces `studio.crib`.
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/problems/{problem_id}/note"
+contest = "{contest_id}"
+problem = "{problem_id}"
+permission = "contest:manage"
+handler = "api_note"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"
@@ -76,6 +96,7 @@ ProgramScreen = "ProgramScreen"
 StudioConsole = "StudioConsole"
 StudioNavItem = "StudioNavItem"
 BroadcastSetup = "BroadcastSetup"
+McScreen = "McScreen"
 
 # The director console, in the contest sidebar's Staff section.
 [[web.slots]]
@@ -103,4 +124,12 @@ title = "studio.setup.title"
 path = "/screen/contests/:contestId/program"
 component = "ProgramScreen"
 title = "studio.screen.program"
+frame = "none"
+
+# The MC's page, on a tablet at the desk: what is on air and next, and a crib
+# for every team and problem. Opened with a broadcast key, like the overlays.
+[[web.routes]]
+path = "/screen/contests/:contestId/mc"
+component = "McScreen"
+title = "studio.mc.title"
 frame = "none"
