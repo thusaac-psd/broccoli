@@ -16,9 +16,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
+use tracing::{Level, debug, error, info, warn};
 
 /// How often the relay reports.
 pub const REPORT_EVERY: Duration = Duration::from_secs(2);
@@ -248,7 +249,7 @@ async fn fetch_config(
                 retry_delay(attempt)
             }
             Err(e) => {
-                warn!("reaching the server: {e}");
+                warn!("reaching the server: {}", e.without_url());
                 retry_delay(attempt)
             }
         };
@@ -263,13 +264,68 @@ async fn fetch_config(
 /// Starts MediaMTX on `config`, asking `auth` before every read and
 /// publish.
 fn start(options: &RelayOptions, config: &PathBuf, auth: &str) -> anyhow::Result<Child> {
-    Command::new(&options.mediamtx)
+    let mut child = Command::new(&options.mediamtx)
         .arg(config)
         .env("MTX_AUTHHTTPADDRESS", auth)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .with_context(|| format!("starting MediaMTX ({})", options.mediamtx.display()))
+        .with_context(|| format!("starting MediaMTX ({})", options.mediamtx.display()))?;
+    if let Some(out) = child.stdout.take() {
+        tokio::spawn(relay_log(out, Level::INFO));
+    }
+    if let Some(err) = child.stderr.take() {
+        tokio::spawn(relay_log(err, Level::ERROR));
+    }
+    Ok(child)
+}
+
+/// Passes MediaMTX's output, line by line, into this program's log at the
+/// level MediaMTX gave it, or `unmarked` for a line with none (such as a
+/// crash on stderr), with the relay secret taken out.
+async fn relay_log(output: impl tokio::io::AsyncRead + Unpin, unmarked: Level) {
+    let mut lines = BufReader::new(output).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        let line = redact(&line);
+        match mediamtx_level(&line).unwrap_or(unmarked) {
+            Level::ERROR => error!(target: "mediamtx", "{line}"),
+            Level::WARN => warn!(target: "mediamtx", "{line}"),
+            Level::DEBUG => debug!(target: "mediamtx", "{line}"),
+            _ => info!(target: "mediamtx", "{line}"),
+        }
+    }
+}
+
+/// The level of a MediaMTX log line: `2026/12/14 23:25:10 WAR [WebRTC] …`.
+fn mediamtx_level(line: &str) -> Option<Level> {
+    match line.split_whitespace().nth(2)? {
+        "ERR" => Some(Level::ERROR),
+        "WAR" => Some(Level::WARN),
+        "INF" => Some(Level::INFO),
+        "DEB" => Some(Level::DEBUG),
+        _ => None,
+    }
+}
+
+/// `text` with every relay secret (`secret=…` in an address) replaced, so
+/// an error that quotes the sign-in check's address never logs it.
+pub fn redact(text: &str) -> String {
+    const MARK: &str = "secret=";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        let value = at + MARK.len();
+        out.push_str(&rest[..value]);
+        out.push('…');
+        let end = rest[value..]
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .map_or(rest.len(), |n| value + n);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 async fn read_feeds(client: &reqwest::Client) -> anyhow::Result<Vec<FeedReport>> {
@@ -312,7 +368,7 @@ async fn report_feeds(client: &reqwest::Client, url: &str, feeds: &[FeedReport])
             Reported::Failed
         }
         Err(e) => {
-            warn!("reporting to studio: {e}");
+            warn!("reporting to studio: {}", e.without_url());
             Reported::Failed
         }
     }
@@ -348,7 +404,7 @@ async fn heartbeat(
     {
         Ok(res) if res.status().is_success() => {}
         Ok(res) => warn!("the server answered {} to the heartbeat", res.status()),
-        Err(e) => warn!("sending the heartbeat: {e}"),
+        Err(e) => warn!("sending the heartbeat: {}", e.without_url()),
     }
 }
 
@@ -393,6 +449,37 @@ mod tests {
         let feeds = feeds_of(r#"{"itemCount":0,"pageCount":0,"items":[]}"#).unwrap();
         assert!(feeds.is_empty());
         assert!(feeds_of("not json").is_err());
+    }
+
+    #[test]
+    fn the_relay_secret_never_reaches_the_log() {
+        assert_eq!(
+            redact(
+                "ERR [WebRTC] Post \"http://10.0.0.2:3000/api/v1/p/studio/api/plugins/studio/relay/auth?secret=0a1b2c3d\": dial tcp: refused"
+            ),
+            "ERR [WebRTC] Post \"http://10.0.0.2:3000/api/v1/p/studio/api/plugins/studio/relay/auth?secret=…\": dial tcp: refused"
+        );
+        assert_eq!(
+            redact("a?secret=ab&x=1 b?secret=cd"),
+            "a?secret=…&x=1 b?secret=…"
+        );
+        assert_eq!(redact("secret="), "secret=…");
+        assert_eq!(redact("nothing here"), "nothing here");
+    }
+
+    #[test]
+    fn mediamtx_lines_keep_their_level() {
+        let level = |line| mediamtx_level(line);
+        assert_eq!(
+            level("2026/12/14 23:25:10 WAR [WebRTC] x"),
+            Some(Level::WARN)
+        );
+        assert_eq!(
+            level("2026/12/14 23:25:10 ERR [RTSP] x"),
+            Some(Level::ERROR)
+        );
+        assert_eq!(level("2026/12/14 23:25:10 INF [API] x"), Some(Level::INFO));
+        assert_eq!(level("panic: boom"), None);
     }
 
     #[test]
