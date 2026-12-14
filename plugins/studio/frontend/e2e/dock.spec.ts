@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto';
 
-import type { WebSocketRoute } from '@playwright/test';
-
 import {
   expect,
   mockApi,
@@ -9,6 +7,7 @@ import {
   NOW,
   type Page,
   test,
+  type WebSocketRoute,
 } from '../../../../packages/web/e2e/api';
 import { SHOW, show } from './data';
 

@@ -10,7 +10,13 @@ import { parse } from 'smol-toml';
 
 // A plugin's own browser checks (`plugins/<plugin>/frontend/e2e`) import the
 // runner from here: the package that has it installed.
-export { expect, type Page, type Route, test } from '@playwright/test';
+export {
+  expect,
+  type Page,
+  type Route,
+  test,
+  type WebSocketRoute,
+} from '@playwright/test';
 
 import plugin from './fixture-plugin.json' with { type: 'json' };
 import registries from './fixture-registries.json' with { type: 'json' };
