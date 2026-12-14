@@ -4480,6 +4480,11 @@ export interface components {
        */
       key_hint: string;
       /**
+       * @description The last characters of that key, to tell keys of one label apart.
+       * @example x9Qa
+       */
+      key_hint: string;
+      /**
        * @description The label of the key it reports with.
        * @example OBS, production desk
        */
