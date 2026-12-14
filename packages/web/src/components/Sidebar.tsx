@@ -42,6 +42,7 @@ import {
   SidebarRail,
   Skeleton,
   useSidebar,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -534,11 +535,13 @@ export function Sidebar() {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild>
-              <Link to="/" aria-label={t('app.name')}>
-                <Logo wordmarkClassName="group-data-[collapsible=icon]:hidden" />
-              </Link>
-            </SidebarMenuButton>
+            <WithTooltip content={t('app.name')} side="right">
+              <SidebarMenuButton size="lg" asChild>
+                <Link to="/" aria-label={t('app.name')}>
+                  <Logo wordmarkClassName="group-data-[collapsible=icon]:hidden" />
+                </Link>
+              </SidebarMenuButton>
+            </WithTooltip>
           </SidebarMenuItem>
           <Slot name="sidebar.header" as={null} />
         </SidebarMenu>

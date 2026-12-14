@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, WithTooltip } from '@broccoli/web-sdk/ui';
 import { GitCompareArrows, X } from 'lucide-react';
 import { useNavigate } from 'react-router';
 
@@ -64,14 +64,16 @@ export function CompareSelectionBar({
           className="inline-flex items-center gap-1 rounded-md border bg-muted/50 py-0.5 pl-2 pr-0.5 font-mono text-xs tabular-nums"
         >
           #{id}
-          <button
-            type="button"
-            onClick={() => compare.remove(id)}
-            aria-label={t('submissionCompare.list.unpick', { id })}
-            className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="h-3 w-3" />
-          </button>
+          <WithTooltip content={t('submissionCompare.list.unpick', { id })}>
+            <button
+              type="button"
+              onClick={() => compare.remove(id)}
+              aria-label={t('submissionCompare.list.unpick', { id })}
+              className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </WithTooltip>
         </span>
       ))}
       <Button

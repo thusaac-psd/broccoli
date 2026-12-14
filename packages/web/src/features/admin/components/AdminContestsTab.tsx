@@ -1321,13 +1321,16 @@ export function AdminContestsTab() {
                 label: t(PHASE_LABELS[p]),
               }))}
               onChange={(next) => setPhase(phaseOf(next))}
-              className="h-8 w-48"
             />
-            <Button size="sm" className="ml-auto" onClick={handleCreateContest}>
-              <Plus className="h-4 w-4 mr-1" />
-              {t('admin.createContest')}
-            </Button>
           </>
+        }
+        filtersActive={phase !== 'all'}
+        onClearFilters={() => setPhase('all')}
+        actions={
+          <Button size="sm" onClick={handleCreateContest}>
+            <Plus className="h-4 w-4" />
+            {t('admin.createContest')}
+          </Button>
         }
         selection={{
           getRowId: (row) => row.id,

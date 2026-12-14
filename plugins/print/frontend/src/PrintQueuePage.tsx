@@ -35,6 +35,7 @@ import {
   Textarea,
   toast,
   useConfirmDialog,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -371,73 +372,81 @@ export function PrintQueuePage() {
           return (
             <div className="flex items-center justify-end gap-1">
               {canManage && (
-                <Button
-                  aria-label={t('print.queue.action.viewCode')}
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                  onClick={() => handleViewCode(job)}
-                  title={t('print.queue.action.viewCode')}
-                >
-                  <Code2 className="h-4 w-4" />
-                </Button>
+                <WithTooltip content={t('print.queue.action.viewCode')}>
+                  <Button
+                    aria-label={t('print.queue.action.viewCode')}
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 text-muted-foreground hover:text-foreground"
+                    onClick={() => handleViewCode(job)}
+                    title={t('print.queue.action.viewCode')}
+                  >
+                    <Code2 className="h-4 w-4" />
+                  </Button>
+                </WithTooltip>
               )}
               {canManage && job.actions?.includes('approve') && (
-                <Button
-                  aria-label={t('print.queue.action.approve')}
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
-                  onClick={() => actNow(() => api.approveJob(job.id))}
-                  title={t('print.queue.action.approve')}
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                </Button>
+                <WithTooltip content={t('print.queue.action.approve')}>
+                  <Button
+                    aria-label={t('print.queue.action.approve')}
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 text-emerald-600 hover:text-emerald-700 dark:text-emerald-400"
+                    onClick={() => actNow(() => api.approveJob(job.id))}
+                    title={t('print.queue.action.approve')}
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                  </Button>
+                </WithTooltip>
               )}
               {job.actions?.includes('reprint') && (
-                <Button
-                  aria-label={t('print.queue.action.reprint')}
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                  onClick={() =>
-                    confirm({
-                      title: t('print.queue.action.reprint'),
-                      description: t('print.queue.action.confirmReprint', {
-                        id: String(job.id),
-                        who: job.display_name || job.username,
-                      }),
-                      confirmLabel: t('print.queue.action.reprint'),
-                      onConfirm: () => act([() => api.reprintJob(job.id)]),
-                    })
-                  }
-                  title={t('print.queue.action.reprint')}
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </Button>
+                <WithTooltip content={t('print.queue.action.reprint')}>
+                  <Button
+                    aria-label={t('print.queue.action.reprint')}
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 text-muted-foreground hover:text-foreground"
+                    onClick={() =>
+                      confirm({
+                        title: t('print.queue.action.reprint'),
+                        description: t('print.queue.action.confirmReprint', {
+                          id: String(job.id),
+                          who: job.display_name || job.username,
+                        }),
+                        confirmLabel: t('print.queue.action.reprint'),
+                        onConfirm: () => act([() => api.reprintJob(job.id)]),
+                      })
+                    }
+                    title={t('print.queue.action.reprint')}
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                  </Button>
+                </WithTooltip>
               )}
               {job.actions?.includes('cancel') && (
-                <Button
-                  aria-label={t('print.queue.action.cancel')}
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 gap-1 text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
-                  onClick={() =>
-                    confirm({
-                      title: t('print.queue.action.cancel'),
-                      description: t('print.queue.action.confirmCancel', {
-                        id: String(job.id),
-                        who: job.display_name || job.username,
-                      }),
-                      confirmLabel: t('print.queue.action.cancel'),
-                      destructive: true,
-                      onConfirm: () => act([() => api.cancelJob(job.id)]),
-                    })
-                  }
-                  title={t('print.queue.action.cancel')}
-                >
-                  <Ban className="h-4 w-4" />
-                </Button>
+                <WithTooltip content={t('print.queue.action.cancel')}>
+                  <Button
+                    aria-label={t('print.queue.action.cancel')}
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
+                    onClick={() =>
+                      confirm({
+                        title: t('print.queue.action.cancel'),
+                        description: t('print.queue.action.confirmCancel', {
+                          id: String(job.id),
+                          who: job.display_name || job.username,
+                        }),
+                        confirmLabel: t('print.queue.action.cancel'),
+                        destructive: true,
+                        onConfirm: () => act([() => api.cancelJob(job.id)]),
+                      })
+                    }
+                    title={t('print.queue.action.cancel')}
+                  >
+                    <Ban className="h-4 w-4" />
+                  </Button>
+                </WithTooltip>
               )}
               {printerNames.length > 0 && job.actions?.includes('pin') && (
                 <Select

@@ -34,6 +34,26 @@ test('icon-only controls need an accessible name', () => {
   });
 });
 
+test('icon-only controls show their name in a tooltip', () => {
+  tester.run('icon-button-tooltip', a11y.rules['icon-button-tooltip'], {
+    valid: [
+      '<Button>{t("save")}</Button>',
+      '<Button size="icon" aria-label={t("save")}><Save /></Button>',
+      '<WithTooltip content={t("x")}><button aria-label={t("x")}><X /></button></WithTooltip>',
+      '<TooltipTrigger asChild><Button aria-label={t("x")}><X /></Button></TooltipTrigger>',
+      '<WithTooltip content={t("x")}><Menu asChild><a aria-label={t("x")} href="/"><X /></a></Menu></WithTooltip>',
+      '<WithTooltip content={t("x")}>{open && <button aria-label={t("x")}><X /></button>}</WithTooltip>',
+      '<Button {...props}><Save /></Button>',
+    ],
+    invalid: [
+      '<Button size="sm" aria-label={t("x")}><Trash2 /></Button>',
+      '<button type="button" aria-label={t("x")}><Plus /></button>',
+      '<Link to="/" aria-label={t("x")}><ArrowLeft /></Link>',
+      '<div><button title={t("x")} aria-label={t("x")}><X /></button></div>',
+    ].map((code) => ({ code, errors: [{ messageId: 'missing' }] })),
+  });
+});
+
 test('images need alt text', () => {
   tester.run('img-alt', a11y.rules['img-alt'], {
     valid: ['<img src={a} alt={t("x")} />', '<img src={a} alt="" />'],

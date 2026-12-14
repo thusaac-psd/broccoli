@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
+import { Button, WithTooltip } from '@broccoli/web-sdk/ui';
 import { ExternalLink, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -80,15 +80,17 @@ export function OrderingPanel({
                   <span className="ml-2 text-muted-foreground">{p.title}</span>
                 )}
               </span>
-              <Link
-                to={problemPath(contestId, id)}
-                target="_blank"
-                onClick={(e) => e.stopPropagation()}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-                aria-label={t('codelink-bracket.ordering.openProblem')}
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </Link>
+              <WithTooltip content={t('codelink-bracket.ordering.openProblem')}>
+                <Link
+                  to={problemPath(contestId, id)}
+                  target="_blank"
+                  onClick={(e) => e.stopPropagation()}
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  aria-label={t('codelink-bracket.ordering.openProblem')}
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
+              </WithTooltip>
             </div>
           );
         }}

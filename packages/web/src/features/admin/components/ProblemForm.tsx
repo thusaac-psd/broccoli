@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
   Separator,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { ChevronDown, Plus, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -390,14 +391,16 @@ export function ProblemForm({
                       className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs"
                     >
                       <span>{filename}</span>
-                      <button
-                        aria-label={t('common.remove')}
-                        type="button"
-                        onClick={() => removeFilename(lang, filename)}
-                        className="text-muted-foreground hover:text-destructive"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                      <WithTooltip content={t('common.remove')}>
+                        <button
+                          aria-label={t('common.remove')}
+                          type="button"
+                          onClick={() => removeFilename(lang, filename)}
+                          className="text-muted-foreground hover:text-destructive"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </WithTooltip>
                     </span>
                   ))}
                 </div>

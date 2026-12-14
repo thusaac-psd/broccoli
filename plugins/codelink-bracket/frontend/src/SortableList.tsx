@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
@@ -66,24 +67,28 @@ export function SortableList<T>({
           </span>
           <div className="min-w-0 flex-1">{renderItem(item, index)}</div>
           <div className="flex shrink-0 gap-0.5">
-            <button
-              type="button"
-              disabled={disabled || index === 0}
-              onClick={() => onChange(move(items, index, index - 1))}
-              aria-label={t('codelink-bracket.sortable.up')}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-            >
-              <ArrowUp className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={disabled || index === items.length - 1}
-              onClick={() => onChange(move(items, index, index + 1))}
-              aria-label={t('codelink-bracket.sortable.down')}
-              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
-            >
-              <ArrowDown className="h-3.5 w-3.5" />
-            </button>
+            <WithTooltip content={t('codelink-bracket.sortable.up')}>
+              <button
+                type="button"
+                disabled={disabled || index === 0}
+                onClick={() => onChange(move(items, index, index - 1))}
+                aria-label={t('codelink-bracket.sortable.up')}
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
+              >
+                <ArrowUp className="h-3.5 w-3.5" />
+              </button>
+            </WithTooltip>
+            <WithTooltip content={t('codelink-bracket.sortable.down')}>
+              <button
+                type="button"
+                disabled={disabled || index === items.length - 1}
+                onClick={() => onChange(move(items, index, index + 1))}
+                aria-label={t('codelink-bracket.sortable.down')}
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
+              >
+                <ArrowDown className="h-3.5 w-3.5" />
+              </button>
+            </WithTooltip>
           </div>
         </li>
       ))}

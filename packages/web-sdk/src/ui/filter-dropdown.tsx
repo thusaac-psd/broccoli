@@ -8,6 +8,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/ui/dropdown-menu';
+import { cn } from '@/utils';
 
 export function FilterDropdown({
   icon,
@@ -31,7 +32,10 @@ export function FilterDropdown({
       <DropdownMenuTrigger asChild>
         <Button
           variant="outline"
-          className={`h-9 justify-between gap-2 ${className ?? ''}`}
+          className={cn(
+            'h-8 w-auto max-w-64 justify-between gap-2 font-normal',
+            className,
+          )}
         >
           <span className="flex min-w-0 items-center gap-2 truncate">
             <span className="text-muted-foreground">{icon}</span>

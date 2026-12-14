@@ -12,6 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   Timestamp,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import {
@@ -415,13 +416,15 @@ function ReplyItem({
         {!fromAsker && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                aria-label={t('admin.actions')}
-                type="button"
-                className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
+              <WithTooltip content={t('admin.actions')}>
+                <button
+                  aria-label={t('admin.actions')}
+                  type="button"
+                  className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </WithTooltip>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={onTogglePublic}>
