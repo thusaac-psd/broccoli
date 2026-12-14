@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Input } from '@broccoli/web-sdk/ui';
+import { Button, Input } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { LayoutList } from 'lucide-react';
 import { type RefObject, useId, useMemo, useState } from 'react';
@@ -193,13 +193,11 @@ export function Standings({
                   );
                 })}
                 <td className="border-b p-0.5 text-right">
-                  <button
-                    type="button"
-                    className="rounded p-1 text-muted-foreground opacity-40 hover:bg-accent hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-6 text-muted-foreground opacity-40 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100 [&_svg]:size-3.5"
                     aria-label={t('studio.console.standings.boardAround', {
-                      team: row.display_name,
-                    })}
-                    title={t('studio.console.standings.boardAround', {
                       team: row.display_name,
                     })}
                     onClick={(event) => {
@@ -207,8 +205,8 @@ export function Standings({
                       onBoardAround(row);
                     }}
                   >
-                    <LayoutList className="size-3.5" />
-                  </button>
+                    <LayoutList />
+                  </Button>
                 </td>
               </tr>
             ))}
