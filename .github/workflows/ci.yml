@@ -57,6 +57,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      ref: ${{ steps.names.outputs.image }}:${{ steps.names.outputs.tree }}
     steps:
       - uses: actions/checkout@v4
 
@@ -611,17 +613,26 @@ jobs:
   # cannot upgrade a released database fails here, not on a contest host.
   upgrade:
     name: Upgrade from the latest release
-    needs: plugins
+    needs: [plugins, server-image]
+    # It upgrades to the image the deployable-image job pushed, and builds
+    # the same image itself where that job does not run (a fork's pull
+    # request, a release's run).
+    if: >-
+      !cancelled() && needs.plugins.result == 'success'
+      && needs.server-image.result != 'failure'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/plugin-assets
+        if: needs.server-image.result != 'success'
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        if: needs.server-image.result != 'success'
 
       - name: Name the layer cache
         id: cache
+        if: needs.server-image.result != 'success'
         env:
           REPO: ${{ github.repository }}
         run: echo "ref=ghcr.io/${REPO,,}/broccoli-build-cache:server" >> "$GITHUB_OUTPUT"
@@ -630,6 +641,7 @@ jobs:
       # builds keep their layers in the registry, so this compiles only the
       # workspace's own crates.
       - name: Build the server image
+        if: needs.server-image.result != 'success'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
@@ -641,21 +653,26 @@ jobs:
           tags: broccoli-server:upgrade-check
           cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
 
-      # The newest published release, prereleases included: the build a
-      # contest host runs before it upgrades to this one.
-      - name: Find the latest release
-        id: latest
+      - name: Name the images
+        id: images
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PUSHED: ${{ needs.server-image.outputs.ref }}
         run: |
           set -euo pipefail
+          # The newest published release, prereleases included: the build a
+          # contest host runs before it upgrades to this one.
           tag="$(gh api "repos/$REPO/releases?per_page=20" --jq '[.[] | select(.draft | not)][0].tag_name')"
           test -n "$tag" && test "$tag" != null
-          echo "image=ghcr.io/${REPO,,}/broccoli-server:$tag" | tee -a "$GITHUB_OUTPUT"
+          echo "old=ghcr.io/${REPO,,}/broccoli-server:$tag" | tee -a "$GITHUB_OUTPUT"
+          echo "new=${PUSHED:-broccoli-server:upgrade-check}" | tee -a "$GITHUB_OUTPUT"
 
       - name: Upgrade the latest release's database
-        run: scripts/upgrade-check.sh "${{ steps.latest.outputs.image }}" broccoli-server:upgrade-check
+        env:
+          OLD: ${{ steps.images.outputs.old }}
+          NEW: ${{ steps.images.outputs.new }}
+        run: scripts/upgrade-check.sh "$OLD" "$NEW"
 
   # The one check master's branch rules require: it passes only when every
   # job above passed or was skipped, so the rules need no edit when a job or
@@ -665,6 +682,7 @@ jobs:
     needs:
       [
         plugins,
+        server-image,
         rust,
         rust-lint,
         plugin-e2e-crates,
@@ -672,7 +690,6 @@ jobs:
         sandbox,
         frontend,
         browser,
-        release-bundled-feature,
         release-clients,
         release-scripts,
         upgrade,
