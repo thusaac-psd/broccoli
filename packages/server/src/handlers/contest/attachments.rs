@@ -33,7 +33,7 @@ use crate::models::attachment::{AttachmentListResponse, AttachmentResponse};
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::blob::{
-    BlobMetadata, build_blob_response, resolve_virtual_path, stream_field_to_store,
+    BlobMetadata, build_blob_response, name_stored, resolve_virtual_path, stream_field_to_store,
     take_required_file,
 };
 use crate::utils::contest::{find_contest, require_contest_started, require_own_start};
@@ -140,6 +140,7 @@ pub async fn upload_contest_attachment(
         .map(|m| m.to_string());
 
     let txn = state.db.begin().await?;
+    name_stored(&txn, &*state.blob_store, &hash).await?;
 
     // Again inside the transaction: the contest may have been deleted while
     // the file streamed in.
