@@ -544,7 +544,9 @@ mod grants {
         // Broadcast keys' hashes: plugins learn only that a caller reads
         // through one (`RouteContest::broadcast`).
         "broadcast_key",
-        // What overlays reported, with their addresses: operational.
+        // What overlays reported, with their addresses and errors:
+        // operational.
+        "broadcast_issue",
         "broadcast_source",
         "clarification_template",
         "blob_data",
