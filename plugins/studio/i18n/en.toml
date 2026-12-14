@@ -317,6 +317,8 @@
 'studio.console.runs.pin' = 'Pin'
 'studio.console.runs.pinned' = 'Pinned'
 'studio.console.runs.pinLabel' = 'Keep {team} on {problem} on the ticker'
+'studio.console.runs.pinGone' = 'The pinned run is no longer in the feed, so the ticker is not showing it.'
+'studio.console.runs.unpin' = 'Unpin'
 'studio.console.runs.show' = 'Show {team} on {problem}'
 'studio.console.brief.standing' = 'Standing'
 'studio.console.brief.line' = '#{rank} · {solved} solved · {penalty} min'

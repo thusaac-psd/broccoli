@@ -352,6 +352,22 @@ test.describe('director console', () => {
     ).toHaveCount(0);
   });
 
+  test('a pin on a run that left the feed is flagged and let go in one press', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.pinned_run = 1;
+    await open(page, { state });
+    await page.getByRole('tab', { name: 'Runs' }).click();
+    const gone = page.getByRole('status').filter({
+      hasText: 'The pinned run is no longer in the feed',
+    });
+    await expect(gone).toBeVisible();
+    await gone.getByRole('button', { name: 'Unpin' }).click();
+    await expect.poll(() => state.pinned_run).toBe(null);
+    await expect(gone).toHaveCount(0);
+  });
+
   test('problem stats mark a problem, and pressing it again clears the mark', async ({
     page,
   }) => {

@@ -35,15 +35,38 @@ export function RunsFeed({
       ),
     [runs],
   );
+  // The feed holds only the latest runs: a pin on one that has left it
+  // keeps nothing on the ticker, so the director is told and can let it go.
+  const gone =
+    pinned !== null && !newest.some((run) => run.id === pinned) ? (
+      <div
+        role="status"
+        className="flex items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm"
+      >
+        <span className="min-w-0 flex-1">
+          {t('studio.console.runs.pinGone')}
+        </span>
+        <button
+          type="button"
+          className="shrink-0 rounded border px-2 py-0.5 text-xs hover:bg-accent"
+          onClick={() => onPin(null)}
+        >
+          {t('studio.console.runs.unpin')}
+        </button>
+      </div>
+    ) : null;
   if (newest.length === 0) {
     return (
-      <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-        {t('studio.console.runs.none')}
-      </p>
+      <div className="flex flex-col gap-2">
+        {gone}
+        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+          {t('studio.console.runs.none')}
+        </p>
+      </div>
     );
   }
   const heldBack = runs?.held_back ?? false;
-  return (
+  const list = (
     <ul
       className="divide-y overflow-y-auto rounded-md border"
       aria-label={t('studio.console.runs.title')}
@@ -106,5 +129,12 @@ export function RunsFeed({
         );
       })}
     </ul>
+  );
+  if (!gone) return list;
+  return (
+    <div className="flex min-h-0 flex-col gap-2">
+      {gone}
+      {list}
+    </div>
   );
 }
