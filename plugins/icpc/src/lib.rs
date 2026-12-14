@@ -1882,28 +1882,41 @@ fn compute_resolution(host: &Host, req: &PluginHttpRequest) -> Result<Computed, 
     })
 }
 
-/// A contest's running ceremony, if one is: its pin and cursor, read in one
-/// call. A cursor of another generation than the pin belongs to a start
-/// still being written, and reads as none.
+/// A contest's running ceremony, if one is, with its cursor as stored, so a
+/// write can swap it only if nothing moved since. The cursor names the pin
+/// it moves; a pin it names that is missing or of another generation reads
+/// as none.
+#[cfg(target_arch = "wasm32")]
+fn read_ceremony_held(
+    host: &Host,
+    contest_id: i32,
+) -> Result<(Option<String>, Option<crate::ceremony::Ceremony>), ApiError> {
+    use crate::ceremony::{Ceremony, Pinned, Stored, cursor_key, pin_key};
+    let Some(held) = host.storage.get_one(&cursor_key(contest_id))? else {
+        return Ok((None, None));
+    };
+    let stored: Stored = serde_json::from_str(&held)?;
+    let Some(pin) = host
+        .storage
+        .get_one(&pin_key(contest_id, stored.generation))?
+    else {
+        return Ok((Some(held), None));
+    };
+    let pinned: Pinned = serde_json::from_str(&pin)?;
+    let ceremony = (stored.generation == pinned.generation).then_some(Ceremony {
+        pinned,
+        cursor: stored.cursor,
+    });
+    Ok((Some(held), ceremony))
+}
+
+/// A contest's running ceremony, if one is.
 #[cfg(target_arch = "wasm32")]
 fn read_ceremony(
     host: &Host,
     contest_id: i32,
 ) -> Result<Option<crate::ceremony::Ceremony>, ApiError> {
-    use crate::ceremony::{Ceremony, Pinned, Stored, cursor_key, pin_key};
-    let (pin, cursor) = (pin_key(contest_id), cursor_key(contest_id));
-    let found = host.storage.get(&[pin.as_str(), cursor.as_str()])?;
-    let (Some(pin), Some(cursor)) = (found.get(&pin), found.get(&cursor)) else {
-        return Ok(None);
-    };
-    let pinned: Pinned = serde_json::from_str(pin)?;
-    let stored: Stored = serde_json::from_str(cursor)?;
-    Ok(
-        (stored.generation == pinned.generation).then_some(Ceremony {
-            pinned,
-            cursor: stored.cursor,
-        }),
-    )
+    Ok(read_ceremony_held(host, contest_id)?.1)
 }
 
 // -- API: /contests/{contest_id}/ceremony --------------------------------
@@ -1988,7 +2001,10 @@ fn feed_response(
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum CeremonyWrite {
-    /// Pin the board as it stands now and put the cursor at `spot`.
+    /// Pin the board as it stands now and put the cursor at `spot`. Over a
+    /// ceremony already running it is a move, keeping that ceremony's pin,
+    /// unless `restart` says to pin afresh: a start sent again late can then
+    /// never re-pin or put the cursor back.
     Start {
         presenter: String,
         seq: u64,
@@ -1996,6 +2012,8 @@ enum CeremonyWrite {
         medals: crate::ceremony::Medals,
         #[serde(default)]
         take_over: bool,
+        #[serde(default)]
+        restart: bool,
     },
     /// Move the cursor.
     Move {
@@ -2028,9 +2046,7 @@ fn handle_ceremony_write(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    use crate::ceremony::{
-        Ceremony, Cursor, Moved, Pinned, PinnedTeam, Refused, Stored, cursor_key, pin_key,
-    };
+    use crate::ceremony::{Ceremony, Cursor, Pinned, PinnedTeam, Stored, cursor_key, pin_key};
     use crate::refusal::Refusal;
     let contest_id = req.contest()?.id;
     let write: CeremonyWrite = serde_json::from_value(req.body.clone().unwrap_or_default())
@@ -2049,9 +2065,14 @@ fn handle_ceremony_write(
         )
         .into()
     };
-    let current = read_ceremony(host, contest_id)?;
+    let (held, current) = read_ceremony_held(host, contest_id)?;
+    let held_generation = match &held {
+        Some(raw) => serde_json::from_str::<Stored>(raw)?.generation,
+        None => 0,
+    };
     let cursor_key = cursor_key(contest_id);
-    let held = host.storage.get_one(&cursor_key)?;
+    // The pin a start created, to drop if its cursor never lands.
+    let mut created_pin: Option<String> = None;
 
     let ceremony = match write {
         CeremonyWrite::Start {
@@ -2060,52 +2081,79 @@ fn handle_ceremony_write(
             spot,
             medals,
             take_over,
-        } => {
-            if let Some(c) = &current
-                && c.cursor.presenter != presenter
-                && !take_over
-            {
-                return Err(taken());
+            restart,
+        } => match current {
+            Some(c) if !restart => {
+                match moved(
+                    c,
+                    Cursor {
+                        presenter,
+                        seq,
+                        spot,
+                    },
+                    take_over,
+                )? {
+                    Ok(c) => c,
+                    Err(stale) => return Ok(stale),
+                }
             }
-            let computed = compute_resolution(host, req)?;
-            let pinned = Pinned {
-                generation: current.as_ref().map_or(1, |c| c.pinned.generation + 1),
-                frozen_since_ms: computed.frozen_since_ms,
-                teams: computed
-                    .participants
-                    .iter()
-                    .map(|p| PinnedTeam {
-                        user_id: p.identity.user_id,
-                        username: p.identity.username.clone(),
-                        display_name: p.identity.display_label().to_string(),
-                    })
-                    .collect(),
-                problem_ids: computed.problems.iter().map(|p| p.problem_id).collect(),
-                problem_labels: computed.problems.iter().map(|p| p.label.clone()).collect(),
-                resolution: computed.resolution,
-                medals,
-            };
-            let cursor = Cursor {
-                presenter,
-                seq,
-                spot,
-            };
-            if !spot.fits(&pinned.resolution.steps) {
-                return Err(no_such_spot());
+            current => {
+                if let Some(c) = &current {
+                    if c.cursor.presenter != presenter && !take_over {
+                        return Err(taken());
+                    }
+                    if c.cursor.presenter == presenter && seq <= c.cursor.seq {
+                        return cursor_response(c);
+                    }
+                }
+                let computed = compute_resolution(host, req)?;
+                let pinned = Pinned {
+                    generation: held_generation + 1,
+                    frozen_since_ms: computed.frozen_since_ms,
+                    teams: computed
+                        .participants
+                        .iter()
+                        .map(|p| PinnedTeam {
+                            user_id: p.identity.user_id,
+                            username: p.identity.username.clone(),
+                            display_name: p.identity.display_label().to_string(),
+                        })
+                        .collect(),
+                    problem_ids: computed.problems.iter().map(|p| p.problem_id).collect(),
+                    problem_labels: computed.problems.iter().map(|p| p.label.clone()).collect(),
+                    resolution: computed.resolution,
+                    medals,
+                };
+                if !spot.fits(&pinned.resolution.steps) {
+                    return Err(no_such_spot());
+                }
+                // Created, never overwritten: a start racing this one for
+                // the same generation finds it taken and sends again.
+                let key = pin_key(contest_id, pinned.generation);
+                if !host
+                    .storage
+                    .compare_and_set(&key, None, &serde_json::to_string(&pinned)?)?
+                {
+                    return Err(moved_refusal());
+                }
+                created_pin = Some(key);
+                Ceremony {
+                    pinned,
+                    cursor: Cursor {
+                        presenter,
+                        seq,
+                        spot,
+                    },
+                }
             }
-            host.storage.set(&[(
-                pin_key(contest_id).as_str(),
-                serde_json::to_string(&pinned)?.as_str(),
-            )])?;
-            Ceremony { pinned, cursor }
-        }
+        },
         CeremonyWrite::Move {
             presenter,
             seq,
             spot,
             take_over,
         } => {
-            let Some(mut c) = current else {
+            let Some(c) = current else {
                 return Err(PluginHttpResponse::refuse(
                     409,
                     Refusal::NoCeremony,
@@ -2113,18 +2161,17 @@ fn handle_ceremony_write(
                 )
                 .into());
             };
-            match c.write(
+            match moved(
+                c,
                 Cursor {
                     presenter,
                     seq,
                     spot,
                 },
                 take_over,
-            ) {
-                Ok(Moved::Moved) => c,
-                Ok(Moved::Stale) => return cursor_response(&c),
-                Err(Refused::Taken) => return Err(taken()),
-                Err(Refused::NoSuchSpot) => return Err(no_such_spot()),
+            )? {
+                Ok(c) => c,
+                Err(stale) => return Ok(stale),
             }
         }
         CeremonyWrite::Stop {
@@ -2137,8 +2184,10 @@ fn handle_ceremony_write(
             {
                 return Err(taken());
             }
-            host.storage
-                .delete(&[cursor_key.as_str(), pin_key(contest_id).as_str()])?;
+            host.storage.delete(&[
+                cursor_key.as_str(),
+                pin_key(contest_id, held_generation).as_str(),
+            ])?;
             announce_ceremony(host, contest_id);
             return Ok(PluginHttpResponse {
                 status: 200,
@@ -2157,15 +2206,53 @@ fn handle_ceremony_write(
         .storage
         .compare_and_set(&cursor_key, held.as_deref(), &stored)?
     {
-        return Err(PluginHttpResponse::refuse(
-            409,
-            Refusal::CeremonyMoved,
-            "The ceremony moved while this write was read; send it again",
-        )
-        .into());
+        if let Some(key) = created_pin {
+            host.storage.delete(&[key.as_str()])?;
+        }
+        return Err(moved_refusal());
+    }
+    // A new ceremony replaced the one before: its pin goes.
+    if created_pin.is_some() && held_generation > 0 {
+        host.storage
+            .delete(&[pin_key(contest_id, held_generation).as_str()])?;
     }
     announce_ceremony(host, contest_id);
     cursor_response(&ceremony)
+}
+
+/// A move of the running ceremony: the ceremony as it moves, or, for a
+/// write older than the presenter's latest, the answer that says where the
+/// cursor stands.
+#[cfg(target_arch = "wasm32")]
+fn moved(
+    mut ceremony: crate::ceremony::Ceremony,
+    cursor: crate::ceremony::Cursor,
+    take_over: bool,
+) -> Result<Result<crate::ceremony::Ceremony, PluginHttpResponse>, ApiError> {
+    use crate::ceremony::{Moved, Refused};
+    match ceremony.write(cursor, take_over) {
+        Ok(Moved::Moved) => Ok(Ok(ceremony)),
+        Ok(Moved::Stale) => Ok(Err(cursor_response(&ceremony)?)),
+        Err(Refused::Taken) => Err(PluginHttpResponse::refuse(
+            409,
+            crate::refusal::Refusal::CeremonyTaken,
+            "Another presenter drives the ceremony",
+        )
+        .into()),
+        Err(Refused::NoSuchSpot) => Err(no_such_spot()),
+    }
+}
+
+/// Another write landed since this one read the cursor: the presenter sends
+/// its latest again.
+#[cfg(target_arch = "wasm32")]
+fn moved_refusal() -> ApiError {
+    PluginHttpResponse::refuse(
+        409,
+        crate::refusal::Refusal::CeremonyMoved,
+        "The ceremony moved while this write was read; send it again",
+    )
+    .into()
 }
 
 #[cfg(target_arch = "wasm32")]
