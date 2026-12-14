@@ -6,15 +6,20 @@ import { problemStats } from '../stats.ts';
 /** The height the table's rows share: the frame less its head and the bar. */
 const ROWS_PX = 1080 - 48 - 48 - (64 + 24 + 48);
 const ROW_PX = 64;
-/** The least a row shrinks to with many problems: one line of 28 px type. */
-const ROW_MIN_PX = 40;
+/** Below this a row's type steps down a size to stay on one line. */
+const ROW_DENSE_PX = 40;
+/** The least a row shrinks to; past it the table shows a window of rows. */
+const ROW_MIN_PX = 24;
+/** The most rows the table shows at once. */
+const MOST_ROWS = Math.floor(ROWS_PX / ROW_MIN_PX);
 
 /**
  * Solved and tried per problem, with who solved each first: 1280 wide where
  * the board stands, so a cut between the two keeps the frame. Each row's
  * bar splits the teams on the board into solved, partly scored, held and
  * rejected, from the public board alone. `problem` marks the one the MC is
- * talking about.
+ * talking about. Rows shrink to fit every problem; a set too long even for
+ * the smallest rows shows the window around the marked problem.
  */
 export function Stats({
   board,
@@ -24,7 +29,16 @@ export function Stats({
   problem?: string;
 }) {
   const { t } = useTranslation();
-  const lines = problemStats(board);
+  const all = problemStats(board);
+  const marked = Math.max(
+    0,
+    all.findIndex((line) => line.label === problem),
+  );
+  const from = Math.max(
+    0,
+    Math.min(marked - Math.floor(MOST_ROWS / 2), all.length - MOST_ROWS),
+  );
+  const lines = all.slice(from, from + MOST_ROWS);
   const rowPx = Math.max(
     ROW_MIN_PX,
     Math.min(ROW_PX, Math.floor(ROWS_PX / Math.max(1, lines.length))),
@@ -33,7 +47,7 @@ export function Stats({
     `${teams > 0 ? (count / teams) * 100 : 0}%`;
 
   return (
-    <div className="panel stats">
+    <div className={rowPx < ROW_DENSE_PX ? 'panel stats dense' : 'panel stats'}>
       <div className="head">
         <div>{t('studio.screen.stats.problem')}</div>
         <div>{t('studio.screen.stats.solved')}</div>

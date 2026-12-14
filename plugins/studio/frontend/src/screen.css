@@ -110,11 +110,34 @@
   font-size: var(--bc-size-m);
   border-left: var(--bc-hairline) solid var(--bc-rule);
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .bc-screen .bar .news .tag {
   color: var(--bc-paper-3);
   margin-right: var(--bc-2);
+}
+.bc-screen .bar .news .scroller {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bc-screen .bar .news .line {
+  display: inline-block;
+  white-space: nowrap;
+}
+/* Stands at the start, scrolls to the end, stands, then starts over. */
+.bc-screen .bar .news .line.moving {
+  animation: bc-scroll var(--bc-scroll-s) linear infinite;
+}
+@keyframes bc-scroll {
+  0%,
+  20% {
+    transform: translateX(0);
+  }
+  80%,
+  100% {
+    transform: translateX(var(--bc-scroll-by));
+  }
 }
 
 /* Scoreboard: 1280 wide; the team column takes what the problems leave. */
@@ -531,6 +554,10 @@
   align-items: baseline;
   white-space: nowrap;
 }
+.bc-screen .stats.dense .first .who,
+.bc-screen .stats.dense .num {
+  font-size: var(--bc-size-s);
+}
 .bc-screen .stats .first .who {
   min-width: 0;
   font-size: var(--bc-size-m);
@@ -559,6 +586,8 @@
 }
 .bc-screen .l3 .txt {
   padding: var(--bc-2) var(--bc-3);
+  width: max-content;
+  max-width: 100%;
   min-width: 0;
   animation: bc-enter var(--bc-fast) var(--bc-ease) both;
 }
@@ -601,7 +630,7 @@
   line-height: 1;
   color: var(--bc-first-ink);
 }
-.bc-screen .fs .letter.hold {
+.bc-screen .fs .letter.brand {
   background: var(--bc-brand);
   color: var(--bc-paper);
 }
@@ -622,12 +651,19 @@
   font-weight: var(--bc-weight-strong);
   line-height: 1.1;
 }
-.bc-screen .fs .kicker,
-.bc-screen .fs .head,
-.bc-screen .fs .sub {
+.bc-screen .fs .head {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* The director's own words: two lines, then cut. */
+.bc-screen .fs .kicker,
+.bc-screen .fs .sub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .bc-screen .fs .sub {
   color: var(--bc-paper-2);

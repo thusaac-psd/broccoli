@@ -3,6 +3,7 @@
 // see. Kept apart from React so it unit-tests; the director's console ranks
 // them for a cut and the MC's tablet lists them as talking points.
 import type { BoardFeed, BoardRow, RunFeed, Shot } from '../feed/types.ts';
+import { type Gap, gapTo, isScored } from '../standing.ts';
 
 export type MomentKind =
   | 'first-solve'
@@ -302,10 +303,13 @@ export interface MomentContext {
   atSeconds?: number;
   /** The team's place now. */
   rank?: number;
-  /** The team just above, and how far: in problems, else in minutes. */
-  above?: { name: string; problems: number; minutes: number };
-  /** The problem's teams solved and tried on the public board. */
-  problem?: { label: string; solved: number; tried: number };
+  /** The team just above, and how far, in the board's own terms. */
+  above?: { name: string; gap: Gap };
+  /**
+   * The problem's teams solved (full marks, where the contest scores) and
+   * tried on the public board.
+   */
+  problem?: { label: string; solved: number; tried: number; scored: boolean };
 }
 
 /**
@@ -321,6 +325,7 @@ export function contextOf(
   if (moment.atSeconds !== undefined) context.atSeconds = moment.atSeconds;
   if (!board) return context;
   const rows = ranked(board);
+  const scored = isScored(board);
   const index = moment.team
     ? rows.findIndex((row) => row.user_id === moment.team?.userId)
     : -1;
@@ -331,8 +336,7 @@ export function contextOf(
     if (above) {
       context.above = {
         name: above.display_name,
-        problems: (above.solved ?? 0) - (row.solved ?? 0),
-        minutes: (row.penalty_minutes ?? 0) - (above.penalty_minutes ?? 0),
+        gap: gapTo(row, above, scored),
       };
     }
   }
@@ -347,7 +351,7 @@ export function contextOf(
       tried += 1;
       if (cell.status === 'solved') solved += 1;
     }
-    context.problem = { label, solved, tried };
+    context.problem = { label, solved, tried, scored };
   }
   return context;
 }

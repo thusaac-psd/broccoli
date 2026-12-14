@@ -1,11 +1,21 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input } from '@broccoli/web-sdk/ui';
+import { Button, Input, Pager } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { LayoutList } from 'lucide-react';
-import { type RefObject, useId, useMemo, useState } from 'react';
+import {
+  memo,
+  type RefObject,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
-import { boardCell, type CellLook } from '../cells.ts';
+import { boardCell, type CellLook, scoreText } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
+import { BOARD_ROWS, boardWindow } from '../scenes/Board.tsx';
+import { isScored } from '../standing.ts';
 import { findTeams } from './model.ts';
 
 /** How a cell looks on the console: a tint, never the broadcast's fill. */
@@ -30,6 +40,10 @@ interface Props {
   onBoardAround: (row: BoardRow) => void;
   /** A problem's column: its stats to preview. */
   onProblem: (label: string) => void;
+  /** The board scene in preview, whose rows are marked and paged here. */
+  boardView: { page: number; around?: number } | null;
+  /** Another page of the board scene in preview. */
+  onBoardPage: (page: number) => void;
 }
 
 /**
@@ -37,7 +51,7 @@ interface Props {
  * row puts its card in preview, a problem's heading its stats. A filter
  * narrows it to the teams a name, school, username or member matches.
  */
-export function Standings({
+export const Standings = memo(function Standings({
   board,
   inPreview,
   onAir,
@@ -45,6 +59,8 @@ export function Standings({
   onTeam,
   onBoardAround,
   onProblem,
+  boardView,
+  onBoardPage,
 }: Props) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -55,6 +71,24 @@ export function Standings({
     return query.trim() ? findTeams(all, query, all.length) : all;
   }, [all, query]);
   const problems = board?.problems ?? [];
+  const scored = board ? isScored(board) : false;
+  const shown = boardView && all ? boardWindow(all, boardView) : null;
+  const onBoard = new Set(shown?.rows.map((row) => row.user_id));
+  const pages = Math.max(1, Math.ceil((all?.length ?? 0) / BOARD_ROWS));
+  const page = shown ? Math.floor(shown.from / BOARD_ROWS) : 0;
+  const listRef = useRef<HTMLDivElement>(null);
+  const middleShown =
+    shown?.rows[Math.floor((shown.rows.length - 1) / 2)]?.user_id;
+  // Paging the board brings its rows into view here, so the marked rows are
+  // the ones the director sees. Only a new page scrolls: a rank change
+  // inside the page does not.
+  const from = shown?.from;
+  useEffect(() => {
+    if (from === undefined || middleShown === undefined) return;
+    listRef.current
+      ?.querySelector(`[data-team="${middleShown}"]`)
+      ?.scrollIntoView({ block: 'center' });
+  }, [from]);
 
   return (
     <section
@@ -90,7 +124,7 @@ export function Standings({
           </kbd>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-auto">
         <table
           className="w-full border-separate border-spacing-0 text-sm"
           data-testid="standings"
@@ -100,15 +134,23 @@ export function Standings({
               <th className="w-10 border-b px-2 py-1 text-right font-normal">
                 {t('studio.console.standings.rank')}
               </th>
-              <th className="border-b px-2 py-1 text-left font-normal">
+              <th className="min-w-56 border-b px-2 py-1 text-left font-normal">
                 {t('studio.console.standings.team')}
               </th>
-              <th className="w-10 border-b px-1 py-1 text-right font-normal">
-                {t('studio.console.standings.solved')}
-              </th>
-              <th className="w-14 border-b px-2 py-1 text-right font-normal">
-                {t('studio.console.standings.time')}
-              </th>
+              {scored ? (
+                <th className="w-14 border-b px-2 py-1 text-right font-normal">
+                  {t('studio.console.standings.score')}
+                </th>
+              ) : (
+                <>
+                  <th className="w-10 border-b px-1 py-1 text-right font-normal">
+                    {t('studio.console.standings.solved')}
+                  </th>
+                  <th className="w-14 border-b px-2 py-1 text-right font-normal">
+                    {t('studio.console.standings.time')}
+                  </th>
+                </>
+              )}
               {problems.map((problem) => (
                 <th key={problem.id} className="w-9 border-b p-0.5">
                   <button
@@ -137,7 +179,8 @@ export function Standings({
                 aria-current={row.user_id === onAir ? 'true' : undefined}
                 className={cn(
                   'group cursor-pointer hover:bg-accent/60',
-                  row.user_id === inPreview && 'bg-emerald-500/10',
+                  (row.user_id === inPreview || onBoard.has(row.user_id)) &&
+                    'bg-emerald-500/10',
                   row.user_id === onAir && 'bg-red-500/10',
                 )}
                 title={t('studio.console.standings.rowHint')}
@@ -158,7 +201,10 @@ export function Standings({
                       onTeam(row);
                     }}
                   >
-                    <span className="truncate">{row.display_name}</span>
+                    {/* The name keeps its room; the school takes what is left. */}
+                    <span className="max-w-full shrink-0 truncate">
+                      {row.display_name}
+                    </span>
                     {row.organization ? (
                       <span className="truncate text-xs text-muted-foreground">
                         {row.organization}
@@ -166,12 +212,20 @@ export function Standings({
                     ) : null}
                   </button>
                 </td>
-                <td className="border-b px-1 py-1 text-right tabular-nums">
-                  {row.score ?? row.solved ?? 0}
-                </td>
-                <td className="border-b px-2 py-1 text-right tabular-nums text-muted-foreground">
-                  {row.penalty_minutes ?? ''}
-                </td>
+                {scored ? (
+                  <td className="border-b px-2 py-1 text-right tabular-nums">
+                    {scoreText(row.score ?? 0)}
+                  </td>
+                ) : (
+                  <>
+                    <td className="border-b px-1 py-1 text-right tabular-nums">
+                      {row.solved ?? 0}
+                    </td>
+                    <td className="border-b px-2 py-1 text-right tabular-nums text-muted-foreground">
+                      {row.penalty_minutes ?? ''}
+                    </td>
+                  </>
+                )}
                 {row.cells.map((cell, index) => {
                   const look = boardCell(cell);
                   return (
@@ -220,6 +274,24 @@ export function Standings({
           </p>
         ) : null}
       </div>
+      {shown && all ? (
+        <Pager
+          className="border-t"
+          summary={t('studio.console.standings.boardRows', {
+            from: Math.min(shown.from + 1, all.length),
+            to: shown.from + shown.rows.length,
+            total: all.length,
+          })}
+          page={page + 1}
+          pageCount={pages}
+          canPrevious={shown.from > 0}
+          canNext={shown.from + BOARD_ROWS < all.length}
+          onFirst={() => onBoardPage(0)}
+          onPrevious={() => onBoardPage(Math.max(0, page - 1))}
+          onNext={() => onBoardPage(page + 1)}
+          onLast={() => onBoardPage(pages - 1)}
+        />
+      ) : null}
     </section>
   );
-}
+});

@@ -13,7 +13,7 @@ import {
   TabsTrigger,
   toast,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pause, Play, Settings2, Undo2 } from 'lucide-react';
 import {
   type SetStateAction,
@@ -27,7 +27,13 @@ import { Link, useLocation } from 'react-router';
 
 import { contestClock } from '../clock.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
-import type { BoardFeed, RunFeed, Shot, Show } from '../feed/types.ts';
+import type {
+  BoardFeed,
+  BoardRow,
+  RunFeed,
+  Shot,
+  Show,
+} from '../feed/types.ts';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
@@ -35,6 +41,7 @@ import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
   type Move,
+  type Presets,
   useBroadcastApi,
   useMoveQueue,
   useStudioApi,
@@ -392,6 +399,32 @@ function Desk({
       openedAt,
     ) !== null;
 
+  // The desk's presets: read once, replaced whole on each change.
+  const queryClient = useQueryClient();
+  const presetsKey = useMemo(
+    () => ['studio', String(contestId), 'presets'],
+    [contestId],
+  );
+  const presetsQuery = useQuery({
+    queryKey: presetsKey,
+    queryFn: studio.presets,
+  });
+  const presetsState = useQueryState(presetsQuery);
+  const presets =
+    presetsState.status === 'data' ? (presetsState.data as Presets) : null;
+  const savePresets = useCallback(
+    (next: Presets) => {
+      studio.savePresets(next).then(
+        (saved) => queryClient.setQueryData(presetsKey, saved),
+        (error: unknown) =>
+          toast.error(
+            errorMessage(error, t('studio.console.presets.saveFailed')),
+          ),
+      );
+    },
+    [errorMessage, presetsKey, queryClient, studio, t],
+  );
+
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
@@ -412,18 +445,48 @@ function Desk({
 
   // What a pick from the standings, a run or a moment sets: the shot, with
   // the notice the bar already carries.
-  const pick = (scene: Scene, params: Record<string, unknown>) =>
-    setDraft((current) => {
-      const notice = current?.params.notice;
-      return {
-        scene,
-        params:
-          typeof notice === 'string' && WITH_NOTICE.includes(scene)
-            ? { ...params, notice }
-            : params,
-      };
-    });
+  const pick = useCallback(
+    (scene: Scene, params: Record<string, unknown>) =>
+      setDraft((current) => {
+        const notice = current?.params.notice;
+        return {
+          scene,
+          params:
+            typeof notice === 'string' && WITH_NOTICE.includes(scene)
+              ? { ...params, notice }
+              : params,
+        };
+      }),
+    [setDraft],
+  );
   const inPreview = teamOf(cleanDraft);
+  const boardPage =
+    cleanDraft?.scene === 'board' && typeof cleanDraft.params.page === 'number'
+      ? cleanDraft.params.page
+      : 0;
+  const boardAround =
+    cleanDraft?.scene === 'board' &&
+    typeof cleanDraft.params.around === 'number'
+      ? cleanDraft.params.around
+      : undefined;
+  // The standings redraw only for a new board, filter or selection, never
+  // for the clock's tick: these keep their identity between ticks.
+  const boardView = useMemo(
+    () =>
+      cleanDraft?.scene === 'board'
+        ? { page: boardPage, around: boardAround }
+        : null,
+    [cleanDraft?.scene, boardPage, boardAround],
+  );
+  const standingsPicks = useMemo(
+    () => ({
+      onTeam: (row: BoardRow) => pick('team', { team: row.user_id }),
+      onBoardAround: (row: BoardRow) => pick('board', { around: row.user_id }),
+      onProblem: (label: string) => pick('stats', { problem: label }),
+      onBoardPage: (page: number) => pick('board', { page: page || undefined }),
+    }),
+    [pick],
+  );
   const onAirTeam = teamOf(show?.program ?? null);
 
   return (
@@ -571,6 +634,8 @@ function Desk({
               draft={draft}
               onChange={setDraft}
               board={feed.board.data}
+              presets={presets}
+              onSavePresets={savePresets}
             />
           </section>
         ) : null}
@@ -581,9 +646,8 @@ function Desk({
             inPreview={inPreview}
             onAir={onAirTeam}
             filterRef={searchRef}
-            onTeam={(row) => pick('team', { team: row.user_id })}
-            onBoardAround={(row) => pick('board', { around: row.user_id })}
-            onProblem={(label) => pick('stats', { problem: label })}
+            boardView={boardView}
+            {...standingsPicks}
           />
           <Tabs defaultValue="moments" className="flex min-h-0 flex-col">
             <TabsList className="self-start">

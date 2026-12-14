@@ -19,6 +19,9 @@ broccoli_server_sdk::refusal_codes! {
         ShowHidden = "SHOW_HIDDEN",
         /// A problem's idea or note is longer than it may be.
         NoteTooLong = "NOTE_TOO_LONG",
+        /// A preset has an empty name or notice, or a field longer than it
+        /// may be, or there are too many of a kind.
+        InvalidPresets = "INVALID_PRESETS",
     }
 }
 

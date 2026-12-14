@@ -1,22 +1,23 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 
+import { runLook, scoreText } from '../cells.ts';
 import { contestTime } from '../clock.ts';
-import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
+import type { BoardFeed, RunFeed } from '../feed/types.ts';
+import { type Gap, gapTo, isScored } from '../standing.ts';
+import { RunVerdict } from './RunVerdict.tsx';
 
 /** How far `row` is from `other` on the board, in the director's words. */
-function gap(
-  row: BoardRow,
-  other: BoardRow,
-  t: ReturnType<typeof useTranslation>['t'],
-): string {
-  const solved = (other.solved ?? 0) - (row.solved ?? 0);
-  if (solved !== 0) {
-    return t('studio.console.brief.problems', { count: Math.abs(solved) });
+function gapText(gap: Gap, t: ReturnType<typeof useTranslation>['t']): string {
+  switch (gap.by) {
+    case 'points':
+      return t('studio.console.brief.points', { count: scoreText(gap.count) });
+    case 'problems':
+      return t('studio.console.brief.problems', { count: gap.count });
+    case 'minutes':
+      return t('studio.console.brief.minutes', { count: gap.count });
+    default:
+      return gap satisfies never;
   }
-  const minutes = Math.abs(
-    (other.penalty_minutes ?? 0) - (row.penalty_minutes ?? 0),
-  );
-  return t('studio.console.brief.minutes', { count: minutes });
 }
 
 /**
@@ -43,7 +44,11 @@ export function TeamBrief({
   const latest = (runs?.runs ?? [])
     .filter((run) => run.user_id === team)
     .sort((a, b) => b.contest_seconds - a.contest_seconds || b.id - a.id);
-  const judging = latest.filter((run) => run.status === 'pending').length;
+  const heldBack = runs?.held_back ?? false;
+  const judging = latest.filter(
+    (run) => runLook(run, heldBack).kind === 'judging',
+  ).length;
+  const scored = board ? isScored(board) : false;
 
   return (
     <div
@@ -54,11 +59,16 @@ export function TeamBrief({
         {t('studio.console.brief.standing')}
       </span>
       <span className="truncate tabular-nums">
-        {t('studio.console.brief.line', {
-          rank: row.rank ?? '–',
-          solved: row.solved ?? 0,
-          penalty: row.penalty_minutes ?? 0,
-        })}
+        {scored
+          ? t('studio.console.brief.lineScored', {
+              rank: row.rank ?? '–',
+              score: scoreText(row.score ?? 0),
+            })
+          : t('studio.console.brief.line', {
+              rank: row.rank ?? '–',
+              solved: row.solved ?? 0,
+              penalty: row.penalty_minutes ?? 0,
+            })}
       </span>
       {above ? (
         <>
@@ -66,7 +76,7 @@ export function TeamBrief({
             {t('studio.console.brief.above')}
           </span>
           <span className="truncate">
-            {above.display_name} · {gap(row, above, t)}
+            {above.display_name} · {gapText(gapTo(row, above, scored), t)}
           </span>
         </>
       ) : null}
@@ -76,7 +86,7 @@ export function TeamBrief({
             {t('studio.console.brief.below')}
           </span>
           <span className="truncate">
-            {below.display_name} · {gap(row, below, t)}
+            {below.display_name} · {gapText(gapTo(below, row, scored), t)}
           </span>
         </>
       ) : null}
@@ -91,21 +101,7 @@ export function TeamBrief({
                 {i > 0 ? ' · ' : ''}
                 <span className="font-mono">{run.label}</span>{' '}
                 {contestTime(run.contest_seconds)}{' '}
-                <span
-                  className={
-                    run.status === 'pending'
-                      ? 'text-sky-600 dark:text-sky-400'
-                      : run.accepted
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : 'text-red-600 dark:text-red-400'
-                  }
-                >
-                  {run.status === 'pending'
-                    ? t('studio.console.brief.pending')
-                    : run.accepted
-                      ? t('studio.console.brief.yes')
-                      : t('studio.console.brief.no')}
-                </span>
+                <RunVerdict run={run} heldBack={heldBack} />
               </span>
             ))}
         {judging > 0

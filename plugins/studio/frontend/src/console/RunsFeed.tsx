@@ -1,20 +1,9 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { cn } from '@broccoli/web-sdk/utils';
 import { useMemo } from 'react';
 
-import { type RunLook, runLook } from '../cells.ts';
 import { contestTime } from '../clock.ts';
 import type { FeedRun, RunFeed } from '../feed/types.ts';
-
-/** How a run's verdict reads on the console: coloured text, no fill. */
-const VERDICT: Record<RunLook['kind'], string> = {
-  first: 'text-emerald-600 dark:text-emerald-400 font-semibold',
-  ok: 'text-emerald-600 dark:text-emerald-400',
-  part: 'text-amber-600 dark:text-amber-400',
-  no: 'text-red-600 dark:text-red-400',
-  wait: 'text-muted-foreground',
-  judging: 'text-sky-600 dark:text-sky-400',
-};
+import { RunVerdict } from './RunVerdict.tsx';
 
 /**
  * The public run feed, newest first: a run's row puts its team's card in
@@ -54,10 +43,6 @@ export function RunsFeed({
       data-testid="runs"
     >
       {newest.map((run) => {
-        const look = runLook(run, heldBack);
-        const verdict = look.score
-          ? t('studio.screen.run.scored', { score: look.score })
-          : t(`studio.screen.run.${look.says}`);
         return (
           <li key={run.id} className="flex items-center">
             <button
@@ -79,9 +64,11 @@ export function RunsFeed({
               <span className="min-w-0 flex-1 truncate">
                 {run.display_name}
               </span>
-              <span className={cn('shrink-0 text-xs', VERDICT[look.kind])}>
-                {verdict}
-              </span>
+              <RunVerdict
+                run={run}
+                heldBack={heldBack}
+                className="shrink-0 text-xs"
+              />
             </button>
             {run.first_solve && run.accepted ? (
               <button

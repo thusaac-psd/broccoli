@@ -44,6 +44,10 @@ class FakeShow {
   previous: Shot | null = null;
   held = false;
   moves: { action: string; version: number }[] = [];
+  presets: {
+    lower_thirds: { name: string; role: string }[];
+    notices: string[];
+  } = { lower_thirds: [], notices: [] };
 
   body() {
     return {
@@ -135,6 +139,16 @@ async function open(
       }
       if (action === 'hold') state.held = body.held!;
       return route.fulfill({ json: state.body() });
+    },
+  );
+  // The desk's presets, read and replaced whole.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/presets$/,
+    (route, request) => {
+      if (request.method() === 'PUT') {
+        state.presets = request.postDataJSON() as FakeShow['presets'];
+      }
+      return route.fulfill({ json: state.presets });
     },
   );
   await servePictures(page, KEY);
@@ -454,6 +468,105 @@ test.describe('director console', () => {
     await page.clock.runFor(20_000);
     await expect(page.getByTestId('moments-stale')).toHaveCount(0);
     await expect(list).not.toHaveAttribute('data-stale');
+  });
+
+  test('a lower third and a notice saved once are picked with a click', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.presets.notices = ['Lunch is served'];
+    await open(page, { state });
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page.getByLabel('Name').fill('Li Hua');
+    await page.getByLabel('Role').fill('Head judge');
+    await page
+      .getByRole('button', { name: 'Save', exact: true })
+      .first()
+      .click();
+    await expect
+      .poll(() => state.presets.lower_thirds)
+      .toEqual([{ name: 'Li Hua', role: 'Head judge' }]);
+
+    // Another shot, then back: the saved lower third is one click.
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page
+      .getByRole('button', { name: 'Li Hua · Head judge', exact: true })
+      .click();
+    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await page
+      .getByRole('button', { name: 'Lunch is served', exact: true })
+      .click();
+    await expect(page.getByLabel('Notice on the bar')).toHaveValue(
+      'Lunch is served',
+    );
+
+    await page
+      .getByRole('button', { name: 'Forget “Lunch is served”' })
+      .click();
+    await expect.poll(() => state.presets.notices).toEqual([]);
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('the board scene pages from the foot of the standings', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[role="radio"][data-scene="board"]').click();
+    const standings = page.getByTestId('standings');
+    const pager = page.getByRole('navigation', { name: 'Pagination' });
+    await expect(pager).toContainText('On the board: 1–12 of');
+    await pager.getByRole('button', { name: 'Next page' }).click();
+    await expect(pager).toContainText('On the board: 13–24 of');
+    await expect(
+      pane(page, 'preview').locator('.board .row .rank').first(),
+    ).toHaveText('13');
+    // The rows on the board are the ones marked in the standings.
+    await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(
+      12,
+    );
+  });
+
+  test('long team names and 26 problems keep the standings readable', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [['GET', /board$/, () => board(false, { extreme: true })]],
+    });
+    const name = page
+      .getByTestId('standings')
+      .locator('tbody tr')
+      .first()
+      .locator('td')
+      .nth(1);
+    expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(200);
+  });
+
+  test('a scored contest speaks in points, and a held run says only that it was submitted', async ({
+    page,
+  }) => {
+    const held = runs(true);
+    const team = held.runs[0]!.user_id;
+    await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true, { scored: true })],
+        ['GET', at(`${FEED}/runs`), () => held],
+      ],
+    });
+    const standings = page.getByTestId('standings');
+    await expect(
+      standings.getByRole('columnheader', { name: 'Score' }),
+    ).toBeVisible();
+    await expect(
+      standings.getByRole('columnheader', { name: 'Time' }),
+    ).toHaveCount(0);
+    await standings.locator(`tr[data-team="${team}"]`).click();
+    const brief = page.getByTestId('team-brief');
+    await expect(brief).toContainText('pts');
+    await expect(brief).not.toContainText('solved');
+    await expect(brief).not.toContainText(' min');
+    // Results held back by the freeze are never "judging".
+    await expect(brief).toContainText('Submitted');
+    await expect(brief).not.toContainText('Judging');
   });
 
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {

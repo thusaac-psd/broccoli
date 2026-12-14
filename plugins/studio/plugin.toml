@@ -84,6 +84,21 @@ problem = "{problem_id}"
 permission = "contest:manage"
 handler = "api_note"
 
+# The desk's presets: lower thirds and notices saved before the show.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/presets"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_presets"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/presets"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_save_presets"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"
