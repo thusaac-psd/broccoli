@@ -8,11 +8,11 @@ use super::shared::{
 };
 use crate::error::AppError;
 pub use broccoli_api_types::contest::{
-    AddContestProblemRequest, BulkAddParticipantsRequest, BulkAddParticipantsResponse,
-    BulkParticipantAdded, BulkParticipantCreated, ContestListItem, ContestListResponse,
-    ContestPauseResponse, ContestProblemResponse, ContestResponse, ContestTimeline,
-    ContestUserContextResponse, ContestWindow, CreateContestRequest, CreateUserEntry,
-    PauseContestRequest,
+    AddContestProblemRequest, AssignSeatsRequest, AssignSeatsResponse, BulkAddParticipantsRequest,
+    BulkAddParticipantsResponse, BulkParticipantAdded, BulkParticipantCreated, ContestListItem,
+    ContestListResponse, ContestPauseResponse, ContestProblemResponse, ContestResponse,
+    ContestTimeline, ContestUserContextResponse, ContestWindow, CreateContestRequest,
+    CreateUserEntry, PauseContestRequest, SeatAssignment,
 };
 
 #[derive(Deserialize, Default, PartialEq, utoipa::ToSchema)]
@@ -469,28 +469,6 @@ pub struct SetParticipantSeatRequest {
     pub seat: Option<String>,
 }
 
-/// One row of a seat plan: an enrolled contestant, by username, where they
-/// sit and who they are. A blank or missing field clears it.
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct SeatAssignment {
-    #[schema(example = "team042")]
-    pub username: String,
-    #[schema(example = "Hall B")]
-    pub room: Option<String>,
-    #[schema(example = "B12")]
-    pub seat: Option<String>,
-    /// The team's members, in order; see [`SetParticipantMembersRequest`].
-    #[serde(default)]
-    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
-    pub members: Vec<String>,
-    /// The school or organisation; see [`SetParticipantProfileRequest`].
-    #[schema(example = "Tsinghua University")]
-    pub organization: Option<String>,
-    #[schema(example = "THU-1")]
-    pub short_name: Option<String>,
-    pub pronunciation: Option<String>,
-}
-
 /// The longest organization a participant may have.
 pub const ORGANIZATION_MAX_CHARS: usize = 128;
 
@@ -607,22 +585,6 @@ pub fn normalize_members(members: &[String]) -> Result<Vec<String>, AppError> {
         }
     }
     Ok(names)
-}
-
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct AssignSeatsRequest {
-    pub seats: Vec<SeatAssignment>,
-}
-
-#[derive(Serialize, utoipa::ToSchema)]
-pub struct AssignSeatsResponse {
-    /// How many enrolled contestants the plan seated.
-    #[schema(example = 118)]
-    pub updated: usize,
-    /// Usernames the plan names that are not enrolled in the contest, in
-    /// request order.
-    #[schema(example = json!(["team999"]))]
-    pub not_enrolled: Vec<String>,
 }
 
 /// A room or seat as stored: trimmed, and `None` when blank.
