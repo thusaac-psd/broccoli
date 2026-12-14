@@ -4,6 +4,8 @@ import type { Shot } from './feed/types.ts';
 export const SCENES = [
   'blank',
   'board',
+  'team',
+  'stats',
   'first-solve',
   'paused',
   'lower-third',
@@ -20,7 +22,9 @@ export interface SceneShot {
   page?: number;
   /** board: the user the rows centre on, highlighted. */
   around?: number;
-  /** first-solve: the problem's label. */
+  /** team: the team's user id. */
+  team?: number;
+  /** first-solve: the problem's label; stats: the problem it marks. */
   problem?: string;
   /** paused: why, and what happens next. */
   reason?: string;
@@ -58,6 +62,7 @@ export function resolveShot(
     notice: text(p.notice),
     page: whole(p.page),
     around: whole(p.around),
+    team: whole(p.team),
     problem: text(p.problem, 8),
     reason: text(p.reason),
     note: text(p.note),

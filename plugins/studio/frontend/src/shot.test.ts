@@ -30,3 +30,14 @@ test('a shot reads its params', () => {
   assert.equal(shot.problem, 'C');
   assert.equal(shot.notice, 'Hint for B');
 });
+
+test('a team card names its team by user id', () => {
+  assert.equal(
+    resolveShot({ scene: 'team', params: { team: 42 } }, blank).team,
+    42,
+  );
+  assert.equal(
+    resolveShot({ scene: 'team', params: { team: '42' } }, blank).team,
+    undefined,
+  );
+});

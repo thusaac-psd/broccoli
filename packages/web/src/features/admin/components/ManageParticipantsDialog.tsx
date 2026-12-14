@@ -69,6 +69,7 @@ import {
   Eraser,
   FileSpreadsheet,
   History,
+  ImagePlus,
   ListChecks,
   Loader2,
   MapPin,
@@ -97,6 +98,10 @@ import {
   ParticipantTimeCell,
   TimeLogTab,
 } from '@/features/admin/components/ParticipantTime';
+import {
+  PicturesTab,
+  TeamPicturesCell,
+} from '@/features/admin/components/TeamPictures';
 import type { BatchTargets } from '@/features/admin/participant-batch';
 import {
   BulkUsersError,
@@ -140,6 +145,9 @@ type ParticipantItem = {
   organization?: string | null;
   short_name?: string | null;
   pronunciation?: string | null;
+  /** The content hashes of the team's school logo and photo. */
+  logo_hash?: string | null;
+  photo_hash?: string | null;
   /** Set while organizers have them disqualified. */
   disqualification?: ParticipantDisqualification | null;
 };
@@ -340,29 +348,34 @@ function EnrolledTab({
     {
       accessorKey: 'display_name',
       header: t('admin.participants.nameAndSchool'),
-      size: 240,
-      // The team's name, and under it where it comes from: one column, so
-      // the roster fits a laptop without scrolling sideways.
+      size: 272,
+      // The team's pictures, its name, and under it where it comes from:
+      // one column, so the roster fits a laptop without scrolling sideways.
       cell: ({ row }) => (
-        <div className="min-w-0">
-          <span
-            className="block truncate text-muted-foreground"
-            title={
-              row.original.is_deleted ? undefined : row.original.display_name
-            }
-          >
-            {row.original.is_deleted ? '—' : row.original.display_name}
-          </span>
+        <div className="flex min-w-0 items-center gap-2">
           {row.original.is_deleted ? null : (
-            <ProfileCell contestId={contest.id} participant={row.original} />
+            <TeamPicturesCell contestId={contest.id} team={row.original} />
           )}
+          <div className="min-w-0 flex-1">
+            <span
+              className="block truncate text-muted-foreground"
+              title={
+                row.original.is_deleted ? undefined : row.original.display_name
+              }
+            >
+              {row.original.is_deleted ? '—' : row.original.display_name}
+            </span>
+            {row.original.is_deleted ? null : (
+              <ProfileCell contestId={contest.id} participant={row.original} />
+            )}
+          </div>
         </div>
       ),
     },
     {
       id: 'seat',
       header: t('admin.participants.seat'),
-      size: 136,
+      size: 120,
       cell: ({ row }) => (
         <SeatCell contestId={contest.id} participant={row.original} />
       ),
@@ -370,7 +383,7 @@ function EnrolledTab({
     {
       id: 'members',
       header: t('admin.participants.members'),
-      size: 152,
+      size: 136,
       cell: ({ row }) => (
         <MembersCell contestId={contest.id} participant={row.original} />
       ),
@@ -2397,7 +2410,13 @@ function SeatsTab({
  * change it. The list is the only view; adding, importing and seating are
  * actions taken from it, each opened in place with a way back.
  */
-export type ParticipantsTab = 'enrolled' | 'add' | 'bulk' | 'csv' | 'seats';
+export type ParticipantsTab =
+  | 'enrolled'
+  | 'add'
+  | 'bulk'
+  | 'csv'
+  | 'seats'
+  | 'pictures';
 type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled'>;
 type ParticipantsView = 'participants' | 'time' | 'batches';
 
@@ -2430,6 +2449,7 @@ const ACTION_TITLE = {
   bulk: 'admin.participants.action.bulk',
   csv: 'admin.participants.action.csv',
   seats: 'admin.participants.action.seats',
+  pictures: 'admin.participants.action.pictures',
 } as const satisfies Record<ParticipantsAction, string>;
 
 function ParticipantActions({
@@ -2440,6 +2460,10 @@ function ParticipantActions({
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <Button variant="outline" size="sm" onClick={() => onPick('pictures')}>
+        <ImagePlus className="mr-1.5 h-4 w-4" />
+        {t('admin.participants.action.pictures')}
+      </Button>
       <Button variant="outline" size="sm" onClick={() => onPick('seats')}>
         <Armchair className="mr-1.5 h-4 w-4" />
         {t('admin.participants.action.seats')}
@@ -2608,6 +2632,9 @@ export function ManageParticipantsDialog({
               </div>
               {action === 'seats' && (
                 <SeatsTab contest={contest} participants={participants} />
+              )}
+              {action === 'pictures' && (
+                <PicturesTab contestId={contest.id} teams={participants} />
               )}
             </div>
           )}

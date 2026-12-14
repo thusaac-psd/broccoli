@@ -66,19 +66,92 @@ pub struct RouteContest {
     pub phase: ContestPhase,
     /// Whether the caller is registered in the contest.
     pub participant: bool,
-    /// Whether the caller reads through a broadcast key: an organizer's
-    /// read-only credential for this contest's spectator view, for a
-    /// broadcast. Such a caller is a spectator (no user, no participant, not
-    /// staff) the host admits whether or not the contest publishes its
-    /// results, so a route shows them what it shows a spectator while the
-    /// contest publishes them.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub broadcast: bool,
+    /// The scope of the broadcast key the caller reads through, if any: an
+    /// organizer's read-only credential for this contest's spectator view,
+    /// for a broadcast. Such a caller is a spectator (no user, no
+    /// participant, not staff) the host admits whether or not the contest
+    /// publishes its results, so a route shows them what it shows a
+    /// spectator while the contest publishes them. Both scopes read the same
+    /// results; the scope tells a route who holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broadcast: Option<BroadcastScope>,
+}
+
+/// Who a broadcast key is for, chosen when it is made. The host reads the
+/// same contest for both: what the public sees once the contest publishes
+/// its results. A route may show a desk key the broadcast's own material
+/// (notes for the people presenting it), which an overlay key, whose
+/// address sits in every on-air source, never reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[cfg_attr(
+    feature = "sea-orm",
+    derive(sea_orm::DeriveValueType),
+    sea_orm(value_type = "String")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum BroadcastScope {
+    /// The on-air sources: overlays in OBS and their check cards.
+    #[default]
+    Overlay,
+    /// The people presenting the broadcast, on their own screens.
+    Desk,
+}
+
+impl BroadcastScope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Overlay => "overlay",
+            Self::Desk => "desk",
+        }
+    }
+}
+
+impl std::fmt::Display for BroadcastScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// A scope name that is neither `overlay` nor `desk`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownBroadcastScope(pub String);
+
+impl std::fmt::Display for UnknownBroadcastScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown broadcast key scope '{}'", self.0)
+    }
+}
+
+impl std::error::Error for UnknownBroadcastScope {}
+
+impl std::str::FromStr for BroadcastScope {
+    type Err = UnknownBroadcastScope;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "overlay" => Ok(Self::Overlay),
+            "desk" => Ok(Self::Desk),
+            _ => Err(UnknownBroadcastScope(s.to_string())),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broadcast_scope_reads_back_as_written() {
+        for scope in [BroadcastScope::Overlay, BroadcastScope::Desk] {
+            assert_eq!(scope.as_str().parse::<BroadcastScope>(), Ok(scope));
+            assert_eq!(
+                serde_json::to_string(&scope).unwrap(),
+                format!("\"{scope}\"")
+            );
+        }
+        assert!("Desk".parse::<BroadcastScope>().is_err());
+    }
 
     #[test]
     fn phase_uses_snake_case_on_the_wire() {

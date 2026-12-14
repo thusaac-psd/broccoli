@@ -78,6 +78,7 @@ export function ProgramScreen() {
       contest={feed.contest.data}
       board={board}
       runs={runs}
+      pictures={feed.pictures}
       now={now}
     />
   );

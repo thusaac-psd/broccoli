@@ -27,6 +27,16 @@ export function isLoopback(origin: string): boolean {
   );
 }
 
+/** The MC's companion page, for a tablet that opens with a desk key alone. */
+export function mcAddress(
+  origin: string,
+  contestId: number,
+  key: string,
+): string {
+  const fragment = new URLSearchParams({ key });
+  return `${origin}/screen/contests/${contestId}/mc#${fragment.toString()}`;
+}
+
 /** The director console, for a tablet signed in as staff. */
 export function consoleAddress(origin: string, contestId: number): string {
   return `${origin}/contests/${contestId}/studio`;

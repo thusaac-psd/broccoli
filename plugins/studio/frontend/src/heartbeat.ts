@@ -19,9 +19,10 @@ interface Beat {
   /**
    * What sort of screen it is: `overlay` for one that draws the show, which
    * the studio holds to Program; `check` for a check card, which never
-   * draws it and so is never counted as an overlay.
+   * draws it and so is never counted as an overlay; `mc` for the MC's
+   * page.
    */
-  kind: 'overlay' | 'check';
+  kind: 'overlay' | 'check' | 'mc';
   /** What it draws now. */
   showing: string;
   showVersion: number | null;

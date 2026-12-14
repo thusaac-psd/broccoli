@@ -4,15 +4,30 @@ import { sleep } from '@broccoli/web-sdk/utils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Coalescer } from './coalesce.ts';
-import type { BoardFeed, RunFeed, ScreenContest, Show } from './types.ts';
+import { PictureCache, pictureHashes } from './pictures.ts';
+import type { BoardFeed, Crib, RunFeed, ScreenContest, Show } from './types.ts';
 
 /** The header a broadcast key rides. */
 const KEY_HEADER = 'X-Broadcast-Key';
 
 /** How often each read runs while the live stream is down. */
-const POLL_MS = { show: 1_000, board: 2_000, runs: 2_000, contest: 15_000 };
+const POLL_MS = {
+  show: 1_000,
+  board: 2_000,
+  runs: 2_000,
+  contest: 15_000,
+  crib: 15_000,
+};
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
+
+/** How long arrivals gather before a screen redraws with them. */
+const PICTURE_DRAW_MS = 150;
+
+/** A team picture's object URL by its content hash, once it has loaded. */
+export type Pictures = (hash: string | null | undefined) => string | null;
+
+const NO_PICTURES: Pictures = () => null;
 
 /** What one read last did. */
 export interface Source<T> {
@@ -34,7 +49,11 @@ export interface ScreenFeed {
   show: Source<Show>;
   board: Source<BoardFeed>;
   runs: Source<RunFeed>;
+  /** The MC's crib, read only by a page that asks for it. */
+  crib: Source<Crib>;
   live: LiveState;
+  /** The board's team pictures, fetched with the key. */
+  pictures: Pictures;
 }
 
 const empty = <T>(): Source<T> => ({
@@ -44,7 +63,7 @@ const empty = <T>(): Source<T> => ({
   dirtySince: null,
 });
 
-type Name = 'contest' | 'show' | 'board' | 'runs';
+type Name = 'contest' | 'show' | 'board' | 'runs' | 'crib';
 
 class ReadFailed {
   readonly status: number;
@@ -58,19 +77,27 @@ class ReadFailed {
  * `key`: the contest, the show, and the contest plugin's board and run
  * feeds. Each read is refetched when the live stream says it changed, at
  * most one in flight and one queued (`Coalescer`), and polled while the
- * stream is down. A failed read keeps the last good answer.
+ * stream is down. A failed read keeps the last good answer. With
+ * `withPictures`, it also loads every team picture the board names (a page
+ * that draws no scene leaves it off); with `withCrib`, it reads the MC's
+ * crib too.
  */
 export function useScreenFeed(
   contestId: number,
   key: string | null,
+  {
+    withPictures = true,
+    withCrib = false,
+  }: { withPictures?: boolean; withCrib?: boolean } = {},
 ): ScreenFeed {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
-  const [feed, setFeed] = useState<ScreenFeed>(() => ({
+  const [feed, setFeed] = useState<Omit<ScreenFeed, 'pictures'>>(() => ({
     contest: empty(),
     show: empty(),
     board: empty(),
     runs: empty(),
+    crib: empty(),
     live: 'polling',
   }));
   const contestType = feed.contest.data?.contest_type ?? null;
@@ -82,10 +109,59 @@ export function useScreenFeed(
       (url: string, init: RequestInit = {}) => {
         const headers = new Headers(init.headers);
         if (key) headers.set(KEY_HEADER, key);
-        return apiFetch(url, { ...init, headers, cache: 'no-store' });
+        return apiFetch(url, {
+          ...init,
+          headers,
+          cache: init.cache ?? 'no-store',
+        });
       },
     [apiFetch, key],
   );
+
+  // Team pictures: an image address cannot carry the key, so each picture
+  // is fetched with it and drawn from an object URL. A hash names its bytes
+  // for good, so the browser's cache may answer, and a renewed key keeps
+  // the pictures loaded with the old one.
+  const fetchRef = useRef(keyedFetch);
+  fetchRef.current = keyedFetch;
+  const [cache, setCache] = useState<PictureCache | null>(null);
+  // A new lookup each time pictures arrive, so the screen redraws with them.
+  const [pictures, setPictures] = useState<Pictures>(() => NO_PICTURES);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = new PictureCache({
+      load: async (hash) => {
+        const response = await fetchRef.current(
+          `${base}/contests/${contestId}/team-images/${hash}`,
+          { cache: 'default' },
+        );
+        if (!response.ok) throw new ReadFailed(response.status);
+        return response.blob();
+      },
+      toUrl: (blob) => URL.createObjectURL(blob),
+      revoke: (url) => URL.revokeObjectURL(url),
+      onChange: () => {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          setPictures(
+            () => (hash: string | null | undefined) => next.url(hash),
+          );
+        }, PICTURE_DRAW_MS);
+      },
+    });
+    setCache(next);
+    setPictures(() => NO_PICTURES);
+    return () => {
+      clearTimeout(timer);
+      next.close();
+    };
+  }, [base, contestId]);
+  const boardRows = feed.board.data?.rows;
+  useEffect(() => {
+    if (withPictures && cache && boardRows) {
+      cache.want(pictureHashes(boardRows));
+    }
+  }, [withPictures, cache, boardRows]);
 
   useEffect(() => {
     const urls: Record<Name, string | null> = {
@@ -96,6 +172,9 @@ export function useScreenFeed(
         : null,
       runs: contestType
         ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/runs`
+        : null,
+      crib: withCrib
+        ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/crib`
         : null,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
@@ -150,6 +229,9 @@ export function useScreenFeed(
     );
     const stops = [
       connection.subscribe('studio.show', () => heard('show')),
+      ...(withCrib
+        ? [connection.subscribe('studio.crib', () => heard('crib'))]
+        : []),
       ...(contestType
         ? [
             connection.subscribe(`${contestType}.board`, () => {
@@ -181,9 +263,9 @@ export function useScreenFeed(
       stops.forEach((stop) => stop());
       Object.values(readers).forEach((reader) => reader.stop());
     };
-  }, [base, contestId, contestType, keyedFetch]);
+  }, [base, contestId, contestType, keyedFetch, withCrib]);
 
-  return feed;
+  return useMemo(() => ({ ...feed, pictures }), [feed, pictures]);
 }
 
 /**

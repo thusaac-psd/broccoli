@@ -228,8 +228,9 @@ pub async fn stream_field_to_store(
 
 /// The advisory lock a blob's forget and every write that names it take, so
 /// a forget never deletes bytes a write is about to name: the write holds it
-/// from storing the bytes to committing its row ([`store_named`]), and the
-/// forget from its check to its delete.
+/// from storing the bytes (or checking streamed bytes are still stored) to
+/// committing its row ([`store_named`], [`name_stored`]), and the forget
+/// from its check to its delete.
 fn blob_lock_key(hex: &str) -> String {
     format!("blob:{hex}")
 }
@@ -246,6 +247,28 @@ pub async fn store_named(
     crate::utils::advisory_lock::lock_xact(txn, &blob_lock_key(&hash.to_hex())).await?;
     let stored = blob_store.put(bytes).await?;
     Ok(stored)
+}
+
+/// Holds the lock of `hash`, bytes already stored (a streamed upload), until
+/// `txn` ends, for a record `txn` is about to write that names them, and
+/// checks they are still stored: a [`forget_unreferenced`] that ran between
+/// the upload and this lock deleted them, and the upload is sent again
+/// (`StorageUnavailable`, which a client retries). One that runs later waits
+/// for `txn` and sees its row.
+pub async fn name_stored(
+    txn: &common::db::DatabaseTransaction,
+    blob_store: &dyn BlobStore,
+    hash: &ContentHash,
+) -> Result<(), AppError> {
+    crate::utils::advisory_lock::lock_xact(txn, &blob_lock_key(&hash.to_hex())).await?;
+    if !blob_store.exists(hash).await? {
+        tracing::warn!(
+            hash = %hash.to_hex(),
+            "An upload's bytes were forgotten before its record named them; it is to be sent again"
+        );
+        return Err(AppError::StorageUnavailable);
+    }
+    Ok(())
 }
 
 /// Deletes the blob `hash` unless a record still names it. Blob storage is

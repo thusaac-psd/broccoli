@@ -1316,7 +1316,7 @@ export interface paths {
     put?: never;
     /**
      * Make a broadcast key
-     * @description Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast. Both read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
      */
     post: operations['createBroadcastKey'];
     delete?: never;
@@ -4330,7 +4330,17 @@ export interface components {
        * @description When it was revoked; a revoked key reads nothing.
        */
       revoked_at?: string | null;
+      scope: components['schemas']['BroadcastScope'];
     };
+    /**
+     * @description Who a broadcast key is for, chosen when it is made. The host reads the
+     *     same contest for both: what the public sees once the contest publishes
+     *     its results. A route may show a desk key the broadcast's own material
+     *     (notes for the people presenting it), which an overlay key, whose
+     *     address sits in every on-air source, never reads.
+     * @enum {string}
+     */
+    BroadcastScope: 'overlay' | 'desk';
     /**
      * @description How a source stands by its reports alone. A source that reports on time
      *     with fresh data but follows an older show version than the show's is
@@ -5690,6 +5700,13 @@ export interface components {
        * @example OBS, production desk
        */
       label: string;
+      /**
+       * @description Who the key is for: `overlay` (the default) for the on-air sources,
+       *     `desk` for the people presenting the broadcast. Both read the same
+       *     results; a plugin route may show a desk key more of the broadcast's
+       *     own material.
+       */
+      scope?: components['schemas']['BroadcastScope'];
     };
     CreateClarificationRequest: {
       /** @example question */

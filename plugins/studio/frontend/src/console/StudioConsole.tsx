@@ -320,8 +320,11 @@ function Desk({
         hold();
       } else if (event.key === '/') {
         event.preventDefault();
+        // The team search: on the board or the team card, whichever is up.
         setDraft((current) =>
-          current?.scene === 'board' ? current : { scene: 'board', params: {} },
+          current?.scene === 'board' || current?.scene === 'team'
+            ? current
+            : { scene: 'board', params: {} },
         );
         window.setTimeout(() => searchRef.current?.focus(), 0);
       } else if (/^[1-9]$/.test(event.key)) {
@@ -394,6 +397,7 @@ function Desk({
           contest={contest}
           board={feed.board.data}
           runs={feed.runs.data}
+          pictures={feed.pictures}
           now={now}
           flags={
             overridden ? (
@@ -424,6 +428,7 @@ function Desk({
           contest={contest}
           board={onAir.board}
           runs={onAir.runs}
+          pictures={feed.pictures}
           now={now}
           flags={
             held ? (
