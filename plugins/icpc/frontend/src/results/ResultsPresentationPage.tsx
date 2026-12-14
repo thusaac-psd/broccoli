@@ -45,6 +45,8 @@ import {
   spotOf,
 } from './board';
 import { PRESENTATION_ROUTE, scoreboardPath } from './links';
+import { wireSpot } from './on-air';
+import { OnAirStatus } from './OnAirStatus';
 import { PresenterConsole } from './PresenterConsole';
 import {
   loadProgress,
@@ -53,6 +55,7 @@ import {
 } from './progress';
 import { AUDIENCE_PARAM, AUDIENCE_VALUE } from './show';
 import { MEDAL_STYLE, medalDisc, Stage } from './Stage';
+import { presenterId, useOnAir } from './useOnAir';
 
 /**
  * The results presentation: the awards-ceremony reveal of a frozen ICPC
@@ -414,6 +417,9 @@ function Setup({
           </Button>
         </div>
       )}
+      {data.ceremony?.board_changed && (
+        <BoardChanged contestId={contestId} onRestarted={onRefresh} />
+      )}
 
       <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
         <aside className="space-y-6 lg:order-2 lg:sticky lg:top-6 lg:self-start">
@@ -755,15 +761,26 @@ function PresentationStage({
     [data, options],
   );
   const fingerprint = useMemo(() => boardFingerprint(data), [data]);
+  const [beat, setBeat] = useState(startBeat);
   const onBeat = useCallback(
-    (beat: number) =>
+    (next: number) => {
+      setBeat(next);
       saveProgress(contestId, {
         fingerprint,
-        spot: spotOf(beats, beat),
+        spot: spotOf(beats, next),
         options,
-      }),
+      });
+    },
     [contestId, fingerprint, beats, options],
   );
+  // The stream follows every press, through the server.
+  const spot = useMemo(() => wireSpot(beats, beat), [beats, beat]);
+  const { onAir, takeOver } = useOnAir({
+    contestId,
+    data,
+    medals: options.medals,
+    spot,
+  });
   const exit = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     onExit();
@@ -778,22 +795,99 @@ function PresentationStage({
       initialBeat={startBeat}
       revealed={data.revealed}
       onBeat={onBeat}
+      onAir={
+        <OnAirStatus
+          onAir={onAir}
+          steps={data.steps.length}
+          onTakeOver={takeOver}
+        />
+      }
       onReopen={() => void openAudienceScreen(contestId)}
       onExit={exit}
       onPublish={onPublish}
     />
   ) : (
-    <Stage
-      data={data}
-      beats={beats}
-      medals={options.medals}
-      title={title}
-      initialBeat={startBeat}
-      revealed={data.revealed}
-      onBeat={onBeat}
-      onExit={exit}
-      onPublish={onPublish}
-    />
+    <>
+      <Stage
+        data={data}
+        beats={beats}
+        medals={options.medals}
+        title={title}
+        initialBeat={startBeat}
+        revealed={data.revealed}
+        onBeat={onBeat}
+        onExit={exit}
+        onPublish={onPublish}
+      />
+      {/* The audience sees this screen: only trouble shows. */}
+      <div className="fixed bottom-4 left-4 z-50">
+        <OnAirStatus
+          onAir={onAir}
+          steps={data.steps.length}
+          quiet
+          onTakeOver={takeOver}
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * The board changed since the ceremony on air started (a rejudge): the
+ * stream keeps the board it started with until the presenter restarts it
+ * on the board as it stands.
+ */
+function BoardChanged({
+  contestId,
+  onRestarted,
+}: {
+  contestId: number;
+  onRestarted: () => void;
+}) {
+  const { t } = useTranslation();
+  const api = useIcpcApi();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const restart = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      const result = await api.writeCeremony(contestId, {
+        action: 'stop',
+        presenter: presenterId(contestId),
+        take_over: true,
+      });
+      if (!result.settled) throw new Error(result.outcome);
+      onRestarted();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-md bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">
+          {t('icpc.results.onAir.boardChanged')}
+        </span>{' '}
+        {t('icpc.results.onAir.boardChangedDetail')}
+        {failed && (
+          <span className="block">{t('icpc.results.onAir.restartFailed')}</span>
+        )}
+      </span>
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={() => void restart()}
+        disabled={busy}
+      >
+        {t('icpc.results.onAir.restart')}
+      </Button>
+    </div>
   );
 }
 

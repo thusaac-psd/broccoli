@@ -129,6 +129,13 @@ export const RESOLVER: MockRoute = [
   }),
 ];
 
+/** The ceremony on air takes every presenter write. */
+export const CEREMONY_WRITE: MockRoute = [
+  'POST',
+  /^\/p\/icpc\/api\/plugins\/icpc\/contests\/1\/ceremony$/,
+  () => ({ ceremony: { presenter: 'presenter', seq: 1 } }),
+];
+
 export const ROUTES: MockRoute[] = [
   [
     'GET',
@@ -142,4 +149,5 @@ export const ROUTES: MockRoute[] = [
   ],
   STANDINGS,
   RESOLVER,
+  CEREMONY_WRITE,
 ];
