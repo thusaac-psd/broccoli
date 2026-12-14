@@ -71,8 +71,8 @@ pub struct RouteContest {
     /// for a broadcast. Such a caller is a spectator (no user, no
     /// participant, not staff) the host admits whether or not the contest
     /// publishes its results, so a route shows them what it shows a
-    /// spectator while the contest publishes them. Both scopes read the same
-    /// results; the scope tells a route who holds the key.
+    /// spectator while the contest publishes them. Every scope reads the
+    /// same results; the scope tells a route who holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadcast: Option<BroadcastScope>,
 }
