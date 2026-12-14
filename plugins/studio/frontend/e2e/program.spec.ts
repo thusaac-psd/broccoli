@@ -151,9 +151,16 @@ test.describe('program overlay', () => {
   });
 
   test('#check says what the screen found, never the key', async ({ page }) => {
+    const beat = page.waitForRequest(/\/broadcast\/heartbeat$/);
     await open(page, [], `${PAGE}&check`);
     const check = page.locator('.bc-screen .check');
     await expect(check.locator('.line.ok')).toHaveCount(6);
+    // A check card reports as one, never as the overlay its address names,
+    // so it cannot keep a dead program overlay looking live.
+    expect((await beat).postDataJSON()).toMatchObject({
+      kind: 'check',
+      showing: 'check',
+    });
     await expect(check).toContainText('Accepted');
     await expect(check).not.toContainText(KEY);
   });

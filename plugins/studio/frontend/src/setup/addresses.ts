@@ -1,0 +1,45 @@
+// The addresses a broadcast's screens open, built from a broadcast key.
+
+/** Where a source of the program overlay opens, with its name for the list. */
+export function overlayAddress(
+  origin: string,
+  contestId: number,
+  key: string,
+  { source, check = false }: { source: string; check?: boolean },
+): string {
+  const fragment = new URLSearchParams({ key, source });
+  return `${origin}/screen/contests/${contestId}/program#${fragment.toString()}${
+    check ? '&check' : ''
+  }`;
+}
+
+/**
+ * Whether `origin` names this machine only (localhost, 127.0.0.0/8, ::1):
+ * addresses built from it work on no OBS machine or tablet but this one.
+ */
+export function isLoopback(origin: string): boolean {
+  const host = new URL(origin).hostname;
+  return (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host === '[::1]' ||
+    /^127\.\d+\.\d+\.\d+$/.test(host)
+  );
+}
+
+/** The director console, for a tablet signed in as staff. */
+export function consoleAddress(origin: string, contestId: number): string {
+  return `${origin}/contests/${contestId}/studio`;
+}
+
+/** The overlay sources a production desk runs: the main OBS and its spare. */
+export const OVERLAY_SOURCES = [
+  'program@obs-main',
+  'program@obs-backup',
+] as const;
+
+/**
+ * The check card's own source name: never an overlay's, so a live check card
+ * never hides a dead program overlay in the studio's list.
+ */
+export const CHECK_SOURCE = 'check@obs-main';

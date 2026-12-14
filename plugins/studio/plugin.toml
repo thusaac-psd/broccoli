@@ -75,6 +75,7 @@ css = ["styles.css", "fonts.css"]
 ProgramScreen = "ProgramScreen"
 StudioConsole = "StudioConsole"
 StudioNavItem = "StudioNavItem"
+BroadcastSetup = "BroadcastSetup"
 
 # The director console, in the contest sidebar's Staff section.
 [[web.slots]]
@@ -87,6 +88,13 @@ permission = "contest:manage"
 path = "/contests/:contestId/studio"
 component = "StudioConsole"
 title = "studio.console.title"
+
+# Setting the broadcast up: keys for OBS, the scene collection, the console
+# on a tablet, and the preflight.
+[[web.routes]]
+path = "/contests/:contestId/studio/setup"
+component = "BroadcastSetup"
+title = "studio.setup.title"
 
 # The program overlay OBS lays over the broadcast: what the director has on
 # air. Opened with the contest's broadcast key in the address's fragment
