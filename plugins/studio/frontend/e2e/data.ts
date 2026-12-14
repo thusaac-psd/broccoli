@@ -277,3 +277,32 @@ export async function servePictures(
   });
   return reads;
 }
+
+/**
+ * The awards ceremony as the feed serves it: the frozen board, the bottom
+ * `placed` teams' places final, and the presenter on `focus`. Rows whose
+ * place is not final carry no rank.
+ */
+export function ceremony({
+  started = true,
+  placed = 0,
+  focus,
+}: {
+  started?: boolean;
+  placed?: number;
+  focus?: { user_id: number; moment: string; problem?: number };
+} = {}) {
+  const frozen = board(true);
+  const rows = frozen.rows.map((row, i) => {
+    const final = i >= frozen.rows.length - placed;
+    const { rank, ...rest } = row;
+    return final ? { ...rest, rank } : rest;
+  });
+  return {
+    started,
+    ended: false,
+    problems: frozen.problems,
+    rows,
+    ...(focus ? { focus } : {}),
+  };
+}

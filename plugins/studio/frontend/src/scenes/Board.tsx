@@ -39,13 +39,15 @@ interface BoardProps {
   board: BoardFeed;
   page?: number;
   around?: number;
+  /** A cell about to open, outlined: its team and its problem's index. */
+  armed?: { userId: number; problem: number } | null;
 }
 
 /**
  * The scoreboard: 1280 wide at the frame's top left. Rows slide to their
  * new place when ranks change, and a solve lights its cell once.
  */
-export function Board({ board, page, around }: BoardProps) {
+export function Board({ board, page, around, armed = null }: BoardProps) {
   const { t } = useTranslation();
   const scored = isScored(board);
   const count = board.problems.length;
@@ -139,7 +141,16 @@ export function Board({ board, page, around }: BoardProps) {
               const look = boardCell(cell);
               const id = `${row.user_id}:${board.problems[j]?.id}`;
               return look ? (
-                <div key={id} className={`cell ${look.kind}`}>
+                <div
+                  key={id}
+                  className={[
+                    'cell',
+                    look.kind,
+                    armed?.userId === row.user_id && armed.problem === j
+                      ? 'armed'
+                      : '',
+                  ].join(' ')}
+                >
                   {look.sign}
                   {lit.has(id) ? <i className="flash" /> : null}
                 </div>

@@ -21,6 +21,7 @@ export const SCENE_ROLE: Record<Scene, Role> = {
   'first-solve': 'graphics',
   paused: 'graphics',
   hold: 'graphics',
+  ceremony: 'graphics',
 };
 
 /** Each scene's OBS scene, or null to leave OBS as it is. */

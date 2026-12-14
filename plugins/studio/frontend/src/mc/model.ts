@@ -1,6 +1,12 @@
 // The MC page's decisions, kept apart from React so they unit-test: what a
 // shot is about, and the crib's entries by team and by problem.
-import type { BoardFeed, BoardRow, Crib, Shot } from '../feed/types.ts';
+import type {
+  BoardFeed,
+  BoardRow,
+  CeremonyFeed,
+  Crib,
+  Shot,
+} from '../feed/types.ts';
 import type { Moment } from '../moments/moments.ts';
 import { type ProblemStats, problemStats } from '../stats.ts';
 
@@ -35,6 +41,21 @@ export function subjectOf(shot: Shot | null | undefined): Subject {
     return { kind: 'problem', label: params.problem };
   }
   return null;
+}
+
+/**
+ * What `shot` is about, the ceremony's included: on the ceremony, the team
+ * the presenter is on, so the MC's page opens how to say its name.
+ */
+export function subjectOnAir(
+  shot: Shot | null | undefined,
+  ceremony: CeremonyFeed | null,
+): Subject {
+  if (shot?.scene === 'ceremony') {
+    const focus = ceremony?.started ? ceremony.focus : undefined;
+    return focus ? { kind: 'team', userId: focus.user_id } : null;
+  }
+  return subjectOf(shot);
 }
 
 /** What a talking point is about, for the crib to open: its team, else its problem. */

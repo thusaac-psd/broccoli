@@ -5,7 +5,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Coalescer } from './coalesce.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
-import type { BoardFeed, Crib, RunFeed, ScreenContest, Show } from './types.ts';
+import type {
+  BoardFeed,
+  CeremonyFeed,
+  Crib,
+  RunFeed,
+  ScreenContest,
+  Show,
+} from './types.ts';
 
 /** The header a broadcast key rides. */
 const KEY_HEADER = 'X-Broadcast-Key';
@@ -17,6 +24,7 @@ const POLL_MS = {
   runs: 2_000,
   contest: 15_000,
   crib: 15_000,
+  ceremony: 2_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
@@ -51,6 +59,9 @@ export interface ScreenFeed {
   runs: Source<RunFeed>;
   /** The MC's crib, read only by a page that asks for it. */
   crib: Source<Crib>;
+  /** The awards ceremony as revealed so far, from a contest plugin that
+      serves one: a plugin that does not answers 404 (`ceremonyOffered`). */
+  ceremony: Source<CeremonyFeed>;
   live: LiveState;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
@@ -63,7 +74,7 @@ const empty = <T>(): Source<T> => ({
   dirtySince: null,
 });
 
-type Name = 'contest' | 'show' | 'board' | 'runs' | 'crib';
+type Name = 'contest' | 'show' | 'board' | 'runs' | 'crib' | 'ceremony';
 
 class ReadFailed {
   readonly status: number;
@@ -98,6 +109,7 @@ export function useScreenFeed(
     board: empty(),
     runs: empty(),
     crib: empty(),
+    ceremony: empty(),
     live: 'polling',
   }));
   const contestType = feed.contest.data?.contest_type ?? null;
@@ -176,6 +188,9 @@ export function useScreenFeed(
       crib: withCrib
         ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/crib`
         : null,
+      ceremony: contestType
+        ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/ceremony`
+        : null,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({
@@ -238,6 +253,9 @@ export function useScreenFeed(
               heard('board');
               heard('runs');
             }),
+            connection.subscribe(`${contestType}.ceremony`, () =>
+              heard('ceremony'),
+            ),
           ]
         : []),
       connection.subscribe('contest', () => heard('contest')),
@@ -254,7 +272,10 @@ export function useScreenFeed(
         while (!controller.signal.aborted) {
           const live = connection.getState() === 'live';
           await sleep(live ? LIVE_POLL_MS : POLL_MS[name], controller.signal);
-          if (!controller.signal.aborted) readers[name].request();
+          // A plugin that serves no ceremony is not asked again.
+          const absent =
+            name === 'ceremony' && latest.current.ceremony.failed === 404;
+          if (!controller.signal.aborted && !absent) readers[name].request();
         }
       })();
     }
@@ -266,6 +287,16 @@ export function useScreenFeed(
   }, [base, contestId, contestType, keyedFetch, withCrib]);
 
   return useMemo(() => ({ ...feed, pictures }), [feed, pictures]);
+}
+
+/**
+ * Whether the contest's plugin serves a ceremony feed: unknown (null) until
+ * the first read answers, false once it answers 404.
+ */
+export function ceremonyOffered(feed: ScreenFeed): boolean | null {
+  if (feed.ceremony.data) return true;
+  if (feed.ceremony.failed === 404) return false;
+  return null;
 }
 
 /**

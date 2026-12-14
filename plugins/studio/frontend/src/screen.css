@@ -670,6 +670,88 @@
   font-size: var(--bc-size-m);
 }
 
+/* The ceremony: the cell about to open is outlined; beside the board, what
+   the last press showed. An award is the show's one big moment: its card
+   enters over the ceremony's time, its place block last. */
+.bc-screen .cell.armed {
+  outline: 4px solid var(--bc-paper);
+  outline-offset: -4px;
+}
+.bc-screen .stage {
+  left: 1376px;
+  top: var(--bc-safe-y);
+  width: 480px;
+  padding: var(--bc-3);
+  border-left: 8px solid var(--bc-brand);
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-1);
+}
+.bc-screen .stage .kicker {
+  color: var(--bc-paper-2);
+  font-size: var(--bc-size-m);
+}
+.bc-screen .stage[data-moment='solved'] {
+  border-left-color: var(--bc-solved);
+}
+.bc-screen .stage[data-moment='rejected'] {
+  border-left-color: var(--bc-rejected);
+}
+.bc-screen .stage .head {
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  line-height: var(--bc-leading);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.bc-screen .fs.award {
+  animation: bc-award var(--bc-ceremony) var(--bc-ease) both;
+}
+.bc-screen .fs.award .letter {
+  font-size: var(--bc-size-display);
+  animation: bc-award-place var(--bc-ceremony) var(--bc-ease) both;
+}
+.bc-screen .fs.award[data-tier='gold'] .letter {
+  background: var(--bc-gold);
+  color: var(--bc-ink);
+}
+.bc-screen .fs.award[data-tier='silver'] .letter {
+  background: var(--bc-silver);
+  color: var(--bc-ink);
+}
+.bc-screen .fs.award[data-tier='bronze'] .letter {
+  background: var(--bc-bronze);
+  color: var(--bc-ink);
+}
+.bc-screen .fs.award[data-tier='brand'] .letter {
+  background: var(--bc-brand);
+  color: var(--bc-paper);
+}
+@keyframes bc-award {
+  from {
+    opacity: 0;
+    transform: translate(-48px, -50%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(-50%);
+  }
+}
+@keyframes bc-award-place {
+  0%,
+  40% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* Hold: the whole frame, the clock running. */
 .bc-screen .hold {
   position: absolute;

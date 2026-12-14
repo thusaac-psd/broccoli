@@ -7,6 +7,7 @@ import { useId, useMemo, useState } from 'react';
 import { useLocation } from 'react-router';
 
 import { boardCell, runLook } from '../cells.ts';
+import { stageLine } from '../ceremony.ts';
 import { type ClockView, contestClock, formatClock } from '../clock.ts';
 import { findTeams } from '../console/model.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
@@ -31,6 +32,7 @@ import {
   type Subject,
   subjectOf,
   subjectOfMoment,
+  subjectOnAir,
 } from './model.ts';
 
 const TABS = ['teams', 'problems', 'moments'] as const;
@@ -69,7 +71,11 @@ export function McScreen() {
 
   const program = feed.show.data?.program;
   const preview = feed.show.data?.preview;
-  const onAir = subjectOf(program);
+  const onAir = subjectOnAir(program, feed.ceremony.data);
+  const onStage =
+    program?.scene === 'ceremony' && feed.ceremony.data
+      ? stageLine(feed.ceremony.data)
+      : null;
   const next = subjectOf(preview);
   const [chosen, setChosen] = useState<Subject>(null);
   const [follow, setFollow] = useState(true);
@@ -130,6 +136,23 @@ export function McScreen() {
         <OnAirCell label={t('studio.mc.next')} shot={preview} tone="next" />
         <ClockCell clock={clock} heldBack={board?.held_back ?? false} />
       </header>
+      {onStage ? (
+        <p
+          data-testid="mc-stage"
+          className="border-b bg-muted/40 px-4 py-2 text-base"
+        >
+          <span className="text-muted-foreground">{t('studio.mc.stage')}</span>{' '}
+          <span className="font-semibold">{onStage.row.display_name}</span>
+          {' · '}
+          {onStage.kind === 'placed'
+            ? t('studio.screen.ceremony.placed', { rank: onStage.rank })
+            : onStage.kind === 'awarded'
+              ? t(onStage.labelKey)
+              : t(`studio.screen.ceremony.${onStage.kind}`, {
+                  label: onStage.label,
+                })}
+        </p>
+      ) : null}
       {stale !== null ? (
         <p
           role="alert"

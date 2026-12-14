@@ -8,6 +8,7 @@ import {
 } from '../../../../packages/web/e2e/api';
 import {
   board,
+  ceremony,
   FEED,
   logoHash,
   photoHash,
@@ -383,5 +384,81 @@ test.describe('program overlay', () => {
     // The glyph keeps to its column: the words beside it show.
     const glyph = await card.locator('.letter').boundingBox();
     expect(glyph!.width).toBeLessThanOrEqual(200);
+  });
+
+  test('the ceremony shows only what the presenter revealed', async ({
+    page,
+  }) => {
+    const frozen = ceremony({ placed: 20 });
+    // The presenter is about to open a team's held cell.
+    const at_ = frozen.rows.findIndex(
+      (row, i) =>
+        i < frozen.rows.length - 20 &&
+        row.cells.some((cell) => cell.status === 'pending'),
+    );
+    const team = frozen.rows[at_]!;
+    const problem = team.cells.findIndex((cell) => cell.status === 'pending');
+    const feed = ceremony({
+      placed: 20,
+      focus: { user_id: team.user_id, moment: 'armed', problem },
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      ['GET', at(`${FEED}/ceremony`), () => feed],
+    ]);
+    const frame = page.locator('.bc-screen[data-scene="ceremony"]');
+    await expect(frame).toBeVisible();
+    // The cell about to open is outlined, still held; the stage names the
+    // problem and nothing of its result.
+    const armed = frame.locator('.cell.armed');
+    await expect(armed).toHaveCount(1);
+    await expect(armed).toHaveClass(/wait/);
+    const label = feed.problems[problem]!.label;
+    await expect(frame.locator('.stage')).toContainText(
+      `Problem ${label} opens`,
+    );
+    await expect(frame.locator('.stage')).toContainText(team.display_name);
+    // A team whose place is not final shows no rank.
+    await expect(frame.locator('.row.featured .rank')).toHaveText('');
+  });
+
+  test('an award fills the frame in its tier, named in the viewer’s language', async ({
+    page,
+  }) => {
+    const feed = ceremony({ placed: 200 });
+    const winner = {
+      ...feed.rows[0]!,
+      award: {
+        id: 'first',
+        tier: 1,
+        label_key: 'studio.console.scenes.ceremony',
+      },
+    };
+    await open(page, [
+      ['GET', at(SHOW), () => show('ceremony')],
+      [
+        'GET',
+        at(`${FEED}/ceremony`),
+        () => ({
+          ...feed,
+          rows: [winner, ...feed.rows.slice(1)],
+          focus: { user_id: winner.user_id, moment: 'awarded' },
+        }),
+      ],
+    ]);
+    const card = page.locator('.fs.award');
+    await expect(card).toHaveAttribute('data-tier', 'gold');
+    await expect(card.locator('.letter')).toHaveText('1');
+    await expect(card.locator('.kicker')).toHaveText('Ceremony');
+    await expect(card.locator('.head')).toHaveText(winner.display_name);
+  });
+
+  test('before the presenter starts, the ceremony scene keeps the desk up', async ({
+    page,
+  }) => {
+    await open(page, [['GET', at(SHOW), () => show('ceremony')]]);
+    const frame = page.locator('.bc-screen[data-scene="ceremony"]');
+    await expect(frame.locator('.board')).toBeVisible();
+    await expect(frame.locator('.stage')).toHaveCount(0);
   });
 });

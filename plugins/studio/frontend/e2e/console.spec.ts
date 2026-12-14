@@ -646,4 +646,31 @@ test.describe('director console', () => {
     await page.locator('[role="radio"][data-scene="blank"]').click();
     await expect(page.getByTestId('preview-on-program')).toHaveCount(0);
   });
+
+  test('the ceremony is offered only where the contest serves one', async ({
+    page,
+  }) => {
+    await open(page);
+    const scenes = page.getByRole('radiogroup', { name: 'Scene' });
+    await expect(scenes.getByRole('radio', { name: /Ceremony/ })).toBeVisible();
+  });
+
+  test('a contest without a ceremony never offers its scene', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'GET',
+          at(`${FEED}/ceremony`),
+          () => new ErrorReply(404, { code: 'NOT_FOUND', message: '' }),
+        ],
+      ],
+    });
+    const scenes = page.getByRole('radiogroup', { name: 'Scene' });
+    await expect(scenes.getByRole('radio', { name: /Board/ })).toBeVisible();
+    await expect(scenes.getByRole('radio', { name: /Ceremony/ })).toHaveCount(
+      0,
+    );
+  });
 });

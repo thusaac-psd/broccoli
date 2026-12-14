@@ -3,7 +3,7 @@ import { screenKey, screenParams } from '@broccoli/web-sdk/screen';
 import { useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
-import type { BoardFeed, RunFeed } from './feed/types.ts';
+import type { BoardFeed, CeremonyFeed, RunFeed } from './feed/types.ts';
 import { dataAgeMs, useScreenFeed } from './feed/use-screen-feed.ts';
 import { useFontsReady } from './fonts.ts';
 import { useHeartbeat } from './heartbeat.ts';
@@ -41,15 +41,19 @@ export function ProgramScreen() {
   // clock still runs. A screen that opens while the show is held has no
   // such data, so it keeps the first it reads.
   const held = feed.show.data?.held ?? false;
-  const pinned = useRef<{ board: BoardFeed | null; runs: RunFeed | null }>({
-    board: null,
-    runs: null,
-  });
+  const pinned = useRef<{
+    board: BoardFeed | null;
+    runs: RunFeed | null;
+    ceremony: CeremonyFeed | null;
+  }>({ board: null, runs: null, ceremony: null });
+  const hold = <T,>(kept: T | null, now: T | null) =>
+    held ? (kept ?? now) : now;
   pinned.current = {
-    board: held ? (pinned.current.board ?? feed.board.data) : feed.board.data,
-    runs: held ? (pinned.current.runs ?? feed.runs.data) : feed.runs.data,
+    board: hold(pinned.current.board, feed.board.data),
+    runs: hold(pinned.current.runs, feed.runs.data),
+    ceremony: hold(pinned.current.ceremony, feed.ceremony.data),
   };
-  const { board, runs } = pinned.current;
+  const { board, runs, ceremony } = pinned.current;
 
   const checking = params.has('check');
   const showing = checking ? 'check' : fontsReady ? shotName(shot) : 'loading';
@@ -82,6 +86,7 @@ export function ProgramScreen() {
       contest={feed.contest.data}
       board={board}
       runs={runs}
+      ceremony={ceremony}
       pictures={feed.pictures}
       now={now}
     />

@@ -19,6 +19,7 @@ export const CONSOLE_SCENES: readonly Scene[] = [
   'paused',
   'hold',
   'blank',
+  'ceremony',
 ];
 
 /** Scenes that carry the bottom bar, and with it a notice. */
@@ -29,9 +30,12 @@ export const WITH_NOTICE: readonly Scene[] = [
   'first-solve',
   'lower-third',
   'paused',
+  'ceremony',
 ];
 
 interface Props {
+  /** The scenes offered, in `CONSOLE_SCENES` order. */
+  scenes: readonly Scene[];
   draft: Shot;
   onChange: (draft: Shot) => void;
   /** The public board: what a broadcast key reads. */
@@ -46,6 +50,7 @@ interface Props {
  * shot goes to preview as it is typed; Take puts it on air.
  */
 export function Composer({
+  scenes,
   draft,
   onChange,
   board,
@@ -78,7 +83,7 @@ export function Composer({
         role="radiogroup"
         aria-label={t('studio.console.scene')}
       >
-        {CONSOLE_SCENES.map((name, index) => (
+        {scenes.map((name, index) => (
           <button
             key={name}
             type="button"
