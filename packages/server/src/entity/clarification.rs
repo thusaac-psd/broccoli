@@ -28,6 +28,9 @@ pub struct Model {
     /// The judge answering this question right now.
     pub claimed_by: Option<i32>,
     pub claimed_at: Option<DateTimeUtc>,
+    /// When staff pinned this announcement on top of the contestants' Q&A;
+    /// `None` while it is not pinned.
+    pub pinned_at: Option<DateTimeUtc>,
 
     #[sea_orm(belongs_to, from = "contest_id", to = "id")]
     pub contest: HasOne<super::contest::Entity>,

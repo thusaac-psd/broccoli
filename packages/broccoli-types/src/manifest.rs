@@ -829,6 +829,37 @@ pub struct WebRouteConfig {
 
     /// Translation key of the page's name, shown in the browser tab.
     pub title: String,
+
+    /// What the host draws around the page: the app (sidebar, sign-in, the
+    /// contest's banners) by default, or nothing, for a page a screen shows
+    /// on its own, such as a browser source in streaming software.
+    #[serde(default, skip_serializing_if = "PageFrame::is_app")]
+    pub frame: PageFrame,
+}
+
+/// Where every page with [`PageFrame::None`] lives, and only those: the host
+/// picks a page's frame from its address before any plugin has loaded, so a
+/// screen never flashes the app around it.
+pub const SCREEN_PATH_PREFIX: &str = "/screen/";
+
+/// What the host draws around a plugin page.
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PageFrame {
+    /// The app around the page: sidebar, session, the contest's banners.
+    #[default]
+    App,
+    /// Nothing: the page alone, on a transparent background, with no sign-in
+    /// and no error page of the host's. Its path starts with
+    /// [`SCREEN_PATH_PREFIX`].
+    None,
+}
+
+impl PageFrame {
+    pub fn is_app(&self) -> bool {
+        *self == Self::App
+    }
 }
 
 /// What a stored plugin config belongs to.

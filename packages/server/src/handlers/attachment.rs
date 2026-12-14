@@ -25,7 +25,7 @@ use crate::models::attachment::{AttachmentListResponse, AttachmentResponse};
 use crate::state::AppState;
 use crate::upload_limits::LARGE_UPLOAD_LIMIT_BYTES;
 use crate::utils::blob::{
-    BlobMetadata, build_blob_response, resolve_virtual_path, stream_field_to_store,
+    BlobMetadata, build_blob_response, name_stored, resolve_virtual_path, stream_field_to_store,
     take_required_file,
 };
 use crate::utils::soft_delete::{SoftDeletable, find_active_child};
@@ -106,6 +106,7 @@ pub async fn upload_attachment(
     let now = state.clock.now();
 
     let txn = state.db.begin().await?;
+    name_stored(&txn, &*state.blob_store, &hash).await?;
 
     problem::Entity::find_active_by_id(problem_id)
         .one(&txn)

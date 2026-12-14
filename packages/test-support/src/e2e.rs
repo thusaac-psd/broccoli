@@ -1469,6 +1469,37 @@ impl E2eTestApp {
         TestResponse::from_response(res).await
     }
 
+    /// Gives `user_ids` of `contest_id` the team picture `bytes` as `kind`
+    /// (`logo` or `photo`), through `setTeamImages`.
+    pub async fn set_team_image(
+        &self,
+        contest_id: i32,
+        kind: &str,
+        user_ids: &[i32],
+        bytes: &[u8],
+        token: &str,
+    ) -> TestResponse {
+        let mut form = reqwest::multipart::Form::new().text("kind", kind.to_string());
+        for id in user_ids {
+            form = form.text("user_id", id.to_string());
+        }
+        form = form.part(
+            "file",
+            reqwest::multipart::Part::bytes(bytes.to_vec()).file_name("picture"),
+        );
+        let res = self
+            .client
+            .post(self.url(&format!(
+                "/api/v1/contests/{contest_id}/participants/images"
+            )))
+            .header("Authorization", format!("Bearer {token}"))
+            .multipart(form)
+            .send()
+            .await
+            .expect("Failed to send team picture upload");
+        TestResponse::from_response(res).await
+    }
+
     pub async fn get_with_token(&self, path: &str, token: &str) -> TestResponse {
         let res = self
             .client

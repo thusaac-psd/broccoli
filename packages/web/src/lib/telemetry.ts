@@ -1,5 +1,6 @@
 import { appConfig } from '@/config';
 import { clientIssues } from '@/features/ops/client-issue-store';
+import { withoutAddressFragment, withoutFragment } from '@/lib/redact-address';
 
 const TELEMETRY_BASE = `${appConfig.api.baseUrl}/telemetry`;
 
@@ -28,10 +29,19 @@ export function reportError(
   } else {
     clientIssues.erredMinor(error.message, performance.now());
   }
+  // Nothing of the address's fragment leaves the page: a screen's key is
+  // there (`redact-address.ts`).
+  const fragment = window.location.hash;
   const body = JSON.stringify({
-    message: error.message,
-    stack: error.stack,
-    url: error.url ?? window.location.href,
+    message: withoutAddressFragment(error.message, fragment),
+    stack:
+      error.stack === undefined
+        ? undefined
+        : withoutAddressFragment(error.stack, fragment),
+    url: withoutAddressFragment(
+      withoutFragment(error.url ?? window.location.href),
+      fragment,
+    ),
     request_id: error.requestId,
   });
 
@@ -78,7 +88,7 @@ export function reportVitals() {
       vitals.push({
         name: metric.name,
         value: metric.value,
-        url: window.location.href,
+        url: withoutFragment(window.location.href),
       });
     };
 

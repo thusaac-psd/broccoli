@@ -1,0 +1,157 @@
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+
+import { boardCell, MINUS, runLook } from '../cells.ts';
+import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
+import type { Pictures } from '../feed/use-screen-feed.ts';
+
+/** The column the card fills: from the frame's top to above the bar. */
+const COLUMN_PX = 1080 - 48 - (64 + 24 + 48);
+const PHOTO_PX = 270;
+const IDENTITY_PX = 192;
+const TILE_PX = 80;
+const TILE_GAP_PX = 8;
+const TILES_PER_LINE = 7;
+const PROBLEMS_PAD_PX = 32;
+const RUNS_HEAD_PX = 48;
+const RUN_PX = 64;
+/** At most this many runs: the card is about the team, not a ticker. */
+const MOST_RUNS = 4;
+
+/** The team `userId` on the board, if it is there. */
+export function teamOf(board: BoardFeed, userId: number): BoardRow | null {
+  return board.rows.find((row) => row.user_id === userId) ?? null;
+}
+
+/** How many of the team's runs fit under the rest of the card. */
+export function runsThatFit(problems: number, photo: boolean): number {
+  const lines = Math.max(1, Math.ceil(problems / TILES_PER_LINE));
+  const used =
+    (photo ? PHOTO_PX : 0) +
+    IDENTITY_PX +
+    PROBLEMS_PAD_PX +
+    lines * TILE_PX +
+    (lines - 1) * TILE_GAP_PX +
+    RUNS_HEAD_PX;
+  return Math.max(
+    0,
+    Math.min(MOST_RUNS, Math.floor((COLUMN_PX - used) / RUN_PX)),
+  );
+}
+
+interface Props {
+  board: BoardFeed;
+  row: BoardRow;
+  runs: RunFeed | null;
+  pictures: Pictures;
+}
+
+/**
+ * One team, in the frame's right column beside its screen and webcam: the
+ * team photo where the webcam goes, then rank, name, school and logo,
+ * members, the problem row and the team's latest runs. Drawn from the
+ * public board and run feed only, so a held result stays held: a held cell
+ * shows its held tries, with the tries rejected before the hold beside its
+ * label.
+ */
+export function TeamCard({ board, row, runs, pictures }: Props) {
+  const { t } = useTranslation();
+  const photo = pictures(row.photo_hash);
+  const logo = pictures(row.logo_hash);
+  const scored = row.score !== undefined;
+  const fit = runsThatFit(board.problems.length, photo !== null);
+  const recent = (runs?.runs ?? [])
+    .filter((run) => run.user_id === row.user_id)
+    .slice(0, fit);
+
+  return (
+    <div className={`panel tc${row.disqualified ? ' out' : ''}`}>
+      {photo ? <img className="photo" src={photo} alt="" /> : null}
+      <div className="id">
+        <div className="rank">
+          <div className="lbl">{t('studio.screen.board.rank')}</div>
+          <div className="v">{row.rank ?? '–'}</div>
+        </div>
+        <div className="txt">
+          <div className="name">{row.display_name}</div>
+          {row.organization || logo ? (
+            <div className="school">
+              {logo ? <img className="logo" src={logo} alt="" /> : null}
+              <span>{row.organization ?? ''}</span>
+            </div>
+          ) : null}
+          {row.members && row.members.length > 0 ? (
+            <div className="members">{row.members.join(' · ')}</div>
+          ) : null}
+          <div className="score">
+            {scored ? (
+              <span>
+                {t('studio.screen.board.score')} <b>{row.score}</b>
+              </span>
+            ) : (
+              <>
+                <span>
+                  {t('studio.screen.board.solved')} <b>{row.solved ?? 0}</b>
+                </span>
+                <span>
+                  {t('studio.screen.board.penalty')}{' '}
+                  <b>{row.penalty_minutes ?? 0}</b>
+                </span>
+              </>
+            )}
+            {board.held_back ? (
+              <span className="frozen">{t('studio.screen.board.held')}</span>
+            ) : null}
+          </div>
+        </div>
+      </div>
+      <div className="problems">
+        {board.problems.map((problem, j) => {
+          const cell = row.cells[j];
+          const look = cell ? boardCell(cell) : null;
+          const before =
+            cell?.status === 'pending' && (cell.rejected ?? 0) > 0
+              ? cell.rejected
+              : null;
+          return (
+            <div key={problem.id} className="tile">
+              <div className="l">
+                {problem.label}
+                {before !== null ? <i>{MINUS + before}</i> : null}
+              </div>
+              {look ? (
+                <div className={`cell ${look.kind}`}>{look.sign}</div>
+              ) : (
+                <div className="cell none" />
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {recent.length > 0 ? (
+        <div className="runs">
+          <div className="head">{t('studio.screen.team.runs')}</div>
+          {recent.map((run) => {
+            const look = runLook(run, runs?.held_back ?? false);
+            return (
+              <div key={run.id} className="item">
+                <div className={`cell ${look.kind}`}>{run.label}</div>
+                <div
+                  className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
+                >
+                  {look.score !== undefined
+                    ? t('studio.screen.run.scored', { score: look.score })
+                    : t(`studio.screen.run.${look.says}`)}
+                </div>
+                <div className="at">
+                  {t('studio.screen.team.minute', {
+                    minute: Math.floor(run.contest_seconds / 60),
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
