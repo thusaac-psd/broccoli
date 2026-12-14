@@ -99,6 +99,26 @@ Members, school and short name are public wherever the contest's board is
 public: on its scoreboard and on the broadcast feeds overlays read. Only
 people who manage the contest ever see the pronunciation.
 
+### Logos and photos
+
+A team can also have its school's logo and a team photo, which boards and
+broadcast overlays show. To add them for many teams at once, choose **Logos
+and photos** above the participant list, pick **Logos** or **Photos**, and
+choose the files:
+
+- A logo file named after a school, spelled as in the roster (`Tsinghua
+  University.png`), goes to every team of that school.
+- A file named after a team's username (`team042.jpg`), or its short or
+  display name when only one team has it, goes to that team.
+
+The list shows where each file goes before anything is sent, and files that
+match no school or team are left out. To change one team's pictures, click the
+square beside its name in the participant list.
+
+Pictures are PNG, JPEG or WebP, at most 1 MiB and 4096 pixels a side. Larger
+files, SVG logos and other images the browser can open are scaled down before
+they are sent. Pictures are public wherever the team's school is.
+
 ## Self-registration
 
 Self-registration is closed on a fresh install. While it is closed, the sign-up
