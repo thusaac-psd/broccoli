@@ -1,7 +1,8 @@
 //! Where the overlays play team feeds from: the media relay's address,
 //! where each team's webcam and screen are published as
-//! `c{contest}/{username}/{cam|screen}` and played over WHEP. No address
-//! means no relay: the overlays draw the team's picture or a tile instead.
+//! `c{contest}/u{user}/{cam|screen}`, by the team's user id, and played over
+//! WHEP. No address means no relay: the overlays draw the team's picture or
+//! a tile instead.
 
 use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};

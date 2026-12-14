@@ -24,14 +24,17 @@ export function retryDelay(attempt: number): number {
   return RETRY_MS[attempt] ?? RETRY_LAST_MS;
 }
 
-/** The WHEP address of `username`'s `kind` feed in contest `contestId`. */
+/**
+ * The WHEP address of user `userId`'s `kind` feed in contest `contestId`:
+ * by user id, which never changes and needs no escaping.
+ */
 export function feedUrl(
   relay: string,
   contestId: number,
-  username: string,
+  userId: number,
   kind: FeedKind,
 ): string {
-  return `${relay}/c${contestId}/${encodeURIComponent(username)}/${kind}/whep`;
+  return `${relay}/c${contestId}/u${userId}/${kind}/whep`;
 }
 
 /**

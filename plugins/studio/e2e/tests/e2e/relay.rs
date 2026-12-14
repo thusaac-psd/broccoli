@@ -109,7 +109,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let mediamtx = res.body["mediamtx"].as_str().unwrap();
     assert!(mediamtx.contains("authMethod: http"), "{mediamtx}");
     assert!(
-        mediamtx.contains(&format!("'~^c{contest}/[^/]+/(cam|screen)$'")),
+        mediamtx.contains(&format!("'~^c{contest}/u[1-9][0-9]*/(cam|screen)$'")),
         "{mediamtx}"
     );
     let auth = res.body["auth_path"].as_str().unwrap().to_string();
@@ -119,14 +119,14 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
 
     // The check lets a feed token of this contest read this contest's team
     // feeds, and nothing else through.
-    let feed = format!("c{contest}/relay_team/cam");
+    let feed = format!("c{contest}/u7/cam");
     for token in &tokens {
         let res = app
             .post_without_token(&auth, &ask("read", &feed, token))
             .await;
         assert_eq!(res.status, 200, "{}", res.text);
     }
-    let screen = format!("c{contest}/relay_team/screen");
+    let screen = format!("c{contest}/u7/screen");
     let res = app
         .post_without_token(&auth, &ask("read", &screen, &tokens[0]))
         .await;
@@ -142,7 +142,11 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         ("another contest's token", ask("read", &feed, &other_token)),
         (
             "another contest's feed",
-            ask("read", &format!("c{other}/relay_team/cam"), &tokens[0]),
+            ask("read", &format!("c{other}/u7/cam"), &tokens[0]),
+        ),
+        (
+            "a feed named by username",
+            ask("read", &format!("c{contest}/relay_team/cam"), &tokens[0]),
         ),
         ("a path that is no feed", ask("read", "all", &tokens[0])),
         ("a publish", ask("publish", &feed, &tokens[0])),

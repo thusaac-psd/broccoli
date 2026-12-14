@@ -319,8 +319,8 @@ test.describe('program overlay', () => {
     await expect(screen.locator('.feed[data-state="playing"]')).toHaveCount(2);
     await expect(screen.locator('.feed .fallback')).toHaveCount(0);
     const paths = offers.map((offer) => offer.path);
-    expect(paths).toContain(`/c1/${team.username}/screen/whep`);
-    expect(paths).toContain(`/c1/${team.username}/cam/whep`);
+    expect(paths).toContain(`/c1/u${team.user_id}/screen/whep`);
+    expect(paths).toContain(`/c1/u${team.user_id}/cam/whep`);
     expect(offers.length).toBeGreaterThanOrEqual(4);
     // Each offer shows the relay the feed token, as a bearer token, and
     // never the key or the token in the address.
