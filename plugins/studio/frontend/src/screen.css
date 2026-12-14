@@ -280,7 +280,7 @@
 .bc-screen .ticker .item {
   height: var(--bc-row);
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns: 36px 48px minmax(0, 1fr) auto;
   gap: var(--bc-2);
   align-items: center;
   padding: 0 var(--bc-2);
@@ -292,11 +292,32 @@
 .bc-screen .ticker .item .cell {
   margin: 0;
 }
+.bc-screen .ticker .item .rank {
+  color: var(--bc-paper-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 .bc-screen .ticker .item .who {
+  display: flex;
+  align-items: baseline;
+  gap: var(--bc-1);
+  min-width: 0;
   font-size: var(--bc-size-m);
+}
+.bc-screen .ticker .item .who .name {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.bc-screen .ticker .item .who .count {
+  flex: none;
+  color: var(--bc-paper-2);
+  font-variant-numeric: tabular-nums;
+}
+/* The run the director keeps on the ticker. */
+.bc-screen .ticker .item.pinned {
+  box-shadow: inset 4px 0 0 var(--bc-brand);
 }
 .bc-screen .ticker .item .what {
   color: var(--bc-paper-2);

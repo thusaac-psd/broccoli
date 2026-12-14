@@ -108,13 +108,14 @@ fn board_submissions_sql(contest_id_placeholder: &str, user_filter: &str) -> Str
     format!(
         "SELECT s.id AS submission_id, s.user_id, s.problem_id, \
                 s.status::text AS status, s.verdict::text AS verdict, \
-                {created} AS created_ms \
+                {created} AS created_ms, {judged} AS judged_ms \
          FROM submission s \
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN contest_problem cp ON cp.contest_id = s.contest_id \
           AND cp.problem_id = s.problem_id \
          WHERE s.contest_id = {contest_id_placeholder}{user_filter}",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
+        judged = broccoli_server_sdk::contest::instant_ms_sql("s.judged_at"),
     )
 }
 
@@ -1494,6 +1495,7 @@ fn load_submissions(
         status: SubmissionLifecycle,
         verdict: Option<Verdict>,
         created_ms: i64,
+        judged_ms: Option<i64>,
     }
     let mut p = Params::new();
     let contest_id_placeholder = p.bind(contest_id);
@@ -1525,6 +1527,8 @@ fn load_submissions(
                 .unwrap_or(clock)
                 .elapsed_ms(row.created_ms)
                 .max(0),
+            submitted_at_ms: row.created_ms,
+            judged_at_ms: row.judged_ms,
         })
         .collect())
 }

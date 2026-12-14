@@ -23,6 +23,10 @@ interface Props {
   ceremony: CeremonyFeed | null;
   pictures: Pictures;
   now: number;
+  /** The frame is held, as the overlays hold it. */
+  held?: boolean;
+  /** The run kept on the ticker. */
+  pinnedRun?: number | null;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
 }
@@ -41,6 +45,8 @@ export function Pane({
   ceremony,
   pictures,
   now,
+  held = false,
+  pinnedRun = null,
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -95,6 +101,8 @@ export function Pane({
               ceremony={ceremony}
               pictures={pictures}
               now={now}
+              held={held}
+              pinnedRun={pinnedRun}
             />
           </div>
         ) : null}

@@ -69,6 +69,10 @@ test.describe('program overlay', () => {
       '炸鸡块不加辣',
     );
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
+    // Each run names its team's place and count from the public board.
+    const first = screen.locator('.ticker .item').first();
+    await expect(first.locator('.rank')).not.toHaveText('');
+    await expect(first.locator('.count')).toHaveText(/^\d+$/);
     await expect(screen.locator('.bar')).toContainText(
       'Spring Training Contest 2026',
     );

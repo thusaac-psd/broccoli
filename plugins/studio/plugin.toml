@@ -56,6 +56,15 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_hold"
 
+# Keeps one run on the ticker past its time, or lets it go; announces
+# `studio.show` like the moves above.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/pin"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_pin"
+
 # Every move, newest first: what was on air when, and who put it there.
 [[server.routes]]
 method = "GET"

@@ -41,6 +41,7 @@ mod entry {
     http_entry!(api_take => handlers::handle_take);
     http_entry!(api_undo => handlers::handle_undo);
     http_entry!(api_hold => handlers::handle_hold);
+    http_entry!(api_pin => handlers::handle_pin);
     http_entry!(api_log => handlers::handle_log);
     http_entry!(api_crib => handlers::handle_crib);
     http_entry!(api_note => handlers::handle_note);

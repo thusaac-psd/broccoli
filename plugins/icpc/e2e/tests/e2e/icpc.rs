@@ -3170,9 +3170,21 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
                 "{when}: {}",
                 runs.text
             );
+            assert!(
+                runs.body["runs"][2]["judged_at_ms"].is_i64(),
+                "{when}: {}",
+                runs.text
+            );
             for pending in [0, 1] {
                 let run = &runs.body["runs"][pending];
-                for hidden in ["accepted", "verdict", "first_solve", "score"] {
+                assert!(run["submitted_at_ms"].is_i64(), "{when}: {}", runs.text);
+                for hidden in [
+                    "accepted",
+                    "verdict",
+                    "first_solve",
+                    "score",
+                    "judged_at_ms",
+                ] {
                     assert!(run.get(hidden).is_none(), "{when}: {}", runs.text);
                 }
             }
@@ -3197,6 +3209,7 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["held_back"], false, "{}", res.text);
     assert_eq!(res.body["runs"][1]["verdict"], "Accepted", "{}", res.text);
+    assert!(res.body["runs"][1]["judged_at_ms"].is_i64(), "{}", res.text);
     assert!(res.body["runs"][0]["id"].is_number(), "{}", res.text);
     let res = app.get_with_token(&format!("{base}/runs"), &ana).await;
     assert_eq!(res.status, 403, "{}", res.text);

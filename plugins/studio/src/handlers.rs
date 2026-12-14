@@ -193,6 +193,14 @@ struct HoldRequest {
     held: bool,
 }
 
+#[derive(Deserialize)]
+struct PinRequest {
+    version: i64,
+    /// The run to keep on the ticker; absent or null lets the pinned one go.
+    #[serde(default)]
+    run: Option<i64>,
+}
+
 enum MoveKind {
     Preview,
     OnAir,
@@ -274,6 +282,11 @@ pub fn handle_undo(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 pub fn handle_hold(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let body: HoldRequest = parse_body(req)?;
     moved(host, req, body.version, Move::Hold(body.held))
+}
+
+pub fn handle_pin(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let body: PinRequest = parse_body(req)?;
+    moved(host, req, body.version, Move::Pin(body.run))
 }
 
 pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {

@@ -18,6 +18,10 @@ const STATEMENTS: &[&str] = &[
         changed_by  TEXT        NOT NULL
     )
     "#,
+    // Columns added after the table first shipped: each start adds what a
+    // table an earlier release created lacks, and changes nothing on one
+    // that has it.
+    "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS pinned_run BIGINT",
     // Every move, so the log answers what was on air when, and who put it
     // there. `shot` is what went on air (take, undo) or into preview.
     r#"

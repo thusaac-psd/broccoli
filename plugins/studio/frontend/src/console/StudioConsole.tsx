@@ -548,6 +548,7 @@ function Desk({
             ceremony={feed.ceremony.data}
             pictures={feed.pictures}
             now={now}
+            pinnedRun={show?.pinned_run ?? null}
             flags={
               overridden ? (
                 <span
@@ -580,6 +581,8 @@ function Desk({
             ceremony={onAir.ceremony}
             pictures={feed.pictures}
             now={now}
+            held={held}
+            pinnedRun={show?.pinned_run ?? null}
             flags={
               held ? (
                 <span className="text-xs text-amber-700 dark:text-amber-400">
@@ -701,6 +704,8 @@ function Desk({
             <TabsContent value="runs" className="flex min-h-0 flex-col">
               <RunsFeed
                 runs={feed.runs.data}
+                pinned={show?.pinned_run ?? null}
+                onPin={(run) => void send({ kind: 'pin', run })}
                 onTeam={(run) => pick('team', { team: run.user_id })}
                 onFirstSolve={(run) =>
                   pick('first-solve', { problem: run.label })

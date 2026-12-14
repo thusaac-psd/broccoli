@@ -61,6 +61,7 @@ function run(extra: Partial<FeedRun>): FeedRun {
     problem_id: 100,
     label: 'A',
     contest_seconds: 600,
+    submitted_at_ms: 0,
     status: 'judged',
     accepted: true,
     ...extra,

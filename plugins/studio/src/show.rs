@@ -73,6 +73,9 @@ pub struct Show {
     pub previous: Option<Shot>,
     /// Whether the overlays hold their current frame.
     pub held: bool,
+    /// The run the director keeps on the ticker, by its id, whatever the
+    /// ticker's rules for how long a run stays.
+    pub pinned_run: Option<i64>,
 }
 
 impl Default for Show {
@@ -83,6 +86,7 @@ impl Default for Show {
             preview: Shot::blank(),
             previous: None,
             held: false,
+            pinned_run: None,
         }
     }
 }
@@ -98,6 +102,8 @@ pub enum Move {
     Undo,
     /// Hold the overlays' frame, or release it.
     Hold(bool),
+    /// Keep a run on the ticker, or let it go.
+    Pin(Option<i64>),
 }
 
 impl Move {
@@ -109,6 +115,8 @@ impl Move {
             Move::Undo => "undo",
             Move::Hold(true) => "hold",
             Move::Hold(false) => "release",
+            Move::Pin(Some(_)) => "pin",
+            Move::Pin(None) => "unpin",
         }
     }
 }
@@ -143,6 +151,7 @@ pub fn apply(show: &Show, expected: i64, mv: Move) -> Result<Show, (Refusal, Str
             next.program = previous;
         }
         Move::Hold(held) => next.held = held,
+        Move::Pin(run) => next.pinned_run = run,
     }
     Ok(next)
 }
@@ -183,6 +192,21 @@ mod tests {
         assert!(show.held);
         let (code, _) = apply(&show, 0, Move::Take).unwrap_err();
         assert_eq!(code, Refusal::ShowChanged);
+    }
+
+    #[test]
+    fn a_pin_keeps_one_run_until_it_is_let_go_or_replaced() {
+        let show = apply(&Show::default(), 0, Move::Pin(Some(41))).unwrap();
+        assert_eq!(show.pinned_run, Some(41));
+        // A take leaves the pin: it is the ticker's, not the shot's.
+        let show = apply(&show, 1, Move::Take).unwrap();
+        assert_eq!(show.pinned_run, Some(41));
+        let show = apply(&show, 2, Move::Pin(Some(42))).unwrap();
+        assert_eq!(show.pinned_run, Some(42));
+        let show = apply(&show, 3, Move::Pin(None)).unwrap();
+        assert_eq!(show.pinned_run, None);
+        assert_eq!(Move::Pin(Some(1)).action(), "pin");
+        assert_eq!(Move::Pin(None).action(), "unpin");
     }
 
     #[test]

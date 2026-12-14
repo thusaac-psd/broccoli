@@ -31,6 +31,8 @@ export interface Show {
   /** What undo puts back on air. */
   previous?: Shot | null;
   held: boolean;
+  /** The run the director keeps on the ticker, past its time. */
+  pinned_run?: number | null;
   /** Epoch milliseconds of the last move; absent before the first. */
   changed_at_ms?: number | null;
   /** Who made the last move: read by staff only. */
@@ -93,6 +95,10 @@ export interface FeedRun {
   score?: number;
   first_solve?: boolean;
   disqualified?: boolean;
+  /** When it was submitted, server time in epoch milliseconds. */
+  submitted_at_ms: number;
+  /** When its result landed; absent while it is pending or held back. */
+  judged_at_ms?: number;
 }
 
 export interface RunFeed {

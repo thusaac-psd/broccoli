@@ -32,6 +32,8 @@ pub(crate) struct LatestRun {
     pub(crate) problem_id: i32,
     /// When it was made, in epoch ms.
     pub(crate) created_ms: i64,
+    /// When its result landed, in epoch ms; `None` while it waits.
+    pub(crate) judged_ms: Option<i64>,
     /// It holds its standing result (`contest::standing_result`).
     pub(crate) standing: bool,
     #[serde(flatten)]
@@ -217,6 +219,8 @@ pub(crate) fn run_feed(
                 score: cell.map(|(score, _)| score),
                 first_solve: false,
                 disqualified: false,
+                submitted_at_ms: row.created_ms,
+                judged_at_ms: row.judged_ms.filter(|_| judged),
             }
         })
         .collect();
@@ -247,7 +251,7 @@ fn load_latest_runs(
     let limit_placeholder = p.bind(RUN_FEED_LENGTH);
     let sql = format!(
         "SELECT s.id, s.user_id, s.problem_id, \
-                {created} AS created_ms, \
+                {created} AS created_ms, {judged} AS judged_ms, \
                 ({standing}) AS standing, \
                 u.username, u.display_name, \
                 {participant_time} AS participant_time \
@@ -259,6 +263,7 @@ fn load_latest_runs(
          ORDER BY s.created_at DESC, s.id DESC \
          LIMIT {limit_placeholder}",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
+        judged = broccoli_server_sdk::contest::instant_ms_sql("s.judged_at"),
         standing = broccoli_server_sdk::contest::standing_result("s"),
         participant_time = broccoli_server_sdk::contest::participant_time_sql("cu"),
         problems = problem_placeholders.join(","),
@@ -465,6 +470,7 @@ mod tests {
             id,
             problem_id,
             created_ms: i64::from(id) * 1_000,
+            judged_ms: Some(i64::from(id) * 1_000 + 500),
             standing: true,
             who: UserIdentity {
                 user_id,
@@ -478,6 +484,7 @@ mod tests {
     fn pending(row: LatestRun) -> LatestRun {
         LatestRun {
             standing: false,
+            judged_ms: None,
             ..row
         }
     }
@@ -516,6 +523,14 @@ mod tests {
         feed.runs
             .iter()
             .map(|r| (r.id, r.status, r.score, r.accepted))
+            .collect()
+    }
+
+    /// Each run as `(id, submitted, judged)`.
+    fn times(feed: &RunFeed) -> Vec<(i32, i64, Option<i64>)> {
+        feed.runs
+            .iter()
+            .map(|r| (r.id, r.submitted_at_ms, r.judged_at_ms))
             .collect()
     }
 
@@ -612,8 +627,8 @@ mod tests {
     }
 
     /// At a feedback level whose board shows no problem's score, the feed
-    /// holds every result back: each run pending, without a score, until
-    /// the contest ends; staff always read them.
+    /// holds every result back: each run pending, without a score or a
+    /// judged time, until the contest ends; staff always read them.
     #[test]
     fn a_level_that_hides_the_boards_problem_scores_holds_every_run_back() {
         let rows = vec![latest(1, 7, 10), pending(latest(2, 7, 10))];
@@ -641,6 +656,7 @@ mod tests {
                 ],
                 "{level:?}"
             );
+            assert_eq!(times(&feed), vec![(2, 2_000, None), (1, 1_000, None)]);
             for open in [
                 view("after", false, ScoreboardVisibility::AdminsOnly, level),
                 view("during", true, ScoreboardVisibility::AdminsOnly, level),
@@ -660,6 +676,10 @@ mod tests {
                         (1, RunStatus::Judged, Some(40.0), Some(false))
                     ],
                     "{level:?}"
+                );
+                assert_eq!(
+                    times(&feed),
+                    vec![(2, 2_000, None), (1, 1_000, Some(1_500))]
                 );
             }
         }

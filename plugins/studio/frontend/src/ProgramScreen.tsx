@@ -89,6 +89,8 @@ export function ProgramScreen() {
       ceremony={ceremony}
       pictures={feed.pictures}
       now={now}
+      held={held}
+      pinnedRun={feed.show.data?.pinned_run ?? null}
     />
   );
 }
