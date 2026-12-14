@@ -820,7 +820,7 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
             open,
             "photo",
             &[ana_id],
-            b"\xff\xd8\xff\xe0ann-and-bo",
+            &test_support::pictures::jpeg(1280, 960, "ann-and-bo"),
             &admin,
         )
         .await;

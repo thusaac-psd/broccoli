@@ -3002,7 +3002,7 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
             contest_id,
             "logo",
             &[ana_id],
-            b"\x89PNG\r\n\x1a\nthu",
+            &test_support::pictures::png(256, 256, "thu"),
             &admin,
         )
         .await;
