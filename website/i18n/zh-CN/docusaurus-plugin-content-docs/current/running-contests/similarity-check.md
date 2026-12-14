@@ -98,6 +98,8 @@ sidebar_position: 6
 | Kimi | `MOONSHOT_API_KEY` |
 | 智谱 GLM | `ZHIPU_API_KEY` |
 | Gemini | `GEMINI_API_KEY` |
+| 腾讯混元 | `HUNYUAN_API_KEY` |
+| 豆包 | `ARK_API_KEY` |
 
 使用的模型和接口地址写在生成脚本目录下的 `providers.json` 中。要换模型，或添加其他兼容 OpenAI 接口的 AI，修改这个文件即可。
 

@@ -730,6 +730,8 @@ const GENERATOR_KEYS = [
   'MOONSHOT_API_KEY',
   'ZHIPU_API_KEY',
   'GEMINI_API_KEY',
+  'HUNYUAN_API_KEY',
+  'ARK_API_KEY',
 ];
 
 /** The three steps of generating references, with the commands to copy. */

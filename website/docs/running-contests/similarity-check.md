@@ -161,6 +161,8 @@ to copy for macOS, Linux or Windows.
 | Kimi | `MOONSHOT_API_KEY` |
 | GLM | `ZHIPU_API_KEY` |
 | Gemini | `GEMINI_API_KEY` |
+| Hunyuan | `HUNYUAN_API_KEY` |
+| Doubao | `ARK_API_KEY` |
 
 The models and addresses come from `providers.json` in the generator's folder.
 Edit it to change a model or add another AI with an OpenAI compatible API.
