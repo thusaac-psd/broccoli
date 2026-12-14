@@ -51,6 +51,7 @@
 'studio.dock.followOff' = 'OBS stays where you put it.'
 'studio.dock.onAir' = 'On air: {scene} · OBS: {obs}'
 'studio.dock.matchNow' = 'Match now'
+'studio.dock.apart' = 'OBS is not on the scene for what is on air. Match now switches it.'
 'studio.dock.cutFailed' = 'OBS did not switch scene. Check that the scene still exists.'
 'studio.dock.scenes' = 'OBS scene for each console scene'
 'studio.dock.leave' = 'Leave OBS as it is'

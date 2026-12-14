@@ -25,12 +25,14 @@ export interface Reloaded extends Reload {
 /**
  * Reloads, through `socket`, each browser source of this contest in OBS
  * that the server reads as silent (`Reloader`), and tells Operations under
- * that source's name. Returns the latest reloads.
+ * that source's name. `source` is the name this dock reports as. Returns
+ * the latest reloads.
  */
 export function useReloads(
   contestId: number,
   key: string | null,
   socket: ObsSocket | null,
+  source: string,
 ): Reloaded[] {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
@@ -39,7 +41,7 @@ export function useReloads(
   useEffect(() => {
     if (!key || !socket) return;
     const controller = new AbortController();
-    const reloader = new Reloader();
+    const reloader = new Reloader(source);
     const keyed = (path: string, init: RequestInit = {}) =>
       apiFetch(`${base}/contests/${contestId}/broadcast/${path}`, {
         ...init,
@@ -68,29 +70,24 @@ export function useReloads(
     };
 
     const round = async () => {
-      const response = await keyed('health');
-      if (!response.ok) return;
-      const { sources } = (await response.json()) as {
-        sources: {
-          source: string;
-          health: SourceHealth['health'];
-          last_seen_at: string;
-        }[];
-      };
-      const health = sources.map((s) => ({
-        source: s.source,
-        health: s.health,
-        lastSeenAt: Date.parse(s.last_seen_at),
-      }));
-      if (!health.some((s) => s.health === 'silent')) {
-        reloader.due(health, new Map(), serverNow());
-        return;
+      let health: SourceHealth[];
+      try {
+        const response = await keyed('health');
+        if (!response.ok) throw new Error(`health ${response.status}`);
+        const { sources } = (await response.json()) as {
+          sources: { source: string; health: SourceHealth['health'] }[];
+        };
+        health = sources.map((s) => ({ source: s.source, health: s.health }));
+      } catch (error) {
+        if (!controller.signal.aborted) reloader.failed(performance.now());
+        throw error;
       }
-      const due = reloader.due(
-        health,
-        sourcesInObs(await inputs(), contestId),
-        serverNow(),
-      );
+      const inObs = health.some((s) => s.health === 'silent')
+        ? sourcesInObs(await inputs(), contestId)
+        : new Map<string, string>();
+      // Spans between this dock's own reads, on a clock that only moves
+      // forward: the server clock estimate may step as it settles.
+      const due = reloader.due(health, inObs, performance.now());
       for (const reload of due) {
         await socket.request('PressInputPropertiesButton', {
           inputName: reload.inputName,
@@ -124,7 +121,7 @@ export function useReloads(
       }
     })();
     return () => controller.abort();
-  }, [apiFetch, base, contestId, key, socket]);
+  }, [apiFetch, base, contestId, key, socket, source]);
 
   return reloaded;
 }

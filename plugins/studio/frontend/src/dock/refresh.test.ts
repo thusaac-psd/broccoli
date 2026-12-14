@@ -42,54 +42,98 @@ test('the browser sources of this contest are known by the name they report', ()
   });
 });
 
-test('a source silent long enough is reloaded, then again only after a wait that doubles', () => {
-  const reloader = new Reloader();
-  const inObs = new Map([['program', 'Overlay']]);
-  const silent = (since: number): SourceHealth[] => [
-    { source: 'program', health: 'silent', lastSeenAt: since },
-  ];
-  assert.deepEqual(reloader.due(silent(0), inObs, SILENT_FOR_MS - 1), []);
-  const first = reloader.due(silent(0), inObs, SILENT_FOR_MS);
-  assert.deepEqual(first, [
+const SELF = 'dock@obs-main';
+const inObs = new Map([['program', 'Overlay']]);
+/** One answered read: this dock live, `program` as given. */
+const read = (health: SourceHealth['health']): SourceHealth[] => [
+  { source: SELF, health: 'live' },
+  { source: 'program', health },
+];
+/** Reads every 5 s from `from` up to and including `to`; returns the reloads. */
+function reads(reloader: Reloader, from: number, to: number) {
+  const found: number[] = [];
+  for (let now = from; now <= to; now += 5_000) {
+    if (reloader.due(read('silent'), inObs, now).length > 0) found.push(now);
+  }
+  return found;
+}
+
+test('a page silent in three reads spanning 20 s is reloaded, then again after a wait that doubles', () => {
+  const reloader = new Reloader(SELF);
+  assert.deepEqual(reloader.due(read('silent'), inObs, 0), []);
+  assert.deepEqual(reloader.due(read('silent'), inObs, 10_000), []);
+  assert.deepEqual(reloader.due(read('silent'), inObs, SILENT_FOR_MS - 1), []);
+  assert.deepEqual(reloader.due(read('silent'), inObs, SILENT_FOR_MS), [
     { source: 'program', inputName: 'Overlay', silentSecs: 20 },
   ]);
-  let now = SILENT_FOR_MS;
-  assert.equal(
-    reloader.due(silent(0), inObs, now + FIRST_WAIT_MS - 1).length,
-    0,
+  const at = reads(
+    reloader,
+    SILENT_FOR_MS + 5_000,
+    SILENT_FOR_MS + 4 * FIRST_WAIT_MS,
   );
-  now += FIRST_WAIT_MS;
-  assert.equal(reloader.due(silent(0), inObs, now).length, 1);
-  assert.equal(
-    reloader.due(silent(0), inObs, now + 2 * FIRST_WAIT_MS - 1).length,
-    0,
-  );
-  assert.equal(
-    reloader.due(silent(0), inObs, now + 2 * FIRST_WAIT_MS).length,
-    1,
-  );
+  assert.deepEqual(at, [
+    SILENT_FOR_MS + FIRST_WAIT_MS,
+    SILENT_FOR_MS + 3 * FIRST_WAIT_MS,
+  ]);
 
   // Back and reporting: the next silence starts the waits afresh.
-  now += 1_000_000;
-  reloader.due(
-    [{ source: 'program', health: 'live', lastSeenAt: now }],
-    inObs,
-    now,
+  const back = 1_000_000;
+  reloader.due(read('live'), inObs, back);
+  assert.deepEqual(
+    reads(reloader, back + 5_000, back + 5_000 + SILENT_FOR_MS),
+    [back + 5_000 + SILENT_FOR_MS],
   );
-  assert.equal(reloader.due(silent(now), inObs, now + SILENT_FOR_MS).length, 1);
+});
+
+test('two reads spanning 20 s are not enough', () => {
+  const reloader = new Reloader(SELF);
+  assert.deepEqual(reloader.due(read('silent'), inObs, 0), []);
+  assert.deepEqual(reloader.due(read('silent'), inObs, 60_000), []);
+  assert.equal(reloader.due(read('silent'), inObs, 61_000).length, 1);
+});
+
+test('the server away a minute, then back, reloads nothing', () => {
+  const reloader = new Reloader(SELF);
+  assert.deepEqual(reloader.due(read('live'), inObs, 0), []);
+  for (let now = 5_000; now <= 65_000; now += 5_000) reloader.failed(now);
+  // Back: every overlay reads silent until its next report comes in.
+  assert.deepEqual(reads(reloader, 70_000, 80_000), []);
+  assert.deepEqual(reloader.due(read('live'), inObs, 85_000), []);
+});
+
+test('a read that finds this dock itself not live counts as trouble', () => {
+  const reloader = new Reloader(SELF);
+  assert.deepEqual(reads(reloader, 0, 10_000), []);
+  const away: SourceHealth[] = [
+    { source: SELF, health: 'silent' },
+    { source: 'program', health: 'silent' },
+  ];
+  assert.deepEqual(reloader.due(away, inObs, 15_000), []);
+  assert.deepEqual(reloader.due(read('silent'), inObs, 20_000), []);
+  // Silence counts again 15 s after the trouble, and needs its full span.
+  assert.deepEqual(reads(reloader, 25_000, 30_000 + SILENT_FOR_MS - 5_000), []);
+  assert.equal(
+    reloader.due(read('silent'), inObs, 30_000 + SILENT_FOR_MS).length,
+    1,
+  );
+});
+
+test('a page that really died is still reloaded after a short outage', () => {
+  const reloader = new Reloader(SELF);
+  reloader.failed(0);
+  assert.deepEqual(reads(reloader, 15_000, 15_000 + SILENT_FOR_MS), [
+    15_000 + SILENT_FOR_MS,
+  ]);
 });
 
 test('a source not in this OBS, or behind but reporting, is never reloaded', () => {
-  const reloader = new Reloader();
-  assert.deepEqual(
-    reloader.due(
-      [
-        { source: 'program@obs-backup', health: 'silent', lastSeenAt: 0 },
-        { source: 'program', health: 'behind', lastSeenAt: 0 },
-      ],
-      new Map([['program', 'Overlay']]),
-      10 * 60_000,
-    ),
-    [],
-  );
+  const reloader = new Reloader(SELF);
+  const health: SourceHealth[] = [
+    { source: SELF, health: 'live' },
+    { source: 'program@obs-backup', health: 'silent' },
+    { source: 'program', health: 'behind' },
+  ];
+  for (let now = 0; now <= 10 * 60_000; now += 5_000) {
+    assert.deepEqual(reloader.due(health, inObs, now), []);
+  }
 });

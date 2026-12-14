@@ -51,6 +51,7 @@
 'studio.dock.followOff' = 'OBS 保持你切到的场景。'
 'studio.dock.onAir' = '播出：{scene} · OBS：{obs}'
 'studio.dock.matchNow' = '立即对齐'
+'studio.dock.apart' = 'OBS 当前场景与播出内容不一致，点“立即对齐”切过去。'
 'studio.dock.cutFailed' = 'OBS 没有切换场景，请确认该场景仍然存在。'
 'studio.dock.scenes' = '导播台场景对应的 OBS 场景'
 'studio.dock.leave' = '不切换 OBS'

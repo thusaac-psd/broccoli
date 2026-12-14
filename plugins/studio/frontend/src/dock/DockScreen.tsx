@@ -86,7 +86,7 @@ export function DockScreen() {
   const [password, setPassword] = useState(() => stored(passwordName) ?? '');
   const [typed, setTyped] = useState('');
   const obs = useObs(key ? password : null);
-  const reloads = useReloads(contestId, key, obs.socket);
+  const reloads = useReloads(contestId, key, obs.socket, source);
 
   const followName = `broccoli.studio.dock.${contestId}.follow`;
   const [follow, setFollow] = useState(() => stored(followName) !== 'off');
@@ -190,6 +190,13 @@ export function DockScreen() {
   }
 
   const onAir = show?.program.scene;
+  // OBS shows another scene than the one mapped to what is on air: after a
+  // cut by hand, or after OBS came back while takes went on without it.
+  const apart =
+    obs.link === 'connected' &&
+    obs.program !== null &&
+    onAir !== undefined &&
+    cutTo(onAir, map, obs.program) !== null;
   const sceneLabel = (scene: string) =>
     (CONSOLE_SCENES as readonly string[]).includes(scene)
       ? t(`studio.console.scenes.${scene as Scene}`)
@@ -314,13 +321,18 @@ export function DockScreen() {
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant={apart ? 'default' : 'outline'}
                 disabled={!onAir || !cutTo(onAir, map, obs.program)}
                 onClick={matchNow}
               >
                 {t('studio.dock.matchNow')}
               </Button>
             </div>
+            {apart && (
+              <p className="text-xs text-amber-700 dark:text-amber-400">
+                {t('studio.dock.apart')}
+              </p>
+            )}
             {cutError && (
               <p className="text-xs text-destructive" role="alert">
                 {t('studio.dock.cutFailed')}

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import {
+  ErrorReply,
   expect,
   mockApi,
   type MockRoute,
@@ -264,6 +265,13 @@ test.describe('OBS dock', () => {
     version = 3;
     await page.clock.runFor(4_000);
     expect(obs.cuts).toEqual([]);
+
+    // OBS and the air now differ, and the dock says so beside the fix.
+    const apart = page.getByText('OBS is not on the scene for what is on air');
+    await expect(apart).toBeVisible();
+    await page.getByRole('button', { name: 'Match now' }).click();
+    await expect.poll(() => obs.cuts).toEqual(['Studio']);
+    await expect(apart).toBeHidden();
   });
 
   test('says how the stream stands and tells Operations when it reconnects, by its heartbeat and a report', async ({
@@ -308,37 +316,59 @@ test.describe('OBS dock', () => {
     );
   });
 
+  /** The health of this contest's sources; `away` answers as a server
+      that is down. */
+  function health(state: {
+    program: 'live' | 'silent';
+    away: boolean;
+    reads: number;
+  }) {
+    const entry = (source: string, health: string) => ({
+      source,
+      kind: source.startsWith('dock') ? 'dock' : 'overlay',
+      health,
+      release: 'studio@1',
+      last_seen_at: new Date(NOW).toISOString(),
+    });
+    return [
+      'GET',
+      /^\/contests\/1\/broadcast\/health$/,
+      () =>
+        ++state.reads && state.away
+          ? new ErrorReply(503, { code: 'UNAVAILABLE', message: 'away' })
+          : {
+              sources: [
+                entry('dock@obs-main', 'live'),
+                entry('program@obs-main', state.program),
+                entry('program@obs-backup', 'silent'),
+              ],
+            },
+    ] satisfies MockRoute;
+  }
+
+  /** Lets the dock read health `count` more times, 5 s apart. */
+  async function rounds(page: Page, state: { reads: number }, count: number) {
+    for (let i = 0; i < count; i++) {
+      const before = state.reads;
+      await page.clock.runFor(5_000);
+      await expect.poll(() => state.reads).toBeGreaterThan(before);
+    }
+  }
+
   test('reloads an overlay silent in OBS, once and then with a growing wait, and says so', async ({
     page,
   }) => {
-    const silentSince = new Date(NOW - 30_000).toISOString();
+    const state = { program: 'silent' as const, away: false, reads: 0 };
     const { obs, posted } = await open(page, [
       ['GET', at(SHOW), () => show('board')],
-      [
-        'GET',
-        /^\/contests\/1\/broadcast\/health$/,
-        () => ({
-          sources: [
-            {
-              source: 'program@obs-main',
-              kind: 'overlay',
-              health: 'silent',
-              release: 'studio@1',
-              last_seen_at: silentSince,
-            },
-            {
-              source: 'program@obs-backup',
-              kind: 'overlay',
-              health: 'silent',
-              release: 'studio@1',
-              last_seen_at: silentSince,
-            },
-          ],
-        }),
-      ],
+      health(state),
     ]);
     await signIn(page);
-    await page.clock.runFor(6_000);
+    await expect.poll(() => state.reads).toBe(1);
+    // Silent in reads 5 s apart: not before three of them span 20 s.
+    await rounds(page, state, 3);
+    expect(obs.pressed).toEqual([]);
+    await rounds(page, state, 1);
     await expect
       .poll(() => obs.pressed)
       .toEqual([
@@ -352,8 +382,30 @@ test.describe('OBS dock', () => {
       .toMatchObject({ source: 'program@obs-main', condition: 'reloaded' });
     // Still silent: not again before the wait is over. The backup is in
     // another OBS and never reloaded here.
-    await page.clock.runFor(20_000);
+    await rounds(page, state, 4);
     expect(obs.pressed).toHaveLength(1);
+  });
+
+  test('a server away for a minute, then back, reloads nothing', async ({
+    page,
+  }) => {
+    const state: { program: 'live' | 'silent'; away: boolean; reads: number } =
+      { program: 'live', away: false, reads: 0 };
+    const { obs } = await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+      health(state),
+    ]);
+    await signIn(page);
+    await expect.poll(() => state.reads).toBe(1);
+    state.away = true;
+    await rounds(page, state, 12);
+    // Back: the overlays, retrying slowly, read silent for a while yet.
+    state.away = false;
+    state.program = 'silent';
+    await rounds(page, state, 5);
+    state.program = 'live';
+    await rounds(page, state, 2);
+    expect(obs.pressed).toEqual([]);
   });
 
   test('without a key it asks for the address from the setup and talks to no OBS', async ({
