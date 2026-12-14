@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::models::system::{AlertKind, AlertSeverity, FleetIntake, OpsAlert};
+use crate::services::broadcast_watch::OnAir;
 use crate::services::ops_pulse::Minute;
 use crate::services::waiting_questions::Waiting;
 
@@ -73,6 +74,8 @@ pub struct Inputs<'a> {
     pub newest_report_at: Option<DateTime<Utc>>,
     /// The questions waiting on a judge.
     pub questions: Waiting,
+    /// The broadcast sources on air that need an operator.
+    pub on_air: OnAir,
 }
 
 /// The alerts `inputs` call for, critical first, each kind at most once.
@@ -212,6 +215,34 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
             newest_at: questions.newest_at,
             contest_id: questions.contest_id,
         });
+    }
+    // Each names the contest when its sources are all in one.
+    let on_air = &inputs.on_air;
+    for (kind, severity, count, contest_id) in [
+        (
+            K::BroadcastSilent,
+            Critical,
+            on_air.silent,
+            on_air.silent_contest,
+        ),
+        (
+            K::BroadcastBehind,
+            Warning,
+            on_air.behind,
+            on_air.behind_contest,
+        ),
+    ] {
+        if count > 0 {
+            alerts.push(OpsAlert {
+                kind,
+                topic: kind.topic(),
+                severity,
+                count: Some(count),
+                seconds: None,
+                newest_at: None,
+                contest_id,
+            });
+        }
     }
     alerts.sort_by_key(|a| a.severity);
     alerts
@@ -578,5 +609,40 @@ mod tests {
     fn a_short_trend_cannot_be_behind() {
         let trend = vec![minute(50, 0); BEHIND_MINUTES];
         assert_eq!(backlog_growth(&trend), None);
+    }
+
+    #[test]
+    fn on_air_sources_alert_by_how_they_stand_and_name_their_contest() {
+        let alerts = assess(&Inputs {
+            on_air: OnAir {
+                silent: 2,
+                silent_contest: Some(7),
+                behind: 1,
+                behind_contest: None,
+            },
+            ..Default::default()
+        });
+        let shown: Vec<_> = alerts
+            .iter()
+            .map(|a| (a.kind, a.severity, a.count, a.contest_id))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (
+                    AlertKind::BroadcastSilent,
+                    AlertSeverity::Critical,
+                    Some(2),
+                    Some(7)
+                ),
+                (
+                    AlertKind::BroadcastBehind,
+                    AlertSeverity::Warning,
+                    Some(1),
+                    None
+                ),
+            ]
+        );
+        assert!(assess(&Inputs::default()).is_empty());
     }
 }

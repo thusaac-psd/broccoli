@@ -54,6 +54,9 @@ pub struct BroadcastSourceResponse {
     /// The label of the key it reports with.
     #[schema(example = "OBS, production desk")]
     pub key_label: String,
+    /// The last characters of that key, to tell keys of one label apart.
+    #[schema(example = "x9Qa")]
+    pub key_hint: String,
     pub showing: String,
     pub show_version: Option<i64>,
     pub data_age_ms: Option<i32>,
@@ -68,4 +71,44 @@ pub struct BroadcastSourceResponse {
 pub struct BroadcastSourceListResponse {
     /// Every source that has reported, by name.
     pub sources: Vec<BroadcastSourceResponse>,
+}
+
+/// `GET /admin/system/broadcast-sources`: which page of the sources, and of
+/// which contest.
+#[derive(Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct WatchedSourcesQuery {
+    /// Only this contest's sources.
+    pub contest_id: Option<i32>,
+    pub page: Option<u64>,
+    pub per_page: Option<u64>,
+}
+
+/// One contest with sources, and how many stand each way.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct WatchedContest {
+    pub id: i32,
+    pub title: String,
+    pub silent: u64,
+    pub behind: u64,
+    pub live: u64,
+}
+
+/// A source, with the contest it reports for.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct WatchedSource {
+    pub contest_id: i32,
+    #[serde(flatten)]
+    pub source: BroadcastSourceResponse,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct WatchedSourcesResponse {
+    /// Every contest not yet ended that has sources, the most in trouble
+    /// first.
+    pub contests: Vec<WatchedContest>,
+    /// A page of their sources (of `contest_id` only, when given): silent
+    /// first, then behind, then live, each by contest and name.
+    pub sources: Vec<WatchedSource>,
+    pub pagination: crate::models::shared::Pagination,
 }

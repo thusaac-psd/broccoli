@@ -343,10 +343,15 @@ test.describe('director console', () => {
     page,
   }) => {
     const { state } = await open(page);
-    await page.keyboard.press('7');
-    await expect(
-      page.locator('[role="radio"][data-scene="hold"]'),
-    ).toHaveAttribute('aria-checked', 'true');
+    // The keys listen once the console has mounted; a key pressed before
+    // that is not heard, so press until it is (picking a scene twice is
+    // picking it once).
+    await expect(async () => {
+      await page.keyboard.press('7');
+      await expect(
+        page.locator('[role="radio"][data-scene="hold"]'),
+      ).toHaveAttribute('aria-checked', 'true', { timeout: 1_000 });
+    }).toPass();
     await page.getByLabel('Text').fill('Back in 5 minutes ');
     // A space typed in a field stays in it.
     expect(state.program.scene).toBe('board');

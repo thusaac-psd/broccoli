@@ -4,6 +4,7 @@ pub mod auth_tokens;
 pub mod batch_table;
 pub(crate) mod batch_wait;
 pub mod broadcast_key;
+pub mod broadcast_watch;
 pub mod client_issues;
 pub mod code_run_dispatch;
 pub(crate) mod config_issues;

@@ -397,6 +397,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/system/broadcast-sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the broadcast sources of every running contest
+     * @description The sources of every contest not yet ended (`listBroadcastSources` for each), silent first, then behind, then live, with a count of each per contest, for the operations view. Requires `contest:manage`.
+     */
+    get: operations['listWatchedBroadcastSources'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/system/client-issues': {
     parameters: {
       query?: never;
@@ -4118,7 +4138,9 @@ export interface components {
       | 'servers_mixed'
       | 'contestants_disconnected'
       | 'technical_reports'
-      | 'questions_waiting';
+      | 'questions_waiting'
+      | 'broadcast_silent'
+      | 'broadcast_behind';
     /** @enum {string} */
     AlertSeverity: 'critical' | 'warning';
     /**
@@ -4386,6 +4408,11 @@ export interface components {
       /** Format: date-time */
       first_seen_at: string;
       health: components['schemas']['BroadcastSourceHealth'];
+      /**
+       * @description The last characters of that key, to tell keys of one label apart.
+       * @example x9Qa
+       */
+      key_hint: string;
       /**
        * @description The label of the key it reports with.
        * @example OBS, production desk
@@ -9740,6 +9767,36 @@ export interface components {
        */
       workers_total: number;
     };
+    /** @description One contest with sources, and how many stand each way. */
+    WatchedContest: {
+      /** Format: int64 */
+      behind: number;
+      /** Format: int32 */
+      id: number;
+      /** Format: int64 */
+      live: number;
+      /** Format: int64 */
+      silent: number;
+      title: string;
+    };
+    /** @description A source, with the contest it reports for. */
+    WatchedSource: components['schemas']['BroadcastSourceResponse'] & {
+      /** Format: int32 */
+      contest_id: number;
+    };
+    WatchedSourcesResponse: {
+      /**
+       * @description Every contest not yet ended that has sources, the most in trouble
+       *     first.
+       */
+      contests: components['schemas']['WatchedContest'][];
+      pagination: components['schemas']['Pagination'];
+      /**
+       * @description A page of their sources (of `contest_id` only, when given): silent
+       *     first, then behind, then live, each by contest and name.
+       */
+      sources: components['schemas']['WatchedSource'][];
+    };
     WebDetailResponse: {
       components: components['schemas']['ComponentMap'];
       routes: components['schemas']['WebRouteConfig'][];
@@ -11337,6 +11394,58 @@ export interface operations {
       };
       /** @description Durable queue depth exceeded (QUEUE_OVERLOADED); or a plugin it needs could not answer in time (PLUGIN_UNAVAILABLE) */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listWatchedBroadcastSources: {
+    parameters: {
+      query?: {
+        /** @description Only this contest's sources. */
+        contest_id?: number;
+        page?: number;
+        per_page?: number;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The sources */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['WatchedSourcesResponse'];
+        };
+      };
+      /** @description A bad page (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
         headers: {
           [name: string]: unknown;
         };
