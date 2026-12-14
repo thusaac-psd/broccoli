@@ -580,7 +580,7 @@ export function StageView({
       <div className="absolute inset-0 flex flex-col">
         <header className="flex items-end justify-between gap-6 px-[3cqw] pt-[2.2cqh] pb-[1.4cqh]">
           <div className="min-w-0">
-            <p className="text-[clamp(9px,1.1cqw,16px)] font-semibold uppercase tracking-[0.25em] text-sky-300/80">
+            <p className="text-[clamp(9px,1.1cqw,16px)] font-semibold text-sky-300/80">
               {finished
                 ? t('icpc.results.stage.final')
                 : t('icpc.results.stage.kicker')}
@@ -983,7 +983,7 @@ function BoardView({
     // Isolated, so a climbing row never rises above the award card.
     <div className="relative isolate flex min-h-0 flex-1 flex-col px-[3cqw]">
       <div
-        className="grid items-end gap-x-[0.35em] border-b border-l-[0.3em] border-white/10 border-l-transparent px-1 pb-2 font-semibold uppercase text-white/50"
+        className="grid items-end gap-x-[0.35em] border-b border-l-[0.3em] border-white/10 border-l-transparent px-1 pb-2 font-semibold text-white/50"
         // The rows' type size and padding, so its columns are theirs to
         // the pixel; the labels shrink inside them.
         style={{ ...columns, fontSize }}
@@ -1620,7 +1620,7 @@ function AwardCard({
         <div className="flex min-w-0 flex-1 basis-[40cqw] flex-col gap-[0.6cqh] text-left">
           <p
             className={cn(
-              'icpc-line-in font-black uppercase tracking-[0.3em]',
+              'icpc-line-in font-black',
               champion
                 ? 'icpc-shimmer text-[clamp(18px,2.6cqw,48px)]'
                 : 'text-[clamp(14px,1.9cqw,34px)]',
@@ -1649,7 +1649,7 @@ function AwardCard({
           />
           {firsts.length > 0 && (
             <div className="flex flex-col justify-between gap-[0.8cqh]">
-              <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold uppercase tracking-[0.2em] text-emerald-300/80">
+              <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold text-emerald-300/80">
                 {t('icpc.results.award.stat.first')}
               </dt>
               <dd className="flex gap-[0.5cqw]" aria-label={list(firsts)}>
@@ -1675,7 +1675,7 @@ function AwardCard({
 function Stat({ label, value }: { label: string; value: number }) {
   return (
     <div className="flex flex-col justify-between gap-[0.8cqh]">
-      <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold uppercase tracking-[0.2em] text-white/50">
+      <dt className="text-[clamp(10px,1.1cqw,20px)] font-semibold text-white/50">
         {label}
       </dt>
       <dd className="text-[clamp(18px,3.2cqw,58px)] font-bold leading-none tabular-nums text-white">

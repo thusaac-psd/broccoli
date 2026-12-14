@@ -104,7 +104,7 @@ export function SubmissionLimitStatus({
 
   return (
     <div className="rounded-lg border border-border p-4 bg-card">
-      <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">
+      <div className="text-sm font-semibold mb-3">
         {t('submission-limit.submissions')}
       </div>
 

@@ -461,7 +461,7 @@ function FragmentList({
   const { t } = useTranslation();
   return (
     <div className="flex shrink-0 flex-col rounded-lg border lg:w-56">
-      <p className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className="border-b px-3 py-2 text-sm font-semibold">
         {t('dolos.compare.fragments', { count: fragments.length })}
       </p>
       {fragments.length === 0 ? (

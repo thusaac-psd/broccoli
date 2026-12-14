@@ -21,7 +21,7 @@
 'icpc.scoreboard.empty.after' = '暂无选手'
 'icpc.scoreboard.header.rank' = '#'
 'icpc.scoreboard.header.team' = '队伍'
-'icpc.scoreboard.header.solved' = '='
+'icpc.scoreboard.header.solved' = '通过'
 'icpc.scoreboard.header.penalty' = '罚时'
 'icpc.scoreboard.disqualified.short' = 'DQ'
 'icpc.scoreboard.disqualified.label' = '已取消资格：不参与排名，成绩不计入统计'

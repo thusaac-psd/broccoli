@@ -406,7 +406,7 @@ function SetupForm({
                   key={i}
                   className="rounded-lg border border-border p-3 disabled:opacity-60"
                 >
-                  <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <div className="mb-2 text-sm font-semibold">
                     {t(roundNameKey(i + 1, stageCount))}
                   </div>
                   <div className="mb-3 space-y-1.5">
