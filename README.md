@@ -197,8 +197,9 @@ advanced overrides.
 
 ## Tools
 
-Besides the server and the web app, each release ships these command line tools
-for Linux, macOS and Windows.
+Besides the server and the web app, Broccoli comes with these command line
+tools. Each release includes builds of the first three for Linux, macOS and
+Windows.
 
 | Tool                    | What it does                                                                                                      | Docs                                                                                                                           |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
