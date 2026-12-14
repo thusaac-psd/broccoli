@@ -9,6 +9,7 @@ import { useLocation } from 'react-router';
 import { boardCell, runLook } from '../cells.ts';
 import { type ClockView, contestClock, formatClock } from '../clock.ts';
 import { findTeams } from '../console/model.ts';
+import { notUpdatingFor } from '../feed/stale.ts';
 import type { BoardFeed, BoardRow, RunFeed, Shot } from '../feed/types.ts';
 import {
   dataAgeMs,
@@ -21,7 +22,6 @@ import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
-  notUpdatingFor,
   type ProblemCrib,
   problemCribs,
   pronunciations,
