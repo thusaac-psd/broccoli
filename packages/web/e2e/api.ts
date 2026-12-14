@@ -124,6 +124,7 @@ const ADMIN_PERMISSIONS = [
   'contest:assist',
   'contest:create',
   'contest:delete',
+  'contest:export',
   'contest:manage',
   'contest:review_activity',
   'dlq:manage',
@@ -332,7 +333,7 @@ export const SYSTEM_ERROR_DETAIL = {
 };
 
 /** An error answer, in the server's error shape. */
-class ErrorReply {
+export class ErrorReply {
   readonly status: number;
   readonly json: { code: string; message: string };
   constructor(status: number, json: { code: string; message: string }) {
@@ -445,6 +446,102 @@ const ACTIVITY_TIMELINE = [
     excerpt: 'Is n at least 1?',
     at: at(-30),
   },
+];
+
+// A finished five-hour contest's report: a dozen problems, one with a long
+// title, a plugin's own verdict and one submission still being judged.
+const REPORT_PROBLEMS = [
+  'Apples',
+  'Bananas',
+  'Cherries',
+  'Dates on a very long and winding road through the orchard',
+  'Elderberries',
+  'Figs',
+  'Grapes',
+  'Huckleberries',
+  'Ice plants',
+  'Jackfruit',
+  'Kiwis',
+  'Limes',
+].map((title, i) => {
+  // Easy problems first, as a set usually runs.
+  const tried = Math.max(4, 480 - i * 38);
+  const solved = Math.round(tried * (0.92 - i * 0.075));
+  const accepted = Math.max(0, solved);
+  const wrong = Math.round(tried * 1.4);
+  const outcomes = [
+    { outcome: 'WrongAnswer', count: wrong },
+    { outcome: 'Accepted', count: accepted },
+    { outcome: 'TimeLimitExceeded', count: Math.round(wrong * 0.35) },
+    { outcome: 'RuntimeError', count: Math.round(wrong * 0.12) },
+    { outcome: 'CompilationError', count: Math.round(tried * 0.08) },
+    { outcome: 'MemoryLimitExceeded', count: i % 3 === 0 ? 7 : 0 },
+    { outcome: 'PartiallyCorrect', count: i === 6 ? 23 : 0 },
+    { outcome: 'Pending', count: i === 11 ? 1 : 0 },
+  ]
+    .filter((o) => o.count > 0)
+    .sort((a, b) => b.count - a.count);
+  return {
+    problem_id: i + 1,
+    label: String.fromCharCode(65 + i),
+    title,
+    submissions: outcomes.reduce((n, o) => n + o.count, 0),
+    attempted_users: tried,
+    solved_users: solved,
+    first_solve_ms: solved > 0 ? (6 + i * 17) * 60_000 + 31_000 : null,
+    outcomes,
+  };
+});
+
+const REPORT_ROUTES: MockRoute[] = [
+  [
+    'POST',
+    /^\/archives$/,
+    () => ({
+      id: 7,
+      contests: [{ id: 1, title: 'Weekly Round' }],
+      requested_by: null,
+      status: 'queued',
+      progress: { done: 0, total: 0 },
+      file_name: null,
+      size_bytes: null,
+      warnings: [],
+      error: null,
+      created_at: at(0),
+      started_at: null,
+      finished_at: null,
+    }),
+  ],
+  [
+    'GET',
+    /^\/contests\/1\/report$/,
+    () => ({
+      contest_id: 1,
+      title: 'Weekly Round',
+      phase: 'ended',
+      start_time: at(-360),
+      end_time: at(-60),
+      length_ms: 300 * 60_000,
+      generated_at: at(0),
+      participants: 512,
+      submitters: 497,
+      problems: REPORT_PROBLEMS,
+      timeline: {
+        bucket_ms: 5 * 60_000,
+        buckets: Array.from({ length: 60 }, (_, i) => {
+          // A rush at the start, a steady middle and a last-hour climb.
+          const submissions = Math.round(
+            40 + 90 * Math.exp(-i / 4) + 2.2 * Math.max(0, i - 36) ** 1.4,
+          );
+          return {
+            start_ms: i * 5 * 60_000,
+            submissions,
+            accepted: Math.round(submissions * (0.18 + 0.12 * Math.sin(i))),
+          };
+        }),
+      },
+    }),
+  ],
 ];
 
 const ACTIVITY_ROUTES: MockRoute[] = [
@@ -859,6 +956,7 @@ const ROUTES: [string, RegExp, Handler][] = [
     () => ({ attachments: [], total: 0 }),
   ],
   ...ACTIVITY_ROUTES,
+  ...REPORT_ROUTES,
   [
     'GET',
     /^\/contests\/\d+\/readiness$/,

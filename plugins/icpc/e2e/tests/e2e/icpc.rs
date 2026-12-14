@@ -2850,6 +2850,39 @@ async fn a_disqualified_team_is_shown_unranked_and_counted_nowhere() {
         res.text
     );
 
+    // The run feed keeps the copier's run, marked, and leaves the honest
+    // team's unmarked.
+    let res = app
+        .get_with_token(
+            &format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/runs"),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let runs = res.body["runs"].as_array().expect("runs");
+    let run_of = |name: &str| {
+        runs.iter()
+            .find(|r| r["username"] == name)
+            .unwrap_or_else(|| panic!("{name}'s run: {}", res.text))
+    };
+    assert_eq!(
+        run_of("icpc_dq_copier")["disqualified"],
+        true,
+        "{}",
+        res.text
+    );
+    assert!(
+        run_of("icpc_dq_honest").get("disqualified").is_none(),
+        "{}",
+        res.text
+    );
+    assert_eq!(
+        run_of("icpc_dq_honest")["first_solve"],
+        true,
+        "{}",
+        res.text
+    );
+
     // Reinstated, the copier ranks first again.
     let res = app
         .post_with_token(
@@ -2882,7 +2915,7 @@ async fn read_on_air(app: &E2eTestApp, key: &str, path: &str) -> test_support::T
     test_support::TestResponse::from_response(res).await
 }
 
-/// Each run of a run feed as `(team, label, result, verdict)`, latest first.
+/// Each run of a run feed as `(team, label, status, verdict)`, latest first.
 fn feed(body: &Value) -> Vec<(String, String, String, Value)> {
     body["runs"]
         .as_array()
@@ -2892,7 +2925,7 @@ fn feed(body: &Value) -> Vec<(String, String, String, Value)> {
             (
                 run["username"].as_str().unwrap().to_owned(),
                 run["label"].as_str().unwrap().to_owned(),
-                run["result"].as_str().unwrap().to_owned(),
+                run["status"].as_str().unwrap().to_owned(),
                 run["verdict"].clone(),
             )
         })
@@ -2956,6 +2989,25 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     let at = |m: i64| start + Duration::minutes(m);
     let ana_id = user_id_by_username(&app, "icpc_air_ana").await;
     let ben_id = user_id_by_username(&app, "icpc_air_ben").await;
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest_id}/participants/{ana_id}/profile"),
+            &json!({ "organization": "Tsinghua University", "short_name": "THU" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .set_team_image(
+            contest_id,
+            "logo",
+            &[ana_id],
+            &test_support::pictures::png(256, 256, "thu"),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let logo = res.body["hash"].as_str().expect("hash").to_string();
     // Before the freeze (contest minutes 220 and 230): on air as judged.
     for (user_id, problem_id, verdict, wall) in [
         (ben_id, problem_b, Verdict::WrongAnswer, 250),
@@ -3002,7 +3054,7 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     let pending = || s("pending");
 
     let on_air_is_frozen = |when: &'static str| {
-        let (app, key, base) = (&app, &key, &base);
+        let (app, key, base, logo) = (&app, &key, &base, &logo);
         async move {
             let board = read_on_air(app, key, &format!("{base}/standings")).await;
             assert_eq!(board.status, 200, "{when}: {}", board.text);
@@ -3026,21 +3078,73 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
                 board.text
             );
 
+            // The neutral board says the same, cell for cell.
+            let neutral = read_on_air(app, key, &format!("{base}/board")).await;
+            assert_eq!(neutral.status, 200, "{when}: {}", neutral.text);
+            assert_eq!(neutral.body["held_back"], true, "{when}: {}", neutral.text);
+            assert_eq!(
+                neutral.body["holds_from_seconds"],
+                240 * 60,
+                "{when}: {}",
+                neutral.text
+            );
+            assert_eq!(
+                neutral.body["problems"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p["label"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["A", "B"],
+                "{when}: {}",
+                neutral.text
+            );
+            let neutral_row = |name: &str| {
+                neutral.body["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["username"] == name)
+                    .unwrap_or_else(|| panic!("{when}: {name}'s row: {}", neutral.text))
+                    .clone()
+            };
+            let ana = neutral_row("icpc_air_ana");
+            assert_eq!(ana["rank"], ana_row["rank"], "{when}: {}", neutral.text);
+            assert_eq!(ana["organization"], "Tsinghua University", "{when}");
+            assert_eq!(ana["short_name"], "THU", "{when}");
+            assert_eq!(ana["logo_hash"], *logo, "{when}");
+            assert_eq!(ana_row["logo_hash"], *logo, "{when}");
+            assert_eq!(ana_row["organization"], "Tsinghua University", "{when}");
+            assert_eq!(ana["solved"], 1, "{when}: {}", neutral.text);
+            assert_eq!(
+                ana["cells"],
+                json!([
+                    { "status": "solved", "first_solve": true, "solved_minute": 230 },
+                    { "status": "pending", "pending": 1 },
+                ]),
+                "{when}: {}",
+                neutral.text
+            );
+            assert_eq!(
+                neutral_row("icpc_air_ben")["cells"],
+                json!([
+                    { "status": "untried" },
+                    { "status": "pending", "rejected": 1, "pending": 1 },
+                ]),
+                "{when}: {}",
+                neutral.text
+            );
+
             let runs = read_on_air(app, key, &format!("{base}/runs")).await;
             assert_eq!(runs.status, 200, "{when}: {}", runs.text);
-            assert_eq!(runs.body["frozen"], true, "{when}: {}", runs.text);
+            assert_eq!(runs.body["held_back"], true, "{when}: {}", runs.text);
             assert_eq!(
                 feed(&runs.body),
                 vec![
                     (s("icpc_air_ben"), s("B"), pending(), Value::Null),
                     (s("icpc_air_ana"), s("B"), pending(), Value::Null),
-                    (s("icpc_air_ana"), s("A"), s("accepted"), json!("Accepted")),
-                    (
-                        s("icpc_air_ben"),
-                        s("B"),
-                        s("rejected"),
-                        json!("WrongAnswer")
-                    ),
+                    (s("icpc_air_ana"), s("A"), s("judged"), json!("Accepted")),
+                    (s("icpc_air_ben"), s("B"), s("judged"), json!("WrongAnswer")),
                 ],
                 "{when}: {}",
                 runs.text
@@ -3050,7 +3154,28 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
                 "{when}: {}",
                 runs.text
             );
-            assert_eq!(runs.body["runs"][2]["minute"], 230, "{when}: {}", runs.text);
+            assert_eq!(
+                runs.body["runs"][2]["contest_seconds"],
+                230 * 60,
+                "{when}: {}",
+                runs.text
+            );
+            assert_eq!(
+                runs.body["runs"][2]["accepted"], true,
+                "{when}: {}",
+                runs.text
+            );
+            assert_eq!(
+                runs.body["runs"][3]["accepted"], false,
+                "{when}: {}",
+                runs.text
+            );
+            for pending in [0, 1] {
+                let run = &runs.body["runs"][pending];
+                for hidden in ["accepted", "verdict", "first_solve", "score"] {
+                    assert!(run.get(hidden).is_none(), "{when}: {}", runs.text);
+                }
+            }
 
             for (user_id, label) in [(ana_id, "B"), (ben_id, "B")] {
                 let tries =
@@ -3070,7 +3195,7 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     // Organizers read the same feed judged; a contestant reads none.
     let res = app.get_with_token(&format!("{base}/runs"), &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(res.body["frozen"], false, "{}", res.text);
+    assert_eq!(res.body["held_back"], false, "{}", res.text);
     assert_eq!(res.body["runs"][1]["verdict"], "Accepted", "{}", res.text);
     assert!(res.body["runs"][0]["id"].is_number(), "{}", res.text);
     let res = app.get_with_token(&format!("{base}/runs"), &ana).await;

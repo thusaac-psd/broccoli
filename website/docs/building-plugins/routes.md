@@ -85,8 +85,12 @@ A broadcast key is a read-only key an organizer makes for one contest's
 broadcast: overlays send it in the `X-Broadcast-Key` header and read the
 contest's spectator routes whether or not its results are public, and no other
 route. Your handler sees such a caller as a spectator with no `auth`, and
-`contest.broadcast` is `true`. Show them what you show a spectator while the
-contest's results are public. The server never forwards the key itself, and a
+`contest.broadcast` is the key's scope: `"overlay"` for a key made for the
+on-air sources, `"desk"` for one made for the people presenting the broadcast
+(it is absent without a key). Show either what you show a spectator while the
+contest's results are public. An overlay key's address sits in every on-air
+source, so keep anything meant only for the presenters, such as their notes,
+to a desk key. The server never forwards the key itself, and a
 plugin request that carries one has no `auth` even when it also carries a
 user's token, so an organizer previewing an overlay sees what goes on air.
 The key also opens the contest's live stream, which then hears every

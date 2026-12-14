@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
+import type { Show } from '../feed/types.ts';
+import { consoleAddress, isLoopback, overlayAddress } from './addresses.ts';
+import { collectionFileName, sceneCollection } from './obs.ts';
+import { overall, preflight } from './preflight.ts';
+
+test('an overlay address carries the key and its name in the fragment only', () => {
+  const url = overlayAddress('https://oj.example', 7, 'bk_a-b_c', {
+    source: 'program@obs-main',
+  });
+  assert.equal(
+    url,
+    'https://oj.example/screen/contests/7/program#key=bk_a-b_c&source=program%40obs-main',
+  );
+  const parsed = new URL(url);
+  assert.equal(parsed.search, '');
+  assert.equal(
+    new URLSearchParams(parsed.hash.slice(1)).get('key'),
+    'bk_a-b_c',
+  );
+  assert.ok(
+    overlayAddress('https://oj.example', 7, 'bk_x', {
+      source: 's',
+      check: true,
+    }).endsWith('&check'),
+  );
+  assert.equal(
+    consoleAddress('https://oj.example', 7),
+    'https://oj.example/contests/7/studio',
+  );
+});
+
+test('the scene collection puts the overlay, locked, full frame, on the program scene', () => {
+  let n = 0;
+  const collection = sceneCollection({
+    name: 'Finals',
+    scenes: { program: 'Program', check: 'Check' },
+    sources: { overlay: 'Overlay', check: 'Overlay check' },
+    programUrl: 'https://oj.example/p',
+    checkUrl: 'https://oj.example/c',
+    uuid: () => `u${++n}`,
+  });
+  // What OBS's importer requires.
+  assert.equal(collection.name, 'Finals');
+  assert.equal(collection.current_scene, 'Program');
+  assert.ok(Array.isArray(collection.sources));
+
+  const byName = new Map(collection.sources.map((s) => [s.name, s]));
+  const overlay = byName.get('Overlay') as {
+    id: string;
+    uuid: string;
+    settings: { url: string; width: number; height: number };
+  };
+  assert.equal(overlay.id, 'browser_source');
+  assert.deepEqual(
+    {
+      url: overlay.settings.url,
+      width: overlay.settings.width,
+      height: overlay.settings.height,
+    },
+    { url: 'https://oj.example/p', width: 1920, height: 1080 },
+  );
+  const program = byName.get('Program') as {
+    settings: {
+      items: { source_uuid: string; name: string; locked: boolean }[];
+    };
+  };
+  const [item] = program.settings.items;
+  assert.equal(item!.source_uuid, overlay.uuid);
+  assert.equal(item!.name, 'Overlay');
+  assert.equal(item!.locked, true);
+  // Every id unique.
+  const uuids = collection.sources.map((s) => s.uuid);
+  assert.equal(new Set(uuids).size, uuids.length);
+  assert.equal(collectionFileName(7), 'broccoli-contest-7-broadcast.json');
+});
+
+const show = (scene: string): Show => ({
+  version: 3,
+  program: { scene, params: {} },
+  preview: { scene, params: {} },
+  held: false,
+});
+
+test('the preflight fails on what keeps the broadcast off air and warns on the rest', () => {
+  const ready = preflight({
+    overlayKeys: 1,
+    sources: [{ standing: 'live', release: 'studio@1' }],
+    release: 'studio@1',
+    board: { data: { teams: 200, full: true } },
+    runs: { data: {} },
+    show: { data: show('board') },
+  });
+  assert.equal(overall(ready), 'ok');
+
+  const nothing = preflight({
+    overlayKeys: 0,
+    sources: [],
+    release: 'studio@1',
+    board: { failed: 404 },
+    runs: { failed: 404 },
+    show: { data: show('blank') },
+  });
+  const states = Object.fromEntries(nothing.map((c) => [c.id, c.state]));
+  assert.deepEqual(states, {
+    key: 'fail',
+    overlays: 'fail',
+    healthy: 'unknown',
+    release: 'unknown',
+    boardFeed: 'fail',
+    runFeed: 'warn',
+    onAir: 'warn',
+  });
+
+  // A board the contest keeps to itself: its own reason, not missing teams.
+  const hidden = preflight({
+    overlayKeys: 1,
+    sources: [
+      { standing: 'live', release: 'studio@0' },
+      { standing: 'silent', release: 'studio@0' },
+    ],
+    release: 'studio@1',
+    board: { data: { teams: 1, full: false } },
+    runs: { data: {} },
+    show: { data: show('board') },
+  });
+  const byId = Object.fromEntries(hidden.map((c) => [c.id, c]));
+  assert.equal(byId.boardTeams!.state, 'fail');
+  assert.equal(byId.boardTeams!.reason, 'private');
+  assert.equal(byId.healthy!.state, 'fail');
+  assert.deepEqual(byId.release, {
+    id: 'release',
+    state: 'warn',
+    values: { count: 1 },
+  });
+  assert.equal(overall(hidden), 'fail');
+});
+
+test('a read that fails is a failure with its status, never "checking" forever', () => {
+  const failed = preflight({
+    overlayKeys: 1,
+    sources: [{ standing: 'live', release: 'studio@1' }],
+    release: 'studio@1',
+    board: { failed: 503 },
+    runs: { failed: 0 },
+    show: { failed: 403 },
+  });
+  const byId = Object.fromEntries(failed.map((c) => [c.id, c]));
+  assert.deepEqual(byId.boardFeed, {
+    id: 'boardFeed',
+    state: 'fail',
+    reason: 'failed',
+    values: { status: 503 },
+  });
+  assert.equal(byId.boardTeams, undefined);
+  assert.equal(byId.runFeed!.state, 'fail');
+  assert.deepEqual(byId.onAir!.values, { status: 403 });
+  assert.equal(overall(failed), 'fail');
+});
+
+test('a console key is told from an OBS key in every language', () => {
+  assert.equal(consoleKeyOwner(consoleKeyLabel('lihua')), 'lihua');
+  assert.equal(consoleKeyOwner('OBS main'), null);
+  assert.equal(consoleKeyOwner('导播台 · lihua'), null);
+});
+
+test('a loopback origin is told from a venue address', () => {
+  assert.equal(isLoopback('http://localhost:3000'), true);
+  assert.equal(isLoopback('http://127.0.0.1:4173'), true);
+  assert.equal(isLoopback('http://[::1]:3000'), true);
+  assert.equal(isLoopback('http://10.0.3.7'), false);
+  assert.equal(isLoopback('https://oj.example'), false);
+});

@@ -1862,6 +1862,7 @@ mod tests {
             claimed_by: None,
             claimed_by_name: None,
             claimed_at: None,
+            pinned_at: None,
             created_at: ts("2026-06-25T10:00:00Z"),
             updated_at: ts("2026-06-25T10:00:00Z"),
         }

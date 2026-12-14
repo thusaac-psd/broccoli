@@ -1,0 +1,277 @@
+//! Broadcast sources: each overlay page reports, with its broadcast key, what
+//! it shows and how fresh it is (`report_broadcast_heartbeat`), and organizers
+//! read how every source stands (`list_broadcast_sources`), so the director
+//! sees which are live before cutting to them.
+
+use std::collections::HashMap;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode};
+use chrono::{DateTime, Utc};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::*;
+use tracing::instrument;
+
+// visibility-bypass-audited: `report_broadcast_heartbeat` requires a valid
+// broadcast key of the contest in its path (`broadcast_key::authenticate`)
+// and writes only that contest's source row; it reads nothing back.
+// `list_broadcast_sources` requires perm::CONTEST_MANAGE (the
+// `Authorized<ContestManage>` extractor) and reads only the sources of the
+// contest in its path, and `forget_broadcast_source` likewise deletes only a
+// source of the contest in its path. Pinned by
+// tests/integration/broadcast_source.rs.
+use crate::entity::{broadcast_key as key_entity, broadcast_source};
+use crate::error::{AppError, ErrorBody};
+use crate::extractors::auth::{Authorized, ContestManage};
+use crate::extractors::json::AppJson;
+use crate::extractors::path::AppPath;
+use crate::models::broadcast_source::*;
+use crate::services::account_activity::RequestClient;
+use crate::services::broadcast_key;
+use crate::state::AppState;
+use crate::utils::contest::find_contest;
+
+/// A source that has not reported for this long shows its last frame.
+pub const SILENT_AFTER: chrono::Duration = chrono::Duration::seconds(10);
+
+/// A source whose data is older than this is behind the feed.
+pub const BEHIND_AFTER_MS: i32 = 2_000;
+
+/// The most sources one contest keeps: room for an overlay page per OBS
+/// source and a capture agent per team of a 200-team final, with a margin.
+pub const SOURCES_PER_CONTEST: u64 = 500;
+
+const SOURCE_MAX: usize = 64;
+const KIND_MAX: usize = 20;
+const SHOWING_MAX: usize = 200;
+const RELEASE_MAX: usize = 64;
+
+fn valid_source(source: &str) -> bool {
+    (1..=SOURCE_MAX).contains(&source.len())
+        && source
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._:@-".contains(c))
+}
+
+fn valid_kind(kind: &str) -> bool {
+    (1..=KIND_MAX).contains(&kind.len())
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// How `source` stands at `now`.
+pub fn health(source: &broadcast_source::Model, now: DateTime<Utc>) -> BroadcastSourceHealth {
+    if now - source.last_seen_at >= SILENT_AFTER {
+        BroadcastSourceHealth::Silent
+    } else if source.data_age_ms.is_some_and(|age| age > BEHIND_AFTER_MS) {
+        BroadcastSourceHealth::Behind
+    } else {
+        BroadcastSourceHealth::Live
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/heartbeat",
+    tag = "Broadcast",
+    operation_id = "reportBroadcastHeartbeat",
+    summary = "Report a broadcast source's state",
+    description = "An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). Only a key of this contest is taken; a user's token is not.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    request_body = BroadcastHeartbeatRequest,
+    responses(
+        (status = 204, description = "Recorded"),
+        (status = 400, description = "A field is missing, malformed or too long (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "No key, or an invalid or revoked one (BROADCAST_KEY_INVALID)", body = ErrorBody),
+        (status = 404, description = "The key is another contest's (NOT_FOUND)", body = ErrorBody),
+        (status = 409, description = "A new source past the contest's 500 (CONFLICT)", body = ErrorBody),
+    ),
+    params(("X-Broadcast-Key" = String, Header, description = "A broadcast key of the contest")),
+)]
+#[instrument(skip(state, headers, client, payload), fields(contest_id))]
+pub async fn report_broadcast_heartbeat(
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    headers: HeaderMap,
+    client: RequestClient,
+    AppJson(payload): AppJson<BroadcastHeartbeatRequest>,
+) -> Result<StatusCode, AppError> {
+    let now = state.clock.now();
+    let pass = broadcast_key::authenticate(&state.db, &headers, now)
+        .await?
+        .ok_or(AppError::BroadcastKeyInvalid)?;
+    if pass.contest_id != contest_id {
+        return Err(AppError::NotFound("Contest not found".into()));
+    }
+    if !valid_source(&payload.source) {
+        return Err(AppError::Validation(format!(
+            "A source is 1 to {SOURCE_MAX} of letters, digits, '.', '_', ':', '@' and '-'"
+        )));
+    }
+    if !valid_kind(&payload.kind) {
+        return Err(AppError::Validation(format!(
+            "A kind is 1 to {KIND_MAX} of a-z, 0-9, '_' and '-'"
+        )));
+    }
+    if payload.showing.chars().count() > SHOWING_MAX {
+        return Err(AppError::Validation(format!(
+            "What a source shows is at most {SHOWING_MAX} characters"
+        )));
+    }
+    if payload.release.chars().count() > RELEASE_MAX {
+        return Err(AppError::Validation(format!(
+            "A release is at most {RELEASE_MAX} characters"
+        )));
+    }
+    let known = broadcast_source::Entity::find()
+        .filter(broadcast_source::Column::ContestId.eq(contest_id))
+        .filter(broadcast_source::Column::Source.eq(payload.source.as_str()))
+        .count(&state.db)
+        .await?
+        > 0;
+    if !known
+        && broadcast_source::Entity::find()
+            .filter(broadcast_source::Column::ContestId.eq(contest_id))
+            .count(&state.db)
+            .await?
+            >= SOURCES_PER_CONTEST
+    {
+        return Err(AppError::Conflict(format!(
+            "The contest already has {SOURCES_PER_CONTEST} broadcast sources; forget the ones no longer used (forgetBroadcastSource)"
+        )));
+    }
+    let data_age_ms = payload
+        .data_age_ms
+        .map(|age| age.clamp(0, i64::from(i32::MAX)) as i32);
+    let row = broadcast_source::ActiveModel {
+        contest_id: Set(contest_id),
+        key_id: Set(pass.key_id),
+        source: Set(payload.source),
+        kind: Set(payload.kind),
+        showing: Set(payload.showing),
+        show_version: Set(payload.show_version),
+        data_age_ms: Set(data_age_ms),
+        release: Set(payload.release),
+        address: Set(client.addr),
+        first_seen_at: Set(now),
+        last_seen_at: Set(now),
+        ..Default::default()
+    };
+    broadcast_source::Entity::insert(row)
+        .on_conflict(
+            OnConflict::columns([
+                broadcast_source::Column::ContestId,
+                broadcast_source::Column::Source,
+            ])
+            .update_columns([
+                broadcast_source::Column::KeyId,
+                broadcast_source::Column::Kind,
+                broadcast_source::Column::Showing,
+                broadcast_source::Column::ShowVersion,
+                broadcast_source::Column::DataAgeMs,
+                broadcast_source::Column::Release,
+                broadcast_source::Column::Address,
+                broadcast_source::Column::LastSeenAt,
+            ])
+            .to_owned(),
+        )
+        .exec_without_returning(&state.db)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/sources",
+    tag = "Broadcast",
+    operation_id = "listBroadcastSources",
+    summary = "List a contest's broadcast sources",
+    description = "Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "The contest's sources", body = BroadcastSourceListResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(_auth, state), fields(contest_id))]
+pub async fn list_broadcast_sources(
+    _auth: Authorized<ContestManage>,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+) -> Result<Json<BroadcastSourceListResponse>, AppError> {
+    find_contest(&state.db, contest_id).await?;
+    let now = state.clock.now();
+    let sources = broadcast_source::Entity::find()
+        .filter(broadcast_source::Column::ContestId.eq(contest_id))
+        .order_by_asc(broadcast_source::Column::Source)
+        .all(&state.db)
+        .await?;
+    let labels: HashMap<i32, String> = key_entity::Entity::find()
+        .filter(key_entity::Column::ContestId.eq(contest_id))
+        .all(&state.db)
+        .await?
+        .into_iter()
+        .map(|k| (k.id, k.label))
+        .collect();
+    Ok(Json(BroadcastSourceListResponse {
+        sources: sources
+            .into_iter()
+            .map(|s| BroadcastSourceResponse {
+                health: health(&s, now),
+                key_label: labels.get(&s.key_id).cloned().unwrap_or_default(),
+                source: s.source,
+                kind: s.kind,
+                showing: s.showing,
+                show_version: s.show_version,
+                data_age_ms: s.data_age_ms,
+                release: s.release,
+                address: s.address,
+                first_seen_at: s.first_seen_at,
+                last_seen_at: s.last_seen_at,
+            })
+            .collect(),
+    }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/sources/{source}",
+    tag = "Broadcast",
+    operation_id = "forgetBroadcastSource",
+    summary = "Forget a broadcast source",
+    description = "Removes a source from the list, such as an overlay no longer used. A source that reports again is listed again. Requires `contest:manage`.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("source" = String, Path, description = "The source's name"),
+    ),
+    responses(
+        (status = 204, description = "Forgotten"),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest or source not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(_auth, state), fields(contest_id))]
+pub async fn forget_broadcast_source(
+    _auth: Authorized<ContestManage>,
+    State(state): State<AppState>,
+    AppPath((contest_id, source)): AppPath<(i32, String)>,
+) -> Result<StatusCode, AppError> {
+    find_contest(&state.db, contest_id).await?;
+    let removed = broadcast_source::Entity::delete_many()
+        .filter(broadcast_source::Column::ContestId.eq(contest_id))
+        .filter(broadcast_source::Column::Source.eq(source))
+        .exec(&state.db)
+        .await?
+        .rows_affected;
+    if removed == 0 {
+        return Err(AppError::NotFound("Broadcast source not found".into()));
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
