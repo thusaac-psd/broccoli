@@ -8238,7 +8238,7 @@ export interface components {
      */
     SeatAssignment: {
       /**
-       * @description The team's members, in order; see [`SetParticipantMembersRequest`].
+       * @description The team's members, in order.
        * @example [
        *       "Alice Wang",
        *       "Bob Li"
@@ -8246,7 +8246,7 @@ export interface components {
        */
       members?: string[];
       /**
-       * @description The school or organisation; see [`SetParticipantProfileRequest`].
+       * @description The school or organisation the team comes from.
        * @example Tsinghua University
        */
       organization?: string | null;
