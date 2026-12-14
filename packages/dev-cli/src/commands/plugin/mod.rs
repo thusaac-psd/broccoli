@@ -1,5 +1,6 @@
 pub mod build;
 pub mod new;
+pub mod publish;
 mod wasm;
 pub mod watch;
 
@@ -11,6 +12,7 @@ use clap::{Args, Subcommand};
 
 use self::build::BuildPluginArgs;
 use self::new::NewPluginArgs;
+use self::publish::PublishPluginArgs;
 use self::watch::WatchPluginArgs;
 
 #[derive(Args)]
@@ -27,6 +29,8 @@ pub enum PluginCommand {
     Build(BuildPluginArgs),
     /// Rebuild on every edit and upload the plugin to a server
     Watch(WatchPluginArgs),
+    /// Build the plugin once and publish it to a server, with no restart
+    Publish(PublishPluginArgs),
 }
 
 /// The error for a directory without a `plugin.toml`.

@@ -11,7 +11,6 @@ import {
   TabsTrigger,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useMatch, useSearchParams } from 'react-router';
 
@@ -107,15 +106,10 @@ function SimilarityContent({ contestId }: { contestId: number }) {
   return (
     <PageLayout
       pageId="dolos-similarity"
-      leading={
-        <Link
-          to={`/contests/${contestId}`}
-          aria-label={t('dolos.page.back')}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
-      }
+      back={{
+        label: t('dolos.page.back'),
+        link: <Link to={`/contests/${contestId}`} />,
+      }}
       title={t('dolos.page.title')}
       subtitle={t('dolos.page.flagsOnly')}
     >
@@ -163,7 +157,7 @@ function Loaded({
     return userId != null
       ? { problemId, userId }
       : {
-          minSimilarity: overview.flag_threshold,
+          flagged: true,
           review: 'unreviewed',
           problemId,
         };
@@ -249,7 +243,7 @@ function Loaded({
               setFilters({
                 problemId: cluster.problem_id,
                 userId,
-                minSimilarity: overview.flag_threshold,
+                flagged: true,
               });
               setTab('pairs');
             }}

@@ -251,6 +251,7 @@ async fn render_threads(
                 claimed_by,
                 claimed_by_name,
                 claimed_at,
+                pinned_at: r.pinned_at,
                 created_at: r.created_at,
                 updated_at: r.updated_at,
             };
@@ -463,7 +464,7 @@ async fn public_threads(
     state
         .clarification_reads
         .get_or_compute_keyed(
-            &public_threads_owner(contest_id),
+            &[&public_threads_owner(contest_id)],
             key,
             PUBLIC_THREADS_MAX_AGE,
             // No plugin configuration shapes what rule 10 shows.
@@ -1189,6 +1190,80 @@ pub async fn claim_clarification(
         model.author_id,
         model.recipient_id,
     );
+
+    Ok(Json(
+        render_written(&state, &kernel, &auth_user, model).await?,
+    ))
+}
+
+#[utoipa::path(
+    post,
+    path = "/{clarification_id}/pin",
+    tag = "Clarifications",
+    operation_id = "pinClarification",
+    summary = "Pin an announcement on top of the Q&A, or unpin it",
+    description = "Requires `contest:manage` permission. A pinned announcement lists before every other thread for contestants and staff alike, \
+                   the most recently pinned first; use it for an FAQ or a rule that holds for the whole contest. Only an announcement can be pinned. \
+                   Pinning one already pinned keeps when it was first pinned.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("clarification_id" = i32, Path, description = "Clarification ID"),
+    ),
+    request_body = PinClarificationRequest,
+    responses(
+        (status = 200, description = "Pin updated", body = ClarificationResponse),
+        (status = 400, description = "Only an announcement can be pinned (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Clarification not found (NOT_FOUND)", body = ErrorBody),
+        (status = 503, description = "A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn pin_clarification(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, clarification_id)): AppPath<(i32, i32)>,
+    AppJson(payload): AppJson<PinClarificationRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
+
+    let existing = find_active_child::<contest::Entity, clarification::Entity, _, _>(
+        &state.db,
+        clarification::Column::ContestId,
+        contest_id,
+        clarification_id,
+        "Clarification",
+    )
+    .await?;
+
+    if existing.clarification_type != "announcement" {
+        return Err(AppError::Validation(
+            "Only an announcement can be pinned".into(),
+        ));
+    }
+
+    // Asking for the state it already has changes nothing, so a retry or a
+    // second judge pinning it too keeps its place among the pinned.
+    let model = if payload.pinned == existing.pinned_at.is_some() {
+        existing
+    } else {
+        let now = state.clock.now();
+        let mut active: clarification::ActiveModel = existing.into();
+        active.pinned_at = Set(payload.pinned.then_some(now));
+        active.updated_at = Set(now);
+        let model = active.update(&state.db).await?;
+        forget_public_threads(&state, contest_id);
+        state.live.clarification_changed(
+            contest_id,
+            model.is_public,
+            model.author_id,
+            model.recipient_id,
+        );
+        model
+    };
 
     Ok(Json(
         render_written(&state, &kernel, &auth_user, model).await?,

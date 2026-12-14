@@ -262,6 +262,9 @@ importers:
       '@tanstack/react-table':
         specifier: ^8.21.3
         version: 8.21.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@wasm-fmt/clang-format':
+        specifier: 23.1.6
+        version: 23.1.6
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -783,6 +786,61 @@ importers:
         specifier: 'catalog:'
         version: 5.9.3
 
+  plugins/studio/frontend:
+    dependencies:
+      '@broccoli/web-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/web-sdk
+      react:
+        specifier: ^18.0.0 || ^19.0.0
+        version: 19.3.1
+    devDependencies:
+      '@fontsource/barlow-condensed':
+        specifier: 5.3.1
+        version: 5.3.1
+      '@fontsource/noto-sans-sc':
+        specifier: 5.3.2
+        version: 5.3.2
+      '@tailwindcss/postcss':
+        specifier: 'catalog:'
+        version: 4.3.5
+      '@tanstack/react-query':
+        specifier: 'catalog:'
+        version: 5.107.1(@types/react@19.3.0)(react@19.3.1)
+      '@tsdown/css':
+        specifier: 'catalog:'
+        version: 0.21.10(jiti@2.7.0)(postcss-import@16.2.0(postcss@8.5.32))(postcss@8.5.32)(tsdown@0.21.10)(yaml@2.9.1)
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+      lucide-react:
+        specifier: ^1.7.0
+        version: 1.72.0(@types/react@19.3.0)(react@19.3.1)
+      postcss:
+        specifier: 'catalog:'
+        version: 8.5.32
+      postcss-import:
+        specifier: 'catalog:'
+        version: 16.2.0(postcss@8.5.32)
+      qrcode-generator:
+        specifier: 2.0.4
+        version: 2.0.4
+      react-router:
+        specifier: 'catalog:'
+        version: 7.18.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      tailwindcss:
+        specifier: 'catalog:'
+        version: 4.3.5
+      tsdown:
+        specifier: 'catalog:'
+        version: 0.21.10(@tsdown/css@0.21.10)(typescript@5.9.3)
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+
   plugins/submission-limit/frontend:
     dependencies:
       '@broccoli/web-sdk':
@@ -1269,6 +1327,12 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@fontsource/barlow-condensed@5.3.1':
+    resolution: {integrity: sha512-SEowCWoitdlMlYn4zSME7DcmpLwU5KFOnoyetqwJ7FowreqvUlBVIF1vD4csKU8zEcRMOlcE8yBmf0nuJKXBrg==}
+
+  '@fontsource/noto-sans-sc@5.3.2':
+    resolution: {integrity: sha512-xtDKISO6CeW/gY7TlhAl6DGonszf4cxSqUyqeEOev+JjnKyJBVvnGq9ldXCyypcO3np86qI48Y8EYSwQ++sj2w==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -2736,6 +2800,11 @@ packages:
 
   '@ungap/structured-clone@1.4.0':
     resolution: {integrity: sha512-1mEZtMKPM09vDmQt5y7YvmN2+DFTP7Tg0EWXdic8/C6VRnpb33e4ghisCIE3WZjsE2N8mf+QV1Zqh7ZFYLWInQ==}
+
+  '@wasm-fmt/clang-format@23.1.6':
+    resolution: {integrity: sha512-qKjq3R2qhFu/Ik7+ylRNpUJAHYPGC+VdVFgDa3BV6kUFpR3HkzmaSZBjzaIinV+puApFCeayEhI3OT13sJy3Cw==}
+    engines: {node: '>=16.17.0'}
+    hasBin: true
 
   accepts@1.3.8:
     resolution: {integrity: sha512-PYAthTa2m2VKxuvSD3DPC/Gy+U+sOA1LAuT8mkmRuvw+NACSaeXEQ+NHcVF7rONl6qcaxV3Uuemwawk+7+SJLw==}
@@ -4465,6 +4534,9 @@ packages:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
 
+  qrcode-generator@2.0.4:
+    resolution: {integrity: sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==}
+
   qs@6.16.2:
     resolution: {integrity: sha512-VYdnB5S7/0IeXzBacUtwNAaM6d7Y/PgYnNC7bJCI6meqA/OgnsQbZMtVW8Dt2D1PHgbHGtYmhSoEIgvt7xZ2ZA==}
     engines: {node: '>=0.6'}
@@ -5730,6 +5802,10 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@floating-ui/utils@0.2.12': {}
+
+  '@fontsource/barlow-condensed@5.3.1': {}
+
+  '@fontsource/noto-sans-sc@5.3.2': {}
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -7049,6 +7125,8 @@ snapshots:
       eslint-visitor-keys: 5.0.1
 
   '@ungap/structured-clone@1.4.0': {}
+
+  '@wasm-fmt/clang-format@23.1.6': {}
 
   accepts@1.3.8:
     dependencies:
@@ -9138,6 +9216,8 @@ snapshots:
     optional: true
 
   punycode@2.3.1: {}
+
+  qrcode-generator@2.0.4: {}
 
   qs@6.16.2:
     dependencies:

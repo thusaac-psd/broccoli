@@ -820,6 +820,7 @@ mod tests {
                     },
                     public_base_url: None,
                     frontend_dist: PathBuf::from("/srv/dist"),
+                    downloads_dir: None,
                     trusted_proxies: vec![],
                     id: String::new(),
                     dispatcher_lease_steal_enabled: true,

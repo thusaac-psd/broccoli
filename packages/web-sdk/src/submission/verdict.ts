@@ -151,3 +151,44 @@ export function verdictToString(
   // (including Other variants like custom plugin verdicts).
   return String(verdict);
 }
+
+/** The host verdicts a submission list filters by, in the order offered. */
+const FILTER_VERDICTS = [
+  'Accepted',
+  'WrongAnswer',
+  'TimeLimitExceeded',
+  'MemoryLimitExceeded',
+  'RuntimeError',
+  'SystemError',
+  'Skipped',
+  'Cancelled',
+] as const;
+
+/** A submission list's verdict filter: every verdict, or one host verdict. */
+export type VerdictFilterValue = 'all' | (typeof FILTER_VERDICTS)[number];
+
+export const VERDICT_FILTER_OPTIONS: readonly VerdictFilterValue[] = [
+  'all',
+  ...FILTER_VERDICTS,
+];
+
+/** A verdict filter read from a URL: anything unknown reads as every verdict. */
+export function parseVerdictFilter(value: string | null): VerdictFilterValue {
+  return VERDICT_FILTER_OPTIONS.includes(value as VerdictFilterValue)
+    ? (value as VerdictFilterValue)
+    : 'all';
+}
+
+export function getVerdictFilterLabel(
+  value: VerdictFilterValue,
+  t: I18nContextValue['t'],
+): string {
+  return value === 'all'
+    ? t('submissions.filters.allVerdicts')
+    : getVerdictLabel(value, t);
+}
+
+/** The `verdict` a list request sends for a filter, none for every verdict. */
+export function toVerdictParam(value: VerdictFilterValue): string | undefined {
+  return value === 'all' ? undefined : value;
+}

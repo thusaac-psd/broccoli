@@ -133,7 +133,9 @@ pub struct LiveEvent {
 #[derive(Debug, Clone, Copy)]
 pub struct Listener {
     pub contest_id: i32,
-    pub user_id: i32,
+    /// The viewer; `None` for a broadcast key, which is no user and hears
+    /// only what the whole contest hears.
+    pub user_id: Option<i32>,
     pub staff: bool,
 }
 
@@ -144,7 +146,7 @@ impl Listener {
             && match event.audience {
                 Audience::Contest => true,
                 Audience::Staff => self.staff,
-                Audience::User { user_id } => user_id == self.user_id,
+                Audience::User { user_id } => self.user_id == Some(user_id),
             }
     }
 }
@@ -245,7 +247,12 @@ struct Inner {
     /// When this server last published each event, and whether a repeat
     /// waits for the end of its [`COALESCE`] gap.
     recent: std::sync::Mutex<HashMap<LiveEvent, Recent>>,
+    /// What is told of each signal before any stream hears it
+    /// ([`LiveEvents::observe`]).
+    observers: std::sync::RwLock<Vec<Observer>>,
 }
+
+type Observer = Box<dyn Fn(&Signal) + Send + Sync>;
 
 impl LiveEvents {
     pub fn new(redis: Option<redis::Client>, key: String) -> Self {
@@ -267,7 +274,40 @@ impl LiveEvents {
             attached: tokio::sync::watch::Sender::new(false),
             wake: tokio::sync::Notify::new(),
             recent: Default::default(),
+            observers: Default::default(),
         }))
+    }
+
+    /// Tell `observer` of every signal this server reads, before any of its
+    /// streams is sent it: what a page reads after it hears an event must
+    /// already know of the event. `observer` runs on the reader, so it must
+    /// be quick and never block.
+    pub fn observe(&self, observer: impl Fn(&Signal) + Send + Sync + 'static) {
+        self.0
+            .observers
+            .write()
+            .expect("live observers are never poisoned")
+            .push(Box::new(observer));
+    }
+
+    /// Send `signal` as this server's reader would, observers first.
+    #[cfg(test)]
+    pub(crate) fn deliver_for_tests(&self, signal: Signal) {
+        self.send(signal);
+    }
+
+    /// Send `signal` to every stream, its observers told first.
+    fn send(&self, signal: Signal) {
+        for observer in self
+            .0
+            .observers
+            .read()
+            .expect("live observers are never poisoned")
+            .iter()
+        {
+            observer(&signal);
+        }
+        let _ = self.0.tx.send(signal);
     }
 
     /// Live updates with no Redis: always off. For states built without one.
@@ -305,7 +345,7 @@ impl LiveEvents {
         }
         if was && !on {
             self.0.attached.send_replace(false);
-            let _ = self.0.tx.send(Signal::Off);
+            self.send(Signal::Off);
         }
     }
 
@@ -314,7 +354,7 @@ impl LiveEvents {
     pub fn shut_down(&self) {
         self.0.stopping.store(true, Ordering::Relaxed);
         self.0.attached.send_replace(false);
-        let _ = self.0.tx.send(Signal::ShuttingDown);
+        self.send(Signal::ShuttingDown);
     }
 
     /// Where the stream ends now: the id of its last event (`0-0` while it
@@ -715,7 +755,7 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                     return Ok(());
                 }
                 if std::mem::take(&mut lost) {
-                    let _ = live.0.tx.send(Signal::Reset);
+                    live.send(Signal::Reset);
                 }
                 return Ok(());
             };
@@ -743,7 +783,7 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                 for entry in stream.ids {
                     if let Some(delivered) = decode(&entry) {
                         cursor = Some(delivered.id);
-                        let _ = live.0.tx.send(Signal::Event(Arc::new(delivered)));
+                        live.send(Signal::Event(Arc::new(delivered)));
                     } else if let Some(id) = EntryId::parse(&entry.id) {
                         cursor = Some(id);
                     }
@@ -771,7 +811,7 @@ pub async fn run(live: LiveEvents, db: common::db::DatabaseConnection) {
                 cursor = None;
                 lost = true;
                 live.0.attached.send_replace(false);
-                let _ = live.0.tx.send(Signal::Down);
+                live.send(Signal::Down);
                 let wait = Duration::from_millis(500 * 2u64.pow(failures.min(6)));
                 tokio::time::sleep(wait.min(Duration::from_secs(30))).await;
             }
@@ -796,14 +836,22 @@ mod tests {
     fn a_viewer_hears_only_its_contest_and_its_audience() {
         let contestant = Listener {
             contest_id: 7,
-            user_id: 3,
+            user_id: Some(3),
             staff: false,
         };
         let staff = Listener {
             staff: true,
-            user_id: 9,
+            user_id: Some(9),
             ..contestant
         };
+        // A broadcast key: no user, not staff.
+        let broadcast = Listener {
+            user_id: None,
+            ..contestant
+        };
+        assert!(broadcast.hears(&event(Audience::Contest)));
+        assert!(!broadcast.hears(&event(Audience::Staff)));
+        assert!(!broadcast.hears(&event(Audience::User { user_id: 3 })));
         assert!(contestant.hears(&event(Audience::Contest)));
         assert!(!contestant.hears(&event(Audience::Staff)));
         assert!(staff.hears(&event(Audience::Staff)));

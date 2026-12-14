@@ -61,6 +61,18 @@ pub fn parse_manifest(toml_content: &str) -> Result<PluginManifest, PluginError>
             )));
         }
     }
+    if let Some(web) = &manifest.web {
+        for route in &web.routes {
+            let screen = route.path.starts_with(SCREEN_PATH_PREFIX);
+            if screen != (route.frame == PageFrame::None) {
+                return Err(PluginError::LoadFailed(format!(
+                    "web route {}: a page with frame = \"none\" lives under {SCREEN_PATH_PREFIX}, \
+                     and only such a page",
+                    route.path
+                )));
+            }
+        }
+    }
     if let Some(server) = &manifest.server {
         for route in &server.routes {
             route
@@ -269,6 +281,29 @@ mod tests {
         parse_manifest(&format!(
             "name = \"demo\"\nversion = \"0.1.0\"\n{namespaces}"
         ))
+    }
+
+    fn with_page(path: &str, frame: Option<&str>) -> Result<PluginManifest, PluginError> {
+        let frame = frame
+            .map(|f| format!("frame = \"{f}\"\n"))
+            .unwrap_or_default();
+        parse_manifest(&format!(
+            "name = \"demo\"\nversion = \"0.1.0\"\n\
+             [web]\nroot = \"frontend\"\nentry = \"index.js\"\n\
+             [[web.routes]]\npath = \"{path}\"\ncomponent = \"Page\"\ntitle = \"demo.page\"\n{frame}"
+        ))
+    }
+
+    #[test]
+    fn a_page_without_the_app_frame_lives_under_screen_and_only_it_does() {
+        let page = with_page("/screen/contests/:contestId/board", Some("none")).unwrap();
+        assert_eq!(page.web.unwrap().routes[0].frame, PageFrame::None);
+        let page = with_page("/contests/:contestId/board", None).unwrap();
+        assert_eq!(page.web.unwrap().routes[0].frame, PageFrame::App);
+        assert!(with_page("/contests/:contestId/board", Some("none")).is_err());
+        assert!(with_page("/screen/contests/:contestId/board", None).is_err());
+        assert!(with_page("/screen/contests/:contestId/board", Some("app")).is_err());
+        assert!(with_page("/screen/board", Some("sideways")).is_err());
     }
 
     #[test]

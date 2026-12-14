@@ -348,6 +348,10 @@ pub mod routes {
         format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/claim")
     }
 
+    pub fn contest_clarification_pin(contest_id: i32, clar_id: i32) -> String {
+        format!("/api/v1/contests/{contest_id}/clarifications/{clar_id}/pin")
+    }
+
     pub fn contest_clarifications_answer(contest_id: i32) -> String {
         format!("/api/v1/contests/{contest_id}/clarifications/answer")
     }
@@ -678,6 +682,8 @@ pub struct SpawnOptions {
     pub shared_db: Option<TestDatabase>,
     /// Sets `plugin.uploads_enabled = false`.
     pub plugin_uploads_disabled: bool,
+    /// `server.downloads_dir`: the stress-test downloads to serve.
+    pub downloads_dir: Option<PathBuf>,
     /// Submissions and code runs per user per minute; `None` keeps the
     /// fixture default (no limit tested).
     pub rate_limit_per_minute: Option<u32>,
@@ -834,6 +840,7 @@ impl TestApp {
                 },
                 public_base_url: None,
                 frontend_dist: PathBuf::from("/srv/dist"),
+                downloads_dir: options.downloads_dir.clone(),
                 trusted_proxies: vec![],
                 // Unique per spawned app: replicas sharing a database
                 // (`spawn_replica`) must report under distinct server ids.
@@ -1090,6 +1097,12 @@ impl TestApp {
             state
                 .worker_slots
                 .observe(&[worker_heartbeat(common::worker::Intake::Accepting)], 1);
+        }
+        {
+            let reads = state.shared_reads.clone();
+            state.live.observe(move |signal| {
+                server::services::shared_reads::forget_on_live_signal(&reads, signal)
+            });
         }
         let dispatcher = options.start_dispatcher.then(|| {
             server::dispatcher::Dispatcher::spawn(server::dispatcher::DispatcherDeps {

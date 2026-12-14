@@ -28,6 +28,7 @@ export function pairQueryString(
   if (filters.minSimilarity != null) {
     q.set('min_similarity', String(filters.minSimilarity));
   }
+  if (filters.flagged) q.set('flagged', 'true');
   return q.toString();
 }
 

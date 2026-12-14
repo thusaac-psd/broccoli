@@ -10,10 +10,15 @@
 #   scripts/plugin-e2e-crates.sh --json     a JSON array, for a CI matrix
 #   scripts/plugin-e2e-crates.sh --exclude  `--exclude <name>` arguments
 #   scripts/plugin-e2e-crates.sh --shards N
-#       a JSON array of N CI shards, `{"shard": "i/N", "packages": "-p a -p b"}`,
-#       the crates dealt round-robin in name order, so every crate is in
-#       exactly one shard and a new crate needs no workflow edit
+#       a JSON array of CI shards, `{"shard": "i/M", "packages": "-p a -p b"}`:
+#       each crate in SOLO in a shard of its own, then the rest dealt
+#       round-robin in name order into N shards, so every crate is in exactly
+#       one shard and a new crate needs no workflow edit
 set -euo pipefail
+
+# Crates whose tests alone take longer than a shard of the others: the
+# contest-day scenarios take about 8 minutes, the rest together about 10.
+SOLO=(plugin-e2e-support)
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT_DIR}"
@@ -35,12 +40,17 @@ case "${1:-}" in
   --exclude) sed 's/^/--exclude /' <<<"${names}" | tr '\n' ' ' ;;
   --shards)
     shards="${2:?--shards needs a count}"
-    jq -cnR --argjson n "${shards}" '
+    jq -cnR --argjson n "${shards}" --argjson solo "$(jq -cn '$ARGS.positional' --args "${SOLO[@]}")" '
       [inputs] as $names
-      | [range(0; $n) as $i
-         | {shard: "\($i + 1)/\($n)",
-            packages: ([$names | to_entries[] | select(.key % $n == $i) | "-p \(.value)"] | join(" "))}
-         | select(.packages != "")]' <<<"${names}"
+      | ([$names[] | select(. as $c | $solo | index($c))] | map("-p \(.)")) as $alone
+      | [$names[] | select(. as $c | $solo | index($c) | not)] as $rest
+      | ($alone
+         + [range(0; $n) as $i
+            | [$rest | to_entries[] | select(.key % $n == $i) | "-p \(.value)"] | join(" ")])
+      | map(select(. != ""))
+      | length as $m
+      | to_entries
+      | map({shard: "\(.key + 1)/\($m)", packages: .value})' <<<"${names}"
     ;;
   "") echo "${names}" ;;
   *) echo "usage: $0 [--json|--exclude|--shards N]" >&2; exit 2 ;;

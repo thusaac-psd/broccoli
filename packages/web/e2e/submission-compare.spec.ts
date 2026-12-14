@@ -3,6 +3,7 @@ import {
   expect,
   mockApi,
   NOW,
+  openFilters,
   type Page,
   submission,
   test,
@@ -130,7 +131,8 @@ test('staff compare a submission with the previous attempt and step through the 
     '#13',
   );
   await expect(page.getByText(/^\d+ changes?$/)).toBeVisible();
-  await expect(page.getByText('Attempts 1 and 2 of 3')).toBeVisible();
+  // The pair stepper sits beside Back, its full wording on the label.
+  await expect(page.getByLabel('Attempts 1 and 2 of 3')).toHaveText('1–2 / 3');
   await expect(page.getByRole('button', { name: 'Older pair' })).toBeDisabled();
 
   await page.getByRole('button', { name: 'Newer pair' }).click();
@@ -138,18 +140,44 @@ test('staff compare a submission with the previous attempt and step through the 
   // The same source on both sides says so.
   await expect(page.getByText('No differences')).toBeVisible();
 
+  // Icon buttons say what they do on hover.
+  await page.getByRole('button', { name: 'Swap sides' }).hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Swap sides');
   await page.getByRole('button', { name: 'Swap sides' }).click();
   await expect(page).toHaveURL(/compare\?a=16&b=13$/);
   await expect(page.getByText('No differences')).toBeVisible();
 
-  // Leaving takes the diff down for good.
-  await page.goBack();
-  await expect(page).toHaveURL(/compare\?a=13&b=16$/);
-  await page.goto('/contests/1/submissions/13');
+  // Stepping and swapping replace the history entry, so Back leaves the
+  // comparison for the page it was opened from, and the diff goes away
+  // cleanly.
+  await page.getByRole('link', { name: 'Back' }).click();
+  await expect(page).toHaveURL(/\/contests\/1\/submissions\/13$/);
   await expect(
     page.getByRole('button', { name: 'Compare code' }),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('staff search for a submission to compare with', async ({ page }) => {
+  await mockApi(page, 'admin');
+  const listed = await mockAttempts(page);
+
+  await page.goto('/contests/1/submissions/compare?a=13');
+  const search = page.getByRole('textbox', { name: 'Search submissions' });
+  await search.fill('alice');
+  await expect(page.getByText('Matching submissions')).toBeVisible();
+  // A search stays on this problem unless told otherwise.
+  await expect.poll(() => listed.at(-1)?.searchParams.get('q')).toBe('alice');
+  expect(listed.at(-1)!.searchParams.get('problem_id')).toBe('2');
+  await page.getByRole('button', { name: 'All problems' }).click();
+  await expect
+    .poll(() => listed.at(-1)?.searchParams.has('problem_id'))
+    .toBe(false);
+
+  // A typed id opens that submission directly.
+  await search.fill('#16');
+  await page.getByRole('button', { name: 'Compare #16' }).click();
+  await expect(page).toHaveURL(/compare\?a=13&b=16$/);
 });
 
 test('staff pick two rows of the contest submissions to compare', async ({
@@ -184,4 +212,61 @@ test('a contestant sees no compare action', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Compare code' })).toHaveCount(
     0,
   );
+});
+
+test('staff compare code formatted, so a program squeezed onto one line diffs as code', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  await mockAttempts(page);
+  // Attempt 16 is attempt 13's program packed onto one line.
+  const packed =
+    '#include <bits/stdc++.h>\nusing namespace std;\n\nint main(){int n;cin>>n;vector<long long>a(n);for(auto&x:a)cin>>x;long long best=0,cur=0;for(int i=0;i<n;i++){cur=max(0LL,cur+a[i]);best=max(best,cur);}cout<<best<<endl;}\n';
+  await page.route(/\/api\/v1\/submissions\/16$/, (route) =>
+    route.fulfill({
+      json: {
+        ...detail(16),
+        files: [{ filename: 'main.cpp', content: packed }],
+      },
+    }),
+  );
+
+  await page.goto('/contests/1/submissions/compare?a=13&b=16');
+  const views = page.getByRole('group', { name: 'Show code' });
+  // Formatted by default: the same program, however it was laid out.
+  await expect(
+    views.getByRole('button', { name: 'Formatted' }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('No differences')).toBeVisible();
+
+  await views.getByRole('button', { name: 'As submitted' }).click();
+  await expect(page.getByText(/^\d+ changes?$/)).toBeVisible();
+});
+
+test('staff narrow the contest submissions and the picker by verdict', async ({
+  page,
+}) => {
+  await mockApi(page, 'admin');
+  const listed = await mockAttempts(page);
+
+  await page.goto('/contests/1/submissions');
+  await openFilters(page);
+  await page.getByRole('button', { name: 'All verdicts' }).click();
+  await page.getByRole('menuitem', { name: 'Wrong Answer' }).click();
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  await expect(page).toHaveURL(/verdict=WrongAnswer/);
+  await expect
+    .poll(() => listed.at(-1)?.searchParams.get('verdict'))
+    .toBe('WrongAnswer');
+
+  // A verdict alone lists every submission with it on this problem.
+  await page.goto('/contests/1/submissions/compare?a=13');
+  await page.getByRole('button', { name: 'All verdicts' }).click();
+  await page.getByRole('menuitem', { name: 'Time Limit Exceeded' }).click();
+  await expect(page.getByText('Matching submissions')).toBeVisible();
+  await expect
+    .poll(() => listed.at(-1)?.searchParams.get('verdict'))
+    .toBe('TimeLimitExceeded');
+  expect(listed.at(-1)!.searchParams.get('problem_id')).toBe('2');
+  expect(listed.at(-1)!.searchParams.has('q')).toBe(false);
 });

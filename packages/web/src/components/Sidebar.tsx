@@ -42,6 +42,7 @@ import {
   SidebarRail,
   Skeleton,
   useSidebar,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -49,6 +50,7 @@ import {
   Archive,
   BarChart3,
   ChevronUp,
+  ClipboardList,
   Code2,
   Flag,
   Gauge,
@@ -386,6 +388,13 @@ function ContestStaffGroup({ contestId }: { contestId: number }) {
                   exact: false,
                   requiredPermissions: [CONTEST_REVIEW_ACTIVITY],
                 },
+                {
+                  key: 'sidebar.report',
+                  icon: ClipboardList,
+                  url: `/contests/${contestId}/report`,
+                  exact: true,
+                  requiredPermissions: [CONTEST_MANAGE],
+                },
               ],
               permissions,
             )}
@@ -526,11 +535,13 @@ export function Sidebar() {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton size="lg" asChild>
-              <Link to="/" aria-label={t('app.name')}>
-                <Logo wordmarkClassName="group-data-[collapsible=icon]:hidden" />
-              </Link>
-            </SidebarMenuButton>
+            <WithTooltip content={t('app.name')} side="right">
+              <SidebarMenuButton size="lg" asChild>
+                <Link to="/" aria-label={t('app.name')}>
+                  <Logo wordmarkClassName="group-data-[collapsible=icon]:hidden" />
+                </Link>
+              </SidebarMenuButton>
+            </WithTooltip>
           </SidebarMenuItem>
           <Slot name="sidebar.header" as={null} />
         </SidebarMenu>

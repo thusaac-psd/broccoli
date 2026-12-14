@@ -108,6 +108,8 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Plugin Config", description = "Per-plugin configuration values keyed by scope"),
         (name = "Problem Attachments", description = "Contestant-visible files attached to a problem"),
         (name = "Contest Attachments", description = "Contestant-visible files attached to a contest as a whole"),
+        (name = "Broadcast Keys", description = "Read-only, revocable keys a contest's broadcast overlays read its spectator view with"),
+        (name = "Broadcast", description = "What a contest's broadcast sources report, and how each stands"),
         (name = "Roles", description = "Role and permission management"),
         (name = "Submissions", description = "Submitted solutions to problems"),
         (name = "Telemetry", description = "Public client error and web-vitals reporting"),
@@ -513,8 +515,10 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
             HeaderValue::from_static(API_CONTENT_SECURITY_POLICY),
         ));
 
-    #[cfg(feature = "bundled-stress-test")]
-    let state_for_downloads = state.clone();
+    let downloads = match &state.config.server.downloads_dir {
+        Some(dir) => routes::downloads::StressTestDownloads::load(dir)?,
+        None => None,
+    };
 
     let assets_router = axum::Router::new()
         .route(
@@ -538,8 +542,10 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
         .merge(SwaggerUi::new("/swagger-ui").url("/api-docs/openapi.json", api.clone()))
         .merge(Scalar::with_url("/scalar", api));
 
-    #[cfg(feature = "bundled-stress-test")]
-    let app = app.merge(routes::downloads::router().with_state(state_for_downloads));
+    let app = match downloads {
+        Some(downloads) => app.merge(routes::downloads::router(downloads)),
+        None => app,
+    };
 
     let cors = cors_layer(&state_cors)?;
     Ok(app
@@ -679,6 +685,7 @@ fn cors_layer(cors: &config::CorsConfig) -> anyhow::Result<tower_http::cors::Cor
             axum::http::HeaderName::from_static("idempotency-key"),
             axum::http::HeaderName::from_static("x-request-id"),
             axum::http::HeaderName::from_static("x-broccoli-stress-run-id"),
+            axum::http::HeaderName::from_static("x-broadcast-key"),
         ])
         .expose_headers([
             axum::http::header::CONTENT_DISPOSITION,

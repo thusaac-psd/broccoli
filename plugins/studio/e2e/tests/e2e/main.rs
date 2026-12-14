@@ -1,0 +1,16 @@
+// Tests are clients: they read the wall clock the way a contestant's machine
+// does. The server itself keeps time by the platform clock.
+#![allow(clippy::disallowed_methods)]
+
+mod common {
+    pub use plugin_e2e_support::*;
+
+    /// The plugins these tests boot the server with: an IOI contest, so the
+    /// show is seen to need no ICPC.
+    pub fn stack() -> E2eOptions {
+        plugin_e2e_support::stack_with(&["studio", "ioi"])
+    }
+}
+
+mod crib;
+mod show;

@@ -53,7 +53,7 @@ either, so a route's access is never replaced by a later declaration.
 | `public` | Anyone, signed in or not. Use it for routes that authenticate their own callers, like the print plugin's station endpoints. |
 | `user` | A signed-in user. |
 | `participant` | A signed-in user registered in the route's contest, or one holding `contest:manage`. |
-| `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. Only a `GET` route that names a contest and no problem or permission. |
+| `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. A broadcast key for the contest reads it either way. Only a `GET` route that names a contest and no problem or permission. |
 
 A request with an invalid, expired or stale access token is answered `401` on
 every route, `public` ones included, so the web client refreshes the token. A
@@ -80,6 +80,22 @@ for a signed-in viewer who is neither a participant nor staff: a scoreboard
 that is hidden during the contest or frozen near its end stays hidden or frozen
 for spectators too. Only declare `spectator` on a route whose answer you would
 show anyone who reads the contest; never on one that reads its problems.
+
+A broadcast key is a read-only key an organizer makes for one contest's
+broadcast: overlays send it in the `X-Broadcast-Key` header and read the
+contest's spectator routes whether or not its results are public, and no other
+route. Your handler sees such a caller as a spectator with no `auth`, and
+`contest.broadcast` is the key's scope: `"overlay"` for a key made for the
+on-air sources, `"desk"` for one made for the people presenting the broadcast
+(it is absent without a key). Show either what you show a spectator while the
+contest's results are public. An overlay key's address sits in every on-air
+source, so keep anything meant only for the presenters, such as their notes,
+to a desk key. The server never forwards the key itself, and a
+plugin request that carries one has no `auth` even when it also carries a
+user's token, so an organizer previewing an overlay sees what goes on air.
+The key also opens the contest's live stream, which then hears every
+[live update](./live-updates.md) published to the whole contest, so an
+overlay reads your route again as soon as you announce a change.
 
 ```toml
 [[server.routes]]
@@ -261,6 +277,10 @@ viewer sees it up to `max_age_ms` late. Pick the longest delay your page can
 show. A write one of your routes accepts, such as an organizer revealing a
 frozen board, makes the server that took it compute your shared answers again
 at once; other servers catch up within `max_age_ms`.
+A [live update](./live-updates.md) your plugin publishes about a contest does
+the same for your shared answers about that contest to broadcast keys, on every
+server as it hears the event, so an overlay that reads again when it hears the
+event gets the change. Every other viewer keeps the `max_age_ms` copy.
 
 When the server is too busy to compute a shared answer in time (your handler
 misses its deadline, or the database is busy or unreachable), it serves the last

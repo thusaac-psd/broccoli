@@ -24,6 +24,7 @@ import {
   needsAnswer,
 } from '../../queue';
 import { ListPager } from '../ListPager';
+import { PinnedMark } from '../PinnedMark';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 import { ViewTabs } from '../ViewTabs';
 import { AccountName } from './AccountName';
@@ -169,15 +170,17 @@ export function DeskQueue({
             <Button size="sm" className="ml-auto h-7" onClick={onAnswerChecked}>
               {t('clarification.desk.answerTogether')}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 w-7 p-0"
-              aria-label={t('clarification.desk.clearSelection')}
-              onClick={onClearChecks}
-            >
-              <X className="h-4 w-4" />
-            </Button>
+            <WithTooltip content={t('clarification.desk.clearSelection')}>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 p-0"
+                aria-label={t('clarification.desk.clearSelection')}
+                onClick={onClearChecks}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </WithTooltip>
           </div>
         ) : (
           checkable.length > 1 && (
@@ -337,6 +340,7 @@ function QueueRow({
         aria-current={selected || undefined}
       >
         <div className="flex items-center gap-1.5">
+          <PinnedMark clarification={c} compact />
           <ProblemTag problem={problem} />
           {c.clarification_type === 'direct_message' ? (
             <span className="flex min-w-0 items-baseline gap-1 text-sm">

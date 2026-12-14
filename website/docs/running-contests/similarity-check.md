@@ -52,6 +52,15 @@ Choose **Compare** to see both programs side by side. Choose a matching stretch
 to jump to it in both programs. Then
 record what you decided.
 
+Code shows **Formatted** at first: both programs are laid out by clang-format in
+one style, so a program squeezed onto one line or indented oddly reads like any
+other, and the matches still highlight the code that matched. For C and C++,
+**Macros expanded** also replaces each `#define` with what it stands for, so
+loops and calls hidden behind macros show as written. **As submitted** shows the
+code exactly as sent. The choice is remembered in your browser. Formatting is
+available for C, C++, Java and JavaScript, and it never changes the similarity,
+which already ignores layout, comments and names.
+
 1. **Mark copied** when the pair was copied.
 2. **Mark not copied** when the code is similar for an innocent reason, such as
    a short problem with one obvious solution.
@@ -194,7 +203,8 @@ set them for the whole server or for one contest, as described in
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Check after the contest ends | on | checks every problem once the contest ends |
-| Flag at | 65% | pairs at least this similar are flagged for review |
+| Set the flag threshold per problem | on | each problem's pairs are flagged from the similarity that unrelated programs for that problem reach about once by chance, worked out from its 200 most similar pairs. A problem with one natural solution gets a high threshold and a problem with many gets a low one. The problem list shows each threshold. It is never above 90%, so a near-identical pair is always flagged. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold |
+| Fixed flag threshold | 65% | pairs at least this similar are flagged for review where a problem has no threshold of its own, or when the setting above is off |
 | Flag reference matches at | 65% | flags a contestant’s strongest AI reference match for each problem |
 | Keep pairs from | 30% | pairs and reference matches below this similarity are discarded |
 | Ignore shared code above | 20% | code found in more than this share of contestants, and by more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off. AI references never count towards the share |

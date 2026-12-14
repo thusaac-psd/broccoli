@@ -1301,6 +1301,110 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast-keys': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's broadcast keys
+     * @description Every broadcast key of the contest, newest first, revoked ones included, with when each was last used. The keys themselves are never listed. Requires `contest:manage`.
+     */
+    get: operations['listBroadcastKeys'];
+    put?: never;
+    /**
+     * Make a broadcast key
+     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast. Both read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     */
+    post: operations['createBroadcastKey'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast-keys/{key_id}/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Revoke a broadcast key
+     * @description Revokes the key: its next request, on any server, answers 401 `BROADCAST_KEY_INVALID`. A key already revoked is left as it is. Requires `contest:manage`.
+     */
+    post: operations['revokeBroadcastKey'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast/heartbeat': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Report a broadcast source's state
+     * @description An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). Only a key of this contest is taken; a user's token is not.
+     */
+    post: operations['reportBroadcastHeartbeat'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List a contest's broadcast sources
+     * @description Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.
+     */
+    get: operations['listBroadcastSources'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast/sources/{source}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Forget a broadcast source
+     * @description Removes a source from the list, such as an overlay no longer used. A source that reports again is listed again. Requires `contest:manage`.
+     */
+    delete: operations['forgetBroadcastSource'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/clarifications': {
     parameters: {
       query?: never;
@@ -1403,6 +1507,26 @@ export interface paths {
      * @description Requires `contest:manage` permission. A claim tells the other judges who is answering, so two do not answer the same question; claiming a question another judge holds takes it over, and a release clears only the caller's own claim. Only an unresolved question can be claimed. A judge's reply, or resolving the thread, releases the claim.
      */
     post: operations['claimClarification'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/clarifications/{clarification_id}/pin': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pin an announcement on top of the Q&A, or unpin it
+     * @description Requires `contest:manage` permission. A pinned announcement lists before every other thread for contestants and staff alike, the most recently pinned first; use it for an FAQ or a rule that holds for the whole contest. Only an announcement can be pinned. Pinning one already pinned keeps when it was first pinned.
+     */
+    post: operations['pinClarification'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1575,7 +1699,7 @@ export interface paths {
     };
     /**
      * Hear when a contest page's data changes
-     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
+     * @description A `text/event-stream` that tells a contest page when what it shows has changed, so it reads it again then instead of polling. It opens with `ready` (`{reset}`: read everything again when true), then sends `change` events (`{topic, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. With a broadcast key for the contest (`X-Broadcast-Key`, see `createBroadcastKey`) instead of a token, the stream hears what the whole contest hears, whatever the contest publishes, and ends with `reauth` within 10 seconds of the key's revocation (the reconnect is answered 401 BROADCAST_KEY_INVALID). An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
      */
     get: operations['streamContestEvents'];
     put?: never;
@@ -1750,6 +1874,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/images': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Give participants a logo or photo
+     * @description Stores one picture and gives it to every enrolled participant the request names: a school's logo to all of its teams at once, or one team's photo. Multipart fields: `kind` (`logo` or `photo`), one `user_id` field per participant (up to 10,000), and `file`, a PNG, JPEG or WebP image of at most 1 MiB. The picture replaces the one each participant had. User ids that are not enrolled are reported in `not_enrolled` and change nothing. Requires `contest:manage` permission.
+     */
+    post: operations['setTeamImages'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/roster': {
     parameters: {
       query?: never;
@@ -1759,7 +1903,7 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
     put?: never;
@@ -1780,7 +1924,7 @@ export interface paths {
     get?: never;
     /**
      * Seat a contest's participants from a seat plan
-     * @description Sets the room, seat and members of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     * @description Sets the room, seat, members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
      */
     put: operations['assignSeats'];
     post?: never;
@@ -1870,6 +2014,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/participants/{user_id}/images/{kind}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove a participant's logo or photo
+     * @description Removes an enrolled participant's logo or photo; the other teams of its school keep theirs. Requires `contest:manage` permission.
+     */
+    delete: operations['clearTeamImage'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/participants/{user_id}/members': {
     parameters: {
       query?: never;
@@ -1883,6 +2047,26 @@ export interface paths {
      * @description Sets the members of an enrolled participant, a team's members, in order: each name trimmed, blank names dropped, at most 10 of at most 64 characters. An empty list clears them. Contest types may name them on their boards. Requires `contest:manage` permission.
      */
     put: operations['setParticipantMembers'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/{user_id}/profile': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set a participant's team profile
+     * @description Sets an enrolled participant's team profile: the school or organisation it comes from (at most 128 characters), its short name for tight board columns and broadcasts (at most 32), and how to say its name (at most 128). Each is trimmed; a blank or missing one clears it. Contest types may show the organization and short name on their boards. Requires `contest:manage` permission.
+     */
+    put: operations['setParticipantProfile'];
     post?: never;
     delete?: never;
     options?: never;
@@ -2321,6 +2505,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/report': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contest's post-contest report
+     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.
+     */
+    get: operations['getContestReport'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/resume': {
     parameters: {
       query?: never;
@@ -2350,7 +2554,7 @@ export interface paths {
     };
     /**
      * Read a contest that publishes its results, without signing in
-     * @description Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = "spectator"`) needs to show them. Any other contest answers 404, whether or not it exists.
+     * @description Returns the contest as `getContest` does, with an empty `description`, to anyone, signed in or not, while the contest is active and `public_results` is on: what a page of its results (its plugin routes declared with `access = "spectator"`) needs to show them. With a broadcast key for the contest (the `X-Broadcast-Key` header, see `createBroadcastKey`) it answers whatever the contest publishes. Any other contest answers 404, whether or not it exists.
      */
     get: operations['spectateContest'];
     put?: never;
@@ -2373,6 +2577,26 @@ export interface paths {
      * @description Returns one cursor page of a contest's submissions. A page holds only submissions the caller is shown; pass `pagination.next_cursor` as `cursor` for the next one. `pagination.total` and `pagination.total_pages` are null when a visibility plugin may hide matching submissions from the caller, since a count would disclose them.
      */
     get: operations['listContestSubmissions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/team-images/{hash}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a team's logo or photo
+     * @description Serves a picture a participant of the contest has (`logo_hash` or `photo_hash`), to whoever may read the contest's board: a broadcast key for the contest (the `X-Broadcast-Key` header), anyone while the contest is active and publishes its results, or a signed-in user who can read the contest. A picture never changes under its hash, so it may be cached for good. Any other hash, or a reader who may not see it, answers 404.
+     */
+    get: operations['getTeamImage'];
     put?: never;
     post?: never;
     delete?: never;
@@ -4059,6 +4283,121 @@ export interface components {
        */
       size: number;
     };
+    /** @description What a broadcast source reports, every few seconds, with its broadcast key. */
+    BroadcastHeartbeatRequest: {
+      /**
+       * Format: int64
+       * @description How old the newest contest data it shows is, in milliseconds.
+       */
+      data_age_ms?: number | null;
+      /**
+       * @description What it is: 1 to 20 of `a-z`, `0-9`, `_` and `-`.
+       * @example overlay
+       */
+      kind: string;
+      /** @description The release it loaded; at most 64 characters. */
+      release?: string;
+      /**
+       * Format: int64
+       * @description The show state version it follows, so the console can tell a source
+       *     that has not caught up with the last Take.
+       */
+      show_version?: number | null;
+      /**
+       * @description What it shows now, in its own words; at most 200 characters.
+       * @example board
+       */
+      showing?: string;
+      /**
+       * @description The page's own name for itself, unique in the contest and the same
+       *     across reloads, so a reloaded overlay keeps its row: 1 to 64 of
+       *     letters, digits, `.`, `_`, `:`, `@` and `-`.
+       * @example program@obs-main
+       */
+      source: string;
+    };
+    BroadcastKeyListResponse: {
+      /** @description Every key of the contest, newest first, revoked ones included. */
+      keys: components['schemas']['BroadcastKeyResponse'][];
+    };
+    /**
+     * @description A broadcast key as organizers list it. The key itself is never shown
+     *     again after it is made; `hint` is its last four characters.
+     */
+    BroadcastKeyResponse: {
+      /** Format: int32 */
+      contest_id: number;
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * @description Who made it; `None` once their account is gone.
+       * @example admin
+       */
+      created_by?: string | null;
+      /** @example x9Qa */
+      hint: string;
+      /** Format: int32 */
+      id: number;
+      /** @example OBS, production desk */
+      label: string;
+      /**
+       * Format: date-time
+       * @description When it last read something, to the minute.
+       */
+      last_used_at?: string | null;
+      /**
+       * Format: date-time
+       * @description When it was revoked; a revoked key reads nothing.
+       */
+      revoked_at?: string | null;
+      scope: components['schemas']['BroadcastScope'];
+    };
+    /**
+     * @description Who a broadcast key is for, chosen when it is made. The host reads the
+     *     same contest for both: what the public sees once the contest publishes
+     *     its results. A route may show a desk key the broadcast's own material
+     *     (notes for the people presenting it), which an overlay key, whose
+     *     address sits in every on-air source, never reads.
+     * @enum {string}
+     */
+    BroadcastScope: 'overlay' | 'desk';
+    /**
+     * @description How a source stands by its reports alone. A source that reports on time
+     *     with fresh data but follows an older show version than the show's is
+     *     still `live` here: the console compares `show_version` with the show's
+     *     own version, which the host does not hold.
+     * @enum {string}
+     */
+    BroadcastSourceHealth: 'live' | 'behind' | 'silent';
+    BroadcastSourceListResponse: {
+      /** @description Every source that has reported, by name. */
+      sources: components['schemas']['BroadcastSourceResponse'][];
+    };
+    /** @description One source as it last reported. */
+    BroadcastSourceResponse: {
+      /** @description The address it reports from, when the server could tell it. */
+      address?: string | null;
+      /** Format: int32 */
+      data_age_ms?: number | null;
+      /** Format: date-time */
+      first_seen_at: string;
+      health: components['schemas']['BroadcastSourceHealth'];
+      /**
+       * @description The label of the key it reports with.
+       * @example OBS, production desk
+       */
+      key_label: string;
+      /** @example overlay */
+      kind: string;
+      /** Format: date-time */
+      last_seen_at: string;
+      release: string;
+      /** Format: int64 */
+      show_version?: number | null;
+      showing: string;
+      /** @example program@obs-main */
+      source: string;
+    };
     /** @description The problems to add to a contest, in the order to add them. */
     BulkAddContestProblemsRequest: {
       /**
@@ -4371,6 +4710,13 @@ export interface components {
       id: number;
       /** @example false */
       is_public: boolean;
+      /**
+       * Format: date-time
+       * @description When staff pinned this announcement on top of the Q&A; null while it
+       *     is not pinned. Pinned announcements list before everything else, the
+       *     most recently pinned first.
+       */
+      pinned_at?: string | null;
       /**
        * Format: int32
        * @description The contest problem it is about; `None` for the contest in general.
@@ -4969,6 +5315,12 @@ export interface components {
         | null;
       is_deleted: boolean;
       /**
+       * @description The content hash of the team's school logo; `getTeamImage` serves
+       *     it. Shown only to contest managers here; a contest's type may show
+       *     it on its board.
+       */
+      logo_hash?: string | null;
+      /**
        * @description The people this account stands for, a team's members, in roster
        *     order. Shown only to contest managers here; a contest's type may name
        *     them on its board.
@@ -4978,6 +5330,24 @@ export interface components {
        *     ]
        */
       members: string[];
+      /**
+       * @description The school or organisation the team comes from. Shown only to
+       *     contest managers here; a contest's type may name it on its board.
+       * @example Tsinghua University
+       */
+      organization?: string | null;
+      /**
+       * @description The content hash of the team's photo; `getTeamImage` serves it.
+       *     Shown only to contest managers here; a contest's type may show it on
+       *     its board.
+       */
+      photo_hash?: string | null;
+      /**
+       * @description How to say the team's name, for whoever announces it. Shown only to
+       *     contest managers.
+       * @example ching-hwa one
+       */
+      pronunciation?: string | null;
       /**
        * Format: date-time
        * @example 2025-09-30T12:00:00Z
@@ -4993,6 +5363,12 @@ export interface components {
        * @example B12
        */
       seat?: string | null;
+      /**
+       * @description The team's name where its full one does not fit. Shown only to
+       *     contest managers here; a contest's type may use it on its board.
+       * @example THU-1
+       */
+      short_name?: string | null;
       time?: components['schemas']['ParticipantTimeSummary'] | null;
       /**
        * Format: int32
@@ -5085,6 +5461,42 @@ export interface components {
       issues: components['schemas']['ReadinessIssue'][];
       problems: components['schemas']['ProblemReadiness'][];
       ready: boolean;
+    };
+    /**
+     * @description What a contest's participants submitted and how it was judged: the
+     *     numbers staff keep after the contest's servers are gone.
+     */
+    ContestReport: {
+      /** Format: int32 */
+      contest_id: number;
+      /** Format: date-time */
+      end_time: string;
+      /**
+       * Format: date-time
+       * @description When the report was read, on the database clock.
+       */
+      generated_at: string;
+      /**
+       * Format: int64
+       * @description The contest's scheduled length, in milliseconds of contest time.
+       */
+      length_ms: number;
+      /**
+       * Format: int64
+       * @description Registered participants.
+       */
+      participants: number;
+      phase: components['schemas']['ContestPhase'];
+      problems: components['schemas']['ReportProblem'][];
+      /** Format: date-time */
+      start_time: string;
+      /**
+       * Format: int64
+       * @description Participants who submitted at least once.
+       */
+      submitters: number;
+      timeline: components['schemas']['ReportTimeline'];
+      title: string;
     };
     ContestResponse: {
       /**
@@ -5337,6 +5749,21 @@ export interface components {
        */
       contest_ids: number[];
     };
+    CreateBroadcastKeyRequest: {
+      /**
+       * @description What the key is for, so organizers can tell keys apart. Required, at
+       *     most 100 characters.
+       * @example OBS, production desk
+       */
+      label: string;
+      /**
+       * @description Who the key is for: `overlay` (the default) for the on-air sources,
+       *     `desk` for the people presenting the broadcast. Both read the same
+       *     results; a plugin route may show a desk key more of the broadcast's
+       *     own material.
+       */
+      scope?: components['schemas']['BroadcastScope'];
+    };
     CreateClarificationRequest: {
       /** @example question */
       clarification_type: string;
@@ -5505,6 +5932,16 @@ export interface components {
       display_name?: string | null;
       password?: string | null;
       username: string;
+    };
+    /** @description A key just made: the only time the key itself is shown. */
+    CreatedBroadcastKeyResponse: {
+      broadcast_key: components['schemas']['BroadcastKeyResponse'];
+      /**
+       * @description The key, to send as the `X-Broadcast-Key` header; an overlay page is
+       *     given it to send. Shown once: only its hash is kept.
+       * @example bk_3q2-7wFh0Zk1u8VJ9mN4pLrT6sYcXeA5bDgHiKoQx9Qa
+       */
+      key: string;
     };
     /** @description Credentials are returned only in the creation response, never in user listings. */
     CreatedUserResponse: {
@@ -6772,6 +7209,11 @@ export interface components {
       score: number;
       tests: number;
     };
+    /**
+     * @description What the host draws around a plugin page.
+     * @enum {string}
+     */
+    PageFrame: 'app' | 'none';
     Pagination: {
       /**
        * Format: int64
@@ -6983,6 +7425,14 @@ export interface components {
     PermissionGrantRequest: {
       /** @example manage_users */
       permission: string;
+    };
+    /**
+     * @description Whether an announcement should be pinned. A desired state, not a flip,
+     *     so a double click or a retry leaves it as asked.
+     */
+    PinClarificationRequest: {
+      /** @example true */
+      pinned: boolean;
     };
     /** @description `POST /admin/system/holds`. */
     PlaceHoldRequest: {
@@ -7779,6 +8229,18 @@ export interface components {
        */
       resolve?: boolean;
     };
+    /** @description Submissions sent in one slice of contest time. */
+    ReportBucket: {
+      /** Format: int64 */
+      accepted: number;
+      /**
+       * Format: int64
+       * @description The slice's start, in milliseconds of contest time.
+       */
+      start_ms: number;
+      /** Format: int64 */
+      submissions: number;
+    };
     /** @description `POST /telemetry/issues`. */
     ReportClientIssueRequest: {
       /**
@@ -7798,6 +8260,55 @@ export interface components {
        *     words for a report.
        */
       summary: string;
+    };
+    /** @description How many of a problem's submissions ended one way. */
+    ReportOutcomeCount: {
+      /** Format: int64 */
+      count: number;
+      /**
+       * @description The submission's verdict when it was judged (`Accepted`,
+       *     `WrongAnswer`, a plugin's own verdict, ...), `CompilationError` or
+       *     `SystemError` when it ended without one, or `Pending` while it is
+       *     still queued or being judged.
+       */
+      outcome: string;
+    };
+    /** @description One problem of the contest, in contest order. */
+    ReportProblem: {
+      /**
+       * Format: int64
+       * @description Participants who submitted to it at least once.
+       */
+      attempted_users: number;
+      /**
+       * Format: int64
+       * @description The earliest accepted submission, in milliseconds of its
+       *     contestant's own contest time (pauses taken out).
+       */
+      first_solve_ms?: number | null;
+      label: string;
+      /** @description Its submissions by outcome, most first. */
+      outcomes: components['schemas']['ReportOutcomeCount'][];
+      /** Format: int32 */
+      problem_id: number;
+      /**
+       * Format: int64
+       * @description Participants with an accepted submission.
+       */
+      solved_users: number;
+      /** Format: int64 */
+      submissions: number;
+      title: string;
+    };
+    /** @description Submissions over the contest, in equal slices of contest time. */
+    ReportTimeline: {
+      /** Format: int64 */
+      bucket_ms: number;
+      /**
+       * @description Every slice from the start to the scheduled end (and past it, while
+       *     a contestant's extra time ran), empty ones included.
+       */
+      buckets: components['schemas']['ReportBucket'][];
     };
     ResolveClarificationRequest: {
       /** @example true */
@@ -7896,17 +8407,25 @@ export interface components {
      */
     SeatAssignment: {
       /**
-       * @description The team's members, in order; see [`SetParticipantMembersRequest`].
+       * @description The team's members, in order.
        * @example [
        *       "Alice Wang",
        *       "Bob Li"
        *     ]
        */
       members?: string[];
+      /**
+       * @description The school or organisation the team comes from.
+       * @example Tsinghua University
+       */
+      organization?: string | null;
+      pronunciation?: string | null;
       /** @example Hall B */
       room?: string | null;
       /** @example B12 */
       seat?: string | null;
+      /** @example THU-1 */
+      short_name?: string | null;
       /** @example team042 */
       username: string;
     };
@@ -7990,6 +8509,29 @@ export interface components {
        */
       members: string[];
     };
+    /**
+     * @description A team's profile: where it comes from and how it is named and said. A
+     *     blank or missing field clears it.
+     */
+    SetParticipantProfileRequest: {
+      /**
+       * @description The school or organisation the team comes from, at most 128
+       *     characters.
+       * @example Tsinghua University
+       */
+      organization?: string | null;
+      /**
+       * @description How to say the team's name, at most 128 characters.
+       * @example ching-hwa one
+       */
+      pronunciation?: string | null;
+      /**
+       * @description The team's name where its full one does not fit, at most 32
+       *     characters.
+       * @example THU-1
+       */
+      short_name?: string | null;
+    };
     /** @description Where one contestant sits. A blank field clears it. */
     SetParticipantSeatRequest: {
       /** @example Hall B */
@@ -8012,6 +8554,24 @@ export interface components {
     SetReplyPublicRequest: {
       /** @example true */
       is_public: boolean;
+    };
+    /** @description What `setTeamImages` set. */
+    SetTeamImagesResponse: {
+      /**
+       * @description The picture's content hash, for `getTeamImage`.
+       * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+       */
+      hash: string;
+      /**
+       * @description The user ids the request names that are not enrolled in the contest,
+       *     in request order.
+       */
+      not_enrolled: number[];
+      /**
+       * @description How many enrolled participants now have it.
+       * @example 4
+       */
+      updated: number;
     };
     /** @description An address more than one participant used during the window. */
     SharedAddress: {
@@ -9130,6 +9690,12 @@ export interface components {
     };
     WebRouteConfig: {
       component: string;
+      /**
+       * @description What the host draws around the page: the app (sidebar, sign-in, the
+       *     contest's banners) by default, or nothing, for a page a screen shows
+       *     on its own, such as a browser source in streaming software.
+       */
+      frame?: components['schemas']['PageFrame'];
       path: string;
       /** @description Translation key of the page's name, shown in the browser tab. */
       title: string;
@@ -13287,6 +13853,332 @@ export interface operations {
       };
     };
   };
+  listBroadcastKeys: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's keys */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastKeyListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  createBroadcastKey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateBroadcastKeyRequest'];
+      };
+    };
+    responses: {
+      /** @description The key, shown this once */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CreatedBroadcastKeyResponse'];
+        };
+      };
+      /** @description Label missing or too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  revokeBroadcastKey: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Broadcast key ID */
+        key_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The key, revoked */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastKeyResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or key not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  reportBroadcastHeartbeat: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A broadcast key of the contest */
+        'X-Broadcast-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BroadcastHeartbeatRequest'];
+      };
+    };
+    responses: {
+      /** @description Recorded */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A field is missing, malformed or too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No key, or an invalid or revoked one (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The key is another contest's (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A new source past the contest's 500 (CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listBroadcastSources: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's sources */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastSourceListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  forgetBroadcastSource: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The source's name */
+        source: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Forgotten */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest or source not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listClarifications: {
     parameters: {
       query?: {
@@ -13684,6 +14576,80 @@ export interface operations {
         };
       };
       /** @description Only an unresolved question can be claimed (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Clarification not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description A plugin this request needs could not answer in time (PLUGIN_UNAVAILABLE); carries Retry-After */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  pinClarification: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description Clarification ID */
+        clarification_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PinClarificationRequest'];
+      };
+    };
+    responses: {
+      /** @description Pin updated */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ClarificationResponse'];
+        };
+      };
+      /** @description Only an announcement can be pinned (VALIDATION_ERROR) */
       400: {
         headers: {
           [name: string]: unknown;
@@ -14409,6 +15375,8 @@ export interface operations {
       header?: {
         /** @description The id of the last event the page heard, to replay what it missed */
         'Last-Event-ID'?: string | null;
+        /** @description A broadcast key for this contest, in place of a token */
+        'X-Broadcast-Key'?: string | null;
       };
       path: {
         /** @description Contest ID */
@@ -14427,7 +15395,7 @@ export interface operations {
           'text/event-stream': string;
         };
       };
-      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID, BROADCAST_KEY_INVALID) */
       401: {
         headers: {
           [name: string]: unknown;
@@ -15006,6 +15974,79 @@ export interface operations {
       };
     };
   };
+  setTeamImages: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    /** @description `kind`, `user_id` fields and the image `file` */
+    requestBody?: {
+      content: {
+        'multipart/form-data': unknown;
+      };
+    };
+    responses: {
+      /** @description Picture set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SetTeamImagesResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   listContestRoster: {
     parameters: {
       query?: {
@@ -15390,6 +16431,60 @@ export interface operations {
       };
     };
   };
+  clearTeamImage: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+        /** @description Which picture */
+        kind: 'logo' | 'photo';
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Picture removed */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   setParticipantMembers: {
     parameters: {
       query?: never;
@@ -15409,6 +16504,71 @@ export interface operations {
     };
     responses: {
       /** @description Members set */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestParticipantResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Participant not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  setParticipantProfile: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description User ID */
+        user_id: number;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetParticipantProfileRequest'];
+      };
+    };
+    responses: {
+      /** @description Profile set */
       200: {
         headers: {
           [name: string]: unknown;
@@ -17264,6 +18424,56 @@ export interface operations {
       };
     };
   };
+  getContestReport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's report */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReport'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
   resumeContest: {
     parameters: {
       query?: never;
@@ -17326,7 +18536,10 @@ export interface operations {
   spectateContest: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
       path: {
         /** @description Contest ID */
         id: number;
@@ -17342,6 +18555,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ContestResponse'];
+        };
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
         };
       };
       /** @description No such contest publishes its results (NOT_FOUND) */
@@ -17372,6 +18594,13 @@ export interface operations {
         /** @example cpp */
         language?: string;
         status?: components['schemas']['SubmissionStatus'];
+        /**
+         * @description Only submissions with this verdict, among those whose verdict the
+         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
+         *     a plugin's own.
+         * @example WrongAnswer
+         */
+        verdict?: string;
         /**
          * @description Free-text search across username, problem title, and contest title (case-insensitive).
          * @example alice
@@ -17419,6 +18648,59 @@ export interface operations {
         };
       };
       /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getTeamImage: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The picture's content hash */
+        hash: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The picture */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/*': unknown;
+        };
+      };
+      /** @description Not modified */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such picture for this reader (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
@@ -21398,6 +22680,13 @@ export interface operations {
         /** @example cpp */
         language?: string;
         status?: components['schemas']['SubmissionStatus'];
+        /**
+         * @description Only submissions with this verdict, among those whose verdict the
+         *     caller is shown: a host verdict (`Accepted`, `WrongAnswer`, ...) or
+         *     a plugin's own.
+         * @example WrongAnswer
+         */
+        verdict?: string;
         /**
          * @description Free-text search across username, problem title, and contest title (case-insensitive).
          * @example alice

@@ -79,12 +79,25 @@ pub fn pair_query(req: &PluginHttpRequest) -> Result<PairQuery, ApiError> {
         with_user_id: query_opt(req, "with_user_id")?,
         review,
         min_similarity,
+        flagged: None,
         search: req.query.get("search").cloned(),
         sort_by: req.query.get("sort_by").cloned().unwrap_or_default(),
         sort_order: req.query.get("sort_order").cloned().unwrap_or_default(),
         page: query_opt(req, "page")?.unwrap_or(1).clamp(1, 1_000_000),
         per_page: query_opt(req, "per_page")?.unwrap_or(25).clamp(1, 200),
     })
+}
+
+/// The pair list's filters, with `flagged=true` read as the contest flags.
+pub fn flagged_pair_query(
+    req: &PluginHttpRequest,
+    cfg: &config::SimilarityConfig,
+) -> Result<PairQuery, ApiError> {
+    let mut q = pair_query(req)?;
+    if query_opt::<bool>(req, "flagged")? == Some(true) {
+        q.flagged = Some(cfg.flagging());
+    }
+    Ok(q)
 }
 
 /// Every problem's check status, the contest's settings and whether it has
@@ -98,7 +111,7 @@ pub fn handle_overview(
     let problems = store::problem_statuses(
         host,
         contest.id,
-        cfg.flag_fraction(),
+        cfg.flagging(),
         f64::from(cfg.reference_flag_threshold) / 100.0,
     )?;
     #[derive(Deserialize)]
@@ -124,6 +137,7 @@ pub fn handle_overview(
         "data": {
             "problems": problems,
             "flag_threshold": cfg.flag_threshold,
+            "flag_per_problem": cfg.flag_per_problem,
             "reference_flag_threshold": cfg.reference_flag_threshold,
             "import_options": crate::archive::options(),
             "min_similarity": cfg.min_similarity,
@@ -181,7 +195,7 @@ pub fn handle_list_pairs(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = req.contest()?.id;
-    let q = pair_query(req)?;
+    let q = flagged_pair_query(req, &config::load(host, contest_id)?)?;
     let (rows, total) = store::list_pairs(host, contest_id, &q)?;
     let total_pages = ((total + q.per_page - 1) / q.per_page).max(1);
     ok(serde_json::json!({
@@ -193,6 +207,41 @@ pub fn handle_list_pairs(
             "total_pages": total_pages,
         }
     }))
+}
+
+/// What the current results say about each of the submissions in `ids` (a
+/// comma-separated list, at most a timeline page): the strongest pairs that
+/// hold it, with when both sides were submitted, and its closest reference.
+pub fn handle_submission_links(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let ids = submission_ids(req.query.get("ids").map_or("", String::as_str))?;
+    let pairs = store::pairs_of_submissions(host, contest_id, &ids)?;
+    let matches = references::matches_of_submissions(host, contest_id, &ids)?;
+    ok(serde_json::json!({
+        "data": {
+            "pairs": pairs,
+            "matches": matches,
+        }
+    }))
+}
+
+/// The submission ids of a `ids` filter: positive, at most
+/// [`store::MAX_LINKED_SUBMISSIONS`] of them.
+pub fn submission_ids(raw: &str) -> Result<Vec<i32>, ApiError> {
+    let ids = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.parse::<i32>().ok().filter(|id| *id > 0))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| bad_filter("ids"))?;
+    if ids.len() > store::MAX_LINKED_SUBMISSIONS {
+        return Err(bad_filter("ids"));
+    }
+    Ok(ids)
 }
 
 /// One pair with both sources and the matched fragments.
@@ -228,12 +277,12 @@ pub fn handle_clusters(
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = req.contest()?.id;
     let cfg = config::load(host, contest_id)?;
-    let threshold = match query_opt::<f64>(req, "min_similarity")? {
-        None => cfg.flag_fraction(),
-        Some(percent) if (0.0..=100.0).contains(&percent) => percent / 100.0,
+    let linked = match query_opt::<f64>(req, "min_similarity")? {
+        None => store::Linked::Flagged(cfg.flagging()),
+        Some(percent) if (0.0..=100.0).contains(&percent) => store::Linked::From(percent / 100.0),
         Some(_) => return Err(bad_filter("min_similarity")),
     };
-    let clusters = store::clusters(host, contest_id, query_opt(req, "problem_id")?, threshold)?;
+    let clusters = store::clusters(host, contest_id, query_opt(req, "problem_id")?, linked)?;
     ok(serde_json::json!({ "data": clusters }))
 }
 
@@ -551,6 +600,18 @@ mod tests {
         let far = pair_query(&req(&[("page", "2147483647"), ("per_page", "200")])).unwrap();
         assert_eq!(far.page, 1_000_000);
         assert_eq!((q.page, q.per_page), (2, 200));
+    }
+
+    #[test]
+    fn submission_ids_take_a_page_of_positive_ids() {
+        assert_eq!(submission_ids("").unwrap(), Vec::<i32>::new());
+        assert_eq!(submission_ids("3, 1,2,").unwrap(), vec![3, 1, 2]);
+        for bad in ["1,x", "0", "-4", "99999999999"] {
+            assert!(submission_ids(bad).is_err(), "{bad}");
+        }
+        let page = vec!["7"; store::MAX_LINKED_SUBMISSIONS].join(",");
+        assert!(submission_ids(&page).is_ok());
+        assert!(submission_ids(&format!("{page},7")).is_err());
     }
 
     #[test]

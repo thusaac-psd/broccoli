@@ -1,0 +1,488 @@
+import {
+  ErrorReply,
+  expect,
+  mockApi,
+  type MockRoute,
+  type Page,
+  test,
+} from '../../../../packages/web/e2e/api';
+import { board, FEED, runs, servePictures, SHOW, show } from './data';
+
+// The director console: preview and program drawn from what a broadcast key
+// reads, the next shot built below, Take, Undo and Hold, and every overlay's
+// health.
+
+const KEY = 'bk_console_e2e';
+/** The runs feed with 今天也要AC's first solve of C, a top moment. */
+function firstSolveOfC() {
+  const feed = runs(false);
+  feed.runs[1] = {
+    ...feed.runs[1]!,
+    status: 'judged',
+    accepted: true,
+    verdict: 'Accepted',
+    first_solve: true,
+    label: 'C',
+    user_id: 1003,
+    display_name: '今天也要AC',
+  };
+  return feed;
+}
+
+const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
+
+interface Shot {
+  scene: string;
+  params: Record<string, unknown>;
+}
+
+/** The studio's show as the mocked server keeps it, moved by the console. */
+class FakeShow {
+  version = 1;
+  program: Shot = { scene: 'board', params: {} };
+  preview: Shot = { scene: 'board', params: {} };
+  previous: Shot | null = null;
+  held = false;
+  moves: { action: string; version: number }[] = [];
+
+  body() {
+    return {
+      ...show(this.program.scene, this.program.params, this.version),
+      preview: this.preview,
+      previous: this.previous,
+      held: this.held,
+      changed_by: 'admin',
+    };
+  }
+}
+
+const source = (name: string, health: string, showing = 'board') => ({
+  source: name,
+  kind: 'overlay',
+  health,
+  key_label: 'OBS',
+  showing,
+  show_version: 1,
+  data_age_ms: health === 'behind' ? 7_000 : 200,
+  release: 'studio@0.1.0',
+  address: null,
+  first_seen_at: '2026-06-01T09:00:00Z',
+  last_seen_at: '2026-06-01T10:00:00Z',
+});
+
+async function open(
+  page: Page,
+  {
+    routes = [],
+    sources = [source('program@obs-main', 'live')],
+    before,
+    state = new FakeShow(),
+  }: {
+    /** The show, shared by consoles open on it together. */
+    state?: FakeShow;
+    routes?: MockRoute[];
+    sources?: unknown[];
+    /** Routes of the check's own, over the mocked API's. */
+    before?: (page: Page) => Promise<unknown>;
+  } = {},
+) {
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const unanswered = await mockApi(page, 'admin', {
+    plugins: ['studio'],
+    pluginRoutes: [
+      ...routes,
+      ['GET', at(SHOW), () => state.body()],
+      ['GET', at(`${FEED}/board`), () => board(false)],
+      [
+        'POST',
+        /^\/contests\/1\/broadcast-keys$/,
+        () => ({ key: KEY, broadcast_key: { id: 9, label: 'console' } }),
+      ],
+      ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log$/,
+        () => ({ entries: [] }),
+      ],
+    ],
+  });
+  // The moves, answered from the fake show, refusing a stale version as
+  // the server does.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/(preview|take|undo|hold)$/,
+    (route, request) => {
+      const action = new URL(request.url()).pathname.split('/').pop()!;
+      const body = request.postDataJSON() as {
+        version: number;
+        shot?: Shot;
+        held?: boolean;
+      };
+      if (body.version !== state.version) {
+        return route.fulfill({
+          status: 409,
+          json: { code: 'SHOW_CHANGED', message: 'changed' },
+        });
+      }
+      state.moves.push({ action, version: body.version });
+      state.version += 1;
+      if (action === 'preview') state.preview = body.shot!;
+      if (action === 'take') {
+        state.previous = state.program;
+        state.program = state.preview;
+      }
+      if (action === 'undo' && state.previous) {
+        [state.program, state.previous] = [state.previous, state.program];
+      }
+      if (action === 'hold') state.held = body.held!;
+      return route.fulfill({ json: state.body() });
+    },
+  );
+  await servePictures(page, KEY);
+  await before?.(page);
+  const keyed: string[] = [];
+  page.on('request', (request) => {
+    if (request.headers()['x-broadcast-key'] === KEY) keyed.push(request.url());
+  });
+  await page.goto('/contests/1/studio');
+  await expect(page.getByTestId('studio-console')).toBeVisible();
+  return { state, unanswered, keyed };
+}
+
+/** Waits until `page` has read the show `count` more times. */
+async function showReads(page: Page, count: number) {
+  for (let i = 0; i < count; i++) {
+    await page.waitForRequest((request) => request.url().endsWith('/show'));
+  }
+}
+
+const pane = (page: Page, which: 'preview' | 'program') =>
+  page.locator(`[data-pane="${which}"]`);
+
+test.describe('director console', () => {
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'a desk at laptop width',
+  );
+
+  test('reads the contest with its own broadcast key and draws both monitors', async ({
+    page,
+  }) => {
+    const { unanswered, keyed } = await open(page);
+    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(12);
+    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(12);
+    expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
+    expect(keyed.some((url) => url.endsWith('/show'))).toBe(true);
+    expect(
+      await page.evaluate(() => localStorage.getItem('studio.console.key.1')),
+    ).toBe(KEY);
+    await page.getByRole('tab', { name: 'Overlays' }).click();
+    await expect(page.locator('[data-standing="live"]')).toContainText(
+      'program@obs-main',
+    );
+    expect(unanswered).toEqual([]);
+  });
+
+  test('never shows what the director’s own account may see', async ({
+    page,
+  }) => {
+    // The board answers a signed-in organizer live results, and the key
+    // the frozen board: the console must draw the frozen one.
+    await open(page, {
+      before: (p) =>
+        p.route(/\/contests\/1\/board$/, (route, request) => {
+          const keyedRead = request.headers()['x-broadcast-key'] === KEY;
+          const answer = board(keyedRead);
+          if (!keyedRead) answer.rows[0]!.display_name = 'LIVE RESULT LEAK';
+          return route.fulfill({ json: answer });
+        }),
+    });
+    await expect(pane(page, 'program').locator('.bar')).toContainText(
+      'Board frozen',
+    );
+    await expect(page.getByTestId('studio-console')).not.toContainText(
+      'LIVE RESULT LEAK',
+    );
+    // The team search finds teams from the frozen board too.
+    await page.getByLabel('Focus on a team').fill('LIVE');
+    await expect(
+      page.getByRole('list', { name: 'Matching teams' }),
+    ).toHaveCount(0);
+  });
+
+  test('Take readies the shot in preview, then puts it on air, in one order', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page.getByLabel('Name').fill('Li Hua');
+    await page.getByLabel('Role').fill('Head judge');
+    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await page.getByTestId('take').click();
+    await expect(pane(page, 'program').locator('.l3')).toContainText(
+      'Head judge',
+    );
+    // Each move built on the one before it: no stale version refused.
+    expect(state.moves.map((m) => m.action).slice(-2)).toEqual([
+      'preview',
+      'take',
+    ]);
+    expect(state.program).toEqual({
+      scene: 'lower-third',
+      params: { name: 'Li Hua', role: 'Head judge' },
+    });
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect(pane(page, 'program').locator('.board')).toBeVisible();
+  });
+
+  test('a team card finds its team by school, and the search key keeps it', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.locator('[role="radio"][data-scene="team"]').click();
+    await expect(page.getByText('Pick a team: until then')).toBeVisible();
+    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+    await page.getByRole('textbox', { name: /^Team/ }).fill('Zhejiang');
+    const found = page.getByRole('list', { name: 'Matching teams' });
+    // Teams of one school, best ranked first.
+    await expect(found.getByRole('button').first()).toContainText('今天也要AC');
+    await page.keyboard.press('Enter');
+    await expect(pane(page, 'preview').locator('.tc .name')).toHaveText(
+      '今天也要AC',
+    );
+    await expect(pane(page, 'preview').locator('.tc img.photo')).toBeVisible();
+    // `/` searches the card's teams, not the board's.
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('/');
+    await expect(
+      page.locator('[role="radio"][data-scene="team"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('textbox', { name: /^Team/ })).toBeFocused();
+    await page.getByTestId('take').click();
+    await expect(pane(page, 'program').locator('.tc .name')).toHaveText(
+      '今天也要AC',
+    );
+    expect(state.program).toEqual({
+      scene: 'team',
+      params: { team: 1003 },
+    });
+  });
+
+  test('problem stats mark a problem, and pressing it again clears the mark', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[role="radio"][data-scene="stats"]').click();
+    const marks = page.getByRole('radiogroup', { name: 'Mark a problem' });
+    await marks.getByRole('radio', { name: /^D/ }).click();
+    await expect(
+      pane(page, 'preview').locator('.stats .row.featured .lbl'),
+    ).toHaveText('D');
+    await marks.getByRole('radio', { name: /^D/ }).click();
+    await expect(pane(page, 'preview').locator('.stats .row')).toHaveCount(13);
+    await expect(
+      pane(page, 'preview').locator('.stats .row.featured'),
+    ).toHaveCount(0);
+  });
+
+  test('the keys pick a scene, take and hold, but never while typing', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    await page.keyboard.press('7');
+    await expect(
+      page.locator('[role="radio"][data-scene="hold"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.getByLabel('Text').fill('Back in 5 minutes ');
+    // A space typed in a field stays in it.
+    expect(state.program.scene).toBe('board');
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Space');
+    await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'hold',
+    );
+    await page.keyboard.press('h');
+    await expect(pane(page, 'program')).toContainText('Frame held');
+    expect(state.held).toBe(true);
+  });
+
+  test('a first solve the public board does not show yet is flagged', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => {
+            const frozen = board(true);
+            for (const row of frozen.rows) {
+              const cell = row.cells[12];
+              if (cell) cell.first_solve = false;
+            }
+            return frozen;
+          },
+        ],
+      ],
+    });
+    await page.locator('[role="radio"][data-scene="first-solve"]').click();
+    await page.getByRole('radio', { name: 'M', exact: true }).click();
+    await expect(
+      page.getByText('Not solved on the public board yet'),
+    ).toBeVisible();
+    // The preview keeps the board up rather than name a solve it cannot.
+    await expect(pane(page, 'preview').locator('.board')).toBeVisible();
+  });
+
+  test('suggests the moments worth a cut, and one click readies it in preview', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    const first = list.getByRole('button').first();
+    await expect(first).toContainText('今天也要AC solves C first');
+    await first.click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
+    // Taking it is the director's own move: a suggestion never goes on air.
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('M readies the top moment in preview, but never while typing', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    await expect(list.getByRole('button').first()).toContainText(
+      '今天也要AC solves C first',
+    );
+    // The team search takes the focus: an M typed there stays in it.
+    await page.keyboard.press('/');
+    await page.clock.runFor(10);
+    await page.keyboard.type('m');
+    await expect(page.locator('input:focus')).toHaveValue('m');
+    expect(state.preview).toEqual({ scene: 'board', params: {} });
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+
+    await page.keyboard.press('m');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
+  });
+
+  test('the moments dim while the board is not updating, until it is', async ({
+    page,
+  }) => {
+    let down = false;
+    await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/runs`), firstSolveOfC],
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () =>
+            down
+              ? new ErrorReply(503, {
+                  code: 'DATABASE_UNAVAILABLE',
+                  message: 'down',
+                })
+              : board(false),
+        ],
+      ],
+    });
+    const list = page.getByRole('list', { name: 'Moments' });
+    await expect(list.getByRole('button').first()).toContainText(
+      '今天也要AC solves C first',
+    );
+    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+
+    down = true;
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('moments-stale')).toBeVisible();
+    await expect(list).toHaveAttribute('data-stale', 'true');
+
+    down = false;
+    await page.clock.runFor(20_000);
+    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+    await expect(list).not.toHaveAttribute('data-stale');
+  });
+
+  test('a silent or behind overlay is impossible to miss', async ({ page }) => {
+    await open(page, {
+      sources: [
+        source('program@obs-main', 'live'),
+        source('program@obs-backup', 'silent'),
+        source('mc@desk', 'behind'),
+      ],
+    });
+    const cell = page.getByTestId('sources-cell');
+    await expect(cell).toHaveAttribute('data-tone', 'alarm');
+    await expect(cell).toContainText('1 silent · 1 behind');
+    await page.getByRole('tab', { name: 'Overlays' }).click();
+    const rows = page.locator('[data-standing]');
+    await expect(rows.first()).toContainText('program@obs-backup');
+    await expect(rows.nth(1)).toContainText('Behind 7s');
+  });
+
+  test('two consoles on one show follow each other without sending preview back', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const other = await page.context().newPage();
+    await open(other, { state });
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page.getByLabel('Name').fill('Li Hua');
+    await expect(pane(other, 'preview').locator('.l3')).toContainText('Li Hua');
+    await expect(
+      other.locator('[role="radio"][data-scene="lower-third"]'),
+    ).toHaveAttribute('aria-checked', 'true');
+    const settled = state.moves.length;
+    // Each console reads the show again, more than once: a console that
+    // sent preview back would have by then.
+    await showReads(page, 3);
+    await showReads(other, 3);
+    expect(state.moves.slice(settled)).toEqual([]);
+    expect(state.preview).toEqual({
+      scene: 'lower-third',
+      params: { name: 'Li Hua' },
+    });
+  });
+
+  test('Space is one Take, wherever the focus is and however long it is held', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const onAir = () =>
+      state.moves.map((m) => m.action).filter((a) => a !== 'preview');
+    await page.locator('[role="radio"][data-scene="hold"]').click();
+    await page.locator('body').click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Space');
+    await expect.poll(onAir).toEqual(['take']);
+    // Focus left on Undo after a click: Space takes, it never also undoes.
+    await page.getByRole('button', { name: /Undo/ }).click();
+    await expect.poll(onAir).toEqual(['take', 'undo']);
+    await page.keyboard.press('Space');
+    await expect.poll(onAir).toEqual(['take', 'undo', 'take']);
+    // A held Space repeats keydown: still one Take.
+    await page.keyboard.down('Space');
+    await page.keyboard.down('Space');
+    await page.keyboard.down('Space');
+    await page.keyboard.up('Space');
+    await expect.poll(onAir).toEqual(['take', 'undo', 'take', 'take']);
+    await showReads(page, 2);
+    expect(onAir()).toEqual(['take', 'undo', 'take', 'take']);
+  });
+
+  test('a preview already on air says so', async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId('preview-on-program')).toBeVisible();
+    await page.locator('[role="radio"][data-scene="blank"]').click();
+    await expect(page.getByTestId('preview-on-program')).toHaveCount(0);
+  });
+});

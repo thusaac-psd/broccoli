@@ -1,4 +1,11 @@
-import { expect, mockApi, numberedPage, problem, test } from './api';
+import {
+  expect,
+  mockApi,
+  numberedPage,
+  openFilters,
+  problem,
+  test,
+} from './api';
 import plugin from './fixture-plugin.json' with { type: 'json' };
 
 // The problem library narrows by visibility and acts on the problems picked:
@@ -30,6 +37,7 @@ test('the problem library filters by visibility and deletes or adds picked probl
   });
 
   await page.goto('/problems');
+  await openFilters(page);
   await page.getByRole('button', { name: 'Any visibility' }).click();
   await page.getByRole('menuitem', { name: 'Hidden' }).click();
   await expect(page).toHaveURL(/visibility=hidden/);
@@ -93,6 +101,7 @@ test('contests filter by status and delete picked contests together', async ({
   });
 
   await page.goto('/contests');
+  await openFilters(page);
   await page.getByRole('button', { name: 'Any status' }).click();
   await page.getByRole('menuitem', { name: 'Upcoming' }).click();
   await expect(page).toHaveURL(/phase=upcoming/);
@@ -128,6 +137,7 @@ test('users filter by role and take a role together, never the admin themselves'
 
   await page.goto('/admin/users');
   await expect(page.getByLabel('Select admin')).toBeDisabled();
+  await openFilters(page);
   await page.getByRole('button', { name: 'Any role' }).click();
   await page.getByRole('menuitem', { name: 'Contestant' }).click();
   await expect(page).toHaveURL(/role=contestant/);
@@ -204,6 +214,7 @@ test('plugins filter by name and status and enable picked plugins together', asy
     .fill('toolkit');
   await expect(page.getByLabel('Select Zeta Toolkit')).toBeVisible();
   await expect(page.getByLabel('Select Theta Checks')).toBeHidden();
+  await openFilters(page);
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await page.getByRole('button', { name: 'Any status' }).click();
   await page.getByRole('menuitem', { name: 'Disabled' }).click();
@@ -260,6 +271,7 @@ test('a pick is dropped when the list shows other problems, and a failed bulk ac
 
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
+  await openFilters(page);
   await page.getByRole('button', { name: 'Any visibility' }).click();
   await page.getByRole('menuitem', { name: 'Hidden' }).click();
   await expect(page).toHaveURL(/visibility=hidden/);

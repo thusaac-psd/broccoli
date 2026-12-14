@@ -6,14 +6,16 @@ import { MessageSquare } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 
+import { useFillHeight } from '@/hooks/use-fill-height';
+
 import {
   useAnswerClarifications,
   useClaimClarification,
+  usePinClarification,
   useReplyClarification,
   useResolveClarification,
   useSetReplyPublic,
 } from '../../hooks/use-clarifications';
-import { useFillHeight } from '../../hooks/use-fill-height';
 import { useLockBodyScroll } from '../../hooks/use-lock-body-scroll';
 import { useProblemChoices } from '../../hooks/use-problem-choices';
 import {
@@ -150,6 +152,7 @@ export function JudgeDesk({
   const claim = useClaimClarification(contestId);
   const claimInFlight = useRef<Promise<unknown>>(Promise.resolve());
   const resolve = useResolveClarification(contestId);
+  const pin = usePinClarification(contestId);
   const setPublic = useSetReplyPublic(contestId);
 
   const draftFor = (id: number) => drafts[id] ?? EMPTY_DRAFT;
@@ -364,6 +367,10 @@ export function JudgeDesk({
                   isPublic,
                 })
               }
+              onPin={(pinned) =>
+                pin.mutate({ clarificationId: selected.id, pinned })
+              }
+              pinning={pin.isPending}
               onBack={() => select(null)}
             />
           ) : (

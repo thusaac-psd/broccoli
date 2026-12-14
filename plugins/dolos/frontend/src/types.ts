@@ -14,6 +14,10 @@ export interface ProblemStatus {
   run_finished_at: string | null;
   submissions: number | null;
   pairs: number | null;
+  /** The similarity the shown pairs are flagged from, 0..1. */
+  flag_at: number | null;
+  /** Whether that threshold is the problem's own, not the fixed one. */
+  flag_own: boolean;
   flagged: number;
   flagged_unreviewed: number;
   confirmed: number;
@@ -43,8 +47,10 @@ export interface Overview {
   import_options: ImportOptions;
   reference_flag_threshold: number;
   problems: ProblemStatus[];
-  /** Percent. */
+  /** Percent: the threshold of a problem that has none of its own. */
   flag_threshold: number;
+  /** Whether each problem is flagged from its own threshold. */
+  flag_per_problem: boolean;
   /** Percent. */
   min_similarity: number;
   auto_check: boolean;
@@ -75,12 +81,29 @@ export interface Pair {
   overlap: number;
   review: Review;
   note: string;
+  /** When each side was submitted (ISO 8601), where a list places the pair in time. */
+  left_at?: string;
+  right_at?: string;
 }
+
+/** What the current results say about the submissions on a timeline page. */
+export interface SubmissionLinks {
+  /** The strongest pairs holding each submission, most similar first. */
+  pairs: Pair[];
+  /** Each submission's closest reference, most similar first. */
+  matches: ReferenceMatch[];
+}
+
+/** `[start row, start column, end row, end column]`: zero-based, columns in UTF-8 bytes, the end inclusive. */
+export type Span = [number, number, number, number];
 
 export interface Fragment {
   /** One-based, inclusive. */
   left: [number, number];
   right: [number, number];
+  /** The exact matched code. A stored result may carry only the lines. */
+  left_span?: Span;
+  right_span?: Span;
   length: number;
 }
 
@@ -128,6 +151,8 @@ export interface PairFilters {
   review?: Review;
   /** Percent. */
   minSimilarity?: number;
+  /** Only flagged pairs, each by its problem's threshold. */
+  flagged?: boolean;
 }
 
 /** A submission's closest reference solution in the current results. */

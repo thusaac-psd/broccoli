@@ -1,0 +1,16 @@
+[package]
+name = "broccoli-source-guard"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "broccoli-source-guard"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
+# `tempfile` is not declared in the root [workspace.dependencies], so pin a
+# direct version. "3" resolves to the 3.27.x already in Cargo.lock.
+tempfile = "3"

@@ -1,6 +1,12 @@
 import { type IdempotentResult, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
+  SourceViewToggle,
+  useSourceView,
+  useSourceViewPreference,
+  viewLines,
+} from '@broccoli/web-sdk/submission';
+import {
   Button,
   Dialog,
   DialogContent,
@@ -10,6 +16,7 @@ import {
   QueryView,
   Textarea,
   toast,
+  WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -31,6 +38,7 @@ import { keys, useSimilarityApi } from '../api';
 import {
   foldLines,
   fragmentColor,
+  fragmentsInView,
   fragmentSwatch,
   lineFragments,
   orderedFragments,
@@ -201,28 +209,32 @@ export function StepButtons({
   const { t } = useTranslation();
   return (
     <div className="ml-auto flex items-center gap-1">
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-8 w-8 p-0"
-        disabled={!onPrev}
-        onClick={onPrev}
-        aria-label={t('dolos.compare.prev')}
-        title={t('dolos.compare.prev')}
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        className="h-8 w-8 p-0"
-        disabled={!onNext}
-        onClick={onNext}
-        aria-label={t('dolos.compare.next')}
-        title={t('dolos.compare.next')}
-      >
-        <ChevronRight className="h-4 w-4" />
-      </Button>
+      <WithTooltip content={t('dolos.compare.prev')}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0"
+          disabled={!onPrev}
+          onClick={onPrev}
+          aria-label={t('dolos.compare.prev')}
+          title={t('dolos.compare.prev')}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+      </WithTooltip>
+      <WithTooltip content={t('dolos.compare.next')}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 w-8 p-0"
+          disabled={!onNext}
+          onClick={onNext}
+          aria-label={t('dolos.compare.next')}
+          title={t('dolos.compare.next')}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </WithTooltip>
     </div>
   );
 }
@@ -245,7 +257,26 @@ export function ComparePanes({
   left: PaneProgram;
   right: PaneProgram;
 }) {
-  const fragments = useMemo(() => orderedFragments(raw), [raw]);
+  const { t } = useTranslation();
+  const [viewKind, setViewKind] = useSourceViewPreference();
+  const leftView = useSourceView(left.source, left.language, viewKind);
+  const rightView = useSourceView(right.source, right.language, viewKind);
+  const ordered = useMemo(() => orderedFragments(raw), [raw]);
+  const fragments = useMemo(
+    () =>
+      fragmentsInView(
+        ordered,
+        {
+          source: left.source,
+          lines: (from, to) => viewLines(leftView.view, from, to),
+        },
+        {
+          source: right.source,
+          lines: (from, to) => viewLines(rightView.view, from, to),
+        },
+      ),
+    [ordered, left.source, right.source, leftView.view, rightView.view],
+  );
   const [selected, setSelected] = useState<number | null>(
     fragments.length > 0 ? 0 : null,
   );
@@ -274,8 +305,8 @@ export function ComparePanes({
   );
 
   // The dialog opens on the longest match, which can sit below the fold on
-  // either side: bring both panes to it. The panes are keyed by what they
-  // compare, so this runs once per comparison.
+  // either side: bring both panes to it, and again when the view changes
+  // where it sits. The panes are keyed by what they compare.
   useEffect(() => {
     if (fragments.length > 0) select(0);
   }, [fragments, select]);
@@ -290,31 +321,46 @@ export function ComparePanes({
         selected={selected}
         onSelect={select}
       />
-      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2">
-        <CodePane
-          paneRef={leftPane}
-          program={left}
-          fragments={fragments}
-          side="left"
-          selected={selected}
-          onSelect={(index) => {
-            setSelected(index);
-            const fragment = fragments[index];
-            if (fragment) scrollTo(rightPane.current, fragment.right[0]);
-          }}
-        />
-        <CodePane
-          paneRef={rightPane}
-          program={right}
-          fragments={fragments}
-          side="right"
-          selected={selected}
-          onSelect={(index) => {
-            setSelected(index);
-            const fragment = fragments[index];
-            if (fragment) scrollTo(leftPane.current, fragment.left[0]);
-          }}
-        />
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {(leftView.failed || rightView.failed) && (
+            <span className="text-xs text-muted-foreground">
+              {t('sourceView.failed')}
+            </span>
+          )}
+          <SourceViewToggle
+            languages={[left.language, right.language]}
+            value={viewKind}
+            onChange={setViewKind}
+            busy={!leftView.ready || !rightView.ready}
+          />
+        </div>
+        <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-2">
+          <CodePane
+            paneRef={leftPane}
+            program={{ ...left, source: leftView.view.text }}
+            fragments={fragments}
+            side="left"
+            selected={selected}
+            onSelect={(index) => {
+              setSelected(index);
+              const fragment = fragments[index];
+              if (fragment) scrollTo(rightPane.current, fragment.right[0]);
+            }}
+          />
+          <CodePane
+            paneRef={rightPane}
+            program={{ ...right, source: rightView.view.text }}
+            fragments={fragments}
+            side="right"
+            selected={selected}
+            onSelect={(index) => {
+              setSelected(index);
+              const fragment = fragments[index];
+              if (fragment) scrollTo(leftPane.current, fragment.left[0]);
+            }}
+          />
+        </div>
       </div>
     </div>
   );

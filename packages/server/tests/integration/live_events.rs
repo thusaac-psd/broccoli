@@ -36,6 +36,20 @@ impl Stream {
         if let Some(last) = last {
             request = request.header("Last-Event-ID", last);
         }
+        Self::from(request).await
+    }
+
+    /// The stream a broadcast key opens, with no token beside it.
+    async fn open_with_key(app: &TestApp, contest_id: i32, key: &str) -> Self {
+        let request = app
+            .client
+            .get(app.url(&events_path(contest_id)))
+            .header("X-Broadcast-Key", key)
+            .header("Accept", "text/event-stream");
+        Self::from(request).await
+    }
+
+    async fn from(request: reqwest::RequestBuilder) -> Self {
         let response = request.send().await.expect("the stream opens");
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()["content-type"], "text/event-stream");
@@ -437,6 +451,107 @@ async fn a_contest_the_viewer_may_not_see_has_no_stream() {
         .app
         .client
         .get(c.app.url(&events_path(c.id)))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+}
+
+async fn make_key(c: &Contest, contest_id: i32) -> (i64, String) {
+    let res = c
+        .app
+        .post_with_token(
+            &format!("{}/broadcast-keys", routes::contest(contest_id)),
+            &json!({ "label": "OBS" }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    (
+        res.body["broadcast_key"]["id"].as_i64().unwrap(),
+        res.body["key"].as_str().unwrap().to_string(),
+    )
+}
+
+#[tokio::test]
+async fn a_broadcast_key_hears_what_the_whole_contest_hears_and_nothing_private() {
+    let c = live_contest().await;
+    let (_, key) = make_key(&c, c.id).await;
+    let mut air = Stream::open_with_key(&c.app, c.id, &key).await;
+    let mut alice = Stream::open(&c.app, c.id, &c.alice, None).await;
+    air.expect("ready").await;
+    alice.expect("ready").await;
+
+    // Bob's question is heard by Bob and the judges, never on air.
+    ask(&c, &c.bob).await;
+    // A public change after it: the key hears this one, and only this one.
+    announce(&c, "Problem B is fixed").await;
+    assert_eq!(alice.expect("change").await.data["topic"], "clarifications");
+    let frame = air.expect("change").await;
+    assert_eq!(frame.data["topic"], "clarifications");
+    assert!(frame.data.get("subject").is_none(), "{frame:?}");
+
+    let res = c
+        .app
+        .patch_with_token(
+            &routes::contest(c.id),
+            &json!({ "title": "Finals" }),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(air.expect("change").await.data["topic"], "contest");
+}
+
+#[tokio::test]
+async fn a_broadcast_key_opens_only_its_own_contests_stream() {
+    let c = live_contest().await;
+    let other = c.app.create_contest(&c.admin, "Other", true, false).await;
+    let (_, key) = make_key(&c, other).await;
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&events_path(c.id)))
+        .header("X-Broadcast-Key", &key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 404);
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&events_path(c.id)))
+        .header("X-Broadcast-Key", "bk_not-a-key")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["code"], "BROADCAST_KEY_INVALID", "{body}");
+}
+
+#[tokio::test]
+async fn revoking_a_broadcast_key_ends_its_stream() {
+    let c = live_contest().await;
+    let (id, key) = make_key(&c, c.id).await;
+    let mut air = Stream::open_with_key(&c.app, c.id, &key).await;
+    air.expect("ready").await;
+    let res = c
+        .app
+        .post_with_token(
+            &format!("{}/broadcast-keys/{id}/revoke", routes::contest(c.id)),
+            &json!({}),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    air.expect("reauth").await;
+    assert!(air.next().await.is_none());
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&events_path(c.id)))
+        .header("X-Broadcast-Key", &key)
         .send()
         .await
         .unwrap();

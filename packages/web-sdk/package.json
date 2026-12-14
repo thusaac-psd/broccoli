@@ -55,6 +55,7 @@
     "@radix-ui/react-tooltip": "^1.4.1",
     "@tanstack/react-query": "catalog:",
     "@tanstack/react-table": "^8.21.3",
+    "@wasm-fmt/clang-format": "23.1.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.7.0",

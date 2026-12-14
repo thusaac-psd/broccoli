@@ -1,9 +1,8 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, type ReactNode, useEffect, useState } from 'react';
 
 import { useTranslation } from '@/i18n';
-import { Button } from '@/ui/button';
 import { pageOutOfRange } from '@/ui/page-range';
+import { Pager } from '@/ui/pager';
 
 /** Render one page of a local or server-paged list, retaining original indices. */
 export function PaginatedList<T>({
@@ -57,43 +56,20 @@ export function PaginatedList<T>({
         )}
       </Fragment>
       {pageCount > 1 && (
-        <nav
-          aria-label={t('list.pagination')}
-          className="flex flex-wrap items-center justify-between gap-2 py-1"
-        >
-          <span className="text-xs text-muted-foreground" aria-live="polite">
-            {t('list.range', {
-              start: offset + 1,
-              end: Math.min(offset + size, total),
-              total,
-            })}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={loading || page === 0}
-              onClick={() => changePage(page - 1)}
-            >
-              <ChevronLeft className="h-4 w-4" />
-              {t('list.previous')}
-            </Button>
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {page + 1} / {pageCount}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={loading || page >= pageCount - 1}
-              onClick={() => changePage(page + 1)}
-            >
-              {t('list.next')}
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </div>
-        </nav>
+        <Pager
+          className="px-0"
+          summary={t('list.range', {
+            start: offset + 1,
+            end: Math.min(offset + size, total),
+            total,
+          })}
+          page={page + 1}
+          pageCount={pageCount}
+          canPrevious={!loading && page > 0}
+          canNext={!loading && page < pageCount - 1}
+          onPrevious={() => changePage(page - 1)}
+          onNext={() => changePage(page + 1)}
+        />
       )}
     </div>
   );

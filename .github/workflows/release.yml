@@ -19,6 +19,8 @@ on:
       - "scripts/build-bundle.sh"
       - "scripts/build-client-binaries.sh"
       - "scripts/plugin-assets.sh"
+      - "scripts/stage-stress-test-downloads.sh"
+      - "scripts/wait-for-master-ci.sh"
       - "release/install.sh"
       - ".trivyignore"
   workflow_dispatch:
@@ -41,17 +43,26 @@ env:
   DRY_RUN: ${{ github.ref_type != 'tag' }}
 
 jobs:
-  # Whether the CI suite has already passed on this commit. A release is
-  # tagged on a master commit, whose push ran the same suite, and a pull
-  # request's dry run sits beside the pull request's own CI run.
+  # Whether the CI suite has passed on this commit. A release is tagged on a
+  # master commit, whose push ran the same suite, and a pull request's dry
+  # run sits beside the pull request's own CI run. A tag is usually pushed
+  # minutes after the merge, while master's run is still going: the gate
+  # waits for that run instead of starting the suite a second time, which
+  # would only compete with it for runners. The suite runs here only when
+  # master's run failed or never ran.
   ci-gate:
     name: CI already passed
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      contents: read
     outputs:
       passed: ${{ steps.find.outputs.passed }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
       - id: find
         name: Look for a passed CI run of this commit
         env:
@@ -64,8 +75,9 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             passed=true
           else
-            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&status=success&per_page=1" --jq '.total_count')"
-            if [ "$runs" -gt 0 ]; then passed=true; else passed=false; fi
+            result="$(GITHUB_REPOSITORY="$REPO" ./scripts/wait-for-master-ci.sh "$SHA")"
+            echo "master's CI on $SHA: $result"
+            if [ "$result" = success ]; then passed=true; else passed=false; fi
           fi
           echo "passed=$passed" | tee -a "$GITHUB_OUTPUT"
 
@@ -77,17 +89,34 @@ jobs:
     needs: ci-gate
     if: needs.ci-gate.outputs.passed != 'true'
     uses: ./.github/workflows/ci.yml
+    # CI pushes a deployable server image only when it runs as its own
+    # workflow, but a called workflow can never hold more than its caller grants.
     permissions:
       contents: read
+      packages: write
 
   # The plugins' wasm and web assets, built once for the server image and the
-  # bundle, while the clients build. A tag on a master commit restores the
-  # archive master's CI built.
+  # bundle, while the clients and the server binary build. A tag on a master
+  # commit restores the archive master's CI built; when master's Plugins job
+  # is still running, this waits for it rather than building the same
+  # archive alongside it.
   build-plugin-assets:
     name: Build plugin assets
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@v4
+
+      - name: Wait for master's Plugins job
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          result="$(WAIT_MINUTES=15 ./scripts/wait-for-master-ci.sh "$SHA" Plugins)"
+          echo "master's Plugins job on $SHA: $result"
 
       - uses: ./.github/actions/build-plugin-assets
         with:
@@ -109,7 +138,7 @@ jobs:
           dockerfile: Dockerfile.worker
           failure-threshold: warning
 
-  # The stress-test tool for every platform: the server image embeds them.
+  # The stress-test tool for every platform: the server image serves them.
   build-stress-test:
     name: Build stress-test
     uses: ./.github/workflows/release-clients.yml
@@ -127,38 +156,194 @@ jobs:
     permissions:
       contents: read
 
+  # The server binary, compiled from the start of the run while the plugins
+  # and the stress-test downloads build. The server image job puts it in the
+  # image in place of compiling it there.
+  build-server-binary:
+    name: Build server binary
+    needs: [docker-lint]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: sudo nohup rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL >/dev/null 2>&1 &
+
+      - name: Name the layer cache
+        id: cache
+        env:
+          REPO: ${{ github.repository }}
+        run: echo "ref=ghcr.io/${REPO,,}/broccoli-build-cache:server" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.server
+          target: server-binary
+          platforms: linux/amd64
+          outputs: type=local,dest=server-binary
+          provenance: false
+          build-args: |
+            REVISION=${{ github.sha }}
+            VERSION=${{ env.RELEASE_TAG }}
+          # images.yml builds the same stages on every push to master and
+          # keeps their layers in the registry, so this build compiles only
+          # the workspace's own crates.
+          cache-from: type=registry,ref=${{ steps.cache.outputs.ref }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-binary
+          path: server-binary/out/broccoli-server
+          if-no-files-found: error
+          retention-days: 3
+
+  build-server-image:
+    name: Build image server
+    needs: [build-server-binary, build-plugin-assets, build-stress-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare names
+        id: names
+        shell: bash
+        run: |
+          repo_lc="$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          {
+            echo "repo_lc=$repo_lc"
+            echo "tag=${{ env.RELEASE_TAG }}"
+            echo "created=$(date -u +%FT%TZ)"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/plugin-assets
+        with:
+          artifact: release-plugin-assets
+
+      # The binary the job above compiled stands in for the rust-builder
+      # stage (a build context of that name overrides the stage), so this
+      # build compiles no Rust.
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-binary
+          path: ${{ runner.temp }}/server-binary/out
+
+      - name: Restore the binary's mode
+        run: chmod 0755 "$RUNNER_TEMP/server-binary/out/broccoli-server"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stress-test-*
+          path: ${{ runner.temp }}/stress-artifacts
+          merge-multiple: true
+
+      - name: Stage the stress-test downloads
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+          REPO: ${{ github.repository }}
+        run: |
+          ./scripts/stage-stress-test-downloads.sh "$RUNNER_TEMP/stress-artifacts" \
+            "$TAG" "$REPO" "$RUNNER_TEMP/stress-test-downloads"
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: Dockerfile.server
+          target: runtime
+          build-contexts: |
+            rust-builder=${{ runner.temp }}/server-binary
+            stress-test-downloads=${{ runner.temp }}/stress-test-downloads
+          # linux/amd64 only: every host the contest uses is x86_64. The
+          # stress-test and CLI downloads still cover aarch64.
+          platforms: linux/amd64
+          push: true
+          provenance: true
+          sbom: true
+          build-args: |
+            CREATED=${{ steps.names.outputs.created }}
+            REVISION=${{ github.sha }}
+            VERSION=${{ env.RELEASE_TAG }}
+          tags: |
+            ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-server:${{ steps.names.outputs.tag }}
+          labels: |
+            org.opencontainers.image.title=server
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.created=${{ steps.names.outputs.created }}
+          # The web app and the base layers come from master's cache.
+          cache-from: type=registry,ref=ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-build-cache:server
+
+      # Trivy downloads every layer again, and a dropped connection fails the
+      # scan with no finding. The second attempt runs only after a failed
+      # first, so a real finding still fails both.
+      - name: Trivy vulnerability scan linux/amd64
+        id: trivy
+        continue-on-error: true
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-server:${{ steps.names.outputs.tag }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+          format: table
+
+      - name: Trivy vulnerability scan linux/amd64 (second attempt)
+        if: steps.trivy.outcome == 'failure'
+        # A dry run reports what the scan finds without stopping the bundle
+        # and smoke test behind it, so one run shows every problem.
+        continue-on-error: ${{ env.DRY_RUN == 'true' }}
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-server:${{ steps.names.outputs.tag }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+          format: table
+
+  # The worker images need neither the plugins nor the stress-test
+  # downloads, so they build from the start of the run.
   build-images:
     name: Build image ${{ matrix.name }}
-    needs: [docker-lint, build-stress-test, build-plugin-assets]
+    needs: [docker-lint]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: server
-            file: Dockerfile.server
-            target: runtime
-            image: broccoli-server
-            suffix: ""
-            server_features: bundled-stress-test
           - name: worker-base
-            file: Dockerfile.worker
             target: runtime-base
-            image: broccoli-worker
             suffix: "-base"
-            server_features: ""
           - name: worker-icpc
-            file: Dockerfile.worker
             target: runtime-icpc
-            image: broccoli-worker
             suffix: "-icpc"
-            server_features: ""
           - name: worker-full
-            file: Dockerfile.worker
             target: runtime-full
-            image: broccoli-worker
             suffix: "-full"
-            server_features: ""
     steps:
       - uses: actions/checkout@v4
 
@@ -178,60 +363,6 @@ jobs:
             echo "created=$(date -u +%FT%TZ)"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: ./.github/actions/plugin-assets
-        if: matrix.name == 'server'
-        with:
-          artifact: release-plugin-assets
-
-      - uses: actions/download-artifact@v4
-        if: matrix.name == 'server'
-        with:
-          pattern: stress-test-*
-          path: stress-artifacts
-          merge-multiple: true
-
-      - name: Stage embedded stress-test downloads
-        if: matrix.name == 'server'
-        shell: bash
-        env:
-          TAG: ${{ env.RELEASE_TAG }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          out_dir=packages/server/embedded/stress-test
-          mkdir -p "$out_dir"
-          cp stress-artifacts/broccoli-stress-test-linux-x86_64 "$out_dir/linux-x86_64"
-          cp stress-artifacts/broccoli-stress-test-linux-aarch64 "$out_dir/linux-aarch64"
-          cp stress-artifacts/broccoli-stress-test-windows-x86_64.exe "$out_dir/windows-x86_64.exe"
-          cp stress-artifacts/broccoli-stress-test-macos-universal "$out_dir/macos-universal"
-          python3 - <<'PY' > "$out_dir/manifest.json"
-          import hashlib, json, os, pathlib
-
-          tag = os.environ["TAG"]
-          repo = os.environ["REPO"]
-          base_url = f"https://github.com/{repo}/releases/download/{tag}"
-          files = {
-              "linux-x86_64": "linux-x86_64",
-              "linux-aarch64": "linux-aarch64",
-              "windows-x86_64": "windows-x86_64.exe",
-              "macos-universal": "macos-universal",
-          }
-          out_dir = pathlib.Path("packages/server/embedded/stress-test")
-          manifest = {
-              "version": tag.lstrip("v"),
-              "platforms": {},
-          }
-          for platform, local_name in files.items():
-              data = (out_dir / local_name).read_bytes()
-              release_name = f"broccoli-stress-test-{local_name}"
-              manifest["platforms"][platform] = {
-                  "url": f"{base_url}/{release_name}",
-                  "sha256": hashlib.sha256(data).hexdigest(),
-                  "size_bytes": len(data),
-              }
-          print(json.dumps(manifest, indent=2))
-          PY
-
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -244,12 +375,11 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          file: ${{ matrix.file }}
+          file: Dockerfile.worker
           target: ${{ matrix.target }}
           # linux/amd64 only: the Dockerfiles compile Rust in the target
           # platform's own stage, so an arm64 image builds under QEMU and
-          # takes hours. Every host the contest uses is x86_64. The
-          # stress-test and CLI downloads still cover aarch64.
+          # takes hours. Every host the contest uses is x86_64.
           platforms: linux/amd64
           push: true
           provenance: true
@@ -258,9 +388,8 @@ jobs:
             CREATED=${{ steps.names.outputs.created }}
             REVISION=${{ github.sha }}
             VERSION=${{ env.RELEASE_TAG }}
-            SERVER_FEATURES=${{ matrix.server_features }}
           tags: |
-            ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
+            ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-worker:${{ steps.names.outputs.tag }}
           labels: |
             org.opencontainers.image.title=${{ matrix.name }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -271,11 +400,9 @@ jobs:
           # to master and keeps their layers in the registry, so this build
           # compiles only the workspace's own crates. It saves no cache of its
           # own: a release's layers serve no later build.
-          cache-from: type=registry,ref=ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-build-cache:${{ matrix.name == 'server' && 'server' || 'worker' }}
+          cache-from: type=registry,ref=ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-build-cache:worker
 
-      # Trivy downloads every layer again, and a dropped connection fails the
-      # scan with no finding. The second attempt runs only after a failed
-      # first, so a real finding still fails both.
+      # As for the server image: a second attempt only after a failed first.
       - name: Trivy vulnerability scan linux/amd64
         id: trivy
         continue-on-error: true
@@ -283,7 +410,7 @@ jobs:
         env:
           TRIVY_PLATFORM: linux/amd64
         with:
-          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
+          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-worker:${{ steps.names.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           trivyignores: .trivyignore
@@ -292,14 +419,12 @@ jobs:
 
       - name: Trivy vulnerability scan linux/amd64 (second attempt)
         if: steps.trivy.outcome == 'failure'
-        # A dry run reports what the scan finds without stopping the bundle
-        # and smoke test behind it, so one run shows every problem.
         continue-on-error: ${{ env.DRY_RUN == 'true' }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_PLATFORM: linux/amd64
         with:
-          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/${{ matrix.image }}:${{ steps.names.outputs.tag }}
+          image-ref: ghcr.io/${{ steps.names.outputs.repo_lc }}/broccoli-worker:${{ steps.names.outputs.tag }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           trivyignores: .trivyignore
@@ -308,7 +433,7 @@ jobs:
 
   build-bundle:
     name: Build platform bundle
-    needs: [build-images, build-stress-test, build-plugin-assets]
+    needs: [build-server-image, build-images, build-stress-test, build-plugin-assets]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -487,6 +612,7 @@ jobs:
       [
         ci-gate,
         ci,
+        build-server-image,
         build-images,
         build-stress-test,
         build-clients,
@@ -602,13 +728,27 @@ jobs:
             dist/manifest.json
 
   # The China mirror: a byte-for-byte copy of the GitHub Release in COS, for
-  # hosts that cannot reach GitHub or ghcr.io. A dry run publishes nothing, so
+  # hosts that cannot reach GitHub or ghcr.io. The files go up while the
+  # bundle's smoke test runs; their checksums, which hosts look for first, go
+  # up once the GitHub Release is published. A dry run publishes nothing, so
   # it mirrors nothing.
+  mirror-cos-stage:
+    name: Mirror to COS (files)
+    needs: [build-bundle, build-clients, build-stress-test]
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/mirror-release-cos.yml
+    with:
+      tag: ${{ github.ref_name }}
+      phase: stage
+    secrets: inherit
+
   mirror-cos:
     name: Mirror to COS
-    needs: release
+    needs: [release, mirror-cos-stage]
     if: ${{ !cancelled() && needs.release.result == 'success' && github.ref_type == 'tag' }}
     uses: ./.github/workflows/mirror-release-cos.yml
     with:
       tag: ${{ github.ref_name }}
+      # Should the files not have gone up, this mirrors the whole release.
+      phase: ${{ needs.mirror-cos-stage.result == 'success' && 'commit' || 'all' }}
     secrets: inherit

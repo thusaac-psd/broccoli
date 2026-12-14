@@ -35,7 +35,7 @@ pub use config::{
     CascadeLevel, CascadeLevels, ConfigResult, ConfigSource, ConfigValidateInput,
     ConfigValidateOutput, ConfigViolation, EffectiveConfig, decides_enabled, resolve_cascade,
 };
-pub use contest::{ContestPhase, RouteContest};
+pub use contest::{BroadcastScope, ContestPhase, RouteContest, UnknownBroadcastScope};
 pub use contest_clock::{ContestClock, ContestPause, ContestPauses, ParticipantTime};
 pub use evaluate::{
     BuildEvalOpsInput, CompileSpec, DEFAULT_EVALUATION_CHECKER_SLACK_S,
@@ -61,8 +61,8 @@ pub use lifecycle::{ParseStatusError, StatusPhase, SubmissionLifecycle};
 pub use operation::{
     COMPARE_TOOL, Channel, DirectoryOptions, DirectoryRule, EnvRule, Environment, ExecutionResult,
     IOConfig, IOTarget, MountSource, MountSpec, OperationResult, OperationTask, PLATFORM_TOOLS,
-    ResourceLimits, RunOptions, SandboxResult, SandboxStatus, SessionFile, StartFailureFinding,
-    Step, StepCacheConfig, StepKind, TaskExecutionResult,
+    ResourceLimits, RunOptions, SOURCE_GUARD_TOOL, SandboxResult, SandboxStatus, SessionFile,
+    StartFailureFinding, Step, StepCacheConfig, StepKind, TaskExecutionResult,
 };
 pub use package::{
     PACKAGE_BLOB, PACKAGE_LINK_SCHEME, PACKAGE_TEXT, PackageAdditionalFile, PackageAnalyzeInput,

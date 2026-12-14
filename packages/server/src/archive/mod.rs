@@ -169,6 +169,14 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
     ),
     ("auth_session", "sign-in sessions"),
     (
+        "broadcast_key",
+        "credentials for a contest's broadcast overlays; hashes of secrets",
+    ),
+    (
+        "broadcast_source",
+        "what a contest's broadcast overlays last reported; operational",
+    ),
+    (
         "blob_data",
         "blob storage; the rows that name a blob carry it",
     ),

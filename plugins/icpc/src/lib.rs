@@ -922,8 +922,9 @@ use crate::evaluate::{
 use crate::resolver::{ResolverInput, ResolverTeam, resolve};
 #[cfg(target_arch = "wasm32")]
 use crate::standings::{
-    ProblemCell, Score, StandingsSubmission, cell_attempts, compute_first_solvers, compute_pending,
-    compute_problem_states, counts_as_live, problem_cell, problem_stats, shared_board_ranks,
+    ProblemCell, ProblemStat, Score, StandingsSubmission, board_cell, cell_attempts,
+    compute_first_solvers, compute_pending, compute_problem_states, counts_as_live, problem_cell,
+    problem_stats, run_feed, shared_board_ranks,
 };
 
 // -- Plugin entry points -------------------------------------------------
@@ -1311,6 +1312,17 @@ pub fn announce_board(input: String) -> FnResult<String> {
     Ok(Host::new().live.announce_after_judging(&input, "board")?)
 }
 
+/// Tells the contest's pages, as each submission arrives, that the board may
+/// have changed (`icpc.board`): it shows a pending try, and the run feed a
+/// new run.
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn announce_submission(input: String) -> FnResult<String> {
+    Ok(Host::new()
+        .live
+        .announce_after_submission(&input, "board")?)
+}
+
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_reveal(input: String) -> FnResult<String> {
@@ -1412,14 +1424,18 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
     })
 }
 
-/// A team on the board: its account, and the people it stands for
-/// (`contest_user.members`, in roster order).
+/// A team on the board: its account, the people it stands for
+/// (`contest_user.members`, in roster order), and where it comes from.
 #[cfg(target_arch = "wasm32")]
 #[derive(Deserialize)]
 struct Team {
     #[serde(flatten)]
     identity: UserIdentity,
     members: Vec<String>,
+    organization: Option<String>,
+    short_name: Option<String>,
+    logo_hash: Option<String>,
+    photo_hash: Option<String>,
     /// Why organizers disqualified the team, while they stand disqualified
     /// (`contest_user.disqualified_at` set): the board shows the team
     /// unranked and counts none of its results.
@@ -1446,6 +1462,7 @@ fn load_participants(
     };
     let sql = format!(
         "SELECT cu.user_id, u.username, u.display_name, cu.members, \
+                cu.organization, cu.short_name, cu.logo_hash, cu.photo_hash, \
                 cu.disqualified_at IS NOT NULL AS disqualified, cu.disqualified_reason \
          FROM contest_user cu \
          JOIN \"user\" u ON u.id = cu.user_id \
@@ -1509,6 +1526,174 @@ fn load_submissions(
                 .max(0),
         })
         .collect())
+}
+
+// -- API: GET /contests/{contest_id}/runs --------------------------------
+
+/// How many runs the run feed holds.
+#[cfg(target_arch = "wasm32")]
+const RUN_FEED_LENGTH: usize = 100;
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_board(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_board)
+}
+
+/// The board in the contest-neutral shape broadcast overlays read
+/// (`broccoli_server_sdk::board_feed`): the same rows, ranks and cells
+/// `/standings` gives this viewer, frozen cells included, so the two never
+/// disagree.
+#[cfg(target_arch = "wasm32")]
+fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    use broccoli_server_sdk::board_feed::{BoardFeed, BoardProblem, BoardRow};
+    let columns = |problems: &[contest::ContestProblem]| -> Vec<BoardProblem> {
+        problems
+            .iter()
+            .map(|p| BoardProblem {
+                id: p.problem_id,
+                label: p.label.clone(),
+                max_score: None,
+            })
+            .collect()
+    };
+    let feed = match compute_standings(host, req)? {
+        Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
+        Standings::Hidden(hidden) => BoardFeed {
+            held_back: false,
+            holds_from_seconds: None,
+            full: false,
+            problems: columns(&hidden.problems),
+            rows: Vec::new(),
+        },
+        Standings::Board(board) => BoardFeed {
+            held_back: board.frozen,
+            holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
+            full: board.full_board,
+            problems: columns(&board.problems),
+            rows: board
+                .entries
+                .iter()
+                .map(|entry| BoardRow {
+                    rank: entry.rank.and_then(|rank| u32::try_from(rank).ok()),
+                    user_id: entry.user_id,
+                    username: entry.username.clone(),
+                    display_name: entry.display_name.clone(),
+                    members: entry.members.clone(),
+                    organization: entry.organization.clone(),
+                    short_name: entry.short_name.clone(),
+                    logo_hash: entry.logo_hash.clone(),
+                    photo_hash: entry.photo_hash.clone(),
+                    solved: u32::try_from(entry.solved).ok(),
+                    penalty_minutes: Some(i64::from(entry.penalty)),
+                    score: None,
+                    disqualified: entry.disqualified,
+                    cells: board
+                        .problem_labels
+                        .iter()
+                        .map(|label| board_cell(entry.problems.get(label)))
+                        .collect(),
+                })
+                .collect(),
+        },
+    };
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::to_value(&feed)?),
+        per_viewer: false,
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn api_runs(input: String) -> FnResult<String> {
+    run_api_handler(&input, handle_runs)
+}
+
+/// The contest's latest runs, latest first, for a viewer who may open a
+/// cell's tries (`tries_shown`): each as the board this viewer reads shows
+/// it (`run_feed`), so on a frozen board a run made in the freeze stays
+/// pending until the reveal, as its cell's "?" does.
+#[cfg(target_arch = "wasm32")]
+fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest()?;
+    let contest_id = info.id;
+    let phase = info.phase.stage();
+    let can_view_all = req.is_staff();
+    let config = ContestConfig::load(host, contest_id)?;
+    let unrestricted = matches!(
+        standings_restriction(phase, can_view_all, config.public_standings, req.user_id()),
+        StandingsRestriction::Unrestricted
+    );
+    if !unrestricted
+        || !tries_shown(
+            can_view_all,
+            info.participant,
+            publishes_results(host, info)?,
+        )
+    {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            crate::refusal::Refusal::RunsHidden,
+            "The run feed is shown to organizers and on the public ranklist",
+        )
+        .into());
+    }
+    let labels: HashMap<i32, String> = contest::problems(host, contest_id)?
+        .into_iter()
+        .map(|p| (p.problem_id, p.label))
+        .collect();
+    let participants = load_participants(host, contest_id, None)?;
+    let BoardFreeze {
+        time, view: fview, ..
+    } = board_freeze(host, contest_id, phase, can_view_all, &config)?;
+    let time = match time {
+        Some(time) => time,
+        None => contest::clock(host, contest_id)?,
+    };
+    let submissions = load_submissions(host, contest_id, None, None, &time.clock)?;
+    // The board's balloons: from the runs every viewer of it may see, a
+    // disqualified team's left out (`handle_standings`).
+    let disqualified: std::collections::HashSet<i32> = participants
+        .iter()
+        .filter(|p| p.disqualified)
+        .map(|p| p.identity.user_id)
+        .collect();
+    let ranked: Vec<StandingsSubmission> = submissions
+        .iter()
+        .filter(|s| counts_as_live(s, fview.freeze_start_ms) && !disqualified.contains(&s.user_id))
+        .cloned()
+        .collect();
+    let first_solvers = compute_first_solvers(
+        &ranked,
+        fview.freeze_start_ms,
+        time.settled_elapsed_ms(),
+        config.count_compile_error,
+        false,
+    );
+    let teams: HashMap<i32, &UserIdentity> = participants
+        .iter()
+        .map(|p| (p.identity.user_id, &p.identity))
+        .collect();
+    let mut feed = run_feed(
+        &submissions,
+        fview.freeze_start_ms,
+        &first_solvers,
+        &teams,
+        &labels,
+        RUN_FEED_LENGTH,
+    );
+    // A disqualified team's runs stay on the feed, marked, as its row stays
+    // on the board.
+    for run in &mut feed.runs {
+        run.disqualified = disqualified.contains(&run.user_id);
+    }
+
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::to_value(&feed)?),
+        per_viewer: false,
+    })
 }
 
 // -- API: GET /contests/{contest_id}/resolver ----------------------------
@@ -1723,6 +1908,135 @@ fn board_freeze(
 /// What a standings request reads.
 #[cfg(target_arch = "wasm32")]
 fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let standings = match compute_standings(host, req)? {
+        Standings::PerViewer => return Ok(PluginHttpResponse::per_viewer()),
+        Standings::Hidden(hidden) => {
+            return Ok(PluginHttpResponse {
+                status: 200,
+                body: Some(serde_json::json!({
+                    "phase": hidden.phase,
+                    "live": hidden.live,
+                    "penalty_minutes": hidden.penalty_minutes,
+                    "problem_labels": hidden.problem_labels,
+                    "full_board": false,
+                    "rows": [],
+                })),
+                per_viewer: false,
+            });
+        }
+        Standings::Board(board) => board,
+    };
+    Ok(PluginHttpResponse {
+        status: 200,
+        body: Some(serde_json::json!({
+            "phase": standings.phase,
+            // Whether the board may still change: the contest runs, a
+            // submission is still being judged, or a frozen board awaits its
+            // reveal. The board polls while it does.
+            "live": standings.live,
+            "frozen": standings.frozen,
+            "revealed": standings.revealed,
+            // Organizer-only Reveal button - shown only while the board is actually
+            // frozen (window open, not yet revealed), so it can't disable the freeze early.
+            "can_reveal": standings.can_reveal,
+            // On an organizer's live board while contestants read a frozen
+            // one: when (epoch milliseconds) their board froze.
+            // On the contest's clock: a pause before the freeze moves it.
+            "contestants_frozen_since_ms": standings.contestants_frozen_since_ms,
+            "penalty_minutes": standings.penalty_minutes,
+            "problem_labels": standings.problem_labels,
+            // Whether `rows` holds every team, rather than only the viewer's
+            // own row (or nothing, for a viewer with none).
+            "full_board": standings.full_board,
+            // Per problem label: `{ solved, attempted }` team counts.
+            "problem_stats": standings.problem_stats,
+            // Whether this viewer may open a cell's tries (`tries_shown`).
+            "tries_shown": standings.tries_shown,
+            "rows": standings.entries,
+        })),
+        per_viewer: false,
+    })
+}
+
+/// One team's row of the board, as `/standings` serves it.
+#[cfg(target_arch = "wasm32")]
+#[derive(Serialize)]
+struct StandingsEntry {
+    rank: Option<usize>,
+    user_id: i32,
+    username: String,
+    display_name: String,
+    /// The people the team's account stands for, in roster order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    members: Vec<String>,
+    /// The school or organisation the team comes from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    organization: Option<String>,
+    /// The team's name where its full one does not fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    short_name: Option<String>,
+    /// The content hashes of the team's school logo and photo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    photo_hash: Option<String>,
+    solved: i32,
+    penalty: i32,
+    problems: HashMap<String, ProblemCell>,
+    /// The team is disqualified: shown, unranked, counted nowhere.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    disqualified: bool,
+    /// Why, for organizers only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disqualified_reason: Option<String>,
+}
+
+/// The board one viewer reads, before either route shapes it.
+#[cfg(target_arch = "wasm32")]
+enum Standings {
+    /// A signed-in viewer of a restricted board reads their own row with
+    /// their own request.
+    PerViewer,
+    /// The viewer sees no board.
+    Hidden(HiddenBoard),
+    Board(Board),
+}
+
+#[cfg(target_arch = "wasm32")]
+struct HiddenBoard {
+    phase: &'static str,
+    live: bool,
+    penalty_minutes: i32,
+    problem_labels: Vec<String>,
+    problems: Vec<contest::ContestProblem>,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Board {
+    phase: &'static str,
+    live: bool,
+    frozen: bool,
+    revealed: bool,
+    can_reveal: bool,
+    contestants_frozen_since_ms: Option<i64>,
+    /// Contest time (ms) the freeze opens at, while it is open or still to
+    /// come and not revealed.
+    holds_from_ms: Option<i64>,
+    penalty_minutes: i32,
+    problem_labels: Vec<String>,
+    problems: Vec<contest::ContestProblem>,
+    full_board: bool,
+    problem_stats: Option<HashMap<String, ProblemStat>>,
+    tries_shown: bool,
+    /// In board order.
+    entries: Vec<StandingsEntry>,
+}
+
+/// The board one viewer reads: the rows the freeze and the board's
+/// visibility leave them, ranked, in board order. Both `/standings` and the
+/// broadcast `/board` serve it.
+#[cfg(target_arch = "wasm32")]
+fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, ApiError> {
     let info = req.contest()?;
     let contest_id = info.id;
     let config = ContestConfig::load(host, contest_id)?;
@@ -1743,21 +2057,16 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         // A shared read names no viewer: a signed-in viewer's own row
         // needs their own request.
         StandingsRestriction::RestrictedAnonymous if req.is_signed_in() => {
-            return Ok(PluginHttpResponse::per_viewer());
+            return Ok(Standings::PerViewer);
         }
         StandingsRestriction::RestrictedAnonymous => {
-            return Ok(PluginHttpResponse {
-                status: 200,
-                body: Some(serde_json::json!({
-                    "phase": phase,
-                    "live": contest::results_may_change(host, contest_id, info.phase)?,
-                    "penalty_minutes": config.penalty_minutes,
-                    "problem_labels": problem_labels,
-                    "full_board": false,
-                    "rows": [],
-                })),
-                per_viewer: false,
-            });
+            return Ok(Standings::Hidden(HiddenBoard {
+                phase,
+                live: contest::results_may_change(host, contest_id, info.phase)?,
+                penalty_minutes: config.penalty_minutes,
+                problem_labels,
+                problems,
+            }));
         }
     };
 
@@ -1828,26 +2137,6 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
         restricted_user_id.is_some(),
     );
 
-    #[derive(Serialize)]
-    struct StandingsEntry {
-        rank: Option<usize>,
-        user_id: i32,
-        username: String,
-        display_name: String,
-        /// The people the team's account stands for, in roster order.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        members: Vec<String>,
-        solved: i32,
-        penalty: i32,
-        problems: HashMap<String, ProblemCell>,
-        /// The team is disqualified: shown, unranked, counted nowhere.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        disqualified: bool,
-        /// Why, for organizers only.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        disqualified_reason: Option<String>,
-    }
-
     // First solves: an empty map in the restricted view, so no balloons.
     let mut entries: Vec<StandingsEntry> = Vec::new();
     for participant in &participants {
@@ -1876,6 +2165,10 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             username: participant.identity.username.clone(),
             display_name: participant.identity.display_label().to_owned(),
             members: participant.members.clone(),
+            organization: participant.organization.clone(),
+            short_name: participant.short_name.clone(),
+            logo_hash: participant.logo_hash.clone(),
+            photo_hash: participant.photo_hash.clone(),
             solved: score.solved,
             penalty: score.penalty,
             problems: problem_cells,
@@ -1912,46 +2205,41 @@ fn handle_standings(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
             .then_with(|| a.username.cmp(&b.username))
     });
 
-    Ok(PluginHttpResponse {
-        status: 200,
-        body: Some(serde_json::json!({
-            "phase": phase,
-            // Whether the board may still change: the contest runs, a
-            // submission is still being judged, or a frozen board awaits its
-            // reveal. The board polls while it does.
-            "live": (frozen && !revealed)
-                || contest::results_may_change(host, contest_id, info.phase)?,
-            "frozen": frozen,
-            "revealed": revealed,
-            // Organizer-only Reveal button - shown only while the board is actually
-            // frozen (window open, not yet revealed), so it can't disable the freeze early.
-            "can_reveal": fview.can_reveal,
-            // On an organizer's live board while contestants read a frozen
-            // one: when (epoch milliseconds) their board froze.
-            // On the contest's clock: a pause before the freeze moves it.
-            "contestants_frozen_since_ms": fview.live_over_freeze.then(|| {
-                time.wall_ms(freeze_window_start_ms(freeze_minutes, freeze_duration))
-            }),
-            "penalty_minutes": config.penalty_minutes,
-            "problem_labels": problem_labels,
-            // Whether `rows` holds every team, rather than only the viewer's
-            // own row (or nothing, for a viewer with none).
-            "full_board": restricted_user_id.is_none(),
-            // Per problem label: `{ solved, attempted }` team counts.
-            "problem_stats": problem_stats,
-            // Whether this viewer may open a cell's tries (`tries_shown`).
-            "tries_shown": restricted_user_id.is_none()
-                && tries_shown(can_view_all, info.participant, publishes_results(host, info)?),
-            "rows": entries,
-        })),
-        per_viewer: false,
-    })
+    Ok(Standings::Board(Board {
+        phase,
+        live: (frozen && !revealed) || contest::results_may_change(host, contest_id, info.phase)?,
+        frozen,
+        revealed,
+        can_reveal: fview.can_reveal,
+        contestants_frozen_since_ms: fview
+            .live_over_freeze
+            .then(|| time.wall_ms(freeze_window_start_ms(freeze_minutes, freeze_duration))),
+        holds_from_ms: (freeze_minutes > 0 && !revealed)
+            .then(|| freeze_window_start_ms(freeze_minutes, freeze_duration)),
+        penalty_minutes: config.penalty_minutes,
+        problem_labels,
+        problems,
+        full_board: restricted_user_id.is_none(),
+        problem_stats,
+        tries_shown: restricted_user_id.is_none()
+            && tries_shown(
+                can_view_all,
+                info.participant,
+                publishes_results(host, info)?,
+            ),
+        entries,
+    }))
 }
 
 /// Whether the contest publishes its results now (`public_results` while it
-/// is active), as the host decides who may read a spectator route.
+/// is active), as the host decides who may read a spectator route. A caller
+/// with a broadcast key reads the contest as if it did: the organizers issued
+/// the key to put these results on air.
 #[cfg(target_arch = "wasm32")]
 fn publishes_results(host: &Host, info: &RouteContest) -> Result<bool, ApiError> {
+    if info.broadcast.is_some() {
+        return Ok(true);
+    }
     if !info.phase.is_active() {
         return Ok(false);
     }

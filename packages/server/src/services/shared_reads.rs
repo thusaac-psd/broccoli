@@ -80,6 +80,13 @@ pub const AGED_GRACE: Duration = Duration::from_secs(30);
 /// key. Past it the request is answered "busy, retry".
 pub const WAIT_CAP: Duration = Duration::from_secs(5);
 
+/// How soon after one computation of a broadcast answer began the next may
+/// begin, when a live event retired it ([`live_owner`]): a request in
+/// between waits for the end of this floor and reads the change then, so a
+/// burst of events costs a broadcast key a few computations a second, never
+/// one each.
+pub const LIVE_FLOOR: Duration = Duration::from_millis(250);
+
 /// What a shared read answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -213,9 +220,11 @@ struct Cached<A> {
 
 impl<A> Cached<A> {
     /// Whether it still shows what the plugin's config and writes left, aged
-    /// or not.
+    /// or not, as of a request that read the owners' epoch `epoch`: its
+    /// computation began after every forget that request saw. Epochs only
+    /// grow, so one of a computation that began later is as current.
     fn current(&self, generation: u64, epoch: u64) -> bool {
-        self.generation == generation && self.epoch == epoch
+        self.generation == generation && self.epoch >= epoch
     }
 
     /// Whether it is past even [`AGED_GRACE`]: never served again.
@@ -279,6 +288,17 @@ impl<A: Kept> SlotState<A> {
             .expect("a shared read slot is never poisoned")
             .as_ref()
             .is_none_or(|c| c.expired(now))
+    }
+
+    /// When the computation of its answer of generation `generation` began,
+    /// whatever the epoch.
+    fn began(&self, generation: u64) -> Option<Instant> {
+        self.answer
+            .lock()
+            .expect("a shared read slot is never poisoned")
+            .as_ref()
+            .filter(|c| c.generation == generation)
+            .map(|c| c.computed)
     }
 
     fn finished(&self) -> u64 {
@@ -418,18 +438,33 @@ impl<A: Kept> SharedReads<A> {
         let Some(generation) = generation else {
             return compute().await.map_err(Unserved::Failed);
         };
-        self.get_or_compute_keyed(
-            plugin,
+        // Only a broadcast key's reads are retired by live events: every
+        // other class keeps its one computation per `max_age`, whatever the
+        // rate of events, and a key's reads are few.
+        let live = request
+            .contest
+            .as_ref()
+            .filter(|c| c.broadcast.is_some())
+            .map(|c| live_owner(plugin, c.id));
+        let owners: Vec<&str> = std::iter::once(plugin).chain(live.as_deref()).collect();
+        let floor = if live.is_some() {
+            LIVE_FLOOR
+        } else {
+            Duration::ZERO
+        };
+        self.compute_keyed(
+            &owners,
             key(plugin, handler, request),
             max_age,
             generation,
             Aged::Served,
+            floor,
             compute,
         )
         .await
     }
 
-    /// The answer kept under `key`, owned by `owner` (whose
+    /// The answer kept under `key`, owned by each of `owners` (whose
     /// [`Self::forget`] retires it): the cached one while it is younger
     /// than `max_age` and from generation `generation`, else what `compute`
     /// answers, cached unless it is an error, with the same one computation
@@ -437,7 +472,7 @@ impl<A: Kept> SharedReads<A> {
     /// whether those callers are served the aged answer meanwhile.
     pub async fn get_or_compute_keyed<E: Failure, F>(
         &self,
-        owner: &str,
+        owners: &[&str],
         key: [u8; 32],
         max_age: Duration,
         generation: u64,
@@ -447,10 +482,50 @@ impl<A: Kept> SharedReads<A> {
     where
         F: AsyncFnOnce() -> Result<A, E>,
     {
+        self.compute_keyed(
+            owners,
+            key,
+            max_age,
+            generation,
+            aged,
+            Duration::ZERO,
+            compute,
+        )
+        .await
+    }
+
+    /// [`Self::get_or_compute_keyed`], with no computation beginning sooner
+    /// than `floor` after the one before it of the same generation: a
+    /// request that finds the answer retired sooner waits for the end of the
+    /// floor, then reads it as any other.
+    #[allow(clippy::too_many_arguments)]
+    async fn compute_keyed<E: Failure, F>(
+        &self,
+        owners: &[&str],
+        key: [u8; 32],
+        max_age: Duration,
+        generation: u64,
+        aged: Aged,
+        floor: Duration,
+        compute: F,
+    ) -> Result<A, Unserved<E>>
+    where
+        F: AsyncFnOnce() -> Result<A, E>,
+    {
         let slot = self.slot(key);
-        let epoch = self.write_epoch(owner);
+        // Every owner's count only grows, so their sum grows exactly when
+        // one of them is forgotten.
+        let epoch = owners.iter().map(|owner| self.write_epoch(owner)).sum();
         if let Some(fresh) = slot.held(generation, epoch, false) {
             return Ok(fresh);
+        }
+        if let Some(began) = slot.began(generation)
+            && began + floor > Instant::now()
+        {
+            tokio::time::sleep_until(began + floor).await;
+            if let Some(fresh) = slot.held(generation, epoch, false) {
+                return Ok(fresh);
+            }
         }
         let computing = match slot.computing.try_lock() {
             Ok(computing) => computing,
@@ -647,6 +722,37 @@ impl SharedReads<Answer> {
                     && matches!(c.answer, Answer::Shared { .. })
             })
             .map(|c| (c.answer.clone(), now.saturating_duration_since(c.computed)))
+    }
+}
+
+/// What a plugin's live event in contest `contest_id` retires
+/// ([`SharedReads::forget`]): the plugin's shared answers about that contest
+/// to a broadcast key, and nothing else of the plugin's (its answers to
+/// every other class of viewer, about other contests, its visibility
+/// answers). A plugin announces an event when what its pages show has
+/// changed, so an overlay that hears it reads the change at once, never a
+/// copy made before it, at most one computation per [`LIVE_FLOOR`]. Every
+/// replica hears every event ([`forget_on_live_signal`]).
+pub fn live_owner(plugin: &str, contest_id: i32) -> String {
+    format!("{plugin}#live:{contest_id}")
+}
+
+/// Forget the shared answers a live signal retires ([`live_owner`]):
+/// `<plugin>.<name>` in a contest retires the plugin's broadcast answers
+/// about that contest on this replica; a reset, after which events may have
+/// been missed, retires every answer. Called as each signal is read, before
+/// any stream is sent it ([`crate::services::live_events::LiveEvents::observe`]),
+/// so a page that hears an event never reads a copy made before it.
+pub fn forget_on_live_signal(reads: &SharedReads, signal: &crate::services::live_events::Signal) {
+    use crate::services::live_events::Signal;
+    match signal {
+        Signal::Event(delivered) => {
+            if let Some((plugin, _)) = delivered.event.topic.split_once('.') {
+                reads.forget(&live_owner(plugin, delivered.event.contest_id));
+            }
+        }
+        Signal::Reset => reads.clear(),
+        _ => {}
     }
 }
 
@@ -903,6 +1009,130 @@ mod tests {
         assert_eq!(read("plugin-b").await, b);
     }
 
+    fn in_contest(id: i32, broadcast: bool) -> PluginHttpRequest {
+        let mut request = full_request(None);
+        request.contest = Some(broccoli_server_sdk::types::RouteContest {
+            id,
+            contest_type: None,
+            is_public: true,
+            phase: broccoli_server_sdk::types::ContestPhase::Running,
+            participant: false,
+            broadcast: broadcast.then_some(broccoli_server_sdk::types::BroadcastScope::Overlay),
+        });
+        shared_request(&request, &[])
+    }
+
+    fn board_event(contest_id: i32) -> crate::services::live_events::Signal {
+        crate::services::live_events::Signal::Event(std::sync::Arc::new(
+            crate::services::live_events::Delivered {
+                id: crate::services::live_events::EntryId::parse("1-0").unwrap(),
+                event: crate::services::live_events::LiveEvent {
+                    topic: "plugin-a.board".into(),
+                    contest_id,
+                    audience: crate::services::live_events::Audience::Contest,
+                    subject: None,
+                },
+            },
+        ))
+    }
+
+    /// Reads of `reads` that answer how many computations ran before them.
+    fn counting(
+        reads: &SharedReads,
+        calls: &std::sync::Arc<AtomicUsize>,
+    ) -> impl Fn(&'static str, PluginHttpRequest) -> std::pin::Pin<Box<dyn Future<Output = Answer>>>
+    {
+        let (reads, calls) = (reads.clone(), calls.clone());
+        move |plugin, request| {
+            let (reads, calls) = (reads.clone(), calls.clone());
+            Box::pin(async move {
+                reads
+                    .get_or_compute::<(), _>(
+                        plugin,
+                        "h",
+                        &request,
+                        Duration::from_secs(60),
+                        Some(0),
+                        async || {
+                            Ok(Answer::shared(
+                                200,
+                                format!("{}", calls.fetch_add(1, Ordering::SeqCst)).into_bytes(),
+                            ))
+                        },
+                    )
+                    .await
+                    .unwrap()
+            })
+        }
+    }
+
+    /// A plugin's live event in a contest retires the plugin's answers about
+    /// that contest to a broadcast key, and none to another class of viewer
+    /// (they keep one computation per `max_age`), about another contest, or
+    /// of another plugin.
+    #[tokio::test]
+    async fn a_live_event_forgets_the_plugins_broadcast_answers_about_its_contest_alone() {
+        let reads: SharedReads = SharedReads::default();
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let read = counting(&reads, &calls);
+        let (air7, air8, page7) = (
+            in_contest(7, true),
+            in_contest(8, true),
+            in_contest(7, false),
+        );
+        let a7 = read("plugin-a", air7.clone()).await;
+        let a8 = read("plugin-a", air8.clone()).await;
+        let page = read("plugin-a", page7.clone()).await;
+        let b7 = read("plugin-b", air7.clone()).await;
+
+        forget_on_live_signal(&reads, &board_event(7));
+
+        assert_ne!(read("plugin-a", air7.clone()).await, a7);
+        assert_eq!(read("plugin-a", air8).await, a8);
+        assert_eq!(read("plugin-a", page7).await, page);
+        assert_eq!(read("plugin-b", air7).await, b7);
+    }
+
+    /// A burst of events costs a broadcast key one computation per
+    /// `LIVE_FLOOR`: a read in between waits for the floor's end and then
+    /// reads the change, never the copy from before the event.
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_of_events_recomputes_a_broadcast_answer_once_per_floor() {
+        let reads: SharedReads = SharedReads::default();
+        let calls = std::sync::Arc::new(AtomicUsize::new(0));
+        let read = counting(&reads, &calls);
+        let air = in_contest(7, true);
+        let first = read("plugin-a", air.clone()).await;
+        let began = tokio::time::Instant::now();
+        for _ in 0..10 {
+            forget_on_live_signal(&reads, &board_event(7));
+        }
+        let (one, two) = tokio::join!(read("plugin-a", air.clone()), read("plugin-a", air.clone()));
+        assert!(began.elapsed() >= LIVE_FLOOR, "{:?}", began.elapsed());
+        assert_ne!(one, first);
+        assert_eq!(one, two, "the reads in one floor share one computation");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// Events reach the shared answers before any stream: a page that hears
+    /// an event reads after its answers were retired.
+    #[tokio::test]
+    async fn an_event_retires_answers_before_any_stream_hears_it() {
+        let reads: SharedReads = SharedReads::default();
+        let live = crate::services::live_events::LiveEvents::disabled();
+        let observed = reads.clone();
+        live.observe(move |signal| forget_on_live_signal(&observed, signal));
+        let before = reads.write_epoch(&live_owner("plugin-a", 7));
+        let mut stream = live.subscribe();
+        let watched = reads.clone();
+        let hearing = tokio::spawn(async move {
+            let _ = stream.recv().await;
+            watched.write_epoch(&live_owner("plugin-a", 7))
+        });
+        live.deliver_for_tests(board_event(7));
+        assert_eq!(hearing.await.unwrap(), before + 1);
+    }
+
     /// While an answer that has only aged out is recomputed, every other
     /// request gets it as it was, at once; an answer a config change made
     /// out of date is never served so: requests wait for the new one.
@@ -975,7 +1205,7 @@ mod tests {
             tokio::spawn(async move {
                 reads
                     .get_or_compute_keyed::<(), _>(
-                        "owner",
+                        &["owner"],
                         [7; 32],
                         Duration::from_secs(2),
                         0,

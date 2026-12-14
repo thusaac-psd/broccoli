@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi } from './api';
+import { mockApi, openFilters } from './api';
 
 function message(id: number) {
   return {
@@ -60,6 +60,7 @@ test('the DLQ filters by error code, contest and problem by name, and retries ev
   });
 
   await page.goto('/admin/dlq');
+  await openFilters(page);
   await page.getByRole('button', { name: 'All error codes' }).click();
   await page.getByRole('menuitem', { name: 'PLUGIN_TRAP' }).click();
   // A contest is picked by its title, and a problem in it by its label.

@@ -1009,6 +1009,7 @@ impl E2eTestApp {
                 },
                 public_base_url: None,
                 frontend_dist: PathBuf::from("/srv/dist"),
+                downloads_dir: None,
                 trusted_proxies: vec![],
                 id: server_id.clone(),
                 dispatcher_lease_steal_enabled: false,
@@ -1161,6 +1162,12 @@ impl E2eTestApp {
         });
 
         let mut result_consumer_handle_opt = None;
+        {
+            let reads = state.shared_reads.clone();
+            state.live.observe(move |signal| {
+                server::services::shared_reads::forget_on_live_signal(&reads, signal)
+            });
+        }
         let mut claim_cancel_opt = None;
         let mut claim_handle_opt = None;
         let mut worker_handles = Vec::new();
@@ -1459,6 +1466,37 @@ impl E2eTestApp {
             .send()
             .await
             .expect("Failed to send POST request");
+        TestResponse::from_response(res).await
+    }
+
+    /// Gives `user_ids` of `contest_id` the team picture `bytes` as `kind`
+    /// (`logo` or `photo`), through `setTeamImages`.
+    pub async fn set_team_image(
+        &self,
+        contest_id: i32,
+        kind: &str,
+        user_ids: &[i32],
+        bytes: &[u8],
+        token: &str,
+    ) -> TestResponse {
+        let mut form = reqwest::multipart::Form::new().text("kind", kind.to_string());
+        for id in user_ids {
+            form = form.text("user_id", id.to_string());
+        }
+        form = form.part(
+            "file",
+            reqwest::multipart::Part::bytes(bytes.to_vec()).file_name("picture"),
+        );
+        let res = self
+            .client
+            .post(self.url(&format!(
+                "/api/v1/contests/{contest_id}/participants/images"
+            )))
+            .header("Authorization", format!("Bearer {token}"))
+            .multipart(form)
+            .send()
+            .await
+            .expect("Failed to send team picture upload");
         TestResponse::from_response(res).await
     }
 

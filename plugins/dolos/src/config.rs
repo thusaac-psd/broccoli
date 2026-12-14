@@ -11,7 +11,11 @@ pub const NAMESPACE: &str = "similarity";
 pub struct SimilarityConfig {
     /// Check every problem automatically once the contest ends.
     pub auto_check: bool,
-    /// Pairs at or above this similarity, in percent, are flagged for review.
+    /// Flag each problem's pairs from the similarity its own field of
+    /// programs rarely reaches by chance.
+    pub flag_per_problem: bool,
+    /// Pairs at or above this similarity, in percent, are flagged for review
+    /// where a problem has no threshold of its own.
     pub flag_threshold: u32,
     /// Minimum match shown in the reference review queue, in percent.
     pub reference_flag_threshold: u32,
@@ -38,9 +42,46 @@ pub fn load(host: &Host, contest_id: i32) -> Result<SimilarityConfig, SdkError> 
     }
 }
 
+/// A near-identical pair is flagged however alike a problem's programs are.
+pub const OWN_MAX: f64 = 0.9;
+
+/// How a contest flags pairs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flagging {
+    pub per_problem: bool,
+    /// The threshold of a problem that has none of its own, 0..=1.
+    pub fixed: f64,
+}
+
+impl Flagging {
+    /// The SQL for the similarity a run's pairs are flagged from, 0..=1,
+    /// given the alias of its `dolos_run` row. A run's own threshold is
+    /// never below the similarity it kept pairs from, and never above
+    /// [`OWN_MAX`].
+    pub fn sql(&self, run: &str) -> String {
+        let fixed = format!("{:.4}::float8", self.fixed);
+        if self.per_problem {
+            format!(
+                "CASE WHEN {run}.chance_at IS NULL THEN {fixed} \
+                 ELSE LEAST(GREATEST({run}.chance_at, COALESCE({run}.min_similarity, 0)), \
+                 {OWN_MAX:.2}) END"
+            )
+        } else {
+            fixed
+        }
+    }
+}
+
 impl SimilarityConfig {
     pub fn flag_fraction(&self) -> f64 {
         f64::from(self.flag_threshold.min(100)) / 100.0
+    }
+
+    pub fn flagging(&self) -> Flagging {
+        Flagging {
+            per_problem: self.flag_per_problem,
+            fixed: self.flag_fraction(),
+        }
     }
 
     pub fn engine_options(&self) -> crate::engine::Options {
@@ -75,5 +116,22 @@ mod tests {
         );
         assert_eq!(min_distinct_for_lines(0), 0);
         assert_eq!(min_distinct_for_lines(10), 15);
+    }
+
+    #[test]
+    fn a_run_without_its_own_threshold_is_flagged_at_the_fixed_one() {
+        let fixed = Flagging {
+            per_problem: false,
+            fixed: 0.65,
+        };
+        assert_eq!(fixed.sql("r"), "0.6500::float8");
+        let own = Flagging {
+            per_problem: true,
+            fixed: 0.65,
+        };
+        assert!(
+            own.sql("r")
+                .starts_with("CASE WHEN r.chance_at IS NULL THEN 0.6500::float8")
+        );
     }
 }

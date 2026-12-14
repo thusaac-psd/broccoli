@@ -83,12 +83,19 @@ pub struct Fingerprint {
     pub end: Point,
 }
 
-/// A matched region: one-based, inclusive line ranges on each side and its
-/// length in fingerprints.
+/// A matched region: one-based, inclusive line ranges on each side, the
+/// exact spans they cover, and its length in fingerprints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fragment {
     pub left: [u32; 2],
     pub right: [u32; 2],
+    /// `[start row, start column, end row, end column]`, zero-based, columns
+    /// in bytes, the end inclusive: where the first matched token starts and
+    /// where the last one ends. A program written on one line has every match
+    /// on line 1, so the review tells its matches apart, and maps them onto a
+    /// reformatted copy, by these.
+    pub left_span: [u32; 4],
+    pub right_span: [u32; 4],
     pub length: u32,
 }
 
@@ -177,7 +184,12 @@ pub fn fingerprints(tokens: &[Token], kgram: usize, window: usize) -> Vec<Finger
 
 impl Document {
     pub fn parse(user_id: i32, grammar: Grammar, source: &str, opts: &Options) -> Self {
-        let tokens = super::tokenize(grammar, source);
+        // A C or C++ program is compared with its own macros expanded, so a
+        // copy cannot hide behind `#define`. The expansion keeps every line.
+        let tokens = match grammar {
+            Grammar::Cpp => super::tokenize(grammar, &super::expand::expand_macros(source)),
+            _ => super::tokenize(grammar, source),
+        };
         Self {
             user_id,
             grammar,
@@ -198,9 +210,65 @@ pub struct Shared {
     pub length: u32,
 }
 
+/// How many of a problem's strongest pairs describe its field. A problem
+/// with fewer pairs has no tail to fit: its strongest pairs are all of them.
+pub const FIELD_PAIRS: usize = 200;
+
+/// The strongest similarity of each pair of contestants, bounded to the
+/// [`FIELD_PAIRS`] highest.
+#[derive(Default)]
+struct Field {
+    best: HashMap<(i32, i32), f64>,
+    /// No pair below this can be among the highest.
+    cut: f64,
+}
+
+impl Field {
+    fn offer(&mut self, a: i32, b: i32, similarity: f64) {
+        if similarity < self.cut {
+            return;
+        }
+        let best = self.best.entry((a.min(b), a.max(b))).or_insert(similarity);
+        *best = best.max(similarity);
+        if self.best.len() > FIELD_PAIRS * 4 {
+            let kept = self.highest();
+            self.cut = kept.last().copied().unwrap_or(0.0);
+            self.best.retain(|_, s| *s >= self.cut);
+        }
+    }
+
+    /// The highest scores, strongest first.
+    fn highest(&self) -> Vec<f64> {
+        let mut scores: Vec<f64> = self.best.values().copied().collect();
+        scores.sort_by(|a, b| b.total_cmp(a));
+        scores.truncate(FIELD_PAIRS);
+        scores
+    }
+}
+
+/// The similarity above which `expected` pairs of a problem are expected by
+/// chance, from its strongest pairs (`field`, strongest first). Unrelated
+/// programs for one problem look alike to a degree that depends on the
+/// problem, and the strongest of those scores fall off exponentially; the
+/// fall-off is taken from their median, which a few copied pairs at the top
+/// do not move. `None` when the pairs are too few, or too alike, to fit.
+pub fn chance_threshold(field: &[f64], expected: f64) -> Option<f64> {
+    if field.len() < FIELD_PAIRS {
+        return None;
+    }
+    let base = *field.last()?;
+    let median = field[field.len() / 2] - base;
+    let scale = median / std::f64::consts::LN_2;
+    (scale > 0.0).then(|| base + scale * (field.len() as f64 / expected).ln())
+}
+
 #[derive(Default)]
 pub struct Analysis {
     pub pairs: Vec<PairResult>,
+    /// The strongest similarity of each pair of contestants whose programs
+    /// are both long enough to compare, strongest first, at most
+    /// [`FIELD_PAIRS`]. Pairs below `min_similarity` are counted too.
+    pub field: Vec<f64>,
     pub shared: Vec<Shared>,
     /// Only contestant votes determine the masks for the reference pass.
     pub ignored: HashMap<String, HashSet<u64>>,
@@ -219,10 +287,18 @@ pub fn analyze(documents: &[Document], options: &Options) -> Analysis {
     // pairs pay for their fragments.
     let mut ignored = HashMap::new();
     let mut candidates: Vec<Candidate> = Vec::new();
+    let mut field = Field::default();
     for (grammar, members) in &groups {
         ignored.insert(
             grammar.as_str().to_owned(),
-            compare_group(members, documents, options, &mut candidates, &mut shared),
+            compare_group(
+                members,
+                documents,
+                options,
+                &mut candidates,
+                &mut shared,
+                &mut field,
+            ),
         );
     }
     strongest(&mut candidates, documents, options.max_pairs);
@@ -255,6 +331,7 @@ pub fn analyze(documents: &[Document], options: &Options) -> Analysis {
     shared.sort_by_key(|s| (s.document, s.first_line, s.last_line));
     Analysis {
         pairs: results,
+        field: field.highest(),
         shared,
         ignored,
     }
@@ -300,6 +377,7 @@ fn compare_group(
     options: &Options,
     out: &mut Vec<Candidate>,
     shared: &mut Vec<Shared>,
+    field: &mut Field,
 ) -> HashSet<u64> {
     if members.len() < 2 {
         return HashSet::new();
@@ -436,6 +514,13 @@ fn compare_group(
             let similarity = (cov.weight[0] / totals[b].1)
                 .max(cov.weight[1] / totals[a].1)
                 .min(1.0);
+            if !short[a] && !short[b] {
+                field.offer(
+                    documents[members[a]].user_id,
+                    documents[members[b]].user_id,
+                    similarity,
+                );
+            }
             if similarity < options.min_similarity
                 || ((short[a] || short[b])
                     && options
@@ -500,6 +585,8 @@ pub(crate) fn fragments(
             out.push(Fragment {
                 left: [left[ls].start.row + 1, left[le].end.row + 1],
                 right: [right[rs].start.row + 1, right[re].end.row + 1],
+                left_span: span(left[ls].start, left[le].end),
+                right_span: span(right[rs].start, right[re].end),
                 length: u32::try_from(le - ls + 1).unwrap_or(u32::MAX),
             });
             run_start = i;
@@ -522,12 +609,18 @@ pub(crate) fn fragments(
     kept
 }
 
+fn span(start: Point, end: Point) -> [u32; 4] {
+    [start.row, start.column, end.row, end.column]
+}
+
 impl Fragment {
-    /// Whether `other`'s lines lie within this fragment's on both sides.
+    /// Whether `other`'s spans lie within this fragment's on both sides.
     fn covers(&self, other: &Fragment) -> bool {
-        let within =
-            |outer: [u32; 2], inner: [u32; 2]| outer[0] <= inner[0] && inner[1] <= outer[1];
-        within(self.left, other.left) && within(self.right, other.right)
+        let within = |outer: [u32; 4], inner: [u32; 4]| {
+            (outer[0], outer[1]) <= (inner[0], inner[1])
+                && (inner[2], inner[3]) <= (outer[2], outer[3])
+        };
+        within(self.left_span, other.left_span) && within(self.right_span, other.right_span)
     }
 }
 
@@ -745,6 +838,45 @@ double mean_of(const std::vector<int> &xs) {
         // of that program.
         assert!(pasted.right_total > 2 * pasted.overlap, "{pasted:?}");
         assert!(pasted.similarity > 0.95, "similarity {}", pasted.similarity);
+    }
+
+    #[test]
+    fn the_chance_threshold_follows_the_fields_fall_off() {
+        // 200 scores falling off exponentially from 0.2 with scale 0.05.
+        let field: Vec<f64> = (0..200)
+            .map(|i| 0.2 + 0.05 * (200.0 / (f64::from(i) + 0.5)).ln())
+            .collect();
+        let one = chance_threshold(&field, 1.0).expect("200 pairs fit");
+        let base = field[199];
+        assert!((one - (base + 0.05 * 200f64.ln())).abs() < 0.01, "{one}");
+        // Expecting more chance pairs lowers it.
+        assert!(chance_threshold(&field, 3.0).unwrap() < one);
+
+        // Copied pairs at the top do not move it.
+        let mut copied = field.clone();
+        for score in copied.iter_mut().take(8) {
+            *score = 1.0;
+        }
+        assert_eq!(chance_threshold(&copied, 1.0), Some(one));
+
+        // Too few pairs, or pairs all alike, give no threshold.
+        assert_eq!(chance_threshold(&field[..199], 1.0), None);
+        assert_eq!(chance_threshold(&[1.0; 200], 1.0), None);
+    }
+
+    #[test]
+    fn the_field_holds_each_pair_of_contestants_once() {
+        let mut docs = vec![
+            doc(Grammar::Cpp, ORIGINAL),
+            doc(Grammar::Cpp, &format!("{OWN_CODE}{ORIGINAL}")),
+            doc(Grammar::Cpp, ORIGINAL),
+        ];
+        // Two versions by contestant 1 and one by contestant 2.
+        for (doc, user) in docs.iter_mut().zip([1, 1, 2]) {
+            doc.user_id = user;
+        }
+        let analysis = super::analyze(&docs, &Options::default());
+        assert_eq!(analysis.field, vec![1.0]);
     }
 
     #[test]
@@ -971,6 +1103,32 @@ double mean_of(const std::vector<int> &xs) {
             start: at,
             end: at,
         }
+    }
+
+    #[test]
+    fn matches_on_one_line_keep_their_own_spans() {
+        // A program written on one line: every match sits on line 1, and
+        // the spans are what tell two of them apart.
+        let at = |column: u32| Point { row: 0, column };
+        let print = |hash: u64, column: u32| Fingerprint {
+            hash,
+            start: at(column),
+            end: at(column + 5),
+        };
+        let left = vec![print(1, 0), print(2, 10), print(9, 40), print(5, 60)];
+        let right = vec![print(5, 0), print(1, 30), print(2, 40)];
+
+        let found = fragments(&left, &right, &HashSet::new());
+        let spans: Vec<_> = found.iter().map(|f| (f.left_span, f.right_span)).collect();
+        assert_eq!(
+            spans,
+            vec![
+                ([0, 0, 0, 15], [0, 30, 0, 45]),
+                ([0, 60, 0, 65], [0, 0, 0, 5]),
+            ],
+            "{found:?}"
+        );
+        assert!(found.iter().all(|f| f.left == [1, 1] && f.right == [1, 1]));
     }
 
     #[test]

@@ -43,6 +43,14 @@ title = "Compile Flags"
 default = ["-O2"]
 items = { type = "string" }
 
+[config.compilation.properties.cpp.properties.pragmas]
+type = "string"
+title = "Pragmas"
+description = "What submissions may not use. NOI rules forbid setting compile options in the source, so by default every #pragma but #pragma once is a compile error, and so are the optimize, target and target_clones attributes."
+enum = ["all", "optimize", "off"]
+enum_titles = ["Refuse every pragma", "Refuse only optimization pragmas", "Allow"]
+default = "all"
+
 [config.compilation.properties.c]
 type = "object"
 title = "C"
@@ -57,6 +65,14 @@ type = "array"
 title = "Compile Flags"
 default = ["-O2", "-std=c17"]
 items = { type = "string" }
+
+[config.compilation.properties.c.properties.pragmas]
+type = "string"
+title = "Pragmas"
+description = "What submissions may not use. NOI rules forbid setting compile options in the source, so by default every #pragma but #pragma once is a compile error, and so are the optimize, target and target_clones attributes."
+enum = ["all", "optimize", "off"]
+enum_titles = ["Refuse every pragma", "Refuse only optimization pragmas", "Allow"]
+default = "all"
 
 [config.compilation.properties.python3]
 type = "object"

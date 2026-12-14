@@ -336,6 +336,22 @@ fn additional_file_routes() -> OpenApiRouter<AppState> {
     read_delete.merge(upload)
 }
 
+fn broadcast_key_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(
+            handlers::contest::list_broadcast_keys,
+            handlers::contest::create_broadcast_key,
+        ))
+        .routes(routes!(handlers::contest::revoke_broadcast_key))
+}
+
+fn broadcast_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::contest::report_broadcast_heartbeat))
+        .routes(routes!(handlers::contest::list_broadcast_sources))
+        .routes(routes!(handlers::contest::forget_broadcast_source))
+}
+
 fn contest_attachment_routes() -> OpenApiRouter<AppState> {
     let read_delete = OpenApiRouter::new()
         .routes(routes!(handlers::contest::list_contest_attachments))
@@ -365,11 +381,13 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
         .routes(routes!(handlers::contest::spectate_contest))
+        .routes(routes!(handlers::contest::get_team_image))
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))
         .routes(routes!(handlers::live::stream_contest_events))
         .routes(routes!(handlers::readiness::get_contest_readiness))
+        .routes(routes!(handlers::contest::get_contest_report))
         .routes(routes!(
             handlers::warm::prewarm_contest,
             handlers::warm::prewarm_status,
@@ -379,6 +397,8 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             contest_problem_routes(submission_max_size),
         )
         .nest("/{id}/attachments", contest_attachment_routes())
+        .nest("/{id}/broadcast-keys", broadcast_key_routes())
+        .nest("/{id}/broadcast", broadcast_routes())
         .nest("/{id}/participants", contest_participant_routes())
         .nest("/{id}/activity", contest_activity_routes())
         .nest("/{id}/submissions", contest_submission_routes())
@@ -401,6 +421,7 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::clarification::set_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
         .routes(routes!(handlers::clarification::claim_clarification))
+        .routes(routes!(handlers::clarification::pin_clarification))
         .routes(routes!(handlers::clarification::answer_clarifications))
         .routes(routes!(
             handlers::clarification::list_clarification_templates,
@@ -495,9 +516,16 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::list_disqualifications))
         .routes(routes!(handlers::contest::set_participant_seat))
         .routes(routes!(handlers::contest::set_participant_members))
+        .routes(routes!(handlers::contest::set_participant_profile))
         .routes(routes!(handlers::contest::run_participant_batch))
         .routes(routes!(handlers::contest::list_participant_batches))
         .routes(routes!(handlers::contest::undo_participant_batch))
+        .routes(routes!(handlers::contest::clear_team_image))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(handlers::contest::set_team_images))
+                .body_limit(handlers::contest::team_image_upload_body_limit()),
+        )
 }
 
 fn submission_routes() -> OpenApiRouter<AppState> {

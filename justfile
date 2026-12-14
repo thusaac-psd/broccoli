@@ -46,13 +46,9 @@ test-plugin-e2e plugin: build-plugins
 
 # Run the isolate suites as the sandbox CI job does (needs isolate and cgroup v2)
 test-sandbox: build-plugins
-    cargo build -p broccoli-compare
+    cargo build -p broccoli-compare -p broccoli-source-guard
     cargo test -p worker --test worker_isolate_sandbox -- --ignored --test-threads=1
     E2E_SANDBOX_BACKEND=isolate cargo test --workspace --exclude stress-test --test e2e -- --ignored --test-threads=1
-
-# Run server tests that require opt-in bundled-stress-test feature
-test-server-bundled-downloads:
-    cargo test -p server --features bundled-stress-test routes::downloads
 
 # Run stress-test harness tests explicitly
 test-stress:
@@ -61,7 +57,7 @@ test-stress:
 # Run clippy on all workspace crates, as CI does
 clippy:
     cargo clippy --workspace --all-targets --locked -- -D warnings
-    cargo clippy -p server -p worker -p broccoli-compare -p broccoli-contestant-cli -p broccoli-dev-cli --locked -- -D warnings
+    cargo clippy -p server -p worker -p broccoli-compare -p broccoli-source-guard -p broccoli-contestant-cli -p broccoli-dev-cli --locked -- -D warnings
 
 # Run clippy on every plugin crate and on the server SDK's guest surface
 clippy-plugins:
@@ -73,10 +69,10 @@ server:
     cargo run -p server
 
 # Run the worker
-# The comparator standard checkers mount builds beside the worker, where the
-# worker finds it without a [worker.tools] dir.
+# The platform tools judging mounts build beside the worker, where the worker
+# finds them without a [worker.tools] dir.
 worker:
-    cargo build -p broccoli-compare
+    cargo build -p broccoli-compare -p broccoli-source-guard
     cargo run -p worker
 
 # Install all JS dependencies

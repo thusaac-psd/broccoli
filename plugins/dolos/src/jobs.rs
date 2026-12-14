@@ -279,6 +279,8 @@ fn oriented(pair: &engine::PairResult, subs: &[SubmissionRow], grammar: Grammar)
                 .map(|f| engine::Fragment {
                     left: f.right,
                     right: f.left,
+                    left_span: f.right_span,
+                    right_span: f.left_span,
                     length: f.length,
                 })
                 .collect(),
@@ -334,11 +336,16 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
         }
     }
 
+    // A problem's pairs are flagged from the similarity one unrelated pair
+    // is expected to reach.
+    const CHANCE_PAIRS: f64 = 1.0;
     let engine::analyze::Analysis {
         pairs,
+        field,
         shared,
         ignored,
     } = engine::analyze(&documents, &opts);
+    let chance_at = engine::analyze::chance_threshold(&field, CHANCE_PAIRS);
     let examples: Vec<_> = shared
         .into_iter()
         .map(|s| Sample {
@@ -388,7 +395,7 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
     let finished = tx.execute_with_args(
         "UPDATE dolos_run SET status = 'done', finished_at = NOW(), submissions = $1,
            pairs = $2, ignored = $3::jsonb, min_distinct = $4, min_similarity = $5,
-           last_submission = $6
+           last_submission = $6, chance_at = $8::float8
          WHERE id = $7 AND status = 'running'",
         &[
             serde_json::json!(contestants),
@@ -398,6 +405,7 @@ fn analyse_run(host: &Host, run: &ClaimedRun) -> Result<(), SdkError> {
             serde_json::json!(opts.min_similarity),
             serde_json::json!(attempts.first().map_or(0, |row| row.last_submission)),
             serde_json::json!(run.id),
+            serde_json::json!(chance_at),
         ],
     )?;
     if finished == 0 {
@@ -538,6 +546,8 @@ mod tests {
             fragments: vec![engine::Fragment {
                 left: [1, 2],
                 right: [5, 6],
+                left_span: [0, 0, 1, 3],
+                right_span: [4, 2, 5, 9],
                 length: 4,
             }],
         };
@@ -547,5 +557,7 @@ mod tests {
         assert_eq!((row.left_total, row.right_total), (30, 20));
         assert_eq!(row.fragments[0].left, [5, 6]);
         assert_eq!(row.fragments[0].right, [1, 2]);
+        assert_eq!(row.fragments[0].left_span, [4, 2, 5, 9]);
+        assert_eq!(row.fragments[0].right_span, [0, 0, 1, 3]);
     }
 }

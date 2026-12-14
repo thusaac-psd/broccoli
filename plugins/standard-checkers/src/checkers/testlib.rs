@@ -223,7 +223,7 @@ pub(crate) fn build_compile_checker_step(
             key_inputs: compile.cache_inputs.clone(),
             outputs: cache_outputs,
         }),
-        mounts: vec![],
+        mounts: compile.mounts.clone(),
         start_failure: (!compile.start_failure.is_empty()).then(|| compile.start_failure.clone()),
     })
 }
@@ -279,6 +279,7 @@ pub(crate) fn resolve_testlib_compile(
                 "compiler": checker_compiler.compiler,
                 "flags": checker_compiler.flags,
             })),
+            trusted: true,
         })
         .map_err(|e| format!("Failed to resolve checker language: {e}"))?;
 
@@ -433,6 +434,7 @@ mod tests {
                 resource_limits: None,
                 min_process_limit: None,
                 start_failure: Default::default(),
+                mounts: vec![],
             }),
             run: RunSpec {
                 command: vec!["./checker".to_string()],

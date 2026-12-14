@@ -5,7 +5,7 @@ use broccoli_server_sdk::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::handlers::{match_query, ok, pair_query, parse_body};
+use crate::handlers::{match_query, ok, parse_body};
 use crate::references::{MATCH_COLS, MATCH_JOINS, MATCH_ORDER, MATCH_REVIEW, match_where};
 use crate::refusal::Refusal;
 use crate::store::{PAIR_COLS, PAIR_JOINS, REVIEW_JOIN, pair_order, pair_where};
@@ -49,10 +49,13 @@ pub fn create(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse
     let mut p = Params::new();
     let (columns, from, filters, order, key, threshold) = match kind {
         Kind::Pairs => {
-            let q = pair_query(req)?;
+            let q = crate::handlers::flagged_pair_query(req, &config)?;
             (
                 format!(
-                    "{PAIR_COLS}, pr.run_id, ls.language AS left_language, rs.language AS right_language"
+                    "{PAIR_COLS}, pr.run_id, ls.language AS left_language, \
+                     rs.language AS right_language, \
+                     (SELECT {} FROM dolos_run run WHERE run.id = pr.run_id) AS flag_at",
+                    config.flagging().sql("run")
                 ),
                 format!(
                     "dolos_pair pr {PAIR_JOINS} {REVIEW_JOIN}

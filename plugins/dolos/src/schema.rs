@@ -24,6 +24,9 @@ const STATEMENTS: &[&str] = &[
         ignored       JSONB,
         min_distinct  INTEGER,
         min_similarity DOUBLE PRECISION,
+        -- The similarity one pair of the problem is expected to reach by
+        -- chance; NULL when its pairs are too few to tell.
+        chance_at     DOUBLE PRECISION,
         error         TEXT,
         created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         started_at    TIMESTAMPTZ,
@@ -41,7 +44,8 @@ const STATEMENTS: &[&str] = &[
     // reference pass.
     "ALTER TABLE dolos_run ADD COLUMN IF NOT EXISTS last_submission INTEGER, \
        ADD COLUMN IF NOT EXISTS ignored JSONB, ADD COLUMN IF NOT EXISTS min_distinct INTEGER, \
-       ADD COLUMN IF NOT EXISTS min_similarity DOUBLE PRECISION",
+       ADD COLUMN IF NOT EXISTS min_similarity DOUBLE PRECISION, \
+       ADD COLUMN IF NOT EXISTS chance_at DOUBLE PRECISION",
     // One reported pair. `left_user < right_user`, so a pair of contestants
     // keys its review the same way in every run.
     r#"
@@ -66,6 +70,11 @@ const STATEMENTS: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS dolos_pair_run_idx ON dolos_pair (run_id, similarity DESC)",
     "CREATE INDEX IF NOT EXISTS dolos_pair_users_idx \
      ON dolos_pair (contest_id, left_user, right_user)",
+    // A timeline looks up the pairs that hold its submissions.
+    "CREATE INDEX IF NOT EXISTS dolos_pair_left_submission_idx \
+     ON dolos_pair (run_id, left_submission)",
+    "CREATE INDEX IF NOT EXISTS dolos_pair_right_submission_idx \
+     ON dolos_pair (run_id, right_submission)",
     // A reviewer's decision on a pair of contestants for a problem. It
     // outlives runs, so a re-check keeps what was decided.
     r#"

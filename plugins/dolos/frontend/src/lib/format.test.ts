@@ -4,11 +4,14 @@ import { test } from 'node:test';
 import type { Fragment } from '../types.ts';
 import {
   elapsedTime,
+  flagThreshold,
   foldLines,
+  fragmentsInView,
   lineFragments,
   orderedFragments,
   percent,
   sourceLines,
+  spanOffsets,
   tone,
 } from './format.ts';
 import { keys } from './keys.ts';
@@ -35,6 +38,20 @@ test('tone reads the flag threshold', () => {
   assert.equal(tone(0.5, 75), 'low');
   // A threshold above 90 makes everything it flags high.
   assert.equal(tone(0.96, 95), 'high');
+});
+
+test('a checked problem is flagged from its own threshold', () => {
+  const overview = {
+    flag_threshold: 65,
+    problems: [
+      { problem_id: 1, flag_at: 0.53 },
+      { problem_id: 2, flag_at: null },
+    ],
+  };
+  assert.equal(flagThreshold(overview, 1), 53);
+  // Not checked yet, or not a problem of the contest: the fixed threshold.
+  assert.equal(flagThreshold(overview, 2), 65);
+  assert.equal(flagThreshold(overview, undefined), 65);
 });
 
 test('the longest fragment owns lines where fragments overlap', () => {
@@ -75,6 +92,10 @@ test('the pair query carries only the filters set', () => {
   assert.equal(
     pairQueryString({}, { page: 1, per_page: 10, search: '  ' }),
     'page=1&per_page=10',
+  );
+  assert.equal(
+    pairQueryString({ flagged: true, problemId: 4 }, {}),
+    'problem_id=4&flagged=true',
   );
 });
 
@@ -120,4 +141,30 @@ test('the newline that ends a file does not add an empty last line', () => {
 
 test('elapsed time includes seconds and does not wrap after a day', () => {
   assert.equal(elapsedTime(93601999), '+26:00:01');
+});
+
+test('a span finds its code by byte column, past multi-byte characters', () => {
+  const source = 'int x;\n/*é*/int y;int z;\n';
+  // `int z` starts at byte 12 of row 1: "/*é*/" is 6 bytes, "int y;" 6 more.
+  const [from, to] = spanOffsets(source, [2, 2], [1, 12, 1, 16]);
+  assert.equal(source.slice(from, to + 1), 'int z');
+  assert.deepEqual(spanOffsets(source, [2, 2], undefined), [7, 24]);
+});
+
+test('fragments move to the lines a view shows them on', () => {
+  const source = 'int a;int b;int c;';
+  const shown = (lines: [number, number] | null) => ({
+    source,
+    lines: () => lines,
+  });
+  const f: Fragment = {
+    left: [1, 1],
+    right: [1, 1],
+    left_span: [0, 6, 0, 11],
+    right_span: [0, 0, 0, 0],
+    length: 3,
+  };
+  const [moved] = fragmentsInView([f], shown([2, 3]), shown(null));
+  assert.deepEqual(moved.left, [2, 3]);
+  assert.deepEqual(moved.right, [1, 1]);
 });

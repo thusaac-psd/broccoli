@@ -314,6 +314,12 @@ pub async fn list_submissions(
                 .eq(status.to_string()),
         );
     }
+    if let Some(verdict) = query.verdict.as_ref() {
+        base_select = base_select.filter(
+            crate::services::submission_feedback::public_verdict(sees_withheld)
+                .eq(verdict.as_str()),
+        );
+    }
     if let Some(text) = query.q.as_deref().and_then(text_match) {
         base_select = base_select.filter(text);
     }
@@ -1005,6 +1011,12 @@ pub async fn list_contest_submissions(
         base_select = base_select.filter(
             crate::services::submission_feedback::public_status(sees_withheld)
                 .eq(status.to_string()),
+        );
+    }
+    if let Some(verdict) = query.verdict.as_ref() {
+        base_select = base_select.filter(
+            crate::services::submission_feedback::public_verdict(sees_withheld)
+                .eq(verdict.as_str()),
         );
     }
     if let Some(text) = query.q.as_deref().and_then(text_match) {

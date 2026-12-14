@@ -1,6 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button } from '@broccoli/web-sdk/ui';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Pager } from '@broccoli/web-sdk/ui';
 
 /**
  * The page switch under a list pane: which rows are showing out of how
@@ -21,45 +20,19 @@ export function ListPager({
   const pages = Math.ceil(total / pageSize);
   if (pages <= 1) return null;
   return (
-    <nav
-      aria-label={t('list.pagination')}
-      className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5"
-    >
-      <span
-        className="text-xs tabular-nums text-muted-foreground"
-        aria-live="polite"
-      >
-        {t('list.range', {
-          start: page * pageSize + 1,
-          end: Math.min((page + 1) * pageSize, total),
-          total,
-        })}
-      </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="ml-auto h-7 w-7 p-0"
-        aria-label={t('list.previous')}
-        disabled={page === 0}
-        onClick={() => onPageChange(page - 1)}
-      >
-        <ChevronLeft className="h-4 w-4" />
-      </Button>
-      <span className="text-xs tabular-nums text-muted-foreground">
-        {page + 1} / {pages}
-      </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 w-7 p-0"
-        aria-label={t('list.next')}
-        disabled={page >= pages - 1}
-        onClick={() => onPageChange(page + 1)}
-      >
-        <ChevronRight className="h-4 w-4" />
-      </Button>
-    </nav>
+    <Pager
+      className="shrink-0 border-t"
+      summary={t('list.range', {
+        start: page * pageSize + 1,
+        end: Math.min((page + 1) * pageSize, total),
+        total,
+      })}
+      page={page + 1}
+      pageCount={pages}
+      canPrevious={page > 0}
+      canNext={page < pages - 1}
+      onPrevious={() => onPageChange(page - 1)}
+      onNext={() => onPageChange(page + 1)}
+    />
   );
 }

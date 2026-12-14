@@ -22,7 +22,7 @@ import {
 import { useCallback, useMemo, useState } from 'react';
 
 import { keys, useSimilarityApi } from '../api';
-import { personName } from '../lib/format';
+import { flagThreshold, personName } from '../lib/format';
 import type { PageParams } from '../lib/query';
 import { settled } from '../lib/settle';
 import { useResultTable } from '../lib/useResultTable';
@@ -206,7 +206,7 @@ export function PairsTable({
         cell: ({ row }) => (
           <SimilarityBar
             similarity={row.original.similarity}
-            flagThreshold={overview.flag_threshold}
+            flagThreshold={flagThreshold(overview, row.original.problem_id)}
           />
         ),
       },
@@ -249,7 +249,7 @@ export function PairsTable({
         ),
       },
     ],
-    [overview.flag_threshold, selected, t, toggle],
+    [overview, selected, t, toggle],
   );
 
   const problemOptions = [
@@ -265,14 +265,15 @@ export function PairsTable({
     { value: 'confirmed', label: t('dolos.review.confirmed') },
     { value: 'dismissed', label: t('dolos.review.dismissed') },
   ];
-  const flag = overview.flag_threshold;
   const similarityOptions = [
     {
-      value: String(flag),
-      label: t('dolos.filter.flagged', { percent: flag }),
+      value: 'flagged',
+      label: overview.flag_per_problem
+        ? t('dolos.filter.flaggedOwn')
+        : t('dolos.filter.flagged', { percent: overview.flag_threshold }),
     },
     ...[90, 50]
-      .filter((p) => p !== flag)
+      .filter((p) => overview.flag_per_problem || p !== overview.flag_threshold)
       .map((p) => ({
         value: String(p),
         label: t('dolos.filter.atLeast', { percent: p }),
@@ -292,14 +293,12 @@ export function PairsTable({
   const active =
     filters.problemId != null ||
     filters.review !== 'unreviewed' ||
-    filters.minSimilarity !== flag ||
+    !filters.flagged ||
     filters.userId != null ||
     filters.withUserId != null;
 
   const toolbar = (
-    // On a phone the filters wrap onto their own rows, so search keeps its
-    // width.
-    <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+    <>
       <FilterDropdown
         icon={<ListChecks className="h-4 w-4" />}
         value={filters.problemId == null ? 'all' : String(filters.problemId)}
@@ -327,36 +326,43 @@ export function PairsTable({
       <FilterDropdown
         icon={<Gauge className="h-4 w-4" />}
         value={
-          filters.minSimilarity == null ? 'all' : String(filters.minSimilarity)
+          filters.flagged
+            ? 'flagged'
+            : filters.minSimilarity == null
+              ? 'all'
+              : String(filters.minSimilarity)
         }
         options={similarityOptions}
         onChange={(v) =>
           setFilter({
             ...filters,
-            minSimilarity: v === 'all' ? undefined : Number(v),
+            flagged: v === 'flagged',
+            minSimilarity:
+              v === 'all' || v === 'flagged' ? undefined : Number(v),
           })
         }
         className="w-auto"
-      />
-      <ExportCsv
-        contestId={contestId}
-        kind="pairs"
-        query={table.query}
-        selected={selected}
       />
       {active && (
         <Button
           variant="ghost"
           size="sm"
-          className="h-9 text-xs"
-          onClick={() =>
-            setFilter({ minSimilarity: flag, review: 'unreviewed' })
-          }
+          className="h-8 text-xs"
+          onClick={() => setFilter({ flagged: true, review: 'unreviewed' })}
         >
           {t('dolos.filter.reset')}
         </Button>
       )}
-    </div>
+    </>
+  );
+
+  const exportButton = (
+    <ExportCsv
+      contestId={contestId}
+      kind="pairs"
+      query={table.query}
+      selected={selected}
+    />
   );
 
   const openIndex = rows.findIndex((r) => r.id === openPair);
@@ -406,12 +412,16 @@ export function PairsTable({
         defaultPerPage={PER_PAGE}
         emptyMessage={t('dolos.pairs.empty')}
         toolbar={toolbar}
+        actions={exportButton}
       />
 
       <CompareDialog
         contestId={contestId}
         pairId={openPair}
-        flagThreshold={overview.flag_threshold}
+        flagThreshold={flagThreshold(
+          overview,
+          rows.find((r) => r.id === openPair)?.problem_id,
+        )}
         onClose={() => setOpenPair(null)}
         onPrev={
           openIndex > 0 ? () => setOpenPair(rows[openIndex - 1].id) : undefined

@@ -72,6 +72,7 @@
 'icpc.apiError.REVEAL_BEFORE_END' = 'The board can be revealed only after the contest ends.'
 'icpc.apiError.NO_FREEZE_TO_REVEAL' = 'This contest has no scoreboard freeze to reveal.'
 'icpc.apiError.TRIES_HIDDEN' = 'A team’s tries are shown to organizers and on the public ranklist only.'
+'icpc.apiError.RUNS_HIDDEN' = 'The run feed is shown to organizers and on the public ranklist only.'
 'icpc.apiError.NOT_ON_BOARD' = 'That team or problem is not on this board.'
 'icpc.apiError.INVALID_PATH_PARAMETER' = 'This link is not valid.'
 'icpc.apiError.SIGN_IN_REQUIRED' = 'Sign in to do this.'

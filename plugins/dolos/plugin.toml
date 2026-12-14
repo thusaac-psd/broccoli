@@ -48,6 +48,14 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_get_pair"
 
+# What the results say about the submissions on a timeline page.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/dolos/contests/{contest_id}/submission-links"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_submission_links"
+
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/dolos/contests/{contest_id}/clusters"
@@ -181,10 +189,16 @@ title = "Check after the contest ends"
 description = "Checks every problem once the contest ends."
 default = true
 
+[config.similarity.properties.flag_per_problem]
+type = "boolean"
+title = "Set the flag threshold per problem"
+description = "Flags the pairs that stand out from a problem's own field: the similarity unrelated programs for that problem reach about once by chance. It is never above 90%. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold."
+default = true
+
 [config.similarity.properties.flag_threshold]
 type = "integer"
-title = "Flag at"
-description = "Pairs at or above this similarity are flagged."
+title = "Fixed flag threshold"
+description = "Pairs at or above this similarity are flagged where a problem has no threshold of its own."
 default = 65
 min = 1
 max = 100
@@ -246,6 +260,7 @@ SimilarityAction = "SimilarityAction"
 SimilarityPage = "SimilarityPage"
 SimilarityIntegritySection = "SimilarityIntegritySection"
 SimilarityContestantPanel = "SimilarityContestantPanel"
+SimilaritySubmissionLinks = "SimilaritySubmissionLinks"
 
 # A page for running the contest, in its sidebar's Staff section.
 [[web.slots]]
@@ -272,6 +287,13 @@ permission = "contest:manage"
 name = "contest.integrity.contestant"
 position = "append"
 component = "SimilarityContestantPanel"
+permission = "contest:manage"
+
+# Under each submission on that timeline: the programs it resembles.
+[[web.slots]]
+name = "contest.integrity.submission"
+position = "append"
+component = "SimilaritySubmissionLinks"
 permission = "contest:manage"
 
 [[web.routes]]

@@ -99,7 +99,7 @@ function ConfirmDialog({
         if (!next && !submitting) onClose();
       }}
     >
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" fullScreenOnPhone={false}>
         <DialogHeader>
           <DialogTitle>{options.title}</DialogTitle>
           {options.description && (

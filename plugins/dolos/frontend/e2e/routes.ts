@@ -47,6 +47,50 @@ int main()
 }
 ${LONG_TAIL}`;
 
+// A pair written to defeat a reader: each program on one line, one behind
+// macros. Only the formatted views make them readable side by side.
+const SOURCE_PACKED = [
+  '#include<bits/stdc++.h>',
+  '#define F(i,a,b) for(int i=(a);i<(b);++i)',
+  '#define pb push_back',
+  'using namespace std;int n,m;vector<pair<int,int>>g[100005];long long d[100005];int main(){cin>>n>>m;F(i,0,m){int u,v,w;cin>>u>>v>>w;g[u].pb({v,w});g[v].pb({u,w});}F(i,1,n+1)d[i]=LLONG_MAX;d[1]=0;priority_queue<pair<long long,int>,vector<pair<long long,int>>,greater<>>q;q.push({0,1});while(!q.empty()){auto[du,u]=q.top();q.pop();if(du>d[u])continue;for(auto[v,w]:g[u])if(d[u]+w<d[v]){d[v]=d[u]+w;q.push({d[v],v});}}F(i,1,n+1)cout<<d[i]<<" \\n"[i==n];}',
+].join('\n');
+
+const SOURCE_ONE_LINE =
+  '#include<bits/stdc++.h>\nusing namespace std;int N,M;vector<pair<int,int>>adj[100005];long long dist[100005];int main(){cin>>N>>M;for(int e=0;e<M;e++){int a,b,c;cin>>a>>b>>c;adj[a].push_back({b,c});adj[b].push_back({a,c});}for(int i=1;i<=N;i++)dist[i]=LLONG_MAX;dist[1]=0;priority_queue<pair<long long,int>,vector<pair<long long,int>>,greater<>>pq;pq.push({0,1});while(!pq.empty()){auto[du,u]=pq.top();pq.pop();if(du>dist[u])continue;for(auto[v,w]:adj[u])if(dist[u]+w<dist[v]){dist[v]=dist[u]+w;pq.push({dist[v],v});}}for(int i=1;i<=N;i++)cout<<dist[i]<<" \\n"[i==N];}';
+
+/** The span of `from..=to` (both inclusive text) in `source`, as the engine reports it. */
+function span(
+  source: string,
+  from: string,
+  to: string,
+): [number, number, number, number] {
+  const at = (offset: number): [number, number] => {
+    const before = source.slice(0, offset).split('\n');
+    return [before.length - 1, before[before.length - 1].length];
+  };
+  const start = source.indexOf(from);
+  const end = source.indexOf(to, start) + to.length - 1;
+  return [...at(start), ...at(end)];
+}
+
+const PACKED_FRAGMENTS = [
+  {
+    left: [4, 4],
+    right: [2, 2],
+    left_span: span(SOURCE_PACKED, 'priority_queue', 'v});}}'),
+    right_span: span(SOURCE_ONE_LINE, 'priority_queue', 'v});}}'),
+    length: 30,
+  },
+  {
+    left: [4, 4],
+    right: [2, 2],
+    left_span: span(SOURCE_PACKED, '{int u,v,w;', 'u,w});}'),
+    right_span: span(SOURCE_ONE_LINE, '{int a,b,c;', 'a,c});}'),
+    length: 12,
+  },
+];
+
 const SOURCE_LONG = Array.from(
   { length: 70 },
   (_, i) => `int step${i + 1} = ${i + 1};`,
@@ -234,6 +278,8 @@ export const OVERVIEW = {
       run_finished_at: HOUR_AGO,
       submissions: 148,
       pairs: 37,
+      flag_at: 0.75,
+      flag_own: false,
       flagged: 3,
       flagged_unreviewed: 2,
       confirmed: 0,
@@ -258,6 +304,8 @@ export const OVERVIEW = {
       run_finished_at: HOUR_AGO,
       submissions: 96,
       pairs: 12,
+      flag_at: 0.75,
+      flag_own: false,
       flagged: 1,
       flagged_unreviewed: 0,
       confirmed: 1,
@@ -282,6 +330,8 @@ export const OVERVIEW = {
       run_finished_at: null,
       submissions: null,
       pairs: null,
+      flag_at: null,
+      flag_own: false,
       flagged: 0,
       flagged_unreviewed: 0,
       confirmed: 0,
@@ -296,6 +346,7 @@ export const OVERVIEW = {
     },
   ],
   flag_threshold: 75,
+  flag_per_problem: false,
   reference_flag_threshold: 80,
   import_options: {
     zip_bytes: 1433600,
@@ -409,35 +460,46 @@ export const ROUTES: MockRoute[] = [
     'GET',
     new RegExp(`^${BASE}/pairs/\\d+$`),
     (url) =>
-      url.pathname.endsWith('/pairs/2')
+      url.pathname.endsWith('/pairs/3')
         ? {
             data: {
-              pair: PAIRS[1],
-              left_total: 70,
-              right_total: 70,
-              // Every line is matched, so nothing folds, and the longest
-              // match starts well below the top of each pane.
-              fragments: [
-                { left: [1, 49], right: [1, 49], length: 8 },
-                { left: [50, 70], right: [50, 70], length: 25 },
-              ],
-              left: { language: 'cpp', source: SOURCE_LONG },
-              right: { language: 'cpp', source: SOURCE_LONG },
+              pair: PAIRS[2],
+              left_total: 40,
+              right_total: 40,
+              fragments: PACKED_FRAGMENTS,
+              left: { language: 'cpp', source: SOURCE_PACKED },
+              right: { language: 'cpp', source: SOURCE_ONE_LINE },
             },
           }
-        : {
-            data: {
-              pair: PAIRS[0],
-              left_total: 52,
-              right_total: 53,
-              fragments: [
-                { left: [3, 6], right: [4, 9], length: 18 },
-                { left: [7, 13], right: [10, 17], length: 21 },
-              ],
-              left: { language: 'cpp', source: SOURCE_A },
-              right: { language: 'cpp', source: SOURCE_B },
+        : url.pathname.endsWith('/pairs/2')
+          ? {
+              data: {
+                pair: PAIRS[1],
+                left_total: 70,
+                right_total: 70,
+                // Every line is matched, so nothing folds, and the longest
+                // match starts well below the top of each pane.
+                fragments: [
+                  { left: [1, 49], right: [1, 49], length: 8 },
+                  { left: [50, 70], right: [50, 70], length: 25 },
+                ],
+                left: { language: 'cpp', source: SOURCE_LONG },
+                right: { language: 'cpp', source: SOURCE_LONG },
+              },
+            }
+          : {
+              data: {
+                pair: PAIRS[0],
+                left_total: 52,
+                right_total: 53,
+                fragments: [
+                  { left: [3, 6], right: [4, 9], length: 18 },
+                  { left: [7, 13], right: [10, 17], length: 21 },
+                ],
+                left: { language: 'cpp', source: SOURCE_A },
+                right: { language: 'cpp', source: SOURCE_B },
+              },
             },
-          },
   ],
   [
     'GET',
