@@ -54,7 +54,7 @@ fn respond(key: broadcast_key::Model, names: &HashMap<i32, String>) -> Broadcast
     tag = "Broadcast Keys",
     operation_id = "createBroadcastKey",
     summary = "Make a broadcast key",
-    description = "Makes a read-only key for the contest's broadcast: overlays and the MC's screen send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = \"spectator\"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.",
+    description = "Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = \"spectator\"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast. Both read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = CreateBroadcastKeyRequest,
     responses(
@@ -89,6 +89,7 @@ pub async fn create_broadcast_key(
         label: Set(label),
         secret_hash: Set(secret.hash),
         hint: Set(secret.hint),
+        scope: Set(payload.scope),
         created_by: Set(Some(auth.user_id)),
         created_at: Set(state.clock.now()),
         ..Default::default()
@@ -98,6 +99,7 @@ pub async fn create_broadcast_key(
     tracing::info!(
         contest_id,
         key_id = key.id,
+        scope = %key.scope,
         by = auth.user_id,
         "broadcast key made"
     );

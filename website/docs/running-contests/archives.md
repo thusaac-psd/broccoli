@@ -29,6 +29,30 @@ contestants takes a minute or so. When the status reads **Ready**, click
 An archive is a copy taken at one moment. Submissions judged after the export
 started are not in it, so export once judging has finished.
 
+## Before you tear down a contest's servers
+
+**Contest report**, in the contest's staff sidebar, shows what the contest's
+participants submitted: how many people tried and solved each problem, its
+first solve, its submissions by verdict, and the submissions over the
+contest's time. It works for every contest format, online or onsite. You need
+the contest manage permission.
+
+**Export report and archive** saves `contest-<id>-report.zip` and starts an
+archive of the contest in the same click. The report holds:
+
+```text
+summary.csv                   the contest, its times and its totals
+verdicts.csv                  each problem's submissions by verdict, with a totals row
+submissions-over-time.csv     submissions and accepted submissions per slice of contest time
+submissions-over-time.svg     the chart, and a .png of it
+ranking.csv                   the final scoreboard, when the contest format has one
+```
+
+The report is built in the browser, so it works on a lab network with no
+internet. Without the contest export permission the button exports the report
+only. Wait for the archive to read **Ready** and download it before you shut
+the servers down.
+
 ## What is inside
 
 ```text

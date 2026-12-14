@@ -304,9 +304,33 @@ test('a column the plan leaves out keeps what each contestant has', () => {
       { username: 'bob', room: 'Hall B', seat: 'B2' },
     ]),
     [
-      { username: 'Alice', room: 'Hall A', seat: '7', members: [] },
-      { username: 'bob', room: 'Hall B', seat: null, members: [] },
-      { username: 'cara', room: null, seat: '9', members: [] },
+      {
+        username: 'Alice',
+        room: 'Hall A',
+        seat: '7',
+        members: [],
+        organization: null,
+        short_name: null,
+        pronunciation: null,
+      },
+      {
+        username: 'bob',
+        room: 'Hall B',
+        seat: null,
+        members: [],
+        organization: null,
+        short_name: null,
+        pronunciation: null,
+      },
+      {
+        username: 'cara',
+        room: null,
+        seat: '9',
+        members: [],
+        organization: null,
+        short_name: null,
+        pronunciation: null,
+      },
     ],
   );
 });
@@ -347,7 +371,57 @@ test('members the plan leaves out keep what each team has', () => {
     seatsToAssign(plan.entries, [
       { username: 'alice', room: null, seat: 'A1', members: ['Ann', 'Bo'] },
     ]),
-    [{ username: 'alice', room: null, seat: '7', members: ['Ann', 'Bo'] }],
+    [
+      {
+        username: 'alice',
+        room: null,
+        seat: '7',
+        members: ['Ann', 'Bo'],
+        organization: null,
+        short_name: null,
+        pronunciation: null,
+      },
+    ],
+  );
+});
+
+test('a roster may give each team its school, short name and pronunciation', () => {
+  const roster = parseEnrollmentRoster(
+    'username,organization,short_name\n' +
+      'alice, 清华大学 ,THU-1\n' +
+      'bob,,\n' +
+      `cara,MIT,${'x'.repeat(33)}\n`,
+  );
+  assert.equal(roster.hasSeats, true);
+  assert.deepEqual(roster.entries, [
+    {
+      row: 2,
+      username: 'alice',
+      organization: '清华大学',
+      short_name: 'THU-1',
+    },
+    { row: 3, username: 'bob', organization: null, short_name: null },
+  ]);
+  assert.deepEqual(
+    roster.skipped.map((s) => [s.username, s.reason]),
+    [['cara', 'invalidProfile']],
+  );
+  // A column the roster leaves out keeps what the team has.
+  assert.deepEqual(
+    seatsToAssign(roster.entries.slice(0, 1), [
+      { username: 'alice', room: 'A', seat: '1', pronunciation: 'ching-hwa' },
+    ]),
+    [
+      {
+        username: 'alice',
+        room: 'A',
+        seat: '1',
+        members: [],
+        organization: '清华大学',
+        short_name: 'THU-1',
+        pronunciation: 'ching-hwa',
+      },
+    ],
   );
 });
 

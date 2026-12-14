@@ -149,7 +149,7 @@ async fn resolve_contest(
             is_public: contest.is_public,
             phase,
             participant,
-            broadcast: false,
+            broadcast: None,
         }),
         problem_id,
     })
@@ -184,8 +184,10 @@ async fn spectate(
     let contest_id = path_id(params, contest)?;
     let contest = find_contest(&state.db, contest_id).await?;
     let now = state.clock.now();
-    let broadcast = pass.is_some_and(|pass| pass.contest_id == contest.id);
-    if !spectators_may_read(&contest, contest_type, broadcast, now) {
+    let broadcast = pass
+        .filter(|pass| pass.contest_id == contest.id)
+        .map(|pass| pass.scope);
+    if !spectators_may_read(&contest, contest_type, broadcast.is_some(), now) {
         return Err(AppError::NotFound("Contest not found".into()));
     }
     let phase = contest_phase(&contest, now);
@@ -306,7 +308,7 @@ mod tests {
                 is_public: true,
                 phase: ContestPhase::Running,
                 participant: false,
-                broadcast: false,
+                broadcast: None,
             }),
             problem_id: Some(problem),
         }

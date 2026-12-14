@@ -79,6 +79,48 @@ The **CSV Roster** tab also reads optional `room` and `seat` columns, so one
 file can enrol and seat a whole contest. To fix a single seat, click it in the
 **Seat** column of the participant list.
 
+## Team details
+
+Each contestant can also carry its team's details, which scoreboards and
+broadcast overlays show:
+
+| Column          | What it is                                                     |
+| --------------- | -------------------------------------------------------------- |
+| `members`       | The team's members, separated by `;` or `、`.                  |
+| `organization`  | The school or organisation the team comes from.                |
+| `short_name`    | The team's name where its full one does not fit, at most 32 characters. |
+| `pronunciation` | How to say the team's name, for whoever announces it.          |
+
+Add any of these columns to the seat plan or the CSV roster. A blank cell
+clears it, and a column the file leaves out keeps what each team has. To edit
+one team, click its members, or the school under its display name, in the
+participant list.
+Members, school and short name are public wherever the contest's board is
+public: on its scoreboard and on the broadcast feeds overlays read. The
+pronunciation is shown only to people who manage the contest, and on a
+broadcast's presenter screens, which open with a broadcast key made for the
+desk; an overlay's key never reads it.
+
+### Logos and photos
+
+A team can also have its school's logo and a team photo, which boards and
+broadcast overlays show. To add them for many teams at once, choose **Logos
+and photos** above the participant list, pick **Logos** or **Photos**, and
+choose the files:
+
+- A logo file named after a school, spelled as in the roster (`Tsinghua
+  University.png`), goes to every team of that school.
+- A file named after a team's username (`team042.jpg`), or its short or
+  display name when only one team has it, goes to that team.
+
+The list shows where each file goes before anything is sent, and files that
+match no school or team are left out. To change one team's pictures, click the
+square beside its name in the participant list.
+
+Pictures are PNG, JPEG or WebP, at most 1 MiB and 4096 pixels a side. Larger
+files, SVG logos and other images the browser can open are scaled down before
+they are sent. Pictures are public wherever the team's school is.
+
 ## Self-registration
 
 Self-registration is closed on a fresh install. While it is closed, the sign-up

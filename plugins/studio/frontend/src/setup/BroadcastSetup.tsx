@@ -1,0 +1,731 @@
+import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
+import { useAuth } from '@broccoli/web-sdk/auth';
+import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  Input,
+  Label,
+  PageLayout,
+  QueryView,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Timestamp,
+  toast,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Check, Copy, Download } from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router';
+
+import {
+  type BroadcastKey,
+  type BroadcastScope,
+  useBroadcastApi,
+} from '../console/api.ts';
+import { useConsoleKey } from '../console/console-key.ts';
+import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
+import { bySeverity, type Source } from '../console/model.ts';
+import { KeyFailed } from '../console/StudioConsole.tsx';
+import { useScreenFeed } from '../feed/use-screen-feed.ts';
+import { RELEASE } from '../heartbeat.ts';
+import { resolveShot } from '../shot.ts';
+import { shotName } from '../ShotFrame.tsx';
+import {
+  CHECK_SOURCE,
+  consoleAddress,
+  isLoopback,
+  mcAddress,
+  OVERLAY_SOURCES,
+  overlayAddress,
+} from './addresses.ts';
+import { DeskNotes } from './DeskNotes.tsx';
+import { collectionFileName, sceneCollection } from './obs.ts';
+import {
+  type Check as PreflightCheck,
+  overall,
+  preflight,
+  type Read as PreflightRead,
+} from './preflight.ts';
+import { Qr } from './Qr.tsx';
+
+const KEYS_POLL_MS = 10_000;
+const SOURCES_POLL_MS = 3_000;
+
+/**
+ * Setting up a contest's broadcast: a key for OBS with every address and an
+ * OBS scene collection filled in, the console on a tablet by QR code, the
+ * keys the contest has, and a preflight that says what still keeps the
+ * broadcast off air.
+ */
+export function BroadcastSetup() {
+  const { t } = useTranslation();
+  const { pathname } = useLocation();
+  const contestId = Number(/\/contests\/(\d+)\//.exec(`${pathname}/`)?.[1]);
+  if (!Number.isInteger(contestId)) {
+    return (
+      <EmptyState className="p-8">{t('studio.console.noContest')}</EmptyState>
+    );
+  }
+  return <Setup key={contestId} contestId={contestId} />;
+}
+
+function Setup({ contestId }: { contestId: number }) {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const broadcast = useBroadcastApi(contestId);
+  const consoleLabel = consoleKeyLabel(user?.username ?? '');
+  const errorMessage = useErrorMessage();
+  const {
+    key: consoleKey,
+    renew,
+    retry,
+  } = useConsoleKey(contestId, consoleLabel, broadcast.makeKey);
+  const origin = window.location.origin;
+
+  const keysQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'keys'],
+    queryFn: broadcast.keys,
+    refetchInterval: pollInterval(KEYS_POLL_MS),
+  });
+  const keysState = useQueryState(keysQuery);
+  const keys = keysState.status === 'data' ? keysState.data : null;
+  const overlayKeys =
+    keys?.filter(
+      (key) =>
+        !key.revoked_at &&
+        key.scope === 'overlay' &&
+        consoleKeyOwner(key.label) === null,
+    ).length ?? 0;
+
+  const [made, setMade] = useState<Made | null>(null);
+
+  return (
+    <PageLayout
+      pageId="studio-setup"
+      title={t('studio.setup.title')}
+      leading={
+        <Button asChild variant="ghost" size="sm">
+          <Link to={`/contests/${contestId}/studio`}>
+            <ArrowLeft />
+            {t('studio.setup.back')}
+          </Link>
+        </Button>
+      }
+      actions={
+        <div className="flex flex-wrap gap-2">
+          <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
+          <NewKeyButton
+            contestId={contestId}
+            scope="overlay"
+            onMade={setMade}
+          />
+        </div>
+      }
+    >
+      <div
+        className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
+        data-testid="studio-setup"
+      >
+        <div className="flex min-w-0 flex-col gap-4">
+          {consoleKey.state === 'ready' ? (
+            <Preflight
+              contestId={contestId}
+              consoleKey={consoleKey.key}
+              renewKey={renew}
+              overlayKeys={keys === null ? null : overlayKeys}
+            />
+          ) : consoleKey.state === 'failed' ? (
+            <section className="flex flex-col gap-2">
+              <h2 className="text-sm font-semibold">
+                {t('studio.setup.preflight.title')}
+              </h2>
+              <KeyFailed
+                message={errorMessage(
+                  consoleKey.error,
+                  t('studio.console.keyFailed'),
+                )}
+                onRetry={retry}
+              />
+            </section>
+          ) : null}
+          <Tabs defaultValue="keys" className="flex flex-col gap-3">
+            <TabsList className="self-start">
+              <TabsTrigger value="keys">
+                {t('studio.setup.keys.title')}
+              </TabsTrigger>
+              <TabsTrigger value="notes">
+                {t('studio.setup.notes.title')}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="keys">
+              <section
+                className="flex flex-col gap-2"
+                aria-labelledby="studio-keys"
+              >
+                <h2 id="studio-keys" className="sr-only">
+                  {t('studio.setup.keys.title')}
+                </h2>
+                <QueryView query={keysQuery}>
+                  {(list) => <KeyList contestId={contestId} keys={list} />}
+                </QueryView>
+              </section>
+            </TabsContent>
+            <TabsContent value="notes">
+              <DeskNotes contestId={contestId} />
+            </TabsContent>
+          </Tabs>
+        </div>
+        <section
+          className="flex flex-col items-start gap-2"
+          aria-labelledby="studio-tablet"
+        >
+          <h2 id="studio-tablet" className="text-sm font-semibold">
+            {t('studio.setup.tablet.title')}
+          </h2>
+          <Qr
+            text={consoleAddress(origin, contestId)}
+            label={t('studio.setup.tablet.qr')}
+          />
+          <p className="text-xs text-muted-foreground">
+            {t('studio.setup.tablet.hint')}
+          </p>
+          <LoopbackWarning origin={origin} />
+        </section>
+      </div>
+      {made ? (
+        <MadeKeyDialog
+          contestId={contestId}
+          made={made}
+          onClose={() => setMade(null)}
+        />
+      ) : null}
+    </PageLayout>
+  );
+}
+
+/** A key just made, with the name and scope it was made with. */
+interface Made {
+  key: string;
+  label: string;
+  scope: BroadcastScope;
+}
+
+/** The texts of the dialog that makes a key of each scope. */
+const NEW_KEY_TEXT = {
+  overlay: {
+    action: 'studio.setup.keys.new',
+    hint: 'studio.setup.keys.newHint',
+    label: 'studio.setup.keys.defaultLabel',
+  },
+  desk: {
+    action: 'studio.setup.keys.newDesk',
+    hint: 'studio.setup.keys.newDeskHint',
+    label: 'studio.setup.keys.defaultDeskLabel',
+  },
+} as const;
+
+function NewKeyButton({
+  contestId,
+  scope,
+  onMade,
+}: {
+  contestId: number;
+  scope: BroadcastScope;
+  onMade: (made: Made) => void;
+}) {
+  const { t } = useTranslation();
+  const broadcast = useBroadcastApi(contestId);
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [label, setLabel] = useState('');
+  const id = useId();
+  const text = NEW_KEY_TEXT[scope];
+  const create = useMutation({
+    mutationFn: (name: string) => broadcast.makeKey(name, scope),
+    onSuccess: (key, name) => {
+      setOpen(false);
+      setLabel('');
+      onMade({ key, label: name, scope });
+      void queryClient.invalidateQueries({
+        queryKey: ['studio', String(contestId), 'keys'],
+      });
+    },
+  });
+  const name = label.trim() || t(text.label);
+  return (
+    <>
+      <Button
+        type="button"
+        variant={scope === 'overlay' ? 'default' : 'outline'}
+        onClick={() => setOpen(true)}
+      >
+        {t(text.action)}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t(text.action)}</DialogTitle>
+            <DialogDescription>{t(text.hint)}</DialogDescription>
+          </DialogHeader>
+          <form
+            className="flex flex-col gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              create.mutate(name);
+            }}
+          >
+            <Label htmlFor={id}>{t('studio.setup.keys.label')}</Label>
+            <Input
+              id={id}
+              value={label}
+              maxLength={100}
+              placeholder={t(text.label)}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+            {create.isError ? (
+              <p className="text-sm text-destructive" role="alert">
+                {t('studio.console.keyFailed')}
+              </p>
+            ) : null}
+            <DialogFooter className="mt-3">
+              <Button type="submit" disabled={create.isPending}>
+                {t('studio.setup.keys.make')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** A key just made: its addresses and OBS collection, shown this once. */
+function MadeKeyDialog({
+  contestId,
+  made,
+  onClose,
+}: {
+  contestId: number;
+  made: Made;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const origin = window.location.origin;
+  const [main, backup] = OVERLAY_SOURCES;
+  const mainUrl = overlayAddress(origin, contestId, made.key, { source: main });
+  const backupUrl = overlayAddress(origin, contestId, made.key, {
+    source: backup,
+  });
+  const checkUrl = overlayAddress(origin, contestId, made.key, {
+    source: CHECK_SOURCE,
+    check: true,
+  });
+  const mcUrl = mcAddress(origin, contestId, made.key);
+
+  const download = () => {
+    const collection = sceneCollection({
+      name: t('studio.setup.obs.collection', { label: made.label }),
+      scenes: {
+        program: t('studio.setup.obs.programScene'),
+        check: t('studio.setup.obs.checkScene'),
+      },
+      sources: {
+        overlay: t('studio.setup.obs.overlaySource'),
+        check: t('studio.setup.obs.checkSource'),
+      },
+      programUrl: mainUrl,
+      checkUrl,
+      uuid: () => crypto.randomUUID(),
+    });
+    const blob = new Blob([JSON.stringify(collection, null, 2)], {
+      type: 'application/json',
+    });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = collectionFileName(contestId);
+    link.click();
+    // Revoked once the browser has long started the download, never before.
+    window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent
+        className="max-w-3xl"
+        // The key is shown only here: only Done or the close button end it,
+        // never a stray Escape or click outside.
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+      >
+        <DialogHeader>
+          <DialogTitle>
+            {t('studio.setup.made.title', { label: made.label })}
+          </DialogTitle>
+          <DialogDescription>
+            {made.scope === 'desk'
+              ? t('studio.setup.made.onceDesk')
+              : t('studio.setup.made.once')}
+          </DialogDescription>
+        </DialogHeader>
+        {made.scope === 'desk' ? (
+          <div className="flex flex-col gap-3">
+            <LoopbackWarning origin={origin} />
+            <div className="flex flex-wrap items-start gap-3">
+              <Qr text={mcUrl} label={t('studio.setup.made.mcQr')} />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <Address label={t('studio.setup.made.mc')} value={mcUrl} />
+                <p className="text-xs text-muted-foreground">
+                  {t('studio.setup.made.mcHint')}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <LoopbackWarning origin={origin} />
+            <Address label={t('studio.setup.made.main')} value={mainUrl} />
+            <Address label={t('studio.setup.made.backup')} value={backupUrl} />
+            <Address label={t('studio.setup.made.check')} value={checkUrl} />
+            <Address label={t('studio.setup.made.key')} value={made.key} />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                onClick={download}
+                data-testid="download-obs"
+              >
+                <Download />
+                {t('studio.setup.obs.download')}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {t('studio.setup.obs.hint')}
+              </span>
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            {t('studio.setup.made.done')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Addresses built on this machine's own name reach nothing else. */
+function LoopbackWarning({ origin }: { origin: string }) {
+  const { t } = useTranslation();
+  if (!isLoopback(origin)) return null;
+  return (
+    <p
+      className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs"
+      role="note"
+      data-testid="loopback-warning"
+    >
+      {t('studio.setup.loopback')}
+    </p>
+  );
+}
+
+function Address({ label, value }: { label: string; value: string }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    // A venue server on plain http has no clipboard API: the field selects
+    // its text, ready to copy by hand.
+    const field = document.getElementById(id) as HTMLInputElement | null;
+    field?.select();
+    navigator.clipboard?.writeText(value).then(
+      () => setCopied(true),
+      () => toast.info(t('studio.setup.copyByHand')),
+    );
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
+      <div className="flex gap-1.5">
+        <Input
+          id={id}
+          readOnly
+          value={value}
+          className="font-mono text-xs"
+          onFocus={(event) => event.target.select()}
+        />
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={t('studio.setup.copy', { what: label })}
+          onClick={copy}
+        >
+          {copied ? <Check /> : <Copy />}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function KeyList({
+  contestId,
+  keys,
+}: {
+  contestId: number;
+  keys: BroadcastKey[];
+}) {
+  const { t } = useTranslation();
+  const broadcast = useBroadcastApi(contestId);
+  const queryClient = useQueryClient();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const [showRevoked, setShowRevoked] = useState(false);
+  const switchId = useId();
+  const keyName = useKeyName();
+  const shown = keys.filter((key) => showRevoked || !key.revoked_at);
+  const revoke = (key: BroadcastKey) =>
+    confirm({
+      title: t('studio.setup.keys.revokeTitle', { label: keyName(key.label) }),
+      description: t('studio.setup.keys.revokeHint'),
+      confirmLabel: t('studio.setup.keys.revoke'),
+      destructive: true,
+      onConfirm: async () => {
+        await broadcast.revokeKey(key.id);
+        await queryClient.invalidateQueries({
+          queryKey: ['studio', String(contestId), 'keys'],
+        });
+      },
+    });
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={switchId}
+          checked={showRevoked}
+          onCheckedChange={setShowRevoked}
+        />
+        <Label htmlFor={switchId} className="text-sm">
+          {t('studio.setup.keys.showRevoked')}
+        </Label>
+      </div>
+      {shown.length === 0 ? (
+        <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
+          {t('studio.setup.keys.none')}
+        </p>
+      ) : (
+        <ul
+          className="max-h-96 divide-y overflow-y-auto rounded-md border"
+          aria-label={t('studio.setup.keys.title')}
+        >
+          {shown.map((key) => (
+            <li
+              key={key.id}
+              className="flex items-center gap-3 px-3 py-2 text-sm"
+              data-key-id={key.id}
+            >
+              <span className="min-w-0 flex-1 truncate font-medium">
+                {keyName(key.label)}
+              </span>
+              <Badge variant="secondary">
+                {consoleKeyOwner(key.label) !== null
+                  ? t('studio.setup.keys.console')
+                  : t(`studio.setup.keys.scope.${key.scope}`)}
+              </Badge>
+              <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                {t('studio.setup.keys.hint', { hint: key.hint })}
+              </span>
+              <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                {key.last_used_at ? (
+                  <Timestamp value={key.last_used_at} format="relative" />
+                ) : (
+                  t('studio.setup.keys.unused')
+                )}
+              </span>
+              {key.revoked_at ? (
+                <Badge variant="outline">
+                  {t('studio.setup.keys.revoked')}
+                </Badge>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => revoke(key)}
+                >
+                  {t('studio.setup.keys.revoke')}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {confirmDialog}
+    </div>
+  );
+}
+
+/** A key's label for people: a console's own named in their language. */
+function useKeyName() {
+  const { t } = useTranslation();
+  return (label: string) => {
+    const owner = consoleKeyOwner(label);
+    return owner === null
+      ? label
+      : t('studio.console.keyLabel', { name: owner });
+  };
+}
+
+/** A feed source as the preflight reads it: failing, answered, or not yet. */
+function read<T>(
+  source: { failed: number | null },
+  data: () => T | null,
+): PreflightRead<T> {
+  if (source.failed !== null) return { failed: source.failed };
+  const value = data();
+  return value === null ? null : { data: value };
+}
+
+const MARK: Record<PreflightCheck['state'], string> = {
+  ok: 'bg-emerald-500',
+  warn: 'bg-amber-500',
+  fail: 'bg-red-600',
+  unknown: 'bg-muted-foreground/40',
+};
+
+function Preflight({
+  contestId,
+  consoleKey,
+  renewKey,
+  overlayKeys,
+}: {
+  contestId: number;
+  consoleKey: string;
+  renewKey: () => void;
+  overlayKeys: number | null;
+}) {
+  const { t } = useTranslation();
+  const broadcast = useBroadcastApi(contestId);
+  const feed = useScreenFeed(contestId, consoleKey, {
+    withPictures: false,
+  });
+  // This browser's console key revoked (from the list below, say): make a
+  // new one, once, as the console does.
+  useEffect(() => {
+    if (feed.contest.failed === 401) renewKey();
+  }, [feed.contest.failed, renewKey]);
+  const now = useServerNow(1_000);
+  const sourcesQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'sources'],
+    queryFn: broadcast.sources,
+    refetchInterval: pollInterval(SOURCES_POLL_MS),
+  });
+  const sourcesState = useQueryState(sourcesQuery);
+  const show = feed.show.data;
+  const onAir = useMemo(
+    () =>
+      show
+        ? {
+            showing: shotName(resolveShot(show.program, { scene: 'blank' })),
+            sinceMs: show.changed_at_ms ?? null,
+          }
+        : null,
+    [show],
+  );
+  const sources: Source[] | null =
+    sourcesState.status === 'data' ? sourcesState.data : null;
+  const ranked = sources
+    ? bySeverity(
+        sources.filter((source) => source.kind === 'overlay'),
+        onAir,
+        now,
+      )
+    : null;
+
+  const board = feed.board.data;
+  const checks = preflight({
+    overlayKeys: overlayKeys ?? 0,
+    sources:
+      ranked?.map(({ source, standing }) => ({
+        standing,
+        release: source.release,
+      })) ?? null,
+    release: RELEASE,
+    board: read(feed.board, () =>
+      board ? { teams: board.rows.length, full: board.full } : null,
+    ),
+    runs: read(feed.runs, () => feed.runs.data),
+    show: read(feed.show, () => show),
+  }).map((check) =>
+    check.id === 'key' && overlayKeys === null
+      ? { ...check, state: 'unknown' as const }
+      : check,
+  );
+  const verdict = overall(checks);
+
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="studio-preflight">
+      <div className="flex items-center gap-2">
+        <h2 id="studio-preflight" className="text-sm font-semibold">
+          {t('studio.setup.preflight.title')}
+        </h2>
+        <span
+          className={`rounded-sm px-1.5 py-0.5 text-xs font-semibold ${
+            verdict === 'ok'
+              ? 'bg-emerald-600 text-white'
+              : verdict === 'fail'
+                ? 'bg-red-600 text-white'
+                : 'bg-amber-500 text-black'
+          }`}
+          data-testid="preflight-verdict"
+          data-state={verdict}
+        >
+          {t(`studio.setup.preflight.verdict.${verdict}`)}
+        </span>
+      </div>
+      <ul className="divide-y rounded-md border">
+        {checks.map((check) => (
+          <li
+            key={check.id}
+            className="flex items-start gap-2.5 px-3 py-2 text-sm"
+            data-check={check.id}
+            data-state={check.state}
+          >
+            <span
+              className={`mt-1.5 size-2 shrink-0 rounded-full ${MARK[check.state]}`}
+              aria-hidden
+            />
+            <div className="min-w-0">
+              <div className="font-medium">
+                {t(`studio.setup.preflight.${check.id}.label`, check.values)}
+              </div>
+              {check.state !== 'ok' && check.state !== 'unknown' ? (
+                <div className="text-xs text-muted-foreground">
+                  {t(
+                    `studio.setup.preflight.${check.id}.fix${
+                      check.reason ? `.${check.reason}` : ''
+                    }`,
+                    check.values,
+                  )}
+                </div>
+              ) : null}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

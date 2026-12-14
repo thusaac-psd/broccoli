@@ -11,6 +11,8 @@ const people = Array.from({ length: 3 }, (_, i) => ({
   start_offset_seconds: 0,
   room: i === 0 ? 'Hall B' : null,
   seat: i === 0 ? 'B12' : null,
+  organization: i === 0 ? 'Tsinghua University' : null,
+  short_name: i === 0 ? 'THU-1' : null,
 }));
 
 test.beforeEach(async ({ page }) => {
@@ -235,4 +237,63 @@ test('switching views keeps the dialog one height, and editing a seat moves no c
   await expect(editor).toBeHidden();
   expect(saved).toEqual({ room: 'Hall C', seat: 'C3' });
   expect(await columns()).toEqual(before);
+});
+
+test('a team’s school, short name and pronunciation are edited from the list', async ({
+  page,
+}) => {
+  let saved: unknown = null;
+  await page.route('**/api/v1/contests/1/participants/*/profile', (route) => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: {} });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Tsinghua University (THU-1)')).toBeVisible();
+  // The school sits under the name, so the roster fits a laptop's width.
+  expect(
+    await dialog.evaluate((root) =>
+      [root, ...Array.from(root.querySelectorAll('*'))].some(
+        (el) =>
+          el.scrollWidth > el.clientWidth + 1 &&
+          ['auto', 'scroll'].includes(getComputedStyle(el).overflowX),
+      ),
+    ),
+  ).toBe(false);
+  // Every header fits its column.
+  expect(
+    await dialog
+      .locator('thead th')
+      .evaluateAll((cells) =>
+        cells
+          .filter((cell) => cell.scrollWidth > cell.clientWidth + 1)
+          .map((cell) => cell.textContent),
+      ),
+  ).toEqual([]);
+  // A typical school name shows whole.
+  await expect(
+    dialog.getByText('Tsinghua University (THU-1)'),
+  ).toHaveJSProperty(
+    'scrollWidth',
+    await dialog
+      .getByText('Tsinghua University (THU-1)')
+      .evaluate((el) => el.clientWidth),
+  );
+
+  await dialog
+    .getByRole('button', { name: 'Edit the school and names of team_1' })
+    .click();
+  const school = page.getByRole('textbox', { name: 'School' });
+  await expect(school).toBeFocused();
+  await school.fill('Peking University');
+  await page.getByRole('textbox', { name: 'Short name' }).fill('PKU');
+  await page.getByRole('textbox', { name: 'Pronunciation' }).fill('bay-jing');
+  await page.keyboard.press('Enter');
+  await expect(school).toBeHidden();
+  expect(saved).toEqual({
+    organization: 'Peking University',
+    short_name: 'PKU',
+    pronunciation: 'bay-jing',
+  });
 });

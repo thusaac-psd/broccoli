@@ -1,0 +1,37 @@
+/* The studio's styles: the director console's utilities (Tailwind, from
+   the host's tokens) and the broadcast screens (screen.css). */
+@import '@broccoli/web-sdk/dist/plugin.css';
+@import './screen.css';
+@source './**/*.{ts,tsx}';
+
+@layer plugin {
+  @tailwind utilities;
+}
+
+/* A console monitor: the 1920×1080 frame scaled to the pane, over a
+   checkerboard where the overlay lets the video through. */
+.bc-monitor {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 0.375rem;
+  background-color: #1b1d22;
+  background-image: conic-gradient(
+    #262a31 25%,
+    #1b1d22 0 50%,
+    #262a31 0 75%,
+    #1b1d22 0
+  );
+  background-size: 32px 32px;
+}
+.bc-monitor-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: 0 0;
+}
+.bc-monitor .bc-screen {
+  position: absolute;
+}

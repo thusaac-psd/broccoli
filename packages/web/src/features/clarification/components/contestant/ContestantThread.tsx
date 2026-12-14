@@ -22,6 +22,7 @@ import { useState } from 'react';
 import { isSendableMessage } from '../../message';
 import { foldReplies, isAskerReply, needsAnswer } from '../../queue';
 import { MessageField } from '../MessageField';
+import { PinnedMark } from '../PinnedMark';
 import { type ProblemChoice, ProblemTag } from '../problem-tags';
 
 /**
@@ -97,6 +98,7 @@ export function ContestantThread({
             {t('clarification.contestant.fromJudges')}
           </Badge>
         ) : null}
+        <PinnedMark clarification={c} />
         <ProblemTag problem={problem} />
         {!isAnnouncement && !isMessage && (
           <span className="truncate text-sm font-medium">

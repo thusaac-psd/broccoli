@@ -81,6 +81,10 @@ pub struct ClarificationResponse {
     pub claimed_by: Option<i32>,
     pub claimed_by_name: Option<String>,
     pub claimed_at: Option<DateTime<Utc>>,
+    /// When staff pinned this announcement on top of the Q&A; null while it
+    /// is not pinned. Pinned announcements list before everything else, the
+    /// most recently pinned first.
+    pub pinned_at: Option<DateTime<Utc>>,
 
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -113,6 +117,14 @@ pub struct AnswerClarificationsRequest {
 pub struct ClaimClarificationRequest {
     #[schema(example = true)]
     pub claimed: bool,
+}
+
+/// Whether an announcement should be pinned. A desired state, not a flip,
+/// so a double click or a retry leaves it as asked.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct PinClarificationRequest {
+    #[schema(example = true)]
+    pub pinned: bool,
 }
 
 /// A canned reply a contest's judges share.
