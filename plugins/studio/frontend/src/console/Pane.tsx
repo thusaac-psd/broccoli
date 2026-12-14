@@ -3,6 +3,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type {
   BoardFeed,
   CeremonyFeed,
+  FeedSettings,
   RunFeed,
   ScreenContest,
 } from '../feed/types.ts';
@@ -29,6 +30,10 @@ interface Props {
   pinnedRun?: number | null;
   /** One team's runs, for the team card's timeline. */
   teamRuns?: TeamRuns;
+  /** Where team feeds play from. */
+  feeds?: FeedSettings | null;
+  /** Team screens may go on air (`screensOnAir`). */
+  screens?: boolean;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
 }
@@ -50,6 +55,8 @@ export function Pane({
   held = false,
   pinnedRun = null,
   teamRuns,
+  feeds = null,
+  screens = false,
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -60,6 +67,18 @@ export function Pane({
     const fit = () => setScale(el.clientWidth / FRAME_WIDTH);
     fit();
     const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  // Team feeds play only while the monitor is on screen, so a console
+  // scrolled away asks the relay for nothing.
+  const [inView, setInView] = useState(true);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setInView(entry?.isIntersecting ?? true),
+    );
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -107,6 +126,8 @@ export function Pane({
               held={held}
               pinnedRun={pinnedRun}
               teamRuns={teamRuns}
+              feeds={inView ? feeds : null}
+              screens={screens}
             />
           </div>
         ) : null}

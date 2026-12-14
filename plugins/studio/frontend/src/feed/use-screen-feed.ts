@@ -3,12 +3,16 @@ import { LiveConnection, type LiveState } from '@broccoli/web-sdk/live';
 import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { contestClock } from '../clock.ts';
 import { Coalescer } from './coalesce.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
+import { screensAllowed } from './screens.ts';
+import { notUpdatingFor } from './stale.ts';
 import type {
   BoardFeed,
   CeremonyFeed,
   Crib,
+  FeedSettings,
   RunFeed,
   ScreenContest,
   Show,
@@ -25,6 +29,7 @@ const POLL_MS = {
   contest: 15_000,
   crib: 15_000,
   ceremony: 2_000,
+  feeds: 15_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
@@ -62,6 +67,8 @@ export interface ScreenFeed {
   /** The awards ceremony as revealed so far, from a contest plugin that
       serves one: a plugin that does not answers 404 (`ceremonyOffered`). */
   ceremony: Source<CeremonyFeed>;
+  /** Where team feeds play from (`studio`'s `feeds` route). */
+  feeds: Source<FeedSettings>;
   live: LiveState;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
@@ -83,7 +90,14 @@ const empty = <T>(): Source<T> => ({
   dirtySince: null,
 });
 
-type Name = 'contest' | 'show' | 'board' | 'runs' | 'crib' | 'ceremony';
+type Name =
+  | 'contest'
+  | 'show'
+  | 'board'
+  | 'runs'
+  | 'crib'
+  | 'ceremony'
+  | 'feeds';
 
 class ReadFailed {
   readonly status: number;
@@ -120,6 +134,7 @@ export function useScreenFeed(
       runs: empty(),
       crib: empty(),
       ceremony: empty(),
+      feeds: empty(),
       live: 'polling',
     }),
   );
@@ -202,6 +217,7 @@ export function useScreenFeed(
       ceremony: contestType
         ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/ceremony`
         : null,
+      feeds: `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds`,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({
@@ -255,6 +271,7 @@ export function useScreenFeed(
     );
     const stops = [
       connection.subscribe('studio.show', () => heard('show')),
+      connection.subscribe('studio.feeds', () => heard('feeds')),
       ...(withCrib
         ? [connection.subscribe('studio.crib', () => heard('crib'))]
         : []),
@@ -342,5 +359,30 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
   }
   return Math.round(
     now - Math.min(...sources.map((source) => source.okAt ?? now)),
+  );
+}
+
+/**
+ * Whether team screens may go on air now (`screensAllowed`), from the
+ * page's live board read, never a board a held show keeps: at server time
+ * `nowMs` and `performance.now()` `perfNow`.
+ */
+export function screensOnAir(
+  feed: ScreenFeed,
+  nowMs: number,
+  perfNow: number,
+): boolean {
+  const board = feed.board.data;
+  const contest = feed.contest.data;
+  if (!board || !contest || feed.board.okAt === null) return false;
+  const current =
+    notUpdatingFor([feed.board], feed.live === 'live', perfNow, perfNow) ===
+    null;
+  const clock = contestClock(contest, nowMs, board.holds_from_seconds);
+  return screensAllowed(
+    board.held_back,
+    { agoMs: perfNow - feed.board.okAt, current },
+    clock.elapsedMs,
+    board.holds_from_seconds,
   );
 }

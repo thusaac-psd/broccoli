@@ -1,10 +1,12 @@
 import type { Shot } from './feed/types.ts';
+import { readTeams } from './split.ts';
 
 /** The scenes this screen draws. */
 export const SCENES = [
   'blank',
   'board',
   'team',
+  'split',
   'stats',
   'first-solve',
   'paused',
@@ -25,6 +27,12 @@ export interface SceneShot {
   around?: number;
   /** team: the team's user id. */
   team?: number;
+  /** team: the big slot plays the webcam rather than the screen. */
+  view?: 'cam';
+  /** split: the teams, in slot order. */
+  teams?: number[];
+  /** split: steps down the board in groups of this many instead. */
+  rotate?: 4 | 8;
   /** first-solve: the problem's label; stats: the problem it marks. */
   problem?: string;
   /** paused: why, and what happens next. */
@@ -64,6 +72,9 @@ export function resolveShot(
     page: whole(p.page),
     around: whole(p.around),
     team: whole(p.team),
+    view: p.view === 'cam' ? 'cam' : undefined,
+    teams: program.scene === 'split' ? readTeams(p.teams) : undefined,
+    rotate: p.rotate === 4 || p.rotate === 8 ? p.rotate : undefined,
     problem: text(p.problem, 8),
     reason: text(p.reason),
     note: text(p.note),

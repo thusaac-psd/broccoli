@@ -7,6 +7,8 @@ import { CONTEST_TYPE, NOW, type Page } from '../../../../packages/web/e2e/api';
 
 export const FEED = `/p/${CONTEST_TYPE}/api/plugins/${CONTEST_TYPE}/contests/1`;
 export const SHOW = '/p/studio/api/plugins/studio/contests/1/show';
+/** Where team feeds play from: no relay unless a check sets one. */
+export const FEEDS = SHOW.replace(/\/show$/, '/feeds');
 
 const LABELS = 'ABCDEFGHIJKLM'.split('');
 const NAMES = [

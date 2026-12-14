@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import type { ReactNode } from 'react';
 
 import { boardCell, MINUS, runLook } from '../cells.ts';
 import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
@@ -54,6 +55,8 @@ interface Props {
   lengthSeconds: number;
   /** The frame is held: the team's runs stay as they are. */
   held?: boolean;
+  /** The team's webcam, drawn where the photo stands. */
+  webcam?: ReactNode;
 }
 
 /**
@@ -72,6 +75,7 @@ export function TeamCard({
   teamRuns,
   lengthSeconds,
   held = false,
+  webcam,
 }: Props) {
   const { t } = useTranslation();
   const own = useTeamRuns(teamRuns, row.user_id, held);
@@ -80,7 +84,10 @@ export function TeamCard({
   const photo = pictures(row.photo_hash);
   const logo = pictures(row.logo_hash);
   const scored = row.score !== undefined;
-  const fit = runsThatFit(board.problems.length, photo !== null);
+  const fit = runsThatFit(
+    board.problems.length,
+    photo !== null || webcam !== undefined,
+  );
   const mine = (history?.runs ?? []).filter(
     (run) => run.user_id === row.user_id,
   );
@@ -91,7 +98,11 @@ export function TeamCard({
 
   return (
     <div className={`panel tc${row.disqualified ? ' out' : ''}`}>
-      {photo ? <img className="photo" src={photo} alt="" /> : null}
+      {webcam ? (
+        <div className="photo cam">{webcam}</div>
+      ) : photo ? (
+        <img className="photo" src={photo} alt="" />
+      ) : null}
       <div className="id">
         <div className="rank">
           <div className="lbl">{t('studio.screen.board.rank')}</div>

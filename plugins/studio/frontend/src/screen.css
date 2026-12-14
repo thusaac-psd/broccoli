@@ -511,6 +511,113 @@
   border-radius: 1px;
 }
 
+/* Team feeds (Feeds.tsx): a video in its slot, the team photo or a dark
+   tile under it until it plays; the slot never says a feed is down. */
+.bc-screen .feed {
+  position: absolute;
+  overflow: hidden;
+  background: var(--bc-ink-2);
+}
+.bc-screen .feed video,
+.bc-screen .feed .fallback,
+.bc-screen .feed .fallback img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.bc-screen .feed video {
+  background: transparent;
+}
+.bc-screen .feed[data-state='playing'] video {
+  object-fit: contain;
+  background: #000;
+}
+.bc-screen .tc .photo.cam {
+  position: relative;
+}
+.bc-screen .tc .photo.cam .feed {
+  position: absolute;
+}
+
+/* A team's name and standing along the foot of its feed. */
+.bc-screen .namebar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--bc-row);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--bc-2);
+  padding-right: var(--bc-2);
+  background: var(--bc-ink);
+  font-size: var(--bc-size-m);
+  white-space: nowrap;
+}
+.bc-screen .namebar .rank {
+  align-self: stretch;
+  min-width: var(--bc-row);
+  display: grid;
+  place-items: center;
+  padding: 0 var(--bc-1);
+  background: var(--bc-brand);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .namebar .who {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bc-screen .namebar .school {
+  color: var(--bc-paper-2);
+  margin-right: var(--bc-1);
+}
+.bc-screen .namebar .name {
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .namebar .count {
+  display: flex;
+  gap: var(--bc-2);
+  align-items: baseline;
+}
+.bc-screen .namebar .count .pen {
+  color: var(--bc-paper-2);
+}
+.bc-screen .namebar .frozen {
+  align-self: center;
+  padding: 0 var(--bc-1);
+  background: var(--bc-pending);
+  font-size: var(--bc-size-s);
+}
+/* Eight slots are small: the bar keeps the type no smaller than 28 px. */
+.bc-screen .split.n8 .namebar {
+  height: var(--bc-6);
+  font-size: var(--bc-size-s);
+  gap: var(--bc-1);
+  padding-right: var(--bc-1);
+}
+.bc-screen .split.n8 .namebar .rank {
+  min-width: var(--bc-6);
+}
+.bc-screen .split.n8 .namebar .school {
+  display: none;
+}
+/* Team focus: the name bar under the big slot. */
+.bc-screen .focusbar {
+  position: absolute;
+  left: var(--bc-safe-x);
+  top: 784px;
+  width: 1280px;
+  height: 56px;
+}
+.bc-screen .focusbar .namebar {
+  height: 56px;
+}
+
 /* Problem stats: 1280 wide where the board stands. */
 .bc-screen .stats {
   left: var(--bc-safe-x);

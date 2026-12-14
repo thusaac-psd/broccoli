@@ -1,0 +1,142 @@
+//! Where the overlays play team feeds from: the media relay's address,
+//! where each team's webcam and screen are published as
+//! `c{contest}/{username}/{cam|screen}` and played over WHEP. No address
+//! means no relay: the overlays draw the team's picture or a tile instead.
+
+use broccoli_server_sdk::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The longest address the relay setting keeps.
+pub const RELAY_URL_MAX: usize = 300;
+
+/// A contest's feed settings, as the overlays and the setup page read them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Feeds {
+    /// The relay's WHEP address, such as `http://10.0.0.5:8889`, with no
+    /// trailing slash; `None` while no relay is set.
+    pub relay_url: Option<String>,
+}
+
+/// Why a relay address is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invalid {
+    /// Not an `http` or `https` address with a host.
+    NotHttp,
+    /// Longer than [`RELAY_URL_MAX`].
+    TooLong,
+    /// It carries a query, a fragment or credentials, which the overlays
+    /// would leak into every feed address.
+    Extra,
+}
+
+impl Feeds {
+    /// The settings with the address trimmed, a trailing slash dropped and
+    /// an empty one cleared, or why the address is refused.
+    pub fn checked(self) -> Result<Self, Invalid> {
+        let Some(url) = self.relay_url else {
+            return Ok(Self::default());
+        };
+        let url = url.trim().trim_end_matches('/');
+        if url.is_empty() {
+            return Ok(Self::default());
+        }
+        if url.chars().count() > RELAY_URL_MAX {
+            return Err(Invalid::TooLong);
+        }
+        let rest = url
+            .strip_prefix("http://")
+            .or_else(|| url.strip_prefix("https://"))
+            .ok_or(Invalid::NotHttp)?;
+        let host = rest.split('/').next().unwrap_or("");
+        if host.is_empty() || rest.chars().any(char::is_whitespace) {
+            return Err(Invalid::NotHttp);
+        }
+        if rest.contains(['?', '#', '@']) {
+            return Err(Invalid::Extra);
+        }
+        Ok(Self {
+            relay_url: Some(url.to_owned()),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Row {
+    relay_url: Option<String>,
+}
+
+/// `contest_id`'s feed settings; none while nothing was saved.
+pub fn read(host: &Host, contest_id: i32) -> Result<Feeds, SdkError> {
+    let row: Option<Row> = host.db.query_one_with_args(
+        "SELECT relay_url FROM studio_feed WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(Feeds {
+        relay_url: row.and_then(|r| r.relay_url),
+    })
+}
+
+/// Replaces `contest_id`'s feed settings with `feeds`, already checked.
+pub fn write(host: &Host, contest_id: i32, feeds: &Feeds, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_feed (contest_id, relay_url, changed_at, changed_by) \
+         VALUES ($1, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET relay_url = EXCLUDED.relay_url, changed_at = EXCLUDED.changed_at, \
+               changed_by = EXCLUDED.changed_by",
+        &[
+            Value::from(contest_id),
+            feeds.relay_url.clone().map_or(Value::Null, Value::from),
+            Value::from(by),
+        ],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn relay(url: &str) -> Result<Option<String>, Invalid> {
+        Feeds {
+            relay_url: Some(url.to_owned()),
+        }
+        .checked()
+        .map(|f| f.relay_url)
+    }
+
+    #[test]
+    fn a_relay_address_is_an_http_address_kept_without_its_trailing_slash() {
+        assert_eq!(
+            relay(" http://10.0.0.5:8889/ "),
+            Ok(Some("http://10.0.0.5:8889".into()))
+        );
+        assert_eq!(
+            relay("https://relay.lab/feeds"),
+            Ok(Some("https://relay.lab/feeds".into()))
+        );
+        assert_eq!(relay("   "), Ok(None));
+        assert_eq!(Feeds::default().checked(), Ok(Feeds::default()));
+    }
+
+    #[test]
+    fn a_relay_address_that_is_not_plain_http_is_refused() {
+        for url in [
+            "rtsp://10.0.0.5",
+            "10.0.0.5:8889",
+            "http://",
+            "http:// x",
+            "javascript:alert(1)",
+        ] {
+            assert_eq!(relay(url), Err(Invalid::NotHttp), "{url}");
+        }
+        for url in ["http://a/?token=1", "http://a/#x", "http://user:pw@a"] {
+            assert_eq!(relay(url), Err(Invalid::Extra), "{url}");
+        }
+        assert_eq!(
+            relay(&format!("http://{}", "a".repeat(RELAY_URL_MAX))),
+            Err(Invalid::TooLong)
+        );
+    }
+}

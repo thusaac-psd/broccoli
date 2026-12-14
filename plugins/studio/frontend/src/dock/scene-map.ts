@@ -17,6 +17,7 @@ export const SCENE_ROLE: Record<Scene, Role> = {
   'lower-third': 'studio',
   board: 'graphics',
   team: 'graphics',
+  split: 'graphics',
   stats: 'graphics',
   'first-solve': 'graphics',
   paused: 'graphics',

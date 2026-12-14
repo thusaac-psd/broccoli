@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::crib;
+use crate::feeds::{self, Feeds};
 use crate::presets::{self, Invalid, Presets};
 use crate::refusal::Refusal;
 use crate::show::{self, Move, Shot};
@@ -23,6 +24,9 @@ pub const PREVIEW_TOPIC: &str = "preview";
 
 /// The live topic a change of the desk's notes announces: `studio.crib`.
 pub const CRIB_TOPIC: &str = "crib";
+
+/// The live topic a change of the feed settings announces: `studio.feeds`.
+pub const FEEDS_TOPIC: &str = "feeds";
 
 /// How many moves the log answers at most.
 pub const LOG_MAX: i64 = 500;
@@ -298,4 +302,46 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
         .clamp(1, LOG_MAX);
     let entries = store::log(host, contest_id(req)?, limit)?;
     ok(serde_json::json!({ "entries": entries }))
+}
+
+/// Where the overlays play team feeds from, for a broadcast key or the
+/// contest's staff only.
+pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    let feeds = feeds::read(host, info.id)?;
+    ok(serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+/// Sets where the overlays play team feeds from; announces `studio.feeds`.
+pub fn handle_save_feeds(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: Feeds = parse_body(req)?;
+    let checked = body.checked().map_err(|invalid| {
+        let why = match invalid {
+            feeds::Invalid::NotHttp => "The relay address is an http or https address".to_owned(),
+            feeds::Invalid::TooLong => format!(
+                "The relay address is longer than {} characters",
+                feeds::RELAY_URL_MAX
+            ),
+            feeds::Invalid::Extra => {
+                "The relay address carries no query, fragment or credentials".to_owned()
+            }
+        };
+        ApiError::from(PluginHttpResponse::refuse(400, Refusal::InvalidRelay, why))
+    })?;
+    let name = req.auth.as_ref().map_or("", |a| a.username.as_str());
+    feeds::write(host, contest_id, &checked, name)?;
+    // Open overlays read the settings again.
+    if let Err(error) = host
+        .live
+        .publish(contest_id, FEEDS_TOPIC, LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the feed settings: {error}"));
+    }
+    ok(serde_json::to_value(&checked).map_err(|e| ApiError::internal(e.to_string()))?)
 }

@@ -7,7 +7,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, SHOW, show } from './data';
+import { board, FEED, FEEDS, SHOW, show } from './data';
 
 // Broadcast setup: a key for OBS with its addresses and scene collection,
 // the keys the contest has, and the preflight before going on air.
@@ -280,6 +280,55 @@ test.describe('broadcast setup', () => {
     await expect(
       page.getByText('A problem’s idea or note is longer than 200 characters.'),
     ).toBeVisible();
+  });
+
+  test('saves the relay team feeds play from, shows why one is refused, and turns feeds off', async ({
+    page,
+  }) => {
+    const saved: unknown[] = [];
+    let relay: string | null = null;
+    await open(page, {
+      routes: [['GET', at(FEEDS), () => ({ relay_url: relay })]],
+      before: (p) =>
+        p.route(/\/studio\/contests\/1\/feeds$/, (route, request) => {
+          if (request.method() !== 'PUT') return route.fallback();
+          const body = request.postDataJSON() as { relay_url: string | null };
+          saved.push(body);
+          if (body.relay_url?.startsWith('ftp:')) {
+            return route.fulfill({
+              status: 400,
+              json: { code: 'studio.INVALID_RELAY', message: 'bad' },
+            });
+          }
+          relay = body.relay_url;
+          return route.fulfill({ json: { relay_url: relay } });
+        }),
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    await expect(
+      page.getByText('No relay set: team scenes show the team photo.'),
+    ).toBeVisible();
+    const field = page.getByRole('textbox', { name: 'Media relay address' });
+    const save = page.getByRole('button', { name: 'Save', exact: true });
+    await expect(save).toBeDisabled();
+    await field.fill('ftp://relay');
+    await save.click();
+    await expect(
+      page.getByText('The relay address is an http or https address'),
+    ).toBeVisible();
+    await field.fill('  http://10.0.0.5:8889 ');
+    await save.click();
+    await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible();
+    await expect(
+      page.getByText('Overlays play team feeds from this relay.'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Turn feeds off' }).click();
+    await expect(field).toHaveValue('');
+    expect(saved).toEqual([
+      { relay_url: 'ftp://relay' },
+      { relay_url: 'http://10.0.0.5:8889' },
+      { relay_url: null },
+    ]);
   });
 
   test('makes a key for the MC tablet with its address and QR code only', async ({

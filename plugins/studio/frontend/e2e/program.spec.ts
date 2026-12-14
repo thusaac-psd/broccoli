@@ -10,6 +10,7 @@ import {
   board,
   ceremony,
   FEED,
+  FEEDS,
   logoHash,
   photoHash,
   runs,
@@ -26,6 +27,70 @@ const KEY = 'bk_e2e_secret';
 const PAGE = `/screen/contests/1/program#key=${KEY}`;
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
+
+const RELAY = 'http://relay.test:8889';
+
+/**
+ * The media relay: refuses the first `refuse` offers, then answers each
+ * with a peer in the page that sends a painted canvas, as a real relay
+ * would send a team's feed.
+ */
+async function serveRelay(page: Page, refuse = Number.POSITIVE_INFINITY) {
+  const offers: { path: string; keyed: boolean }[] = [];
+  const cors = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'POST, DELETE',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Expose-Headers': 'Location',
+  };
+  await page.route(`${RELAY}/**`, async (route, request) => {
+    if (request.method() !== 'POST') {
+      return route.fulfill({ status: 204, headers: cors });
+    }
+    offers.push({
+      path: new URL(request.url()).pathname,
+      keyed:
+        request.url().includes(KEY) || 'x-broadcast-key' in request.headers(),
+    });
+    if (offers.length <= refuse) {
+      return route.fulfill({ status: 503, headers: cors });
+    }
+    const answer = await page.evaluate(async (offer) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const paint = canvas.getContext('2d')!;
+      let hue = 0;
+      setInterval(() => {
+        hue = (hue + 7) % 360;
+        paint.fillStyle = `hsl(${hue} 70% 50%)`;
+        paint.fillRect(0, 0, 320, 180);
+      }, 40);
+      const stream = canvas.captureStream(25);
+      const peer = new RTCPeerConnection();
+      for (const track of stream.getTracks()) peer.addTrack(track, stream);
+      await peer.setRemoteDescription({ type: 'offer', sdp: offer });
+      await peer.setLocalDescription(await peer.createAnswer());
+      await new Promise<void>((done) => {
+        if (peer.iceGatheringState === 'complete') return done();
+        peer.onicegatheringstatechange = () => {
+          if (peer.iceGatheringState === 'complete') done();
+        };
+      });
+      return peer.localDescription!.sdp;
+    }, request.postData() ?? '');
+    return route.fulfill({
+      status: 201,
+      headers: {
+        ...cors,
+        'Content-Type': 'application/sdp',
+        Location: `/session/${offers.length}`,
+      },
+      body: answer,
+    });
+  });
+  return offers;
+}
 
 async function open(
   page: Page,
@@ -227,6 +292,201 @@ test.describe('program overlay', () => {
     await expect(
       page.locator('.bc-screen .tc .timeline .frozen'),
     ).toBeVisible();
+  });
+
+  test('a team focus plays the team’s screen big and its webcam on the card, asked again until the relay answers', async ({
+    page,
+  }) => {
+    const team = board(false).rows[3]!;
+    // The relay refuses the first offer of each feed, then plays.
+    const offers = await serveRelay(page, 2);
+    const { leaked, unanswered } = await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+    ]);
+    const screen = page.locator('.bc-screen');
+    const feeds = screen.locator('.feed');
+    await expect(feeds).toHaveCount(2);
+    // Until a feed plays, the team's photo stands in, and nothing on air
+    // says a feed is down.
+    await expect(feeds.first().locator('.fallback img')).toBeVisible();
+    await expect(feeds.first().locator('.fallback')).toHaveText('');
+    await expect(screen.locator('.focusbar .name')).toHaveText(
+      team.display_name,
+    );
+    await expect(screen.locator('.feed[data-state="playing"]')).toHaveCount(2);
+    await expect(screen.locator('.feed .fallback')).toHaveCount(0);
+    const paths = offers.map((offer) => offer.path);
+    expect(paths).toContain(`/c1/${team.username}/screen/whep`);
+    expect(paths).toContain(`/c1/${team.username}/cam/whep`);
+    expect(offers.length).toBeGreaterThanOrEqual(4);
+    expect(offers.every((offer) => !offer.keyed)).toBe(true);
+    expect(leaked).toEqual([]);
+    expect(unanswered).toEqual([]);
+  });
+
+  test('while results are held, the focus and every split slot play webcams, never a screen', async ({
+    page,
+  }) => {
+    const rows = board(true).rows;
+    let shot = show('team', { team: rows[0]!.user_id });
+    const offers = await serveRelay(page);
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(`${FEED}/board`), () => board(true)],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.focusbar .frozen')).toBeVisible();
+    await expect.poll(() => offers.length).toBeGreaterThan(0);
+    shot = show('split', {
+      teams: rows.slice(4, 8).map((row) => row.user_id),
+    });
+    await page.reload();
+    await expect(screen.locator('.split .feed')).toHaveCount(4);
+    await expect(screen.locator('.split .namebar .frozen')).toHaveCount(4);
+    await expect
+      .poll(() => new Set(offers.map((offer) => offer.path)).size)
+      .toBe(5);
+    expect(offers.every((offer) => offer.path.endsWith('/cam/whep'))).toBe(
+      true,
+    );
+  });
+
+  test('a split of eight keeps long names inside their slots and leaves a team off the board dark', async ({
+    page,
+  }) => {
+    const rows = board(false, { extreme: true }).rows;
+    const teams = [0, 1, 2, 3, 6, 9, 12].map((i) => rows[i]!.user_id);
+    teams.splice(4, 0, 99_999);
+    await serveRelay(page);
+    await open(page, [
+      ['GET', at(SHOW), () => show('split', { teams })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      ['GET', at(`${FEED}/board`), () => board(false, { extreme: true })],
+    ]);
+    const split = page.locator('.bc-screen .split.n8');
+    const slots = split.locator('.feed');
+    await expect(slots).toHaveCount(8);
+    await expect(slots.nth(4)).toHaveAttribute('data-state', 'empty');
+    await expect(slots.nth(4)).toHaveText('');
+    for (const i of [0, 1, 2, 3, 5, 6, 7]) {
+      const slot = (await slots.nth(i).boundingBox())!;
+      const bar = slots.nth(i).locator('.namebar');
+      const box = (await bar.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(slot.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(slot.x + slot.width + 0.5);
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        slot.y + slot.height + 0.5,
+      );
+      // A name too long for its slot ends in an ellipsis on one line.
+      const who = bar.locator('.who');
+      const whoBox = (await who.boundingBox())!;
+      expect(whoBox.x + whoBox.width).toBeLessThanOrEqual(box.x + box.width);
+      expect(whoBox.height).toBeLessThanOrEqual(box.height);
+      // On air, nothing under 28px.
+      const size = await who.evaluate((el) =>
+        parseFloat(getComputedStyle(el).fontSize),
+      );
+      expect(size).toBeGreaterThanOrEqual(28);
+    }
+  });
+
+  test('a split without a relay draws each team’s photo and bar, and asks no relay', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const offers = await serveRelay(page);
+    const { unanswered } = await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
+      ],
+    ]);
+    const slots = page.locator('.bc-screen .split.n4 .feed');
+    await expect(slots).toHaveCount(4);
+    await expect(slots.first()).toHaveAttribute('data-state', 'none');
+    await expect(slots.first().locator('.namebar .name')).toHaveText(
+      rows[0]!.display_name,
+    );
+    await expect(slots.first().locator('.fallback img')).toBeVisible();
+    expect(offers).toEqual([]);
+    expect(unanswered).toEqual([]);
+  });
+
+  test('a board read that goes stale takes every split slot to webcams', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    let down = false;
+    const offers = await serveRelay(page);
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () => show('split', { teams: rows.slice(0, 4).map((r) => r.user_id) }),
+      ],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () =>
+          down
+            ? new ErrorReply(503, { code: 'DATABASE_UNAVAILABLE', message: '' })
+            : board(false),
+      ],
+    ]);
+    await expect
+      .poll(() => offers.filter((o) => o.path.endsWith('/screen/whep')).length)
+      .toBeGreaterThanOrEqual(4);
+    // The board stops answering: a screen could now show what the board
+    // would hold back, so only webcams are asked for.
+    down = true;
+    await page.clock.runFor(8_000);
+    await expect
+      .poll(() => offers.filter((o) => o.path.endsWith('/cam/whep')).length)
+      .toBeGreaterThanOrEqual(4);
+    await expect(page.locator('.bc-screen .split .feed')).toHaveCount(4);
+  });
+
+  test('a hidden page asks the relay for nothing until it shows again', async ({
+    page,
+  }) => {
+    const team = board(false).rows[0]!;
+    const offers = await serveRelay(page);
+    await page.addInitScript(() => {
+      let hidden = false;
+      Object.defineProperty(document, 'hidden', { get: () => hidden });
+      Object.defineProperty(document, 'visibilityState', {
+        get: () => (hidden ? 'hidden' : 'visible'),
+      });
+      (window as unknown as { setHidden: (h: boolean) => void }).setHidden = (
+        h,
+      ) => {
+        hidden = h;
+        document.dispatchEvent(new Event('visibilitychange'));
+      };
+    });
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: team.user_id })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY })],
+    ]);
+    await expect.poll(() => offers.length).toBeGreaterThanOrEqual(2);
+    await page.evaluate(() =>
+      (window as unknown as { setHidden: (h: boolean) => void }).setHidden(
+        true,
+      ),
+    );
+    const asked = offers.length;
+    await page.clock.runFor(60_000);
+    expect(offers.length).toBe(asked);
+    await page.evaluate(() =>
+      (window as unknown as { setHidden: (h: boolean) => void }).setHidden(
+        false,
+      ),
+    );
+    await expect.poll(() => offers.length).toBeGreaterThan(asked);
   });
 
   test('a team card keeps its place without a picture that fails to load', async ({

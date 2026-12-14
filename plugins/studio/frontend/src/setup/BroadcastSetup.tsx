@@ -62,6 +62,7 @@ import {
   type Read as PreflightRead,
 } from './preflight.ts';
 import { Qr } from './Qr.tsx';
+import { TeamFeeds } from './TeamFeeds.tsx';
 
 const KEYS_POLL_MS = 10_000;
 const SOURCES_POLL_MS = 3_000;
@@ -167,6 +168,9 @@ function Setup({ contestId }: { contestId: number }) {
               <TabsTrigger value="notes">
                 {t('studio.setup.notes.title')}
               </TabsTrigger>
+              <TabsTrigger value="feeds">
+                {t('studio.setup.feeds.title')}
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="keys">
               <section
@@ -183,6 +187,9 @@ function Setup({ contestId }: { contestId: number }) {
             </TabsContent>
             <TabsContent value="notes">
               <DeskNotes contestId={contestId} />
+            </TabsContent>
+            <TabsContent value="feeds">
+              <TeamFeeds contestId={contestId} />
             </TabsContent>
           </Tabs>
         </div>
