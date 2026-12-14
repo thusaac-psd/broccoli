@@ -2,38 +2,51 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 
 import { appliedOn, type OnAir } from './on-air';
+import type { OnAirControls } from './useOnAir';
 
 /**
- * How the stream stands with the presenter's presses: in step, catching
- * up, or held by another presenter, with the way to take it over. `quiet`
- * shows nothing while all is well, for a screen the audience sees.
+ * How the stream stands with the presenter's presses: off it, in step,
+ * catching up, or held by another presenter, with the control that changes
+ * it. `quiet` shows nothing while all is well, for a screen the audience
+ * sees.
  */
 export function OnAirStatus({
-  onAir,
+  controls,
   steps,
   quiet = false,
-  onTakeOver,
 }: {
-  onAir: OnAir;
+  controls: OnAirControls;
   steps: number;
   quiet?: boolean;
-  onTakeOver: () => void;
 }) {
   const { t } = useTranslation();
+  const { onAir } = controls;
   const fine = onAir.kind === 'synced' || onAir.kind === 'sending';
-  if (quiet && fine) return null;
-  const landed =
-    onAir.kind === 'taken' || onAir.landed === null
-      ? null
-      : appliedOn(onAir.landed, steps);
+  const off = onAir.kind === 'off' || onAir.kind === 'leaving';
+  if (quiet && (fine || off)) return null;
+  const landed = landedStep(onAir, steps);
   const text =
+    onAir.kind === 'off'
+      ? t('icpc.results.onAir.off')
+      : onAir.kind === 'leaving'
+        ? t('icpc.results.onAir.leaving')
+        : onAir.kind === 'taken'
+          ? t('icpc.results.onAir.taken')
+          : onAir.kind === 'retrying'
+            ? landed === null
+              ? t('icpc.results.onAir.retryingNone')
+              : t('icpc.results.onAir.retrying', { step: landed, total: steps })
+            : t('icpc.results.onAir.synced');
+  // On a screen the audience sees, only taking over is offered: the rest
+  // is the setup's and the presenter view's.
+  const action =
     onAir.kind === 'taken'
-      ? t('icpc.results.onAir.taken')
-      : onAir.kind === 'retrying'
-        ? landed === null
-          ? t('icpc.results.onAir.retryingNone')
-          : t('icpc.results.onAir.retrying', { step: landed, total: steps })
-        : t('icpc.results.onAir.synced');
+      ? { label: t('icpc.results.onAir.takeOver'), run: controls.takeOver }
+      : quiet || onAir.kind === 'leaving'
+        ? null
+        : onAir.kind === 'off'
+          ? { label: t('icpc.results.onAir.goOn'), run: controls.goOnAir }
+          : { label: t('icpc.results.onAir.goOff'), run: controls.goOffAir };
   return (
     <div
       className={cn(
@@ -47,20 +60,25 @@ export function OnAirStatus({
       <span
         className={cn(
           'h-2 w-2 shrink-0 rounded-full',
-          fine ? 'bg-emerald-400' : 'bg-amber-400',
+          off ? 'bg-zinc-500' : fine ? 'bg-red-500' : 'bg-amber-400',
         )}
         aria-hidden="true"
       />
       <span>{text}</span>
-      {onAir.kind === 'taken' && (
+      {action && (
         <button
           type="button"
-          onClick={onTakeOver}
+          onClick={action.run}
           className="rounded-md px-2.5 py-1 text-sm font-medium text-sky-300 hover:bg-white/10"
         >
-          {t('icpc.results.onAir.takeOver')}
+          {action.label}
         </button>
       )}
     </div>
   );
+}
+
+function landedStep(onAir: OnAir, steps: number): number | null {
+  if (onAir.kind !== 'retrying' || onAir.landed === null) return null;
+  return appliedOn(onAir.landed, steps);
 }

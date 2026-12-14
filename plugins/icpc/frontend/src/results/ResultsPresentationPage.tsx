@@ -45,7 +45,7 @@ import {
   spotOf,
 } from './board';
 import { PRESENTATION_ROUTE, scoreboardPath } from './links';
-import { wireSpot } from './on-air';
+import { spotOfWire, wireSpot } from './on-air';
 import { OnAirStatus } from './OnAirStatus';
 import { PresenterConsole } from './PresenterConsole';
 import {
@@ -156,6 +156,7 @@ function Presentation({
     beat: number;
     options: PresentationSettings;
     mode: Mode;
+    live: boolean;
   } | null>(null);
   // The setup reads saved progress afresh after each presentation.
   const [round, setRound] = useState(0);
@@ -237,8 +238,8 @@ function Presentation({
         data={data}
         refreshing={resolver.isFetching}
         onRefresh={() => void resolver.refetch()}
-        onPresent={(beat, options, mode) =>
-          setPresenting({ beat, options, mode })
+        onPresent={(beat, options, mode, live) =>
+          setPresenting({ beat, options, mode, live })
         }
       />
     );
@@ -278,6 +279,7 @@ function Presentation({
           startBeat={presenting.beat}
           options={presenting.options}
           mode={presenting.mode}
+          live={presenting.live}
           onExit={() => {
             setPresenting(null);
             setRound((r) => r + 1);
@@ -344,7 +346,12 @@ function Setup({
   data: ResolverResponse;
   refreshing: boolean;
   onRefresh: () => void;
-  onPresent: (beat: number, options: PresentationSettings, mode: Mode) => void;
+  onPresent: (
+    beat: number,
+    options: PresentationSettings,
+    mode: Mode,
+    live: boolean,
+  ) => void;
 }) {
   const { t } = useTranslation();
   const teams = data.teams.length;
@@ -356,6 +363,8 @@ function Setup({
     () => saved?.options ?? defaultOptions(teams),
   );
   const [blocked, setBlocked] = useState(false);
+  // Off the stream unless the presenter puts it there.
+  const [live, setLive] = useState(false);
   const tally = useMemo(() => finalTally(data), [data]);
   const standings = useMemo(() => finalStandings(data), [data]);
 
@@ -380,14 +389,24 @@ function Setup({
     }
     setBlocked(false);
     const beats = buildBeats(data.steps, tally, options);
-    if (from === 'saved' && saved) {
-      onPresent(restingBeat(beats, saved.spot), options, mode);
+    const ceremony = data.ceremony;
+    if (ceremony && ceremony.presenter === presenterId(contestId)) {
+      // This window drives the stream: it reopens where the stream is.
+      onPresent(
+        restingBeat(beats, spotOfWire(ceremony.spot)),
+        options,
+        mode,
+        true,
+      );
+    } else if (from === 'saved' && saved) {
+      onPresent(restingBeat(beats, saved.spot), options, mode, live);
     } else {
       // Start just before the cursor reaches the first place shown live.
       onPresent(
         beatAbove(beats, data.steps, options.startAt) - 1,
         options,
         mode,
+        live,
       );
     }
     if (mode === 'single') enterFullscreen();
@@ -417,8 +436,12 @@ function Setup({
           </Button>
         </div>
       )}
-      {data.ceremony?.board_changed && (
-        <BoardChanged contestId={contestId} onRestarted={onRefresh} />
+      {data.ceremony && (
+        <OnStream
+          contestId={contestId}
+          changed={data.ceremony.board_changed}
+          onStopped={onRefresh}
+        />
       )}
 
       <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
@@ -486,6 +509,20 @@ function Setup({
               onCheckedChange={(on) => update({ honourFirstSolves: on })}
             />
           </Label>
+
+          <div className="space-y-1">
+            <Label className="flex items-center justify-between gap-3 text-sm font-medium">
+              <span id="icpc-on-stream">{t('icpc.results.onAir.option')}</span>
+              <Switch
+                aria-labelledby="icpc-on-stream"
+                checked={live}
+                onCheckedChange={setLive}
+              />
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('icpc.results.onAir.optionDetail')}
+            </p>
+          </div>
 
           <div className="space-y-2 border-t pt-6">
             <Button
@@ -744,6 +781,7 @@ function PresentationStage({
   startBeat,
   options,
   mode,
+  live,
   onExit,
   onPublish,
 }: {
@@ -753,6 +791,8 @@ function PresentationStage({
   startBeat: number;
   options: PresentationSettings;
   mode: Mode;
+  /** Whether presses go to the stream from the first. */
+  live: boolean;
   onExit: () => void;
   onPublish: () => void;
 }) {
@@ -775,11 +815,12 @@ function PresentationStage({
   );
   // The stream follows every press, through the server.
   const spot = useMemo(() => wireSpot(beats, beat), [beats, beat]);
-  const { onAir, takeOver } = useOnAir({
+  const onAir = useOnAir({
     contestId,
     data,
     medals: options.medals,
     spot,
+    live,
   });
   const exit = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -795,13 +836,7 @@ function PresentationStage({
       initialBeat={startBeat}
       revealed={data.revealed}
       onBeat={onBeat}
-      onAir={
-        <OnAirStatus
-          onAir={onAir}
-          steps={data.steps.length}
-          onTakeOver={takeOver}
-        />
-      }
+      onAir={<OnAirStatus controls={onAir} steps={data.steps.length} />}
       onReopen={() => void openAudienceScreen(contestId)}
       onExit={exit}
       onPublish={onPublish}
@@ -821,34 +856,31 @@ function PresentationStage({
       />
       {/* The audience sees this screen: only trouble shows. */}
       <div className="fixed bottom-4 left-4 z-50">
-        <OnAirStatus
-          onAir={onAir}
-          steps={data.steps.length}
-          quiet
-          onTakeOver={takeOver}
-        />
+        <OnAirStatus controls={onAir} steps={data.steps.length} quiet />
       </div>
     </>
   );
 }
 
 /**
- * The board changed since the ceremony on air started (a rejudge): the
- * stream keeps the board it started with until the presenter restarts it
- * on the board as it stands.
+ * A ceremony is on the stream. Its board stays as it started even if the
+ * board changes (a rejudge); taking it off lets the next start reveal the
+ * board as it stands.
  */
-function BoardChanged({
+function OnStream({
   contestId,
-  onRestarted,
+  changed,
+  onStopped,
 }: {
   contestId: number;
-  onRestarted: () => void;
+  changed: boolean;
+  onStopped: () => void;
 }) {
   const { t } = useTranslation();
   const api = useIcpcApi();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const restart = async () => {
+  const stop = async () => {
     setBusy(true);
     setFailed(false);
     try {
@@ -858,7 +890,7 @@ function BoardChanged({
         take_over: true,
       });
       if (!result.settled) throw new Error(result.outcome);
-      onRestarted();
+      onStopped();
     } catch {
       setFailed(true);
     } finally {
@@ -868,24 +900,33 @@ function BoardChanged({
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center gap-3 rounded-md bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+      className={cn(
+        'flex flex-wrap items-center gap-3 rounded-md px-4 py-3 text-sm',
+        changed
+          ? 'bg-amber-500/10 text-amber-900 dark:text-amber-200'
+          : 'bg-red-500/10 text-red-900 dark:text-red-200',
+      )}
     >
       <span className="min-w-0 flex-1">
         <span className="font-medium">
-          {t('icpc.results.onAir.boardChanged')}
+          {changed
+            ? t('icpc.results.onAir.boardChanged')
+            : t('icpc.results.onAir.onStream')}
         </span>{' '}
-        {t('icpc.results.onAir.boardChangedDetail')}
+        {changed
+          ? t('icpc.results.onAir.boardChangedDetail')
+          : t('icpc.results.onAir.onStreamDetail')}
         {failed && (
-          <span className="block">{t('icpc.results.onAir.restartFailed')}</span>
+          <span className="block">{t('icpc.results.onAir.stopFailed')}</span>
         )}
       </span>
       <Button
         size="sm"
         variant="outline"
-        onClick={() => void restart()}
+        onClick={() => void stop()}
         disabled={busy}
       >
-        {t('icpc.results.onAir.restart')}
+        {t('icpc.results.onAir.stop')}
       </Button>
     </div>
   );

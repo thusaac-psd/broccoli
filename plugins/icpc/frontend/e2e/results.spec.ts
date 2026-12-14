@@ -50,6 +50,11 @@ async function ceremonyServer(page: Page, up: () => boolean = () => true) {
   return writes;
 }
 
+/** Puts the presentation on the stream, as the presenter chooses to. */
+async function onStream(page: Page) {
+  await page.getByRole('switch', { name: 'Show on the stream' }).click();
+}
+
 /** The ceremony presentation as the server answers it, with `ceremony` on air. */
 const pinned = (ceremony: Record<string, unknown>): MockRoute => [
   'GET',
@@ -207,6 +212,12 @@ test('the audience screen follows the presenter view', async ({
     name: 'Results presentation',
   });
   await expect(page.getByText('Audience screen connected')).toBeVisible();
+  // Off the stream until the presenter puts it there, and back off again.
+  await expect(page.getByText('Not on the stream')).toBeVisible();
+  await page.getByRole('button', { name: 'Go on air' }).click();
+  await expect(page.getByText('On the stream, in step')).toBeVisible();
+  await page.getByRole('button', { name: 'Off air' }).click();
+  await expect(page.getByText('Not on the stream')).toBeVisible();
   // The presenter sees the next result before the audience does.
   await expect(page.getByText('Carol · open B')).toBeVisible();
   await expect(page.getByText('Carol solves B → #2')).toBeVisible();
@@ -353,10 +364,25 @@ test('the setup opens by itself once the contest closes', async ({ page }) => {
   );
 });
 
+test('presses made off the stream send nothing', async ({ page }) => {
+  await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
+  const writes = await ceremonyServer(page);
+  await page.goto(PAGE);
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(stage.getByText('Carol solves B, up 1 to #2')).toBeVisible();
+  expect(writes).toEqual([]);
+  // A rehearsal shows nothing of the stream to the audience.
+  await expect(page.locator('[data-on-air]')).toHaveCount(0);
+});
+
 test('each press moves the stream to it', async ({ page }) => {
   await mockApi(page, 'admin', { plugins: ['icpc'], contestType: 'icpc' });
   const writes = await ceremonyServer(page);
   await page.goto(PAGE);
+  await onStream(page);
   await page.getByRole('button', { name: 'Present on this screen' }).click();
   await expect.poll(() => writes.at(-1)?.action).toBe('start');
   expect(writes[0].spot).toEqual({ at: 'start' });
@@ -383,6 +409,7 @@ test('a stream out of reach says so and catches up by itself', async ({
   let up = false;
   const writes = await ceremonyServer(page, () => up);
   await page.goto(PAGE);
+  await onStream(page);
   await page.getByRole('button', { name: 'Present on this screen' }).click();
   await expect(
     page.getByText('Stream not reached yet, retrying'),
@@ -462,9 +489,62 @@ test('a board changed under the stream can restart it', async ({ page }) => {
     ),
   ).toBeVisible();
   changed = false;
-  await page.getByRole('button', { name: 'Restart with this board' }).click();
+  await page.getByRole('button', { name: 'Take off the stream' }).click();
   await expect(page.getByText(/The board changed/)).toHaveCount(0);
   expect(writes).toEqual([
     expect.objectContaining({ action: 'stop', take_over: true }),
   ]);
+});
+
+test('a reload goes on from where the stream is, sending nothing until a press', async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem('icpc-ceremony-presenter:1', 'this-window'),
+  );
+  await mockApi(page, 'admin', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [
+      pinned({
+        presenter: 'this-window',
+        seq: 4,
+        spot: { at: 'beat', step: 0, beat: 'resolve' },
+      }),
+    ],
+  });
+  const writes = await ceremonyServer(page);
+  await page.goto(PAGE);
+  await expect(page.getByText('The ceremony is on the stream.')).toBeVisible();
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  await expect(stage).toBeVisible();
+  expect(writes).toEqual([]);
+
+  // The stage reopened on the result the stream shows: the next press is
+  // the one after it.
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(() => writes.at(-1))
+    .toEqual({
+      action: 'move',
+      presenter: 'this-window',
+      seq: 5,
+      spot: { at: 'beat', step: 1, beat: 'arm' },
+      take_over: false,
+    });
+});
+
+test('the setup takes a ceremony off the stream', async ({ page }) => {
+  await mockApi(page, 'admin', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [pinned({})],
+  });
+  const writes = await ceremonyServer(page);
+  await page.goto(PAGE);
+  await page.getByRole('button', { name: 'Take off the stream' }).click();
+  await expect
+    .poll(() => writes)
+    .toEqual([expect.objectContaining({ action: 'stop', take_over: true })]);
 });

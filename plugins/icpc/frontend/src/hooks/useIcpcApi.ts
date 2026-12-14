@@ -19,6 +19,8 @@ export type CeremonyWrite =
       spot: WireSpot;
       medals: Medals;
       take_over?: boolean;
+      /** Pin the board afresh over a ceremony already running. */
+      restart?: boolean;
     }
   | {
       action: 'move';
