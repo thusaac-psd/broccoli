@@ -270,6 +270,52 @@ test.describe('program overlay', () => {
     await expect(first).toContainText('炸鸡块不加辣');
   });
 
+  test('a feed that keeps failing and a crash each reach Operations once, without the key, and never show on air', async ({
+    page,
+  }) => {
+    let down = false;
+    const { leaked } = await open(page, [
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () =>
+          down ? new ErrorReply(503, { code: 'X', message: '' }) : board(false),
+      ],
+    ]);
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    const reports: Record<string, unknown>[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/broadcast/issues'))
+        reports.push(request.postDataJSON());
+    });
+
+    down = true;
+    // Long past the 10 s a failing feed needs, with reads failing all along.
+    for (let i = 0; i < 12; i += 1) await page.clock.runFor(3_000);
+    await expect.poll(() => reports.length).toBe(1);
+    expect(reports[0]).toMatchObject({
+      source: 'program',
+      condition: 'feed',
+    });
+    expect(String(reports[0]!.summary)).toContain('board 503');
+
+    // A crash names the page's address, fragment and all; the report does not.
+    await page.evaluate(() => {
+      const error = new Error(`boom at ${location.href}`);
+      window.dispatchEvent(
+        new ErrorEvent('error', { message: error.message, error }),
+      );
+    });
+    await page.clock.runFor(3_500);
+    await expect.poll(() => reports.length).toBe(2);
+    expect(reports[1]).toMatchObject({ condition: 'crash' });
+    expect(String(reports[1]!.summary)).toContain('boom at');
+    expect(leaked).toEqual([]);
+    // The frame holds what it drew: nothing of the report is on air.
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    await expect(page.locator('.bc-screen')).not.toContainText('boom');
+  });
+
   test('#check says what the screen found, never the key', async ({ page }) => {
     const beat = page.waitForRequest(/\/broadcast\/heartbeat$/);
     await open(page, [], `${PAGE}&check`);

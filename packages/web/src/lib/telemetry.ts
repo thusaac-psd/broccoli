@@ -1,6 +1,10 @@
+import {
+  withoutAddressFragment,
+  withoutFragment,
+} from '@broccoli/web-sdk/screen';
+
 import { appConfig } from '@/config';
 import { clientIssues } from '@/features/ops/client-issue-store';
-import { withoutAddressFragment, withoutFragment } from '@/lib/redact-address';
 
 const TELEMETRY_BASE = `${appConfig.api.baseUrl}/telemetry`;
 
@@ -30,7 +34,7 @@ export function reportError(
     clientIssues.erredMinor(error.message, performance.now());
   }
   // Nothing of the address's fragment leaves the page: a screen's key is
-  // there (`redact-address.ts`).
+  // there (`@broccoli/web-sdk/screen`).
   const fragment = window.location.hash;
   const body = JSON.stringify({
     message: withoutAddressFragment(error.message, fragment),

@@ -1,5 +1,5 @@
 // What a page reports about itself never carries its address's fragment. A
-// screen page reads its key from there (`#key=`, see `@broccoli/web-sdk/screen`),
+// screen page reads its key from there (`#key=`, see `params.ts`),
 // and the browser keeps the fragment off the wire for that reason: a report
 // must not be what sends it.
 

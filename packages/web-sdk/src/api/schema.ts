@@ -1385,6 +1385,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast/issues': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Report what went wrong on a broadcast source's page
+     * @description An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) a condition on its own page, such as a crash or a feed that stopped answering, for the operations view. Send a condition once when it starts, and again only after it has cleared. A repeat counts on the condition's entry. The server drops the key, anything shaped like one and every address fragment from the text, keeps 300 characters of the summary and 4000 of the detail, and takes at most 30 reports a minute from one key (429 `RATE_LIMITED` past that). Past 2000 conditions in a contest, a new one is dropped with 204. Bodies are capped at 16 KiB.
+     */
+    post: operations['reportBroadcastIssue'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/broadcast/sources': {
     parameters: {
       query?: never;
@@ -1417,7 +1437,7 @@ export interface paths {
     post?: never;
     /**
      * Forget a broadcast source
-     * @description Removes a source from the list, such as an overlay no longer used. A source that reports again is listed again. Requires `contest:manage`.
+     * @description Removes a source from the list, such as an overlay no longer used, with the issues it reported. A source that reports again is listed again. Requires `contest:manage`.
      */
     delete: operations['forgetBroadcastSource'];
     options?: never;
@@ -4342,6 +4362,50 @@ export interface components {
        */
       source: string;
     };
+    /**
+     * @description What a broadcast source reports going wrong on its own page, with its
+     *     broadcast key. Send a condition once when it starts, and again only once
+     *     it has cleared and come back.
+     */
+    BroadcastIssueRequest: {
+      /**
+       * @description What went wrong, in the page's own word: 1 to 32 of `a-z`, `0-9`,
+       *     `_` and `-`. A repeat of a condition counts on its entry.
+       * @example crash
+       */
+      condition: string;
+      /** @description More of it, such as a stack; kept to 4000 characters. */
+      detail?: string | null;
+      /** @description The release it loaded; at most 64 characters. */
+      release?: string;
+      /**
+       * @description The source's name, as its heartbeat gives it.
+       * @example program@obs-main
+       */
+      source: string;
+      /**
+       * @description One line on what happened; kept to 300 characters.
+       * @example TypeError: Cannot read properties of undefined
+       */
+      summary: string;
+    };
+    /** @description A condition a source reported, as Operations lists it. */
+    BroadcastIssueResponse: {
+      /** @example crash */
+      condition: string;
+      /**
+       * Format: int32
+       * @description How many times it was reported.
+       */
+      count: number;
+      detail?: string | null;
+      /** Format: date-time */
+      first_at: string;
+      /** Format: date-time */
+      last_at: string;
+      release: string;
+      summary: string;
+    };
     BroadcastKeyListResponse: {
       /** @description Every key of the contest, newest first, revoked ones included. */
       keys: components['schemas']['BroadcastKeyResponse'][];
@@ -4408,6 +4472,8 @@ export interface components {
       /** Format: date-time */
       first_seen_at: string;
       health: components['schemas']['BroadcastSourceHealth'];
+      /** @description What it reported going wrong, the latest first. */
+      issues: components['schemas']['BroadcastIssueResponse'][];
       /**
        * @description The last characters of that key, to tell keys of one label apart.
        * @example x9Qa
@@ -14243,6 +14309,76 @@ export interface operations {
       };
       /** @description A new source past the contest's 500 (CONFLICT) */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  reportBroadcastIssue: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A broadcast key of the contest */
+        'X-Broadcast-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BroadcastIssueRequest'];
+      };
+    };
+    responses: {
+      /** @description Recorded, counted or dropped past the contest's cap */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A field is missing, malformed or too long (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No key, or an invalid or revoked one (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The key is another contest's (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Payload too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many reports from this key this minute (RATE_LIMITED) */
+      429: {
         headers: {
           [name: string]: unknown;
         };

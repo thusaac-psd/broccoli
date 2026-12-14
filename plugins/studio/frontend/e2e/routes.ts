@@ -11,4 +11,5 @@ export const ROUTES: MockRoute[] = [
   ['GET', at(`${FEED}/board`), () => board(false)],
   ['GET', at(`${FEED}/runs`), () => runs(false)],
   ['POST', /^\/contests\/1\/broadcast\/heartbeat$/, () => ({})],
+  ['POST', /^\/contests\/1\/broadcast\/issues$/, () => ({})],
 ];

@@ -18,11 +18,12 @@ import {
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Radio, X } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, Radio, X } from 'lucide-react';
+import { Fragment, useState } from 'react';
 import { toast } from 'sonner';
 
 import { systemOverviewKey } from '@/features/system/hooks/useSystemOverview';
+import type { MessageKey } from '@/lib/i18n/catalog';
 
 import {
   LIVE_LIST,
@@ -35,6 +36,14 @@ import { Chip } from './OpsFilters';
 
 type WatchedSource = ApiSchemas['WatchedSource'];
 type Health = ApiSchemas['BroadcastSourceHealth'];
+type Issue = ApiSchemas['BroadcastIssueResponse'];
+
+/** The words for the conditions the broadcast pages report; another
+    page's own word shows as it is. */
+const CONDITION_LABEL: Record<string, MessageKey> = {
+  crash: 'ops.broadcast.issue.crash',
+  feed: 'ops.broadcast.issue.feed',
+};
 
 const HEALTH_DOT: Record<Health, string> = {
   silent: 'bg-destructive',
@@ -139,14 +148,18 @@ export function BroadcastPanel() {
                   </thead>
                   <tbody className="divide-y">
                     {sources.map((row) => (
-                      <SourceRow
-                        key={`${row.contest_id}:${row.source}`}
-                        row={row}
-                        contestTitle={
-                          data.contests.find((c) => c.id === row.contest_id)
-                            ?.title ?? ''
-                        }
-                      />
+                      <Fragment key={`${row.contest_id}:${row.source}`}>
+                        <SourceRow
+                          row={row}
+                          contestTitle={
+                            data.contests.find((c) => c.id === row.contest_id)
+                              ?.title ?? ''
+                          }
+                        />
+                        {row.issues.length > 0 && (
+                          <IssuesRow issues={row.issues} />
+                        )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>
@@ -282,6 +295,61 @@ function SourceRow({
         >
           <X className="h-4 w-4" />
         </Button>
+      </td>
+    </tr>
+  );
+}
+
+/** What a source reported going wrong on its own page, the latest first:
+    under its row, so a silent overlay shows why. */
+function IssuesRow({ issues }: { issues: readonly Issue[] }) {
+  const { t } = useTranslation();
+  const duration = useDuration();
+  return (
+    <tr className="border-t-0 bg-muted/30">
+      <td colSpan={8} className="px-3 pb-2 pt-0">
+        <ul className="space-y-1">
+          {issues.map((issue) => {
+            const label = CONDITION_LABEL[issue.condition];
+            const ago = Math.max(
+              0,
+              Math.round(
+                (serverNow() - new Date(issue.last_at).getTime()) / 1000,
+              ),
+            );
+            return (
+              <li key={issue.condition} className="text-sm">
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <AlertTriangle
+                    className="h-3.5 w-3.5 shrink-0 self-center text-amber-600 dark:text-amber-400"
+                    aria-hidden
+                  />
+                  <span className="shrink-0 font-medium">
+                    {label ? t(label) : issue.condition}
+                  </span>
+                  <span className="min-w-0 truncate" title={issue.summary}>
+                    {issue.summary}
+                  </span>
+                  <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {issue.count > 1 &&
+                      `${t('ops.broadcast.issue.times', { count: issue.count })} · `}
+                    {t('ops.broadcast.ago', { duration: duration(ago) })}
+                  </span>
+                </div>
+                {issue.detail && (
+                  <details className="pl-5.5">
+                    <summary className="cursor-pointer text-xs text-muted-foreground">
+                      {t('ops.broadcast.issue.detail')}
+                    </summary>
+                    <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 font-mono text-xs">
+                      {issue.detail}
+                    </pre>
+                  </details>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       </td>
     </tr>
   );

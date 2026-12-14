@@ -21,6 +21,7 @@ import { MomentList, useMomentDetail } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { useIssueReports } from '../use-issue-reports.ts';
 import {
   type ProblemCrib,
   problemCribs,
@@ -75,15 +76,17 @@ export function McScreen() {
   const [tab, setTab] = useState<Tab>('teams');
   const shown = follow ? (onAir ?? next ?? chosen) : chosen;
 
+  const source = params.get('source')?.trim() || 'mc';
   useHeartbeat({
     contestId,
     key,
     kind: 'mc',
-    source: params.get('source')?.trim() || 'mc',
+    source,
     showing: program ? shotName(resolveShot(program, { scene: 'blank' })) : '',
     showVersion: feed.show.data?.version ?? null,
     dataAgeMs: () => dataAgeMs(feed, performance.now()),
   });
+  useIssueReports({ contestId, key, source, feed });
 
   const board = feed.board.data;
   const crib = feed.crib.data;
