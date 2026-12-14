@@ -76,7 +76,7 @@ pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 fn broadcast_reader(req: &PluginHttpRequest) -> Result<(&RouteContest, bool), ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     let staff = req.is_staff();
-    if !info.broadcast && !staff {
+    if info.broadcast.is_none() && !staff {
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::ShowHidden,
@@ -87,17 +87,16 @@ fn broadcast_reader(req: &PluginHttpRequest) -> Result<(&RouteContest, bool), Ap
     Ok((info, staff))
 }
 
-/// The MC's crib, for a broadcast key or the contest's staff only: the
-/// notes may tell how a problem is solved. A problem's title waits for the
-/// contest's start unless the reader is staff.
+/// The MC's crib, for a broadcast key or the contest's staff only, as much
+/// of it as the reader is served (`crib::View::of`): the notes may tell how
+/// a problem is solved.
 pub fn handle_crib(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
-    let titles = staff
-        || !matches!(
-            info.phase,
-            ContestPhase::Unactivated | ContestPhase::Upcoming
-        );
-    let crib = crib::read(host, info.id, titles)?;
+    let reader = match (staff, info.broadcast) {
+        (_, Some(scope)) => crib::Reader::Key(scope),
+        _ => crib::Reader::Staff,
+    };
+    let crib = crib::read(host, info.id, crib::View::of(reader, info.phase))?;
     ok(serde_json::to_value(&crib).map_err(|e| ApiError::internal(e.to_string()))?)
 }
 

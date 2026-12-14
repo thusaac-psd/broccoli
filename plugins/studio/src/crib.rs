@@ -7,6 +7,7 @@
 
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::error::SdkError;
+use broccoli_server_sdk::types::{BroadcastScope, ContestPhase};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -49,14 +50,65 @@ pub struct Crib {
     pub limits: NoteLimits,
 }
 
-/// `contest_id`'s crib; `titles` says whether problem titles are read.
-pub fn read(host: &Host, contest_id: i32, titles: bool) -> Result<Crib, SdkError> {
-    let teams: Vec<TeamCrib> = host.db.query_with_args(
-        "SELECT user_id, pronunciation FROM contest_user \
-         WHERE contest_id = $1 AND btrim(coalesce(pronunciation, '')) <> '' \
-         ORDER BY user_id",
-        &[Value::from(contest_id)],
-    )?;
+/// Who reads the crib: the contest's staff, or a broadcast key of a scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reader {
+    Staff,
+    Key(BroadcastScope),
+}
+
+/// What of the crib a reader is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct View {
+    /// How to say each team's name.
+    pub pronunciations: bool,
+    /// Each problem's title.
+    pub titles: bool,
+    /// Each problem's idea and note.
+    pub notes: bool,
+}
+
+impl View {
+    /// Staff read everything. A desk key, the presenters', reads how to say
+    /// each team's name, and a problem's title and notes once the contest
+    /// has started: a title or a solution sketch can give a problem away
+    /// before its statement is out. An overlay key's address sits in every
+    /// on-air source, so it reads the labels and, from the start, the
+    /// titles, as the public does, and never the desk's material.
+    pub fn of(reader: Reader, phase: ContestPhase) -> Self {
+        let started = !matches!(phase, ContestPhase::Unactivated | ContestPhase::Upcoming);
+        match reader {
+            Reader::Staff => Self {
+                pronunciations: true,
+                titles: true,
+                notes: true,
+            },
+            Reader::Key(BroadcastScope::Desk) => Self {
+                pronunciations: true,
+                titles: started,
+                notes: started,
+            },
+            Reader::Key(BroadcastScope::Overlay) => Self {
+                pronunciations: false,
+                titles: started,
+                notes: false,
+            },
+        }
+    }
+}
+
+/// `contest_id`'s crib, as much of it as `view` serves.
+pub fn read(host: &Host, contest_id: i32, view: View) -> Result<Crib, SdkError> {
+    let teams: Vec<TeamCrib> = if view.pronunciations {
+        host.db.query_with_args(
+            "SELECT user_id, pronunciation FROM contest_user \
+             WHERE contest_id = $1 AND btrim(coalesce(pronunciation, '')) <> '' \
+             ORDER BY user_id",
+            &[Value::from(contest_id)],
+        )?
+    } else {
+        Vec::new()
+    };
     let mut problems: Vec<ProblemCrib> = host.db.query_with_args(
         "SELECT cp.problem_id, cp.label, p.title, \
                 coalesce(n.idea, '') AS idea, coalesce(n.note, '') AS note \
@@ -68,9 +120,13 @@ pub fn read(host: &Host, contest_id: i32, titles: bool) -> Result<Crib, SdkError
          ORDER BY cp.position, cp.label",
         &[Value::from(contest_id)],
     )?;
-    if !titles {
-        for problem in &mut problems {
+    for problem in &mut problems {
+        if !view.titles {
             problem.title = None;
+        }
+        if !view.notes {
+            problem.idea.clear();
+            problem.note.clear();
         }
     }
     Ok(Crib {
@@ -156,5 +212,52 @@ mod tests {
             note: String::new(),
         };
         assert_eq!(long.checked().unwrap_err(), ("idea", IDEA_MAX));
+    }
+
+    #[test]
+    fn only_staff_and_a_desk_key_read_the_desks_material() {
+        use ContestPhase::*;
+        let all = View {
+            pronunciations: true,
+            titles: true,
+            notes: true,
+        };
+        for phase in [Unactivated, Upcoming, Running, Ended, Deactivated] {
+            assert_eq!(View::of(Reader::Staff, phase), all, "{phase:?}");
+        }
+        let desk = |phase| View::of(Reader::Key(BroadcastScope::Desk), phase);
+        let overlay = |phase| View::of(Reader::Key(BroadcastScope::Overlay), phase);
+        for phase in [Unactivated, Upcoming] {
+            assert_eq!(
+                desk(phase),
+                View {
+                    pronunciations: true,
+                    titles: false,
+                    notes: false,
+                },
+                "{phase:?}"
+            );
+            assert_eq!(
+                overlay(phase),
+                View {
+                    pronunciations: false,
+                    titles: false,
+                    notes: false,
+                },
+                "{phase:?}"
+            );
+        }
+        for phase in [Running, Ended, Deactivated] {
+            assert_eq!(desk(phase), all, "{phase:?}");
+            assert_eq!(
+                overlay(phase),
+                View {
+                    pronunciations: false,
+                    titles: true,
+                    notes: false,
+                },
+                "{phase:?}"
+            );
+        }
     }
 }

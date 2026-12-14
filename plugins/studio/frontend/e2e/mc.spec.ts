@@ -1,11 +1,12 @@
 import {
+  ErrorReply,
   expect,
   mockApi,
   type MockRoute,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { servePictures, SHOW, show } from './data';
+import { board, FEED, servePictures, SHOW, show } from './data';
 
 // The MC's tablet: the crib for what is on air, read with the broadcast key
 // in the address's fragment, with no sign-in.
@@ -83,13 +84,46 @@ test.describe('MC tablet', () => {
     await expect(page.getByTestId('mc-team')).toContainText('今天也要AC');
   });
 
+  test('says it is not updating while the board cannot be read, until it can', async ({
+    page,
+  }) => {
+    let down = false;
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: 1003 })],
+      [
+        'GET',
+        at(`${FEED}/board`),
+        () =>
+          down
+            ? new ErrorReply(503, {
+                code: 'DATABASE_UNAVAILABLE',
+                message: 'down',
+              })
+            : board(false),
+      ],
+    ]);
+    await expect(page.getByTestId('mc-team')).toContainText('今天也要AC');
+    await expect(page.getByTestId('mc-stale')).toHaveCount(0);
+
+    down = true;
+    await page.clock.runFor(20_000);
+    const stale = page.getByTestId('mc-stale');
+    await expect(stale).toContainText(/Not updating for \d+ s/);
+    // The last good answer stays on screen under the warning.
+    await expect(page.getByTestId('mc-team')).toContainText('今天也要AC');
+
+    down = false;
+    await page.clock.runFor(20_000);
+    await expect(stale).toHaveCount(0);
+  });
+
   test('asks for the MC address when opened without a key', async ({
     page,
   }) => {
     await mockApi(page, 'guest', { plugins: ['studio'] });
     await page.goto('/screen/contests/1/mc');
     await expect(
-      page.getByText('This page opens with a broadcast key'),
+      page.getByText('This page opens with a key for the MC tablet'),
     ).toBeVisible();
   });
 });

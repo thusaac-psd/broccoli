@@ -30,7 +30,11 @@ import { ArrowLeft, Check, Copy, Download } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
-import { type BroadcastKey, useBroadcastApi } from '../console/api.ts';
+import {
+  type BroadcastKey,
+  type BroadcastScope,
+  useBroadcastApi,
+} from '../console/api.ts';
 import { useConsoleKey } from '../console/console-key.ts';
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import { bySeverity, type Source } from '../console/model.ts';
@@ -100,10 +104,13 @@ function Setup({ contestId }: { contestId: number }) {
   const keys = keysState.status === 'data' ? keysState.data : null;
   const overlayKeys =
     keys?.filter(
-      (key) => !key.revoked_at && consoleKeyOwner(key.label) === null,
+      (key) =>
+        !key.revoked_at &&
+        key.scope === 'overlay' &&
+        consoleKeyOwner(key.label) === null,
     ).length ?? 0;
 
-  const [made, setMade] = useState<{ key: string; label: string } | null>(null);
+  const [made, setMade] = useState<Made | null>(null);
 
   return (
     <PageLayout
@@ -117,7 +124,16 @@ function Setup({ contestId }: { contestId: number }) {
           </Link>
         </Button>
       }
-      actions={<NewKeyButton contestId={contestId} onMade={setMade} />}
+      actions={
+        <div className="flex flex-wrap gap-2">
+          <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
+          <NewKeyButton
+            contestId={contestId}
+            scope="overlay"
+            onMade={setMade}
+          />
+        </div>
+      }
     >
       <div
         className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]"
@@ -200,12 +216,35 @@ function Setup({ contestId }: { contestId: number }) {
   );
 }
 
+/** A key just made, with the name and scope it was made with. */
+interface Made {
+  key: string;
+  label: string;
+  scope: BroadcastScope;
+}
+
+/** The texts of the dialog that makes a key of each scope. */
+const NEW_KEY_TEXT = {
+  overlay: {
+    action: 'studio.setup.keys.new',
+    hint: 'studio.setup.keys.newHint',
+    label: 'studio.setup.keys.defaultLabel',
+  },
+  desk: {
+    action: 'studio.setup.keys.newDesk',
+    hint: 'studio.setup.keys.newDeskHint',
+    label: 'studio.setup.keys.defaultDeskLabel',
+  },
+} as const;
+
 function NewKeyButton({
   contestId,
+  scope,
   onMade,
 }: {
   contestId: number;
-  onMade: (made: { key: string; label: string }) => void;
+  scope: BroadcastScope;
+  onMade: (made: Made) => void;
 }) {
   const { t } = useTranslation();
   const broadcast = useBroadcastApi(contestId);
@@ -213,30 +252,33 @@ function NewKeyButton({
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState('');
   const id = useId();
+  const text = NEW_KEY_TEXT[scope];
   const create = useMutation({
-    mutationFn: (name: string) => broadcast.makeKey(name),
+    mutationFn: (name: string) => broadcast.makeKey(name, scope),
     onSuccess: (key, name) => {
       setOpen(false);
       setLabel('');
-      onMade({ key, label: name });
+      onMade({ key, label: name, scope });
       void queryClient.invalidateQueries({
         queryKey: ['studio', String(contestId), 'keys'],
       });
     },
   });
-  const name = label.trim() || t('studio.setup.keys.defaultLabel');
+  const name = label.trim() || t(text.label);
   return (
     <>
-      <Button type="button" onClick={() => setOpen(true)}>
-        {t('studio.setup.keys.new')}
+      <Button
+        type="button"
+        variant={scope === 'overlay' ? 'default' : 'outline'}
+        onClick={() => setOpen(true)}
+      >
+        {t(text.action)}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{t('studio.setup.keys.new')}</DialogTitle>
-            <DialogDescription>
-              {t('studio.setup.keys.newHint')}
-            </DialogDescription>
+            <DialogTitle>{t(text.action)}</DialogTitle>
+            <DialogDescription>{t(text.hint)}</DialogDescription>
           </DialogHeader>
           <form
             className="flex flex-col gap-1"
@@ -250,7 +292,7 @@ function NewKeyButton({
               id={id}
               value={label}
               maxLength={100}
-              placeholder={t('studio.setup.keys.defaultLabel')}
+              placeholder={t(text.label)}
               onChange={(event) => setLabel(event.target.value)}
             />
             {create.isError ? (
@@ -277,7 +319,7 @@ function MadeKeyDialog({
   onClose,
 }: {
   contestId: number;
-  made: { key: string; label: string };
+  made: Made;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -332,33 +374,47 @@ function MadeKeyDialog({
           <DialogTitle>
             {t('studio.setup.made.title', { label: made.label })}
           </DialogTitle>
-          <DialogDescription>{t('studio.setup.made.once')}</DialogDescription>
+          <DialogDescription>
+            {made.scope === 'desk'
+              ? t('studio.setup.made.onceDesk')
+              : t('studio.setup.made.once')}
+          </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-3">
-          <LoopbackWarning origin={origin} />
-          <Address label={t('studio.setup.made.main')} value={mainUrl} />
-          <Address label={t('studio.setup.made.backup')} value={backupUrl} />
-          <Address label={t('studio.setup.made.check')} value={checkUrl} />
-          <Address label={t('studio.setup.made.key')} value={made.key} />
-          <div className="flex flex-wrap items-start gap-3">
-            <Qr text={mcUrl} label={t('studio.setup.made.mcQr')} />
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <Address label={t('studio.setup.made.mc')} value={mcUrl} />
-              <p className="text-xs text-muted-foreground">
-                {t('studio.setup.made.mcHint')}
-              </p>
+        {made.scope === 'desk' ? (
+          <div className="flex flex-col gap-3">
+            <LoopbackWarning origin={origin} />
+            <div className="flex flex-wrap items-start gap-3">
+              <Qr text={mcUrl} label={t('studio.setup.made.mcQr')} />
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <Address label={t('studio.setup.made.mc')} value={mcUrl} />
+                <p className="text-xs text-muted-foreground">
+                  {t('studio.setup.made.mcHint')}
+                </p>
+              </div>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" onClick={download} data-testid="download-obs">
-              <Download />
-              {t('studio.setup.obs.download')}
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {t('studio.setup.obs.hint')}
-            </span>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <LoopbackWarning origin={origin} />
+            <Address label={t('studio.setup.made.main')} value={mainUrl} />
+            <Address label={t('studio.setup.made.backup')} value={backupUrl} />
+            <Address label={t('studio.setup.made.check')} value={checkUrl} />
+            <Address label={t('studio.setup.made.key')} value={made.key} />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                onClick={download}
+                data-testid="download-obs"
+              >
+                <Download />
+                {t('studio.setup.obs.download')}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {t('studio.setup.obs.hint')}
+              </span>
+            </div>
           </div>
-        </div>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose}>
             {t('studio.setup.made.done')}
@@ -484,11 +540,11 @@ function KeyList({
               <span className="min-w-0 flex-1 truncate font-medium">
                 {keyName(key.label)}
               </span>
-              {consoleKeyOwner(key.label) !== null ? (
-                <Badge variant="secondary">
-                  {t('studio.setup.keys.console')}
-                </Badge>
-              ) : null}
+              <Badge variant="secondary">
+                {consoleKeyOwner(key.label) !== null
+                  ? t('studio.setup.keys.console')
+                  : t(`studio.setup.keys.scope.${key.scope}`)}
+              </Badge>
               <span className="shrink-0 font-mono text-xs text-muted-foreground">
                 {t('studio.setup.keys.hint', { hint: key.hint })}
               </span>

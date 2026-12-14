@@ -19,6 +19,7 @@ import { useHeartbeat } from '../heartbeat.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
+  notUpdatingFor,
   type ProblemCrib,
   problemCribs,
   pronunciations,
@@ -39,9 +40,10 @@ const TEAM_RUNS = 6;
  * and a crib for every team (how to say its name, school, members, how it
  * stands) and every problem (its idea, the setter's note, who solved it
  * first). It follows what is on air until the MC opens something else.
- * Opened with a broadcast key, like the overlays, at
- * `/screen/contests/{id}/mc#key=bk_…`, so it reads only the public board:
- * the MC never says a frozen result.
+ * Opened with a desk key at `/screen/contests/{id}/mc#key=bk_…`: it reads
+ * the public board as the overlays do, so the MC never says a frozen result,
+ * and the desk's notes, which no overlay key reads. It says when it has
+ * stopped updating, so the MC never reads an old rank as news.
  */
 export function McScreen() {
   const { t } = useTranslation();
@@ -51,6 +53,15 @@ export function McScreen() {
   const key = screenKey(params);
   const feed = useScreenFeed(contestId, key, { withCrib: true });
   const now = useServerNow(1000);
+  // When the page opened, for reads never answered: the page renders every
+  // second with the clock, so the age below stays current.
+  const [openedAt] = useState(() => performance.now());
+  const stale = notUpdatingFor(
+    [feed.show, feed.board],
+    feed.live === 'live',
+    performance.now(),
+    openedAt,
+  );
 
   const program = feed.show.data?.program;
   const preview = feed.show.data?.preview;
@@ -105,6 +116,15 @@ export function McScreen() {
         <OnAirCell label={t('studio.mc.next')} shot={preview} tone="next" />
         <ClockCell clock={clock} heldBack={board?.held_back ?? false} />
       </header>
+      {stale !== null ? (
+        <p
+          role="alert"
+          data-testid="mc-stale"
+          className="border-b border-amber-500/60 bg-amber-500/15 px-4 py-2 text-sm font-medium text-amber-200"
+        >
+          {t('studio.mc.stale', { seconds: Math.floor(stale / 1000) })}
+        </p>
+      ) : null}
       <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:grid-rows-1">
         <section className="flex min-h-0 flex-col border-b lg:border-r lg:border-b-0">
           <div

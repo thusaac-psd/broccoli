@@ -72,11 +72,18 @@ export interface LogEntry {
   by: string;
 }
 
+/**
+ * Who a broadcast key is for: the on-air sources, or the people presenting
+ * the broadcast, who alone read the desk's notes.
+ */
+export type BroadcastScope = 'overlay' | 'desk';
+
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {
   id: number;
   label: string;
   hint: string;
+  scope: BroadcastScope;
   created_by?: string | null;
   created_at: string;
   revoked_at?: string | null;
@@ -111,10 +118,13 @@ export function useBroadcastApi(contestId: number) {
         );
         if (error) throw error;
       },
-      makeKey: async (label: string): Promise<string> => {
+      makeKey: async (
+        label: string,
+        scope: BroadcastScope = 'overlay',
+      ): Promise<string> => {
         const { data, error } = await client.POST(
           '/contests/{id}/broadcast-keys',
-          { params: { path: { id: contestId } }, body: { label } },
+          { params: { path: { id: contestId } }, body: { label, scope } },
         );
         if (error) throw error;
         return data.key;

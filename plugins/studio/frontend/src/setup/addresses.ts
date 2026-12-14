@@ -27,7 +27,7 @@ export function isLoopback(origin: string): boolean {
   );
 }
 
-/** The MC's companion page, for a tablet that opens with the key alone. */
+/** The MC's companion page, for a tablet that opens with a desk key alone. */
 export function mcAddress(
   origin: string,
   contestId: number,
