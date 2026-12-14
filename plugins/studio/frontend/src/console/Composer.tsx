@@ -569,6 +569,7 @@ function Chip({
       <button
         type="button"
         className="min-w-0 truncate py-1 pl-2.5 pr-1 text-left"
+        title={label}
         onClick={onPick}
       >
         {label}

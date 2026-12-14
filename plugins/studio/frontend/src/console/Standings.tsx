@@ -131,7 +131,7 @@ export function Standings({
               <th className="w-10 border-b px-2 py-1 text-right font-normal">
                 {t('studio.console.standings.rank')}
               </th>
-              <th className="border-b px-2 py-1 text-left font-normal">
+              <th className="min-w-56 border-b px-2 py-1 text-left font-normal">
                 {t('studio.console.standings.team')}
               </th>
               <th className="w-10 border-b px-1 py-1 text-right font-normal">
@@ -190,7 +190,10 @@ export function Standings({
                       onTeam(row);
                     }}
                   >
-                    <span className="truncate">{row.display_name}</span>
+                    {/* The name keeps its room; the school takes what is left. */}
+                    <span className="max-w-full shrink-0 truncate">
+                      {row.display_name}
+                    </span>
                     {row.organization ? (
                       <span className="truncate text-xs text-muted-foreground">
                         {row.organization}

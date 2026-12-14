@@ -24,6 +24,16 @@ const NAMES = [
   '你说得对但是',
 ];
 
+/** Names past any sensible length, for the stress check. */
+const EXTREME_NAMES = [
+  '北京理工大学计算机学院第一届程序设计竞赛冠军候选超长队名测试用队伍',
+  'The Quick Brown Fox Jumps Over The Lazy Dog Again And Again Team',
+  'Supercalifragilisticexpialidociousandantidisestablishmentarianism',
+  '我们的队名非常非常非常非常非常非常非常非常长',
+];
+const EXTREME_SCHOOL =
+  'The University of Science and Technology of the Very Long Name Province';
+
 const SCHOOLS = [
   '清华大学',
   '北京大学',
@@ -51,10 +61,14 @@ export interface Cell {
 }
 
 /** The board at the freeze, or live when `heldBack` is false. */
-export function board(heldBack: boolean) {
+export function board(
+  heldBack: boolean,
+  { extreme = false }: { extreme?: boolean } = {},
+) {
+  const labels = extreme ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') : LABELS;
   const rows = Array.from({ length: 200 }, (_, i) => {
     const solvedCount = Math.max(0, 11 - Math.floor(i / 20) - pick(i, 2));
-    const cells: Cell[] = LABELS.map((_, j) => {
+    const cells: Cell[] = labels.map((_, j) => {
       const seed = i * 31 + j * 7 + 1;
       // The easier problems first: a team solves its first `solvedCount`
       // in a shuffled order.
@@ -84,8 +98,13 @@ export function board(heldBack: boolean) {
       user_id: 1000 + i,
       username: `team${String(i + 1).padStart(3, '0')}`,
       display_name:
-        i < NAMES.length ? NAMES[i] : `第 ${i + 1} 队 · Team ${i + 1}`,
-      organization: SCHOOLS[i % SCHOOLS.length],
+        extreme && i % 3 === 0
+          ? EXTREME_NAMES[(i / 3) % EXTREME_NAMES.length]!
+          : i < NAMES.length
+            ? NAMES[i]
+            : `第 ${i + 1} 队 · Team ${i + 1}`,
+      organization:
+        extreme && i % 2 === 0 ? EXTREME_SCHOOL : SCHOOLS[i % SCHOOLS.length],
       members: [0, 1, 2].map((k) => MEMBERS[(i + k * 2) % MEMBERS.length]!),
       logo_hash: logoHash(i),
       photo_hash: photoHash(i),
@@ -98,7 +117,7 @@ export function board(heldBack: boolean) {
     held_back: heldBack,
     holds_from_seconds: 240 * 60,
     full: true,
-    problems: LABELS.map((label, j) => ({ id: 100 + j, label })),
+    problems: labels.map((label, j) => ({ id: 100 + j, label })),
     rows,
   };
 }

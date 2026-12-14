@@ -526,6 +526,21 @@ test.describe('director console', () => {
     );
   });
 
+  test('long team names and 26 problems keep the standings readable', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [['GET', /board$/, () => board(false, { extreme: true })]],
+    });
+    const name = page
+      .getByTestId('standings')
+      .locator('tbody tr')
+      .first()
+      .locator('td')
+      .nth(1);
+    expect((await name.boundingBox())!.width).toBeGreaterThanOrEqual(200);
+  });
+
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {
     await open(page, {
       sources: [

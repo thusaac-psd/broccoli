@@ -305,4 +305,37 @@ test.describe('program overlay', () => {
       'Refused: revoked, or a key of another contest',
     );
   });
+
+  test('long names, a long notice and 26 problems stay inside the frame', async ({
+    page,
+  }) => {
+    const notice =
+      '各位选手请注意：由于网络波动，第三机房的提交将延后评测，请勿重复提交，比赛时间将相应延长十五分钟，具体以裁判组公告为准';
+    let shot = show('stats', { notice });
+    await open(page, [
+      ['GET', at(SHOW), () => shot],
+      ['GET', at(`${FEED}/board`), () => board(false, { extreme: true })],
+      ['GET', at(`${FEED}/runs`), () => runs(false)],
+    ]);
+    const screen = page.locator('.bc-screen');
+    const bar = await screen.locator('.bar').boundingBox();
+    // Every problem's row, above the bar.
+    await expect(screen.locator('.stats .row')).toHaveCount(26);
+    const stats = await screen.locator('.stats').boundingBox();
+    expect(stats!.y + stats!.height).toBeLessThanOrEqual(bar!.y);
+    // A notice longer than the bar scrolls rather than being cut.
+    await expect(screen.locator('.bar .news .line')).toHaveClass(/moving/);
+
+    shot = show('paused', {
+      reason:
+        '由于第三机房断电，比赛暂停，恢复时间请关注裁判组的后续公告以及现场广播通知',
+      note: 'We will resume as soon as power is restored to every lab',
+    });
+    await page.reload();
+    const card = screen.locator('.fs');
+    await expect(card.locator('.kicker')).toBeVisible();
+    // The glyph keeps to its column: the words beside it show.
+    const glyph = await card.locator('.letter').boundingBox();
+    expect(glyph!.width).toBeLessThanOrEqual(200);
+  });
 });
