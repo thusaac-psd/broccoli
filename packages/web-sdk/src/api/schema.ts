@@ -2485,6 +2485,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/report': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a contest's post-contest report
+     * @description Participants' submissions to the contest's problems: per problem, how many people tried and solved it, its first solve and its submissions by outcome (the verdict, `CompilationError`, `SystemError`, or `Pending` while being judged); and the submissions over the contest in equal slices of contest time, each on its contestant's own clock. Works for every contest type. Requires `contest:manage`.
+     */
+    get: operations['getContestReport'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/resume': {
     parameters: {
       query?: never;
@@ -5415,6 +5435,42 @@ export interface components {
       problems: components['schemas']['ProblemReadiness'][];
       ready: boolean;
     };
+    /**
+     * @description What a contest's participants submitted and how it was judged: the
+     *     numbers staff keep after the contest's servers are gone.
+     */
+    ContestReport: {
+      /** Format: int32 */
+      contest_id: number;
+      /** Format: date-time */
+      end_time: string;
+      /**
+       * Format: date-time
+       * @description When the report was read, on the database clock.
+       */
+      generated_at: string;
+      /**
+       * Format: int64
+       * @description The contest's scheduled length, in milliseconds of contest time.
+       */
+      length_ms: number;
+      /**
+       * Format: int64
+       * @description Registered participants.
+       */
+      participants: number;
+      phase: components['schemas']['ContestPhase'];
+      problems: components['schemas']['ReportProblem'][];
+      /** Format: date-time */
+      start_time: string;
+      /**
+       * Format: int64
+       * @description Participants who submitted at least once.
+       */
+      submitters: number;
+      timeline: components['schemas']['ReportTimeline'];
+      title: string;
+    };
     ContestResponse: {
       /**
        * Format: date-time
@@ -8138,6 +8194,18 @@ export interface components {
        */
       resolve?: boolean;
     };
+    /** @description Submissions sent in one slice of contest time. */
+    ReportBucket: {
+      /** Format: int64 */
+      accepted: number;
+      /**
+       * Format: int64
+       * @description The slice's start, in milliseconds of contest time.
+       */
+      start_ms: number;
+      /** Format: int64 */
+      submissions: number;
+    };
     /** @description `POST /telemetry/issues`. */
     ReportClientIssueRequest: {
       /**
@@ -8157,6 +8225,55 @@ export interface components {
        *     words for a report.
        */
       summary: string;
+    };
+    /** @description How many of a problem's submissions ended one way. */
+    ReportOutcomeCount: {
+      /** Format: int64 */
+      count: number;
+      /**
+       * @description The submission's verdict when it was judged (`Accepted`,
+       *     `WrongAnswer`, a plugin's own verdict, ...), `CompilationError` or
+       *     `SystemError` when it ended without one, or `Pending` while it is
+       *     still queued or being judged.
+       */
+      outcome: string;
+    };
+    /** @description One problem of the contest, in contest order. */
+    ReportProblem: {
+      /**
+       * Format: int64
+       * @description Participants who submitted to it at least once.
+       */
+      attempted_users: number;
+      /**
+       * Format: int64
+       * @description The earliest accepted submission, in milliseconds of its
+       *     contestant's own contest time (pauses taken out).
+       */
+      first_solve_ms?: number | null;
+      label: string;
+      /** @description Its submissions by outcome, most first. */
+      outcomes: components['schemas']['ReportOutcomeCount'][];
+      /** Format: int32 */
+      problem_id: number;
+      /**
+       * Format: int64
+       * @description Participants with an accepted submission.
+       */
+      solved_users: number;
+      /** Format: int64 */
+      submissions: number;
+      title: string;
+    };
+    /** @description Submissions over the contest, in equal slices of contest time. */
+    ReportTimeline: {
+      /** Format: int64 */
+      bucket_ms: number;
+      /**
+       * @description Every slice from the start to the scheduled end (and past it, while
+       *     a contestant's extra time ran), empty ones included.
+       */
+      buckets: components['schemas']['ReportBucket'][];
     };
     ResolveClarificationRequest: {
       /** @example true */
@@ -18188,6 +18305,56 @@ export interface operations {
         };
       };
       /** @description Not registered or contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestReport: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's report */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestReport'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;
