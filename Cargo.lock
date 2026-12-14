@@ -980,6 +980,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "broccoli-feeds"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "broccoli-server-sdk"
 version = "0.2.0"
 dependencies = [
@@ -6827,11 +6842,13 @@ dependencies = [
 name = "studio-e2e"
 version = "0.0.0"
 dependencies = [
+ "broccoli-feeds",
  "plugin-e2e-support",
  "reqwest",
  "sea-orm",
  "serde_json",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]

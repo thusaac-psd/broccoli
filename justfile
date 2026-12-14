@@ -20,13 +20,13 @@ build-profiling-crate crate *args:
 # the stress-test harness. Use test-plugins/test-stress for those opt-in suites.
 test: build-plugins
     cargo fetch --locked
-    cargo test --workspace --exclude stress-test
+    MEDIAMTX="$(./scripts/fetch-mediamtx.sh)" cargo test --workspace --exclude stress-test
     cargo test -p broccoli-server-sdk --features guest
 
 # Run every Rust workspace test, including the stress-test harness
 test-workspace-all: build-plugins
     cargo fetch --locked
-    cargo test --workspace
+    MEDIAMTX="$(./scripts/fetch-mediamtx.sh)" cargo test --workspace
 
 # Test a single crate (e.g., just test-crate plugin-core)
 test-crate crate:
@@ -42,7 +42,7 @@ test-plugins:
 
 # Run a plugin's end-to-end tests, which boot a server with it (e.g. just test-plugin-e2e ioi)
 test-plugin-e2e plugin: build-plugins
-    cargo test -p {{plugin}}-e2e
+    MEDIAMTX="$(./scripts/fetch-mediamtx.sh)" cargo test -p {{plugin}}-e2e
 
 # Run the isolate suites as the sandbox CI job does (needs isolate and cgroup v2)
 test-sandbox: build-plugins
@@ -193,7 +193,7 @@ e2e-docker-test *args:
 
 # Run E2E tests in-process (testcontainers mode, no Docker stack needed)
 e2e-local *args: build-plugins
-    E2E_SANDBOX_BACKEND=mock cargo test --workspace --exclude stress-test --test e2e -- --test-threads=4 {{args}}
+    MEDIAMTX="$(./scripts/fetch-mediamtx.sh)" E2E_SANDBOX_BACKEND=mock cargo test --workspace --exclude stress-test --test e2e -- --test-threads=4 {{args}}
 
 # Full E2E cycle: build images, start stack, run tests, tear down
 e2e-docker *args:

@@ -8,6 +8,9 @@
 //! - A plugin crate, and a server test fixture plugin, depends only on the
 //!   plugin-facing crates (`broccoli-server-sdk`, `broccoli-types`) and on
 //!   crates of its own plugin directory; never on a host crate.
+//! - A plugin's native tool (a workspace crate in the plugin's directory
+//!   that is not its test crate) has a row of its own, and only that
+//!   plugin's test crate may depend on it.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -85,6 +88,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     ("stress-test", &["broccoli-api-types", "common"]),
     ("repo-guards", &[]),
+    // Plugins' native tools: standalone programs that reach the server over
+    // HTTP only.
+    ("broccoli-feeds", &[]),
 ];
 
 /// What a plugin's host-side test crate (`plugins/<plugin>/e2e`) may depend
@@ -183,11 +189,31 @@ fn local_graph(manifest: &Path) -> Vec<(String, String, Vec<LocalDep>)> {
         .collect()
 }
 
+/// The plugin directory (`plugins/<plugin>`) `dir` is in, if any.
+fn plugin_home(dir: &str) -> Option<String> {
+    let parts: Vec<&str> = dir.split('/').collect();
+    match parts.as_slice() {
+        ["plugins", plugin, ..] => Some(format!("plugins/{plugin}")),
+        _ => None,
+    }
+}
+
+/// Whether a crate at `dir`, a plugin's test crate, may depend on the
+/// workspace crate at `dep_dir`: a native tool of its own plugin.
+fn own_native_tool(dir: &str, dep_dir: &str, members: &[&str]) -> bool {
+    is_plugin_test_dir(dir)
+        && members.contains(&dep_dir)
+        && !is_plugin_test_dir(dep_dir)
+        && plugin_home(dir).is_some()
+        && plugin_home(dir) == plugin_home(dep_dir)
+}
+
 /// Where the workspace graph breaks a rule.
 fn workspace_findings<'a>(
     graph: &[(String, String, Vec<LocalDep>)],
     allowed: &BTreeMap<&str, &'a [&'a str]>,
 ) -> Vec<Finding> {
+    let members: Vec<&str> = graph.iter().map(|(_, dir, _)| dir.as_str()).collect();
     let mut findings = Vec::new();
     for (name, dir, deps) in graph {
         let manifest = format!("{dir}/Cargo.toml");
@@ -200,6 +226,9 @@ fn workspace_findings<'a>(
             continue;
         };
         for dep in deps {
+            if own_native_tool(dir, &dep.dir, &members) {
+                continue;
+            }
             if dep.dir.starts_with("plugins/") && !is_plugin_test_dir(&dep.dir) {
                 findings.push(Finding {
                     path: manifest.clone(),
@@ -271,11 +300,16 @@ fn plugin_crates_reach_the_host_only_through_the_sdk() {
         &["Cargo.toml"],
     );
     assert!(!manifests.is_empty(), "no plugin crates found");
+    let members: Vec<String> = local_graph(&repo_root().join("Cargo.toml"))
+        .into_iter()
+        .map(|(_, dir, _)| dir)
+        .collect();
     let mut findings = Vec::new();
     for manifest in manifests {
         let rel = relative(manifest.parent().unwrap());
-        // A plugin's test crate is a workspace crate, checked by its row.
-        if is_plugin_test_dir(&rel) {
+        // A plugin's test crate and its native tools are workspace crates,
+        // checked by their rows.
+        if members.contains(&rel) {
             continue;
         }
         // The plugin's own directory: `plugins/<name>`, or the fixture's.
@@ -342,6 +376,33 @@ fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
         ),
     ];
     let findings = workspace_findings(&tests, &allowed);
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+
+    // A plugin's test crate may take its own plugin's native tool; another
+    // plugin's test crate and a host crate may not.
+    let tools = vec![
+        (
+            "broccoli-feeds".to_string(),
+            "plugins/alpha/feeds".to_string(),
+            vec![],
+        ),
+        (
+            "alpha-e2e".to_string(),
+            "plugins/alpha/e2e".to_string(),
+            vec![dep("broccoli-feeds", "plugins/alpha/feeds")],
+        ),
+        (
+            "beta-e2e".to_string(),
+            "plugins/beta/e2e".to_string(),
+            vec![dep("broccoli-feeds", "plugins/alpha/feeds")],
+        ),
+        (
+            "common".to_string(),
+            "packages/common".to_string(),
+            vec![dep("broccoli-feeds", "plugins/alpha/feeds")],
+        ),
+    ];
+    let findings = workspace_findings(&tools, &allowed);
     assert_eq!(findings.len(), 2, "{findings:#?}");
 
     let plugin = vec![(

@@ -1,0 +1,403 @@
+//! The media relay for one contest: MediaMTX, run with the config studio
+//! generates, and the reports that tell Broccoli how it stands.
+//!
+//! Nothing here is configured by hand. The relay key names the contest's
+//! relay. Studio answers with the MediaMTX config, the address MediaMTX asks
+//! before every read and publish, and the address the relay reports to.
+//! Those addresses carry a secret that studio rotates on each config
+//! fetch. While one relay of a contest reports, studio refuses a second
+//! one unless that one takes over. A relay that was taken over learns it
+//! from its next report and stops.
+
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::process::{Child, Command};
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info, warn};
+
+/// How often the relay reports.
+pub const REPORT_EVERY: Duration = Duration::from_secs(2);
+
+/// Where MediaMTX's API listens: loopback only, as studio's config sets it.
+pub const MEDIAMTX_API: &str = "http://127.0.0.1:9997";
+
+/// The waits before each retry of a config fetch the server could not
+/// answer, then the last one, repeated.
+const RETRY: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+];
+
+/// The wait before MediaMTX is started again after it exits.
+const RESTART_AFTER: Duration = Duration::from_secs(1);
+
+/// The most time one request to the server or to MediaMTX may take.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What to run, and for which contest.
+#[derive(Debug, Clone)]
+pub struct RelayOptions {
+    /// The server's address, such as `http://10.0.0.2:3000`.
+    pub server: String,
+    pub contest: i32,
+    /// The contest's relay key.
+    pub key: String,
+    /// The MediaMTX executable.
+    pub mediamtx: PathBuf,
+    /// Where the config is written.
+    pub dir: PathBuf,
+    /// Replace a relay of the contest that is still running.
+    pub take_over: bool,
+    /// The name this relay reports under.
+    pub source: String,
+}
+
+/// Why the relay stopped.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// It was asked to stop.
+    Stopped,
+    /// Another relay took over the contest.
+    Replaced,
+}
+
+/// What studio answers a config fetch with.
+#[derive(Debug, Deserialize)]
+struct RelayConfig {
+    mediamtx: String,
+    auth_path: String,
+    report_path: String,
+}
+
+/// A refusal's body, as the server sends it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Refusal {
+    code: String,
+    message: String,
+}
+
+/// One feed as the relay reports it to studio.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct FeedReport {
+    pub path: String,
+    pub ready: bool,
+    pub readers: u32,
+    pub bytes_received: u64,
+}
+
+/// MediaMTX's list of paths (`GET /v3/paths/list`).
+#[derive(Debug, Deserialize)]
+struct PathList {
+    items: Vec<PathItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PathItem {
+    name: String,
+    #[serde(default)]
+    ready: bool,
+    #[serde(default)]
+    readers: Vec<serde_json::Value>,
+    #[serde(default)]
+    bytes_received: u64,
+}
+
+/// The feeds in MediaMTX's path list `body`.
+pub fn feeds_of(body: &str) -> anyhow::Result<Vec<FeedReport>> {
+    let list: PathList = serde_json::from_str(body).context("MediaMTX's path list")?;
+    Ok(list
+        .items
+        .into_iter()
+        .map(|item| FeedReport {
+            path: item.name,
+            ready: item.ready,
+            readers: u32::try_from(item.readers.len()).unwrap_or(u32::MAX),
+            bytes_received: item.bytes_received,
+        })
+        .collect())
+}
+
+/// What the relay shows in the sources list: how many feeds are up.
+pub fn showing(feeds: &[FeedReport]) -> String {
+    let up = feeds.iter().filter(|feed| feed.ready).count();
+    format!("{up} feeds up")
+}
+
+/// The wait before retry `attempt` (0 for the first).
+fn retry_delay(attempt: usize) -> Duration {
+    RETRY[attempt.min(RETRY.len() - 1)]
+}
+
+/// Runs the relay until `stop` is cancelled or another relay takes over.
+/// Fails only on what no retry fixes: a key the server refuses, or a
+/// MediaMTX that cannot be started at all.
+pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Result<Ended> {
+    let client = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .context("the HTTP client")?;
+    let server = options.server.trim_end_matches('/').to_string();
+    let Some(config) = fetch_config(&client, &server, &options, &stop).await? else {
+        return Ok(Ended::Stopped);
+    };
+    std::fs::create_dir_all(&options.dir)
+        .with_context(|| format!("creating {}", options.dir.display()))?;
+    let config_file = options.dir.join("mediamtx.yml");
+    std::fs::write(&config_file, &config.mediamtx)
+        .with_context(|| format!("writing {}", config_file.display()))?;
+    let auth = format!("{server}{}", config.auth_path);
+    let report = format!("{server}{}", config.report_path);
+
+    let mut child = start(&options, &config_file, &auth)?;
+    info!(contest = options.contest, "the relay is running");
+    let mut tick = tokio::time::interval(REPORT_EVERY);
+    let mut last_read = Instant::now();
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => {
+                let _ = child.kill().await;
+                return Ok(Ended::Stopped);
+            }
+            status = child.wait() => {
+                warn!(?status, "MediaMTX exited; starting it again");
+                tokio::time::sleep(RESTART_AFTER).await;
+                child = start(&options, &config_file, &auth)?;
+            }
+            _ = tick.tick() => {
+                let feeds = match read_feeds(&client).await {
+                    Ok(feeds) => {
+                        last_read = Instant::now();
+                        Some(feeds)
+                    }
+                    Err(e) => {
+                        warn!("reading MediaMTX: {e:#}");
+                        None
+                    }
+                };
+                if let Some(feeds) = &feeds
+                    && report_feeds(&client, &report, feeds).await == Reported::Replaced
+                {
+                    error!(
+                        "another relay took over this contest, so this one stops; \
+                         start it with --take-over to take the contest back"
+                    );
+                    let _ = child.kill().await;
+                    return Ok(Ended::Replaced);
+                }
+                heartbeat(&client, &server, &options, feeds.as_deref(), last_read).await;
+            }
+        }
+    }
+}
+
+/// Fetches the relay's config, retrying while the server cannot answer or
+/// another relay is running. `None` once `stop` is cancelled.
+async fn fetch_config(
+    client: &reqwest::Client,
+    server: &str,
+    options: &RelayOptions,
+    stop: &CancellationToken,
+) -> anyhow::Result<Option<RelayConfig>> {
+    let mut url = format!(
+        "{server}/api/v1/p/studio/api/plugins/studio/contests/{}/relay/config",
+        options.contest
+    );
+    if options.take_over {
+        url.push_str("?take_over=1");
+    }
+    let mut attempt = 0;
+    loop {
+        let wait = match client
+            .get(&url)
+            .header("X-Broadcast-Key", &options.key)
+            .send()
+            .await
+        {
+            Ok(res) if res.status().is_success() => {
+                return Ok(Some(res.json().await.context("the relay config")?));
+            }
+            Ok(res) if res.status() == reqwest::StatusCode::CONFLICT => {
+                warn!(
+                    "another relay is running for contest {}; waiting for it to stop. \
+                     Start this one with --take-over to replace it",
+                    options.contest
+                );
+                retry_delay(RETRY.len())
+            }
+            Ok(res) if res.status().is_client_error() => {
+                let status = res.status();
+                let refusal: Refusal = res.json().await.unwrap_or_default();
+                bail!(
+                    "the server refused this relay ({status} {}): {}. \
+                     Check the server address, the contest and the relay key",
+                    refusal.code,
+                    refusal.message
+                );
+            }
+            Ok(res) => {
+                warn!("the server answered {} to the config fetch", res.status());
+                retry_delay(attempt)
+            }
+            Err(e) => {
+                warn!("reaching the server: {e}");
+                retry_delay(attempt)
+            }
+        };
+        attempt += 1;
+        tokio::select! {
+            () = stop.cancelled() => return Ok(None),
+            () = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+/// Starts MediaMTX on `config`, asking `auth` before every read and
+/// publish.
+fn start(options: &RelayOptions, config: &PathBuf, auth: &str) -> anyhow::Result<Child> {
+    Command::new(&options.mediamtx)
+        .arg(config)
+        .env("MTX_AUTHHTTPADDRESS", auth)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .with_context(|| format!("starting MediaMTX ({})", options.mediamtx.display()))
+}
+
+async fn read_feeds(client: &reqwest::Client) -> anyhow::Result<Vec<FeedReport>> {
+    let body = client
+        .get(format!("{MEDIAMTX_API}/v3/paths/list?itemsPerPage=1000"))
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    feeds_of(&body)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Reported {
+    Done,
+    Failed,
+    Replaced,
+}
+
+async fn report_feeds(client: &reqwest::Client, url: &str, feeds: &[FeedReport]) -> Reported {
+    match client
+        .post(url)
+        .json(&json!({ "feeds": feeds }))
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => Reported::Done,
+        Ok(res) if res.status() == reqwest::StatusCode::FORBIDDEN => {
+            let refusal: Refusal = res.json().await.unwrap_or_default();
+            if refusal.code.ends_with("RELAY_REPLACED") {
+                Reported::Replaced
+            } else {
+                warn!("studio refused the report: {}", refusal.code);
+                Reported::Failed
+            }
+        }
+        Ok(res) => {
+            warn!("studio answered {} to the report", res.status());
+            Reported::Failed
+        }
+        Err(e) => {
+            warn!("reporting to studio: {e}");
+            Reported::Failed
+        }
+    }
+}
+
+/// Tells Broccoli the relay is up, as a broadcast source of kind `relay`.
+/// Its data age is the time since MediaMTX last answered, so a MediaMTX
+/// that stopped answering shows as behind.
+async fn heartbeat(
+    client: &reqwest::Client,
+    server: &str,
+    options: &RelayOptions,
+    feeds: Option<&[FeedReport]>,
+    last_read: Instant,
+) {
+    let body = json!({
+        "source": options.source,
+        "kind": "relay",
+        "showing": feeds.map(showing).unwrap_or_default(),
+        "data_age_ms": u64::try_from(last_read.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "release": env!("CARGO_PKG_VERSION"),
+    });
+    let url = format!(
+        "{server}/api/v1/contests/{}/broadcast/heartbeat",
+        options.contest
+    );
+    match client
+        .post(url)
+        .header("X-Broadcast-Key", &options.key)
+        .json(&body)
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => {}
+        Ok(res) => warn!("the server answered {} to the heartbeat", res.status()),
+        Err(e) => warn!("sending the heartbeat: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_feeds_come_from_mediamtx_path_list() {
+        let body = r#"{"itemCount":2,"pageCount":1,"items":[
+            {"name":"c7/u3/cam","confName":"~^c7/u[1-9][0-9]*/(cam|screen)$",
+             "source":{"type":"webRTCSession","id":"x"},"ready":true,
+             "readyTime":"2026-12-14T10:00:00Z","tracks":["H264"],
+             "bytesReceived":123456,"bytesSent":0,
+             "readers":[{"type":"webRTCSession","id":"a"},{"type":"webRTCSession","id":"b"}]},
+            {"name":"c7/u4/screen","ready":false,"readers":[],"bytesReceived":0}
+        ]}"#;
+        let feeds = feeds_of(body).unwrap();
+        assert_eq!(
+            feeds,
+            vec![
+                FeedReport {
+                    path: "c7/u3/cam".into(),
+                    ready: true,
+                    readers: 2,
+                    bytes_received: 123456,
+                },
+                FeedReport {
+                    path: "c7/u4/screen".into(),
+                    ready: false,
+                    readers: 0,
+                    bytes_received: 0,
+                },
+            ]
+        );
+        assert_eq!(showing(&feeds), "1 feeds up");
+        assert_eq!(showing(&[]), "0 feeds up");
+    }
+
+    #[test]
+    fn an_empty_relay_reports_no_feeds() {
+        let feeds = feeds_of(r#"{"itemCount":0,"pageCount":0,"items":[]}"#).unwrap();
+        assert!(feeds.is_empty());
+        assert!(feeds_of("not json").is_err());
+    }
+
+    #[test]
+    fn a_config_fetch_is_retried_sooner_at_first_then_every_ten_seconds() {
+        let waits: Vec<_> = (0..6).map(retry_delay).map(|d| d.as_secs()).collect();
+        assert_eq!(waits, [1, 2, 5, 10, 10, 10]);
+    }
+}

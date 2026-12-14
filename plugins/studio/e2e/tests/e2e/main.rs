@@ -16,4 +16,5 @@ mod crib;
 mod feeds;
 mod presets;
 mod relay;
+mod relay_media;
 mod show;
