@@ -13,7 +13,7 @@ import {
   TabsTrigger,
   toast,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pause, Play, Settings2, Undo2 } from 'lucide-react';
 import {
   type SetStateAction,
@@ -35,6 +35,7 @@ import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
   type Move,
+  type Presets,
   useBroadcastApi,
   useMoveQueue,
   useStudioApi,
@@ -392,6 +393,32 @@ function Desk({
       openedAt,
     ) !== null;
 
+  // The desk's presets: read once, replaced whole on each change.
+  const queryClient = useQueryClient();
+  const presetsKey = useMemo(
+    () => ['studio', String(contestId), 'presets'],
+    [contestId],
+  );
+  const presetsQuery = useQuery({
+    queryKey: presetsKey,
+    queryFn: studio.presets,
+  });
+  const presetsState = useQueryState(presetsQuery);
+  const presets =
+    presetsState.status === 'data' ? (presetsState.data as Presets) : null;
+  const savePresets = useCallback(
+    (next: Presets) => {
+      studio.savePresets(next).then(
+        (saved) => queryClient.setQueryData(presetsKey, saved),
+        (error: unknown) =>
+          toast.error(
+            errorMessage(error, t('studio.console.presets.saveFailed')),
+          ),
+      );
+    },
+    [errorMessage, presetsKey, queryClient, studio, t],
+  );
+
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
@@ -571,6 +598,8 @@ function Desk({
               draft={draft}
               onChange={setDraft}
               board={feed.board.data}
+              presets={presets}
+              onSavePresets={savePresets}
             />
           </section>
         ) : null}

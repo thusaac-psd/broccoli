@@ -296,3 +296,7 @@
 'studio.moments.context.problemsBehind' = '{count, plural, one {# problem} other {# problems}} behind {team}'
 'studio.moments.context.minutesBehind' = '{count} min behind {team}'
 'studio.moments.context.problem' = '{label}: {solved} of {tried} teams solved'
+'studio.console.presets.save' = 'Save'
+'studio.console.presets.remove' = 'Forget “{what}”'
+'studio.console.presets.hint' = 'Save the people you will show, then pick them with a click.'
+'studio.console.presets.saveFailed' = 'Could not save the presets.'

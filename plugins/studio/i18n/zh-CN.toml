@@ -296,3 +296,7 @@
 'studio.moments.context.problemsBehind' = '落后 {team} {count} 题'
 'studio.moments.context.minutesBehind' = '与 {team} 同题数，罚时多 {count}'
 'studio.moments.context.problem' = '{label} 题 {solved}/{tried} 队通过'
+'studio.console.presets.save' = '保存'
+'studio.console.presets.remove' = '删除“{what}”'
+'studio.console.presets.hint' = '把要上镜的人先保存好，直播时点一下即可。'
+'studio.console.presets.saveFailed' = '预设保存失败。'

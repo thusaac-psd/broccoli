@@ -7,6 +7,7 @@ import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { BOARD_ROWS } from '../scenes/Board.tsx';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
+import type { Presets } from './api.ts';
 
 /** The scenes in the order the console offers them; the digit keys follow it. */
 export const CONSOLE_SCENES: readonly Scene[] = [
@@ -35,13 +36,22 @@ interface Props {
   onChange: (draft: Shot) => void;
   /** The public board: what a broadcast key reads. */
   board: BoardFeed | null;
+  /** The desk's presets, once read, and how to save a changed list. */
+  presets: Presets | null;
+  onSavePresets: (next: Presets) => void;
 }
 
 /**
  * Where the director builds the next shot: a scene and what it shows. The
  * shot goes to preview as it is typed; Take puts it on air.
  */
-export function Composer({ draft, onChange, board }: Props) {
+export function Composer({
+  draft,
+  onChange,
+  board,
+  presets,
+  onSavePresets,
+}: Props) {
   const { t } = useTranslation();
   const scene = draft.scene as Scene;
   const params = draft.params;
@@ -115,18 +125,26 @@ export function Composer({ draft, onChange, board }: Props) {
             <FirstSolveFields params={params} set={set} board={board} />
           ) : null}
           {scene === 'lower-third' ? (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <TextField
-                label={t('studio.console.field.name')}
-                value={params.name}
-                max={80}
-                onChange={(name) => set({ name })}
-              />
-              <TextField
-                label={t('studio.console.field.role')}
-                value={params.role}
-                max={80}
-                onChange={(role) => set({ role })}
+            <div className="flex flex-col gap-2">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <TextField
+                  label={t('studio.console.field.name')}
+                  value={params.name}
+                  max={80}
+                  onChange={(name) => set({ name })}
+                />
+                <TextField
+                  label={t('studio.console.field.role')}
+                  value={params.role}
+                  max={80}
+                  onChange={(role) => set({ role })}
+                />
+              </div>
+              <LowerThirdPresets
+                params={params}
+                set={set}
+                presets={presets}
+                onSave={onSavePresets}
               />
             </div>
           ) : null}
@@ -154,7 +172,13 @@ export function Composer({ draft, onChange, board }: Props) {
           ) : null}
         </div>
         {WITH_NOTICE.includes(scene) ? (
-          <NoticeField params={params} set={set} board={board} />
+          <NoticeField
+            params={params}
+            set={set}
+            board={board}
+            presets={presets}
+            onSave={onSavePresets}
+          />
         ) : null}
       </div>
     </div>
@@ -426,10 +450,14 @@ function NoticeField({
   params,
   set,
   board,
+  presets,
+  onSave,
 }: {
   params: Record<string, unknown>;
   set: Set;
   board: BoardFeed | null;
+  presets: Presets | null;
+  onSave: (next: Presets) => void;
 }) {
   const { t } = useTranslation();
   const problem = typeof params.problem === 'string' ? params.problem : null;
@@ -445,6 +473,7 @@ function NoticeField({
     t('studio.console.template.frozen'),
   ].filter((text): text is string => text !== null);
   const id = useId();
+  const typed = typeof params.notice === 'string' ? params.notice.trim() : '';
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <Label htmlFor={id} className="shrink-0 text-xs">
@@ -457,6 +486,19 @@ function NoticeField({
         maxLength={200}
         onChange={(event) => set({ notice: event.target.value })}
       />
+      {presets && typed && !presets.notices.includes(typed) ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8"
+          onClick={() =>
+            onSave({ ...presets, notices: [...presets.notices, typed] })
+          }
+        >
+          {t('studio.console.presets.save')}
+        </Button>
+      ) : null}
       {templates.map((text) => (
         <Button
           key={text}
@@ -469,6 +511,116 @@ function NoticeField({
           {text}
         </Button>
       ))}
+      {presets?.notices.map((text) => (
+        <Chip
+          key={text}
+          label={text}
+          removeLabel={t('studio.console.presets.remove', { what: text })}
+          onPick={() => set({ notice: text })}
+          onRemove={() =>
+            onSave({
+              ...presets,
+              notices: presets.notices.filter((n) => n !== text),
+            })
+          }
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A saved preset: a click uses it, its cross forgets it. */
+function Chip({
+  label,
+  removeLabel,
+  onPick,
+  onRemove,
+}: {
+  label: string;
+  removeLabel: string;
+  onPick: () => void;
+  onRemove: () => void;
+}) {
+  return (
+    <span className="inline-flex h-8 max-w-64 items-center rounded-md bg-secondary text-sm">
+      <button
+        type="button"
+        className="min-w-0 truncate py-1 pl-2.5 pr-1 text-left"
+        onClick={onPick}
+      >
+        {label}
+      </button>
+      <button
+        type="button"
+        className="rounded p-1 text-muted-foreground hover:text-foreground"
+        aria-label={removeLabel}
+        title={removeLabel}
+        onClick={onRemove}
+      >
+        <X className="size-3.5" />
+      </button>
+    </span>
+  );
+}
+
+/** The saved lower thirds, and a way to save the one typed. */
+function LowerThirdPresets({
+  params,
+  set,
+  presets,
+  onSave,
+}: {
+  params: Record<string, unknown>;
+  set: Set;
+  presets: Presets | null;
+  onSave: (next: Presets) => void;
+}) {
+  const { t } = useTranslation();
+  if (!presets) return null;
+  const name = typeof params.name === 'string' ? params.name.trim() : '';
+  const role = typeof params.role === 'string' ? params.role.trim() : '';
+  const saved = presets.lower_thirds.some(
+    (third) => third.name === name && third.role === role,
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {presets.lower_thirds.map((third) => {
+        const label = third.role ? `${third.name} · ${third.role}` : third.name;
+        return (
+          <Chip
+            key={label}
+            label={label}
+            removeLabel={t('studio.console.presets.remove', { what: label })}
+            onPick={() => set({ name: third.name, role: third.role })}
+            onRemove={() =>
+              onSave({
+                ...presets,
+                lower_thirds: presets.lower_thirds.filter((t3) => t3 !== third),
+              })
+            }
+          />
+        );
+      })}
+      {name && !saved ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8"
+          onClick={() =>
+            onSave({
+              ...presets,
+              lower_thirds: [...presets.lower_thirds, { name, role }],
+            })
+          }
+        >
+          {t('studio.console.presets.save')}
+        </Button>
+      ) : presets.lower_thirds.length === 0 ? (
+        <span className="text-xs text-muted-foreground">
+          {t('studio.console.presets.hint')}
+        </span>
+      ) : null}
     </div>
   );
 }

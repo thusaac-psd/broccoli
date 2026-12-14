@@ -44,6 +44,10 @@ class FakeShow {
   previous: Shot | null = null;
   held = false;
   moves: { action: string; version: number }[] = [];
+  presets: {
+    lower_thirds: { name: string; role: string }[];
+    notices: string[];
+  } = { lower_thirds: [], notices: [] };
 
   body() {
     return {
@@ -135,6 +139,16 @@ async function open(
       }
       if (action === 'hold') state.held = body.held!;
       return route.fulfill({ json: state.body() });
+    },
+  );
+  // The desk's presets, read and replaced whole.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/presets$/,
+    (route, request) => {
+      if (request.method() === 'PUT') {
+        state.presets = request.postDataJSON() as FakeShow['presets'];
+      }
+      return route.fulfill({ json: state.presets });
     },
   );
   await servePictures(page, KEY);
@@ -454,6 +468,43 @@ test.describe('director console', () => {
     await page.clock.runFor(20_000);
     await expect(page.getByTestId('moments-stale')).toHaveCount(0);
     await expect(list).not.toHaveAttribute('data-stale');
+  });
+
+  test('a lower third and a notice saved once are picked with a click', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.presets.notices = ['Lunch is served'];
+    await open(page, { state });
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page.getByLabel('Name').fill('Li Hua');
+    await page.getByLabel('Role').fill('Head judge');
+    await page
+      .getByRole('button', { name: 'Save', exact: true })
+      .first()
+      .click();
+    await expect
+      .poll(() => state.presets.lower_thirds)
+      .toEqual([{ name: 'Li Hua', role: 'Head judge' }]);
+
+    // Another shot, then back: the saved lower third is one click.
+    await page.locator('[role="radio"][data-scene="lower-third"]').click();
+    await page
+      .getByRole('button', { name: 'Li Hua · Head judge', exact: true })
+      .click();
+    await expect(pane(page, 'preview').locator('.l3')).toContainText('Li Hua');
+    await page
+      .getByRole('button', { name: 'Lunch is served', exact: true })
+      .click();
+    await expect(page.getByLabel('Notice on the bar')).toHaveValue(
+      'Lunch is served',
+    );
+
+    await page
+      .getByRole('button', { name: 'Forget “Lunch is served”' })
+      .click();
+    await expect.poll(() => state.presets.notices).toEqual([]);
+    expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
   test('a silent or behind overlay is impossible to miss', async ({ page }) => {
