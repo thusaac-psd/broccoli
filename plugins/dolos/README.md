@@ -84,6 +84,15 @@ any submission that holds a statement marker: a word from the
 `statement_markers` setting, which the staff hide in a statement for a model to
 repeat. It is a reason to read the code, not a finding.
 
+The same tab lists accepted C++ submissions built like a problem's references
+(`src/engine/structure.rs`). Each comparison keeps which of the problem's common
+shapes, runs of 8 syntax-tree tokens, every reference and accepted submission
+shows. When it finishes, it fits the references against the accepted submissions
+on 20 resamples, and a submission keeps its lowest score, in spreads above the
+problem's usual submission. The highest of the contest are flagged at the
+`habit_flag_one_in` rate, from 3 spreads up, with the reference each is most
+like.
+
 The reference score is the larger of the two fingerprint coverage fractions.
 Both programs must meet the distinct fingerprint cutoff after excluding common
 code. References have their own review threshold and never contribute to

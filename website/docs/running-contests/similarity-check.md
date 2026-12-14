@@ -97,6 +97,28 @@ several separate pairs. Choose a name to see that contestant's pairs.
 
 ## Compare with AI solutions
 
+### The steps for one contest
+
+1. Before the contest, hide a marker in each statement and list the words under
+   **Statement markers**. See
+   [Hide a marker in a statement](#hide-a-marker-in-a-statement).
+2. When the contest ends, write AI references with every AI you have a key for
+   and upload them. See [Write the references](#write-the-references). A
+   submission is only ever compared with what the AIs you asked wrote, so more
+   AIs catch more.
+3. Choose **Check all**. The comparisons with the references follow by
+   themselves, problem by problem.
+4. Read **AI matches**, then **AI habits**, from the top. Contestants flagged on
+   several problems come first.
+5. For a ranked report with quoted evidence for the jury, have a coding agent
+   run the `broccoli-ai-use-review` skill from the Broccoli repository against
+   the contest. It reads each flagged team's whole submission history.
+
+Nothing in these steps changes a verdict or the scoreboard, and every step can
+be run again.
+
+### Add references
+
 Open **AI references** to add solutions for a problem. After the first check,
 adding or deleting a reference or changing its code or language automatically
 updates AI matches for that problem. The comparison uses the submissions
@@ -202,6 +224,24 @@ dashed chip is a habit most contestants show and this submission lacks.
 Contestants flagged on several problems come first, and a row that also
 matches an AI reference opens that comparison.
 
+### Read the structure
+
+A row can also say **Built like** and name an AI reference. AI models asked for
+the same problem tend to build their answers alike: the same loop around the
+same call, the same guard before the same read, whatever the names and the
+layout. For each problem with at least 5 references and 30 accepted C++
+submissions, the comparison learns which of these shapes the references share
+and the accepted submissions rarely show. It then flags the accepted
+submissions closest to the references, the same one in 200, and never one that
+sits within the spread of the contestants' own programs.
+
+Choose the line to open the submission beside the reference it is built most
+like, with the code the two share highlighted. This works for an AI the
+references do not cover, as long as it builds its answer the way the others do.
+
+Easy problems have short solutions that all look alike, so give a flag on an
+easy problem less weight, and a contestant flagged on several problems more.
+
 Three kinds of submission are listed first whatever their score, because you
 can check them by eye:
 
@@ -267,7 +307,7 @@ set them for the whole server or for one contest, as described in
 | Set the flag threshold per problem | on | each problem's pairs are flagged from the similarity that unrelated programs for that problem reach about once by chance, worked out from its 200 most similar pairs. A problem with one natural solution gets a high threshold and a problem with many gets a low one. The problem list shows each threshold. It is never above 90%, so a near-identical pair is always flagged. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold |
 | Fixed flag threshold | 65% | pairs at least this similar are flagged for review where a problem has no threshold of its own, or when the setting above is off |
 | Flag reference matches at | 65% | flags a contestant’s strongest AI reference match for each problem |
-| Flag by coding habits: one submission in | 200 | flags the one submission in this many whose coding habits look most like the AI references. A larger number flags fewer |
+| Flag by coding habits: one submission in | 200 | flags the one submission in this many whose coding habits look most like the AI references, and the one accepted submission in this many built most like them. A larger number flags fewer |
 | Statement markers | empty | words hidden in the problem statements, apart by spaces or commas. A submission holding one is listed under **AI habits** |
 | Keep pairs from | 30% | pairs and reference matches below this similarity are discarded |
 | Ignore shared code above | 20% | code found in more than this share of contestants, and by more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off. AI references never count towards the share |
