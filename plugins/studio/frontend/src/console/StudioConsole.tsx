@@ -28,6 +28,8 @@ import { Link, useLocation } from 'react-router';
 import { contestClock } from '../clock.ts';
 import type { BoardFeed, RunFeed, Shot, Show } from '../feed/types.ts';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
+import { MomentList } from '../moments/MomentList.tsx';
+import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
@@ -361,6 +363,14 @@ function Desk({
     ? contestClock(contest, now, feed.board.data?.holds_from_seconds)
     : null;
 
+  // Suggestions read the feed live, never the held frame: what is worth
+  // the next cut is what is happening now.
+  const suggested = useMoments(
+    feed.board.data,
+    feed.runs.data,
+    clock && clock.state !== 'before' ? clock.elapsedMs / 1000 : null,
+  );
+
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
@@ -504,8 +514,11 @@ function Desk({
             />
           ) : null}
         </section>
-        <Tabs defaultValue="sources">
+        <Tabs defaultValue="moments">
           <TabsList>
+            <TabsTrigger value="moments">
+              {t('studio.moments.title')}
+            </TabsTrigger>
             <TabsTrigger value="sources">
               {t('studio.console.sources.title')}
             </TabsTrigger>
@@ -513,6 +526,15 @@ function Desk({
               {t('studio.console.log.title')}
             </TabsTrigger>
           </TabsList>
+          <TabsContent value="moments">
+            <MomentList
+              moments={suggested}
+              label={t('studio.moments.title')}
+              pickLabel={(what) => t('studio.moments.toPreview', { what })}
+              onPick={(moment) => setDraft(moment.shot)}
+              className="max-h-80"
+            />
+          </TabsContent>
           <TabsContent value="sources">
             <QueryView query={sourcesQuery}>
               {() => <Sources sources={ranked} />}

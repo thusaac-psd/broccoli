@@ -1,6 +1,7 @@
 // The MC page's decisions, kept apart from React so they unit-test: what a
 // shot is about, and the crib's entries by team and by problem.
 import type { BoardFeed, BoardRow, Crib, Shot } from '../feed/types.ts';
+import type { Moment } from '../moments/moments.ts';
 import { type ProblemStats, problemStats } from '../stats.ts';
 
 /** What a shot is about: one team, one problem, or nothing in particular. */
@@ -33,6 +34,15 @@ export function subjectOf(shot: Shot | null | undefined): Subject {
   ) {
     return { kind: 'problem', label: params.problem };
   }
+  return null;
+}
+
+/** What a talking point is about, for the crib to open: its team, else its problem. */
+export function subjectOfMoment(moment: Moment): Subject {
+  if (moment.kind === 'first-solve' && moment.problem) {
+    return { kind: 'problem', label: moment.problem };
+  }
+  if (moment.team) return { kind: 'team', userId: moment.team.userId };
   return null;
 }
 
