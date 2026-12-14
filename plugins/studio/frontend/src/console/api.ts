@@ -112,10 +112,10 @@ export interface LogEntry {
 }
 
 /**
- * Who a broadcast key is for: the on-air sources, or the people presenting
- * the broadcast, who alone read the desk's notes.
+ * Who a broadcast key is for: the on-air sources, the people presenting
+ * the broadcast, who alone read the desk's notes, or the media relay.
  */
-export type BroadcastScope = 'overlay' | 'desk';
+export type BroadcastScope = 'overlay' | 'desk' | 'relay';
 
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {
