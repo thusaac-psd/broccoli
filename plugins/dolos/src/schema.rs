@@ -177,9 +177,8 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (pass_id, reference_id)
     )
     "#,
-    // What a pass read in each program: the coding habits of each reference,
-    // and of every submission long enough to weigh, as the bits of
-    // `engine::habits`. A submission also keeps a hash of its code without
+    // What a pass read in each program: the coding habits of each reference
+    // and submission long enough to weigh, as the bits of `engine::habits`. A submission also keeps a hash of its code without
     // comments and how much its comments say, which together show a copy
     // resubmitted with its comments stripped, and any comment an assistant
     // wrote to the person it answered.
@@ -191,13 +190,22 @@ const STATEMENTS: &[&str] = &[
         problem_id    INTEGER NOT NULL,
         submission_id INTEGER NOT NULL,
         user_id       INTEGER NOT NULL,
-        habits        BIGINT  NOT NULL,
+        habits        BIGINT,
         code_hash     BIGINT  NOT NULL,
         comment_chars INTEGER NOT NULL,
         note          TEXT,
         PRIMARY KEY (pass_id, submission_id)
     )
     "#,
+    // Which of the problem's common shapes a reference and an accepted
+    // submission show, as hex bits, and what the finished pass makes of
+    // them: how far toward the references the submission's shapes sit, and
+    // the reference it is most like.
+    "ALTER TABLE dolos_pass_reference ADD COLUMN IF NOT EXISTS shape TEXT",
+    "ALTER TABLE dolos_pass_habit ADD COLUMN IF NOT EXISTS shape TEXT",
+    "ALTER TABLE dolos_pass_habit ADD COLUMN IF NOT EXISTS structure DOUBLE PRECISION",
+    "ALTER TABLE dolos_pass_habit ADD COLUMN IF NOT EXISTS nearest_reference BIGINT",
+    "ALTER TABLE dolos_pass_habit ADD COLUMN IF NOT EXISTS nearest_alike DOUBLE PRECISION",
     "CREATE INDEX IF NOT EXISTS dolos_pass_habit_contest_idx \
      ON dolos_pass_habit (contest_id, user_id)",
     // How a contest's references and its submissions differ in habits: the

@@ -178,6 +178,31 @@ test('AI matches compare a contestant with the AI solution they match', async ({
   expect(body).toMatchObject({ match_ids: [1], status: 'confirmed' });
 });
 
+test('AI habits name the AI reference a submission is built like and open the two', async ({
+  page,
+}) => {
+  await page.clock.install({ time: NOW });
+  await mockApi(page, 'admin', { plugins: ['dolos'] });
+  await page.goto(PATH);
+  await page.getByRole('tab', { name: 'AI habits' }).click();
+  const panel = page.getByRole('tabpanel', { name: 'AI habits' });
+  const row = panel.getByRole('row', { name: /Grace Wu · Submission #23/ });
+  await row
+    .getByRole('button', {
+      name: 'Built like claude-opus-5-5 #2 62% of structure shared',
+    })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('claude-opus-5-5 #2');
+  await expect(dialog).toContainText('62% of structure shared');
+  await expect(dialog).toContainText('Structure score 7.4');
+  await expect(
+    dialog
+      .getByRole('region', { name: 'Grace Wu' })
+      .getByRole('link', { name: 'Submission' }),
+  ).toHaveAttribute('href', /\/submissions\/21$/);
+});
+
 test('AI habits list the habits behind each flag and open the AI match', async ({
   page,
 }) => {

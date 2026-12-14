@@ -3,11 +3,15 @@
 //! route addresses a contest the host has already resolved, and the
 //! manifest gates each on its permission.
 
+use std::collections::HashSet;
+
 use broccoli_server_sdk::prelude::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::config;
+use crate::engine::analyze::{Document, Options, fragments};
+use crate::engine::tokenize::Grammar;
 use crate::jobs::{self, Trigger};
 use crate::references::{self, MatchQuery, NewReference};
 use crate::refusal::Refusal;
@@ -521,6 +525,57 @@ pub fn handle_list_habits(
             "per_page": q.per_page,
             "total": total,
             "total_pages": total_pages,
+        }
+    }))
+}
+
+/// A structure-scored submission beside the reference it is most like,
+/// with the runs of code the two share.
+pub fn handle_get_likeness(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = req.contest()?.id;
+    let submission_id: i32 = req.param("submission_id")?;
+    let Some(row) = crate::habits::likeness(host, contest_id, submission_id)? else {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::RecordNotFound,
+            "No structure comparison for this submission",
+        )
+        .into());
+    };
+    let source = jobs::joined_source(&row.submission_files)?;
+    let options = Options::default();
+    let left = Document::parse(
+        row.user_id,
+        Grammar::for_language(&row.submission_language),
+        &source,
+        &options,
+    );
+    let right = Document::parse(
+        0,
+        Grammar::for_language(&row.reference_language),
+        &row.reference_source,
+        &options,
+    );
+    let fragments = fragments(&left.prints, &right.prints, &HashSet::new());
+    ok(serde_json::json!({
+        "data": {
+            "fragments": fragments,
+            "problem_id": row.problem_id,
+            "label": row.label,
+            "title": row.title,
+            "user_id": row.user_id,
+            "username": row.username,
+            "display_name": row.display_name,
+            "submission_id": row.submission_id,
+            "score": row.score,
+            "alike": row.alike,
+            "reference_id": row.reference_id,
+            "reference_label": row.reference_label,
+            "left": { "language": row.submission_language, "source": source },
+            "right": { "language": row.reference_language, "source": row.reference_source },
         }
     }))
 }

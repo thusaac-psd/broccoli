@@ -45,6 +45,11 @@ export const keys = {
     'match',
     String(matchId),
   ],
+  likeness: (contestId: number, submissionId: number) => [
+    ...keys.all(contestId),
+    'likeness',
+    String(submissionId),
+  ],
   references: (contestId: number, problemId: number) => [
     ...keys.all(contestId),
     'references',

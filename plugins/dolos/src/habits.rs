@@ -5,6 +5,11 @@
 //! its score is among the highest of the contest, one in a configured number.
 //! The profile is a reason to read a contestant's code, never a finding.
 //!
+//! A finished pass also scores how much each accepted submission is shaped
+//! like its problem's references (`engine::structure`), and the highest of
+//! those scores in the contest are flagged the same way, one in the same
+//! number, each with the reference it is most like.
+//!
 //! Three things are listed whatever the score, because a person can check
 //! them by eye: a comment an assistant wrote to the person it answered, a copy
 //! resubmitted with its comments stripped, and a statement marker. A marker is
@@ -20,6 +25,7 @@ use serde_json::json;
 use crate::engine::habits::{
     FIT_PROGRAMS, Habit, Habits, Profile, STRIP_CHARS, STRIP_KEEPS_ONE_IN, Tally,
 };
+use crate::engine::structure::FLAGGED_FROM;
 use crate::store::like_pattern;
 
 /// The reasons listed with a flagged submission.
@@ -202,13 +208,20 @@ struct FlaggedRow {
     username: String,
     display_name: Option<String>,
     submission_id: i32,
-    habits: i64,
+    habits: Option<i64>,
     score: Option<f64>,
     note: Option<String>,
     stripped_from: Option<i32>,
     marker: Option<String>,
     versions: i64,
     problems: i64,
+    by_habits: bool,
+    by_shape: bool,
+    structure: Option<f64>,
+    shaped_submission: i32,
+    nearest_reference: Option<i64>,
+    nearest_label: Option<String>,
+    nearest_alike: Option<f64>,
     match_id: Option<i64>,
     reference_similarity: Option<f64>,
 }
@@ -219,6 +232,17 @@ struct FlaggedRow {
 pub struct Reason {
     pub habit: &'static str,
     pub shown: bool,
+}
+
+/// A submission's structure score and the reference it is most like.
+#[derive(Debug, Serialize)]
+pub struct Structure {
+    /// The contestant's version on the problem that scores highest.
+    pub submission_id: i32,
+    pub score: f64,
+    pub reference_id: i64,
+    pub reference_label: String,
+    pub alike: f64,
 }
 
 /// A contestant's highest-scoring flagged submission on a problem.
@@ -240,6 +264,10 @@ pub struct Flagged {
     pub stripped_from: Option<i32>,
     /// The statement marker it holds.
     pub marker: Option<String>,
+    /// How far toward its problem's references the submission's structure
+    /// sits, when that is among the highest of the contest, with the
+    /// reference it is most like and the share of shapes they have in common.
+    pub structure: Option<Structure>,
     /// The contestant's flagged versions on this problem.
     pub versions: i64,
     /// The problems this contestant is flagged on, within the list's filters.
@@ -264,7 +292,10 @@ fn flagged_sql(
     q: &HabitQuery,
 ) -> String {
     let score = profile.map_or("NULL::float8".to_string(), |profile| {
-        score_sql(profile, "h.habits")
+        format!(
+            "CASE WHEN h.habits IS NULL THEN NULL ELSE {} END",
+            score_sql(profile, "h.habits")
+        )
     });
     let contest_arg = p.bind(contest);
     let one_in = p.bind(i64::from(one_in.max(1)));
@@ -306,18 +337,19 @@ fn flagged_sql(
         "WITH marked AS ({marked}),
          scored AS (
            SELECT h.problem_id, h.user_id, h.submission_id, h.habits, h.note,
-             {score} AS score,
+             {score} AS score, h.structure, h.pass_id, h.nearest_reference, h.nearest_alike,
              (SELECT min(e.submission_id) FROM dolos_pass_habit e
               WHERE e.pass_id = h.pass_id AND e.user_id = h.user_id
                 AND e.submission_id < h.submission_id AND e.code_hash = h.code_hash
                 AND e.comment_chars >= {STRIP_CHARS}
                 AND h.comment_chars * {STRIP_KEEPS_ONE_IN} <= e.comment_chars) AS stripped_from,
-             m.marker, true AS weighed
+             m.marker, h.habits IS NOT NULL AS weighed
            FROM {FIELD} LEFT JOIN marked m ON m.submission_id = h.submission_id
            WHERE h.contest_id = {contest_arg}
            UNION ALL
-           SELECT m.problem_id, m.user_id, m.submission_id, 0::bigint, NULL::text,
-             NULL::float8, NULL::int, m.marker, false
+           SELECT m.problem_id, m.user_id, m.submission_id, NULL::bigint, NULL::text,
+             NULL::float8, NULL::float8, NULL::bigint, NULL::bigint, NULL::float8, NULL::int,
+             m.marker, false
            FROM marked m
            WHERE NOT EXISTS (SELECT 1 FROM {FIELD}
                              WHERE h.contest_id = {contest_arg}
@@ -327,18 +359,46 @@ fn flagged_sql(
              (s.note IS NOT NULL OR s.stripped_from IS NOT NULL OR s.marker IS NOT NULL)
                AS direct,
              row_number() OVER (ORDER BY s.score DESC NULLS LAST, s.submission_id) AS place,
-             count(*) FILTER (WHERE s.weighed) OVER () AS weighed_all
+             count(*) FILTER (WHERE s.weighed) OVER () AS weighed_all,
+             row_number() OVER (ORDER BY s.structure DESC NULLS LAST, s.submission_id)
+               AS shape_place,
+             count(s.structure) OVER () AS shaped_all
            FROM scored s),
+         flagged AS (
+           SELECT p.*,
+             (p.score IS NOT NULL AND p.place <= p.weighed_all / {one_in}) AS by_habits,
+             (p.structure >= {FLAGGED_FROM} AND p.shape_place <= p.shaped_all / {one_in})
+               AS by_shape
+           FROM placed p),
+         kinds AS (
+           SELECT f.problem_id, f.user_id, f.submission_id, f.note, f.stripped_from, f.marker,
+             f.direct, f.by_shape AS shaped_here, f.by_habits AS habits_here,
+             first_value(f.habits) OVER h AS habits, first_value(f.score) OVER h AS score,
+             bool_or(f.by_habits) OVER g AS by_habits,
+             first_value(f.structure) OVER s AS structure,
+             first_value(f.submission_id) OVER s AS shaped_submission,
+             first_value(f.pass_id) OVER s AS pass_id,
+             first_value(f.nearest_reference) OVER s AS nearest_reference,
+             first_value(f.nearest_alike) OVER s AS nearest_alike,
+             bool_or(f.by_shape) OVER g AS by_shape,
+             count(*) OVER g AS versions
+           FROM flagged f
+           WHERE f.direct OR f.by_habits OR f.by_shape
+           WINDOW g AS (PARTITION BY f.user_id, f.problem_id),
+             h AS (PARTITION BY f.user_id, f.problem_id
+                   ORDER BY f.by_habits DESC, f.score DESC NULLS LAST, f.submission_id),
+             s AS (PARTITION BY f.user_id, f.problem_id
+                   ORDER BY f.by_shape DESC, f.structure DESC NULLS LAST, f.submission_id)),
          best AS (
-           SELECT DISTINCT ON (user_id, problem_id) problem_id, user_id, submission_id, habits,
-             score, note, stripped_from, marker, direct,
-             count(*) OVER (PARTITION BY user_id, problem_id) AS versions
-           FROM placed
-           WHERE direct OR (score IS NOT NULL AND place <= weighed_all / {one_in})
-           ORDER BY user_id, problem_id, direct DESC, score DESC NULLS LAST, submission_id),
+           SELECT DISTINCT ON (user_id, problem_id) *
+           FROM kinds
+           ORDER BY user_id, problem_id, direct DESC, shaped_here DESC, habits_here DESC,
+             submission_id),
          listed AS (
            SELECT b.*, cp.label, p.title, u.username, u.display_name,
              m.id AS match_id, m.similarity AS reference_similarity,
+             n.label AS nearest_label,
+             bool_or(b.by_shape) OVER (PARTITION BY b.user_id) AS shaped,
              count(*) OVER (PARTITION BY b.user_id) AS problems,
              max(b.score) OVER (PARTITION BY b.user_id) AS top,
              bool_or(b.direct) OVER (PARTITION BY b.user_id) AS quotable
@@ -347,11 +407,59 @@ fn flagged_sql(
            LEFT JOIN contest_problem cp
              ON cp.contest_id = {contest_arg} AND cp.problem_id = b.problem_id
            LEFT JOIN problem p ON p.id = b.problem_id
+           LEFT JOIN dolos_pass_reference n
+             ON n.pass_id = b.pass_id AND n.reference_id = b.nearest_reference
            LEFT JOIN dolos_published_match m ON m.contest_id = {contest_arg}
              AND m.problem_id = b.problem_id AND m.user_id = b.user_id AND m.best
            WHERE {})",
         clauses.join(" AND ")
     )
+}
+
+/// A structure-scored submission beside the reference it is most like.
+#[derive(Debug, Deserialize)]
+pub struct Likeness {
+    pub problem_id: i32,
+    pub label: Option<String>,
+    pub title: Option<String>,
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub submission_id: i32,
+    pub score: f64,
+    pub alike: f64,
+    pub reference_id: i64,
+    pub reference_label: String,
+    pub reference_language: String,
+    pub reference_source: String,
+    pub submission_language: String,
+    pub submission_files: serde_json::Value,
+}
+
+/// The submission and the reference its structure is most like, as the
+/// contest's finished comparisons hold them.
+pub fn likeness(host: &Host, contest: i32, submission: i32) -> Result<Option<Likeness>, SdkError> {
+    let mut p = Params::new();
+    let contest_arg = p.bind(contest);
+    let sql = format!(
+        "SELECT h.problem_id, cp.label, pr.title, h.user_id, u.username, u.display_name, \
+           h.submission_id, h.structure AS score, h.nearest_alike AS alike, \
+           r.reference_id, r.label AS reference_label, r.language AS reference_language, \
+           r.source AS reference_source, s.language AS submission_language, \
+           s.files AS submission_files \
+         FROM {FIELD} \
+         JOIN dolos_pass_reference r \
+           ON r.pass_id = h.pass_id AND r.reference_id = h.nearest_reference \
+         JOIN submission s ON s.id = h.submission_id \
+         JOIN \"user\" u ON u.id = h.user_id \
+         LEFT JOIN contest_problem cp \
+           ON cp.contest_id = {contest_arg} AND cp.problem_id = h.problem_id \
+         LEFT JOIN problem pr ON pr.id = h.problem_id \
+         WHERE h.contest_id = {contest_arg} AND h.submission_id = {} \
+           AND h.structure IS NOT NULL AND h.nearest_alike IS NOT NULL",
+        p.bind(submission)
+    );
+    host.db.query_one_with_args(&sql, &p.into_args())
 }
 
 /// A page of flagged submissions and the total: contestants with a note or
@@ -387,9 +495,11 @@ pub fn list(
         &format!(
             "{cte} SELECT problem_id, label, title, user_id, username, display_name, \
                submission_id, habits, score, note, stripped_from, marker, versions, \
-               problems, \
+               problems, by_habits, by_shape, structure, shaped_submission, nearest_reference, nearest_label, \
+               nearest_alike, \
                match_id, reference_similarity \
-             FROM listed ORDER BY quotable DESC, problems DESC, top DESC NULLS LAST, user_id, \
+             FROM listed ORDER BY quotable DESC, problems DESC, shaped DESC, \
+               top DESC NULLS LAST, user_id, \
                direct DESC, score DESC NULLS LAST, problem_id \
              LIMIT {} OFFSET {}",
             pp.bind(per_page),
@@ -400,7 +510,10 @@ pub fn list(
     let flagged = rows
         .into_iter()
         .map(|row| {
-            let habits = Habits::from_bits(u64::from_ne_bytes(row.habits.to_ne_bytes()));
+            let habits = row
+                .habits
+                .filter(|_| row.by_habits)
+                .map(|bits| Habits::from_bits(u64::from_ne_bytes(bits.to_ne_bytes())));
             Flagged {
                 problem_id: row.problem_id,
                 label: row.label,
@@ -409,17 +522,35 @@ pub fn list(
                 username: row.username,
                 display_name: row.display_name,
                 submission_id: row.submission_id,
-                score: row.score,
+                score: row.score.filter(|_| row.by_habits),
                 note: row.note,
                 stripped_from: row.stripped_from,
                 marker: row.marker,
+                structure: match (
+                    row.by_shape,
+                    row.structure,
+                    row.nearest_reference,
+                    row.nearest_label,
+                    row.nearest_alike,
+                ) {
+                    (true, Some(score), Some(reference_id), Some(reference_label), Some(alike)) => {
+                        Some(Structure {
+                            submission_id: row.shaped_submission,
+                            score,
+                            reference_id,
+                            reference_label,
+                            alike,
+                        })
+                    }
+                    _ => None,
+                },
                 versions: row.versions,
                 problems: row.problems,
                 match_id: row.match_id,
                 reference_similarity: row.reference_similarity,
                 reasons: profile
-                    .filter(|_| row.score.is_some())
-                    .map_or_else(Vec::new, |profile| {
+                    .zip(habits)
+                    .map_or_else(Vec::new, |(profile, habits)| {
                         profile
                             .reasons(habits, REASONS)
                             .into_iter()

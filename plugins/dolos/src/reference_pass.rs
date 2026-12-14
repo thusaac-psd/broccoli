@@ -17,8 +17,9 @@ use crate::engine::{
     analyze::fragments,
     coverage::{Counts, Coverage},
     habits::{WEIGHED_CHARS, read},
+    structure,
 };
-use crate::jobs::{SubmissionRow, joined_source};
+use crate::jobs::joined_source;
 
 /// Submissions one timer delivery compares, read `PAGE` at a time.
 const BATCH: usize = 512;
@@ -99,28 +100,83 @@ struct Prepared {
     counts: Counts,
 }
 
-/// What one program long enough to weigh shows.
+/// What a pass reads in one program.
 #[derive(Serialize)]
 struct Shown {
     /// The submission or the reference.
     id: i64,
     user_id: i32,
-    habits: u64,
+    /// Its habits, when it holds enough code to weigh them.
+    habits: Option<u64>,
     code_hash: i64,
     comment_chars: i32,
     note: Option<String>,
+    /// The problem's shapes an accepted submission shows.
+    shape: Option<String>,
 }
 
 fn shown(id: i64, user_id: i32, grammar: Grammar, source: &str) -> Option<Shown> {
     let reading = read(grammar, source)?;
-    (reading.chars >= WEIGHED_CHARS).then(|| Shown {
+    Some(Shown {
         id,
         user_id,
-        habits: reading.habits.bits(),
+        habits: (reading.chars >= WEIGHED_CHARS).then(|| reading.habits.bits()),
         code_hash: i64::from_ne_bytes(reading.code_hash.to_ne_bytes()),
         comment_chars: i32::try_from(reading.comment_chars).unwrap_or(i32::MAX),
         note: reading.note,
+        shape: None,
     })
+}
+
+/// A submission as a pass reads it.
+#[derive(Deserialize)]
+struct Read {
+    id: i32,
+    user_id: i32,
+    language: String,
+    files: serde_json::Value,
+    accepted: bool,
+}
+
+/// The shapes a reference shows.
+#[derive(Serialize)]
+struct ReferenceShape {
+    id: i64,
+    shape: String,
+}
+
+/// The shapes a pass scores its problem's structure on: those common among
+/// its references or among the problem's first accepted submissions. The
+/// same in every batch of a pass, and empty with too few references to fit
+/// from.
+fn shape_vocabulary(
+    host: &Host,
+    pass: &Pass,
+    references: &[HashSet<u64>],
+) -> Result<Vec<u64>, SdkError> {
+    if references.len() < structure::FIT_REFERENCES {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<Read> = host.db.query_with_args(
+        "SELECT id, user_id, language, files, true AS accepted FROM submission \
+         WHERE contest_id = $1 AND problem_id = $2 AND id <= $3 AND verdict = 'Accepted' \
+         ORDER BY id LIMIT $4",
+        &[
+            pass.contest_id,
+            pass.problem_id,
+            pass.last_submission,
+            structure::SAMPLE as i32,
+        ],
+    )?;
+    let mut sample = Vec::new();
+    for row in rows {
+        let source = joined_source(&row.files)?;
+        sample.extend(structure::shapes(
+            Grammar::for_language(&row.language),
+            &source,
+        ));
+    }
+    Ok(structure::vocabulary(references, &sample))
 }
 
 #[derive(Serialize)]
@@ -286,9 +342,12 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
     let mask = |g: Grammar| pass.ignored.get(g.as_str()).unwrap_or(&empty);
     let mut refs: HashMap<Grammar, Vec<Prepared>> = HashMap::new();
     let mut reference_habits = Vec::new();
+    let mut reference_shapes = Vec::new();
     for row in rows {
         let g = Grammar::for_language(&row.language);
         reference_habits.extend(shown(row.reference_id, 0, g, &row.source));
+        reference_shapes
+            .extend(structure::shapes(g, &row.source).map(|shapes| (row.reference_id, shapes)));
         let doc = Document::parse(0, g, &row.source, &options);
         let counts = Counts::filtered(&doc, mask(g));
         if counts.sufficient(options.min_distinct) {
@@ -300,6 +359,21 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
             });
         }
     }
+    let vocabulary = {
+        let sets: Vec<HashSet<u64>> = reference_shapes.iter().map(|r| r.1.clone()).collect();
+        shape_vocabulary(host, pass, &sets)?
+    };
+    let reference_shapes: Vec<ReferenceShape> = if vocabulary.is_empty() {
+        Vec::new()
+    } else {
+        reference_shapes
+            .iter()
+            .map(|(id, shapes)| ReferenceShape {
+                id: *id,
+                shape: structure::Shown::of(&vocabulary, shapes).to_hex(),
+            })
+            .collect()
+    };
     let mut cursor = pass.compared_through;
     let mut hits = Vec::new();
     let mut submission_habits = Vec::new();
@@ -308,8 +382,9 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
         if finished {
             break;
         }
-        let rows: Vec<SubmissionRow> = host.db.query_with_args(
-            "SELECT id, user_id, language, files FROM submission \
+        let rows: Vec<Read> = host.db.query_with_args(
+            "SELECT id, user_id, language, files, \
+               COALESCE(verdict = 'Accepted', false) AS accepted FROM submission \
              WHERE contest_id = $1 AND problem_id = $2 AND id > $3 AND id <= $4 \
              ORDER BY id LIMIT $5",
             &[
@@ -329,7 +404,13 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
                 continue;
             }
             let source = joined_source(&row.files)?;
-            submission_habits.extend(shown(i64::from(row.id), row.user_id, g, &source));
+            if let Some(mut shown) = shown(i64::from(row.id), row.user_id, g, &source) {
+                if row.accepted && !vocabulary.is_empty() {
+                    shown.shape = structure::shapes(g, &source)
+                        .map(|shapes| structure::Shown::of(&vocabulary, &shapes).to_hex());
+                }
+                submission_habits.push(shown);
+            }
             if let Some(choices) = choices {
                 let doc = Document::parse(row.user_id, g, &source, &options);
                 if let Some(hit) = closest(row.id, &doc, choices, mask(g), &options) {
@@ -378,15 +459,21 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
              WHERE r.pass_id = $1 AND r.reference_id = x.id",
             &[json!(pass.id), serde_json::to_value(&reference_habits)?],
         )?;
+        tx.execute_with_args(
+            "UPDATE dolos_pass_reference r SET shape = x.shape \
+             FROM jsonb_to_recordset($2::jsonb) AS x(id bigint, shape text) \
+             WHERE r.pass_id = $1 AND r.reference_id = x.id",
+            &[json!(pass.id), serde_json::to_value(&reference_shapes)?],
+        )?;
     }
     for chunk in submission_habits.chunks(256) {
         tx.execute_with_args(
             "INSERT INTO dolos_pass_habit (pass_id, contest_id, problem_id, submission_id, \
-               user_id, habits, code_hash, comment_chars, note) \
+               user_id, habits, code_hash, comment_chars, note, shape) \
              SELECT $1, $2, $3, x.id, x.user_id, x.habits, x.code_hash, x.comment_chars, \
-               x.note \
+               x.note, x.shape \
              FROM jsonb_to_recordset($4::jsonb) AS x(id int, user_id int, habits bigint, \
-               code_hash bigint, comment_chars int, note text) \
+               code_hash bigint, comment_chars int, note text, shape text) \
              ON CONFLICT (pass_id, submission_id) DO NOTHING",
             &[
                 json!(pass.id),
@@ -397,6 +484,7 @@ fn batch(host: &Host, pass: &Pass) -> Result<(), SdkError> {
         )?;
     }
     if finished {
+        score_structure(&tx, pass)?;
         publish(&tx, pass.id)?;
         crate::habits::refit(&tx, pass.contest_id)?;
     } else {
@@ -419,6 +507,78 @@ fn superseded(tx: &Transaction, id: i64) -> Result<bool, SdkError> {
         &[id],
     )?;
     Ok(deleted > 0)
+}
+
+#[derive(Deserialize)]
+struct Shaped {
+    id: i64,
+    shape: String,
+}
+
+#[derive(Serialize)]
+struct Structure {
+    id: i64,
+    score: f64,
+    nearest: i64,
+    alike: f64,
+}
+
+/// Scores how much each accepted submission of a finished pass is shaped
+/// like the pass's references, and names the reference it is most like. A
+/// problem with too few references or accepted submissions gets no scores.
+fn score_structure(tx: &Transaction, pass: &Pass) -> Result<(), SdkError> {
+    let read = |rows: Vec<Shaped>| -> Result<(Vec<i64>, Vec<structure::Shown>), SdkError> {
+        let mut ids = Vec::with_capacity(rows.len());
+        let mut shapes = Vec::with_capacity(rows.len());
+        for row in rows {
+            let shape = structure::Shown::from_hex(&row.shape).ok_or_else(|| {
+                SdkError::Other(format!("the stored shapes of {} are not hex", row.id))
+            })?;
+            ids.push(row.id);
+            shapes.push(shape);
+        }
+        Ok((ids, shapes))
+    };
+    let (reference_ids, model) = read(tx.query_with_args(
+        "SELECT reference_id AS id, shape FROM dolos_pass_reference \
+         WHERE pass_id = $1 AND shape IS NOT NULL ORDER BY reference_id",
+        &[pass.id],
+    )?)?;
+    let (submission_ids, field) = read(tx.query_with_args(
+        "SELECT submission_id::bigint AS id, shape FROM dolos_pass_habit \
+         WHERE pass_id = $1 AND shape IS NOT NULL ORDER BY submission_id",
+        &[pass.id],
+    )?)?;
+    let features = model.first().map_or(0, |shape| shape.to_hex().len() * 4);
+    let seed = u64::from(pass.problem_id.unsigned_abs());
+    let Some(scores) = structure::scores(&model, &field, features, seed) else {
+        return Ok(());
+    };
+    let scored: Vec<Structure> = submission_ids
+        .iter()
+        .zip(&field)
+        .zip(scores)
+        .filter_map(|((id, shape), score)| {
+            let (at, alike) = structure::nearest(&model, shape)?;
+            Some(Structure {
+                id: *id,
+                score,
+                nearest: reference_ids[at],
+                alike,
+            })
+        })
+        .collect();
+    for chunk in scored.chunks(512) {
+        tx.execute_with_args(
+            "UPDATE dolos_pass_habit h SET structure = x.score, \
+               nearest_reference = x.nearest, nearest_alike = x.alike \
+             FROM jsonb_to_recordset($2::jsonb) \
+               AS x(id int, score float8, nearest bigint, alike float8) \
+             WHERE h.pass_id = $1 AND h.submission_id = x.id",
+            &[json!(pass.id), serde_json::to_value(chunk)?],
+        )?;
+    }
+    Ok(())
 }
 
 /// Shows a finished pass in place of the problem's older passes, and marks
