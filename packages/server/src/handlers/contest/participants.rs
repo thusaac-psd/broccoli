@@ -190,6 +190,8 @@ pub async fn list_participants(
                 organization: full.organization.filter(|_| manager),
                 short_name: full.short_name.filter(|_| manager),
                 pronunciation: full.pronunciation.filter(|_| manager),
+                logo_hash: full.logo_hash.filter(|_| manager),
+                photo_hash: full.photo_hash.filter(|_| manager),
                 // Contest types mark a disqualified contestant on their own
                 // boards; the reason is for organizers.
                 disqualification: full.disqualification.filter(|_| manager),
@@ -785,6 +787,8 @@ pub(super) fn participant_response(
         organization: cu.organization,
         short_name: cu.short_name,
         pronunciation: cu.pronunciation,
+        logo_hash: cu.logo_hash,
+        photo_hash: cu.photo_hash,
         disqualification,
     }
 }

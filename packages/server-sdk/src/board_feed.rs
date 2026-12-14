@@ -66,6 +66,14 @@ pub struct BoardRow {
     /// lower third (`contest_user.short_name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub short_name: Option<String>,
+    /// The content hash of the team's school logo (`contest_user.logo_hash`);
+    /// the host serves it at `/api/v1/contests/{id}/team-images/{hash}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_hash: Option<String>,
+    /// The content hash of the team's photo (`contest_user.photo_hash`),
+    /// served the same way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo_hash: Option<String>,
     /// Problems solved, in a contest that counts them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solved: Option<u32>,
@@ -171,6 +179,8 @@ mod tests {
                 members: vec![],
                 organization: Some("Tsinghua University".into()),
                 short_name: None,
+                logo_hash: Some("ab12".into()),
+                photo_hash: None,
                 solved: Some(1),
                 penalty_minutes: Some(41),
                 score: None,
@@ -196,7 +206,7 @@ mod tests {
                 ],
                 "rows": [{
                     "rank": 1, "user_id": 3, "username": "ana", "display_name": "Ana",
-                    "organization": "Tsinghua University",
+                    "organization": "Tsinghua University", "logo_hash": "ab12",
                     "solved": 1, "penalty_minutes": 41,
                     "cells": [{
                         "status": "solved", "first_solve": true, "rejected": 1,

@@ -44,6 +44,12 @@ pub struct Model {
     /// How to say the team's name, for whoever announces it (m0056).
     #[sea_orm(column_type = "Text", nullable)]
     pub pronunciation: Option<String>,
+    /// The content hash of the team's school logo in blob storage (m0057).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub logo_hash: Option<String>,
+    /// The content hash of the team's photo in blob storage (m0057).
+    #[sea_orm(column_type = "Text", nullable)]
+    pub photo_hash: Option<String>,
     /// When organizers disqualified this contestant, while they stand
     /// disqualified (m0053): their contest's type leaves them off its
     /// ranking. Set and cleared only by `services::disqualification`.

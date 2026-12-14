@@ -226,32 +226,66 @@ pub async fn stream_field_to_store(
     result
 }
 
+/// The advisory lock a blob's forget and every write that names it take, so
+/// a forget never deletes bytes a write is about to name: the write holds it
+/// from storing the bytes to committing its row ([`store_named`]), and the
+/// forget from its check to its delete.
+fn blob_lock_key(hex: &str) -> String {
+    format!("blob:{hex}")
+}
+
+/// Stores `bytes` for a record `txn` is about to write, and holds the blob's
+/// lock until `txn` ends, so a concurrent [`forget_unreferenced`] either ran
+/// before (and the bytes are stored again here) or waits and sees the row.
+pub async fn store_named(
+    txn: &common::db::DatabaseTransaction,
+    blob_store: &dyn BlobStore,
+    bytes: &[u8],
+) -> Result<ContentHash, AppError> {
+    let hash = ContentHash::compute(bytes);
+    crate::utils::advisory_lock::lock_xact(txn, &blob_lock_key(&hash.to_hex())).await?;
+    let stored = blob_store.put(bytes).await?;
+    Ok(stored)
+}
+
 /// Deletes the blob `hash` unless a record still names it. Blob storage is
 /// shared and content addressed, so the same bytes may be another record's
 /// too: an archive downloaded and uploaded again as an attachment, or one
-/// package staged by two setters.
+/// package staged by two setters. The check and the delete hold the blob's
+/// lock, so a write that names the blob through [`store_named`] is never
+/// left naming deleted bytes.
 pub async fn forget_unreferenced(
     state: &crate::state::AppState,
     hash: &ContentHash,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
+    use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
     let hex = hash.to_hex();
-    let mut conn = state.db.acquire().await?;
-    let held: bool = sea_orm::sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1) \
-             OR EXISTS (SELECT 1 FROM import_job WHERE input_hash = $1) \
-             OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
-             OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
-             OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
-             OR EXISTS (SELECT 1 FROM test_case \
-                        WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \
-             OR EXISTS (SELECT 1 FROM plugin WHERE content_hash = $1 OR archive_hash = $1) \
-             OR EXISTS (SELECT 1 FROM plugin_config WHERE strpos(config::text, $1) > 0)",
-    )
-    .bind(&hex)
-    .fetch_one(conn.raw())
-    .await?;
-    drop(conn);
+    let txn = state.db.begin().await?;
+    crate::utils::advisory_lock::lock_xact(&txn, &blob_lock_key(&hex)).await?;
+    let held: bool = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT EXISTS (SELECT 1 FROM contest_archive WHERE blob_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM import_job WHERE input_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM contest_user \
+                            WHERE logo_hash = $1 OR photo_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM participant_batch \
+                            WHERE strpos(undo::text, $1) > 0) \
+                 OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM test_case \
+                            WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM plugin \
+                            WHERE content_hash = $1 OR archive_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM plugin_config \
+                            WHERE strpos(config::text, $1) > 0) AS held",
+            [hex.clone().into()],
+        ))
+        .await?
+        .context("the reference check returned no row")?
+        .try_get("", "held")?;
     if !held {
         state
             .blob_store
@@ -259,6 +293,7 @@ pub async fn forget_unreferenced(
             .await
             .with_context(|| format!("delete blob {hex}"))?;
     }
+    txn.commit().await?;
     Ok(())
 }
 
