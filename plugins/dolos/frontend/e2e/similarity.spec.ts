@@ -468,6 +468,9 @@ test('integrity review links the top reference match to this contestant', async 
   await expect(
     page.getByRole('link', { name: 'History', exact: true }),
   ).toHaveAttribute('href', /similarity\?tab=history&user=2$/);
+  await expect(
+    page.getByRole('link', { name: 'AI habits', exact: true }),
+  ).toHaveAttribute('href', /similarity\?tab=habits&user=2$/);
   const link = page.getByRole('link', { name: /Top AI reference match/ });
   await expect(link).toContainText('93%');
   await link.click();

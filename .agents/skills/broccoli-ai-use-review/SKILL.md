@@ -37,8 +37,9 @@ It writes, under `--out`:
 
 - `teams.tsv`: one row per team. `solved`, `first_try` (problems accepted on the
   first attempt), `direct` (statement markers, assistant comments, stripped
-  comments), `habit_problems`, `reference_matches` (problem and percent),
-  `top_pair` (highest similarity with another team).
+  comments), `habit_problems`, `structure_problems` (problem and the AI
+  reference the accepted code is built most like), `reference_matches` (problem
+  and percent), `top_pair` (highest similarity with another team).
 - `timeline/<user_id>.tsv`: that team's submissions in order, with the minute
   since the contest started, the verdict, the length and the source path.
 - `sources/<problem>/<user_id>/<submission_id>.<ext>`: the code.
@@ -54,9 +55,10 @@ stop where the person's budget ends. Say which groups you read.
 
 1. Every team with anything in `direct`.
 2. Every team flagged on two or more problems, by `reference_matches`,
-   `habit_problems` or a detector outside the platform. One flag is often a
-   person's style; flags on several problems rarely are.
-3. Every other team with a `reference_matches` or `habit_problems` entry.
+   `habit_problems`, `structure_problems` or a detector outside the platform.
+   One flag is often a person's style; flags on several problems rarely are.
+3. Every other team with a `reference_matches`, `habit_problems` or
+   `structure_problems` entry.
 4. The top teams by `solved`, down to the rank where prizes or advancement end.
    Ask the person for that rank.
 5. Teams whose `first_try` covers four or more problems.

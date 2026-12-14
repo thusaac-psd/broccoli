@@ -20,7 +20,7 @@ import type { Overview, Pair } from './types';
 
 /** Pairs per page in the narrow side panel. */
 const PER_PAGE = 5;
-const links = ['history', 'matches'] as const;
+const links = ['history', 'matches', 'habits'] as const;
 
 /**
  * The similar pairs that involve one contestant, on their integrity
