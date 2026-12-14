@@ -51,6 +51,23 @@ same worker count; say both when you report one. Worker concurrency stays 1
 (`worker.max_concurrency`), so throughput scales by adding workers, never by
 raising it.
 
+## Comparing two builds
+
+To show whether a change makes things faster or slower, A/B it:
+
+- one machine, the same worker count and the same seed for both runs;
+- a fresh stack for each run (`docker compose down -v`), so neither inherits the
+  other's data or caches;
+- `master` as the baseline, run the same way just before or after the change;
+- with `pg_stat_statements` on, to say which queries moved, not only that p95
+  did.
+
+Repeat each side at least twice; a difference smaller than the spread between
+repeats is no difference.
+
+Never point the stress test at a deployment contestants are using: its
+submissions queue ahead of theirs.
+
 ## Its own tests
 
 ```bash

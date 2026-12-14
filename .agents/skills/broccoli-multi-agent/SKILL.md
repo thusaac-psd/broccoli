@@ -39,7 +39,9 @@ write them.
 3. Reviewers and QA report on the pull request or in issues. The stream answers
    each finding with a commit or a reason.
 4. The integrator squash-merges in order, rebasing the next stream on each
-   merge.
+   merge, and only once every check on the pull request has finished green, not
+   only the required ones: a merge while checks still run can ship a build that
+   never passed.
 
 ## The release bar
 

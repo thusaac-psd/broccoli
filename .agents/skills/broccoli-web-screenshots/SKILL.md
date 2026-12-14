@@ -66,3 +66,17 @@ instead of the viewport (it sets its own scale). If the machine already has a
 Chromium, pass `executablePath` to `chromium.launch` rather than installing
 another. Look at the screenshot before you report it: a blank page or an error
 boundary is a failure, not a picture.
+
+## Reviewing a page, not only capturing it
+
+When asked whether a page or a whole flow is right, sweep it rather than taking
+one picture:
+
+- every role that sees it (contestant, judge, admin, signed out);
+- English and Simplified Chinese, at 1280 wide and on a phone; Chinese labels
+  are shorter or longer than English and break layouts differently;
+- long names (a 40-character team name, a long problem title) and empty, one and
+  many rows;
+- text that wraps, truncates without a tooltip, or pushes a button off screen.
+
+Report each finding with its screenshot, role, language and viewport.
