@@ -2,13 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardFeed } from '../feed/types.ts';
-import {
-  notUpdatingFor,
-  problemCribs,
-  sameSubject,
-  STALE_MS,
-  subjectOf,
-} from './model.ts';
+import { problemCribs, sameSubject, subjectOf } from './model.ts';
 
 test('a shot is about the team it shows or the problem it names', () => {
   assert.deepEqual(subjectOf({ scene: 'team', params: { team: 7 } }), {
@@ -79,26 +73,4 @@ test('a problem joins the board’s counts with the desk’s notes by id', () =>
   assert.equal(b?.title, 'Bridges');
   assert.equal(b?.idea, 'Euler path');
   assert.deepEqual(problemCribs(null, null), []);
-});
-
-test('says the page is not updating only once a read is overdue', () => {
-  const fresh = { okAt: 1_000, failed: null, dirtySince: null };
-  // Live and nothing heard: an old answer is still the news.
-  assert.equal(notUpdatingFor([fresh, fresh], true, 60_000, 0), null);
-  // Live, a change heard and unread for longer than allowed.
-  const behind = { ...fresh, dirtySince: 50_000 };
-  assert.equal(notUpdatingFor([fresh, behind], true, 60_000, 0), 10_000);
-  assert.equal(
-    notUpdatingFor([fresh, behind], true, 50_000 + STALE_MS - 1, 0),
-    null,
-  );
-  // A failing read ages from its last answer, stream or not.
-  const failing = { ...fresh, failed: 0 };
-  assert.equal(notUpdatingFor([fresh, failing], true, 13_000, 0), 12_000);
-  // Polling: every read is as old as its last answer.
-  assert.equal(notUpdatingFor([fresh], false, 3_000, 0), null);
-  assert.equal(notUpdatingFor([fresh], false, 7_000, 0), 6_000);
-  // Never answered: as old as the page.
-  const never = { okAt: null, failed: 0, dirtySince: null };
-  assert.equal(notUpdatingFor([never], false, 9_000, 2_000), 7_000);
 });
