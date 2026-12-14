@@ -101,6 +101,12 @@ export interface FeedRun {
   judged_at_ms?: number;
 }
 
+/** Where team feeds play from: `studio`'s `feeds` route. */
+export interface FeedSettings {
+  /** The relay's WHEP address, or null while no relay is set. */
+  relay_url: string | null;
+}
+
 export interface RunFeed {
   held_back: boolean;
   runs: FeedRun[];

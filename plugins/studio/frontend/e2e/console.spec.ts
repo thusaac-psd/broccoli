@@ -6,7 +6,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, runs, servePictures, SHOW, show } from './data';
+import { board, FEED, FEEDS, runs, servePictures, SHOW, show } from './data';
 
 // The director console: preview and program drawn from what a broadcast key
 // reads, the next shot built below, Take, Undo and Hold, and every overlay's
@@ -393,7 +393,7 @@ test.describe('director console', () => {
     // that is not heard, so press until it is (picking a scene twice is
     // picking it once).
     await expect(async () => {
-      await page.keyboard.press('7');
+      await page.keyboard.press('8');
       await expect(
         page.locator('[role="radio"][data-scene="hold"]'),
       ).toHaveAttribute('aria-checked', 'true', { timeout: 1_000 });
@@ -718,5 +718,89 @@ test.describe('director console', () => {
     await expect(scenes.getByRole('radio', { name: /Ceremony/ })).toHaveCount(
       0,
     );
+  });
+
+  test('the split takes the top teams in one press, and a row in the standings adds or removes a team', async ({
+    page,
+  }) => {
+    const { state } = await open(page);
+    const rows = board(false).rows;
+    await page.locator('[role="radio"][data-scene="split"]').click();
+    await expect(
+      page.getByText('Tap teams in the standings to add or remove them.'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Top 4' }).click();
+    const preview = pane(page, 'preview');
+    await expect(preview.locator('.split.n4 .feed')).toHaveCount(4);
+    // A fifth team takes the split to eight slots.
+    const standings = page.getByTestId('standings');
+    await standings.locator(`tr[data-team="${rows[6]!.user_id}"]`).click();
+    await expect(preview.locator('.split.n8 .feed')).toHaveCount(8);
+    const chosen = page.getByRole('list', { name: 'Teams in the split' });
+    await expect(chosen.getByRole('button')).toHaveCount(5);
+    // The same row again takes the team out.
+    await standings.locator(`tr[data-team="${rows[6]!.user_id}"]`).click();
+    await chosen
+      .getByRole('button', {
+        name: `Remove ${rows[0]!.display_name} from the split`,
+      })
+      .click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({
+        scene: 'split',
+        params: { teams: rows.slice(1, 4).map((row) => row.user_id) },
+      });
+    const rotate = page.getByRole('button', { name: 'Rotate, 8 at a time' });
+    await rotate.click();
+    await expect(rotate).toHaveAttribute('aria-pressed', 'true');
+    await expect(
+      page.getByText('Steps down the board 8 teams at a time'),
+    ).toBeVisible();
+    await expect(preview.locator('.split.n8 .namebar')).toHaveCount(8);
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'split', params: { rotate: 8 } });
+  });
+
+  test('with a relay, the team focus offers its screen or its webcam as the big picture', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(FEEDS), () => ({ relay_url: 'http://relay.test' })]],
+      before: (page) =>
+        page.route('http://relay.test/**', (route) =>
+          route.fulfill({ status: 503 }),
+        ),
+    });
+    const team = board(false).rows[2]!;
+    await page.locator('[role="radio"][data-scene="team"]').click();
+    await page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${team.user_id}"]`)
+      .click();
+    const view = page.getByRole('radiogroup', { name: 'Big picture' });
+    await expect(view.getByRole('radio', { name: 'Screen' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await view.getByRole('radio', { name: 'Webcam' }).click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'team', params: { team: team.user_id, view: 'cam' } });
+    await expect(pane(page, 'preview').locator('.focusbar .name')).toHaveText(
+      team.display_name,
+    );
+  });
+
+  test('without a relay, the team focus offers no big picture', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.locator('[role="radio"][data-scene="team"]').click();
+    await expect(page.getByText('Pick a team in the standings')).toBeVisible();
+    await expect(
+      page.getByRole('radiogroup', { name: 'Big picture' }),
+    ).toHaveCount(0);
   });
 });

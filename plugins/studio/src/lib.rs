@@ -6,6 +6,7 @@
 //! contest plugin's own spectator routes, whatever the contest type.
 
 pub mod crib;
+pub mod feeds;
 pub mod handlers;
 pub mod presets;
 pub mod refusal;
@@ -47,4 +48,6 @@ mod entry {
     http_entry!(api_note => handlers::handle_note);
     http_entry!(api_presets => handlers::handle_presets);
     http_entry!(api_save_presets => handlers::handle_save_presets);
+    http_entry!(api_feeds => handlers::handle_feeds);
+    http_entry!(api_save_feeds => handlers::handle_save_feeds);
 }

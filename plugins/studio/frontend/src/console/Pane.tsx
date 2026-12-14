@@ -3,6 +3,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import type {
   BoardFeed,
   CeremonyFeed,
+  FeedSettings,
   RunFeed,
   ScreenContest,
 } from '../feed/types.ts';
@@ -29,6 +30,8 @@ interface Props {
   pinnedRun?: number | null;
   /** One team's runs, for the team card's timeline. */
   teamRuns?: TeamRuns;
+  /** Where team feeds play from. */
+  feeds?: FeedSettings | null;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
 }
@@ -50,6 +53,7 @@ export function Pane({
   held = false,
   pinnedRun = null,
   teamRuns,
+  feeds = null,
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -107,6 +111,7 @@ export function Pane({
               held={held}
               pinnedRun={pinnedRun}
               teamRuns={teamRuns}
+              feeds={feeds}
             />
           </div>
         ) : null}

@@ -40,6 +40,7 @@ import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { toggleTeam } from '../split.ts';
 import {
   type Move,
   type Presets,
@@ -465,18 +466,13 @@ function Desk({
   // the notice the bar already carries.
   const pick = useCallback(
     (scene: Scene, params: Record<string, unknown>) =>
-      setDraft((current) => {
-        const notice = current?.params.notice;
-        return {
-          scene,
-          params:
-            typeof notice === 'string' && WITH_NOTICE.includes(scene)
-              ? { ...params, notice }
-              : params,
-        };
-      }),
+      setDraft((current) => withNotice(current, scene, params)),
     [setDraft],
   );
+  const boardRef = useRef(feed.board.data);
+  useEffect(() => {
+    boardRef.current = feed.board.data;
+  }, [feed.board.data]);
   const inPreview = teamOf(cleanDraft);
   const boardPage =
     cleanDraft?.scene === 'board' && typeof cleanDraft.params.page === 'number'
@@ -498,7 +494,25 @@ function Desk({
   );
   const standingsPicks = useMemo(
     () => ({
-      onTeam: (row: BoardRow) => pick('team', { team: row.user_id }),
+      // In a split, a team's row adds it or takes it out; otherwise it
+      // readies the team's card.
+      onTeam: (row: BoardRow) =>
+        setDraft((current) =>
+          current?.scene === 'split'
+            ? {
+                scene: 'split',
+                params: {
+                  ...current.params,
+                  rotate: undefined,
+                  teams: toggleTeam(
+                    boardRef.current,
+                    current.params.teams,
+                    row.user_id,
+                  ),
+                },
+              }
+            : withNotice(current, 'team', { team: row.user_id }),
+        ),
       onBoardAround: (row: BoardRow) => pick('board', { around: row.user_id }),
       onProblem: (label: string) => pick('stats', { problem: label }),
       onBoardPage: (page: number) => pick('board', { page: page || undefined }),
@@ -548,6 +562,7 @@ function Desk({
             ceremony={feed.ceremony.data}
             pictures={feed.pictures}
             teamRuns={feed.teamRuns}
+            feeds={feed.feeds.data}
             now={now}
             pinnedRun={show?.pinned_run ?? null}
             flags={
@@ -582,6 +597,7 @@ function Desk({
             ceremony={onAir.ceremony}
             pictures={feed.pictures}
             teamRuns={feed.teamRuns}
+            feeds={feed.feeds.data}
             now={now}
             held={held}
             pinnedRun={show?.pinned_run ?? null}
@@ -662,6 +678,7 @@ function Desk({
               board={feed.board.data}
               presets={presets}
               onSavePresets={savePresets}
+              hasFeeds={Boolean(feed.feeds.data?.relay_url)}
             />
           </section>
         ) : null}
@@ -730,6 +747,23 @@ function Desk({
 }
 
 /** The team a shot is about: a team card's, or the team a board centres on. */
+/** `scene` with `params`, keeping the notice of `current` where the scene
+    has the bar. */
+function withNotice(
+  current: Shot | null,
+  scene: Scene,
+  params: Record<string, unknown>,
+): Shot {
+  const notice = current?.params.notice;
+  return {
+    scene,
+    params:
+      typeof notice === 'string' && WITH_NOTICE.includes(scene)
+        ? { ...params, notice }
+        : params,
+  };
+}
+
 function teamOf(shot: Shot | null): number | null {
   if (!shot) return null;
   const team =

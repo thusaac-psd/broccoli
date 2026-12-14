@@ -1,0 +1,141 @@
+// Plays one team feed from the media relay over WHEP: one receive-only
+// RTCPeerConnection, no library. A feed that fails, drops or stops sending
+// frames is dropped and asked for again, sooner at first, then every ten
+// seconds, for as long as the slot is on screen.
+
+/** Which of a team's feeds. */
+export type FeedKind = 'cam' | 'screen';
+
+/** What a slot shows: still asking, playing, or between tries. */
+export type FeedState = 'connecting' | 'playing' | 'down';
+
+/** The waits between tries, then the wait for every try after. */
+export const RETRY_MS = [1_000, 2_000, 5_000] as const;
+export const RETRY_LAST_MS = 10_000;
+/** A feed that shows no new frame for this long is asked for again. */
+export const STALL_MS = 5_000;
+/** The longest an offer waits for its ICE candidates. */
+const GATHER_MS = 1_000;
+
+/** The wait before try `attempt` (0 for the first retry). */
+export function retryDelay(attempt: number): number {
+  return RETRY_MS[attempt] ?? RETRY_LAST_MS;
+}
+
+/** The WHEP address of `username`'s `kind` feed in contest `contestId`. */
+export function feedUrl(
+  relay: string,
+  contestId: number,
+  username: string,
+  kind: FeedKind,
+): string {
+  return `${relay}/c${contestId}/${encodeURIComponent(username)}/${kind}/whep`;
+}
+
+/**
+ * Plays `url` into `video`, reporting each change of state, until the
+ * returned stop is called.
+ */
+export function playWhep(
+  url: string,
+  video: HTMLVideoElement,
+  onState: (state: FeedState) => void,
+): () => void {
+  let stopped = false;
+  let attempt = 0;
+  let pc: RTCPeerConnection | null = null;
+  let session: string | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+
+  const close = () => {
+    clearTimeout(watchdog);
+    pc?.close();
+    pc = null;
+    video.srcObject = null;
+    // The relay frees the session at once rather than when it times out.
+    if (session) void fetch(session, { method: 'DELETE' }).catch(() => {});
+    session = null;
+  };
+  const again = () => {
+    if (stopped) return;
+    close();
+    onState('down');
+    retry = setTimeout(connect, retryDelay(attempt));
+    attempt += 1;
+  };
+  // Each new frame puts off the stall.
+  const alive = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(again, STALL_MS);
+  };
+  const watchFrames = (peer: RTCPeerConnection) => {
+    const onFrame = () => {
+      if (stopped || pc !== peer) return;
+      alive();
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+  };
+
+  async function connect() {
+    if (stopped) return;
+    onState('connecting');
+    const peer = new RTCPeerConnection();
+    pc = peer;
+    peer.addTransceiver('video', { direction: 'recvonly' });
+    peer.ontrack = (event) => {
+      video.srcObject = event.streams[0] ?? new MediaStream([event.track]);
+    };
+    peer.onconnectionstatechange = () => {
+      if (pc !== peer) return;
+      if (
+        peer.connectionState === 'failed' ||
+        peer.connectionState === 'closed'
+      )
+        again();
+    };
+    video.onplaying = () => {
+      if (pc !== peer) return;
+      attempt = 0;
+      onState('playing');
+      alive();
+    };
+    try {
+      await peer.setLocalDescription(await peer.createOffer());
+      await new Promise<void>((done) => {
+        if (peer.iceGatheringState === 'complete') return done();
+        const timer = setTimeout(done, GATHER_MS);
+        peer.onicegatheringstatechange = () => {
+          if (peer.iceGatheringState === 'complete') {
+            clearTimeout(timer);
+            done();
+          }
+        };
+      });
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp' },
+        body: peer.localDescription?.sdp ?? '',
+      });
+      if (!response.ok) throw new Error(`WHEP ${response.status}`);
+      const location = response.headers.get('Location');
+      session = location ? new URL(location, url).toString() : null;
+      const answer = await response.text();
+      if (pc !== peer) return;
+      await peer.setRemoteDescription({ type: 'answer', sdp: answer });
+      watchFrames(peer);
+      // A feed that never plays is asked for again too.
+      alive();
+    } catch {
+      if (pc === peer) again();
+    }
+  }
+
+  void connect();
+  return () => {
+    stopped = true;
+    clearTimeout(retry);
+    close();
+  };
+}

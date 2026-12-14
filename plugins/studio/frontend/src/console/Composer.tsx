@@ -7,12 +7,14 @@ import { type ReactNode, useId } from 'react';
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
+import { aroundTeams, readTeams, SPLIT_MAX, topTeams } from '../split.ts';
 import type { Presets } from './api.ts';
 
 /** The scenes in the order the console offers them; the digit keys follow it. */
 export const CONSOLE_SCENES: readonly Scene[] = [
   'board',
   'team',
+  'split',
   'stats',
   'first-solve',
   'lower-third',
@@ -26,6 +28,7 @@ export const CONSOLE_SCENES: readonly Scene[] = [
 export const WITH_NOTICE: readonly Scene[] = [
   'board',
   'team',
+  'split',
   'stats',
   'first-solve',
   'lower-third',
@@ -43,6 +46,8 @@ interface Props {
   /** The desk's presets, once read, and how to save a changed list. */
   presets: Presets | null;
   onSavePresets: (next: Presets) => void;
+  /** Team feeds play: a relay is set. */
+  hasFeeds?: boolean;
 }
 
 /**
@@ -56,6 +61,7 @@ export function Composer({
   board,
   presets,
   onSavePresets,
+  hasFeeds = false,
 }: Props) {
   const { t } = useTranslation();
   const scene = draft.scene as Scene;
@@ -123,7 +129,15 @@ export function Composer({
             <BoardFields params={params} set={set} board={board} />
           ) : null}
           {scene === 'team' ? (
-            <TeamFields params={params} set={set} board={board} />
+            <TeamFields
+              params={params}
+              set={set}
+              board={board}
+              hasFeeds={hasFeeds}
+            />
+          ) : null}
+          {scene === 'split' ? (
+            <SplitFields params={params} set={set} board={board} />
           ) : null}
           {scene === 'stats' ? (
             <Group label={t('studio.console.field.problemMark')}>
@@ -268,10 +282,12 @@ function TeamFields({
   params,
   set,
   board,
+  hasFeeds,
 }: {
   params: Record<string, unknown>;
   set: Set;
   board: BoardFeed | null;
+  hasFeeds: boolean;
 }) {
   const { t } = useTranslation();
   const rows = board?.rows ?? [];
@@ -279,24 +295,177 @@ function TeamFields({
     typeof params.team === 'number'
       ? rows.find((row) => row.user_id === params.team)
       : undefined;
+  const cam = params.view === 'cam';
   return (
-    <Group label={t('studio.console.field.cardOn')}>
-      {chosen ? (
-        <Chosen
-          row={chosen}
-          clearLabel={t('studio.console.field.cardClear')}
-          onClear={() => set({ team: undefined })}
-        />
-      ) : (
-        <span className="text-sm text-amber-600 dark:text-amber-400">
-          {typeof params.team === 'number'
-            ? t('studio.console.field.cardGone')
-            : t('studio.console.field.cardNone')}
-        </span>
-      )}
-    </Group>
+    <div className="flex flex-col gap-2">
+      <Group label={t('studio.console.field.cardOn')}>
+        {chosen ? (
+          <Chosen
+            row={chosen}
+            clearLabel={t('studio.console.field.cardClear')}
+            onClear={() => set({ team: undefined })}
+          />
+        ) : (
+          <span className="text-sm text-amber-600 dark:text-amber-400">
+            {typeof params.team === 'number'
+              ? t('studio.console.field.cardGone')
+              : t('studio.console.field.cardNone')}
+          </span>
+        )}
+      </Group>
+      {hasFeeds ? (
+        <Group label={t('studio.console.view.label')}>
+          <div
+            className="flex gap-1"
+            role="radiogroup"
+            aria-label={t('studio.console.view.label')}
+          >
+            {VIEWS.map((view) => (
+              <button
+                key={view}
+                type="button"
+                role="radio"
+                aria-checked={(view === 'cam') === cam}
+                className={cn(
+                  'rounded-md border px-2 py-1 text-sm',
+                  (view === 'cam') === cam
+                    ? 'border-emerald-600 bg-emerald-600/10'
+                    : 'hover:bg-accent',
+                )}
+                onClick={() =>
+                  set({ view: view === 'cam' ? 'cam' : undefined })
+                }
+              >
+                {t(`studio.console.view.${view}`)}
+              </button>
+            ))}
+          </div>
+        </Group>
+      ) : null}
+    </div>
   );
 }
+
+function SplitFields({
+  params,
+  set,
+  board,
+}: {
+  params: Record<string, unknown>;
+  set: Set;
+  board: BoardFeed | null;
+}) {
+  const { t } = useTranslation();
+  const rows = new Map((board?.rows ?? []).map((row) => [row.user_id, row]));
+  const teams = readTeams(params.teams);
+  const rotate =
+    params.rotate === 4 || params.rotate === 8 ? params.rotate : null;
+  const first = teams[0] !== undefined ? rows.get(teams[0]) : undefined;
+  const choose = (next: number[]) => set({ teams: next, rotate: undefined });
+  return (
+    <div className="flex flex-col gap-2">
+      <Group label={t('studio.console.split.choose')}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => choose(topTeams(board, 4))}
+        >
+          {t('studio.console.split.top', { count: 4 })}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => choose(topTeams(board, 8))}
+        >
+          {t('studio.console.split.top', { count: 8 })}
+        </Button>
+        {first ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              choose(
+                aroundTeams(board, first.user_id, teams.length > 4 ? 8 : 4),
+              )
+            }
+          >
+            {t('studio.console.split.around', { team: first.display_name })}
+          </Button>
+        ) : null}
+        {([4, 8] as const).map((size) => (
+          <Button
+            key={size}
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={rotate === size}
+            className={cn(
+              rotate === size && 'border-emerald-600 bg-emerald-600/10',
+            )}
+            onClick={() =>
+              set({
+                rotate: rotate === size ? undefined : size,
+                teams: undefined,
+              })
+            }
+          >
+            {t('studio.console.split.rotate', { count: size })}
+          </Button>
+        ))}
+      </Group>
+      <Group
+        label={t('studio.console.split.teams', {
+          count: teams.length,
+          max: SPLIT_MAX,
+        })}
+      >
+        {rotate ? (
+          <span className="text-sm text-muted-foreground">
+            {t('studio.console.split.rotating', { count: rotate })}
+          </span>
+        ) : teams.length === 0 ? (
+          <span className="text-sm text-muted-foreground">
+            {t('studio.console.split.pick')}
+          </span>
+        ) : (
+          <ul
+            className="flex min-w-0 flex-wrap gap-1"
+            aria-label={t('studio.console.split.chosen')}
+          >
+            {teams.map((id) => {
+              const row = rows.get(id);
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="flex max-w-56 items-center gap-1 rounded border px-2 py-0.5 text-sm hover:bg-accent"
+                    aria-label={t('studio.console.split.remove', {
+                      team: row?.display_name ?? String(id),
+                    })}
+                    onClick={() =>
+                      choose(teams.filter((other) => other !== id))
+                    }
+                  >
+                    <span className="truncate">
+                      {row ? row.display_name : t('studio.console.split.gone')}
+                    </span>
+                    <X className="size-3.5 shrink-0" aria-hidden />
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Group>
+    </div>
+  );
+}
+
+/** What the team focus scene's big slot plays. */
+const VIEWS = ['screen', 'cam'] as const;
 
 /** A labelled row of the composer, its controls on one line under the label. */
 function Group({ label, children }: { label: string; children: ReactNode }) {

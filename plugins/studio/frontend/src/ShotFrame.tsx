@@ -4,10 +4,12 @@ import { contestClock, contestLength } from './clock.ts';
 import type {
   BoardFeed,
   CeremonyFeed,
+  FeedSettings,
   RunFeed,
   ScreenContest,
 } from './feed/types.ts';
 import type { Pictures, TeamRuns } from './feed/use-screen-feed.ts';
+import { feedUrl } from './feed/whep.ts';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
 import {
@@ -18,10 +20,18 @@ import {
   PausedCard,
 } from './scenes/Cards.tsx';
 import { Ceremony } from './scenes/Ceremony.tsx';
+import {
+  Feed,
+  type FeedAddress,
+  FeedFallback,
+  NameBar,
+  Split,
+} from './scenes/Feeds.tsx';
 import { Stats } from './scenes/Stats.tsx';
 import { TeamCard, teamOf } from './scenes/TeamCard.tsx';
 import { Ticker } from './scenes/Ticker.tsx';
 import type { SceneShot } from './shot.ts';
+import { rotation } from './split.ts';
 
 interface Props {
   shot: SceneShot;
@@ -41,7 +51,12 @@ interface Props {
   pinnedRun?: number | null;
   /** One team's runs, read for the team card's timeline. */
   teamRuns?: TeamRuns;
+  /** Where team feeds play from; none plays without a relay. */
+  feeds?: FeedSettings | null;
 }
+
+/** The big slot of the team focus scene, and its name bar. */
+const FOCUS = { x: 64, y: 48, w: 1280, h: 720 };
 
 /**
  * One 1920×1080 frame of the broadcast: `shot` drawn from the public feeds.
@@ -60,7 +75,11 @@ export function ShotFrame({
   held = false,
   pinnedRun = null,
   teamRuns,
+  feeds = null,
 }: Props) {
+  const relay = feeds?.relay_url ?? null;
+  const address: FeedAddress = (row, kind) =>
+    relay ? feedUrl(relay, contest.id, row.username, kind) : null;
   const clock = contestClock(contest, now, board?.holds_from_seconds);
   const bar = (
     <Bar
@@ -97,23 +116,72 @@ export function ShotFrame({
       // A team the public board does not list keeps the desk up.
       const row =
         board && shot.team !== undefined ? teamOf(board, shot.team) : null;
-      scene =
-        board && row ? (
-          <>
-            <TeamCard
+      if (!board || !row) {
+        scene = desk();
+        break;
+      }
+      // With a relay, the big slot plays the team's screen and the card's
+      // photo slot its webcam; while the board holds results back, or when
+      // the director asks, the big slot plays the webcam and no screen is
+      // on air.
+      const camBig = board.held_back || shot.view === 'cam';
+      const fallback = <FeedFallback row={row} pictures={pictures} />;
+      scene = (
+        <>
+          {relay ? (
+            <>
+              <Feed
+                key={`${row.user_id}-${camBig ? 'cam' : 'screen'}`}
+                url={address(row, camBig ? 'cam' : 'screen')}
+                slot={FOCUS}
+                fallback={fallback}
+              />
+              <div className="focusbar">
+                <NameBar row={row} held={board.held_back} />
+              </div>
+            </>
+          ) : null}
+          <TeamCard
+            board={board}
+            row={row}
+            runs={runs}
+            pictures={pictures}
+            teamRuns={teamRuns}
+            lengthSeconds={contestLength(contest)}
+            held={held}
+            webcam={
+              relay && !camBig ? (
+                <Feed
+                  key={`${row.user_id}-cam`}
+                  url={address(row, 'cam')}
+                  slot={{ x: 0, y: 0, w: 480, h: 270 }}
+                  fallback={fallback}
+                />
+              ) : undefined
+            }
+          />
+          {bar}
+        </>
+      );
+      break;
+    }
+    case 'split': {
+      const teams = shot.rotate
+        ? rotation(board, shot.rotate, now)
+        : (shot.teams ?? []);
+      scene = (
+        <>
+          {board ? (
+            <Split
               board={board}
-              row={row}
-              runs={runs}
+              teams={teams}
+              address={address}
               pictures={pictures}
-              teamRuns={teamRuns}
-              lengthSeconds={contestLength(contest)}
-              held={held}
             />
-            {bar}
-          </>
-        ) : (
-          desk()
-        );
+          ) : null}
+          {bar}
+        </>
+      );
       break;
     }
     case 'stats':
@@ -190,6 +258,8 @@ export function ShotFrame({
 export function shotName(shot: SceneShot): string {
   const detail =
     shot.problem ??
+    (shot.rotate !== undefined ? `rotate${shot.rotate}` : undefined) ??
+    (shot.teams?.length ? shot.teams.join(',') : undefined) ??
     (shot.team !== undefined
       ? String(shot.team)
       : shot.page !== undefined

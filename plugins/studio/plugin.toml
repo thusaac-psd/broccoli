@@ -108,6 +108,24 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_save_presets"
 
+# Where the overlays play team feeds from. Declared `spectator` so a
+# broadcast key reaches it; the handler answers only a key or the contest's
+# staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/feeds"
+contest = "{contest_id}"
+handler = "api_feeds"
+access = "spectator"
+
+# Sets the relay address; announces `studio.feeds`.
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/feeds"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_save_feeds"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"

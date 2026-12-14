@@ -64,6 +64,15 @@ const STATEMENTS: &[&str] = &[
         changed_by  TEXT        NOT NULL
     )
     "#,
+    // Where the overlays play team feeds from (`feeds::Feeds`).
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_feed (
+        contest_id  INTEGER PRIMARY KEY,
+        relay_url   TEXT,
+        changed_at  TIMESTAMPTZ NOT NULL,
+        changed_by  TEXT        NOT NULL
+    )
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {
