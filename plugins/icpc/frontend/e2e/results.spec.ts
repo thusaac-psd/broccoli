@@ -640,3 +640,53 @@ test('off air while the start is on its way takes the start back off', async ({
     .toEqual(['start', 'stop']);
   await expect(page.getByText('Not on the stream')).toBeVisible();
 });
+
+test('taking over shows the board the stream pinned, not the one loaded', async ({
+  page,
+}) => {
+  let reads = 0;
+  await mockApi(page, 'admin', {
+    plugins: ['icpc'],
+    contestType: 'icpc',
+    pluginRoutes: [
+      [
+        'GET',
+        RESOLVER_ROUTE[1],
+        (...args) => {
+          reads += 1;
+          const answer = pinned({
+            spot: { at: 'beat', step: 0, beat: 'resolve' },
+          })[2](...args) as {
+            teams: { display_name: string }[];
+          };
+          // The board read at take over differs from the one loaded, as
+          // after a rejudge; its names are marked to tell which is up.
+          if (reads === 1) return answer;
+          return {
+            ...answer,
+            teams: answer.teams.map((team) => ({
+              ...team,
+              display_name: `${team.display_name} (pinned)`,
+            })),
+          };
+        },
+      ],
+    ],
+  });
+  const writes = await ceremonyServer(page);
+  await page.goto(PAGE);
+  await page.getByRole('button', { name: 'Present on this screen' }).click();
+  const stage = page.getByRole('application', { name: 'Results presentation' });
+  await expect(stage.getByText('Alice', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Take over' }).click();
+  await expect(stage.getByText('Alice (pinned)')).toBeVisible();
+  expect(writes).toEqual([]);
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(() => writes.at(-1))
+    .toMatchObject({
+      action: 'move',
+      take_over: true,
+      spot: { at: 'beat', step: 1, beat: 'arm' },
+    });
+});

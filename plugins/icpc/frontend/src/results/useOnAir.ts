@@ -44,8 +44,8 @@ export interface OnAirControls {
  * a late send never undoes a newer one. Only the latest press is sent; a
  * failed send is retried with a growing wait. A reload sends nothing until
  * the next press, so the stream stays where it was. Another presenter's
- * ceremony is left alone until `takeOver`, which reads where the stream
- * stands and moves this window there through `onMeet`. Each run waits for
+ * ceremony is left alone until `takeOver`, which reads the board the stream
+ * pinned and where it stands, and moves this window there through `onMeet`. Each run waits for
  * the write still on its way, so going off the stream while a start is in
  * flight stops the ceremony that start put on it.
  */
@@ -64,9 +64,10 @@ export function useOnAir({
   spot: WireSpot;
   /** Whether the presenter chose to put the ceremony on the stream. */
   live: boolean;
-  /** Moves this window to the stream's spot, sending nothing; returns the
-      spot the window then shows. */
-  onMeet: (spot: WireSpot) => WireSpot;
+  /** Moves this window to the stream's spot on the board it pinned (`data`,
+      read afresh), sending nothing; returns the spot the window then
+      shows. */
+  onMeet: (spot: WireSpot, data: ResolverResponse) => WireSpot;
 }): OnAirControls {
   const api = useIcpcApi();
   const [me] = useState(() => presenterId(contestId));
@@ -95,8 +96,11 @@ export function useOnAir({
   const blocked = useRef(met.action === 'taken');
   // A reload meets the stream where it is: nothing goes until a press.
   const pressed = useRef(!mine);
-  const first = useRef(true);
-  // The spot a meeting moved this window to: showing it is no press.
+  // The spot shown last, by value: a new board that shows the same spot is
+  // no press.
+  const seen = useRef(JSON.stringify(spot));
+  // The spot a meeting moves this window to: until it shows, nothing the
+  // window shows is a press.
   const met_ = useRef<string | null>(null);
   // Set by `takeOver`: read the stream's spot before anything is sent.
   const meeting = useRef(false);
@@ -109,13 +113,13 @@ export function useOnAir({
   const [run, setRun] = useState(0);
 
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
+    const shown = JSON.stringify(spot);
+    if (shown === seen.current) return;
+    seen.current = shown;
+    if (met_.current !== null) {
+      if (met_.current === shown) met_.current = null;
       return;
     }
-    const shown = met_.current;
-    met_.current = null;
-    if (shown === JSON.stringify(spot)) return;
     pressed.current = true;
     wake.current?.();
   }, [spot]);
@@ -177,7 +181,8 @@ export function useOnAir({
         if (meeting.current) {
           setOnAir({ kind: 'sending', landed: null });
           try {
-            const now = (await api.getResolver(contestId)).ceremony;
+            const fresh = await api.getResolver(contestId);
+            const now = fresh.ceremony;
             if (controller.signal.aborted) return;
             meeting.current = false;
             failures = 0;
@@ -193,7 +198,8 @@ export function useOnAir({
             pressed.current = false;
             landed = now.spot;
             resumed.current = now.spot;
-            met_.current = JSON.stringify(meetRef.current(now.spot));
+            const landing = JSON.stringify(meetRef.current(now.spot, fresh));
+            met_.current = landing === seen.current ? null : landing;
           } catch {
             if (controller.signal.aborted) return;
             failures += 1;

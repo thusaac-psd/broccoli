@@ -17,7 +17,7 @@ import {
   Switch,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type ReactNode,
   useCallback,
@@ -153,6 +153,7 @@ function Presentation({
 }) {
   const { t } = useTranslation();
   const api = useIcpcApi();
+  const queryClient = useQueryClient();
   const [presenting, setPresenting] = useState<{
     beat: number;
     options: PresentationSettings;
@@ -281,6 +282,9 @@ function Presentation({
           options={presenting.options}
           mode={presenting.mode}
           live={presenting.live}
+          onAdopt={(pinned) =>
+            queryClient.setQueryData(['icpc-resolver', contestId], pinned)
+          }
           onExit={() => {
             setPresenting(null);
             setRound((r) => r + 1);
@@ -785,6 +789,7 @@ function PresentationStage({
   options,
   mode,
   live,
+  onAdopt,
   onExit,
   onPublish,
 }: {
@@ -796,6 +801,8 @@ function PresentationStage({
   mode: Mode;
   /** Whether presses go to the stream from the first. */
   live: boolean;
+  /** Shows `data` in place of the board loaded: the one the stream pinned. */
+  onAdopt: (data: ResolverResponse) => void;
   onExit: () => void;
   onPublish: () => void;
 }) {
@@ -823,12 +830,16 @@ function PresentationStage({
     setSeek((was) => ({ beat: to, id: (was?.id ?? 0) + 1 }));
   }, []);
   const onMeet = useCallback(
-    (at: WireSpot) => {
-      const to = restingBeat(beats, spotOfWire(at));
+    (at: WireSpot, pinned: ResolverResponse) => {
+      // The stream's board, which a rejudge since this window loaded may
+      // have left different from the one shown here.
+      onAdopt(pinned);
+      const theirs = buildBeats(pinned.steps, finalTally(pinned), options);
+      const to = restingBeat(theirs, spotOfWire(at));
       seekTo(to);
-      return wireSpot(beats, to);
+      return wireSpot(theirs, to);
     },
-    [beats, seekTo],
+    [onAdopt, options, seekTo],
   );
   const onAir = useOnAir({
     contestId,
