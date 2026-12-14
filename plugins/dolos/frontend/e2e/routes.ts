@@ -495,6 +495,7 @@ const ATTEMPT = {
   verdict: 'WrongAnswer',
   attempt: 1,
   previous_id: null,
+  ai_flags: [],
 };
 const list = (data: unknown[]) => ({
   data,
@@ -515,6 +516,7 @@ export const ROUTES: MockRoute[] = [
           previous_id: 10,
           match_id: 42,
           match_similarity: 0.89,
+          ai_flags: ['habits', 'structure'],
           verdict: 'Accepted',
           score: 100,
         },

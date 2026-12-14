@@ -84,6 +84,11 @@ any submission that holds a statement marker: a word from the
 `statement_markers` setting, which the staff hide in a statement for a model to
 repeat. It is a reason to read the code, not a finding.
 
+A row is reviewed with the decision of the contestant's reference match on that
+problem (`dolos_reference_review`), so the two lists never disagree. The list
+exports as CSV, and **History** and the integrity timeline show each version's
+flags.
+
 The same tab lists accepted C++ submissions built like a problem's references
 (`src/engine/structure.rs`). Each comparison keeps which of the problem's common
 shapes, runs of 8 syntax-tree tokens, every reference and accepted submission

@@ -92,6 +92,23 @@ export interface SubmissionLinks {
   pairs: Pair[];
   /** Each submission's closest reference, most similar first. */
   matches: ReferenceMatch[];
+  /** What the AI habits list flags each submission for. */
+  flags: AiFlags[];
+}
+
+/** A reason a submission is on the AI habits list. */
+export type AiFlagKind =
+  | 'marker'
+  | 'comment'
+  | 'stripped'
+  | 'habits'
+  | 'structure';
+
+export interface AiFlags {
+  submission_id: number;
+  problem_id: number;
+  user_id: number;
+  kinds: AiFlagKind[];
 }
 
 /** `[start row, start column, end row, end column]`: zero-based, columns in UTF-8 bytes, the end inclusive. */
@@ -349,6 +366,8 @@ export interface Attempt extends ProblemRow, Author {
   score: number | null;
   verdict: import('@broccoli/web-sdk/submission').Verdict | null;
   status: import('@broccoli/web-sdk/submission').SubmissionStatus;
+  /** What the AI habits list flags this version for. */
+  ai_flags: AiFlagKind[];
   match_id: number | null;
   match_similarity: number | null;
   previous_id: number | null;

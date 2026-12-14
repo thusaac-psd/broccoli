@@ -484,6 +484,77 @@ pub fn likeness(host: &Host, contest: i32, submission: i32) -> Result<Option<Lik
     host.db.query_one_with_args(&sql, &p.into_args())
 }
 
+#[derive(Deserialize)]
+struct FlagRow {
+    submission_id: i32,
+    problem_id: i32,
+    user_id: i32,
+    marker: bool,
+    comment: bool,
+    stripped: bool,
+    habits: bool,
+    structure: bool,
+}
+
+/// What one submission is listed for.
+#[derive(Debug, Serialize)]
+pub struct Flags {
+    pub submission_id: i32,
+    pub problem_id: i32,
+    pub user_id: i32,
+    /// `marker`, `comment`, `stripped`, `habits` and `structure`, each when
+    /// it holds.
+    pub kinds: Vec<&'static str>,
+}
+
+/// Which of `submissions` the list flags, and for what: each submission's
+/// own flags, not only a contestant's listed version.
+pub fn flags_of(
+    host: &Host,
+    contest: i32,
+    one_in: u32,
+    markers: &[String],
+    submissions: &[i32],
+) -> Result<Vec<Flags>, SdkError> {
+    if submissions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let profile = stored(host, contest)?.map(|(profile, _)| profile);
+    let mut p = Params::new();
+    let cte = flagged_sql(&mut p, profile.as_ref(), contest, one_in, markers);
+    let rows: Vec<FlagRow> = host.db.query_with_args(
+        &format!(
+            "{cte} SELECT submission_id, problem_id, user_id, marker IS NOT NULL AS marker, \
+               note IS NOT NULL AS comment, stripped_from IS NOT NULL AS stripped, \
+               by_habits AS habits, by_shape AS structure \
+             FROM flagged \
+             WHERE (direct OR by_habits OR by_shape) AND submission_id = ANY( \
+               SELECT jsonb_array_elements_text({}::jsonb)::int) \
+             ORDER BY submission_id",
+            p.bind(json!(submissions))
+        ),
+        &p.into_args(),
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|row| Flags {
+            submission_id: row.submission_id,
+            problem_id: row.problem_id,
+            user_id: row.user_id,
+            kinds: [
+                ("marker", row.marker),
+                ("comment", row.comment),
+                ("stripped", row.stripped),
+                ("habits", row.habits),
+                ("structure", row.structure),
+            ]
+            .into_iter()
+            .filter_map(|(kind, holds)| holds.then_some(kind))
+            .collect(),
+        })
+        .collect())
+}
+
 /// How many rows a list holds.
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Counts {

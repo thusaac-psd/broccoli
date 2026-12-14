@@ -399,6 +399,12 @@ test('compare submissions and reference fragments without pair review controls',
   await mockApi(page, 'admin', { plugins: ['dolos'] });
   await page.goto(PATH + '?tab=history&user=2');
   await expect(page.getByText('+00:01:43')).toBeVisible();
+  await expect(
+    page.getByRole('link', { name: 'AI habits · AI structure' }),
+  ).toHaveAttribute(
+    'href',
+    '/contests/1/similarity?tab=habits&problem=1&user=2',
+  );
   await page.getByRole('button', { name: 'Set baseline' }).first().click();
   await expect(
     page.getByRole('link', { name: 'Compare with 1' }),

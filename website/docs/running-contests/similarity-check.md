@@ -244,6 +244,15 @@ references do not cover, as long as it builds its answer the way the others do.
 Easy problems have short solutions that all look alike, so give a flag on an
 easy problem less weight, and a contestant flagged on several problems more.
 
+Select rows and choose **Mark AI code** or **Mark not AI code** once you have
+read the code. A contestant has one decision per problem: marking a row here
+also marks their AI match on that problem, and the other way round. The number
+on the tab counts the rows with no decision yet. A decision made on an earlier
+version stays visible and asks for another look.
+
+**History** and a contestant's integrity timeline show the same flags on each
+version, and link back to the contestant's rows here.
+
 Three kinds of submission are listed first whatever their score, because you
 can check them by eye:
 
@@ -286,7 +295,7 @@ act on one.
 
 ## Export results
 
-Choose **Export CSV** on **Pairs** or **AI matches**. **Filtered results**
+Choose **Export CSV** on **Pairs**, **AI matches** or **AI habits**. **Filtered results**
 includes every page matching the search and filters. **Selected rows** uses
 the rows you checked across pages. **All results** includes every retained
 result, even below the flag threshold.

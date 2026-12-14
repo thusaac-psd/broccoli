@@ -215,7 +215,8 @@ pub fn handle_list_pairs(
 
 /// What the current results say about each of the submissions in `ids` (a
 /// comma-separated list, at most a timeline page): the strongest pairs that
-/// hold it, with when both sides were submitted, and its closest reference.
+/// hold it, with when both sides were submitted, its closest reference, and
+/// what the AI habits list flags it for.
 pub fn handle_submission_links(
     host: &Host,
     req: &PluginHttpRequest,
@@ -224,10 +225,19 @@ pub fn handle_submission_links(
     let ids = submission_ids(req.query.get("ids").map_or("", String::as_str))?;
     let pairs = store::pairs_of_submissions(host, contest_id, &ids)?;
     let matches = references::matches_of_submissions(host, contest_id, &ids)?;
+    let cfg = config::load(host, contest_id)?;
+    let flags = crate::habits::flags_of(
+        host,
+        contest_id,
+        cfg.habit_flag_one_in,
+        &cfg.markers(),
+        &ids,
+    )?;
     ok(serde_json::json!({
         "data": {
             "pairs": pairs,
             "matches": matches,
+            "flags": flags,
         }
     }))
 }

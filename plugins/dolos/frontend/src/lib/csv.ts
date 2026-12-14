@@ -1,6 +1,6 @@
 import { type CsvCell, csvHeaderLine, csvLine } from '@broccoli/web-sdk/utils';
 
-import type { Pair, ReferenceMatch } from '../types.ts';
+import type { FlaggedHabits, Pair, ReferenceMatch } from '../types.ts';
 import { submissionPath } from './links.ts';
 
 export type ExportKind = 'pairs' | 'matches';
@@ -121,6 +121,45 @@ const matches = report<MatchRow>({
   ...audit,
   submission_url: (r, c) => submission(c, r.submission_id),
 });
+
+const habitsOf = (r: FlaggedHabits, shown: boolean) =>
+  r.reasons
+    .filter((reason) => reason.shown === shown)
+    .map((reason) => reason.habit)
+    .join(' ');
+
+const flags = report<FlaggedHabits>({
+  problem_label: (r) => r.label,
+  problem_title: (r) => r.title,
+  username: (r) => r.username,
+  display_name: (r) => r.display_name,
+  submission_id: (r) => r.submission_id,
+  review_status: (r) => r.review,
+  needs_review: (r) => r.review === 'unreviewed' || r.review_changed,
+  review_note: (r) => r.review_note,
+  problems_flagged: (r) => r.problems,
+  flagged_versions: (r) => r.versions,
+  statement_marker: (r) => r.marker,
+  assistant_comment: (r) => r.note,
+  comments_stripped_from_submission_id: (r) => r.stripped_from,
+  habit_score: (r) => r.score?.toFixed(2) ?? null,
+  habits_shown: (r) => habitsOf(r, true),
+  habits_absent: (r) => habitsOf(r, false),
+  structure_score: (r) => r.structure?.score.toFixed(2) ?? null,
+  structure_reference_label: (r) => r.structure?.reference_label ?? null,
+  structure_shared_pct: (r) => (r.structure ? pct(r.structure.alike) : null),
+  structure_submission_id: (r) => r.structure?.submission_id ?? null,
+  reference_match_pct: (r) =>
+    r.reference_similarity == null ? null : pct(r.reference_similarity),
+  contest_id: (_, c) => c.contestId,
+  problem_id: (r) => r.problem_id,
+  user_id: (r) => r.user_id,
+  submission_url: (r, c) => submission(c, r.submission_id),
+});
+
+/** The AI habits list as CSV: its header, and one listed row. */
+export const habitsCsvHeader = flags.header;
+export const habitsCsvRow = flags.row;
 
 export const csvHeader = (kind: ExportKind) =>
   ({ pairs, matches })[kind].header;

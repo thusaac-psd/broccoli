@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { csvHeader, csvRow, type ExportRow } from './csv.ts';
+import {
+  csvHeader,
+  csvRow,
+  type ExportRow,
+  habitsCsvHeader,
+  habitsCsvRow,
+} from './csv.ts';
 
 test('each export names its columns in one header line', () => {
   assert.equal(
@@ -111,4 +117,46 @@ test('AI matches use their own flag threshold, directional coverage and referenc
     ),
     "A,Sum,alice,,7,'=model,70.00,true,dismissed,true,70.00,81.25,cpp,cpp,2,3,4,true,6,1,2,44,10,20,,,,70.00,3,11,12,3,https://example.org/contests/3/submissions/7\r\n",
   );
+});
+
+test('an AI habits row lists every reason it is flagged for', () => {
+  assert.equal(
+    habitsCsvRow(
+      {
+        problem_id: 11,
+        label: 'B',
+        title: 'Paths',
+        user_id: 8,
+        username: 'grace',
+        display_name: null,
+        submission_id: 23,
+        score: 9.2,
+        note: null,
+        stripped_from: null,
+        marker: 'zephyrTally',
+        structure: {
+          submission_id: 21,
+          score: 7.4,
+          reference_id: 3,
+          reference_label: 'model #2',
+          alike: 0.625,
+        },
+        versions: 2,
+        problems: 3,
+        match_id: null,
+        reference_similarity: null,
+        review: 'confirmed',
+        review_note: 'spoke to the team',
+        review_changed: false,
+        reasons: [
+          { habit: 'reserve', shown: true },
+          { habit: 'static_cast', shown: true },
+          { habit: 'global_array', shown: false },
+        ],
+      },
+      { ...context, threshold: 0 },
+    ),
+    'B,Paths,grace,,23,confirmed,false,spoke to the team,3,2,zephyrTally,,,9.20,reserve static_cast,global_array,7.40,model #2,62.50,21,,3,11,8,https://example.org/contests/3/submissions/23\r\n',
+  );
+  assert.equal(habitsCsvHeader.split(',').length, 25);
 });

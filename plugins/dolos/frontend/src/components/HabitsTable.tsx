@@ -37,6 +37,7 @@ import type {
 } from '../types';
 import { BulkActionBar } from './BulkActionBar';
 import { ProblemLabel } from './CompareDialog';
+import { HabitsExport } from './HabitsExport';
 import { ReferenceCompareDialog } from './ReferenceMatches';
 import { ReviewPill } from './ReviewPill';
 import { StructureCompareDialog } from './StructureCompare';
@@ -394,6 +395,15 @@ export function HabitsTable({
         defaultPerPage={PER_PAGE}
         emptyMessage={t('dolos.habits.empty')}
         toolbar={toolbar}
+        actions={
+          <HabitsExport
+            contestId={contestId}
+            filters={filters}
+            search={table.controls.state.search ?? ''}
+            selected={selected}
+            rowKey={rowKey}
+          />
+        }
       />
       <ReferenceCompareDialog
         contestId={contestId}
