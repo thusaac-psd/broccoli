@@ -32,7 +32,7 @@ import {
   noticesFor,
   surfaceNotices,
 } from '../notices';
-import { needsAnswer } from '../queue';
+import { byPin, needsAnswer } from '../queue';
 import { AnnouncementItem } from './ContestantQa';
 
 /** The most notices toasted one by one; more become a single toast. */
@@ -165,7 +165,8 @@ export function ClarificationNotices({ contestId }: { contestId: number }) {
 }
 
 /**
- * New announcements, newest first, over whatever page the contestant is on.
+ * New announcements, pinned ones first, then newest first, over whatever
+ * page the contestant is on.
  * It stays until dismissed, so a contestant deep in the editor cannot miss
  * a correction to a problem.
  */
@@ -182,7 +183,7 @@ function AnnouncementPopup({
 }) {
   const { t } = useTranslation();
   const { byId } = useProblemChoices(contestId);
-  const sorted = [...announcements].sort((a, b) => b.id - a.id);
+  const sorted = [...announcements].sort((a, b) => byPin(a, b) || b.id - a.id);
   const newest = sorted.slice(0, POPUP_MAX);
   const older = sorted.length - newest.length;
   return (

@@ -1,0 +1,707 @@
+/* The studio's screens: overlays OBS lays over video, drawn from the
+   broadcast design tokens (tokens.css) and nothing else. Every rule is
+   scoped to `.bc-screen`, since a plugin's CSS loads on every page of the
+   app. No nesting: OBS's browser source runs an older Chromium. */
+@import './tokens.css';
+
+.bc-screen {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  font-family: var(--bc-face);
+  font-feature-settings: var(--bc-figures);
+  font-size: var(--bc-size-s);
+  font-weight: var(--bc-weight);
+  line-height: var(--bc-leading);
+  color: var(--bc-paper);
+  letter-spacing: 0;
+  text-transform: none;
+}
+.bc-screen *,
+.bc-screen *::before,
+.bc-screen *::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+.bc-screen .panel {
+  position: absolute;
+  background: var(--bc-ink);
+}
+.bc-screen .scene {
+  position: absolute;
+  inset: 0;
+  animation: bc-enter var(--bc-base) var(--bc-ease) both;
+}
+
+/* Bottom bar */
+.bc-screen .bar {
+  left: var(--bc-safe-x);
+  right: var(--bc-safe-x);
+  bottom: var(--bc-safe-y);
+  height: var(--bc-bar);
+  display: flex;
+  align-items: stretch;
+  white-space: nowrap;
+}
+.bc-screen .bar .brand {
+  background: var(--bc-brand);
+  padding: 0 var(--bc-3);
+  display: flex;
+  align-items: center;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+  max-width: 560px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .bar .clock {
+  padding: 6px var(--bc-3) 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--bc-2);
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  min-width: 216px;
+}
+.bc-screen .bar .lbl {
+  font-size: var(--bc-size-s);
+  font-weight: var(--bc-weight);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bar .freeze {
+  padding: 0 var(--bc-3);
+  display: flex;
+  align-items: center;
+  gap: var(--bc-2);
+  font-size: var(--bc-size-m);
+  border-left: var(--bc-hairline) solid var(--bc-rule);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bar .freeze b {
+  color: var(--bc-paper);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .bar .freeze.on {
+  background: var(--bc-pending);
+  color: var(--bc-paper);
+  border: 0;
+}
+.bc-screen .bar .news {
+  flex: 1;
+  min-width: 0;
+  padding: 0 var(--bc-3);
+  display: flex;
+  align-items: center;
+  font-size: var(--bc-size-m);
+  border-left: var(--bc-hairline) solid var(--bc-rule);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .bar .news .tag {
+  color: var(--bc-paper-3);
+  margin-right: var(--bc-2);
+}
+
+/* Scoreboard: 1280 wide; the team column takes what the problems leave. */
+.bc-screen .board {
+  left: var(--bc-safe-x);
+  top: var(--bc-safe-y);
+  width: 1280px;
+}
+.bc-screen .board .head,
+.bc-screen .board .row {
+  display: grid;
+  align-items: center;
+  height: var(--bc-row);
+}
+.bc-screen .board .head {
+  height: var(--bc-6);
+  background: var(--bc-ink-3);
+  color: var(--bc-paper-2);
+}
+.bc-screen .board .head > div {
+  text-align: center;
+}
+.bc-screen .board .head .t {
+  text-align: left;
+  padding-left: var(--bc-2);
+  display: flex;
+  gap: var(--bc-2);
+  align-items: baseline;
+  white-space: nowrap;
+}
+.bc-screen .board .head .t .frozen {
+  background: var(--bc-pending);
+  color: var(--bc-paper);
+  padding: 0 var(--bc-1);
+}
+.bc-screen .board .rows {
+  position: relative;
+}
+.bc-screen .board .row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  background: var(--bc-ink);
+  transition: transform var(--bc-base) var(--bc-ease);
+}
+.bc-screen .board .row.odd {
+  background: var(--bc-ink-2);
+}
+.bc-screen .board .row.featured {
+  background: var(--bc-ink-3);
+}
+.bc-screen .board .row.featured::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  background: var(--bc-brand);
+}
+.bc-screen .board .rank {
+  text-align: center;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .board .team {
+  padding-left: var(--bc-2);
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .board .row.out .team,
+.bc-screen .board .row.out .num {
+  color: var(--bc-paper-3);
+}
+.bc-screen .board .num {
+  text-align: center;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .board .pen {
+  text-align: center;
+  color: var(--bc-paper-2);
+}
+.bc-screen .cell {
+  position: relative;
+  height: 48px;
+  margin: 0 2px;
+  display: grid;
+  place-items: center;
+  font-weight: var(--bc-weight-strong);
+  border-radius: var(--bc-radius);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.bc-screen .cell.ok {
+  background: var(--bc-solved);
+}
+.bc-screen .cell.first {
+  background: var(--bc-first);
+  color: var(--bc-first-ink);
+}
+.bc-screen .cell.no {
+  background: var(--bc-rejected);
+}
+.bc-screen .cell.wait {
+  background: var(--bc-pending);
+}
+.bc-screen .cell.part {
+  background: var(--bc-ink-3);
+}
+.bc-screen .cell.judging {
+  background: var(--bc-judging);
+  color: var(--bc-paper-2);
+}
+/* A solve lights its cell once: a paper layer that fades out. */
+.bc-screen .cell .flash {
+  position: absolute;
+  inset: 0;
+  background: var(--bc-paper);
+  opacity: 0;
+  animation: bc-flash var(--bc-flash) var(--bc-ease);
+}
+
+/* Run ticker */
+.bc-screen .ticker {
+  left: 1376px;
+  top: var(--bc-safe-y);
+  width: 480px;
+}
+.bc-screen .ticker .head {
+  height: var(--bc-6);
+  background: var(--bc-ink-3);
+  color: var(--bc-paper-2);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--bc-2);
+}
+.bc-screen .ticker .item {
+  height: var(--bc-row);
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: var(--bc-2);
+  align-items: center;
+  padding: 0 var(--bc-2);
+  border-top: var(--bc-hairline) solid var(--bc-ink-2);
+}
+.bc-screen .ticker .item.new {
+  animation: bc-enter var(--bc-fast) var(--bc-ease) both;
+}
+.bc-screen .ticker .item .cell {
+  margin: 0;
+}
+.bc-screen .ticker .item .who {
+  font-size: var(--bc-size-m);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .ticker .item .what {
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+}
+.bc-screen .ticker .item .what.ok {
+  color: var(--bc-paper);
+}
+
+/* Team card: the frame's right column, from its top to above the bar,
+   beside the team's screen. The photo stands where the webcam goes. Heights
+   are fixed, since TeamCard.tsx counts the runs that fit from them. */
+.bc-screen .tc {
+  left: 1376px;
+  top: var(--bc-safe-y);
+  width: 480px;
+}
+.bc-screen .tc .photo {
+  display: block;
+  width: 480px;
+  height: 270px;
+  object-fit: cover;
+}
+.bc-screen .tc .id {
+  height: 192px;
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  border-bottom: var(--bc-hairline) solid var(--bc-rule);
+}
+.bc-screen .tc .id .rank {
+  background: var(--bc-brand);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.bc-screen .tc .id .rank .lbl {
+  color: var(--bc-paper-2);
+}
+.bc-screen .tc .id .rank .v {
+  font-size: var(--bc-size-xl);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1;
+}
+.bc-screen .tc.out .id .rank {
+  background: var(--bc-ink-3);
+}
+.bc-screen .tc .id .txt {
+  min-width: 0;
+  padding: var(--bc-2);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.bc-screen .tc .id .name {
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1.1;
+}
+.bc-screen .tc .id .school {
+  display: flex;
+  align-items: center;
+  gap: var(--bc-1);
+  height: 40px;
+  color: var(--bc-paper-2);
+}
+/* A logo sits on paper, as schools draw them for a light page. */
+.bc-screen .tc .id .logo {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 2px;
+  object-fit: contain;
+  background: var(--bc-paper);
+  border-radius: var(--bc-radius);
+}
+.bc-screen .tc .id .members {
+  color: var(--bc-paper-2);
+}
+.bc-screen .tc .id .score {
+  display: flex;
+  gap: var(--bc-2);
+  color: var(--bc-paper-2);
+}
+.bc-screen .tc .id .score b {
+  color: var(--bc-paper);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .tc .id .score .frozen,
+.bc-screen .stats .head .frozen {
+  background: var(--bc-pending);
+  color: var(--bc-paper);
+  padding: 0 var(--bc-1);
+}
+.bc-screen .tc .id .name,
+.bc-screen .tc .id .school span,
+.bc-screen .tc .id .members {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .tc .problems {
+  padding: var(--bc-2);
+  display: grid;
+  grid-template-columns: repeat(7, 56px);
+  gap: 8px;
+}
+.bc-screen .tc .tile {
+  height: 80px;
+}
+.bc-screen .tc .tile .l {
+  height: 32px;
+  display: flex;
+  gap: 4px;
+  justify-content: center;
+  align-items: baseline;
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+}
+.bc-screen .tc .tile .l i {
+  font-style: normal;
+  color: var(--bc-paper-3);
+}
+.bc-screen .tc .tile .cell {
+  margin: 0;
+}
+.bc-screen .cell.none {
+  background: var(--bc-ink-2);
+}
+.bc-screen .tc .runs .head {
+  height: var(--bc-6);
+  background: var(--bc-ink-3);
+  color: var(--bc-paper-2);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--bc-2);
+}
+.bc-screen .tc .runs .item {
+  height: var(--bc-row);
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: var(--bc-2);
+  align-items: center;
+  padding: 0 var(--bc-2);
+  border-top: var(--bc-hairline) solid var(--bc-ink-2);
+}
+.bc-screen .tc .runs .item .cell {
+  margin: 0;
+}
+.bc-screen .tc .runs .what {
+  font-size: var(--bc-size-m);
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .tc .runs .what.ok {
+  color: var(--bc-paper);
+}
+.bc-screen .tc .runs .at {
+  color: var(--bc-paper-3);
+}
+
+/* Problem stats: 1280 wide where the board stands. */
+.bc-screen .stats {
+  left: var(--bc-safe-x);
+  top: var(--bc-safe-y);
+  width: 1280px;
+}
+.bc-screen .stats .head,
+.bc-screen .stats .row {
+  display: grid;
+  grid-template-columns: 112px 120px 120px 400px minmax(0, 1fr);
+  align-items: center;
+}
+.bc-screen .stats .head {
+  height: var(--bc-6);
+  background: var(--bc-ink-3);
+  color: var(--bc-paper-2);
+  text-align: center;
+}
+.bc-screen .stats .head .t {
+  text-align: left;
+  padding-left: var(--bc-3);
+  display: flex;
+  gap: var(--bc-2);
+  align-items: baseline;
+  white-space: nowrap;
+}
+.bc-screen .stats .row {
+  position: relative;
+  background: var(--bc-ink);
+}
+.bc-screen .stats .row.odd {
+  background: var(--bc-ink-2);
+}
+.bc-screen .stats .row.featured {
+  background: var(--bc-ink-3);
+}
+.bc-screen .stats .row.featured::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 8px;
+  background: var(--bc-brand);
+}
+.bc-screen .stats .lbl {
+  display: grid;
+  place-items: center;
+}
+.bc-screen .stats .lbl .cell {
+  width: 56px;
+  height: 40px;
+  margin: 0;
+  background: var(--bc-ink-3);
+}
+.bc-screen .stats .num {
+  text-align: center;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .stats .num.dim {
+  color: var(--bc-paper-2);
+  font-weight: var(--bc-weight);
+}
+/* The teams on the board, split by how each stands on the problem; the
+   rest of the track is the teams that have not tried it. */
+.bc-screen .stats .share {
+  margin-left: var(--bc-3);
+  height: 16px;
+  display: flex;
+  background: var(--bc-ink-3);
+}
+.bc-screen .stats .share i {
+  display: block;
+  height: 100%;
+}
+.bc-screen .stats .share .ok {
+  background: var(--bc-solved);
+}
+.bc-screen .stats .share .part {
+  background: var(--bc-paper-3);
+}
+.bc-screen .stats .share .wait {
+  background: var(--bc-pending);
+}
+.bc-screen .stats .share .no {
+  background: var(--bc-rejected);
+}
+.bc-screen .stats .first {
+  min-width: 0;
+  padding: 0 var(--bc-3);
+  display: flex;
+  gap: var(--bc-2);
+  align-items: baseline;
+  white-space: nowrap;
+}
+.bc-screen .stats .first .who {
+  min-width: 0;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .stats .first .at,
+.bc-screen .stats .first .none {
+  flex: none;
+  color: var(--bc-paper-3);
+}
+
+/* Lower third */
+.bc-screen .l3 {
+  left: var(--bc-safe-x);
+  bottom: calc(var(--bc-safe-y) + var(--bc-bar) + var(--bc-3));
+  max-width: 1200px;
+  display: flex;
+  align-items: stretch;
+}
+.bc-screen .l3 .bar-b {
+  width: 16px;
+  flex: none;
+  background: var(--bc-brand);
+}
+.bc-screen .l3 .txt {
+  padding: var(--bc-2) var(--bc-3);
+  min-width: 0;
+  animation: bc-enter var(--bc-fast) var(--bc-ease) both;
+}
+.bc-screen .l3 .n {
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1.1;
+}
+.bc-screen .l3 .r {
+  color: var(--bc-paper-2);
+}
+.bc-screen .l3 .n,
+.bc-screen .l3 .r {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Full-screen cards */
+.bc-screen .scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--bc-scrim);
+}
+.bc-screen .fs {
+  left: 360px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1200px;
+  min-height: 260px;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+.bc-screen .fs .letter {
+  background: var(--bc-first);
+  display: grid;
+  place-items: center;
+  font-size: var(--bc-size-display);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1;
+  color: var(--bc-first-ink);
+}
+.bc-screen .fs .letter.hold {
+  background: var(--bc-brand);
+  color: var(--bc-paper);
+}
+.bc-screen .fs .body {
+  padding: var(--bc-4) var(--bc-6);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--bc-1);
+  min-width: 0;
+}
+.bc-screen .fs .kicker {
+  color: var(--bc-paper-2);
+  font-size: var(--bc-size-l);
+}
+.bc-screen .fs .head {
+  font-size: var(--bc-size-xl);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1.1;
+}
+.bc-screen .fs .kicker,
+.bc-screen .fs .head,
+.bc-screen .fs .sub {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .fs .sub {
+  color: var(--bc-paper-2);
+  font-size: var(--bc-size-m);
+}
+
+/* Hold: the whole frame, the clock running. */
+.bc-screen .hold {
+  position: absolute;
+  inset: 0;
+  background: var(--bc-ink);
+  display: grid;
+  place-content: center start;
+  gap: var(--bc-2);
+  padding-left: 240px;
+}
+.bc-screen .hold .h {
+  font-size: var(--bc-size-xl);
+  font-weight: var(--bc-weight-strong);
+  border-left: 16px solid var(--bc-brand);
+  padding-left: var(--bc-4);
+}
+.bc-screen .hold .c {
+  font-size: var(--bc-size-l);
+  color: var(--bc-paper-2);
+  padding-left: calc(16px + var(--bc-4));
+}
+
+/* The check page (`#check`): what the screen found, for setting up OBS. It
+   is opaque, so it is never mistaken for a scene. */
+.bc-screen .check {
+  position: absolute;
+  inset: 0;
+  background: var(--bc-ink);
+  padding: var(--bc-8);
+  display: grid;
+  align-content: start;
+  gap: var(--bc-2);
+}
+.bc-screen .check .h {
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  margin-bottom: var(--bc-2);
+}
+.bc-screen .check .line {
+  display: grid;
+  grid-template-columns: 48px 360px minmax(0, 1fr);
+  gap: var(--bc-2);
+  align-items: center;
+  font-size: var(--bc-size-m);
+}
+.bc-screen .check .line .m {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  background: var(--bc-judging);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .check .line.ok .m {
+  background: var(--bc-solved);
+}
+.bc-screen .check .line.no .m {
+  background: var(--bc-rejected);
+}
+.bc-screen .check .line .v {
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes bc-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes bc-flash {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

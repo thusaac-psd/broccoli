@@ -1937,6 +1937,64 @@ mod clarification_desk {
     }
 
     #[tokio::test]
+    async fn staff_pin_announcements_and_contestants_read_the_pin() {
+        let d = desk(1).await;
+        let q = ask(&d, 0, "Q?").await;
+        let announce = |content: &'static str| {
+            let app = &d.app;
+            let route = routes::contest_clarifications(d.cid);
+            let admin = d.admin.clone();
+            async move {
+                let res = app
+                    .post_with_token(
+                        &route,
+                        &json!({ "content": content, "clarification_type": "announcement" }),
+                        &admin,
+                    )
+                    .await;
+                assert_eq!(res.status, 201, "{:?}", res.body);
+                res.id()
+            }
+        };
+        let faq = announce("FAQ").await;
+        let pin = |id: i32, pinned: bool, token: String| {
+            let app = &d.app;
+            let route = routes::contest_clarification_pin(d.cid, id);
+            async move {
+                app.post_with_token(&route, &json!({ "pinned": pinned }), &token)
+                    .await
+            }
+        };
+
+        assert_eq!(pin(faq, true, d.users[0].clone()).await.status, 403);
+        assert_eq!(
+            pin(q, true, d.admin.clone()).await.status,
+            400,
+            "only an announcement is pinned"
+        );
+
+        let res = pin(faq, true, d.admin.clone()).await;
+        assert_eq!(res.status, 200, "{:?}", res.body);
+        let pinned_at = res.body["pinned_at"].clone();
+        assert!(pinned_at.is_string());
+
+        // Pinning it again keeps its place among the pinned.
+        let res = pin(faq, true, d.admin.clone()).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["pinned_at"], pinned_at);
+
+        let rows = list(&d, &d.users[0]).await;
+        assert_eq!(find(&rows, faq).unwrap()["pinned_at"], pinned_at);
+        assert_eq!(find(&rows, q).unwrap()["pinned_at"], json!(null));
+
+        let res = pin(faq, false, d.admin.clone()).await;
+        assert_eq!(res.status, 200);
+        assert_eq!(res.body["pinned_at"], json!(null));
+        let rows = list(&d, &d.users[0]).await;
+        assert_eq!(find(&rows, faq).unwrap()["pinned_at"], json!(null));
+    }
+
+    #[tokio::test]
     async fn a_reply_resolves_only_for_staff_and_the_asker() {
         let d = desk(1).await;
         let u0_id = d.app.get_with_token(routes::ME, &d.users[0]).await.id();

@@ -33,6 +33,15 @@
 
 @source "../node_modules/@broccoli/web-sdk/src";
 
+/*
+  A screen page (under /screen/, see routes/screen.tsx) is shown on its own,
+  often over video in streaming software: the host paints no background.
+*/
+html.screen,
+html.screen body {
+  background: transparent;
+}
+
 /* Vim mode cursor fix */
 .monaco-editor .vim-cursor {
   background: hsl(var(--foreground)) !important;

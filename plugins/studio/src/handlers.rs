@@ -6,6 +6,7 @@ use broccoli_server_sdk::types::host_io::LiveAudience;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::crib;
 use crate::refusal::Refusal;
 use crate::show::{self, Move, Shot};
 use crate::store::{self, Mover, Stored};
@@ -18,6 +19,9 @@ pub const ON_AIR_TOPIC: &str = "show";
 /// from [`ON_AIR_TOPIC`], so a take right after a preview is not held back
 /// behind it (the host sends an identical event at most every 250 ms).
 pub const PREVIEW_TOPIC: &str = "preview";
+
+/// The live topic a change of the desk's notes announces: `studio.crib`.
+pub const CRIB_TOPIC: &str = "crib";
 
 /// How many moves the log answers at most.
 pub const LOG_MAX: i64 = 500;
@@ -62,9 +66,17 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
 /// medal card readied during the freeze), so no contestant or spectator reads
 /// them; overlays read the show with the key.
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let (info, staff) = broadcast_reader(req)?;
+    let stored = store::read(host, info.id)?;
+    ok(show_body(stored, staff)?)
+}
+
+/// The route's contest, and whether its reader is staff, for a read that
+/// answers only a broadcast key or the contest's staff.
+fn broadcast_reader(req: &PluginHttpRequest) -> Result<(&RouteContest, bool), ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
     let staff = req.is_staff();
-    if !info.broadcast && !staff {
+    if info.broadcast.is_none() && !staff {
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::ShowHidden,
@@ -72,8 +84,51 @@ pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
         )
         .into());
     }
-    let stored = store::read(host, info.id)?;
-    ok(show_body(stored, staff)?)
+    Ok((info, staff))
+}
+
+/// The MC's crib, for a broadcast key or the contest's staff only, as much
+/// of it as the reader is served (`crib::View::of`): the notes may tell how
+/// a problem is solved.
+pub fn handle_crib(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let (info, staff) = broadcast_reader(req)?;
+    let reader = match (staff, info.broadcast) {
+        (_, Some(scope)) => crib::Reader::Key(scope),
+        _ => crib::Reader::Staff,
+    };
+    let crib = crib::read(host, info.id, crib::View::of(reader, info.phase))?;
+    ok(serde_json::to_value(&crib).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+/// Sets one problem's notes for the desk; empty notes clear them.
+pub fn handle_note(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let problem_id = req
+        .problem_id
+        .ok_or_else(|| ApiError::internal("the notes route names a problem"))?;
+    let body: crib::NoteRequest = parse_body(req)?;
+    let note = body.checked().map_err(|(field, max)| {
+        ApiError::from(
+            PluginHttpResponse::refuse(
+                400,
+                Refusal::NoteTooLong,
+                format!("The {field} is longer than {max} characters"),
+            )
+            .detail("max", max as i64),
+        )
+    })?;
+    let name = req.auth.as_ref().map_or("", |a| a.username.as_str());
+    crib::write_note(host, contest_id, problem_id, &note, name)?;
+    // Open MC pages read the crib again.
+    if let Err(error) = host
+        .live
+        .publish(contest_id, CRIB_TOPIC, LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the desk's notes: {error}"));
+    }
+    ok(serde_json::json!({ "idea": note.idea, "note": note.note }))
 }
 
 #[derive(Deserialize)]

@@ -384,11 +384,13 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
         ))
         .routes(routes!(handlers::contest::get_contest_my_info))
         .routes(routes!(handlers::contest::spectate_contest))
+        .routes(routes!(handlers::contest::get_team_image))
         .routes(routes!(handlers::contest::pause_contest))
         .routes(routes!(handlers::contest::resume_contest))
         .routes(routes!(handlers::contest::list_contest_pauses))
         .routes(routes!(handlers::live::stream_contest_events))
         .routes(routes!(handlers::readiness::get_contest_readiness))
+        .routes(routes!(handlers::contest::get_contest_report))
         .routes(routes!(
             handlers::warm::prewarm_contest,
             handlers::warm::prewarm_status,
@@ -422,6 +424,7 @@ fn clarification_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::clarification::set_reply_public))
         .routes(routes!(handlers::clarification::resolve_clarification))
         .routes(routes!(handlers::clarification::claim_clarification))
+        .routes(routes!(handlers::clarification::pin_clarification))
         .routes(routes!(handlers::clarification::answer_clarifications))
         .routes(routes!(
             handlers::clarification::list_clarification_templates,
@@ -516,9 +519,16 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::list_disqualifications))
         .routes(routes!(handlers::contest::set_participant_seat))
         .routes(routes!(handlers::contest::set_participant_members))
+        .routes(routes!(handlers::contest::set_participant_profile))
         .routes(routes!(handlers::contest::run_participant_batch))
         .routes(routes!(handlers::contest::list_participant_batches))
         .routes(routes!(handlers::contest::undo_participant_batch))
+        .routes(routes!(handlers::contest::clear_team_image))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(handlers::contest::set_team_images))
+                .body_limit(handlers::contest::team_image_upload_body_limit()),
+        )
 }
 
 fn submission_routes() -> OpenApiRouter<AppState> {

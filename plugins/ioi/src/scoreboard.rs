@@ -84,6 +84,33 @@ impl BoardView {
     }
 }
 
+/// A problem's cell on the broadcast board: full marks solved, some marks
+/// partial, a tried problem with none rejected, an untried one untried, each
+/// tried cell with its score.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn board_cell(
+    tried: bool,
+    score: f64,
+    max_score: f64,
+) -> broccoli_server_sdk::board_feed::BoardCell {
+    use broccoli_server_sdk::board_feed::{BoardCell, CellStatus};
+    if !tried {
+        return BoardCell::untried();
+    }
+    let status = if max_score > SCORE_EPSILON && score >= max_score - SCORE_EPSILON {
+        CellStatus::Solved
+    } else if score > SCORE_EPSILON {
+        CellStatus::Partial
+    } else {
+        CellStatus::Rejected
+    };
+    BoardCell {
+        status,
+        score: Some(score),
+        ..BoardCell::untried()
+    }
+}
+
 // Called from the wasm32-gated `api.rs` scoreboard handler AND directly by the
 // #[cfg(test)] unit tests below; gate the same way. Gating this to wasm32 alone
 // would make the tiebreaker arithmetic structurally unreachable from any host
@@ -693,6 +720,20 @@ pub(crate) fn load_scoreboard_cells(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_board_cell_is_solved_partial_or_rejected_by_its_score() {
+        use broccoli_server_sdk::board_feed::CellStatus;
+        let status = |tried, score| board_cell(tried, score, 100.0).status;
+        assert_eq!(status(true, 100.0), CellStatus::Solved);
+        assert_eq!(status(true, 37.5), CellStatus::Partial);
+        assert_eq!(status(true, 0.0), CellStatus::Rejected);
+        assert_eq!(status(false, 0.0), CellStatus::Untried);
+        assert_eq!(board_cell(true, 37.5, 100.0).score, Some(37.5));
+        assert_eq!(board_cell(false, 0.0, 100.0).score, None);
+        // A problem worth nothing is never solved by scoring nothing.
+        assert_eq!(board_cell(true, 0.0, 0.0).status, CellStatus::Rejected);
+    }
 
     #[test]
     fn elapsed_seconds_leave_a_pause_out_and_round_half_to_even() {

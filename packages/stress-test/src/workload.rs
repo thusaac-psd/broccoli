@@ -790,12 +790,17 @@ async fn enroll(admin: &Client, contest_id: i32, count: u32, existing: u32) -> a
 }
 
 pub(crate) fn contestant_username(run_id: &str, index: u32) -> String {
+    format!("{}{index:05}", contestant_prefix(run_id))
+}
+
+/// What every contestant username of run `run_id` starts with.
+pub(crate) fn contestant_prefix(run_id: &str) -> String {
     let sanitized: String = run_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
         .take(16)
         .collect();
-    format!("st{sanitized}_{index:05}")
+    format!("st{sanitized}_")
 }
 
 pub(crate) fn contestant_password(run_id: &str, index: u32) -> String {

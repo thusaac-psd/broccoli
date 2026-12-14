@@ -115,6 +115,11 @@ shows a new run, pending, as it arrives. Keep the feed's cost bounded by its
 length rather than the contest's size: read the latest runs first, then only
 what those runs need. A broadcast key may read it four times a second.
 
+Overlays read a contest's run feed at
+`/api/v1/p/T/api/plugins/T/contests/{contest_id}/runs`, where `T` is the
+contest type and your plugin's id, and refetch it on the `T.board` topic; see
+[where overlays look for it](./board-feeds.md#where-overlays-look-for-it).
+
 ## The shipped feeds
 
 The ICPC plugin serves
