@@ -69,3 +69,14 @@ gh api -X POST "repos/$REPO/actions/runs/<run_id>/rerun-failed-jobs"
 
 `<run_id>` is the number after `/actions/runs/` in the check run's
 `details_url`. Never push an empty commit to trigger CI.
+
+## Release workflows
+
+Most of the release pipeline does not run on an ordinary pull request, so its
+failures surface after a merge or at the tag. `release.yml` runs on a tag, and
+as a dry run only on pull requests that change the pipeline itself;
+`release-clients.yml` and `images.yml` run on master (the image build also on
+pull requests that touch Dockerfiles, `Cargo.lock` or `release/`), and
+`mirror-release-cos.yml` runs from the release. Before cutting a release, check
+that the latest master runs of these finished green, and read the tag's run as
+soon as the tag is pushed.

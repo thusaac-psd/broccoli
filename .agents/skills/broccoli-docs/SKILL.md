@@ -27,6 +27,11 @@ A subject is not an audience. One subject often becomes several pages.
   `broccoli-docs-plugin-dev`.
 - Maintainer facing, for people working on the host platform. Use
   `broccoli-docs-maintainer`.
+- Organizer facing, for people running a contest and setting problems. Lives in
+  Running contests (`website/docs/running-contests/`); no child skill, so follow
+  the house style's organizer rules (user punctuation).
+- Operator facing, for people deploying and running a server. Lives in Operating
+  Broccoli; no child skill, so follow the house style's operator rules.
 
 For any diagram, use `broccoli-diagrams`.
 

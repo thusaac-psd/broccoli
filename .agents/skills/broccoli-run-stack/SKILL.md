@@ -75,6 +75,20 @@ curl -fsS -H "authorization: Bearer $TOKEN" http://127.0.0.1:3000/api/v1/auth/me
 
 The full API is in the OpenAPI document: `cargo run -p server -- --openapi`.
 
+## Realistic data
+
+An empty stack hides what a real contest shows (long lists, hundreds of teams,
+old submissions). To look at a change against real data, restore a contest's
+database dump into the local Postgres before starting the server, and copy its
+object store into the local SeaweedFS if the pages read test data or sources:
+
+```bash
+docker compose exec -T db pg_restore -U postgres -d broccoli --clean --if-exists --no-owner < contest.dump
+```
+
+The server migrates an older dump at boot. Never point a local stack at a
+production database.
+
 ## Stop and reset
 
 ```bash
