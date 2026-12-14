@@ -15,6 +15,7 @@
 use axum::http::HeaderMap;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use broccoli_server_sdk::types::BroadcastScope;
 use chrono::{DateTime, Duration, Utc};
 use sea_orm::prelude::Expr;
 use sea_orm::*;
@@ -40,6 +41,7 @@ const LAST_USED_GRANULARITY: Duration = Duration::seconds(60);
 pub struct BroadcastPass {
     pub key_id: i32,
     pub contest_id: i32,
+    pub scope: BroadcastScope,
 }
 
 /// A new key's secret, shown once, and what is stored of it.
@@ -104,6 +106,7 @@ pub async fn authenticate<C: ConnectionTrait>(
     Ok(Some(BroadcastPass {
         key_id: key.id,
         contest_id: key.contest_id,
+        scope: key.scope,
     }))
 }
 

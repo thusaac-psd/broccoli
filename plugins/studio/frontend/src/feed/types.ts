@@ -99,3 +99,20 @@ export interface RunFeed {
   held_back: boolean;
   runs: FeedRun[];
 }
+
+/** The MC's crib (`studio`'s `crib` route): what the board does not carry. */
+export interface Crib {
+  /** Teams that have a pronunciation. */
+  teams: { user_id: number; pronunciation: string }[];
+  /** Every problem, in the contest's order. */
+  problems: {
+    problem_id: number;
+    label: string;
+    /** Absent before the contest starts, unless the reader is staff. */
+    title?: string;
+    idea: string;
+    note: string;
+  }[];
+  /** The most characters a problem's idea and note hold. */
+  limits: { idea: number; note: number };
+}

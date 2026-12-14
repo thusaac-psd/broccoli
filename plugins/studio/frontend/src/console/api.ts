@@ -1,7 +1,11 @@
-import { useApiClient, usePluginApi } from '@broccoli/web-sdk/api';
+import {
+  toRequestError,
+  useApiClient,
+  usePluginApi,
+} from '@broccoli/web-sdk/api';
 import { useCallback, useMemo, useRef } from 'react';
 
-import type { Shot, Show } from '../feed/types.ts';
+import type { Crib, Shot, Show } from '../feed/types.ts';
 import type { Source } from './model.ts';
 
 const ROUTES = '/api/plugins/studio/contests';
@@ -40,6 +44,19 @@ export function useStudioApi(contestId: number) {
       show: () => api.get<Show>(`${base}/show`),
       log: (limit = 50) =>
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
+      crib: () => api.get<Crib>(`${base}/crib`),
+      /** Writes a problem's desk note; both fields empty clear it. */
+      saveNote: async (
+        problemId: number,
+        note: { idea: string; note: string },
+      ): Promise<void> => {
+        const response = await api.fetch(`${base}/problems/${problemId}/note`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(note),
+        });
+        if (!response.ok) throw await toRequestError(response);
+      },
     };
   }, [api, contestId]);
 }
@@ -55,11 +72,18 @@ export interface LogEntry {
   by: string;
 }
 
+/**
+ * Who a broadcast key is for: the on-air sources, or the people presenting
+ * the broadcast, who alone read the desk's notes.
+ */
+export type BroadcastScope = 'overlay' | 'desk';
+
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {
   id: number;
   label: string;
   hint: string;
+  scope: BroadcastScope;
   created_by?: string | null;
   created_at: string;
   revoked_at?: string | null;
@@ -94,10 +118,13 @@ export function useBroadcastApi(contestId: number) {
         );
         if (error) throw error;
       },
-      makeKey: async (label: string): Promise<string> => {
+      makeKey: async (
+        label: string,
+        scope: BroadcastScope = 'overlay',
+      ): Promise<string> => {
         const { data, error } = await client.POST(
           '/contests/{id}/broadcast-keys',
-          { params: { path: { id: contestId } }, body: { label } },
+          { params: { path: { id: contestId } }, body: { label, scope } },
         );
         if (error) throw error;
         return data.key;

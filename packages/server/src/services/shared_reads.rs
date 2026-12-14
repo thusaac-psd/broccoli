@@ -444,7 +444,7 @@ impl<A: Kept> SharedReads<A> {
         let live = request
             .contest
             .as_ref()
-            .filter(|c| c.broadcast)
+            .filter(|c| c.broadcast.is_some())
             .map(|c| live_owner(plugin, c.id));
         let owners: Vec<&str> = std::iter::once(plugin).chain(live.as_deref()).collect();
         let floor = if live.is_some() {
@@ -1017,7 +1017,7 @@ mod tests {
             is_public: true,
             phase: broccoli_server_sdk::types::ContestPhase::Running,
             participant: false,
-            broadcast,
+            broadcast: broadcast.then_some(broccoli_server_sdk::types::BroadcastScope::Overlay),
         });
         shared_request(&request, &[])
     }
