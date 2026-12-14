@@ -432,7 +432,7 @@ async fn a_source_reports_what_went_wrong_without_its_key_and_repeats_count() {
 
     // The page's text carries its own address, key and all.
     let crash = json!({
-        "source": "program@obs", "condition": "crash", "release": "studio@1.0.0",
+        "source": "program@obs", "condition": "crash", "release": "overlay@1.0.0",
         "summary": format!("TypeError at /screen/contests/{contest}/program#key={key}&source=program@obs"),
         "detail": format!("at https://c.example/screen/x#key={key}:1:2\nkey {key}"),
     });
@@ -447,7 +447,7 @@ async fn a_source_reports_what_went_wrong_without_its_key_and_repeats_count() {
     assert_eq!(issues.as_array().unwrap().len(), 1, "{}", res.text);
     assert_eq!(issues[0]["condition"], "crash");
     assert_eq!(issues[0]["count"], 2);
-    assert_eq!(issues[0]["release"], "studio@1.0.0");
+    assert_eq!(issues[0]["release"], "overlay@1.0.0");
     let watched = app
         .get_with_token("/api/v1/admin/system/broadcast-sources", &admin)
         .await;
