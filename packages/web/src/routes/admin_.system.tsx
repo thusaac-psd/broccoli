@@ -227,9 +227,7 @@ function OpsTabs({
     logs: 0,
     infra: data.servers.filter((s) => !s.ready).length,
     broadcast: data.alerts
-      .filter(
-        (a) => a.kind === 'broadcast_silent' || a.kind === 'broadcast_behind',
-      )
+      .filter((a) => a.kind.startsWith('broadcast_'))
       .reduce((n, a) => n + (a.count ?? 0), 0),
   };
 

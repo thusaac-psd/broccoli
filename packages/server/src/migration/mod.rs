@@ -92,6 +92,7 @@ mod m0057_participant_images;
 mod m0058_broadcast_key_scope;
 mod m0059_clarification_pin;
 mod m0060_broadcast_issue;
+mod m0061_broadcast_source_streaming;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -325,6 +326,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0058_broadcast_key_scope::Migration),
             Box::new(m0059_clarification_pin::Migration),
             Box::new(m0060_broadcast_issue::Migration),
+            Box::new(m0061_broadcast_source_streaming::Migration),
         ]
     }
 }

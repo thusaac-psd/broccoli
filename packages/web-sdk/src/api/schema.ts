@@ -4180,7 +4180,8 @@ export interface components {
       | 'technical_reports'
       | 'questions_waiting'
       | 'broadcast_silent'
-      | 'broadcast_behind';
+      | 'broadcast_behind'
+      | 'broadcast_not_streaming';
     /** @enum {string} */
     AlertSeverity: 'critical' | 'warning';
     /**
@@ -4385,6 +4386,13 @@ export interface components {
        * @example program@obs-main
        */
       source: string;
+      /**
+       * @description For a source that sends the stream itself, such as the control page
+       *     of an encoder: whether it is sending now. Leave it out otherwise, or
+       *     when it cannot tell. A stream reported off for 30 seconds in a
+       *     contest's broadcast window alerts Operations.
+       */
+      streaming?: boolean | null;
     };
     /**
      * @description What a broadcast source reports going wrong on its own page, with its

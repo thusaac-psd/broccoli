@@ -26,6 +26,12 @@ pub struct BroadcastHeartbeatRequest {
     /// The release it loaded; at most 64 characters.
     #[serde(default)]
     pub release: String,
+    /// For a source that sends the stream itself, such as the control page
+    /// of an encoder: whether it is sending now. Leave it out otherwise, or
+    /// when it cannot tell. A stream reported off for 30 seconds in a
+    /// contest's broadcast window alerts Operations.
+    #[serde(default)]
+    pub streaming: Option<bool>,
 }
 
 /// What a broadcast source reports going wrong on its own page, with its

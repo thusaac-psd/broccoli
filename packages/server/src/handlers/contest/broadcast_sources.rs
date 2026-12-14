@@ -166,6 +166,7 @@ pub async fn report_broadcast_heartbeat(
         address: Set(client.addr),
         first_seen_at: Set(now),
         last_seen_at: Set(now),
+        not_streaming_since: Set((payload.streaming == Some(false)).then_some(now)),
         ..Default::default()
     };
     broadcast_source::Entity::insert(row)
@@ -184,6 +185,15 @@ pub async fn report_broadcast_heartbeat(
                 broadcast_source::Column::Address,
                 broadcast_source::Column::LastSeenAt,
             ])
+            // A stream still off keeps when it went off; one sending, or a
+            // source that no longer says, clears it.
+            .value(
+                broadcast_source::Column::NotStreamingSince,
+                sea_query::Expr::cust(
+                    "CASE WHEN excluded.not_streaming_since IS NULL THEN NULL \
+                     ELSE COALESCE(broadcast_source.not_streaming_since, excluded.not_streaming_since) END",
+                ),
+            )
             .to_owned(),
         )
         .exec_without_returning(&state.db)

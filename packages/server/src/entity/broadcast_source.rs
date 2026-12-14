@@ -38,6 +38,11 @@ pub struct Model {
 
     pub first_seen_at: DateTimeUtc,
     pub last_seen_at: DateTimeUtc,
+
+    /// Since when a source that sends the stream itself has reported it is
+    /// not sending (migration m0061); none while it sends, or for a source
+    /// that sends no stream.
+    pub not_streaming_since: Option<DateTimeUtc>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

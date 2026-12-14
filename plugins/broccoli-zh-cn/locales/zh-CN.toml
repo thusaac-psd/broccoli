@@ -2016,6 +2016,8 @@
 'ops.alert.broadcast_silent.hint' = "已 30 秒没有上报，直播画面停在最后一帧。请检查 OBS 及其浏览器源是否在运行。"
 'ops.alert.broadcast_behind.title' = "{count} 个在播叠加层数据滞后"
 'ops.alert.broadcast_behind.hint' = "已滞后 15 秒。请检查 OBS 与服务器之间的网络。"
+'ops.alert.broadcast_not_streaming.title' = "{count} 路推流已中断"
+'ops.alert.broadcast_not_streaming.hint' = "OBS 已 30 秒没有推流。请在 OBS 中开始推流，或检查它与直播平台的连接。"
 'ops.broadcast.health.silent' = "断开"
 'ops.broadcast.health.behind' = "滞后"
 'ops.broadcast.health.live' = "正常"

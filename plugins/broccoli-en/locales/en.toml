@@ -2015,6 +2015,8 @@
 'ops.alert.broadcast_silent.hint' = "Silent for 30 seconds, so the stream shows a frozen frame. Check that OBS and its browser source are running."
 'ops.alert.broadcast_behind.title' = "{count, plural, one {# on-air overlay is} other {# on-air overlays are}} showing old data"
 'ops.alert.broadcast_behind.hint' = "Behind for 15 seconds. Check the network between OBS and the server."
+'ops.alert.broadcast_not_streaming.title' = "{count, plural, one {# stream is} other {# streams are}} off"
+'ops.alert.broadcast_not_streaming.hint' = "OBS has not been sending for 30 seconds. Start streaming in OBS, or check its connection to the platform."
 'ops.broadcast.health.silent' = "Silent"
 'ops.broadcast.health.behind' = "Behind"
 'ops.broadcast.health.live' = "Live"

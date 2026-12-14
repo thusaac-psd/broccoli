@@ -292,6 +292,77 @@ async fn an_on_air_source_in_trouble_alerts_until_it_recovers_or_is_forgotten() 
     assert_eq!(alert(&app, &admin, "broadcast_silent").await, None);
 }
 
+/// A source that sends the stream and reports it off alerts once it stays
+/// off for 30 seconds, and keeps when it went off across its reports.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_reported_off_alerts_once_it_stays_off() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bs_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let beat = |streaming: Option<bool>| {
+        let mut body = json!({ "source": "encoder@obs", "kind": "encoder" });
+        if let Some(streaming) = streaming {
+            body["streaming"] = json!(streaming);
+        }
+        body
+    };
+    let send = |streaming| {
+        let body = beat(streaming);
+        let app = &app;
+        let key = &key;
+        async move {
+            let res = report(app, contest, Some(key), &body).await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+    };
+    let age_off = |secs: u32| {
+        let app = &app;
+        async move {
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE broadcast_source SET not_streaming_since = \
+                     not_streaming_since - interval '{secs} seconds' WHERE contest_id = {contest}"
+                ))
+                .await
+                .unwrap();
+        }
+    };
+
+    send(Some(false)).await;
+    assert_eq!(alert(&app, &admin, "broadcast_not_streaming").await, None);
+    age_off(29).await;
+    send(Some(false)).await;
+    assert_eq!(alert(&app, &admin, "broadcast_not_streaming").await, None);
+    // Still off on the next report: it went off over 30 seconds ago.
+    age_off(2).await;
+    send(Some(false)).await;
+    let off = alert(&app, &admin, "broadcast_not_streaming")
+        .await
+        .expect("not streaming");
+    assert_eq!(off["severity"], "warning");
+    assert_eq!(off["count"], 1);
+    assert_eq!(off["contest_id"], contest);
+
+    // Sending again clears it, and the next stop starts afresh.
+    send(Some(true)).await;
+    assert_eq!(alert(&app, &admin, "broadcast_not_streaming").await, None);
+    send(Some(false)).await;
+    assert_eq!(alert(&app, &admin, "broadcast_not_streaming").await, None);
+    // A source that no longer says counts as not knowing.
+    age_off(60).await;
+    send(None).await;
+    assert_eq!(alert(&app, &admin, "broadcast_not_streaming").await, None);
+
+    // Off, but its own page gone quiet: the silence is the news, not this.
+    send(Some(false)).await;
+    age_off(60).await;
+    silence(&app, contest, 31).await;
+    assert_eq!(alert(&app, &admin, "broadcast_not_streaming").await, None);
+}
+
 /// A contest's sources are watched only from half an hour before its start
 /// until its end.
 #[tokio::test(flavor = "multi_thread")]
