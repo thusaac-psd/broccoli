@@ -128,6 +128,7 @@
 'studio.console.field.teamHint' = '队名、用户名或队员'
 'studio.console.field.focusOn' = '聚焦于'
 'studio.console.field.focusClear' = '取消聚焦'
+'studio.console.field.boardPage' = '榜单翻页'
 'studio.console.field.page' = '第 {page} 页'
 'studio.console.field.pagePrev' = '上一页'
 'studio.console.field.pageNext' = '下一页'

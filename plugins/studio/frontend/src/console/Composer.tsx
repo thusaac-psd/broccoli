@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, Label } from '@broccoli/web-sdk/ui';
 import { X } from 'lucide-react';
-import { useId } from 'react';
+import { type ReactNode, useId } from 'react';
 
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { BOARD_ROWS } from '../scenes/Board.tsx';
@@ -112,14 +112,16 @@ export function Composer({
             <TeamFields params={params} set={set} board={board} />
           ) : null}
           {scene === 'stats' ? (
-            <ProblemPicker
-              board={board}
-              chosen={
-                typeof params.problem === 'string' ? params.problem : null
-              }
-              onChoose={(problem) => set({ problem })}
-              optional
-            />
+            <Group label={t('studio.console.field.problemMark')}>
+              <ProblemPicker
+                board={board}
+                chosen={
+                  typeof params.problem === 'string' ? params.problem : null
+                }
+                onChoose={(problem) => set({ problem })}
+                optional
+              />
+            </Group>
           ) : null}
           {scene === 'first-solve' ? (
             <FirstSolveFields params={params} set={set} board={board} />
@@ -235,10 +237,15 @@ function BoardFields({
   const page = typeof params.page === 'number' ? params.page : 0;
 
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm">
+    <Group
+      label={
+        focused
+          ? t('studio.console.field.focusOn')
+          : t('studio.console.field.boardPage')
+      }
+    >
       {focused ? (
         <Chosen
-          label={t('studio.console.field.focusOn')}
           row={focused}
           clearLabel={t('studio.console.field.focusClear')}
           onClear={() => set({ around: undefined })}
@@ -249,18 +256,20 @@ function BoardFields({
             type="button"
             variant="outline"
             size="sm"
+            className="h-8"
             disabled={page === 0}
             onClick={() => set({ page: page - 1 || undefined })}
           >
             {t('studio.console.field.pagePrev')}
           </Button>
-          <span className="min-w-16 text-center tabular-nums">
+          <span className="min-w-14 text-center text-sm tabular-nums">
             {t('studio.console.field.page', { page: page + 1 })}
           </span>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="h-8"
             disabled={(page + 1) * BOARD_ROWS >= rows.length}
             onClick={() => set({ page: page + 1 })}
           >
@@ -271,7 +280,7 @@ function BoardFields({
           </span>
         </>
       )}
-    </div>
+    </Group>
   );
 }
 
@@ -290,40 +299,49 @@ function TeamFields({
     typeof params.team === 'number'
       ? rows.find((row) => row.user_id === params.team)
       : undefined;
-  if (chosen) {
-    return (
-      <Chosen
-        label={t('studio.console.field.cardOn')}
-        row={chosen}
-        clearLabel={t('studio.console.field.cardClear')}
-        onClear={() => set({ team: undefined })}
-      />
-    );
-  }
   return (
-    <p className="text-sm text-amber-600 dark:text-amber-400">
-      {typeof params.team === 'number'
-        ? t('studio.console.field.cardGone')
-        : t('studio.console.field.cardNone')}
-    </p>
+    <Group label={t('studio.console.field.cardOn')}>
+      {chosen ? (
+        <Chosen
+          row={chosen}
+          clearLabel={t('studio.console.field.cardClear')}
+          onClear={() => set({ team: undefined })}
+        />
+      ) : (
+        <span className="text-sm text-amber-600 dark:text-amber-400">
+          {typeof params.team === 'number'
+            ? t('studio.console.field.cardGone')
+            : t('studio.console.field.cardNone')}
+        </span>
+      )}
+    </Group>
+  );
+}
+
+/** A labelled row of the composer, its controls on one line under the label. */
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-xs font-medium leading-none">{label}</span>
+      <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
+        {children}
+      </div>
+    </div>
   );
 }
 
 /** The team a shot is about, and a way to clear it. */
 function Chosen({
-  label,
   row,
   clearLabel,
   onClear,
 }: {
-  label: string;
   row: BoardRow;
   clearLabel: string;
   onClear: () => void;
 }) {
   return (
     <div className="flex min-w-0 items-center gap-2 text-sm">
-      <span className="text-muted-foreground">{label}</span>
       <span className="truncate">{row.display_name}</span>
       {row.organization ? (
         <span className="truncate text-muted-foreground">
@@ -358,11 +376,13 @@ function FirstSolveFields({
   const solve = board && chosen ? firstSolveOf(board, chosen) : null;
   return (
     <div className="flex flex-col gap-2">
-      <ProblemPicker
-        board={board}
-        chosen={chosen}
-        onChoose={(problem) => set({ problem })}
-      />
+      <Group label={t('studio.console.field.problem')}>
+        <ProblemPicker
+          board={board}
+          chosen={chosen}
+          onChoose={(problem) => set({ problem })}
+        />
+      </Group>
       {board && chosen ? (
         <p className="text-sm">
           {solve ? (
@@ -475,56 +495,60 @@ function NoticeField({
   const id = useId();
   const typed = typeof params.notice === 'string' ? params.notice.trim() : '';
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <Label htmlFor={id} className="shrink-0 text-xs">
-        {t('studio.console.field.notice')}
-      </Label>
-      <Input
-        id={id}
-        className="h-8 min-w-48 flex-1"
-        value={typeof params.notice === 'string' ? params.notice : ''}
-        maxLength={200}
-        onChange={(event) => set({ notice: event.target.value })}
-      />
-      {presets && typed && !presets.notices.includes(typed) ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8"
-          onClick={() =>
-            onSave({ ...presets, notices: [...presets.notices, typed] })
-          }
-        >
-          {t('studio.console.presets.save')}
-        </Button>
-      ) : null}
-      {templates.map((text) => (
-        <Button
-          key={text}
-          type="button"
-          variant="secondary"
-          size="sm"
-          className="h-8"
-          onClick={() => set({ notice: text })}
-        >
-          {text}
-        </Button>
-      ))}
-      {presets?.notices.map((text) => (
-        <Chip
-          key={text}
-          label={text}
-          removeLabel={t('studio.console.presets.remove', { what: text })}
-          onPick={() => set({ notice: text })}
-          onRemove={() =>
-            onSave({
-              ...presets,
-              notices: presets.notices.filter((n) => n !== text),
-            })
-          }
-        />
-      ))}
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-1">
+        <Label htmlFor={id} className="text-xs">
+          {t('studio.console.field.notice')}
+        </Label>
+        <div className="flex min-w-0 gap-1.5">
+          <Input
+            id={id}
+            className="min-w-0 flex-1"
+            value={typeof params.notice === 'string' ? params.notice : ''}
+            maxLength={200}
+            onChange={(event) => set({ notice: event.target.value })}
+          />
+          {presets && typed && !presets.notices.includes(typed) ? (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() =>
+                onSave({ ...presets, notices: [...presets.notices, typed] })
+              }
+            >
+              {t('studio.console.presets.save')}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        {templates.map((text) => (
+          <Button
+            key={text}
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="h-8 text-sm font-normal"
+            onClick={() => set({ notice: text })}
+          >
+            {text}
+          </Button>
+        ))}
+        {presets?.notices.map((text) => (
+          <Chip
+            key={text}
+            label={text}
+            removeLabel={t('studio.console.presets.remove', { what: text })}
+            onPick={() => set({ notice: text })}
+            onRemove={() =>
+              onSave({
+                ...presets,
+                notices: presets.notices.filter((n) => n !== text),
+              })
+            }
+          />
+        ))}
+      </div>
     </div>
   );
 }
