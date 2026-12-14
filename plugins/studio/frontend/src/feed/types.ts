@@ -59,6 +59,11 @@ export interface BoardRow {
   username: string;
   display_name: string;
   members?: string[];
+  organization?: string;
+  short_name?: string;
+  /** Content hashes the host serves at `/contests/{id}/team-images/{hash}`. */
+  logo_hash?: string;
+  photo_hash?: string;
   solved?: number;
   penalty_minutes?: number;
   score?: number;

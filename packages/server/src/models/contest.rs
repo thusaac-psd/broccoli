@@ -125,6 +125,14 @@ pub struct ContestParticipantResponse {
     /// contest managers.
     #[schema(example = "ching-hwa one")]
     pub pronunciation: Option<String>,
+    /// The content hash of the team's school logo; `getTeamImage` serves
+    /// it. Shown only to contest managers here; a contest's type may show
+    /// it on its board.
+    pub logo_hash: Option<String>,
+    /// The content hash of the team's photo; `getTeamImage` serves it.
+    /// Shown only to contest managers here; a contest's type may show it on
+    /// its board.
+    pub photo_hash: Option<String>,
     /// Set while organizers have the contestant disqualified. Shown only to
     /// contest managers here; a contest's type marks them on its board.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -489,6 +497,30 @@ pub struct SeatAssignment {
     #[schema(example = "THU-1")]
     pub short_name: Option<String>,
     pub pronunciation: Option<String>,
+}
+
+/// Which of a team's pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TeamImageKind {
+    /// The logo of the school or organisation the team comes from.
+    Logo,
+    /// A photo of the team.
+    Photo,
+}
+
+/// What `setTeamImages` set.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SetTeamImagesResponse {
+    /// The picture's content hash, for `getTeamImage`.
+    #[schema(example = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")]
+    pub hash: String,
+    /// How many enrolled participants now have it.
+    #[schema(example = 4)]
+    pub updated: usize,
+    /// The user ids the request names that are not enrolled in the contest,
+    /// in request order.
+    pub not_enrolled: Vec<i32>,
 }
 
 /// The longest organization a participant may have.

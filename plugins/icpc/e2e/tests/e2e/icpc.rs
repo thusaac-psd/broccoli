@@ -2997,6 +2997,17 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .set_team_image(
+            contest_id,
+            "logo",
+            &[ana_id],
+            b"\x89PNG\r\n\x1a\nthu",
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let logo = res.body["hash"].as_str().expect("hash").to_string();
     // Before the freeze (contest minutes 220 and 230): on air as judged.
     for (user_id, problem_id, verdict, wall) in [
         (ben_id, problem_b, Verdict::WrongAnswer, 250),
@@ -3043,7 +3054,7 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     let pending = || s("pending");
 
     let on_air_is_frozen = |when: &'static str| {
-        let (app, key, base) = (&app, &key, &base);
+        let (app, key, base, logo) = (&app, &key, &base, &logo);
         async move {
             let board = read_on_air(app, key, &format!("{base}/standings")).await;
             assert_eq!(board.status, 200, "{when}: {}", board.text);
@@ -3101,6 +3112,8 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
             assert_eq!(ana["rank"], ana_row["rank"], "{when}: {}", neutral.text);
             assert_eq!(ana["organization"], "Tsinghua University", "{when}");
             assert_eq!(ana["short_name"], "THU", "{when}");
+            assert_eq!(ana["logo_hash"], *logo, "{when}");
+            assert_eq!(ana_row["logo_hash"], *logo, "{when}");
             assert_eq!(ana_row["organization"], "Tsinghua University", "{when}");
             assert_eq!(ana["solved"], 1, "{when}: {}", neutral.text);
             assert_eq!(

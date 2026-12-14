@@ -55,6 +55,8 @@ sidebar_position: 4
 | `members`            | 数组，可选 | 队伍成员，按名单顺序。为空时省略。                                                 |
 | `organization`       | 字符串，可选 | 队伍所属的学校或单位（`contest_user.organization`）。                            |
 | `short_name`         | 字符串，可选 | 位置不够时显示的队名简称，如窄列或字幕条（`contest_user.short_name`）。           |
+| `logo_hash`          | 字符串，可选 | 队伍所属学校校徽的内容哈希（`contest_user.logo_hash`）。直播画面凭直播密钥从 `/api/v1/contests/{id}/team-images/{hash}` 读取。 |
+| `photo_hash`         | 字符串，可选 | 队伍合影的内容哈希（`contest_user.photo_hash`），读取方式相同。 |
 | `solved`             | 整数，可选 | 通过题数，用于计通过题数的赛制。                                                   |
 | `penalty_minutes`    | 整数，可选 | 罚时（分钟），用于计罚时的赛制。                                                   |
 | `score`              | 数字，可选 | 总分，用于按分数计的赛制。                                                         |

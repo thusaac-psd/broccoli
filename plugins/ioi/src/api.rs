@@ -742,6 +742,8 @@ struct TeamProfile {
     members: Vec<String>,
     organization: Option<String>,
     short_name: Option<String>,
+    logo_hash: Option<String>,
+    photo_hash: Option<String>,
 }
 
 /// Every participant's [`TeamProfile`], by user id.
@@ -749,7 +751,7 @@ struct TeamProfile {
 fn load_team_profiles(host: &Host, contest_id: i32) -> Result<HashMap<i32, TeamProfile>, ApiError> {
     let mut p = Params::new();
     let sql = format!(
-        "SELECT user_id, members, organization, short_name \
+        "SELECT user_id, members, organization, short_name, logo_hash, photo_hash \
          FROM contest_user WHERE contest_id = {}",
         p.bind(contest_id)
     );
@@ -798,6 +800,8 @@ pub(crate) fn handle_board(
                     members: team.members,
                     organization: team.organization,
                     short_name: team.short_name,
+                    logo_hash: team.logo_hash,
+                    photo_hash: team.photo_hash,
                     solved: None,
                     penalty_minutes: None,
                     score: entry.score.as_ref().map(|s| s.total_score),

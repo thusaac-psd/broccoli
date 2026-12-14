@@ -804,6 +804,28 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    let roster = app
+        .get_with_token(&format!("/api/v1/contests/{open}/participants"), &admin)
+        .await;
+    let ana_id = roster
+        .body
+        .as_array()
+        .expect("participants")
+        .iter()
+        .find(|p| p["username"] == "board_open_ana")
+        .and_then(|p| p["user_id"].as_i64())
+        .expect("ana enrolled") as i32;
+    let res = app
+        .set_team_image(
+            open,
+            "photo",
+            &[ana_id],
+            b"\xff\xd8\xff\xe0ann-and-bo",
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let photo = res.body["hash"].as_str().expect("hash").to_string();
     let key = broadcast_key(&app, open, &admin).await;
     let res = read_on_air(&app, &key, &format!("{IOI}/{open}/board")).await;
     assert_eq!(res.status, 200, "{}", res.text);
@@ -812,6 +834,15 @@ async fn the_board_on_air_is_the_scoreboard_the_key_may_read() {
     assert_eq!(ana["members"], json!(["Ann", "Bo"]), "{}", res.text);
     assert_eq!(ana["organization"], "Tsinghua University", "{}", res.text);
     assert_eq!(ana["short_name"], "THU", "{}", res.text);
+    assert_eq!(ana["photo_hash"], photo, "{}", res.text);
+    // The key that reads the board reads the photo it names.
+    let image = read_on_air(
+        &app,
+        &key,
+        &format!("/api/v1/contests/{open}/team-images/{photo}"),
+    )
+    .await;
+    assert_eq!(image.status, 200, "{}", image.text);
     assert!(
         res.body["rows"][1].get("organization").is_none(),
         "{}",

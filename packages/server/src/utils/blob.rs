@@ -242,6 +242,8 @@ pub async fn forget_unreferenced(
              OR EXISTS (SELECT 1 FROM import_job WHERE input_hash = $1) \
              OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
              OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
+             OR EXISTS (SELECT 1 FROM contest_user WHERE logo_hash = $1 OR photo_hash = $1) \
+             OR EXISTS (SELECT 1 FROM participant_batch WHERE strpos(undo::text, $1) > 0) \
              OR EXISTS (SELECT 1 FROM additional_file WHERE content_hash = $1) \
              OR EXISTS (SELECT 1 FROM test_case \
                         WHERE input_blob_hash = $1 OR expected_output_blob_hash = $1) \
