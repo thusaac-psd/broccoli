@@ -56,8 +56,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The time left and the freeze countdown share one baseline, so their
+   labels, in one small style, sit level; the time left is the larger
+   number. */
+.bc-screen .bar .times {
+  display: flex;
+  align-items: baseline;
+  padding-top: 6px;
+}
 .bc-screen .bar .clock {
-  padding: 6px var(--bc-3) 0;
+  padding: 0 var(--bc-3);
   display: flex;
   align-items: baseline;
   gap: var(--bc-2);
@@ -70,13 +78,18 @@
   font-weight: var(--bc-weight);
   color: var(--bc-paper-2);
 }
+.bc-screen .bar .times .sep {
+  align-self: stretch;
+  margin-top: -6px;
+  width: var(--bc-hairline);
+  background: var(--bc-rule);
+}
 .bc-screen .bar .freeze {
   padding: 0 var(--bc-3);
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--bc-2);
   font-size: var(--bc-size-m);
-  border-left: var(--bc-hairline) solid var(--bc-rule);
   color: var(--bc-paper-2);
 }
 .bc-screen .bar .freeze b {
@@ -84,9 +97,9 @@
   font-weight: var(--bc-weight-strong);
 }
 .bc-screen .bar .freeze.on {
+  align-items: center;
   background: var(--bc-pending);
   color: var(--bc-paper);
-  border: 0;
 }
 .bc-screen .bar .news {
   flex: 1;

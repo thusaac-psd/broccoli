@@ -2,10 +2,10 @@ import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useSidebarState } from '@broccoli/web-sdk/sidebar';
 import {
   Button,
   EmptyState,
-  PageLayout,
   QueryView,
   Tabs,
   TabsContent,
@@ -31,7 +31,7 @@ import type { BoardFeed, RunFeed, Shot, Show } from '../feed/types.ts';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
-import { resolveShot, type SceneShot } from '../shot.ts';
+import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
   type Move,
@@ -39,7 +39,7 @@ import {
   useMoveQueue,
   useStudioApi,
 } from './api.ts';
-import { Composer, CONSOLE_SCENES } from './Composer.tsx';
+import { Composer, CONSOLE_SCENES, WITH_NOTICE } from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
 import { consoleKeyLabel } from './key-label.ts';
 import {
@@ -51,9 +51,12 @@ import {
   tally,
 } from './model.ts';
 import { Pane } from './Pane.tsx';
+import { RunsFeed } from './RunsFeed.tsx';
 import { ShowLog } from './ShowLog.tsx';
 import { Sources } from './Sources.tsx';
+import { Standings } from './Standings.tsx';
 import { StatusStrip } from './StatusStrip.tsx';
+import { TeamBrief } from './TeamBrief.tsx';
 
 /** How often the console asks how the sources stand. */
 const SOURCES_POLL_MS = 2_000;
@@ -91,22 +94,14 @@ function ConsoleKeyGate({ contestId }: { contestId: number }) {
     broadcast.makeKey,
   );
 
+  useFocusedDesk();
+
+  if (key.state === 'ready') {
+    return <Desk contestId={contestId} consoleKey={key.key} renewKey={renew} />;
+  }
   return (
-    <PageLayout
-      pageId="studio-console"
-      title={t('studio.console.title')}
-      actions={
-        <Button asChild variant="outline" size="sm">
-          <Link to={`/contests/${contestId}/studio/setup`}>
-            <Settings2 />
-            {t('studio.console.setup')}
-          </Link>
-        </Button>
-      }
-    >
-      {key.state === 'ready' ? (
-        <Desk contestId={contestId} consoleKey={key.key} renewKey={renew} />
-      ) : key.state === 'failed' ? (
+    <div className="p-4">
+      {key.state === 'failed' ? (
         <KeyFailed
           message={errorMessage(key.error, t('studio.console.keyFailed'))}
           onRetry={retry}
@@ -114,8 +109,22 @@ function ConsoleKeyGate({ contestId }: { contestId: number }) {
       ) : (
         <EmptyState>{t('studio.console.connecting')}</EmptyState>
       )}
-    </PageLayout>
+    </div>
   );
+}
+
+/**
+ * The console wants the whole window: the app's sidebar folds while it is
+ * open and comes back as it was when the director leaves.
+ */
+function useFocusedDesk() {
+  const { sidebarState, setSidebarState } = useSidebarState();
+  const before = useRef(sidebarState);
+  useEffect(() => {
+    const was = before.current;
+    setSidebarState('collapsed');
+    return () => setSidebarState(was);
+  }, [setSidebarState]);
 }
 
 /** A frame's data, kept as it was when the show was held. */
@@ -328,13 +337,7 @@ function Desk({
         if (top) setDraft(top);
       } else if (event.key === '/') {
         event.preventDefault();
-        // The team search: on the board or the team card, whichever is up.
-        setDraft((current) =>
-          current?.scene === 'board' || current?.scene === 'team'
-            ? current
-            : { scene: 'board', params: {} },
-        );
-        window.setTimeout(() => searchRef.current?.focus(), 0);
+        searchRef.current?.focus();
       } else if (/^[1-9]$/.test(event.key)) {
         const scene = CONSOLE_SCENES[Number(event.key) - 1];
         if (scene) setDraft({ scene, params: {} });
@@ -407,166 +410,243 @@ function Desk({
   );
   const counts = tally(ranked);
 
+  // What a pick from the standings, a run or a moment sets: the shot, with
+  // the notice the bar already carries.
+  const pick = (scene: Scene, params: Record<string, unknown>) =>
+    setDraft((current) => {
+      const notice = current?.params.notice;
+      return {
+        scene,
+        params:
+          typeof notice === 'string' && WITH_NOTICE.includes(scene)
+            ? { ...params, notice }
+            : params,
+      };
+    });
+  const inPreview = teamOf(cleanDraft);
+  const onAirTeam = teamOf(show?.program ?? null);
+
   return (
-    <div className="flex flex-col gap-4" data-testid="studio-console">
+    <div
+      className="flex h-svh min-h-0 flex-col max-lg:h-auto"
+      data-testid="studio-console"
+    >
       <StatusStrip
+        title={contest?.title ?? ''}
         clock={clock}
         heldBack={feed.board.data?.held_back ?? false}
         live={feed.live}
         counts={counts}
         held={held}
+        actions={
+          <>
+            {show?.changed_by ? (
+              <span className="text-xs text-muted-foreground">
+                {t('studio.console.lastMove', { name: show.changed_by })}
+              </span>
+            ) : null}
+            <Button asChild variant="ghost" size="sm">
+              <Link to={`/contests/${contestId}/studio/setup`}>
+                <Settings2 />
+                {t('studio.console.setup')}
+              </Link>
+            </Button>
+          </>
+        }
       />
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Pane
-          label={t('studio.console.preview')}
-          tone="preview"
-          shot={preview}
-          contest={contest}
-          board={feed.board.data}
-          runs={feed.runs.data}
-          pictures={feed.pictures}
-          now={now}
-          flags={
-            overridden ? (
-              <span
-                className="rounded-sm bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-black"
-                data-testid="preview-overridden"
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+        <div className="grid shrink-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_18rem]">
+          <Pane
+            label={t('studio.console.preview')}
+            tone="preview"
+            shot={preview}
+            contest={contest}
+            board={feed.board.data}
+            runs={feed.runs.data}
+            pictures={feed.pictures}
+            now={now}
+            flags={
+              overridden ? (
+                <span
+                  className="text-xs text-amber-700 dark:text-amber-400"
+                  data-testid="preview-overridden"
+                >
+                  {t('studio.console.overridden')}
+                </span>
+              ) : previewPending ? (
+                <span className="text-xs text-muted-foreground">
+                  {t('studio.console.sending')}
+                </span>
+              ) : onProgram ? (
+                <span
+                  className="text-xs text-muted-foreground"
+                  data-testid="preview-on-program"
+                >
+                  {t('studio.console.onProgram')}
+                </span>
+              ) : null
+            }
+          />
+          <Pane
+            label={t('studio.console.program')}
+            tone="program"
+            shot={program}
+            contest={contest}
+            board={onAir.board}
+            runs={onAir.runs}
+            pictures={feed.pictures}
+            now={now}
+            flags={
+              held ? (
+                <span className="text-xs text-amber-700 dark:text-amber-400">
+                  {t('studio.console.held')}
+                </span>
+              ) : null
+            }
+          />
+          <div className="flex min-w-0 flex-col gap-2 lg:pt-[26px]">
+            <Button
+              type="button"
+              className={
+                'h-11 justify-between px-4 text-base font-semibold ' +
+                (onProgram
+                  ? 'border border-red-600/50 bg-transparent text-red-700 hover:bg-red-600/10 dark:text-red-400'
+                  : 'bg-red-600 text-white hover:bg-red-700')
+              }
+              disabled={!show || !cleanDraft}
+              onClick={take}
+              data-testid="take"
+            >
+              {t('studio.console.take')}
+              <kbd
+                className={
+                  'rounded border px-1.5 font-mono text-xs font-normal ' +
+                  (onProgram ? 'border-current/40' : 'border-white/60')
+                }
               >
-                {t('studio.console.overridden')}
-              </span>
-            ) : previewPending ? (
-              <span className="text-xs text-muted-foreground">
-                {t('studio.console.sending')}
-              </span>
-            ) : onProgram ? (
-              <span
-                className="text-xs text-muted-foreground"
-                data-testid="preview-on-program"
+                {t('studio.console.keys.space')}
+              </kbd>
+            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!show?.previous}
+                onClick={undo}
               >
-                {t('studio.console.onProgram')}
-              </span>
-            ) : null
-          }
-        />
-        <Pane
-          label={t('studio.console.program')}
-          tone="program"
-          shot={program}
-          contest={contest}
-          board={onAir.board}
-          runs={onAir.runs}
-          pictures={feed.pictures}
-          now={now}
-          flags={
-            held ? (
-              <span className="rounded-sm bg-amber-500 px-1.5 py-0.5 text-xs font-semibold text-black">
-                {t('studio.console.held')}
-              </span>
-            ) : null
-          }
-        />
-      </div>
+                <Undo2 />
+                {t('studio.console.undo')}
+                <kbd className="ml-auto rounded border px-1 font-mono text-xs text-muted-foreground">
+                  {t('studio.console.keys.undo')}
+                </kbd>
+              </Button>
+              <Button
+                type="button"
+                variant={held ? 'default' : 'outline'}
+                disabled={!show}
+                onClick={hold}
+                aria-pressed={held}
+              >
+                {held ? <Play /> : <Pause />}
+                {held ? t('studio.console.release') : t('studio.console.hold')}
+                <kbd className="ml-auto rounded border px-1 font-mono text-xs text-muted-foreground">
+                  {t('studio.console.keys.hold')}
+                </kbd>
+              </Button>
+            </div>
+            {inPreview !== null ? (
+              <TeamBrief
+                board={feed.board.data}
+                runs={feed.runs.data}
+                team={inPreview}
+              />
+            ) : null}
+          </div>
+        </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          size="lg"
-          className={
-            onProgram
-              ? 'bg-red-600/40 text-white hover:bg-red-600/60'
-              : 'bg-red-600 text-white hover:bg-red-700'
-          }
-          disabled={!show || !cleanDraft}
-          onClick={take}
-          data-testid="take"
-        >
-          {t('studio.console.take')}
-          <kbd className="rounded border border-white/40 px-1 font-mono text-2xs">
-            {t('studio.console.keys.space')}
-          </kbd>
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!show?.previous}
-          onClick={undo}
-        >
-          <Undo2 />
-          {t('studio.console.undo')}
-          <kbd className="rounded border px-1 font-mono text-2xs text-muted-foreground">
-            {t('studio.console.keys.undo')}
-          </kbd>
-        </Button>
-        <Button
-          type="button"
-          variant={held ? 'default' : 'outline'}
-          disabled={!show}
-          onClick={hold}
-          aria-pressed={held}
-        >
-          {held ? <Play /> : <Pause />}
-          {held ? t('studio.console.release') : t('studio.console.hold')}
-          <kbd className="rounded border px-1 font-mono text-2xs text-muted-foreground">
-            {t('studio.console.keys.hold')}
-          </kbd>
-        </Button>
-        {show?.changed_by ? (
-          <span className="ml-auto text-xs text-muted-foreground">
-            {t('studio.console.lastMove', { name: show.changed_by })}
-          </span>
-        ) : null}
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
-        <section className="flex flex-col gap-2" aria-labelledby="studio-next">
-          <h2 id="studio-next" className="text-sm font-semibold">
-            {t('studio.console.next')}
-          </h2>
-          {draft ? (
+        {draft ? (
+          <section className="shrink-0" aria-label={t('studio.console.next')}>
             <Composer
               draft={draft}
               onChange={setDraft}
               board={feed.board.data}
-              searchRef={searchRef}
             />
-          ) : null}
-        </section>
-        <Tabs defaultValue="moments">
-          <TabsList>
-            <TabsTrigger value="moments">
-              {t('studio.moments.title')}
-            </TabsTrigger>
-            <TabsTrigger value="sources">
-              {t('studio.console.sources.title')}
-            </TabsTrigger>
-            <TabsTrigger value="log">
-              {t('studio.console.log.title')}
-            </TabsTrigger>
-          </TabsList>
-          <TabsContent value="moments">
-            <MomentList
-              moments={suggested}
-              label={t('studio.moments.title')}
-              pickLabel={(what) => t('studio.moments.toPreview', { what })}
-              onPick={(moment) => setDraft(moment.shot)}
-              stale={boardStale}
-              topKey={t('studio.console.keys.moment')}
-              className="max-h-80"
-            />
-          </TabsContent>
-          <TabsContent value="sources">
-            <QueryView query={sourcesQuery}>
-              {() => <Sources sources={ranked} />}
-            </QueryView>
-          </TabsContent>
-          <TabsContent value="log">
-            <ShowLog contestId={contestId} version={show?.version ?? 0} />
-          </TabsContent>
-        </Tabs>
+          </section>
+        ) : null}
+
+        <div className="grid min-h-0 flex-1 gap-3 max-lg:min-h-[32rem] lg:grid-cols-[minmax(0,1fr)_24rem]">
+          <Standings
+            board={feed.board.data}
+            inPreview={inPreview}
+            onAir={onAirTeam}
+            filterRef={searchRef}
+            onTeam={(row) => pick('team', { team: row.user_id })}
+            onBoardAround={(row) => pick('board', { around: row.user_id })}
+            onProblem={(label) => pick('stats', { problem: label })}
+          />
+          <Tabs defaultValue="moments" className="flex min-h-0 flex-col">
+            <TabsList className="self-start">
+              <TabsTrigger value="moments">
+                {t('studio.moments.title')}
+              </TabsTrigger>
+              <TabsTrigger value="runs">
+                {t('studio.console.runs.title')}
+              </TabsTrigger>
+              <TabsTrigger value="sources">
+                {t('studio.console.sources.title')}
+              </TabsTrigger>
+              <TabsTrigger value="log">
+                {t('studio.console.log.title')}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="moments" className="min-h-0 overflow-y-auto">
+              <MomentList
+                moments={suggested}
+                label={t('studio.moments.title')}
+                pickLabel={(what) => t('studio.moments.toPreview', { what })}
+                onPick={(moment) => setDraft(moment.shot)}
+                stale={boardStale}
+                topKey={t('studio.console.keys.moment')}
+                shotName={(moment) =>
+                  t(`studio.console.scenes.${moment.shot.scene}`)
+                }
+              />
+            </TabsContent>
+            <TabsContent value="runs" className="flex min-h-0 flex-col">
+              <RunsFeed
+                runs={feed.runs.data}
+                onTeam={(run) => pick('team', { team: run.user_id })}
+                onFirstSolve={(run) =>
+                  pick('first-solve', { problem: run.label })
+                }
+              />
+            </TabsContent>
+            <TabsContent value="sources" className="min-h-0 overflow-y-auto">
+              <QueryView query={sourcesQuery}>
+                {() => <Sources sources={ranked} />}
+              </QueryView>
+            </TabsContent>
+            <TabsContent value="log" className="min-h-0 overflow-y-auto">
+              <ShowLog contestId={contestId} version={show?.version ?? 0} />
+            </TabsContent>
+          </Tabs>
+        </div>
       </div>
     </div>
   );
+}
+
+/** The team a shot is about: a team card's, or the team a board centres on. */
+function teamOf(shot: Shot | null): number | null {
+  if (!shot) return null;
+  const team =
+    shot.scene === 'team'
+      ? shot.params.team
+      : shot.scene === 'board'
+        ? shot.params.around
+        : undefined;
+  return typeof team === 'number' ? team : null;
 }
 
 /** The console's key could not be made: why, and a way to try again. */

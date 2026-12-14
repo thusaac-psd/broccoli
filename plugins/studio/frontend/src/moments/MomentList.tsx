@@ -1,7 +1,9 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
 
-import type { Moment, MomentKind } from './moments.ts';
+import { contestTime } from '../clock.ts';
+import type { BoardFeed } from '../feed/types.ts';
+import { contextOf, type Moment, type MomentKind } from './moments.ts';
 
 const DOT: Record<MomentKind, string> = {
   'first-solve': 'bg-emerald-500',
@@ -43,10 +45,49 @@ export function useMomentText(): (moment: Moment) => string {
 }
 
 /**
+ * A moment's facts in one line, in the reader's language: when, the team's
+ * place and the gap to the team above, how the problem goes for everyone.
+ */
+export function useMomentDetail(
+  board: BoardFeed | null,
+): (moment: Moment) => string {
+  const { t } = useTranslation();
+  return (moment) => {
+    const context = contextOf(moment, board);
+    const parts: string[] = [];
+    if (context.atSeconds !== undefined) {
+      parts.push(contestTime(context.atSeconds));
+    }
+    if (context.rank !== undefined) {
+      parts.push(t('studio.moments.context.rank', { rank: context.rank }));
+    }
+    if (context.above) {
+      const { name, problems, minutes } = context.above;
+      parts.push(
+        problems > 0
+          ? t('studio.moments.context.problemsBehind', {
+              count: problems,
+              team: name,
+            })
+          : t('studio.moments.context.minutesBehind', {
+              count: minutes,
+              team: name,
+            }),
+      );
+    }
+    if (context.problem) {
+      parts.push(t('studio.moments.context.problem', context.problem));
+    }
+    return parts.join(' · ');
+  };
+}
+
+/**
  * The moments worth a cut now, best first; picking one hands it to
  * `onPick`. `label` names the list and what a pick does. While `stale`, the
  * board behind the list is not updating, so the list dims and says so.
  * `topKey` is the key that picks the first moment, shown on its row.
+ * `shotName` names the shot a pick readies.
  */
 export function MomentList({
   moments,
@@ -55,6 +96,8 @@ export function MomentList({
   onPick,
   stale = false,
   topKey,
+  shotName,
+  detail,
   className,
 }: {
   moments: Moment[];
@@ -63,6 +106,10 @@ export function MomentList({
   onPick: (moment: Moment) => void;
   stale?: boolean;
   topKey?: string;
+  /** The shot a pick readies, named on each row, so a pick never surprises. */
+  shotName?: (moment: Moment) => string;
+  /** A second line of facts under each moment (`useMomentDetail`). */
+  detail?: (moment: Moment) => string;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -116,14 +163,28 @@ export function MomentList({
                   )}
                   aria-hidden
                 />
-                <span className="min-w-0 flex-1 truncate">{line}</span>
-                {moment.team?.rank !== undefined ? (
+                {detail ? (
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate">{line}</span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {detail(moment)}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate">{line}</span>
+                )}
+                {!detail && moment.team?.rank !== undefined ? (
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                     {t('studio.moments.rank', { rank: moment.team.rank })}
                   </span>
                 ) : null}
+                {shotName ? (
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {shotName(moment)}
+                  </span>
+                ) : null}
                 {index === 0 && topKey ? (
-                  <kbd className="shrink-0 rounded border px-1 font-mono text-2xs text-muted-foreground">
+                  <kbd className="shrink-0 rounded border px-1 font-mono text-xs text-muted-foreground">
                     {topKey}
                   </kbd>
                 ) : null}
