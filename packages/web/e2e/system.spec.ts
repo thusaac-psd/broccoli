@@ -200,6 +200,15 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
               first_at: new Date(NOW - 120_000).toISOString(),
               last_at: new Date(NOW - 50_000).toISOString(),
             },
+            {
+              condition: 'reloaded',
+              summary: 'Reloaded after 25 s silent',
+              detail: null,
+              release: '1.4.0',
+              count: 1,
+              first_at: new Date(NOW - 20_000).toISOString(),
+              last_at: new Date(NOW - 20_000).toISOString(),
+            },
           ]
         : [],
   });
@@ -234,6 +243,7 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
   await expect(rows.first()).toContainText('ends …x9Qa');
   // What the silent overlay reported shows under it.
   await expect(page.getByText('Page error')).toBeVisible();
+  await expect(page.getByText('Reloaded after going silent')).toBeVisible();
   await expect(page.getByText(/^3 times · 5\ds ago$/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Finals/ })).toContainText(
     '2 need attention',

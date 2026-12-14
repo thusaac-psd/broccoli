@@ -106,6 +106,24 @@ pub struct BroadcastSourceResponse {
     pub issues: Vec<BroadcastIssueResponse>,
 }
 
+/// How one source stands, as a broadcast key reads it: no address, no key.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct BroadcastSourceHealthEntry {
+    #[schema(example = "program@obs-main")]
+    pub source: String,
+    #[schema(example = "overlay")]
+    pub kind: String,
+    pub health: BroadcastSourceHealth,
+    pub release: String,
+    pub last_seen_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct BroadcastHealthResponse {
+    /// Every source that has reported, by name.
+    pub sources: Vec<BroadcastSourceHealthEntry>,
+}
+
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct BroadcastSourceListResponse {
     /// Every source that has reported, by name.

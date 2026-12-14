@@ -18,6 +18,8 @@ use tracing::instrument;
 // and writes only that contest's source row; it reads nothing back.
 // `report_broadcast_issue` likewise writes only an issue row of the key's
 // contest, with the key and address fragments dropped from its text.
+// `read_broadcast_health` requires a key of the contest in its path too and
+// reads only that contest's sources, without their addresses or key labels.
 // `list_broadcast_sources` requires perm::CONTEST_MANAGE (the
 // `Authorized<ContestManage>` extractor) and reads only the sources of the
 // contest in its path, and `forget_broadcast_source` likewise deletes only a
@@ -313,6 +315,53 @@ pub async fn report_broadcast_issue(
         .exec_without_returning(&state.db)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    get,
+    path = "/health",
+    tag = "Broadcast",
+    operation_id = "readBroadcastHealth",
+    summary = "Read how a contest's broadcast sources stand, with a broadcast key",
+    description = "Every source that has reported for the contest, by name, with its kind, how it stands (`live`, `behind` or `silent`, as `listBroadcastSources` says), its release and when it last reported: what the OBS dock reads to refresh a source that went silent. Read with a broadcast key of the contest (`X-Broadcast-Key`); it carries no address and no key label.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "The contest's sources", body = BroadcastHealthResponse),
+        (status = 401, description = "No key, or an invalid or revoked one (BROADCAST_KEY_INVALID)", body = ErrorBody),
+        (status = 404, description = "The key is another contest's (NOT_FOUND)", body = ErrorBody),
+    ),
+    params(("X-Broadcast-Key" = String, Header, description = "A broadcast key of the contest")),
+)]
+#[instrument(skip(state, headers), fields(contest_id))]
+pub async fn read_broadcast_health(
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+    headers: HeaderMap,
+) -> Result<Json<BroadcastHealthResponse>, AppError> {
+    let now = state.clock.now();
+    let pass = broadcast_key::authenticate(&state.db, &headers, now)
+        .await?
+        .ok_or(AppError::BroadcastKeyInvalid)?;
+    if pass.contest_id != contest_id {
+        return Err(AppError::NotFound("Contest not found".into()));
+    }
+    let sources = broadcast_source::Entity::find()
+        .filter(broadcast_source::Column::ContestId.eq(contest_id))
+        .order_by_asc(broadcast_source::Column::Source)
+        .all(&state.db)
+        .await?;
+    Ok(Json(BroadcastHealthResponse {
+        sources: sources
+            .into_iter()
+            .map(|source| BroadcastSourceHealthEntry {
+                health: health(&source, now),
+                source: source.source,
+                kind: source.kind,
+                release: source.release,
+                last_seen_at: source.last_seen_at,
+            })
+            .collect(),
+    }))
 }
 
 #[utoipa::path(

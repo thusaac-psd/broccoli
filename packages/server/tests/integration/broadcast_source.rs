@@ -500,3 +500,44 @@ async fn one_key_sends_a_bounded_number_of_reports_a_minute() {
     assert_eq!(res.status, 429, "{}", res.text);
     assert_eq!(res.body["code"], "RATE_LIMITED");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_reads_how_its_contests_sources_stand_without_addresses() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bh_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let other = app.create_contest(&admin, "Other", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let others_key = make_key(&app, &admin, other).await;
+    let beat = json!({ "source": "program@obs", "kind": "overlay", "release": "1.0.0" });
+    assert_eq!(report(&app, contest, Some(&key), &beat).await.status, 204);
+
+    let url = format!("{}/broadcast/health", routes::contest(contest));
+    let read = |key: Option<&str>| {
+        let mut req = app.client.get(app.url(&url));
+        if let Some(key) = key {
+            req = req.header("X-Broadcast-Key", key);
+        }
+        async move { TestResponse::from_response(req.send().await.expect("GET")).await }
+    };
+    let res = read(Some(&key)).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["sources"][0]["source"], "program@obs");
+    assert_eq!(res.body["sources"][0]["health"], "live");
+    assert_eq!(res.body["sources"][0]["release"], "1.0.0");
+    assert!(
+        res.body["sources"][0].get("address").is_none(),
+        "{}",
+        res.text
+    );
+    assert!(
+        res.body["sources"][0].get("key_label").is_none(),
+        "{}",
+        res.text
+    );
+
+    assert_eq!(read(None).await.status, 401);
+    assert_eq!(read(Some(&others_key)).await.status, 404);
+}

@@ -39,10 +39,15 @@ type Health = ApiSchemas['BroadcastSourceHealth'];
 type Issue = ApiSchemas['BroadcastIssueResponse'];
 
 /** The words for the conditions the broadcast pages report; another
-    page's own word shows as it is. */
+    page's own word shows as it is. A report's summary is the technical
+    detail beside it, as the page wrote it. */
 const CONDITION_LABEL: Record<string, MessageKey> = {
   crash: 'ops.broadcast.issue.crash',
   feed: 'ops.broadcast.issue.feed',
+  obs: 'ops.broadcast.issue.obs',
+  stream: 'ops.broadcast.issue.stream',
+  frames: 'ops.broadcast.issue.frames',
+  reloaded: 'ops.broadcast.issue.reloaded',
 };
 
 const HEALTH_DOT: Record<Health, string> = {

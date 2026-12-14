@@ -112,6 +112,7 @@ StudioConsole = "StudioConsole"
 StudioNavItem = "StudioNavItem"
 BroadcastSetup = "BroadcastSetup"
 McScreen = "McScreen"
+DockScreen = "DockScreen"
 
 # The director console, in the contest sidebar's Staff section.
 [[web.slots]]
@@ -147,4 +148,13 @@ frame = "none"
 path = "/screen/contests/:contestId/mc"
 component = "McScreen"
 title = "studio.mc.title"
+frame = "none"
+
+# The dock inside OBS (Docks → Custom Browser Docks): switches OBS to the
+# scene that goes with each take, says how the stream stands and reloads an
+# overlay that went silent. Opened with a broadcast key, like the overlays.
+[[web.routes]]
+path = "/screen/contests/:contestId/dock"
+component = "DockScreen"
+title = "studio.dock.title"
 frame = "none"

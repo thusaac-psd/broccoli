@@ -6,6 +6,8 @@ import type { ScreenFeed } from './feed/use-screen-feed.ts';
 import { RELEASE } from './heartbeat.ts';
 import { type Issue, IssueReports, type Sent } from './issue-reports.ts';
 
+const NONE: readonly Issue[] = [];
+
 /** How often what is due goes out. */
 const TICK_MS = 3_000;
 /** How long the feed must keep failing before it is a condition: one
@@ -32,26 +34,29 @@ function clean(text: string): string {
 
 /**
  * Tells Operations, with the screen's broadcast key, when the page crashes
- * or its feed keeps failing (`IssueReports`). Without a key it reports
- * nothing. It draws nothing and swallows its own failures, so a report
- * never shows on air.
+ * or its feed keeps failing (`IssueReports`), and any condition of its own
+ * while it is in `standing`. Without a key it reports nothing. It draws
+ * nothing and swallows its own failures, so a report never shows on air.
  */
 export function useIssueReports({
   contestId,
   key,
   source,
   feed,
+  standing = NONE,
 }: {
   contestId: number;
   key: string | null;
   source: string;
   feed: ScreenFeed;
+  /** The page's own conditions that stand now. */
+  standing?: readonly Issue[];
 }) {
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   const failure = feedFailure(feed);
-  const latest = useRef({ failure, source });
-  latest.current = { failure, source };
+  const latest = useRef({ failure, source, standing });
+  latest.current = { failure, source, standing };
 
   useEffect(() => {
     if (!key) return;
@@ -111,9 +116,19 @@ export function useIssueReports({
     window.addEventListener('unhandledrejection', onRejection);
 
     let failingSince: number | null = null;
+    let stood = new Set<string>();
     const timer = window.setInterval(() => {
       try {
-        const { failure } = latest.current;
+        const { failure, standing } = latest.current;
+        const standsNow = new Set<string>();
+        for (const issue of standing) {
+          standsNow.add(issue.condition);
+          reports.raise(issue);
+        }
+        for (const condition of stood) {
+          if (!standsNow.has(condition)) reports.clear(condition);
+        }
+        stood = standsNow;
         const now = performance.now();
         if (failure === null) {
           failingSince = null;

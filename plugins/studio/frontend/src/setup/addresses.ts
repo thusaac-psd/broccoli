@@ -37,6 +37,16 @@ export function mcAddress(
   return `${origin}/screen/contests/${contestId}/mc#${fragment.toString()}`;
 }
 
+/** The dock OBS shows beside its scenes, with the overlays' key. */
+export function dockAddress(
+  origin: string,
+  contestId: number,
+  key: string,
+): string {
+  const fragment = new URLSearchParams({ key, source: 'dock@obs-main' });
+  return `${origin}/screen/contests/${contestId}/dock#${fragment.toString()}`;
+}
+
 /** The director console, for a tablet signed in as staff. */
 export function consoleAddress(origin: string, contestId: number): string {
   return `${origin}/contests/${contestId}/studio`;
