@@ -36,17 +36,23 @@ export function feedUrl(
 
 /**
  * Plays `url` into `video`, reporting each change of state, until the
- * returned stop is called.
+ * returned stop is called. Each ask carries the feed token `token` hands
+ * out as a bearer token, as WHEP sends one; never in the address, which
+ * the relay and every proxy log.
  */
 export function playWhep(
   url: string,
   video: HTMLVideoElement,
   onState: (state: FeedState) => void,
+  token: () => Promise<string | null> = () => Promise.resolve(null),
 ): () => void {
   let stopped = false;
   let attempt = 0;
   let pc: RTCPeerConnection | null = null;
   let session: string | null = null;
+  let bearer: string | null = null;
+  const authorised = (headers: Record<string, string> = {}) =>
+    bearer ? { ...headers, Authorization: `Bearer ${bearer}` } : headers;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
 
@@ -56,7 +62,11 @@ export function playWhep(
     pc = null;
     video.srcObject = null;
     // The relay frees the session at once rather than when it times out.
-    if (session) void fetch(session, { method: 'DELETE' }).catch(() => {});
+    if (session) {
+      void fetch(session, { method: 'DELETE', headers: authorised() }).catch(
+        () => {},
+      );
+    }
     session = null;
   };
   const again = () => {
@@ -133,9 +143,11 @@ export function playWhep(
           }
         };
       });
+      bearer = await token();
+      if (pc !== peer) return;
       const response = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/sdp' },
+        headers: authorised({ 'Content-Type': 'application/sdp' }),
         body: peer.localDescription?.sdp ?? '',
       });
       if (!response.ok) throw new Error(`WHEP ${response.status}`);

@@ -10,6 +10,7 @@ pub mod feeds;
 pub mod handlers;
 pub mod presets;
 pub mod refusal;
+pub mod relay;
 pub mod schema;
 pub mod show;
 pub mod store;
@@ -50,4 +51,7 @@ mod entry {
     http_entry!(api_save_presets => handlers::handle_save_presets);
     http_entry!(api_feeds => handlers::handle_feeds);
     http_entry!(api_save_feeds => handlers::handle_save_feeds);
+    http_entry!(api_feed_token => handlers::handle_feed_token);
+    http_entry!(api_relay_config => handlers::handle_relay_config);
+    http_entry!(api_relay_auth => handlers::handle_relay_auth);
 }

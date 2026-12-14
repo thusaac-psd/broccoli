@@ -2,6 +2,7 @@
 //! to the WASM ABI.
 
 use broccoli_server_sdk::prelude::*;
+use broccoli_server_sdk::types::BroadcastScope;
 use broccoli_server_sdk::types::host_io::LiveAudience;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -10,6 +11,7 @@ use crate::crib;
 use crate::feeds::{self, Feeds};
 use crate::presets::{self, Invalid, Presets};
 use crate::refusal::Refusal;
+use crate::relay;
 use crate::show::{self, Move, Shot};
 use crate::store::{self, Mover, Stored};
 
@@ -80,6 +82,15 @@ pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 /// answers only a broadcast key or the contest's staff.
 fn broadcast_reader(req: &PluginHttpRequest) -> Result<(&RouteContest, bool), ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
+    // The relay's key is on the media machine: it reads only its own config.
+    if info.broadcast == Some(BroadcastScope::Relay) {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::RelayKey,
+            "A relay key reads only the relay's own config",
+        )
+        .into());
+    }
     let staff = req.is_staff();
     if info.broadcast.is_none() && !staff {
         return Err(PluginHttpResponse::refuse(
@@ -343,5 +354,61 @@ pub fn handle_save_feeds(
             .log
             .info(&format!("Could not announce the feed settings: {error}"));
     }
-    ok(serde_json::to_value(&checked).map_err(|e| ApiError::internal(e.to_string()))?)
+    let saved = feeds::read(host, contest_id)?;
+    ok(serde_json::to_value(&saved).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+/// A feed token for watching the contest's team feeds on the relay, for an
+/// overlay or desk key or the contest's staff; never a relay key, a
+/// contestant or a spectator.
+pub fn handle_feed_token(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    let token = relay::issue_read_token(host, info.id)?;
+    ok(serde_json::json!({
+        "token": token,
+        "expires_in_secs": relay::READ_TOKEN_SECS,
+    }))
+}
+
+/// The relay's MediaMTX config and where it asks its sign-in check, for the
+/// contest's relay key only. Each fetch makes the relay a new secret, so a
+/// config fetched before stops passing the check, and marks feed tokens
+/// enforced.
+pub fn handle_relay_config(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    if info.broadcast != Some(BroadcastScope::Relay) {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::NotRelay,
+            "The relay config is read with the contest's relay key",
+        )
+        .into());
+    }
+    let secret = relay::rotate_relay_secret(host, info.id)?;
+    ok(serde_json::json!({
+        "mediamtx": relay::mediamtx_config(info.id),
+        "auth_path": relay::auth_path(&secret),
+    }))
+}
+
+/// The relay's sign-in check, called by MediaMTX before every publish and
+/// read with the secret of its config in the path. Answers 200 to let the
+/// client through and 403 otherwise; it says nothing of why.
+pub fn handle_relay_auth(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let secret = req.params.get("secret").map_or("", String::as_str);
+    let request: relay::AuthRequest = parse_body(req)?;
+    if relay::allows(host, secret, &request)? {
+        ok(serde_json::json!({}))
+    } else {
+        Err(PluginHttpResponse::refuse(403, Refusal::FeedRefused, "Refused").into())
+    }
 }

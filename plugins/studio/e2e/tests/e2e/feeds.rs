@@ -43,7 +43,10 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         res.json::<serde_json::Value>().await.unwrap()
     };
 
-    assert_eq!(read_with_key().await, json!({ "relay_url": null }));
+    assert_eq!(
+        read_with_key().await,
+        json!({ "relay_url": null, "tokens_enforced": false })
+    );
 
     // Saved trimmed, without its trailing slash.
     let res = app
@@ -54,7 +57,7 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let saved = json!({ "relay_url": "http://10.0.0.5:8889" });
+    let saved = json!({ "relay_url": "http://10.0.0.5:8889", "tokens_enforced": false });
     assert_eq!(res.body, saved);
     assert_eq!(read_with_key().await, saved);
     let res = app.get_with_token(&route(contest), &admin).await;
@@ -90,5 +93,8 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         .put_with_token(&route(contest), &json!({ "relay_url": null }), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(read_with_key().await, json!({ "relay_url": null }));
+    assert_eq!(
+        read_with_key().await,
+        json!({ "relay_url": null, "tokens_enforced": false })
+    );
 }

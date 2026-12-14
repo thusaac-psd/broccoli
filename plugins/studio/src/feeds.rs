@@ -64,17 +64,29 @@ impl Feeds {
 #[derive(Deserialize)]
 struct Row {
     relay_url: Option<String>,
+    #[serde(default)]
+    enforced: bool,
+}
+
+/// The feed settings as read: the relay address, and whether the relay has
+/// fetched its config, so it checks feed tokens.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct FeedsView {
+    pub relay_url: Option<String>,
+    pub tokens_enforced: bool,
 }
 
 /// `contest_id`'s feed settings; none while nothing was saved.
-pub fn read(host: &Host, contest_id: i32) -> Result<Feeds, SdkError> {
+pub fn read(host: &Host, contest_id: i32) -> Result<FeedsView, SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
-        "SELECT relay_url FROM studio_feed WHERE contest_id = $1",
+        "SELECT relay_url, relay_seen_at IS NOT NULL AS enforced \
+         FROM studio_feed WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
-    Ok(Feeds {
-        relay_url: row.and_then(|r| r.relay_url),
-    })
+    Ok(row.map_or_else(FeedsView::default, |r| FeedsView {
+        relay_url: r.relay_url,
+        tokens_enforced: r.enforced,
+    }))
 }
 
 /// Replaces `contest_id`'s feed settings with `feeds`, already checked.
