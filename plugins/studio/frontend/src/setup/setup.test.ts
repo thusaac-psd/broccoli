@@ -33,11 +33,11 @@ test('an overlay address carries the key and its name in the fragment only', () 
   );
 });
 
-test('the scene collection puts the overlay, locked, full frame, on the program scene', () => {
+test('the scene collection puts the overlay, locked, full frame, on the program and studio scenes', () => {
   let n = 0;
   const collection = sceneCollection({
     name: 'Finals',
-    scenes: { program: 'Program', check: 'Check' },
+    scenes: { program: 'Program', studio: 'Studio', check: 'Check' },
     sources: { overlay: 'Overlay', check: 'Overlay check' },
     programUrl: 'https://oj.example/p',
     checkUrl: 'https://oj.example/c',
@@ -72,6 +72,13 @@ test('the scene collection puts the overlay, locked, full frame, on the program 
   assert.equal(item!.source_uuid, overlay.uuid);
   assert.equal(item!.name, 'Overlay');
   assert.equal(item!.locked, true);
+  // The studio scene lays the same overlay over the cameras.
+  const studio = byName.get('Studio') as typeof program;
+  assert.equal(studio.settings.items[0]!.source_uuid, overlay.uuid);
+  assert.deepEqual(
+    collection.scene_order.map((s) => s.name),
+    ['Program', 'Studio', 'Check'],
+  );
   // Every id unique.
   const uuids = collection.sources.map((s) => s.uuid);
   assert.equal(new Set(uuids).size, uuids.length);

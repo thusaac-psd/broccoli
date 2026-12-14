@@ -1365,6 +1365,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast/health': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read how a contest's broadcast sources stand, with a broadcast key
+     * @description Every source that has reported for the contest, by name, with its kind, how it stands (`live`, `behind` or `silent`, as `listBroadcastSources` says), its release and when it last reported: what the OBS dock reads to refresh a source that went silent. Read with a broadcast key of the contest (`X-Broadcast-Key`); it carries no address and no key label.
+     */
+    get: operations['readBroadcastHealth'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/broadcast/heartbeat': {
     parameters: {
       query?: never;
@@ -4329,6 +4349,10 @@ export interface components {
        */
       size: number;
     };
+    BroadcastHealthResponse: {
+      /** @description Every source that has reported, by name. */
+      sources: components['schemas']['BroadcastSourceHealthEntry'][];
+    };
     /** @description What a broadcast source reports, every few seconds, with its broadcast key. */
     BroadcastHeartbeatRequest: {
       /**
@@ -4459,6 +4483,17 @@ export interface components {
      * @enum {string}
      */
     BroadcastSourceHealth: 'live' | 'behind' | 'silent';
+    /** @description How one source stands, as a broadcast key reads it: no address, no key. */
+    BroadcastSourceHealthEntry: {
+      health: components['schemas']['BroadcastSourceHealth'];
+      /** @example overlay */
+      kind: string;
+      /** Format: date-time */
+      last_seen_at: string;
+      release: string;
+      /** @example program@obs-main */
+      source: string;
+    };
     BroadcastSourceListResponse: {
       /** @description Every source that has reported, by name. */
       sources: components['schemas']['BroadcastSourceResponse'][];
@@ -14247,6 +14282,47 @@ export interface operations {
         };
       };
       /** @description Contest or key not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  readBroadcastHealth: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description A broadcast key of the contest */
+        'X-Broadcast-Key': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's sources */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastHealthResponse'];
+        };
+      };
+      /** @description No key, or an invalid or revoked one (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description The key is another contest's (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

@@ -1,12 +1,13 @@
 // An OBS Studio scene collection for a contest's broadcast: what "Scene
 // Collection → Import" reads. The overlay is a browser source the size of
-// the canvas; the crew puts the cameras below it.
+// the canvas, on the program scene alone and on the studio scene over the
+// cameras the crew adds below it. The dock finds both scenes by name.
 
 export interface SceneCollectionInput {
   /** The collection's name in OBS. */
   name: string;
   /** Scene names, in the crew's language. */
-  scenes: { program: string; check: string };
+  scenes: { program: string; studio: string; check: string };
   /** Source names. */
   sources: { overlay: string; check: string };
   programUrl: string;
@@ -93,11 +94,18 @@ export function sceneCollection(input: SceneCollectionInput) {
     name: input.name,
     current_scene: input.scenes.program,
     current_program_scene: input.scenes.program,
-    scene_order: [{ name: input.scenes.program }, { name: input.scenes.check }],
+    scene_order: [
+      { name: input.scenes.program },
+      { name: input.scenes.studio },
+      { name: input.scenes.check },
+    ],
     sources: [
       browserSource(input.sources.overlay, overlay, input.programUrl),
       browserSource(input.sources.check, check, input.checkUrl),
       scene(input.scenes.program, input.uuid(), input.sources.overlay, overlay),
+      // The same overlay source, so one page draws both scenes and a cut
+      // between them never reloads it.
+      scene(input.scenes.studio, input.uuid(), input.sources.overlay, overlay),
       scene(input.scenes.check, input.uuid(), input.sources.check, check),
     ],
     groups: [],

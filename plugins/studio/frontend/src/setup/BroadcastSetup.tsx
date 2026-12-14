@@ -46,6 +46,7 @@ import { shotName } from '../ShotFrame.tsx';
 import {
   CHECK_SOURCE,
   consoleAddress,
+  dockAddress,
   isLoopback,
   mcAddress,
   OVERLAY_SOURCES,
@@ -330,12 +331,14 @@ function MadeKeyDialog({
     check: true,
   });
   const mcUrl = mcAddress(origin, contestId, made.key);
+  const dockUrl = dockAddress(origin, contestId, made.key);
 
   const download = () => {
     const collection = sceneCollection({
       name: t('studio.setup.obs.collection', { label: made.label }),
       scenes: {
         program: t('studio.setup.obs.programScene'),
+        studio: t('studio.setup.obs.studioScene'),
         check: t('studio.setup.obs.checkScene'),
       },
       sources: {
@@ -395,6 +398,12 @@ function MadeKeyDialog({
             <Address label={t('studio.setup.made.main')} value={mainUrl} />
             <Address label={t('studio.setup.made.backup')} value={backupUrl} />
             <Address label={t('studio.setup.made.check')} value={checkUrl} />
+            <div className="flex flex-col gap-1">
+              <Address label={t('studio.setup.made.dock')} value={dockUrl} />
+              <p className="text-xs text-muted-foreground">
+                {t('studio.setup.made.dockHint')}
+              </p>
+            </div>
             <Address label={t('studio.setup.made.key')} value={made.key} />
             <div className="flex flex-wrap items-center gap-3">
               <Button

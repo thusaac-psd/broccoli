@@ -352,6 +352,7 @@ fn broadcast_key_routes() -> OpenApiRouter<AppState> {
 fn broadcast_routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(handlers::contest::report_broadcast_heartbeat))
+        .routes(routes!(handlers::contest::read_broadcast_health))
         .routes(routes!(handlers::contest::list_broadcast_sources))
         .routes(routes!(handlers::contest::forget_broadcast_source))
         .merge(
