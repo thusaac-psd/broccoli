@@ -7,6 +7,7 @@ import {
   appliedAt,
   type Beat,
   type CeremonyStatus,
+  type Spot,
   spotOf,
   type WireSpot,
 } from './board.ts';
@@ -19,6 +20,13 @@ export function wireSpot(beats: Beat[], index: number): WireSpot {
     : spot;
 }
 
+/** The page's spot for the server's name of one. */
+export function spotOfWire(spot: WireSpot): Spot {
+  return spot.at === 'beat'
+    ? { at: 'beat', step: spot.step, kind: spot.beat }
+    : spot;
+}
+
 /** How many steps the server has applied at `spot`, out of `total`. */
 export function appliedOn(spot: WireSpot, total: number): number {
   if (spot.at === 'start') return 0;
@@ -28,6 +36,10 @@ export function appliedOn(spot: WireSpot, total: number): number {
 
 /** How the stream stands with the presenter's last press. */
 export type OnAir =
+  /** This presenter keeps off the stream: presses send nothing. */
+  | { kind: 'off' }
+  /** Taking the ceremony off the stream. */
+  | { kind: 'leaving' }
   /** The press is on its way. */
   | { kind: 'sending'; landed: WireSpot | null }
   /** The stream shows the last press. */

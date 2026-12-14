@@ -1213,7 +1213,7 @@ const Row = memo(function Row({
         )}
       </span>
       <span className="flex min-w-0 items-center gap-[0.35em]">
-        <RowName name={name} username={username} fontSize={fontSize} />
+        <RowName name={name} username={username} />
         {firsts && !medal && (
           // A first solve is honoured in the row, as the team's place
           // settles; a medal team's card names its first solves instead.
@@ -1299,34 +1299,16 @@ function Rolling({
   );
 }
 
-/** The smallest a long team name shrinks to in its row before it is cut. */
-const MIN_ROW_NAME_SCALE = 0.72;
-
 /**
- * A team's name in its row: shrunk to fit when it is long, so two teams of
- * one school that differ only at the end stay told apart.
+ * A team's name in its row, at the row's one size: a long name takes a
+ * second line rather than shrinking, so it reads as large as any other.
  */
-function RowName({
-  name,
-  username,
-  fontSize,
-}: {
-  name: string;
-  username: string;
-  fontSize: number;
-}) {
-  const box = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    el.style.fontSize = '';
-    const scale = el.clientWidth / el.scrollWidth || 1;
-    if (scale < 1) {
-      el.style.fontSize = `${Math.max(MIN_ROW_NAME_SCALE, scale)}em`;
-    }
-  }, [name, fontSize]);
+function RowName({ name, username }: { name: string; username: string }) {
   return (
-    <span ref={box} className="min-w-0 truncate" title={username}>
+    <span
+      className="line-clamp-2 min-w-0 leading-[1.1] [overflow-wrap:anywhere]"
+      title={username}
+    >
       {name}
     </span>
   );
@@ -1494,7 +1476,10 @@ function AwardCard({
           className="icpc-line-in flex shrink-0 items-stretch gap-[2.4cqw] border-l-2 border-[var(--icpc-rule)] pl-[2.6cqw]"
           style={line(480)}
         >
-          <Stat label={t('icpc.results.award.stat.rank')} value={rank} />
+          {/* The tile shows a medal's place; a first solve's shows the bolt. */}
+          {!medal && !champion && (
+            <Stat label={t('icpc.results.award.stat.rank')} value={rank} />
+          )}
           <Stat
             label={t('icpc.results.award.stat.solved')}
             value={score.solved}
