@@ -269,7 +269,7 @@ async fn resolve(
             }
             Ok((out, missing))
         }
-        Resolve::Request(ParticipantBatchTargets::Search { search }) => {
+        Resolve::Request(ParticipantBatchTargets::Search { search, filters }) => {
             let term = escape_like(search.trim()).to_lowercase();
             let pattern = format!("%{term}%");
             let limit = i64::try_from(PARTICIPANT_BATCH_MAX + 1).unwrap_or(i64::MAX);
@@ -295,7 +295,13 @@ async fn resolve(
                             OR lower(cu.room) LIKE $2 ESCAPE '\\' \
                             OR lower(cu.seat) LIKE $2 ESCAPE '\\' \
                             OR lower(cu.members::text) LIKE $2 ESCAPE '\\') \
-                     ORDER BY cu.registered_at, cu.user_id LIMIT $3"
+                       {} \
+                     ORDER BY cu.registered_at, cu.user_id LIMIT $3",
+                    filters
+                        .sql_conditions("cu")
+                        .iter()
+                        .map(|condition| format!("AND {condition} "))
+                        .collect::<String>()
                 )
             };
             let rows = txn

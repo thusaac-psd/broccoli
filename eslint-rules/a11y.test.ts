@@ -110,3 +110,19 @@ test('text tokens keep their contrast', () => {
     ].map((code) => ({ code, errors: [{ messageId: 'dimmed' }] })),
   });
 });
+
+test('labels are set apart by size and weight, not case or spacing', () => {
+  tester.run('label-case', a11y.rules['label-case'], {
+    valid: [
+      '<h2 className="text-sm font-semibold" />',
+      '<span className="text-4xl tracking-tight" />',
+      '<span className="tracking-tighter" />',
+    ],
+    invalid: [
+      '<p className="text-xs uppercase" />',
+      '<p className="text-2xs tracking-[0.15em]" />',
+      'cn("font-semibold tracking-wide")',
+      '<p className={`a ${b} uppercase`} />',
+    ].map((code) => ({ code, errors: [{ messageId: 'shouted' }] })),
+  });
+});

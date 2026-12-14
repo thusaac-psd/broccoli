@@ -225,9 +225,7 @@ function Field({
 }) {
   return (
     <div className="min-w-0">
-      <p className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </p>
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
       <div className="mt-1 min-w-0">{children}</div>
     </div>
   );

@@ -74,9 +74,7 @@ export function ContestAdminActions() {
 
   return (
     <div className="flex flex-col gap-1 rounded-lg border p-4">
-      <p className="mb-1 text-2xs font-semibold uppercase tracking-[0.15em] text-muted-foreground">
-        {t('admin.actions')}
-      </p>
+      <h2 className="mb-1 text-sm font-semibold">{t('admin.actions')}</h2>
       <ContestReadinessLine
         contestId={contest.id}
         onOpen={() => open('problems', contest)}

@@ -7344,11 +7344,12 @@ export interface components {
           by: 'user_ids';
           user_ids: number[];
         }
-      | {
+      | (components['schemas']['RosterFilters'] & {
+          search: string;
+        } & {
           /** @enum {string} */
           by: 'search';
-          search: string;
-        };
+        });
     /** @description A user a batch change reached. */
     ParticipantBatchUser: {
       display_name: string;
@@ -8323,6 +8324,33 @@ export interface components {
      * @enum {string}
      */
     RoleChange: 'add' | 'remove';
+    /**
+     * @description Narrows a contest's roster, each by whether the participant has the
+     *     thing (`true`) or lacks it (`false`); a filter left out narrows nothing.
+     */
+    RosterFilters: {
+      /**
+       * @description They stand disqualified.
+       * @example false
+       */
+      disqualified?: boolean | null;
+      /**
+       * @description The account names its team's members.
+       * @example true
+       */
+      has_members?: boolean | null;
+      /**
+       * @description A seat is set.
+       * @example true
+       */
+      seated?: boolean | null;
+      /**
+       * @description Their own time differs from the contest's: extra time, a late start
+       *     or a pause of theirs.
+       * @example true
+       */
+      time_adjusted?: boolean | null;
+    };
     /**
      * @description The `access` key of a route.
      * @enum {string}
@@ -12790,6 +12818,11 @@ export interface operations {
          * @example running
          */
         phase?: string;
+        /**
+         * @description Only contests of this registered type.
+         * @example my-contest-type
+         */
+        contest_type?: string;
       };
       header?: never;
       path?: never;
@@ -16068,6 +16101,27 @@ export interface operations {
         sort_by?: string;
         /** @example asc */
         sort_order?: string;
+        /**
+         * @description A seat is set (`true`) or not (`false`).
+         * @example true
+         */
+        seated?: boolean;
+        /**
+         * @description Their own time differs from the contest's: extra time, a late start
+         *     or a pause of theirs.
+         * @example true
+         */
+        time_adjusted?: boolean;
+        /**
+         * @description They stand disqualified.
+         * @example false
+         */
+        disqualified?: boolean;
+        /**
+         * @description The account names its team's members.
+         * @example true
+         */
+        has_members?: boolean;
       };
       header?: never;
       path: {
