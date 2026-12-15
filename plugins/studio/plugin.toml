@@ -251,9 +251,17 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_delete_recordings"
 
+# A playback token for one team's recordings, logged with who asked.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/recording/playback/{user_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_playback"
+
 # What contestants are told: whether machines capture and what is
-# recorded. Anyone signed in who sees the contest reads it, so the line
-# shows on its pages before a contestant registers.
+# recorded. Anyone signed in who sees the contest asks; it answers people
+# registered in it, and null to everyone else, staff included.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/studio/contests/{contest_id}/recording/notice"

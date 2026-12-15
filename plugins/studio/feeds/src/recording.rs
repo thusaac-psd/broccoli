@@ -15,6 +15,19 @@ pub fn record_path(dir: &Path) -> PathBuf {
         .join("%Y-%m-%d_%H-%M-%S-%f")
 }
 
+/// Makes the recordings directory under `dir`, readable by this user
+/// alone, as is one made before.
+pub fn prepare(dir: &Path) -> std::io::Result<()> {
+    let recordings = dir.join(RECORDINGS);
+    std::fs::create_dir_all(&recordings)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&recordings, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// What studio answers about recording.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RecordAnswer {
@@ -23,6 +36,9 @@ pub struct RecordAnswer {
     pub delete_after_days: i32,
     #[serde(default)]
     pub delete: Option<String>,
+    /// Seconds until the window closes: the relay stops recording then on
+    /// its own if studio has not said so.
+    pub stop_in_secs: u64,
 }
 
 /// The disk the recordings are on.
@@ -198,6 +214,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_recordings_are_readable_by_this_user_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("broccoli-recordings-mode-{}", std::process::id()));
+        let dir = Dir(root);
+        let recordings = dir.path().join(RECORDINGS);
+        std::fs::create_dir_all(&recordings).unwrap();
+        std::fs::set_permissions(&recordings, std::fs::Permissions::from_mode(0o755)).unwrap();
+        prepare(dir.path()).unwrap();
+        let mode = std::fs::metadata(&recordings).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 
     #[test]

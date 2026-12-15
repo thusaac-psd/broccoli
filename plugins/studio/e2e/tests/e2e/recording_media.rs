@@ -15,6 +15,9 @@ use crate::capture_media::{Generated, ffmpeg};
 use crate::common::E2eTestApp;
 use crate::relay_media::{RELAY_PORTS, WEBRTC, make_key, mediamtx, until, with_key};
 
+/// The port the relay plays recordings back on, as studio's config sets it.
+const PLAYBACK_PORT: u16 = 9996;
+
 fn studio(contest: i32, name: &str) -> String {
     format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/{name}")
 }
@@ -203,6 +206,66 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
     })
     .await;
     assert!(reads(&ffmpeg, &cam, &token).await);
+
+    // The footage is this user's alone: no file or directory under the
+    // recordings is open to anyone else on the relay machine.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode(&recordings) & 0o777, 0o700);
+        for file in files(&recordings) {
+            assert_eq!(mode(&file) & 0o077, 0, "{}", file.display());
+            assert_eq!(
+                mode(file.parent().unwrap()) & 0o077,
+                0,
+                "{}",
+                file.display()
+            );
+        }
+    }
+
+    // Staff play a team's recordings back with a playback token, sent in
+    // the query as a video element does; a feed token plays nothing.
+    let res = app
+        .post_with_token(
+            &studio(contest, &format!("recording/playback/{user}")),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let playback = res.body["token"].as_str().unwrap().to_string();
+    let list = |token: String| {
+        let cam = cam.clone();
+        async move {
+            reqwest::get(format!(
+                "http://127.0.0.1:{}/list?path={cam}&token={token}",
+                PLAYBACK_PORT
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(list(token.clone()).await.status(), 401);
+    let res = list(playback.clone()).await;
+    assert_eq!(res.status(), 200);
+    let spans: Value = res.json().await.unwrap();
+    let start = spans[0]["start"].as_str().unwrap().to_string();
+    let res = reqwest::Client::new()
+        .get(format!("http://127.0.0.1:{PLAYBACK_PORT}/get"))
+        .query(&[
+            ("path", cam.as_str()),
+            ("start", start.as_str()),
+            ("duration", "1"),
+            ("format", "fmp4"),
+            ("token", playback.as_str()),
+        ])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(!res.bytes().await.unwrap().is_empty());
 
     // A delete stops recording, empties the disk, and says so.
     let res = app

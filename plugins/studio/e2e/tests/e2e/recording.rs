@@ -31,7 +31,21 @@ async fn report(app: &E2eTestApp, route: &str, disk: Value, deleted: Value) -> V
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    res.body["record"].clone()
+    let mut record = res.body["record"].clone();
+    // How long the window has left: checked apart, as it runs down.
+    let left = record["stop_in_secs"].as_i64().unwrap();
+    assert!(left >= 0, "{record}");
+    record.as_object_mut().unwrap().remove("stop_in_secs");
+    record
+}
+
+/// The seconds the relay is told are left in the window.
+async fn left_in_window(app: &E2eTestApp, route: &str) -> i64 {
+    let res = app
+        .post_without_token(route, &json!({ "feeds": [], "addresses": [] }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    res.body["record"]["stop_in_secs"].as_i64().unwrap()
 }
 
 fn disk(free: u64, recorded: u64) -> Value {
@@ -115,8 +129,8 @@ async fn recording_is_off_until_staff_turn_it_on_and_follows_the_window_and_the_
         json!({ "webcams": false, "screens": false, "delete_after_days": 30, "delete": null })
     );
 
-    // The notice says nothing is recorded. Anyone signed in who sees the
-    // contest reads it, so it shows before they register; no one else does.
+    // The notice says nothing is recorded, to the people taking part
+    // alone: staff and anyone not registered read nothing.
     let notice = studio(contest, "recording/notice");
     let res = app.get_with_token(&notice, &contestant).await;
     assert_eq!(res.status, 200, "{}", res.text);
@@ -124,8 +138,11 @@ async fn recording_is_off_until_staff_turn_it_on_and_follows_the_window_and_the_
         res.body,
         json!({ "capture": false, "mode": "off", "retention_days": 30 })
     );
-    let res = app.get_with_token(&notice, &outsider).await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    for reader in [&outsider, &admin] {
+        let res = app.get_with_token(&notice, reader).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body, Value::Null);
+    }
     let res = app.get_without_token(&notice).await;
     assert_eq!(res.status, 401, "{}", res.text);
 
@@ -186,9 +203,15 @@ async fn recording_is_off_until_staff_turn_it_on_and_follows_the_window_and_the_
 
     // Past the window it stops; an extension brings it back on the next
     // report.
+    // The relay is told how long is left, so it stops on its own when
+    // studio cannot be reached.
+    set_end(&app, contest, "now() + interval '10 minutes'").await;
+    let left = left_in_window(&app, &route).await;
+    assert!((2380..=2400).contains(&left), "{left}");
     set_end(&app, contest, "now() - interval '31 minutes'").await;
     let record = report(&app, &route, disk(500_000, 0), Value::Null).await;
     assert_eq!(record["screens"], false);
+    assert_eq!(left_in_window(&app, &route).await, 0);
     let res = app
         .get_with_token(&studio(contest, "recording"), &admin)
         .await;
@@ -261,4 +284,130 @@ async fn files_past_due_with_a_silent_relay_are_flagged() {
     assert_eq!(res.body["overdue"], true, "{}", res.text);
     let due = res.body["due_ms"].as_f64().unwrap();
     assert!(due < res.body["now_ms"].as_f64().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_playback_token_plays_one_teams_recordings_and_is_logged() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("pb_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let team = app.create_authenticated_user("pb_team", "pass1234").await;
+    app.register_for_contest(contest, &team).await;
+    let other = app.create_authenticated_user("pb_other", "pass1234").await;
+    app.register_for_contest(contest, &other).await;
+    let res = app
+        .get_with_token(&studio(contest, "relay/feeds"), &admin)
+        .await;
+    let id_of = |name: &str| {
+        res.body["teams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["username"] == name)
+            .unwrap()["user_id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (team_id, other_id) = (id_of("pb_team"), id_of("pb_other"));
+    let playback = |user: i64| studio(contest, &format!("recording/playback/{user}"));
+
+    // Staff alone ask, for a team of the contest, once the relay is set.
+    let res = app
+        .post_with_token(&playback(team_id), &json!({}), &team)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app
+        .post_with_token(&playback(team_id), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.NO_RELAY");
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&playback(2_000_000), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.NO_SUCH_TEAM");
+    let res = app
+        .post_with_token(&playback(team_id), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["base"], "http://10.0.0.5:9996");
+    assert_eq!(res.body["cam"], format!("c{contest}/u{team_id}/cam"));
+    assert_eq!(res.body["expires_in_secs"], 600);
+    let token = res.body["token"].as_str().unwrap().to_string();
+
+    // The relay's check lets the token play that team's recordings alone,
+    // sent in the query as a video element does, and read nothing live.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "relay", "scope": "relay" }),
+            &admin,
+        )
+        .await;
+    let relay_key = res.body["key"].as_str().unwrap().to_string();
+    let overlay = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "obs", "scope": "overlay" }),
+            &admin,
+        )
+        .await
+        .body["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let res = with_key(&app, &studio(contest, "relay/config"), &relay_key).await;
+    let auth = res.body["auth_path"].as_str().unwrap().to_string();
+    let config = res.body["mediamtx"].as_str().unwrap();
+    assert!(config.contains("playback: yes\n"), "{config}");
+    let check = |action: &str, user: i64, token: &str, in_query: bool| {
+        let path = format!("c{contest}/u{user}/cam");
+        let body = if in_query {
+            json!({ "action": action, "path": path, "token": "", "password": "",
+                    "query": format!("path={path}&start=2026-01-01T00:00:00Z&token={token}") })
+        } else {
+            json!({ "action": action, "path": path, "token": token, "password": "", "query": "" })
+        };
+        let (app, auth) = (&app, auth.clone());
+        async move { app.post_without_token(&auth, &body).await.status }
+    };
+    assert_eq!(check("playback", team_id, &token, true).await, 200);
+    assert_eq!(check("playback", team_id, &token, false).await, 200);
+    assert_eq!(check("playback", other_id, &token, true).await, 403);
+    assert_eq!(check("read", team_id, &token, false).await, 403);
+    let (_, body) = {
+        let res = with_key(&app, &studio(contest, "feeds/token"), &overlay).await;
+        (res.status, res.body)
+    };
+    let read = body["token"].as_str().unwrap().to_string();
+    assert_eq!(check("read", team_id, &read, false).await, 200);
+    assert_eq!(check("playback", team_id, &read, true).await, 403);
+    assert_eq!(check("playback", team_id, "", true).await, 403);
+
+    // Staff see who opened which team's footage, newest first.
+    let res = app
+        .post_with_token(&playback(other_id), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .get_with_token(&studio(contest, "recording"), &admin)
+        .await;
+    let log = res.body["playbacks"].as_array().unwrap();
+    assert_eq!(log.len(), 2, "{log:?}");
+    assert_eq!(log[0]["username"], "pb_other");
+    assert_eq!(log[0]["viewer"], "pb_admin");
+    assert_eq!(log[1]["username"], "pb_team");
+    assert!(log[1]["at_ms"].as_f64().is_some());
 }

@@ -316,6 +316,10 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                     }
                 };
                 recorder.measure(&options.dir).await;
+                if let Some(off) = recorder.past_window(Instant::now()) {
+                    warn!("the recording window closed without word from studio; stopping recording");
+                    recorder.set(&client, options.contest, off).await;
+                }
                 if let Some(disk) = recorder.disk.filter(|disk| disk.free_percent() < recording::WARN_FREE_PERCENT)
                     && raised.due("disk", Instant::now())
                 {
@@ -513,7 +517,23 @@ fn start(
 ) -> anyhow::Result<Child> {
     let dir = std::path::absolute(&options.dir)
         .with_context(|| format!("resolving {}", options.dir.display()))?;
-    let mut child = Command::new(&options.mediamtx)
+    // A recordings directory that cannot be made fails the recorder alone,
+    // never the live feeds.
+    if let Err(e) = recording::prepare(&dir) {
+        warn!("making the recordings directory: {e}");
+    }
+    let mut command = Command::new(&options.mediamtx);
+    // The recordings are footage of people: MediaMTX writes them for this
+    // user alone.
+    #[cfg(unix)]
+    // SAFETY: `umask` is async-signal-safe and touches nothing else.
+    unsafe {
+        command.pre_exec(|| {
+            libc::umask(0o077);
+            Ok(())
+        });
+    }
+    let mut child = command
         .arg(config)
         .env("MTX_AUTHHTTPADDRESS", auth)
         .env("MTX_PATHDEFAULTS_RECORDPATH", recording::record_path(&dir))
@@ -567,14 +587,19 @@ fn mediamtx_level(line: &str) -> Option<Level> {
     }
 }
 
-/// `text` with every relay secret (`secret=…` in an address) replaced, so
-/// an error that quotes the sign-in check's address never logs it.
+/// `text` with every relay secret and token in an address (`secret=…`,
+/// `token=…`) replaced, so an error that quotes the sign-in check's address
+/// or a playback request never logs them.
 pub fn redact(text: &str) -> String {
-    const MARK: &str = "secret=";
+    const MARKS: [&str; 2] = ["secret=", "token="];
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(MARK) {
-        let value = at + MARK.len();
+    while let Some((at, mark)) = MARKS
+        .iter()
+        .filter_map(|mark| rest.find(mark).map(|at| (at, mark)))
+        .min()
+    {
+        let value = at + mark.len();
         out.push_str(&rest[..value]);
         out.push('…');
         let end = rest[value..]
@@ -700,7 +725,12 @@ struct Recorder {
     /// MediaMTX starts, so it is told again.
     applied: Option<(bool, bool, i32)>,
     disk: Option<DiskReport>,
+    /// When the disk was last measured, and the walk running, if any: a
+    /// report never waits on it.
     measured: Option<Instant>,
+    measuring: Option<tokio::task::JoinHandle<Option<DiskReport>>>,
+    /// When the window closes by studio's last answer.
+    stop_at: Option<Instant>,
     /// The delete running, by studio's id.
     deleting: Option<(String, tokio::task::JoinHandle<std::io::Result<()>>)>,
     /// A delete done, to report.
@@ -711,8 +741,14 @@ struct Recorder {
 }
 
 impl Recorder {
-    /// Measures the disk every [`DISK_EVERY`], and right after a delete.
+    /// Measures the disk every [`DISK_EVERY`], and right after a delete, in
+    /// the background: this keeps the last measure and starts the next.
     async fn measure(&mut self, dir: &std::path::Path) {
+        let dir = dir.to_path_buf();
+        self.measure_with(move || recording::disk(&dir)).await;
+    }
+
+    async fn measure_with(&mut self, walk: impl FnOnce() -> Option<DiskReport> + Send + 'static) {
         if let Some((id, handle)) = self.deleting.take_if(|(_, handle)| handle.is_finished()) {
             match handle.await {
                 Ok(Ok(())) => {
@@ -723,17 +759,32 @@ impl Recorder {
                 Ok(Err(e)) => warn!("deleting the recordings: {e}"),
                 Err(e) => warn!("deleting the recordings: {e}"),
             }
+            // A walk started before the delete counts what is gone.
+            if let Some(walk) = self.measuring.take() {
+                walk.abort();
+            }
             self.measured = None;
         }
-        if self.measured.is_some_and(|at| at.elapsed() < DISK_EVERY) {
+        if let Some(walk) = self.measuring.take_if(|walk| walk.is_finished()) {
+            match walk.await {
+                Ok(disk) => self.disk = disk,
+                Err(e) => warn!("measuring the disk: {e}"),
+            }
+        }
+        if self.measuring.is_some() || self.measured.is_some_and(|at| at.elapsed() < DISK_EVERY) {
             return;
         }
-        let dir = dir.to_path_buf();
-        match tokio::task::spawn_blocking(move || recording::disk(&dir)).await {
-            Ok(disk) => self.disk = disk,
-            Err(e) => warn!("measuring the disk: {e}"),
-        }
+        self.measuring = Some(tokio::task::spawn_blocking(walk));
         self.measured = Some(Instant::now());
+    }
+
+    /// What to set once the window has closed by studio's last answer while
+    /// something still records: nothing records past it, even when studio
+    /// cannot be reached to say so.
+    fn past_window(&self, now: Instant) -> Option<(bool, bool, i32)> {
+        let (webcams, screens, days) = self.applied?;
+        (self.stop_at.is_some_and(|at| now >= at) && (webcams || screens))
+            .then_some((false, false, days))
     }
 
     /// Turns recording on or off as studio answers, and starts a delete it
@@ -744,6 +795,7 @@ impl Recorder {
         options: &RelayOptions,
         record: &RecordAnswer,
     ) {
+        self.stop_at = Some(Instant::now() + Duration::from_secs(record.stop_in_secs));
         if let Some(id) = &record.delete
             && self.deleting.is_none()
             && self.done.as_ref() != Some(id)
@@ -945,6 +997,58 @@ mod tests {
         assert!(feeds_of("not json").is_err());
     }
 
+    #[tokio::test]
+    async fn a_report_never_waits_on_the_disk_walk() {
+        let mut recorder = Recorder::default();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let walked = DiskReport {
+            free_bytes: 1,
+            total_bytes: 2,
+            recorded_bytes: 3,
+        };
+        // The walk is held until released, and measuring returns at once.
+        recorder
+            .measure_with(move || {
+                let _ = held.recv();
+                Some(walked)
+            })
+            .await;
+        assert_eq!(recorder.disk, None);
+        // Another tick while it runs starts nothing and waits on nothing.
+        recorder.measured = None;
+        recorder.measure_with(|| panic!("a second walk")).await;
+        recorder.measured = Some(Instant::now());
+        release.send(()).unwrap();
+        while !recorder.measuring.as_ref().unwrap().is_finished() {
+            tokio::task::yield_now().await;
+        }
+        recorder
+            .measure_with(|| panic!("a walk before it is due"))
+            .await;
+        assert_eq!(recorder.disk, Some(walked));
+        assert!(recorder.measuring.is_none());
+    }
+
+    #[test]
+    fn recording_stops_on_its_own_once_the_window_closes() {
+        let now = Instant::now();
+        let mut recorder = Recorder {
+            applied: Some((true, false, 7)),
+            stop_at: Some(now + Duration::from_secs(60)),
+            ..Recorder::default()
+        };
+        assert_eq!(recorder.past_window(now), None);
+        assert_eq!(
+            recorder.past_window(now + Duration::from_secs(60)),
+            Some((false, false, 7))
+        );
+        // Nothing recording, nothing to stop.
+        recorder.applied = Some((false, false, 7));
+        assert_eq!(recorder.past_window(now + Duration::from_secs(61)), None);
+        recorder.applied = None;
+        assert_eq!(recorder.past_window(now + Duration::from_secs(61)), None);
+    }
+
     #[test]
     fn the_relay_secret_never_reaches_the_log() {
         assert_eq!(
@@ -959,6 +1063,10 @@ mod tests {
         );
         assert_eq!(redact("secret="), "secret=…");
         assert_eq!(redact("nothing here"), "nothing here");
+        assert_eq!(
+            redact("GET /get?path=c1/u2/cam&token=f00d&start=x secret=ab"),
+            "GET /get?path=c1/u2/cam&token=…&start=x secret=…"
+        );
     }
 
     #[test]

@@ -28,6 +28,7 @@ const view = (over: Partial<Recording> = {}): Recording => ({
   delete_pending: false,
   deleted_ms: null,
   deleted_by: null,
+  playbacks: [],
   now_ms: 5_000,
   ...over,
 });

@@ -28,7 +28,8 @@ const dismissedText = (contestId: number) => {
  * A line atop the contest's pages that tells whoever takes part that their
  * machine's webcam and screen go to the broadcast, and what is recorded and
  * for how long. It closes until what it says changes. A contest that
- * neither captures nor records shows nothing.
+ * neither captures nor records shows nothing, and so does every page for
+ * staff and anyone not registered: staff read it on the Recording tab.
  */
 export function RecordingNotice({ contestId }: { contestId?: number }) {
   const { user } = useAuth();
@@ -42,7 +43,7 @@ function NoticeLine({ contestId }: { contestId: number }) {
   const query = useQuery({
     queryKey: ['studio', String(contestId), 'recording-notice'],
     queryFn: () =>
-      api.get<Notice>(
+      api.get<Notice | null>(
         `/api/plugins/studio/contests/${contestId}/recording/notice`,
       ),
     staleTime: NOTICE_STALE_MS,
@@ -51,7 +52,7 @@ function NoticeLine({ contestId }: { contestId: number }) {
   const [dismissed, setDismissed] = useState(() => dismissedText(contestId));
   // The line adds to the page; a page whose notice cannot be read still
   // shows its own content and its own failures, so nothing shows here.
-  if (state.status !== 'data') return null;
+  if (state.status !== 'data' || state.data === null) return null;
   const key = noticeKey(state.data);
   if (!key) return null;
   const text = t(key, { days: state.data.retention_days });

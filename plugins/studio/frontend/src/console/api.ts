@@ -9,6 +9,7 @@ import type {
   Capture,
   Crib,
   FeedSettings,
+  PlaybackGrant,
   Recording,
   RecordingMode,
   RelayStatus,
@@ -129,6 +130,9 @@ export function useStudioApi(contestId: number) {
         mode: RecordingMode;
         retention_days: number;
       }) => send<Recording>('PUT', `${base}/recording`, setting),
+      /** Opens a team's recordings: a playback token, logged with who asked. */
+      playback: (userId: number) =>
+        send<PlaybackGrant>('POST', `${base}/recording/playback/${userId}`),
       /** Has the relay delete every recording of the contest. */
       deleteRecordings: () =>
         send<Recording>('POST', `${base}/recording/delete`),

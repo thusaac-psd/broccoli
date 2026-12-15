@@ -303,6 +303,28 @@ export interface Recording {
   deleted_ms: number | null;
   deleted_by: string | null;
   now_ms: number;
+  /** Who opened which team's recordings, newest first. */
+  playbacks: Playback[];
+}
+
+/** One opening of a team's recordings, as staff see it logged. */
+export interface Playback {
+  user_id: number;
+  /** Null once the team's account is gone. */
+  username: string | null;
+  display_name: string | null;
+  viewer: string;
+  at_ms: number;
+}
+
+/** What opens one team's recordings on the relay. */
+export interface PlaybackGrant {
+  token: string;
+  expires_in_secs: number;
+  /** The relay's playback server, such as `http://10.0.0.5:9996`. */
+  base: string;
+  cam: string;
+  screen: string;
 }
 
 /** What contestants are told of capture and recording. */

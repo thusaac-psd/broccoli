@@ -8,6 +8,7 @@ import { type ReactNode, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
 import type { RelayFeed, RelayStatus } from '../feed/types.ts';
+import { RecordingsButton } from './Playback.tsx';
 
 /** How often the relay's table is read: as often as the relay reports. */
 const RELAY_POLL_MS = 2_000;
@@ -95,13 +96,19 @@ function Relay({
         {relayKey}
       </div>
       <QueryView query={relayQuery}>
-        {(status) => <RelayTable status={status} />}
+        {(status) => <RelayTable contestId={contestId} status={status} />}
       </QueryView>
     </section>
   );
 }
 
-function RelayTable({ status }: { status: RelayStatus }) {
+function RelayTable({
+  contestId,
+  status,
+}: {
+  contestId: number;
+  status: RelayStatus;
+}) {
   const { t } = useTranslation();
   const heard = status.heard_secs_ago;
   const quiet = heard !== null && heard >= QUIET_AFTER_SECS;
@@ -143,6 +150,7 @@ function RelayTable({ status }: { status: RelayStatus }) {
               <col className="w-28" />
               <col className="w-36" />
               <col className="w-36" />
+              <col className="w-32" />
             </colgroup>
             <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
               <tr className="border-b">
@@ -157,6 +165,9 @@ function RelayTable({ status }: { status: RelayStatus }) {
                 </th>
                 <th className="px-3 py-2 font-normal">
                   {t('studio.setup.relay.screen')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  <span className="sr-only">{t('studio.playback.column')}</span>
                 </th>
               </tr>
             </thead>
@@ -179,6 +190,9 @@ function RelayTable({ status }: { status: RelayStatus }) {
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     <FeedCell feed={team.screen} />
+                  </td>
+                  <td className="px-1 py-1 text-right">
+                    <RecordingsButton contestId={contestId} team={team} />
                   </td>
                 </tr>
               ))}

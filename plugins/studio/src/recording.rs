@@ -114,6 +114,9 @@ pub struct RecordAnswer {
     pub delete_after_days: i32,
     /// Delete every recording now, then report this id back as deleted.
     pub delete: Option<String>,
+    /// Seconds until the window closes, 0 once it has: a relay that stops
+    /// hearing studio stops recording then on its own.
+    pub stop_in_secs: i64,
 }
 
 /// Which feeds to record: the setting's, within the window, while the disk
@@ -200,6 +203,11 @@ impl Window {
 
     pub fn secs(&self) -> i64 {
         (self.end_ms - self.start_ms).max(0) / 1000
+    }
+
+    /// Whole seconds until the window closes; 0 once it has.
+    pub fn left_secs(&self) -> i64 {
+        (self.end_ms - self.now_ms).max(0) / 1000
     }
 }
 
@@ -292,7 +300,8 @@ pub fn on_report(
         )?;
     }
     let row = row(host, contest_id)?;
-    let in_window = window(host, contest_id)?.contains_now();
+    let window = window(host, contest_id)?;
+    let in_window = window.contains_now();
     // A delete pending stops recording until the relay says it is done.
     let (webcams, screens) = if row.delete_id.is_some() {
         (false, false)
@@ -310,6 +319,7 @@ pub fn on_report(
         screens,
         delete_after_days: row.retention_days,
         delete: row.delete_id,
+        stop_in_secs: window.left_secs(),
     })
 }
 
@@ -345,6 +355,32 @@ pub struct RecordingView {
     pub deleted_by: Option<String>,
     /// The database clock's now, in epoch milliseconds, for the page.
     pub now_ms: f64,
+    /// Who opened which team's recordings, newest first.
+    pub playbacks: Vec<Playback>,
+}
+
+/// One playback token issued: who opened which team's recordings, when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Playback {
+    pub user_id: i32,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub viewer: String,
+    pub at_ms: f64,
+}
+
+/// The most playbacks the setup page lists.
+pub const PLAYBACKS_MAX: i64 = 50;
+
+/// Contest `contest_id`'s latest playbacks, newest first.
+pub fn playbacks(host: &Host, contest_id: i32) -> Result<Vec<Playback>, SdkError> {
+    host.db.query_with_args(
+        "SELECT l.user_id, u.username, u.display_name, l.viewer, \
+                (extract(epoch FROM l.issued_at) * 1000)::float8 AS at_ms \
+         FROM studio_playback_log l LEFT JOIN \"user\" u ON u.id = l.user_id \
+         WHERE l.contest_id = $1 ORDER BY l.issued_at DESC, l.id DESC LIMIT $2",
+        &[Value::from(contest_id), Value::from(PLAYBACKS_MAX)],
+    )
 }
 
 /// What each mode takes over the window.
@@ -423,6 +459,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
         deleted_ms: row.deleted_ms,
         deleted_by: row.deleted_by,
         now_ms,
+        playbacks: playbacks(host, contest_id)?,
     })
 }
 
@@ -526,6 +563,10 @@ mod window_tests {
         assert!(window(end + HOUR / 2, end, vec![]).contains_now());
         assert!(!window(end + HOUR / 2 + 1, end, vec![]).contains_now());
         assert_eq!(window(0, end, vec![]).secs(), 6 * 3600);
+        // The relay is told how long is left, so it stops on its own.
+        assert_eq!(window(end, end, vec![]).left_secs(), 1800);
+        assert_eq!(window(end + HOUR / 2 - 999, end, vec![]).left_secs(), 0);
+        assert_eq!(window(end + HOUR, end, vec![]).left_secs(), 0);
     }
 
     #[test]

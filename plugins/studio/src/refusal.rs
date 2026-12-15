@@ -59,6 +59,8 @@ broccoli_server_sdk::refusal_codes! {
         NoSuchMachine = "NO_SUCH_MACHINE",
         /// A machine was assigned a team that is not in the contest.
         NoSuchTeam = "NO_SUCH_TEAM",
+        /// Recordings were asked for before the relay's address was set.
+        NoRelay = "NO_RELAY",
     }
 }
 

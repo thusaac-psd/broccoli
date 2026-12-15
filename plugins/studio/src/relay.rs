@@ -14,6 +14,11 @@ use serde_json::Value;
 /// well before.
 pub const READ_TOKEN_SECS: i64 = 600;
 
+/// How long a playback token plays one team's recordings: a token is
+/// checked when each request starts, so a long play runs past it, and a
+/// seek after it asks for a new one.
+pub const PLAYBACK_TOKEN_SECS: i64 = 600;
+
 /// SQL for a new random secret: the hex digits of two random UUIDs.
 pub(crate) const NEW_SECRET_SQL: &str =
     "replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')";
@@ -55,6 +60,43 @@ pub fn issue_read_token(host: &Host, contest_id: i32) -> Result<String, SdkError
             Value::from(token.as_str()),
             Value::from(contest_id),
             Value::from(READ_TOKEN_SECS),
+        ],
+    )?;
+    Ok(token)
+}
+
+/// A new playback token for team `user_id`'s recordings in contest
+/// `contest_id`, valid for [`PLAYBACK_TOKEN_SECS`], logged with `viewer`
+/// for staff to see who opened which team's footage.
+pub fn issue_playback_token(
+    host: &Host,
+    contest_id: i32,
+    user_id: i32,
+    viewer: &str,
+) -> Result<String, SdkError> {
+    host.db
+        .execute("DELETE FROM studio_feed_token WHERE expires_at < now()")?;
+    let token = new_secret(host)?;
+    host.db.execute_with_args(
+        &format!(
+            "INSERT INTO studio_feed_token (token_hash, contest_id, kind, user_id, expires_at) \
+             VALUES ({}, $2, 'playback', $3, now() + make_interval(secs => $4::double precision))",
+            hash_of(1)
+        ),
+        &[
+            Value::from(token.as_str()),
+            Value::from(contest_id),
+            Value::from(user_id),
+            Value::from(PLAYBACK_TOKEN_SECS),
+        ],
+    )?;
+    host.db.execute_with_args(
+        "INSERT INTO studio_playback_log (contest_id, user_id, viewer, issued_at) \
+         VALUES ($1, $2, $3, now())",
+        &[
+            Value::from(contest_id),
+            Value::from(user_id),
+            Value::from(viewer),
         ],
     )?;
     Ok(token)
@@ -153,9 +195,24 @@ pub const WHEP_PORT: u16 = 8889;
 /// The port capture agents publish to over RTSP.
 pub const RTSP_PORT: u16 = 8554;
 
+/// The port the relay serves its recordings on.
+pub const PLAYBACK_PORT: u16 = 9996;
+
 /// Where capture agents publish on the relay at `relay_url` (its WHEP
 /// address): the same machine's RTSP port, such as `rtsp://10.0.0.5:8554`.
 pub fn rtsp_base(relay_url: &str) -> Option<String> {
+    Some(format!("rtsp://{}:{RTSP_PORT}", relay_host(relay_url)?))
+}
+
+/// Where staff play recordings from the relay at `relay_url` (its WHEP
+/// address): the same machine's playback port, such as
+/// `http://10.0.0.5:9996`.
+pub fn playback_base(relay_url: &str) -> Option<String> {
+    Some(format!("http://{}:{PLAYBACK_PORT}", relay_host(relay_url)?))
+}
+
+/// The host of `relay_url`, an IPv6 address in brackets.
+fn relay_host(relay_url: &str) -> Option<String> {
     let rest = relay_url
         .strip_prefix("http://")
         .or_else(|| relay_url.strip_prefix("https://"))?;
@@ -168,7 +225,7 @@ pub fn rtsp_base(relay_url: &str) -> Option<String> {
     if host.is_empty() || host == "[]" {
         return None;
     }
-    Some(format!("rtsp://{host}:{RTSP_PORT}"))
+    Some(host)
 }
 
 /// The most addresses kept from one report.
@@ -504,6 +561,26 @@ pub struct AuthRequest {
     pub path: String,
     pub token: String,
     pub password: String,
+    /// The request's query: playback in a browser's video element sends
+    /// its token as `token=`, since an element sets no header.
+    pub query: String,
+}
+
+impl AuthRequest {
+    /// The token the client sent: WHEP and playback as a bearer token, RTSP
+    /// as the password, a video element in the query.
+    fn sent_token(&self) -> &str {
+        if !self.token.is_empty() {
+            return &self.token;
+        }
+        if !self.password.is_empty() {
+            return &self.password;
+        }
+        self.query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("token="))
+            .unwrap_or("")
+    }
 }
 
 /// A team feed's path on the relay: `c{contest}/u{user}/{cam|screen}`, by
@@ -541,23 +618,19 @@ pub fn feed_path(path: &str) -> Option<FeedPath<'_>> {
 
 /// Whether the relay holding `secret` may let `request` through, for the
 /// relay's own contest's team feeds only: a read with a feed token of that
-/// contest still in its time, or a publish by the capture agent assigned
+/// contest still in its time, a playback of one team's recordings with a
+/// playback token for that team, or a publish by the capture agent assigned
 /// the path's team (`capture::may_publish`). A feed token never publishes
-/// and a capture token never reads; a playback and every other action are
-/// refused.
+/// or plays back, a playback token reads nothing live, and a capture token
+/// never reads; every other action is refused.
 pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, SdkError> {
-    if request.action != "read" && request.action != "publish" {
+    if !matches!(request.action.as_str(), "read" | "publish" | "playback") {
         return Ok(false);
     }
     let Some(path) = feed_path(&request.path) else {
         return Ok(false);
     };
-    // WHEP sends the token as a bearer token; RTSP as the password.
-    let token = if request.token.is_empty() {
-        request.password.as_str()
-    } else {
-        request.token.as_str()
-    };
+    let token = request.sent_token();
     if token.is_empty() || secret.is_empty() {
         return Ok(false);
     }
@@ -575,12 +648,20 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
             None => Ok(false),
         };
     }
+    // A read token reads any team live; a playback token one team's
+    // recordings.
+    let (kind, user_id) = if request.action == "playback" {
+        ("playback", Value::from(path.user_id))
+    } else {
+        ("read", Value::Null)
+    };
     let found: Option<Value> = host.db.query_one_with_args(
         &format!(
             "SELECT true AS ok FROM studio_feed f \
              JOIN studio_feed_token t ON t.contest_id = f.contest_id \
              WHERE f.relay_secret_hash = {} AND f.contest_id = $3 \
-               AND t.token_hash = {} AND t.kind = 'read' AND t.expires_at > now()",
+               AND t.token_hash = {} AND t.kind = $4 AND t.expires_at > now() \
+               AND ($5::integer IS NULL OR t.user_id = $5::integer)",
             hash_of(1),
             hash_of(2)
         ),
@@ -588,6 +669,8 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
             Value::from(secret),
             Value::from(token),
             Value::from(path.contest_id),
+            Value::from(kind),
+            user_id,
         ],
     )?;
     Ok(found.is_some())
@@ -623,7 +706,8 @@ pub fn report_path(secret: &str) -> String {
 /// recording on for either through MediaMTX's API without touching a feed.
 /// Recording starts off; the relay sets where segments go
 /// (`MTX_PATHDEFAULTS_RECORDPATH`, under its own directory) and turns it on
-/// as studio's report answer says.
+/// as studio's report answer says. Staff play recordings back from the
+/// playback server, one team at a time, with a playback token.
 pub fn mediamtx_config(contest_id: i32, retention_days: i32) -> String {
     format!(
         "# Generated by Broccoli studio for contest {contest_id}. Do not edit:\n\
@@ -646,7 +730,9 @@ pub fn mediamtx_config(contest_id: i32, retention_days: i32) -> String {
          authMethod: http\n\
          authHTTPExclude:\n\
          - action: api\n\
-         playback: no\n\
+         playback: yes\n\
+         playbackAddress: :{PLAYBACK_PORT}\n\
+         playbackAllowOrigins: ['*']\n\
          pathDefaults:\n\
          \x20 overridePublisher: no\n\
          \x20 record: no\n\
@@ -710,6 +796,37 @@ mod tests {
         );
         assert_eq!(rtsp_base("ftp://10.0.0.5"), None);
         assert_eq!(rtsp_base("http://"), None);
+    }
+
+    #[test]
+    fn recordings_play_from_the_relays_own_host() {
+        assert_eq!(
+            playback_base("http://10.0.0.5:8889").as_deref(),
+            Some("http://10.0.0.5:9996")
+        );
+        assert_eq!(
+            playback_base("https://relay.lab/whep").as_deref(),
+            Some("http://relay.lab:9996")
+        );
+        assert_eq!(playback_base("http://"), None);
+    }
+
+    #[test]
+    fn the_token_comes_from_the_header_the_password_or_the_query() {
+        let request = |token: &str, password: &str, query: &str| AuthRequest {
+            token: token.into(),
+            password: password.into(),
+            query: query.into(),
+            ..AuthRequest::default()
+        };
+        assert_eq!(request("abc", "", "token=x").sent_token(), "abc");
+        assert_eq!(request("", "pw", "").sent_token(), "pw");
+        assert_eq!(
+            request("", "", "path=c1/u2/cam&start=x&token=f00d").sent_token(),
+            "f00d"
+        );
+        assert_eq!(request("", "", "path=c1/u2/cam").sent_token(), "");
+        assert_eq!(request("", "", "xtoken=1").sent_token(), "");
     }
 
     #[test]
@@ -799,11 +916,13 @@ mod tests {
         assert!(config.contains("  overridePublisher: no\n"));
         assert!(config.contains("  '~^c7/u[1-9][0-9]*/cam$': {}\n"));
         assert!(config.contains("  '~^c7/u[1-9][0-9]*/screen$': {}\n"));
-        // Recording starts off, keeps the retention and never plays back.
+        // Recording starts off and keeps the retention; playback asks the
+        // sign-in check like every read.
         assert!(config.contains("  record: no\n"));
         assert!(config.contains("  recordFormat: fmp4\n"));
         assert!(config.contains("  recordDeleteAfter: 720h\n"));
-        assert!(config.contains("playback: no\n"));
+        assert!(config.contains("playback: yes\nplaybackAddress: :9996\n"));
+        assert!(!config.contains("- action: playback"));
         assert!(!config.contains("recordPath"));
         assert!(!config.contains("all_others"));
         assert!(!config.contains("authHTTPAddress"));
