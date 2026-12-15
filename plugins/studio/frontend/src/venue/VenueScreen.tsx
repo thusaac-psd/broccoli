@@ -7,6 +7,7 @@ import { contestClock } from '../clock.ts';
 import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { useFontsReady } from '../fonts.ts';
 import { useHeartbeat } from '../heartbeat.ts';
+import { Qr } from '../setup/Qr.tsx';
 import { resolveShot, type SceneShot } from '../shot.ts';
 import { ShotFrame, shotName } from '../ShotFrame.tsx';
 import { type Report, storedKey, useVenueHello } from './hello.ts';
@@ -108,7 +109,7 @@ export function VenueScreen() {
   });
 
   if (!answer) return <div className="bc-venue" />;
-  if (!paired) return <Pairing code={answer.code} />;
+  if (!paired) return <Pairing contestId={contestId} code={answer.code} />;
   let frame: ReactNode;
   if (holding || !contest) {
     frame = <Holding title={answer.contest_title} />;
@@ -188,8 +189,15 @@ function Fitted({ children }: { children: ReactNode }) {
   );
 }
 
-/** The code a new screen shows, readable from the back of a hall. */
-function Pairing({ code }: { code: string | null }) {
+/** The code a new screen shows, readable from the back of a hall, and a
+    QR code that opens the Screens page with the code filled in. */
+function Pairing({
+  contestId,
+  code,
+}: {
+  contestId: number;
+  code: string | null;
+}) {
   const { t } = useTranslation();
   return (
     <div className="bc-venue bc-pairing" data-testid="venue-pairing">
@@ -200,6 +208,15 @@ function Pairing({ code }: { code: string | null }) {
         </span>
       )}
       <span className="bc-pairing-hint">{t('studio.venue.pairHint')}</span>
+      {code && (
+        <div className="bc-pairing-qr">
+          <Qr
+            text={`${location.origin}/contests/${contestId}/studio/screens?code=${encodeURIComponent(code)}`}
+            label={t('studio.venue.pairQr')}
+            size={180}
+          />
+        </div>
+      )}
     </div>
   );
 }

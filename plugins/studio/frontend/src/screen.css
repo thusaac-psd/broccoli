@@ -1380,3 +1380,9 @@
   font-weight: 600;
   text-align: center;
 }
+
+/* The QR under the code: a phone opens the Screens page with the code
+   filled in. */
+.bc-pairing-qr {
+  margin-top: 2vh;
+}

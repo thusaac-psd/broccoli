@@ -396,7 +396,10 @@ function PairForm({ contestId, venue }: { contestId: number; venue: Venue }) {
   const codeId = useId();
   const nameId = useId();
   const groupId = useId();
-  const [code, setCode] = useState('');
+  const { search } = useLocation();
+  const [code, setCode] = useState(
+    () => new URLSearchParams(search).get('code') ?? '',
+  );
   const [name, setName] = useState('');
   const [group, setGroup] = useState(venue.plan.groups[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
