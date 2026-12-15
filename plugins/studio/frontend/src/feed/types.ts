@@ -204,6 +204,8 @@ export interface MachineReport {
   cameras: string[];
   /** Whether it can capture its screen. */
   screen: boolean;
+  /** Its screen is not captured because the desktop runs on Wayland. */
+  wayland: boolean;
   cam_running: boolean;
   screen_running: boolean;
   /** Restarts of its capture since the agent started. */
