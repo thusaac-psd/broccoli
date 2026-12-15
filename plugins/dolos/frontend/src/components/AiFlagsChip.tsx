@@ -6,7 +6,7 @@ import { similarityPath } from '../lib/links';
 import type { AiFlagKind } from '../types';
 
 /**
- * What the AI habits list flags a submission for, as one link to the
+ * What the AI signals list flags a submission for, as one link to the
  * contestant's rows there.
  */
 export function AiFlagsChip({

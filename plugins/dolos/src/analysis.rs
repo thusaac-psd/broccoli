@@ -88,7 +88,7 @@ fn page(
         .query_one_with_args(&sql, &p.into_args())?
         .ok_or_else(missing)?;
     if matches!(list, List::History) {
-        // Each version says what the AI habits list flags it for.
+        // Each version says what the AI signals list flags it for.
         let ids: Vec<i32> = result
             .data
             .iter()

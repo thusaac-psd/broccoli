@@ -119,7 +119,7 @@ test('AI matches use their own flag threshold, directional coverage and referenc
   );
 });
 
-test('an AI habits row lists every reason it is flagged for', () => {
+test('an AI signals row lists every reason it is flagged for', () => {
   assert.equal(
     habitsCsvRow(
       {

@@ -92,11 +92,11 @@ export interface SubmissionLinks {
   pairs: Pair[];
   /** Each submission's closest reference, most similar first. */
   matches: ReferenceMatch[];
-  /** What the AI habits list flags each submission for. */
+  /** What the AI signals list flags each submission for. */
   flags: AiFlags[];
 }
 
-/** A reason a submission is on the AI habits list. */
+/** A reason a submission is on the AI signals list. */
 export type AiFlagKind =
   | 'marker'
   | 'comment'
@@ -304,6 +304,10 @@ export interface HabitPage extends Paged<FlaggedHabits> {
   flag_one_in: number;
   /** Rows across the contest with no decision yet. */
   to_review: number;
+  /** Problems whose accepted submissions have a structure score. */
+  structure_problems: number;
+  /** What a problem needs before its structure is scored. */
+  structure_needs: { references: number; submissions: number };
 }
 
 /** A stored reference solution, without its source. */
@@ -366,7 +370,7 @@ export interface Attempt extends ProblemRow, Author {
   score: number | null;
   verdict: import('@broccoli/web-sdk/submission').Verdict | null;
   status: import('@broccoli/web-sdk/submission').SubmissionStatus;
-  /** What the AI habits list flags this version for. */
+  /** What the AI signals list flags this version for. */
   ai_flags: AiFlagKind[];
   match_id: number | null;
   match_similarity: number | null;

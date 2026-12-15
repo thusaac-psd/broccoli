@@ -562,6 +562,8 @@ pub struct Counts {
     pub total: i64,
     /// Across the contest, with no decision yet.
     pub to_review: i64,
+    /// The contest's problems whose submissions have a structure score.
+    pub structure_problems: i64,
 }
 
 /// A page of flagged submissions and how many there are: contestants with a
@@ -587,13 +589,17 @@ pub fn list(
         .query_one_with_args::<Counts>(
             &format!(
                 "{cte} SELECT count(*) FILTER (WHERE {filter}) AS total, \
-                   count(*) FILTER (WHERE review = 'unreviewed') AS to_review FROM listed"
+                   count(*) FILTER (WHERE review = 'unreviewed') AS to_review, \
+                   (SELECT count(DISTINCT problem_id) FROM scored WHERE structure IS NOT NULL) \
+                     AS structure_problems \
+                 FROM listed"
             ),
             &pc.into_args(),
         )?
         .unwrap_or(Counts {
             total: 0,
             to_review: 0,
+            structure_problems: 0,
         });
 
     let mut pp = Params::new();

@@ -345,6 +345,15 @@ export function HabitsTable({
               field: profile.field_programs,
               oneIn: page?.flag_one_in ?? 0,
             })}
+        {page &&
+          page.structure_problems < overview.problems.length &&
+          ' ' +
+            t('dolos.habits.structureCoverage', {
+              count: page.structure_problems,
+              total: overview.problems.length,
+              references: page.structure_needs.references,
+              submissions: page.structure_needs.submissions,
+            })}
         {profile &&
           !profile.fitted &&
           ' ' +

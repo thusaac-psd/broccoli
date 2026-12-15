@@ -20,7 +20,7 @@ import type { FlaggedHabits, HabitFilters } from '../types';
 const PAGE = 200;
 
 /**
- * Downloads the AI habits list as CSV: the rows under the table's filters
+ * Downloads the AI signals list as CSV: the rows under the table's filters
  * and search, the selected ones, or all of them.
  */
 export function HabitsExport({
@@ -63,7 +63,7 @@ export function HabitsExport({
             : result.data;
         parts.push(new Blob(rows.map((row) => habitsCsvRow(row, context))));
       }
-      saveCsv(parts, `dolos-${contestId}-ai-habits.csv`);
+      saveCsv(parts, `dolos-${contestId}-ai-signals.csv`);
     } catch (error) {
       toast.error(errorMessage(error, t('dolos.export.failed')));
     } finally {

@@ -178,16 +178,16 @@ test('AI matches compare a contestant with the AI solution they match', async ({
   expect(body).toMatchObject({ match_ids: [1], status: 'confirmed' });
 });
 
-test('AI habits rows are marked AI code, and the tab counts the unreviewed', async ({
+test('AI signals rows are marked AI code, and the tab counts the unreviewed', async ({
   page,
 }) => {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'admin', { plugins: ['dolos'] });
   await page.goto(PATH);
-  const tab = page.getByRole('tab', { name: 'AI habits' });
+  const tab = page.getByRole('tab', { name: 'AI signals' });
   await expect(tab).toContainText('4');
   await tab.click();
-  const panel = page.getByRole('tabpanel', { name: 'AI habits' });
+  const panel = page.getByRole('tabpanel', { name: 'AI signals' });
   const row = panel.getByRole('row', { name: /Grace Wu · Submission #23/ });
   await expect(row).toContainText('Unreviewed');
   await row
@@ -209,14 +209,17 @@ test('AI habits rows are marked AI code, and the tab counts the unreviewed', asy
   expect(body).toMatchObject({ rows: [[2, 8]], status: 'confirmed' });
 });
 
-test('AI habits name the AI reference a submission is built like and open the two', async ({
+test('AI signals name the AI reference a submission is built like and open the two', async ({
   page,
 }) => {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'admin', { plugins: ['dolos'] });
   await page.goto(PATH);
-  await page.getByRole('tab', { name: 'AI habits' }).click();
-  const panel = page.getByRole('tabpanel', { name: 'AI habits' });
+  await page.getByRole('tab', { name: 'AI signals' }).click();
+  const panel = page.getByRole('tabpanel', { name: 'AI signals' });
+  await expect(panel).toContainText(
+    /Structure is read on 1 of \d+ problems: a problem needs 5 AI references and 30 accepted C\+\+ submissions\./,
+  );
   const row = panel.getByRole('row', { name: /Grace Wu · Submission #23/ });
   await row
     .getByRole('button', {
@@ -234,14 +237,14 @@ test('AI habits name the AI reference a submission is built like and open the tw
   ).toHaveAttribute('href', /\/submissions\/21$/);
 });
 
-test('AI habits list the habits behind each flag and open the AI match', async ({
+test('AI signals list the habits behind each flag and open the AI match', async ({
   page,
 }) => {
   await page.clock.install({ time: NOW });
   await mockApi(page, 'admin', { plugins: ['dolos'] });
   await page.goto(PATH);
-  await page.getByRole('tab', { name: 'AI habits' }).click();
-  const panel = page.getByRole('tabpanel', { name: 'AI habits' });
+  await page.getByRole('tab', { name: 'AI signals' }).click();
+  const panel = page.getByRole('tabpanel', { name: 'AI signals' });
   await expect(panel).toContainText(
     'Fitted from 178 AI references and 9126 submissions · flags 1 in 200',
   );
@@ -506,7 +509,7 @@ test('integrity review links the top reference match to this contestant', async 
     page.getByRole('link', { name: 'History', exact: true }),
   ).toHaveAttribute('href', /similarity\?tab=history&user=2$/);
   await expect(
-    page.getByRole('link', { name: 'AI habits', exact: true }),
+    page.getByRole('link', { name: 'AI signals', exact: true }),
   ).toHaveAttribute('href', /similarity\?tab=habits&user=2$/);
   const link = page.getByRole('link', { name: /Top AI reference match/ });
   await expect(link).toContainText('93%');

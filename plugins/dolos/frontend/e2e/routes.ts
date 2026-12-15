@@ -671,6 +671,8 @@ export const ROUTES: MockRoute[] = [
       },
       flag_one_in: 200,
       to_review: HABITS.length,
+      structure_problems: 1,
+      structure_needs: { references: 5, submissions: 30 },
       pagination: {
         page: 1,
         per_page: 25,

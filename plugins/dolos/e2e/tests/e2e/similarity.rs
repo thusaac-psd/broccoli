@@ -2056,6 +2056,9 @@ async fn an_accepted_submission_built_like_the_references_is_flagged() {
     let res = app.get_with_token(&url("habits"), &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["profile"]["fitted"], false, "{}", res.text);
+    assert_eq!(res.body["structure_problems"], 1, "{}", res.text);
+    assert_eq!(res.body["structure_needs"]["references"], 5);
+    assert_eq!(res.body["structure_needs"]["submissions"], 30);
     let rows = res.body["data"].as_array().unwrap();
     assert_eq!(rows.len(), 1, "{}", res.text);
     let row = &rows[0];

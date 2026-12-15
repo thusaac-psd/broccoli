@@ -157,7 +157,7 @@ const flags = report<FlaggedHabits>({
   submission_url: (r, c) => submission(c, r.submission_id),
 });
 
-/** The AI habits list as CSV: its header, and one listed row. */
+/** The AI signals list as CSV: its header, and one listed row. */
 export const habitsCsvHeader = flags.header;
 export const habitsCsvRow = flags.row;
 
