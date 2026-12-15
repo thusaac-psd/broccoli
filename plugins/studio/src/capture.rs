@@ -135,6 +135,10 @@ pub enum Idle {
     Unassigned,
     /// Staff stopped this machine.
     Stopped,
+    /// The machine enrolled again under a name already taken, and the
+    /// contest has started: it sends nothing until staff confirm it is
+    /// theirs, since anyone holding the code could have sent it.
+    Unconfirmed,
     /// Staff paused capture for the whole contest.
     Paused,
     /// No relay address is set, so there is nowhere to publish.
@@ -179,8 +183,20 @@ struct AgentRow {
     username: Option<String>,
     display_name: Option<String>,
     stopped: bool,
+    unconfirmed: bool,
     paused: Option<bool>,
     relay_url: Option<String>,
+}
+
+/// Whether the agent `a` enrolled again and staff have not confirmed it
+/// while its contest is under way: such a machine publishes nothing.
+/// Before the start the table's flag is enough.
+fn held_sql() -> String {
+    format!(
+        "(a.reenrolled_at IS NOT NULL AND EXISTS (SELECT 1 FROM contest hc \
+           WHERE hc.id = a.contest_id AND {} >= 0))",
+        broccoli_server_sdk::contest::elapsed_ms_sql("hc", "now()")
+    )
 }
 
 /// What an agent is told, from its row.
@@ -197,6 +213,8 @@ fn orders(row: AgentRow) -> AgentOrders {
         Some(Idle::Unassigned)
     } else if row.stopped {
         Some(Idle::Stopped)
+    } else if row.unconfirmed {
+        Some(Idle::Unconfirmed)
     } else if row.paused.unwrap_or(false) {
         Some(Idle::Paused)
     } else if row.relay_url.is_none() {
@@ -246,8 +264,9 @@ pub enum EnrolRefused {
     Hostname,
     /// The contest has [`AGENTS_MAX`] machines.
     Full,
-    /// A machine of this hostname beat within [`SILENT_SECS`]: it is
-    /// running, and only staff forgetting it frees its name.
+    /// A machine of this hostname beat or enrolled within
+    /// [`SILENT_SECS`]: it is running, and only staff forgetting it frees
+    /// its name.
     Active,
 }
 
@@ -296,8 +315,8 @@ pub fn enrol(
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
                    seen_at = NULL, report = NULL, publish_hash = NULL, reenrolled_at = now() \
-               WHERE studio_capture_agent.seen_at IS NULL \
-                  OR studio_capture_agent.seen_at < now() - make_interval(secs => $4::float8)",
+               WHERE COALESCE(studio_capture_agent.seen_at, studio_capture_agent.enrolled_at) \
+                     < now() - make_interval(secs => $4::float8)",
             hash_of(1)
         ),
         &[
@@ -326,13 +345,14 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, c.paused, f.relay_url \
+                    a.stopped, {} AS unconfirmed, c.paused, f.relay_url \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
              LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              LEFT JOIN studio_feed f ON f.contest_id = a.contest_id \
              WHERE a.secret_hash = {}",
+            held_sql(),
             hash_of(1)
         ),
         &[Value::from(secret)],
@@ -388,8 +408,9 @@ pub fn may_publish(
             "SELECT true AS ok FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              WHERE a.publish_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false)",
-            hash_of(1)
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
+            hash_of(1),
+            held_sql()
         ),
         &[
             Value::from(token),
@@ -405,14 +426,18 @@ struct Publisher {
     user_id: i32,
 }
 
-/// The teams of contest `contest_id` a machine may currently publish for: each
-/// assigned to a machine that is not stopped, while capture is not paused.
+/// The teams of contest `contest_id` a machine may currently publish for:
+/// each assigned to a machine that is not stopped or held unconfirmed,
+/// while capture is not paused.
 pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
     let rows: Vec<Publisher> = host.db.query_with_args(
-        "SELECT a.user_id FROM studio_capture_agent a \
-         LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
-         WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
-           AND NOT a.stopped AND NOT COALESCE(c.paused, false)",
+        &format!(
+            "SELECT a.user_id FROM studio_capture_agent a \
+             LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
+             WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
+            held_sql()
+        ),
         &[Value::from(contest_id)],
     )?;
     Ok(rows.into_iter().map(|row| row.user_id).collect())
@@ -764,6 +789,7 @@ mod tests {
             username: user.map(|id| format!("team{id}")),
             display_name: user.map(|_| "Team".into()),
             stopped,
+            unconfirmed: false,
             paused,
             relay_url: relay.map(String::from),
         }
@@ -786,6 +812,13 @@ mod tests {
         for (row, idle) in [
             (row(None, false, None, relay), Idle::Unassigned),
             (row(Some(3), true, None, relay), Idle::Stopped),
+            (
+                AgentRow {
+                    unconfirmed: true,
+                    ..row(Some(3), false, None, relay)
+                },
+                Idle::Unconfirmed,
+            ),
             (row(Some(3), false, Some(true), relay), Idle::Paused),
             (row(Some(3), false, Some(false), None), Idle::NoRelay),
         ] {

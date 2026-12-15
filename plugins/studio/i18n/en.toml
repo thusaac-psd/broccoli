@@ -368,6 +368,7 @@
 'studio.setup.machines.states.silent' = 'Silent'
 'studio.setup.machines.states.unassigned' = 'No team'
 'studio.setup.machines.states.stopped' = 'Stopped'
+'studio.setup.machines.states.unconfirmed' = 'Held, confirm it'
 'studio.setup.machines.states.paused' = 'Paused'
 'studio.setup.machines.states.failing' = 'Not capturing'
 'studio.setup.machines.states.screenOnly' = 'Screen only'

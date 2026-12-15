@@ -326,10 +326,20 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
     assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    // A machine that enrolled but has not beaten yet is running too.
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
 
     // Once it has gone silent, a machine of that name (reinstalled, say)
-    // enrols again with a new secret, keeps the team, and is marked
-    // re-enrolled until staff confirm it.
+    // enrols again with a new secret and keeps the team. The contest is
+    // under way, so it sends nothing until staff confirm it is theirs.
     app.db
         .execute_unprepared(
             "DO $$ BEGIN EXECUTE format(\
@@ -348,8 +358,9 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 403);
     let res = app.post_without_token(&beat_route(two), &report()).await;
     assert_eq!(res.status, 403, "{}", res.text);
-    let t2 = token(&beat(renewed.clone()).await);
-    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    let orders = beat(renewed.clone()).await;
+    assert_eq!(orders["idle"], "unconfirmed");
+    assert_eq!(token(&orders), "");
     let listed = |view: &Value, hostname: &str| {
         view["agents"]
             .as_array()
@@ -380,6 +391,8 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(listed(&res.body, "lab-02")["reenrolled"], false);
+    let t2 = token(&beat(renewed.clone()).await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
 
     // Forgetting a machine ends its secret at once.
     let res = app

@@ -404,6 +404,7 @@ const STATE_CLASS: Record<MachineState, string> = {
   screenOnly: 'text-amber-700 dark:text-amber-400',
   camOnly: 'text-amber-700 dark:text-amber-400',
   stopped: 'text-muted-foreground',
+  unconfirmed: 'font-semibold text-amber-700 dark:text-amber-400',
   paused: 'text-muted-foreground',
   capturing: 'text-emerald-700 dark:text-emerald-400',
 };
@@ -418,7 +419,7 @@ function Machines({
   const { t } = useTranslation();
   const switchId = useId();
   const [onlyAttention, setOnlyAttention] = useState(false);
-  const sorted = troubleFirst(capture.agents, capture.paused);
+  const sorted = troubleFirst(capture.agents, capture);
   const capturing = sorted.filter(({ state }) => state === 'capturing').length;
   const attention = sorted.filter(({ machine, state }) =>
     machineNeedsAttention(machine, state),
