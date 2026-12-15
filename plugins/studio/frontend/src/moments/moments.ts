@@ -10,6 +10,8 @@ export type MomentKind =
   | 'new-leader'
   | 'freeze-soon'
   | 'about-to-pass'
+  | 'judging'
+  | 'submitted'
   | 'many-tries';
 
 /** One suggestion: what happened, who it is about, and the shot for it. */
@@ -41,6 +43,8 @@ export const FREEZE_AHEAD_SECONDS = 5 * 60;
 export const MANY_TRIES = 3;
 /** Teams of each kind that a busy board may suggest at once. */
 export const PER_KIND = 3;
+/** How long a run stays news while it is judged, in contest seconds. */
+export const JUDGING_FRESH_SECONDS = 2 * 60;
 /** Ranks that count as the top of the board. */
 const TOP_RANKS = 10;
 
@@ -53,6 +57,8 @@ const KIND_ORDER: readonly MomentKind[] = [
   'new-leader',
   'freeze-soon',
   'about-to-pass',
+  'judging',
+  'submitted',
   'many-tries',
 ];
 
@@ -61,6 +67,8 @@ const WEIGHT: Record<MomentKind, number> = {
   'new-leader': 90,
   'freeze-soon': 85,
   'about-to-pass': 60,
+  judging: 50,
+  submitted: 50,
   'many-tries': 40,
 };
 
@@ -183,6 +191,51 @@ export function aboutToPass(board: BoardFeed): Moment[] {
   return found.sort((a, b) => b.weight - a.weight).slice(0, PER_KIND);
 }
 
+/**
+ * Top-of-the-board teams with a run in the last `JUDGING_FRESH_SECONDS`
+ * still waiting for its result: the best placed first, one run each, at
+ * most `PER_KIND`. While the run feed holds results back the moment is
+ * `submitted`, which names no verdict, since every run in the freeze waits.
+ */
+export function judging(
+  runs: RunFeed | null,
+  board: BoardFeed,
+  elapsedSeconds: number,
+): Moment[] {
+  if (!runs) return [];
+  const rows = new Map(ranked(board).map((row) => [row.user_id, row]));
+  const kind = runs.held_back ? ('submitted' as const) : ('judging' as const);
+  const seen = new Set<number>();
+  const found: Moment[] = [];
+  for (const run of [...runs.runs].sort(
+    (a, b) => b.contest_seconds - a.contest_seconds,
+  )) {
+    const row = rows.get(run.user_id);
+    if (
+      run.status !== 'pending' ||
+      run.disqualified ||
+      !row ||
+      !top(row) ||
+      elapsedSeconds - run.contest_seconds > JUDGING_FRESH_SECONDS ||
+      seen.has(run.user_id)
+    ) {
+      continue;
+    }
+    seen.add(run.user_id);
+    found.push({
+      id: `${kind}:${run.id}`,
+      kind,
+      // Better placed teams first, by a point a place.
+      weight: WEIGHT[kind] + TOP_RANKS - (row.rank ?? TOP_RANKS),
+      team: teamOf(row),
+      problem: run.label,
+      atSeconds: run.contest_seconds,
+      shot: { scene: 'team', params: { team: run.user_id } },
+    });
+  }
+  return found.sort((a, b) => b.weight - a.weight).slice(0, PER_KIND);
+}
+
 /** The freeze, while it is no more than `FREEZE_AHEAD_SECONDS` away. */
 export function freezeSoon(
   board: BoardFeed,
@@ -277,7 +330,11 @@ export function moments({
   if (board) {
     const freeze = freezeSoon(board, elapsedSeconds);
     if (freeze) found.push(freeze);
-    found.push(...aboutToPass(board), ...manyTries(board));
+    found.push(
+      ...aboutToPass(board),
+      ...judging(runs, board, elapsedSeconds),
+      ...manyTries(board),
+    );
   }
   // A team in two stories keeps its better one.
   const teams = new Set<number>();

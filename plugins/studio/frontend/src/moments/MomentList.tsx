@@ -1,5 +1,6 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { cn } from '@broccoli/web-sdk/utils';
+import { useCallback } from 'react';
 
 import { scoreText } from '../cells.ts';
 import { contestTime } from '../clock.ts';
@@ -11,38 +12,49 @@ const DOT: Record<MomentKind, string> = {
   'new-leader': 'bg-amber-400',
   'freeze-soon': 'bg-sky-500',
   'about-to-pass': 'bg-violet-500',
+  judging: 'bg-slate-400',
+  submitted: 'bg-slate-400',
   'many-tries': 'bg-red-500',
 };
 
 /** A moment in one line, in the reader's language. */
 export function useMomentText(): (moment: Moment) => string {
   const { t } = useTranslation();
-  return (moment) => {
-    const team = moment.team?.name ?? '';
-    const problem = moment.problem ?? '';
-    switch (moment.kind) {
-      case 'first-solve':
-        return t('studio.moments.firstSolve', { team, problem });
-      case 'new-leader':
-        return t('studio.moments.newLeader', { team });
-      case 'freeze-soon':
-        return t('studio.moments.freezeSoon', { minutes: moment.minutes ?? 0 });
-      case 'about-to-pass':
-        return t('studio.moments.aboutToPass', {
-          team,
-          problem,
-          other: moment.passes ?? '',
-        });
-      case 'many-tries':
-        return t('studio.moments.manyTries', {
-          team,
-          problem,
-          tries: moment.tries ?? 0,
-        });
-      default:
-        return moment.kind satisfies never;
-    }
-  };
+  return useCallback(
+    (moment: Moment) => {
+      const team = moment.team?.name ?? '';
+      const problem = moment.problem ?? '';
+      switch (moment.kind) {
+        case 'first-solve':
+          return t('studio.moments.firstSolve', { team, problem });
+        case 'new-leader':
+          return t('studio.moments.newLeader', { team });
+        case 'freeze-soon':
+          return t('studio.moments.freezeSoon', {
+            minutes: moment.minutes ?? 0,
+          });
+        case 'about-to-pass':
+          return t('studio.moments.aboutToPass', {
+            team,
+            problem,
+            other: moment.passes ?? '',
+          });
+        case 'judging':
+          return t('studio.moments.judging', { team, problem });
+        case 'submitted':
+          return t('studio.moments.submitted', { team, problem });
+        case 'many-tries':
+          return t('studio.moments.manyTries', {
+            team,
+            problem,
+            tries: moment.tries ?? 0,
+          });
+        default:
+          return moment.kind satisfies never;
+      }
+    },
+    [t],
+  );
 }
 
 /**

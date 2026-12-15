@@ -6,6 +6,7 @@ import {
 import { useCallback, useMemo, useRef } from 'react';
 
 import type {
+  AutoNote,
   Capture,
   Crib,
   FeedSettings,
@@ -16,6 +17,7 @@ import type {
   SeatsApplied,
   Shot,
   Show,
+  Why,
 } from '../feed/types.ts';
 import type { SlateSummary } from '../slate/model.ts';
 import type { Source } from './model.ts';
@@ -29,7 +31,56 @@ export type Move =
   | { kind: 'undo' }
   | { kind: 'hold'; held: boolean }
   | { kind: 'pin'; run: number | null }
-  | { kind: 'update-slate'; slate: number };
+  | { kind: 'update-slate'; slate: number }
+  | { kind: 'auto-on'; console: string }
+  | { kind: 'auto-off' }
+  | { kind: 'auto-pause'; paused: boolean }
+  | {
+      kind: 'auto-cut';
+      console: string;
+      shot: Shot;
+      why: Why;
+      screens: boolean;
+    }
+  | { kind: 'auto-return'; console: string };
+
+/** The route a move posts to, and its body. */
+function movePath(version: number, mv: Move): [string, object] {
+  switch (mv.kind) {
+    case 'preview':
+      return ['preview', { version, shot: mv.shot }];
+    case 'hold':
+      return ['hold', { version, held: mv.held }];
+    case 'pin':
+      return ['pin', { version, run: mv.run }];
+    case 'update-slate':
+      return [`slates/${mv.slate}/update-on-air`, { version }];
+    case 'take':
+    case 'undo':
+      return [mv.kind, { version }];
+    case 'auto-on':
+      return ['auto/on', { version, console: mv.console }];
+    case 'auto-off':
+      return ['auto/off', { version }];
+    case 'auto-pause':
+      return ['auto/pause', { version, paused: mv.paused }];
+    case 'auto-cut':
+      return [
+        'auto/cut',
+        {
+          version,
+          console: mv.console,
+          shot: mv.shot,
+          why: mv.why,
+          screens: mv.screens,
+        },
+      ];
+    case 'auto-return':
+      return ['auto/return', { version, console: mv.console }];
+    default:
+      return mv satisfies never;
+  }
+}
 
 /** A move's outcome: the show after it, or `unknown` when the answer was lost. */
 export type Moved = { show: Show } | { unknown: true };
@@ -43,16 +94,7 @@ export function useStudioApi(contestId: number) {
   return useMemo(() => {
     const base = `${ROUTES}/${contestId}`;
     const move = async (version: number, mv: Move): Promise<Moved> => {
-      const [path, body] =
-        mv.kind === 'preview'
-          ? ['preview', { version, shot: mv.shot }]
-          : mv.kind === 'hold'
-            ? ['hold', { version, held: mv.held }]
-            : mv.kind === 'pin'
-              ? ['pin', { version, run: mv.run }]
-              : mv.kind === 'update-slate'
-                ? [`slates/${mv.slate}/update-on-air`, { version }]
-                : [mv.kind, { version }];
+      const [path, body] = movePath(version, mv);
       const result = await api.post<Show>(`${base}/${path}`, body);
       if (result.settled && result.data) return { show: result.data };
       return { unknown: true };
@@ -73,6 +115,9 @@ export function useStudioApi(contestId: number) {
     return {
       move,
       show: () => api.get<Show>(`${base}/show`),
+      /** The driving console is still there; answers whether it drives. */
+      autoBeat: (console: string) =>
+        send<{ driving: boolean }>('POST', `${base}/auto/beat`, { console }),
       log: (limit = 50) =>
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
       crib: () => api.get<Crib>(`${base}/crib`),
@@ -185,6 +230,8 @@ export interface LogEntry {
   held: boolean;
   at_ms: number;
   by: string;
+  /** Auto-cut's reason for its move, or why it stopped. */
+  note?: AutoNote | null;
 }
 
 /**

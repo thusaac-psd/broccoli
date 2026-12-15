@@ -40,7 +40,7 @@ import {
   screensOnAir,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
-import { MomentList } from '../moments/MomentList.tsx';
+import { MomentList, useMomentText } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
@@ -53,6 +53,7 @@ import {
   useMoveQueue,
   useStudioApi,
 } from './api.ts';
+import { AutoBanner, AutoSwitch } from './AutoCut.tsx';
 import { Composer, CONSOLE_SCENES, WITH_NOTICE } from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
 import { Choice, FeedWall } from './FeedWall.tsx';
@@ -72,6 +73,7 @@ import { Sources } from './Sources.tsx';
 import { Standings } from './Standings.tsx';
 import { StatusStrip } from './StatusStrip.tsx';
 import { TeamBrief } from './TeamBrief.tsx';
+import { useAutoCut, useShowable } from './use-auto-cut.ts';
 
 /** How often the console asks how the sources stand. */
 const SOURCES_POLL_MS = 2_000;
@@ -365,7 +367,13 @@ function Desk({
         return;
       }
       if (event.repeat) return;
-      if (event.key === 'u' || event.key === 'U') {
+      if (event.key === 'Escape') {
+        // Esc closes an open dialog, and only that.
+        const dialog = document.querySelector(
+          '[role="dialog"], [role="alertdialog"]',
+        );
+        if (!dialog && latest.current?.auto?.driver) autoSwitch.current(false);
+      } else if (event.key === 'u' || event.key === 'U') {
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
         hold();
@@ -394,6 +402,8 @@ function Desk({
     };
   }, [hold, setDraft, take, undo]);
 
+  // Auto-cut's switch, for Esc, read when the key lands.
+  const autoSwitch = useRef<(on: boolean) => void>(() => undefined);
   // The top suggestion for the M key, read when the key lands.
   const topMoment = useRef<Shot | null>(null);
 
@@ -444,6 +454,33 @@ function Desk({
     ) !== null;
 
   const screens = screensOnAir(feed, now, performance.now());
+
+  // Auto-cut: this console drives it once it turns it on.
+  const showable = useShowable(
+    contestId,
+    feed.feeds.data?.relay_url ?? null,
+    screens,
+  );
+  const autoCut = useAutoCut({
+    show,
+    moments: suggested,
+    nowMs: now,
+    screens,
+    showable,
+    queue,
+    beat: studio.autoBeat,
+    reread,
+  });
+  const setAuto = useCallback(
+    (on: boolean) =>
+      void send(
+        on
+          ? { kind: 'auto-on', console: autoCut.consoleId }
+          : { kind: 'auto-off' },
+      ),
+    [autoCut.consoleId, send],
+  );
+  autoSwitch.current = setAuto;
 
   // The desk's presets: read once, replaced whole on each change.
   const queryClient = useQueryClient();
@@ -588,6 +625,17 @@ function Desk({
       suggested.flatMap((moment) => (moment.team ? [moment.team.userId] : [])),
     [suggested],
   );
+  const momentText = useMomentText();
+  const reasons = useMemo(() => {
+    const byTeam = new Map<number, string>();
+    for (const moment of suggested) {
+      const team = moment.team?.userId;
+      if (team !== undefined && !byTeam.has(team)) {
+        byTeam.set(team, momentText(moment));
+      }
+    }
+    return byTeam;
+  }, [momentText, suggested]);
   const lowerSwitch = hasFeeds ? (
     <Choice
       label={t('studio.console.wall.switch')}
@@ -638,6 +686,15 @@ function Desk({
       />
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+        <AutoBanner
+          auto={show?.auto}
+          nowMs={now}
+          ownOnAir={Boolean(
+            show?.auto?.own && sameShot(show.auto.own, show.program),
+          )}
+          onUndo={undo}
+          onKeep={(paused) => void send({ kind: 'auto-pause', paused })}
+        />
         <div className="grid shrink-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_18rem]">
           <Pane
             label={t('studio.console.preview')}
@@ -783,6 +840,11 @@ function Desk({
                 </kbd>
               </Button>
             </div>
+            <AutoSwitch
+              auto={show?.auto}
+              driving={autoCut.driving}
+              onChange={setAuto}
+            />
             {inPreview !== null ? (
               <TeamBrief
                 board={feed.board.data}
@@ -822,6 +884,7 @@ function Desk({
               inPreview={inPreview}
               onAir={onAirTeam}
               suggested={suggestedTeams}
+              reasons={reasons}
               heldBack={feed.board.data?.held_back ?? false}
               screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
               onTeam={standingsPicks.onTeam}
