@@ -320,6 +320,29 @@ test.describe('program overlay', () => {
     );
   });
 
+  test('with staff letting screens on air while results are hidden, the focus plays the screen', async ({
+    page,
+  }) => {
+    const rows = board(true).rows;
+    const offers = await serveRelay(page);
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team: rows[0]!.user_id })],
+      [
+        'GET',
+        at(FEEDS),
+        () => ({
+          relay_url: RELAY,
+          tokens_enforced: true,
+          screens_while_held: true,
+        }),
+      ],
+      ['GET', at(`${FEED}/board`), () => board(true)],
+    ]);
+    await expect
+      .poll(() => offers.some((offer) => offer.path.endsWith('/screen/whep')))
+      .toBe(true);
+  });
+
   test('a split can carry each team’s webcam in the corner of its screen, and drops it while results are held', async ({
     page,
   }) => {
