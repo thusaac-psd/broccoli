@@ -8,6 +8,7 @@ import {
   FEED,
   FEED_TOKEN,
   FEEDS,
+  RELAY,
   runs,
   SHOW,
   show,
@@ -18,6 +19,11 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
   ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
+  [
+    'GET',
+    at(RELAY),
+    () => ({ heard_secs_ago: null, up: 0, expected: 0, teams: [] }),
+  ],
   [
     'GET',
     at(`${FEEDS}/token`),

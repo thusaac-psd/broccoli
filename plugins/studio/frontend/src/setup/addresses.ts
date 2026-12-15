@@ -71,3 +71,22 @@ export const DOCK_SOURCES = ['dock@obs-main', 'dock@obs-backup'] as const;
  * never hides a dead program overlay in the studio's list.
  */
 export const CHECK_SOURCE = 'check@obs-main';
+
+/** The file the relay machine keeps contest `contestId`'s relay key in. */
+export function relayKeyFile(contestId: number): string {
+  return `relay-c${contestId}.key`;
+}
+
+/**
+ * The command that saves a relay key where only its owner reads it. The key
+ * goes in a file, not on the relay's command line, which the process list
+ * shows to every user of the machine.
+ */
+export function relayKeyCommand(contestId: number, key: string): string {
+  return `(umask 077; printf '%s\\n' '${key}' > ${relayKeyFile(contestId)})`;
+}
+
+/** The command that starts the relay, from the bundle's `tools/studio`. */
+export function relayCommand(origin: string, contestId: number): string {
+  return `./broccoli-feeds relay --server ${origin} --contest ${contestId} --key-file ${relayKeyFile(contestId)}`;
+}

@@ -7,7 +7,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, FEEDS, SHOW, show } from './data';
+import { board, FEED, FEEDS, RELAY, relayStatus, SHOW, show } from './data';
 
 // Broadcast setup: a key for OBS with its addresses and scene collection,
 // the keys the contest has, and the preflight before going on air.
@@ -36,7 +36,7 @@ const key = (
   id: number,
   label: string,
   revoked = false,
-  scope: 'overlay' | 'desk' = 'overlay',
+  scope: 'overlay' | 'desk' | 'relay' = 'overlay',
 ) => ({
   id,
   label,
@@ -349,6 +349,95 @@ test.describe('broadcast setup', () => {
       { relay_url: 'http://10.0.0.5:8889' },
       { relay_url: null },
     ]);
+  });
+
+  test('lists every team’s feeds with the failures first and how many are up', async ({
+    page,
+  }) => {
+    for (const locale of ['en', 'zh-CN']) {
+      await open(page, {
+        locale,
+        routes: [['GET', at(RELAY), () => relayStatus()]],
+      });
+      await page.getByTestId('studio-setup').getByRole('tab').nth(2).click();
+      const relay = page.getByTestId('relay');
+      await expect(relay.getByTestId('relay-state')).toHaveText(
+        locale === 'en'
+          ? 'Reported 1 s ago · 384 of 400 feeds up'
+          : '1 秒前上报 · 400 路画面中 384 路在线',
+      );
+      const rows = relay.getByTestId('relay-team');
+      await expect(rows).toHaveCount(200);
+      await expect(rows.first().locator('[data-state="down"]')).toHaveCount(1);
+      await expect(rows.nth(1).locator('[data-state="down"]')).toHaveCount(2);
+      await expect(rows.nth(5).locator('[data-state="never"]')).toHaveCount(2);
+      await expect(rows.nth(9)).toContainText(locale === 'en' ? 'Up' : '在线');
+      await expect(rows.nth(9)).toContainText('kbps');
+      // A team's name gets the room the other columns leave, and the
+      // longest names stay on one line inside the table.
+      const name = rows.first().locator('td').first().locator('span').first();
+      expect((await name.boundingBox())!.width).toBeGreaterThan(120);
+      const table = relay.getByTestId('relay-teams');
+      const scroller = relay.locator('.overflow-auto').first();
+      const [tableBox, scrollerBox] = await Promise.all([
+        table.boundingBox(),
+        scroller.boundingBox(),
+      ]);
+      expect(tableBox!.width).toBeLessThanOrEqual(scrollerBox!.width + 1);
+      expect(scrollerBox!.height).toBeLessThanOrEqual(28 * 16 + 2);
+    }
+  });
+
+  test('warns when no relay has reported or one has gone quiet', async ({
+    page,
+  }) => {
+    let heard: number | null = null;
+    await open(page, {
+      routes: [['GET', at(RELAY), () => relayStatus(heard)]],
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    const state = page.getByTestId('relay-state');
+    await expect(state).toHaveText('No relay has reported yet.');
+    heard = 42.4;
+    await expect(state).toHaveText('Silent for 42 s · 384 of 400 feeds up');
+  });
+
+  test('makes a relay key with the commands that save it and start the relay', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({
+            key: 'bk_relay_e2e',
+            broadcast_key: key(6, 'Media relay', false, 'relay'),
+          }),
+        ],
+      ],
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    const made = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys'),
+    );
+    await page.getByRole('button', { name: 'New relay key' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    expect((await made).postDataJSON()).toEqual({
+      label: 'Media relay',
+      scope: 'relay',
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Save the key' }),
+    ).toHaveValue("(umask 077; printf '%s\\n' 'bk_relay_e2e' > relay-c1.key)");
+    const run = dialog.getByRole('textbox', { name: 'Start the relay' });
+    await expect(run).toHaveValue(
+      /^\.\/broccoli-feeds relay --server http:\/\/\S+ --contest 1 --key-file relay-c1\.key$/,
+    );
+    await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
   });
 
   test('makes a key for the MC tablet with its address and QR code only', async ({

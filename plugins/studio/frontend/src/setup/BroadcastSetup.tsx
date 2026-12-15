@@ -52,6 +52,8 @@ import {
   mcAddress,
   OVERLAY_SOURCES,
   overlayAddress,
+  relayCommand,
+  relayKeyCommand,
 } from './addresses.ts';
 import { DeskNotes } from './DeskNotes.tsx';
 import { collectionFileName, sceneCollection } from './obs.ts';
@@ -189,7 +191,16 @@ function Setup({ contestId }: { contestId: number }) {
               <DeskNotes contestId={contestId} />
             </TabsContent>
             <TabsContent value="feeds">
-              <TeamFeeds contestId={contestId} />
+              <TeamFeeds
+                contestId={contestId}
+                relayKey={
+                  <NewKeyButton
+                    contestId={contestId}
+                    scope="relay"
+                    onMade={setMade}
+                  />
+                }
+              />
             </TabsContent>
           </Tabs>
         </div>
@@ -240,6 +251,11 @@ const NEW_KEY_TEXT = {
     hint: 'studio.setup.keys.newDeskHint',
     label: 'studio.setup.keys.defaultDeskLabel',
   },
+  relay: {
+    action: 'studio.setup.keys.newRelay',
+    hint: 'studio.setup.keys.newRelayHint',
+    label: 'studio.setup.keys.defaultRelayLabel',
+  },
 } as const;
 
 function NewKeyButton({
@@ -248,7 +264,7 @@ function NewKeyButton({
   onMade,
 }: {
   contestId: number;
-  scope: keyof typeof NEW_KEY_TEXT;
+  scope: BroadcastScope;
   onMade: (made: Made) => void;
 }) {
   const { t } = useTranslation();
@@ -386,10 +402,27 @@ function MadeKeyDialog({
           <DialogDescription>
             {made.scope === 'desk'
               ? t('studio.setup.made.onceDesk')
-              : t('studio.setup.made.once')}
+              : made.scope === 'relay'
+                ? t('studio.setup.made.onceRelay')
+                : t('studio.setup.made.once')}
           </DialogDescription>
         </DialogHeader>
-        {made.scope === 'desk' ? (
+        {made.scope === 'relay' ? (
+          <div className="flex flex-col gap-3" data-testid="relay-commands">
+            <LoopbackWarning origin={origin} />
+            <Address
+              label={t('studio.setup.made.relayKey')}
+              value={relayKeyCommand(contestId, made.key)}
+            />
+            <Address
+              label={t('studio.setup.made.relayRun')}
+              value={relayCommand(origin, contestId)}
+            />
+            <p className="text-xs text-muted-foreground">
+              {t('studio.setup.made.relayHint')}
+            </p>
+          </div>
+        ) : made.scope === 'desk' ? (
           <div className="flex flex-col gap-3">
             <LoopbackWarning origin={origin} />
             <div className="flex flex-wrap items-start gap-3">

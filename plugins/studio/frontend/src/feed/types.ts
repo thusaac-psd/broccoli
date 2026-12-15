@@ -110,6 +110,37 @@ export interface FeedSettings {
   tokens_enforced: boolean;
 }
 
+/** How one team feed stands on the relay. */
+export interface RelayFeed {
+  /** `down`: published once and not now; `never`: not since the relay
+      started. */
+  state: 'up' | 'down' | 'never';
+  readers: number;
+  /** Kilobits a second since the relay's last report, while up. */
+  kbps: number | null;
+}
+
+/** A team and its two feeds. */
+export interface RelayTeam {
+  user_id: number;
+  username: string;
+  display_name: string;
+  room: string | null;
+  seat: string | null;
+  cam: RelayFeed;
+  screen: RelayFeed;
+}
+
+/** The relay and every team's feeds, for the setup page. */
+export interface RelayStatus {
+  /** Seconds since the relay last reported; null before it ever has. */
+  heard_secs_ago: number | null;
+  up: number;
+  expected: number;
+  /** Failures first. */
+  teams: RelayTeam[];
+}
+
 export interface RunFeed {
   held_back: boolean;
   runs: FeedRun[];
