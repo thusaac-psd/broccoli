@@ -13,7 +13,7 @@ fn studio(contest: i32, name: &str) -> String {
 
 const ENROL: &str = "/api/v1/p/studio/api/plugins/studio/capture/enrol";
 
-/// The wrong enrolment codes taken in a minute before enrolment waits.
+/// The wrong enrolment codes counted in a minute before more are refused as busy.
 const WRONG_CODES_MAX: usize = 30;
 
 fn beat_route(secret: &str) -> String {
@@ -452,7 +452,7 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn wrong_codes_hold_enrolment_back_for_a_minute() {
+async fn many_wrong_codes_show_on_the_page_and_the_right_code_still_enrols() {
     let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app
         .create_user_with_role("guess_admin", "pass1234", "admin")
@@ -464,9 +464,10 @@ async fn wrong_codes_hold_enrolment_back_for_a_minute() {
         .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["guessing"], false);
     let code = res.body["code"].as_str().unwrap().to_string();
 
-    // Wrong codes are refused one by one, up to the limit.
+    // Wrong codes are refused and counted, up to the limit.
     for n in 0..WRONG_CODES_MAX {
         let guess = format!("AAAA-AAAA-{n:04}");
         let res = app
@@ -474,14 +475,25 @@ async fn wrong_codes_hold_enrolment_back_for_a_minute() {
             .await;
         assert_eq!(res.status, 403, "{}", res.text);
     }
-    // Past it, even the right code waits.
+    // Past it, a wrong code is refused as busy and not counted.
     let res = app
-        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-01" }))
+        .post_without_token(ENROL, &json!({ "code": "nope", "hostname": "lab-01" }))
         .await;
     assert_eq!(res.status, 429, "{}", res.text);
     assert_eq!(res.body["code"], "studio.ENROL_BUSY");
+    assert_eq!(failures(&app).await, WRONG_CODES_MAX as i64);
+    // The page says so, and the right code still enrols.
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["guessing"], true);
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-01" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
 
-    // A minute on, it enrols.
+    // A minute on, the page is quiet again.
     app.db
         .execute_unprepared(
             "DO $$ BEGIN EXECUTE format(\
@@ -492,7 +504,32 @@ async fn wrong_codes_hold_enrolment_back_for_a_minute() {
         .await
         .unwrap();
     let res = app
-        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-01" }))
+        .get_with_token(&studio(contest, "capture"), &admin)
         .await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["guessing"], false);
+}
+
+/// The wrong codes counted, in the plugin's own schema.
+async fn failures(app: &E2eTestApp) -> i64 {
+    let row = app
+        .db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DatabaseBackend::Postgres,
+            "SELECT table_schema AS s FROM information_schema.tables \
+             WHERE table_name = 'studio_enrol_failure'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let schema: String = row.try_get("", "s").unwrap();
+    let row = app
+        .db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DatabaseBackend::Postgres,
+            format!("SELECT count(*) AS n FROM \"{schema}\".studio_enrol_failure"),
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    row.try_get("", "n").unwrap()
 }

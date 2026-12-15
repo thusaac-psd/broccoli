@@ -247,6 +247,15 @@ function EnrolCode({
       <h3 className="text-sm font-semibold">
         {t('studio.setup.machines.code.title')}
       </h3>
+      {capture.guessing ? (
+        <p
+          className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs"
+          role="note"
+          data-testid="code-guessing"
+        >
+          {t('studio.setup.machines.code.guessing')}
+        </p>
+      ) : null}
       {live && capture.code ? (
         <>
           <Address

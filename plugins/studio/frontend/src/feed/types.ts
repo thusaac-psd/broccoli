@@ -252,6 +252,8 @@ export interface Capture {
   paused: boolean;
   /** The contest has started, so a live code should be revoked. */
   started: boolean;
+  /** Many wrong enrolment codes came in the last minute. */
+  guessing: boolean;
   /** Unassigned first. */
   agents: CaptureMachine[];
   teams: CaptureTeam[];

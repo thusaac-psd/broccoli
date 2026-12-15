@@ -659,7 +659,7 @@ pub fn handle_capture_enrol(
         Err(EnrolRefused::Busy) => Err(PluginHttpResponse::refuse(
             429,
             Refusal::EnrolBusy,
-            "Too many wrong enrolment codes came in the last minute: try again shortly",
+            "The enrolment code is not valid, and many wrong codes came in the last minute",
         )
         .into()),
         Err(EnrolRefused::Active) => Err(PluginHttpResponse::refuse(

@@ -1027,6 +1027,19 @@ test.describe('team machines', () => {
     await expect(page.getByTestId('machines-no-relay')).toBeVisible();
   });
 
+  test('says when many wrong enrolment codes came in', async ({ page }) => {
+    await machines(page, capture({ guessing: true }));
+    await expect(page.getByTestId('code-guessing')).toContainText(
+      'Many wrong enrolment codes',
+    );
+  });
+
+  test('says nothing of wrong codes when there were few', async ({ page }) => {
+    await machines(page, capture());
+    await expect(page.getByTestId('enrol-code')).toBeVisible();
+    await expect(page.getByTestId('code-guessing')).toHaveCount(0);
+  });
+
   test('makes an enrolment code and revokes it only once confirmed', async ({
     page,
   }) => {

@@ -44,9 +44,11 @@ const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LEN: usize = 12;
 const CODE_GROUP: usize = 4;
 
-/// Wrong enrolment codes accepted across every contest per
-/// [`FAILURE_WINDOW_SECS`]; past it, enrolment waits. A code is 60 random
-/// bits, so guessing takes far longer than the code lives.
+/// Wrong enrolment codes counted across every contest per
+/// [`FAILURE_WINDOW_SECS`]. Past it, a wrong code is refused as busy and
+/// not counted, which keeps the count bounded, and the Team machines tab
+/// says someone may be guessing. A right code always enrols: a code is 60
+/// random bits, so the limit is for staff to see, not for security.
 pub const FAILURES_MAX: i64 = 30;
 pub const FAILURE_WINDOW_SECS: f64 = 60.0;
 
@@ -326,8 +328,8 @@ pub enum EnrolRefused {
     Hostname,
     /// The contest has [`AGENTS_MAX`] machines.
     Full,
-    /// [`FAILURES_MAX`] wrong codes came within [`FAILURE_WINDOW_SECS`]:
-    /// someone may be guessing, so enrolment waits.
+    /// A wrong code, after [`FAILURES_MAX`] others within
+    /// [`FAILURE_WINDOW_SECS`]: someone may be guessing.
     Busy,
     /// A machine of this hostname beat or enrolled within
     /// [`SILENT_SECS`]: it is running, and only staff forgetting it frees
@@ -355,14 +357,6 @@ pub fn enrol(
     if !valid_hostname(hostname) {
         return Ok(Err(EnrolRefused::Hostname));
     }
-    let failures: Option<Count> = host.db.query_one_with_args(
-        "SELECT count(*) AS n FROM studio_enrol_failure \
-         WHERE at > now() - make_interval(secs => $1::float8)",
-        &[Value::from(FAILURE_WINDOW_SECS)],
-    )?;
-    if failures.map_or(0, |c| c.n) >= FAILURES_MAX {
-        return Ok(Err(EnrolRefused::Busy));
-    }
     let found: Option<Found> = match normalize_code(code) {
         Some(code) => host.db.query_one_with_args(
             "SELECT contest_id FROM studio_capture WHERE code = $1 AND code_expires_at > now()",
@@ -371,6 +365,9 @@ pub fn enrol(
         None => None,
     };
     let Some(Found { contest_id }) = found else {
+        if guessing(host)? {
+            return Ok(Err(EnrolRefused::Busy));
+        }
         host.db.execute_with_args(
             "DELETE FROM studio_enrol_failure \
              WHERE at < now() - make_interval(secs => $1::float8)",
@@ -521,6 +518,17 @@ pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
         &[Value::from(contest_id)],
     )?;
     Ok(rows.into_iter().map(|row| row.user_id).collect())
+}
+
+/// Whether [`FAILURES_MAX`] wrong codes came within
+/// [`FAILURE_WINDOW_SECS`], across every contest.
+fn guessing(host: &Host) -> Result<bool, SdkError> {
+    let failures: Option<Count> = host.db.query_one_with_args(
+        "SELECT count(*) AS n FROM studio_enrol_failure \
+         WHERE at > now() - make_interval(secs => $1::float8)",
+        &[Value::from(FAILURE_WINDOW_SECS)],
+    )?;
+    Ok(failures.map_or(0, |c| c.n) >= FAILURES_MAX)
 }
 
 /// A new enrolment code for contest `contest_id`, valid for
@@ -777,6 +785,9 @@ pub struct CaptureView {
     /// The contest has started: a code still live lets anyone holding it
     /// enrol, so the page says to revoke it.
     pub started: bool,
+    /// [`FAILURES_MAX`] wrong enrolment codes came in the last
+    /// [`FAILURE_WINDOW_SECS`], from any contest: someone may be guessing.
+    pub guessing: bool,
     /// Every machine: unassigned first, then by hostname.
     pub agents: Vec<AgentView>,
     /// Every team, by room, seat and username.
@@ -839,6 +850,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         code_expires_in_secs,
         paused,
         started: started.is_some_and(|s| s.started),
+        guessing: guessing(host)?,
         agents,
         teams,
     })

@@ -41,8 +41,8 @@ broccoli_server_sdk::refusal_codes! {
         /// A machine enrolled with no code, or one that expired or was
         /// revoked.
         EnrolCodeInvalid = "ENROL_CODE_INVALID",
-        /// Too many wrong enrolment codes came in the last minute, so
-        /// enrolment waits.
+        /// A wrong enrolment code, among many in the last minute: someone
+        /// may be guessing. A right code still enrols.
         EnrolBusy = "ENROL_BUSY",
         /// A machine enrolled with a hostname a machine cannot have.
         InvalidHostname = "INVALID_HOSTNAME",

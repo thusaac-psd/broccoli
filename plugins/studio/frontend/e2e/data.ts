@@ -368,7 +368,8 @@ export const CODE = '7K3M-Q9TD-2XWB';
 export function capture({
   paused = false,
   code = CODE,
-}: { paused?: boolean; code?: string | null } = {}) {
+  guessing = false,
+}: { paused?: boolean; code?: string | null; guessing?: boolean } = {}) {
   const rows = board(false, { extreme: true }).rows;
   const teams = rows.map((row, i) => ({
     user_id: row.user_id,
@@ -432,6 +433,7 @@ export function capture({
     code_expires_in_secs: code ? 86_000 : null,
     paused,
     started: true,
+    guessing,
     agents,
     teams,
   };

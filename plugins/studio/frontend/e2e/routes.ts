@@ -28,6 +28,7 @@ export const ROUTES: MockRoute[] = [
       code_expires_in_secs: null,
       paused: false,
       started: false,
+      guessing: false,
       agents: [],
       teams: [],
     }),
