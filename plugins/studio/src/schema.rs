@@ -217,6 +217,17 @@ const STATEMENTS: &[&str] = &[
         PRIMARY KEY (slate_id, version)
     )
     "#,
+    // Each contest's brand kit, read live by every slate that binds to it.
+    // A save names the version it read.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_brand_kit (
+        contest_id  INTEGER     PRIMARY KEY,
+        version     BIGINT      NOT NULL,
+        body        JSONB       NOT NULL,
+        changed_at  TIMESTAMPTZ NOT NULL,
+        changed_by  TEXT        NOT NULL
+    )
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {
