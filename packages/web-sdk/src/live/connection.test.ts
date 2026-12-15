@@ -580,3 +580,76 @@ test("a broadcast key's stream listens to its one contest's own route", async ()
   assert.deepEqual(heard, ['show']);
   assert.equal(connection.getState(), 'live');
 });
+
+test('a path that holds back even the headers counts as buffered once the ready deadline passes', async () => {
+  const h = harness();
+  // No answer: the request stays pending, headers and all.
+  h.connection.subscribe('site', 'dlq', () => {});
+  await settle();
+  assert.equal(h.opened.length, 1);
+  h.silent();
+  await settle();
+  assert.deepEqual(h.connection.getStatus('site'), {
+    state: 'polling',
+    reason: 'buffered',
+  });
+  assert.equal(h.opened[0]?.init.signal?.aborted, true);
+  assert.deepEqual(h.sleeps, [LIVE_BUFFERED_RETRY_MS]);
+});
+
+test('a stream left for another hands on nothing it had already read', async () => {
+  const h = harness();
+  const first = streamResponse();
+  const second = streamResponse();
+  h.answers.push(
+    () => first.response,
+    () => second.response,
+  );
+  const heard: string[] = [];
+  h.connection.subscribe('site', 'dlq', () => heard.push('dlq'));
+  await settle();
+  first.send('ready', { reset: false }, '1-0');
+  await settle();
+  // Joining a contest stops the first stream; what it sends after is not
+  // heard, and does not move where the next one resumes from.
+  h.connection.subscribe('contest:2', 'contest', () => {});
+  first.send('change', { topic: 'dlq' }, '9-0');
+  await settle();
+  assert.deepEqual(heard, []);
+  const headers = h.opened[1]?.init.headers as Record<string, string>;
+  assert.equal(headers['Last-Event-ID'], '1-0');
+});
+
+test('a contest past the most one stream joins says so', async () => {
+  const h = harness();
+  const stream = streamResponse();
+  h.answers.push(() => stream.response);
+  for (const id of [1, 2, 3, 4, 5]) {
+    h.connection.subscribe(`contest:${id}`, 'contest', () => {});
+  }
+  await settle();
+  assert.equal(h.opened[0]?.url, 'http://x/api/v1/events?contests=1,2,3,4');
+  stream.send('ready', { reset: false, contests: [1, 2, 3, 4] });
+  await settle();
+  assert.deepEqual(h.connection.getStatus('contest:4'), { state: 'live' });
+  assert.deepEqual(h.connection.getStatus('contest:5'), {
+    state: 'polling',
+    reason: 'full',
+  });
+});
+
+test('a refused stream still says refused after the tab is hidden and shown', async () => {
+  const h = harness();
+  h.answers.push(
+    () =>
+      new Response(JSON.stringify({ code: 'TOKEN_MISSING' }), { status: 401 }),
+  );
+  h.connection.subscribe('site', 'dlq', () => {});
+  await settle();
+  assert.equal(h.connection.getStatus('site').reason, 'refused');
+  h.show(false);
+  assert.equal(h.connection.getStatus('site').reason, 'hidden');
+  h.show(true);
+  assert.equal(h.connection.getStatus('site').reason, 'refused');
+  assert.equal(h.opened.length, 1);
+});

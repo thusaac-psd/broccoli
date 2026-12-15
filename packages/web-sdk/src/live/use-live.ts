@@ -72,12 +72,11 @@ export interface LiveTopicOptions {
 }
 
 const NOT_LIVE: LiveStatus = { state: 'polling', reason: 'connecting' };
-const REFUSED: LiveStatus = { state: 'polling', reason: 'refused' };
 
 /**
  * Whether `channel`'s views hear of changes now, and why they poll when
  * they do. It never opens the stream itself: a view that listens does.
- * Without a channel (a contest not known yet), polling.
+ * Without a channel (a contest not known yet), connecting.
  */
 export function useLiveStatus(channel: LiveChannel | null): LiveStatus {
   const connection = useConnection();
@@ -89,7 +88,7 @@ export function useLiveStatus(channel: LiveChannel | null): LiveStatus {
   const last = useRef<LiveStatus>(NOT_LIVE);
   const read = () => {
     const next =
-      connection && channel ? connection.getStatus(channel) : REFUSED;
+      connection && channel ? connection.getStatus(channel) : NOT_LIVE;
     if (
       next.state !== last.current.state ||
       next.reason !== last.current.reason

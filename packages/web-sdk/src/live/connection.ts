@@ -77,6 +77,8 @@ export type LiveState =
  * - `off`: an admin turned live updates off.
  * - `refused`: the viewer may not hear this channel (not signed in, or a
  *   contest it may not read).
+ * - `full`: the tab follows more contests than one stream joins
+ *   (`MAX_JOINED_CONTESTS`); this one is left out.
  * - `hidden`: the tab is in the background.
  */
 export type LiveReason =
@@ -86,6 +88,7 @@ export type LiveReason =
   | 'buffered'
   | 'off'
   | 'refused'
+  | 'full'
   | 'hidden';
 
 /** What a channel is doing, and why it polls when it does. */
@@ -250,11 +253,15 @@ export class LiveConnection {
       const contest = contestOf(channel);
       if (contest === null || this.joined.has(contest))
         return { state: 'live' };
-      // Not joined: refused, unless the stream is about to ask for it.
-      return {
-        state: 'polling',
-        reason: this.answered.includes(contest) ? 'refused' : 'connecting',
-      };
+      // Not joined: refused, left out of a full stream, or about to be
+      // asked for.
+      const reason: LiveReason = this.answered.includes(contest)
+        ? 'refused'
+        : this.listeners.has(channel) &&
+            !this.wantedContests().includes(contest)
+          ? 'full'
+          : 'connecting';
+      return { state: 'polling', reason };
     }
     return { state: 'polling', reason: this.reason };
   }
@@ -347,6 +354,7 @@ export class LiveConnection {
     if (!wanted) {
       if (this.controller) this.stop(shown ? this.reason : 'hidden');
       else if (!shown) this.setStatus('polling', 'hidden');
+      else if (this.refused) this.setStatus('polling', 'refused');
       return;
     }
     const contests = this.wantedContests();
@@ -491,13 +499,51 @@ export class LiveConnection {
     // loaded before them, and polled since.
     this.resuming =
       this.resuming || this.lastEventId !== null || this.triedBefore;
+    // The `ready` deadline runs from the request: a path that holds back
+    // the response's headers, not only its body, never opens either.
+    const attempt = new AbortController();
+    const abortAttempt = () => attempt.abort();
+    signal.addEventListener('abort', abortAttempt);
+    try {
+      const deadline = this.silence(LIVE_READY_MS, attempt.signal).then(
+        () => 'silent' as const,
+      );
+      return await this.attempt(headers, attempt.signal, signal, deadline);
+    } finally {
+      attempt.abort();
+      signal.removeEventListener('abort', abortAttempt);
+    }
+  }
+
+  /**
+   * One request of the stream, until it ends. `deadline` resolves once the
+   * stream has had long enough to say `ready`; `request` aborts the request
+   * alone, `signal` the whole stream.
+   */
+  private async attempt(
+    headers: Record<string, string>,
+    request: AbortSignal,
+    signal: AbortSignal,
+    deadline: Promise<'silent'>,
+  ): Promise<Outcome> {
+    const heldBack: Outcome = {
+      kind: 'failed',
+      error: null,
+      final: false,
+      reason: 'buffered',
+    };
     let response: Response;
     try {
-      response = await this.deps.fetch(this.url(), {
-        headers,
-        signal,
-        cache: 'no-store',
-      });
+      const answer = await Promise.race([
+        this.deps.fetch(this.url(), {
+          headers,
+          signal: request,
+          cache: 'no-store',
+        }),
+        deadline,
+      ]);
+      if (answer === 'silent') return heldBack;
+      response = answer;
     } catch (error) {
       return { kind: 'failed', error, final: false, reason: 'down' };
     }
@@ -529,12 +575,15 @@ export class LiveConnection {
         const quiet = new AbortController();
         const abortQuiet = () => quiet.abort();
         signal.addEventListener('abort', abortQuiet);
-        // Until `ready`, a short deadline: a stream held back on its way
-        // never opens, and its views must not wait on it.
-        const waitMs = this.heardReady ? LIVE_IDLE_MS : LIVE_READY_MS;
+        // Until `ready`, the deadline set at the request: a stream held
+        // back on its way never opens, and its views must not wait on it.
         const read = await Promise.race([
           reader.read(),
-          this.silence(waitMs, quiet.signal).then(() => 'silent' as const),
+          this.heardReady
+            ? this.silence(LIVE_IDLE_MS, quiet.signal).then(
+                () => 'silent' as const,
+              )
+            : deadline,
         ]).finally(() => {
           quiet.abort();
           signal.removeEventListener('abort', abortQuiet);
@@ -554,6 +603,9 @@ export class LiveConnection {
         const { frames, rest } = parseFrames(buffer);
         buffer = rest;
         for (const frame of frames) {
+          // A stream stopped (left, hidden, rejoined) hands nothing more on:
+          // its successor owns the shared state now.
+          if (signal.aborted) break;
           const end = this.handle(frame);
           if (end) return end;
         }

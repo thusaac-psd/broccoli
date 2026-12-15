@@ -23,6 +23,7 @@
 'live.reason.buffered' = "你与服务器之间的代理缓冲了实时连接，页面改为自动刷新。请联系网络管理员关闭事件流缓冲。"
 'live.reason.off' = "管理员已关闭实时更新，页面自动刷新。"
 'live.reason.refused' = "此页面无法实时接收变化，将自动刷新。"
+'live.reason.full' = "此标签页关注的比赛超过一条实时连接的上限，页面将自动刷新。"
 'live.reason.hidden' = "标签页在后台，切回时重新连接。"
 'list.showFewer' = "收起"
 

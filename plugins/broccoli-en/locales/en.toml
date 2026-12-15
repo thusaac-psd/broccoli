@@ -22,6 +22,7 @@
 'live.reason.buffered' = "A proxy between you and the server holds the live connection back. The page reads on its own; ask the network admin to stop buffering event streams."
 'live.reason.off' = "An admin turned live updates off. The page reads on its own."
 'live.reason.refused' = "This page cannot hear changes live. It reads on its own."
+'live.reason.full' = "This tab follows more contests than one live connection carries. The page reads on its own."
 'live.reason.hidden' = "The tab is in the background. It reconnects when shown."
 'list.showFewer' = "Show fewer"
 
