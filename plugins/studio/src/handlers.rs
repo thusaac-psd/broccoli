@@ -15,6 +15,8 @@ use crate::recording::{self, Setting};
 use crate::refusal::Refusal;
 use crate::relay;
 use crate::show::{self, Move, Shot};
+use crate::slate::{self, Slate};
+use crate::slates::{self, Refused};
 use crate::store::{self, Mover, Stored};
 
 /// The live topic a move of what is on air announces (take, undo, hold):
@@ -31,6 +33,10 @@ pub const CRIB_TOPIC: &str = "crib";
 
 /// The live topic a change of the feed settings announces: `studio.feeds`.
 pub const FEEDS_TOPIC: &str = "feeds";
+
+/// The live topic a change of the contest's slates announces:
+/// `studio.slates`.
+pub const SLATES_TOPIC: &str = "slates";
 
 /// How many moves the log answers at most.
 pub const LOG_MAX: i64 = 500;
@@ -246,7 +252,7 @@ fn moved(
         show::apply(current, expected, mv)
     })?;
     let stored = decided.map_err(|(code, message)| {
-        let status = if code == Refusal::ShowChanged {
+        let status = if matches!(code, Refusal::ShowChanged | Refusal::SlateNotOnAir) {
             409
         } else {
             400
@@ -278,11 +284,28 @@ fn moved(
     ok(show_body(stored, true)?)
 }
 
+/// Readies a shot. A slate is readied at its latest version, which the
+/// shot keeps (`version`) once taken, whatever is saved after.
 pub fn handle_preview(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    let body: PreviewRequest = parse_body(req)?;
+    let mut body: PreviewRequest = parse_body(req)?;
+    if body.shot.scene == show::SLATE {
+        let id = body
+            .shot
+            .params
+            .get("slate")
+            .and_then(serde_json::Value::as_i64);
+        let stored = match id {
+            Some(id) => slates::read(host, contest_id(req)?, id, None)?,
+            None => None,
+        };
+        let stored = stored.ok_or_else(no_such_slate)?;
+        body.shot
+            .params
+            .insert("version".into(), stored.version.into());
+    }
     moved(host, req, body.version, Move::Preview(body.shot))
 }
 
@@ -788,4 +811,154 @@ pub fn handle_playback(
         "cam": format!("c{contest_id}/u{user_id}/cam"),
         "screen": format!("c{contest_id}/u{user_id}/screen"),
     }))
+}
+
+fn no_such_slate() -> ApiError {
+    PluginHttpResponse::refuse(404, Refusal::NoSuchSlate, "No such slate in this contest").into()
+}
+
+fn slate_id(req: &PluginHttpRequest) -> Result<i64, ApiError> {
+    req.params
+        .get("slate_id")
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(no_such_slate)
+}
+
+fn announce_slates(host: &Host, contest_id: i32) {
+    // Slates answer keys and staff only, so the hint carries nothing.
+    if let Err(error) = host
+        .live
+        .publish(contest_id, SLATES_TOPIC, LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the slates: {error}"));
+    }
+}
+
+/// A slate and its name as sent, checked, or the refusal.
+fn checked_slate(name: &str, slate: Slate) -> Result<(String, Slate), ApiError> {
+    let invalid = |reason: String| -> ApiError {
+        PluginHttpResponse::refuse(400, Refusal::InvalidSlate, reason.clone())
+            .detail("reason", reason)
+            .into()
+    };
+    let name = slate::checked_name(name).map_err(invalid)?;
+    slate.check().map_err(invalid)?;
+    Ok((name, slate))
+}
+
+fn refused(refused: Refused) -> ApiError {
+    match refused {
+        Refused::Full => PluginHttpResponse::refuse(
+            409,
+            Refusal::TooManySlates,
+            format!("A contest keeps at most {} slates", slates::SLATES_MAX),
+        )
+        .detail("max", slates::SLATES_MAX),
+        Refused::Missing => return no_such_slate(),
+        Refused::Changed(version) => PluginHttpResponse::refuse(
+            409,
+            Refusal::SlateChanged,
+            format!("The slate is at version {version}: someone saved it since"),
+        )
+        .detail("version", version),
+    }
+    .into()
+}
+
+/// The contest's slates, for the console and the editor.
+pub fn handle_slates(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let list = slates::list(host, contest_id(req)?)?;
+    json(&serde_json::json!({ "slates": list, "max": slates::SLATES_MAX }))
+}
+
+/// One slate, at `?version=` or its latest, for a broadcast key or the
+/// contest's staff: an overlay draws the version the show names.
+pub fn handle_slate(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    let version = match req.query.get("version") {
+        Some(v) => Some(v.parse::<i64>().map_err(|_| no_such_slate())?),
+        None => None,
+    };
+    let stored = slates::read(host, info.id, slate_id(req)?, version)?.ok_or_else(no_such_slate)?;
+    json(&stored)
+}
+
+#[derive(Deserialize)]
+struct CreateSlate {
+    name: String,
+    /// Absent for an empty slate; a duplicate or an import sends one.
+    #[serde(default)]
+    slate: Option<Slate>,
+}
+
+/// Adds a slate; announces `studio.slates`.
+pub fn handle_create_slate(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: CreateSlate = parse_body(req)?;
+    let (name, slate) = checked_slate(&body.name, body.slate.unwrap_or_else(Slate::empty))?;
+    let stored = slates::create(host, contest_id, &name, &slate, by(req))?.map_err(refused)?;
+    announce_slates(host, contest_id);
+    json(&stored)
+}
+
+#[derive(Deserialize)]
+struct SaveSlate {
+    /// The version the editor read.
+    version: i64,
+    name: String,
+    slate: Slate,
+}
+
+/// Saves a slate as its next version; announces `studio.slates`. A slate
+/// on air stays at the version taken until the director updates it.
+pub fn handle_save_slate(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let id = slate_id(req)?;
+    let body: SaveSlate = parse_body(req)?;
+    let (name, slate) = checked_slate(&body.name, body.slate)?;
+    let stored = slates::save(host, contest_id, id, body.version, &name, &slate, by(req))?
+        .map_err(refused)?;
+    announce_slates(host, contest_id);
+    json(&stored)
+}
+
+/// Deletes a slate; announces `studio.slates`. A show that names it draws
+/// the overlays' text hold instead.
+pub fn handle_delete_slate(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    if !slates::delete(host, contest_id, slate_id(req)?)? {
+        return Err(no_such_slate());
+    }
+    announce_slates(host, contest_id);
+    ok(serde_json::Value::Null)
+}
+
+/// Puts a slate's latest save on air, where the show has it.
+pub fn handle_update_slate_on_air(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let id = slate_id(req)?;
+    let body: Versioned = parse_body(req)?;
+    let stored = slates::read(host, contest_id(req)?, id, None)?.ok_or_else(no_such_slate)?;
+    moved(
+        host,
+        req,
+        body.version,
+        Move::UpdateSlate {
+            slate: id,
+            version: stored.version,
+        },
+    )
 }

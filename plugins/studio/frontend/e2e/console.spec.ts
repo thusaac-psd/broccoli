@@ -45,6 +45,7 @@ class FakeShow {
   held = false;
   pinned_run: number | null = null;
   moves: { action: string; version: number }[] = [];
+  slates: { id: number; name: string; version: number }[] = [];
   presets: {
     lower_thirds: { name: string; role: string }[];
     notices: string[];
@@ -107,6 +108,52 @@ async function open(
       ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
       [
         'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/slates$/,
+        () => ({
+          slates: state.slates.map((s) => ({
+            ...s,
+            changed_at_ms: 0,
+            changed_by: 'admin',
+            pictures: [],
+          })),
+          max: 100,
+        }),
+      ],
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/slates\/\d+$/,
+        (url) => {
+          const id = Number(url.pathname.split('/').pop());
+          const slate = state.slates.find((s) => s.id === id)!;
+          return {
+            ...slate,
+            version: Number(url.searchParams.get('version')),
+            slate: {
+              theme: 'default',
+              background: { source: 'theme', fit: 'cover' },
+              blocks: [
+                {
+                  id: 'head',
+                  kind: 'text',
+                  x: 96,
+                  y: 432,
+                  w: 1728,
+                  h: 216,
+                  props: {
+                    text: `${slate.name} v${url.searchParams.get('version')}`,
+                    role: 'display',
+                    align: 'center',
+                    weight: 'bold',
+                    colour: 'paper',
+                  },
+                },
+              ],
+            },
+          };
+        },
+      ],
+      [
+        'GET',
         /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log$/,
         () => ({ entries: [] }),
       ],
@@ -115,7 +162,7 @@ async function open(
   // The moves, answered from the fake show, refusing a stale version as
   // the server does.
   await page.route(
-    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/(preview|take|undo|hold|pin)$/,
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/(preview|take|undo|hold|pin|slates\/\d+\/update-on-air)$/,
     (route, request) => {
       const action = new URL(request.url()).pathname.split('/').pop()!;
       const body = request.postDataJSON() as {
@@ -132,7 +179,30 @@ async function open(
       }
       state.moves.push({ action, version: body.version });
       state.version += 1;
-      if (action === 'preview') state.preview = body.shot!;
+      if (action === 'preview') {
+        // The server readies a slate at its latest version.
+        const shot = body.shot!;
+        state.preview =
+          shot.scene === 'slate'
+            ? {
+                ...shot,
+                params: {
+                  ...shot.params,
+                  version: state.slates.find((s) => s.id === shot.params.slate)
+                    ?.version,
+                },
+              }
+            : shot;
+      }
+      if (action === 'update-on-air') {
+        const latest = state.slates.find(
+          (s) => s.id === state.program.params.slate,
+        )!.version;
+        state.program = {
+          ...state.program,
+          params: { ...state.program.params, version: latest },
+        };
+      }
       if (action === 'take') {
         state.previous = state.program;
         state.program = state.preview;
@@ -519,6 +589,46 @@ test.describe('director console', () => {
     await page.clock.runFor(20_000);
     await expect(page.getByTestId('moments-stale')).toHaveCount(0);
     await expect(list).not.toHaveAttribute('data-stale');
+  });
+
+  test('a slate is picked, not typed, and one on air with a later save offers to update it', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.slates = [
+      { id: 4, name: 'Opening', version: 3 },
+      { id: 5, name: 'Lunch break', version: 1 },
+    ];
+    await open(page, { state });
+    await page.locator('[role="radio"][data-scene="slate"]').click();
+    // Nothing goes to preview until a slate is picked.
+    await page.locator('[role="radio"][data-slate="4"]').click();
+    await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
+      'Opening v3',
+    );
+    expect(state.preview).toEqual({
+      scene: 'slate',
+      params: { slate: 4, version: 3 },
+    });
+    await page.getByTestId('take').click();
+    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
+      'Opening v3',
+    );
+    await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
+    // A save in the editor: the program keeps the version taken.
+    state.slates[0]!.version = 4;
+    await expect(page.getByTestId('slate-not-on-air')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
+      'Opening v3',
+    );
+    await page.getByTestId('slate-update-on-air').click();
+    await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
+      'Opening v4',
+    );
+    await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
+    expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
   });
 
   test('a lower third and a notice saved once are picked with a click', async ({

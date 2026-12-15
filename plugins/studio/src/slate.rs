@@ -1,0 +1,533 @@
+//! A slate: a full frame laid out by staff (a holding slate, a sponsor
+//! board, a schedule), drawn by the overlays as the `slate` scene. Kept off
+//! wasm so its checks unit-test on the host.
+//!
+//! A slate never styles itself freely: text picks a role, an alignment, a
+//! weight and a colour role, and the theme it names draws each of them. So
+//! a slate made before the look changes still looks finished after.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The canvas every slate is laid out on, in pixels. Screens of another
+/// shape show it fitted whole; the background fills the rest.
+pub const CANVAS_W: i32 = 1920;
+pub const CANVAS_H: i32 = 1080;
+/// The most blocks a slate holds.
+pub const BLOCKS_MAX: usize = 40;
+/// The most bytes a slate takes, as JSON.
+pub const BODY_MAX_BYTES: usize = 64 * 1024;
+/// The longest slate name.
+pub const NAME_MAX: usize = 80;
+/// The most characters a text block holds.
+pub const TEXT_MAX: usize = 500;
+/// The longest address a QR code opens.
+pub const URL_MAX: usize = 500;
+/// The smallest side a block may have.
+pub const SIDE_MIN: i32 = 8;
+/// The longest block id.
+pub const ID_MAX: usize = 32;
+/// The themes this plugin draws.
+pub const THEMES: &[&str] = &["default"];
+
+/// A slate as stored and drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slate {
+    pub theme: String,
+    pub background: Background,
+    /// The list order is the drawing order: the last is on top.
+    pub blocks: Vec<Block>,
+}
+
+/// What fills the frame behind the blocks.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Background {
+    pub source: BackgroundSource,
+    /// A picture's hash, for `source: asset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
+    pub fit: Fit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackgroundSource {
+    /// The theme's own.
+    Theme,
+    /// The brand kit's background.
+    Kit,
+    /// One of the contest's broadcast pictures.
+    Asset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    Cover,
+    Contain,
+}
+
+/// One block on the canvas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Block {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    pub kind: String,
+    /// What the block draws; checked against `kind`.
+    #[serde(default)]
+    pub props: Map<String, Value>,
+}
+
+/// How text is set. The theme draws each role.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Display,
+    Title,
+    Kicker,
+    Body,
+    Small,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Align {
+    Start,
+    Center,
+    End,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weight {
+    Regular,
+    Bold,
+}
+
+/// A colour by its role: the theme's, the kit's, or plain white or black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Colour {
+    Paper,
+    Muted,
+    Accent,
+    Secondary,
+    White,
+    Black,
+}
+
+/// How a run of text is set, in every block that sets text. Its fields sit
+/// among the block's other props, which `check_props` lists for each kind.
+#[derive(Deserialize)]
+struct TypeFields {
+    #[serde(rename = "role")]
+    _role: Role,
+    #[serde(rename = "align")]
+    _align: Align,
+    #[serde(rename = "weight")]
+    _weight: Weight,
+    #[serde(rename = "colour")]
+    _colour: Colour,
+    /// One step smaller (-1) or larger (1) than the role, on the theme's
+    /// five-step scale.
+    #[serde(default)]
+    step: i8,
+}
+
+/// A picture: one of the contest's, or one the brand kit names.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageProps {
+    asset: String,
+    #[serde(rename = "fit")]
+    _fit: Fit,
+    /// 0 to 100.
+    #[serde(default = "opaque")]
+    opacity: u8,
+}
+
+const fn opaque() -> u8 {
+    100
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClockMode {
+    /// The contest clock as the bar shows it.
+    Contest,
+    /// Counts down to the start.
+    ToStart,
+    /// Counts down to the end.
+    ToEnd,
+    /// The venue's time of day.
+    Local,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Stat {
+    Teams,
+    Problems,
+    Length,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SponsorLayout {
+    Strip,
+    Grid,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LiveFeed {
+    Bar,
+    Ticker,
+    Top,
+}
+
+/// What a block's props are checked as, by kind.
+fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
+    let value = Value::Object(props.clone());
+    let typed = |value: &Value| -> Result<(), String> {
+        let fields: TypeFields =
+            serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+        if !(-1..=1).contains(&fields.step) {
+            return Err("step is -1, 0 or 1".into());
+        }
+        Ok(())
+    };
+    let only = |allowed: &[&str]| -> Result<(), String> {
+        match props.keys().find(|k| !allowed.contains(&k.as_str())) {
+            Some(k) => Err(format!("unknown field `{k}`")),
+            None => Ok(()),
+        }
+    };
+    const TYPE: [&str; 5] = ["role", "align", "weight", "colour", "step"];
+    fn with_type(extra: &[&'static str]) -> Vec<&'static str> {
+        TYPE.iter().copied().chain(extra.iter().copied()).collect()
+    }
+    match kind {
+        "text" => {
+            only(&with_type(&["text"]))?;
+            let text = props.get("text").and_then(Value::as_str).unwrap_or("");
+            if text.trim().is_empty() {
+                return Err("a text block needs some text".into());
+            }
+            if text.chars().count() > TEXT_MAX {
+                return Err(format!("a text block holds at most {TEXT_MAX} characters"));
+            }
+            typed(&value)
+        }
+        "image" => {
+            let image: ImageProps = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            check_picture(&image.asset)?;
+            if image.opacity > 100 {
+                return Err("opacity is 0 to 100".into());
+            }
+            Ok(())
+        }
+        "clock" => {
+            only(&with_type(&["mode"]))?;
+            let mode = props.get("mode").cloned().unwrap_or(Value::Null);
+            serde_json::from_value::<ClockMode>(mode).map_err(|e| format!("mode: {e}"))?;
+            typed(&value)
+        }
+        "title" => {
+            only(&TYPE)?;
+            typed(&value)
+        }
+        "stats" => {
+            only(&with_type(&["items"]))?;
+            let items = props.get("items").cloned().unwrap_or(Value::Null);
+            let items: Vec<Stat> =
+                serde_json::from_value(items).map_err(|e| format!("items: {e}"))?;
+            if items.is_empty() || items.len() > 3 {
+                return Err("a stats block shows one to three figures".into());
+            }
+            typed(&value)
+        }
+        "sponsors" => {
+            only(&["layout"])?;
+            let layout = props.get("layout").cloned().unwrap_or(Value::Null);
+            serde_json::from_value::<SponsorLayout>(layout).map_err(|e| format!("layout: {e}"))?;
+            Ok(())
+        }
+        "qr" => {
+            only(&["url"])?;
+            let url = props.get("url").and_then(Value::as_str).unwrap_or("");
+            let url_ok = (url.starts_with("https://") || url.starts_with("http://"))
+                && url.len() <= URL_MAX
+                && !url.chars().any(char::is_whitespace);
+            if !url_ok {
+                return Err(format!(
+                    "a QR code opens an http or https address of at most {URL_MAX} characters"
+                ));
+            }
+            Ok(())
+        }
+        "live" => {
+            only(&["feed"])?;
+            let feed = props.get("feed").cloned().unwrap_or(Value::Null);
+            serde_json::from_value::<LiveFeed>(feed).map_err(|e| format!("feed: {e}"))?;
+            Ok(())
+        }
+        other => Err(format!("unknown kind `{other}`")),
+    }
+}
+
+/// A picture's reference: a broadcast picture's hash, or a brand kit slot.
+pub fn check_picture(asset: &str) -> Result<(), String> {
+    if matches!(asset, "kit:logo" | "kit:wordmark" | "kit:background") || is_hash(asset) {
+        Ok(())
+    } else {
+        Err(
+            "a picture is a broadcast picture's hash, or kit:logo, kit:wordmark or kit:background"
+                .into(),
+        )
+    }
+}
+
+/// A content hash as the host names broadcast pictures: 64 lowercase hex.
+pub fn is_hash(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+impl Slate {
+    /// A new slate: the theme's background and nothing on it.
+    pub fn empty() -> Self {
+        Self {
+            theme: THEMES[0].into(),
+            background: Background {
+                source: BackgroundSource::Theme,
+                asset: None,
+                fit: Fit::Cover,
+            },
+            blocks: Vec::new(),
+        }
+    }
+
+    /// The broadcast pictures the slate draws, by hash, each once.
+    pub fn pictures(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut add = |hash: &str| {
+            if is_hash(hash) && !out.iter().any(|h| h == hash) {
+                out.push(hash.to_owned());
+            }
+        };
+        if let Some(asset) = &self.background.asset {
+            add(asset);
+        }
+        for block in &self.blocks {
+            if let Some(asset) = block.props.get("asset").and_then(Value::as_str) {
+                add(asset);
+            }
+        }
+        out
+    }
+
+    /// Why the slate cannot be saved, if it cannot.
+    pub fn check(&self) -> Result<(), String> {
+        if !THEMES.contains(&self.theme.as_str()) {
+            return Err(format!("unknown theme `{}`", self.theme));
+        }
+        match (self.background.source, &self.background.asset) {
+            (BackgroundSource::Asset, Some(hash)) if is_hash(hash) => {}
+            (BackgroundSource::Asset, _) => {
+                return Err("an asset background names a broadcast picture's hash".into());
+            }
+            (_, Some(_)) => return Err("only an asset background names a picture".into()),
+            (_, None) => {}
+        }
+        if self.blocks.len() > BLOCKS_MAX {
+            return Err(format!("a slate holds at most {BLOCKS_MAX} blocks"));
+        }
+        let size = serde_json::to_vec(self).map_or(usize::MAX, |b| b.len());
+        if size > BODY_MAX_BYTES {
+            return Err(format!("a slate is at most {} KiB", BODY_MAX_BYTES / 1024));
+        }
+        for (i, block) in self.blocks.iter().enumerate() {
+            let id_ok = (1..=ID_MAX).contains(&block.id.len())
+                && block
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            if !id_ok {
+                return Err(format!(
+                    "block {}: an id is 1 to {ID_MAX} of a-z, 0-9 and '-'",
+                    i + 1
+                ));
+            }
+            if self.blocks[..i].iter().any(|b| b.id == block.id) {
+                return Err(format!("block `{}` appears twice", block.id));
+            }
+            let fits = block.w >= SIDE_MIN
+                && block.h >= SIDE_MIN
+                && block.x >= 0
+                && block.y >= 0
+                && block.x + block.w <= CANVAS_W
+                && block.y + block.h <= CANVAS_H;
+            if !fits {
+                return Err(format!(
+                    "block `{}` must lie on the {CANVAS_W}x{CANVAS_H} canvas, at least {SIDE_MIN} px a side",
+                    block.id
+                ));
+            }
+            check_props(&block.kind, &block.props)
+                .map_err(|e| format!("block `{}`: {e}", block.id))?;
+        }
+        Ok(())
+    }
+}
+
+/// A slate's name, trimmed, or why it is refused.
+pub fn checked_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > NAME_MAX {
+        return Err(format!("a slate's name is 1 to {NAME_MAX} characters"));
+    }
+    Ok(name.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn slate(blocks: Value) -> Result<Slate, String> {
+        let slate: Slate = serde_json::from_value(json!({
+            "theme": "default",
+            "background": { "source": "theme", "fit": "cover" },
+            "blocks": blocks,
+        }))
+        .map_err(|e| e.to_string())?;
+        slate.check()?;
+        Ok(slate)
+    }
+
+    fn text_block(id: &str, text: &str) -> Value {
+        json!({
+            "id": id, "kind": "text", "x": 96, "y": 54, "w": 800, "h": 120,
+            "props": { "text": text, "role": "title", "align": "start",
+                       "weight": "bold", "colour": "paper" }
+        })
+    }
+
+    #[test]
+    fn every_kind_checks_its_props() {
+        let hash = "a".repeat(64);
+        let blocks = json!([
+            text_block("headline", "下一场：决赛颁奖"),
+            { "id": "logo", "kind": "image", "x": 0, "y": 0, "w": 200, "h": 100,
+              "props": { "asset": "kit:logo", "fit": "contain" } },
+            { "id": "photo", "kind": "image", "x": 0, "y": 0, "w": 200, "h": 100,
+              "props": { "asset": hash, "fit": "cover", "opacity": 60 } },
+            { "id": "clock", "kind": "clock", "x": 0, "y": 0, "w": 400, "h": 100,
+              "props": { "mode": "to_start", "role": "display", "align": "center",
+                         "weight": "bold", "colour": "accent", "step": 1 } },
+            { "id": "title", "kind": "title", "x": 0, "y": 0, "w": 400, "h": 100,
+              "props": { "role": "kicker", "align": "end", "weight": "regular",
+                         "colour": "muted" } },
+            { "id": "stats", "kind": "stats", "x": 0, "y": 0, "w": 400, "h": 100,
+              "props": { "items": ["teams", "problems"], "role": "body",
+                         "align": "start", "weight": "regular", "colour": "white" } },
+            { "id": "sponsors", "kind": "sponsors", "x": 0, "y": 900, "w": 1920, "h": 180,
+              "props": { "layout": "strip" } },
+            { "id": "qr", "kind": "qr", "x": 0, "y": 0, "w": 200, "h": 200,
+              "props": { "url": "https://contest.example/board" } },
+            { "id": "bar", "kind": "live", "x": 0, "y": 0, "w": 1920, "h": 100,
+              "props": { "feed": "ticker" } },
+        ]);
+        let slate = slate(blocks).unwrap();
+        assert_eq!(slate.pictures(), vec!["a".repeat(64)]);
+    }
+
+    #[test]
+    fn unknown_kinds_props_and_values_are_refused() {
+        let unknown_kind = json!([{ "id": "a", "kind": "video", "x": 0, "y": 0,
+                                     "w": 10, "h": 10, "props": {} }]);
+        assert!(slate(unknown_kind).unwrap_err().contains("unknown kind"));
+        let mut extra = text_block("a", "Hi");
+        extra["props"]["font"] = json!("Comic Sans");
+        assert!(
+            slate(json!([extra]))
+                .unwrap_err()
+                .contains("unknown field `font`")
+        );
+        let mut hex = text_block("a", "Hi");
+        hex["props"]["colour"] = json!("#ff0000");
+        assert!(slate(json!([hex])).is_err());
+        let mut big = text_block("a", "Hi");
+        big["props"]["step"] = json!(2);
+        assert!(slate(json!([big])).unwrap_err().contains("step"));
+        let svg = json!([{ "id": "a", "kind": "image", "x": 0, "y": 0, "w": 10, "h": 10,
+                           "props": { "asset": "https://cdn.example/a.svg", "fit": "cover" } }]);
+        assert!(slate(svg).unwrap_err().contains("picture"));
+        let mut stray = text_block("a", "Hi");
+        stray["colour"] = json!("red");
+        assert!(slate(json!([stray])).is_err());
+    }
+
+    #[test]
+    fn blocks_stay_on_the_canvas_with_unique_ids() {
+        let mut off = text_block("a", "Hi");
+        off["x"] = json!(1900);
+        assert!(slate(json!([off])).unwrap_err().contains("canvas"));
+        let mut tiny = text_block("a", "Hi");
+        tiny["h"] = json!(4);
+        assert!(slate(json!([tiny])).is_err());
+        let twice = json!([text_block("a", "One"), text_block("a", "Two")]);
+        assert!(slate(twice).unwrap_err().contains("twice"));
+        let mut bad_id = text_block("A b", "Hi");
+        bad_id["id"] = json!("A b");
+        assert!(slate(json!([bad_id])).is_err());
+    }
+
+    #[test]
+    fn a_slate_is_bounded_in_blocks_and_text() {
+        let many: Vec<Value> = (0..=BLOCKS_MAX)
+            .map(|i| text_block(&format!("b{i}"), "Hi"))
+            .collect();
+        assert!(slate(json!(many)).unwrap_err().contains("at most"));
+        let long = text_block("a", &"字".repeat(TEXT_MAX + 1));
+        assert!(slate(json!([long])).is_err());
+        let fits = text_block("a", &"字".repeat(TEXT_MAX));
+        assert!(slate(json!([fits])).is_ok());
+        assert!(slate(json!([text_block("a", "   ")])).is_err());
+    }
+
+    #[test]
+    fn a_background_names_a_picture_only_as_an_asset() {
+        let mut slate = Slate::empty();
+        slate.background.source = BackgroundSource::Asset;
+        assert!(slate.check().is_err());
+        slate.background.asset = Some("b".repeat(64));
+        assert!(slate.check().is_ok());
+        assert_eq!(slate.pictures(), vec!["b".repeat(64)]);
+        slate.background.source = BackgroundSource::Kit;
+        assert!(slate.check().is_err());
+        slate.theme = "neon".into();
+        slate.background.asset = None;
+        assert!(slate.check().unwrap_err().contains("theme"));
+    }
+
+    #[test]
+    fn names_are_trimmed_and_bounded() {
+        assert_eq!(checked_name("  Holding  ").unwrap(), "Holding");
+        assert!(checked_name(" ").is_err());
+        assert!(checked_name(&"名".repeat(NAME_MAX + 1)).is_err());
+    }
+}

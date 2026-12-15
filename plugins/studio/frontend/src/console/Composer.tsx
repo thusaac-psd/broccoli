@@ -7,6 +7,7 @@ import { type ReactNode, useId } from 'react';
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
+import type { SlateSummary } from '../slate/model.ts';
 import { aroundTeams, readTeams, SPLIT_MAX, topTeams } from '../split.ts';
 import type { Presets } from './api.ts';
 
@@ -22,7 +23,11 @@ export const CONSOLE_SCENES: readonly Scene[] = [
   'hold',
   'blank',
   'ceremony',
+  'slate',
 ];
+
+/** How many scenes the digit keys reach. */
+const KEYED = 9;
 
 /** Scenes that carry the bottom bar, and with it a notice. */
 export const WITH_NOTICE: readonly Scene[] = [
@@ -48,6 +53,8 @@ interface Props {
   onSavePresets: (next: Presets) => void;
   /** Team feeds play: a relay is set. */
   hasFeeds?: boolean;
+  /** The contest's slates, once read. */
+  slates?: SlateSummary[] | null;
 }
 
 /**
@@ -62,6 +69,7 @@ export function Composer({
   presets,
   onSavePresets,
   hasFeeds = false,
+  slates = null,
 }: Props) {
   const { t } = useTranslation();
   const scene = draft.scene as Scene;
@@ -96,10 +104,14 @@ export function Composer({
             role="radio"
             aria-checked={scene === name}
             data-scene={name}
-            title={t('studio.console.sceneKey', {
-              scene: t(`studio.console.scenes.${name}`),
-              key: index + 1,
-            })}
+            title={
+              index < KEYED
+                ? t('studio.console.sceneKey', {
+                    scene: t(`studio.console.scenes.${name}`),
+                    key: index + 1,
+                  })
+                : t(`studio.console.scenes.${name}`)
+            }
             onClick={() => choose(name)}
             className={
               'flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors ' +
@@ -111,9 +123,11 @@ export function Composer({
             <span className="truncate">
               {t(`studio.console.scenes.${name}`)}
             </span>
-            <kbd className="rounded border px-1 font-mono text-xs text-muted-foreground">
-              {index + 1}
-            </kbd>
+            {index < KEYED ? (
+              <kbd className="rounded border px-1 font-mono text-xs text-muted-foreground">
+                {index + 1}
+              </kbd>
+            ) : null}
           </button>
         ))}
       </div>
@@ -191,6 +205,9 @@ export function Composer({
                 onChange={(note) => set({ note })}
               />
             </div>
+          ) : null}
+          {scene === 'slate' ? (
+            <SlateFields params={params} set={set} slates={slates} />
           ) : null}
           {scene === 'hold' ? (
             <TextField
@@ -468,6 +485,55 @@ function SplitFields({
 const VIEWS = ['screen', 'cam'] as const;
 
 /** A labelled row of the composer, its controls on one line under the label. */
+/** Which slate goes on air: picked from the contest's, never typed. */
+function SlateFields({
+  params,
+  set,
+  slates,
+}: {
+  params: Record<string, unknown>;
+  set: (patch: Record<string, unknown>) => void;
+  slates: SlateSummary[] | null;
+}) {
+  const { t } = useTranslation();
+  if (!slates) return null;
+  if (slates.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t('studio.console.slate.none')}
+      </p>
+    );
+  }
+  return (
+    <Group label={t('studio.console.slate.label')}>
+      <div
+        role="radiogroup"
+        aria-label={t('studio.console.slate.label')}
+        className="flex max-h-28 min-w-0 flex-wrap gap-1 overflow-y-auto"
+      >
+        {slates.map((slate) => (
+          <button
+            key={slate.id}
+            type="button"
+            role="radio"
+            aria-checked={params.slate === slate.id}
+            data-slate={slate.id}
+            onClick={() => set({ slate: slate.id, version: undefined })}
+            className={cn(
+              'max-w-56 truncate rounded-md border px-2 py-1 text-sm transition-colors',
+              params.slate === slate.id
+                ? 'border-emerald-600 bg-emerald-600/10'
+                : 'hover:bg-accent',
+            )}
+          >
+            {slate.name}
+          </button>
+        ))}
+      </div>
+    </Group>
+  );
+}
+
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">

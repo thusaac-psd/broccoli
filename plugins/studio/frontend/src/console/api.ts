@@ -17,6 +17,7 @@ import type {
   Shot,
   Show,
 } from '../feed/types.ts';
+import type { SlateSummary } from '../slate/model.ts';
 import type { Source } from './model.ts';
 
 const ROUTES = '/api/plugins/studio/contests';
@@ -27,7 +28,8 @@ export type Move =
   | { kind: 'take' }
   | { kind: 'undo' }
   | { kind: 'hold'; held: boolean }
-  | { kind: 'pin'; run: number | null };
+  | { kind: 'pin'; run: number | null }
+  | { kind: 'update-slate'; slate: number };
 
 /** A move's outcome: the show after it, or `unknown` when the answer was lost. */
 export type Moved = { show: Show } | { unknown: true };
@@ -48,7 +50,9 @@ export function useStudioApi(contestId: number) {
             ? ['hold', { version, held: mv.held }]
             : mv.kind === 'pin'
               ? ['pin', { version, run: mv.run }]
-              : [mv.kind, { version }];
+              : mv.kind === 'update-slate'
+                ? [`slates/${mv.slate}/update-on-air`, { version }]
+                : [mv.kind, { version }];
       const result = await api.post<Show>(`${base}/${path}`, body);
       if (result.settled && result.data) return { show: result.data };
       return { unknown: true };
@@ -73,6 +77,9 @@ export function useStudioApi(contestId: number) {
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
       crib: () => api.get<Crib>(`${base}/crib`),
       presets: () => api.get<Presets>(`${base}/presets`),
+      /** The contest's slates, as the console lists them. */
+      slates: () =>
+        api.get<{ slates: SlateSummary[]; max: number }>(`${base}/slates`),
       /** Replaces the desk's presets; answers them as saved. */
       savePresets: async (presets: Presets): Promise<Presets> => {
         const response = await api.fetch(`${base}/presets`, {

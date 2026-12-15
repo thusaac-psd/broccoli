@@ -61,6 +61,17 @@ broccoli_server_sdk::refusal_codes! {
         NoSuchTeam = "NO_SUCH_TEAM",
         /// Recordings were asked for before the relay's address was set.
         NoRelay = "NO_RELAY",
+        /// No such slate in the contest, or not at the version asked for.
+        NoSuchSlate = "NO_SUCH_SLATE",
+        /// A slate that does not check: an unknown kind or prop, a block off
+        /// the canvas, too many blocks, or a name that is empty or too long.
+        InvalidSlate = "INVALID_SLATE",
+        /// The contest holds as many slates as it keeps.
+        TooManySlates = "TOO_MANY_SLATES",
+        /// The slate was saved since the editor read it.
+        SlateChanged = "SLATE_CHANGED",
+        /// "Update on air" for a slate the show does not have on air.
+        SlateNotOnAir = "SLATE_NOT_ON_AIR",
     }
 }
 

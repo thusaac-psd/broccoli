@@ -15,6 +15,8 @@ pub mod refusal;
 pub mod relay;
 pub mod schema;
 pub mod show;
+pub mod slate;
+pub mod slates;
 pub mod store;
 
 #[cfg(target_arch = "wasm32")]
@@ -73,4 +75,10 @@ mod entry {
     http_entry!(api_delete_recordings => handlers::handle_delete_recordings);
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
     http_entry!(api_playback => handlers::handle_playback);
+    http_entry!(api_slates => handlers::handle_slates);
+    http_entry!(api_slate => handlers::handle_slate);
+    http_entry!(api_create_slate => handlers::handle_create_slate);
+    http_entry!(api_save_slate => handlers::handle_save_slate);
+    http_entry!(api_delete_slate => handlers::handle_delete_slate);
+    http_entry!(api_update_slate_on_air => handlers::handle_update_slate_on_air);
 }

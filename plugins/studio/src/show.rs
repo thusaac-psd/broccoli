@@ -104,6 +104,9 @@ pub enum Move {
     Hold(bool),
     /// Keep a run on the ticker, or let it go.
     Pin(Option<i64>),
+    /// Move slate `slate`, on air or in preview, to `version`: its latest
+    /// save. A slate on air keeps the version taken until this.
+    UpdateSlate { slate: i64, version: i64 },
 }
 
 impl Move {
@@ -117,8 +120,18 @@ impl Move {
             Move::Hold(false) => "release",
             Move::Pin(Some(_)) => "pin",
             Move::Pin(None) => "unpin",
+            Move::UpdateSlate { .. } => "update-slate",
         }
     }
+}
+
+/// The scene that draws a slate, named in its params by id (`slate`) and
+/// version (`version`).
+pub const SLATE: &str = "slate";
+
+/// Whether `shot` draws slate `id`.
+pub fn shows_slate(shot: &Shot, id: i64) -> bool {
+    shot.scene == SLATE && shot.params.get("slate").and_then(Value::as_i64) == Some(id)
 }
 
 /// `show` after `mv`, made on the show the console read at `expected`.
@@ -152,6 +165,16 @@ pub fn apply(show: &Show, expected: i64, mv: Move) -> Result<Show, (Refusal, Str
         }
         Move::Hold(held) => next.held = held,
         Move::Pin(run) => next.pinned_run = run,
+        Move::UpdateSlate { slate, version } => {
+            if !shows_slate(&show.program, slate) {
+                return Err((Refusal::SlateNotOnAir, "That slate is not on air".into()));
+            }
+            for shot in [&mut next.program, &mut next.preview] {
+                if shows_slate(shot, slate) {
+                    shot.params.insert("version".into(), Value::from(version));
+                }
+            }
+        }
     }
     Ok(next)
 }
@@ -229,5 +252,49 @@ mod tests {
         let mut team = shot("team");
         team.params.insert("team_id".into(), json!(12));
         assert!(team.checked().is_ok());
+    }
+
+    #[test]
+    fn updating_a_slate_on_air_moves_it_to_its_latest_version() {
+        let slate = |version: i64| Shot {
+            scene: SLATE.into(),
+            params: json!({ "slate": 7, "version": version })
+                .as_object()
+                .cloned()
+                .unwrap(),
+        };
+        let show = apply(&Show::default(), 0, Move::Preview(slate(1))).unwrap();
+        let refused = apply(
+            &show,
+            1,
+            Move::UpdateSlate {
+                slate: 7,
+                version: 2,
+            },
+        );
+        assert_eq!(refused.unwrap_err().0, Refusal::SlateNotOnAir);
+        let show = apply(&show, 1, Move::Take).unwrap();
+        let show = apply(
+            &show,
+            2,
+            Move::UpdateSlate {
+                slate: 7,
+                version: 3,
+            },
+        )
+        .unwrap();
+        assert_eq!(show.program, slate(3));
+        assert_eq!(show.preview, slate(3));
+        // What undo puts back is what was on air before the take.
+        assert_eq!(show.previous, Some(Shot::blank()));
+        let other = apply(
+            &show,
+            3,
+            Move::UpdateSlate {
+                slate: 8,
+                version: 1,
+            },
+        );
+        assert!(other.is_err());
     }
 }

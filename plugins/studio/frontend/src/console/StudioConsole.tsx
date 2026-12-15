@@ -44,6 +44,7 @@ import { MomentList } from '../moments/MomentList.tsx';
 import { useMoments } from '../moments/use-moments.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import type { SlateSummary } from '../slate/model.ts';
 import { toggleTeam } from '../split.ts';
 import {
   type Move,
@@ -73,6 +74,12 @@ import { TeamBrief } from './TeamBrief.tsx';
 
 /** How often the console asks how the sources stand. */
 const SOURCES_POLL_MS = 2_000;
+/** Whether `shot` names all a scene needs to go to preview. */
+const complete = (shot: Shot): boolean =>
+  shot.scene !== 'slate' || typeof shot.params.slate === 'number';
+
+/** How often the console reads the slates, for a save made in the editor. */
+const SLATES_POLL_MS = 5_000;
 /** How long typing waits before the shot goes to preview. */
 const PREVIEW_DEBOUNCE_MS = 250;
 
@@ -303,6 +310,9 @@ function Desk({
       ack(edits.made);
       return;
     }
+    // A slate scene goes to preview once a slate is picked; until then the
+    // draft stays the console's own.
+    if (!complete(cleanDraft)) return;
     const upTo = edits.made;
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -313,7 +323,8 @@ function Desk({
       timer.current = null;
     };
   }, [ack, cleanDraft, differs, dirty, edits.made, sendPreview, serverPreview]);
-  const previewPending = dirty && differs;
+  const previewPending =
+    dirty && differs && cleanDraft !== null && complete(cleanDraft);
   /** Preview shows what is already on air: Take would change nothing. */
   const onProgram = Boolean(
     show && cleanDraft && sameShot(cleanDraft, show.program),
@@ -450,6 +461,27 @@ function Desk({
     [errorMessage, presetsKey, queryClient, studio, t],
   );
 
+  // The contest's slates: what the composer picks from, and whether the
+  // slate on air has a later save.
+  const slatesQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'slates'],
+    queryFn: studio.slates,
+    refetchInterval: pollInterval(SLATES_POLL_MS),
+  });
+  const slatesState = useQueryState(slatesQuery);
+  const slateList =
+    slatesState.status === 'data'
+      ? (slatesState.data as { slates: SlateSummary[] }).slates
+      : null;
+  const laterSave =
+    program.scene === 'slate' && program.version !== undefined
+      ? slateList?.find(
+          (slate) =>
+            slate.id === program.slate &&
+            slate.version > (program.version ?? 0),
+        )
+      : undefined;
+
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
@@ -571,6 +603,7 @@ function Desk({
             feeds={feed.feeds.data}
             screens={screens}
             feedToken={feed.feedToken}
+            slates={feed.slates}
             now={now}
             pinnedRun={show?.pinned_run ?? null}
             flags={
@@ -608,15 +641,40 @@ function Desk({
             feeds={feed.feeds.data}
             screens={screens}
             feedToken={feed.feedToken}
+            slates={feed.slates}
             now={now}
             held={held}
             pinnedRun={show?.pinned_run ?? null}
             flags={
-              held ? (
-                <span className="text-xs text-amber-700 dark:text-amber-400">
-                  {t('studio.console.held')}
-                </span>
-              ) : null
+              <>
+                {laterSave ? (
+                  <>
+                    <span
+                      className="text-xs text-amber-700 dark:text-amber-400"
+                      data-testid="slate-not-on-air"
+                    >
+                      {t('studio.console.slateChanged')}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-6 px-2 text-xs"
+                      onClick={() =>
+                        void send({ kind: 'update-slate', slate: laterSave.id })
+                      }
+                      data-testid="slate-update-on-air"
+                    >
+                      {t('studio.console.slateUpdate')}
+                    </Button>
+                  </>
+                ) : null}
+                {held ? (
+                  <span className="text-xs text-amber-700 dark:text-amber-400">
+                    {t('studio.console.held')}
+                  </span>
+                ) : null}
+              </>
             }
           />
           <div className="flex min-w-0 flex-col gap-2 lg:pt-[26px]">
@@ -689,6 +747,7 @@ function Desk({
               presets={presets}
               onSavePresets={savePresets}
               hasFeeds={Boolean(feed.feeds.data?.relay_url)}
+              slates={slateList}
             />
           </section>
         ) : null}

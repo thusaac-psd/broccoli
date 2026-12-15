@@ -38,6 +38,11 @@
   /* The one brand colour, used flat on blocks, never as a glow or text. */
   --bc-brand: #7b2d8e;
 
+  /* Slates: the colours their text roles name (`slate/SlateCanvas.tsx`).
+     Both pass 4.5:1 on --bc-ink. */
+  --bc-slate-accent: #d4a72c;
+  --bc-slate-secondary: #b4bac4;
+
   /* Verdicts: the same meaning on every surface. --bc-paper on solved,
      rejected and pending passes 4.5:1 (4.74, 5.10, 4.68); solved and
      rejected also differ in their sign (+ / -), so the board reads without
