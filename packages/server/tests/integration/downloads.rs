@@ -38,6 +38,48 @@ fn a_dir_without_a_tool_holds_no_downloads() {
 }
 
 #[test]
+fn a_tool_directory_given_as_the_downloads_directory_holds_nothing_and_warns() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    let loaded = tracing::subscriber::with_default(subscriber, || {
+        Downloads::load(&fixture_dir().join("stress-test")).unwrap()
+    });
+    assert!(loaded.is_none());
+    let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(log.contains("WARN"), "{log}");
+    assert!(log.contains("one directory per tool"), "{log}");
+
+    // The parent of the tool directories loads without a warning.
+    let quiet = Log::default();
+    let writer = quiet.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .finish();
+    let loaded =
+        tracing::subscriber::with_default(subscriber, || Downloads::load(&fixture_dir()).unwrap());
+    assert!(loaded.is_some());
+    assert!(quiet.0.lock().unwrap().is_empty());
+}
+
+#[test]
 fn a_manifest_without_every_binary_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("stress-test")).unwrap();

@@ -656,6 +656,12 @@ pub fn handle_capture_enrol(
             format!("A contest enrols at most {} machines", capture::AGENTS_MAX),
         )
         .into()),
+        Err(EnrolRefused::Busy) => Err(PluginHttpResponse::refuse(
+            429,
+            Refusal::EnrolBusy,
+            "Too many wrong enrolment codes came in the last minute: try again shortly",
+        )
+        .into()),
         Err(EnrolRefused::Active) => Err(PluginHttpResponse::refuse(
             409,
             Refusal::MachineActive,

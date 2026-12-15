@@ -16,6 +16,7 @@
 'studio.apiError.RELAY_BUSY' = 'Another relay is running for this contest. Stop it first, or start this one with --take-over to replace it.'
 'studio.apiError.RELAY_REPLACED' = 'Another relay took over this contest, so this one has stopped.'
 'studio.apiError.ENROL_CODE_INVALID' = 'This enrolment code is not valid. It may have expired or been revoked: make a new one on the broadcast setup page.'
+'studio.apiError.ENROL_BUSY' = 'Too many wrong enrolment codes came in the last minute. Wait a minute and enrol again.'
 'studio.apiError.INVALID_HOSTNAME' = 'A hostname is 1 to 64 letters, digits, dots, dashes and underscores.'
 'studio.apiError.TOO_MANY_MACHINES' = 'This contest has as many machines as it can enrol. Forget the ones no longer used.'
 'studio.apiError.MACHINE_ACTIVE' = 'A machine with this name is running in this contest. Forget it on the setup page first, or enrol this one under another name.'

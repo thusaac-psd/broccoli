@@ -796,7 +796,7 @@ test.describe('team machines', () => {
             if (path === '/code') {
               current = {
                 ...current,
-                code: 'f'.repeat(64),
+                code: 'ZZZZ-ZZZZ-ZZZZ',
                 code_expires_in_secs: 86_400,
               };
             } else if (path === '/code/revoke') {
@@ -1034,13 +1034,13 @@ test.describe('team machines', () => {
     const panel = page.getByTestId('enrol-code');
     await panel.getByRole('button', { name: 'Make code' }).click();
     const code = panel.getByRole('textbox');
-    await expect(code).toHaveValue('f'.repeat(64));
+    await expect(code).toHaveValue('ZZZZ-ZZZZ-ZZZZ');
     await panel.getByRole('button', { name: 'Revoke' }).click();
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Cancel' })
       .click();
-    await expect(code).toHaveValue('f'.repeat(64));
+    await expect(code).toHaveValue('ZZZZ-ZZZZ-ZZZZ');
     await panel.getByRole('button', { name: 'Revoke' }).click();
     await page
       .getByRole('dialog')

@@ -35,6 +35,65 @@ pub const SILENT_SECS: f64 = 30.0;
 /// The most lines a seat map holds.
 pub const SEATS_MAX: usize = 2_000;
 
+/// The letters an enrolment code is written in: Crockford's base 32, with
+/// no I, L, O or U to misread.
+const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The characters of an enrolment code, 60 random bits, shown in groups of
+/// [`CODE_GROUP`].
+const CODE_LEN: usize = 12;
+const CODE_GROUP: usize = 4;
+
+/// Wrong enrolment codes accepted across every contest per
+/// [`FAILURE_WINDOW_SECS`]; past it, enrolment waits. A code is 60 random
+/// bits, so guessing takes far longer than the code lives.
+pub const FAILURES_MAX: i64 = 30;
+pub const FAILURE_WINDOW_SECS: f64 = 60.0;
+
+/// The code written from a new secret's first 16 hex digits, grouped:
+/// `7K3M-Q9TD-2XWB`. The secret is random UUIDs, so digit 12 is always the
+/// UUID version and is skipped, leaving 60 random bits.
+fn code_of(hex: &str) -> Option<String> {
+    let digits = format!("{}{}", hex.get(..12)?, hex.get(13..16)?);
+    let bits = u64::from_str_radix(&digits, 16).ok()?;
+    let chars: Vec<u8> = (0..CODE_LEN)
+        .rev()
+        .map(|i| CODE_ALPHABET[((bits >> (i * 5)) & 31) as usize])
+        .collect();
+    Some(
+        chars
+            .chunks(CODE_GROUP)
+            .map(|group| String::from_utf8_lossy(group).into_owned())
+            .collect::<Vec<_>>()
+            .join("-"),
+    )
+}
+
+/// The code a person typed, as it is stored: any case, with or without
+/// dashes and spaces, and with O, I and L read as 0, 1 and 1. None when it
+/// is not [`CODE_LEN`] of the code's letters.
+pub fn normalize_code(typed: &str) -> Option<String> {
+    let chars: Vec<u8> = typed
+        .bytes()
+        .filter(|b| !matches!(b, b'-' | b' ' | b'\t'))
+        .map(|b| match b.to_ascii_uppercase() {
+            b'O' => b'0',
+            b'I' | b'L' => b'1',
+            b => b,
+        })
+        .collect();
+    if chars.len() != CODE_LEN || !chars.iter().all(|b| CODE_ALPHABET.contains(b)) {
+        return None;
+    }
+    Some(
+        chars
+            .chunks(CODE_GROUP)
+            .map(|group| String::from_utf8_lossy(group).into_owned())
+            .collect::<Vec<_>>()
+            .join("-"),
+    )
+}
+
 /// Whether `hostname` is one a machine may enrol with: 1 to
 /// [`HOSTNAME_MAX`] of letters, digits, `.`, `-` and `_`.
 pub fn valid_hostname(hostname: &str) -> bool {
@@ -267,6 +326,9 @@ pub enum EnrolRefused {
     Hostname,
     /// The contest has [`AGENTS_MAX`] machines.
     Full,
+    /// [`FAILURES_MAX`] wrong codes came within [`FAILURE_WINDOW_SECS`]:
+    /// someone may be guessing, so enrolment waits.
+    Busy,
     /// A machine of this hostname beat or enrolled within
     /// [`SILENT_SECS`]: it is running, and only staff forgetting it frees
     /// its name.
@@ -293,14 +355,29 @@ pub fn enrol(
     if !valid_hostname(hostname) {
         return Ok(Err(EnrolRefused::Hostname));
     }
-    if code.is_empty() {
-        return Ok(Err(EnrolRefused::Code));
-    }
-    let found: Option<Found> = host.db.query_one_with_args(
-        "SELECT contest_id FROM studio_capture WHERE code = $1 AND code_expires_at > now()",
-        &[Value::from(code)],
+    let failures: Option<Count> = host.db.query_one_with_args(
+        "SELECT count(*) AS n FROM studio_enrol_failure \
+         WHERE at > now() - make_interval(secs => $1::float8)",
+        &[Value::from(FAILURE_WINDOW_SECS)],
     )?;
+    if failures.map_or(0, |c| c.n) >= FAILURES_MAX {
+        return Ok(Err(EnrolRefused::Busy));
+    }
+    let found: Option<Found> = match normalize_code(code) {
+        Some(code) => host.db.query_one_with_args(
+            "SELECT contest_id FROM studio_capture WHERE code = $1 AND code_expires_at > now()",
+            &[Value::from(code)],
+        )?,
+        None => None,
+    };
     let Some(Found { contest_id }) = found else {
+        host.db.execute_with_args(
+            "DELETE FROM studio_enrol_failure \
+             WHERE at < now() - make_interval(secs => $1::float8)",
+            &[Value::from(FAILURE_WINDOW_SECS)],
+        )?;
+        host.db
+            .execute("INSERT INTO studio_enrol_failure (at) VALUES (now())")?;
         return Ok(Err(EnrolRefused::Code));
     };
     let count: Option<Count> = host.db.query_one_with_args(
@@ -449,7 +526,9 @@ pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
 /// A new enrolment code for contest `contest_id`, valid for
 /// [`CODE_HOURS`]; it replaces the one before.
 pub fn make_code(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkError> {
-    let code = new_secret(host)?;
+    let secret = new_secret(host)?;
+    let code = code_of(&secret)
+        .ok_or_else(|| SdkError::Other("the database made a secret that is not hex".into()))?;
     host.db.execute_with_args(
         "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, changed_at, changed_by) \
          VALUES ($1, $2, now() + make_interval(hours => $3::int), false, now(), $4) \
@@ -777,6 +856,40 @@ mod tests {
         assert!(!valid_hostname("lab a"));
         assert!(!valid_hostname("lab/a"));
         assert!(!valid_hostname(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn a_code_is_twelve_letters_in_three_groups() {
+        assert_eq!(
+            code_of("0000000000004000").as_deref(),
+            Some("0000-0000-0000")
+        );
+        assert_eq!(
+            code_of("ffffffffffff4fff").as_deref(),
+            Some("ZZZZ-ZZZZ-ZZZZ")
+        );
+        assert_eq!(
+            code_of("0123456789ab4cdef").as_deref(),
+            Some("04HM-ASW9-NF6Y")
+        );
+        assert_eq!(code_of("0123456789ab"), None);
+        assert_eq!(code_of("not hex at all!!!"), None);
+    }
+
+    #[test]
+    fn a_typed_code_reads_in_any_case_with_or_without_dashes() {
+        let stored = Some("7K3M-Q9TD-2XWB".to_string());
+        assert_eq!(normalize_code("7K3M-Q9TD-2XWB"), stored);
+        assert_eq!(normalize_code("7k3mq9td2xwb"), stored);
+        assert_eq!(normalize_code(" 7k3m q9td 2xwb "), stored);
+        assert_eq!(
+            normalize_code("0O1I-L000-0000").as_deref(),
+            Some("0011-1000-0000")
+        );
+        assert_eq!(normalize_code(""), None);
+        assert_eq!(normalize_code("7K3M-Q9TD-2XW"), None);
+        assert_eq!(normalize_code("7K3M-Q9TD-2XWU"), None);
+        assert_eq!(normalize_code(&"f".repeat(64)), None);
     }
 
     fn row(

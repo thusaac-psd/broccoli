@@ -16,6 +16,7 @@
 'studio.apiError.RELAY_BUSY' = '本场比赛已有另一个中继在运行。请先停止它，或用 --take-over 启动本中继以接替它。'
 'studio.apiError.RELAY_REPLACED' = '另一个中继已接替本场比赛，本中继已停止。'
 'studio.apiError.ENROL_CODE_INVALID' = '登记码无效，可能已过期或被撤销。请在直播设置页生成新的登记码。'
+'studio.apiError.ENROL_BUSY' = '最近一分钟内输错登记码的次数过多。请稍等一分钟再登记。'
 'studio.apiError.INVALID_HOSTNAME' = '主机名只能包含 1 到 64 个字母、数字、点、连字符和下划线。'
 'studio.apiError.TOO_MANY_MACHINES' = '本场比赛登记的机器已达上限。请移除不再使用的机器。'
 'studio.apiError.MACHINE_ACTIVE' = '本场比赛已有同名机器在运行。请先在设置页移除它，或换一个名字登记。'

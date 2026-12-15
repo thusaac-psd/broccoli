@@ -118,6 +118,17 @@ const STATEMENTS: &[&str] = &[
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_code
         ON studio_capture (code) WHERE code IS NOT NULL
     "#,
+    // Wrong enrolment codes of the last minute, which hold enrolment back
+    // when someone is guessing.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_enrol_failure (
+        at TIMESTAMPTZ NOT NULL
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_enrol_failure_at
+        ON studio_enrol_failure (at)
+    "#,
     // The enrolled machines: each its secret (by hash), which is also its
     // capture token, the team staff assigned and what it last reported.
     r#"

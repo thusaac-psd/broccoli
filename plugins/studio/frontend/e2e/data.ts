@@ -363,8 +363,7 @@ export const CAPTURE = SHOW.replace(/\/show$/, '/capture');
  * only its screen, one with neither feed, one enrolled again, and a long
  * hostname.
  */
-export const CODE =
-  '3f9c1e7a5b2d4c8e9a0f6b1d2c3e4f5a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4';
+export const CODE = '7K3M-Q9TD-2XWB';
 
 export function capture({
   paused = false,
