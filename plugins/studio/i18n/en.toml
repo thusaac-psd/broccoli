@@ -171,6 +171,7 @@
 'studio.console.slate.label' = 'Slate'
 'studio.console.slate.none' = 'No slates yet.'
 'studio.console.slate.edit' = 'Lay one out'
+'studio.console.slate.manage' = 'Edit slates'
 'studio.slate.stats.teams' = 'Teams'
 'studio.slate.stats.problems' = 'Problems'
 'studio.slate.stats.length' = 'Length'

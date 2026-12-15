@@ -8,11 +8,10 @@ import type {
   ScreenContest,
 } from '../feed/types.ts';
 import type { FeedToken, Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
+import { useFrameScale } from '../monitor.ts';
 import type { SceneShot } from '../shot.ts';
 import { ShotFrame } from '../ShotFrame.tsx';
 import type { SlateSource } from '../slate/SlateScene.tsx';
-
-const FRAME_WIDTH = 1920;
 
 interface Props {
   label: ReactNode;
@@ -66,16 +65,7 @@ export function Pane({
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(0);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const fit = () => setScale(el.clientWidth / FRAME_WIDTH);
-    fit();
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const scale = useFrameScale(box);
   // Team feeds play only while the monitor is on screen, so a console
   // scrolled away asks the relay for nothing.
   const [inView, setInView] = useState(true);

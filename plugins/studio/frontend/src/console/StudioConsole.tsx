@@ -412,6 +412,15 @@ function Desk({
     feed.ceremony.data,
   );
   const contest = feed.contest.data;
+  // The slate cards redraw once a second, not with every tick of the clock.
+  const second = Math.floor(now / 1000) * 1000;
+  const slateData = useMemo(
+    () =>
+      contest
+        ? { contest, board: feed.board.data, runs: feed.runs.data, now: second }
+        : null,
+    [contest, feed.board.data, feed.runs.data, second],
+  );
   const clock = contest
     ? contestClock(contest, now, feed.board.data?.holds_from_seconds)
     : null;
@@ -774,6 +783,8 @@ function Desk({
               hasFeeds={Boolean(feed.feeds.data?.relay_url)}
               slates={slateList}
               slatesHref={`/contests/${contestId}/studio/slates`}
+              slateSource={feed.slates}
+              slateData={slateData}
             />
           </section>
         ) : null}
