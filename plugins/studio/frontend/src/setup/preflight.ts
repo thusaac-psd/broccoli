@@ -16,6 +16,7 @@ export interface Check {
     | 'boardFeed'
     | 'boardTeams'
     | 'runFeed'
+    | 'relay'
     | 'onAir';
   state: CheckState;
   /** Which of the line's fixes applies, when it has more than one. */
@@ -42,6 +43,57 @@ export interface PreflightInput {
   /** Whether the run feed reads; a contest type may serve none. */
   runs: Read<unknown>;
   show: Read<Show>;
+  /** The team feeds' relay; null while not read. */
+  relay: RelayInput | null;
+}
+
+export interface RelayInput {
+  /** The relay address the overlays play from; null with feeds off. */
+  saved: string | null;
+  /** Seconds since the relay last reported; null before it ever has. */
+  heardSecsAgo: number | null;
+  /** The addresses the relay machine reported for itself. */
+  addresses: string[];
+  /** Whether this browser reaches `saved`; null while checking. */
+  reachable: boolean | null;
+}
+
+/** A relay silent this long has stopped: it reports every 2 seconds. */
+const RELAY_QUIET_SECS = 10;
+
+/** An address that names its host by IPv4 address, as the relay reports. */
+const BY_IP = /^https?:\/\/\d{1,3}(\.\d{1,3}){3}(:\d+)?$/;
+
+/** The relay line, or none for a contest that uses no team feeds. */
+function relayLine(relay: RelayInput | null): Check | null {
+  if (relay === null) return { id: 'relay', state: 'unknown' };
+  const { saved, heardSecsAgo, addresses, reachable } = relay;
+  if (saved === null) {
+    return heardSecsAgo === null
+      ? null
+      : { id: 'relay', state: 'warn', reason: 'unset' };
+  }
+  if (heardSecsAgo === null || heardSecsAgo >= RELAY_QUIET_SECS) {
+    return { id: 'relay', state: 'fail', reason: 'silent' };
+  }
+  if (reachable === null) return { id: 'relay', state: 'unknown' };
+  if (!reachable) {
+    return {
+      id: 'relay',
+      state: 'fail',
+      reason: 'unreachable',
+      values: { address: saved },
+    };
+  }
+  if (addresses.length > 0 && BY_IP.test(saved) && !addresses.includes(saved)) {
+    return {
+      id: 'relay',
+      state: 'warn',
+      reason: 'elsewhere',
+      values: { address: saved },
+    };
+  }
+  return { id: 'relay', state: 'ok' };
 }
 
 /** A feed line: unknown while reading, its failure, or ok. A 404 is the
@@ -124,6 +176,8 @@ export function preflight(input: PreflightInput): Check[] {
   // Without runs the board still shows; only the first-solve and ticker
   // scenes go without.
   checks.push(feedLine('runFeed', input.runs, 'warn'));
+  const relay = relayLine(input.relay);
+  if (relay) checks.push(relay);
 
   const { show } = input;
   checks.push(

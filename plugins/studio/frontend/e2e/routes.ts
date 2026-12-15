@@ -22,7 +22,13 @@ export const ROUTES: MockRoute[] = [
   [
     'GET',
     at(RELAY),
-    () => ({ heard_secs_ago: null, up: 0, expected: 0, teams: [] }),
+    () => ({
+      heard_secs_ago: null,
+      addresses: [],
+      up: 0,
+      expected: 0,
+      teams: [],
+    }),
   ],
   [
     'GET',

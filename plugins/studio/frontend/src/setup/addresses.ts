@@ -72,21 +72,17 @@ export const DOCK_SOURCES = ['dock@obs-main', 'dock@obs-backup'] as const;
  */
 export const CHECK_SOURCE = 'check@obs-main';
 
-/** The file the relay machine keeps contest `contestId`'s relay key in. */
-export function relayKeyFile(contestId: number): string {
-  return `relay-c${contestId}.key`;
-}
-
 /**
- * The command that saves a relay key where only its owner reads it. The key
- * goes in a file, not on the relay's command line, which the process list
- * shows to every user of the machine.
+ * The command that installs contest `contestId`'s relay as a service on
+ * the relay machine, from the bundle's `tools/studio`. It asks for the key
+ * without echoing it, so the key stays off the command line and out of the
+ * shell's history.
  */
-export function relayKeyCommand(contestId: number, key: string): string {
-  return `(umask 077; printf '%s\\n' '${key}' > ${relayKeyFile(contestId)})`;
+export function relayInstallCommand(origin: string, contestId: number): string {
+  return `sudo ./broccoli-feeds relay install --server ${origin} --contest ${contestId}`;
 }
 
-/** The command that starts the relay, from the bundle's `tools/studio`. */
-export function relayCommand(origin: string, contestId: number): string {
-  return `./broccoli-feeds relay --server ${origin} --contest ${contestId} --key-file ${relayKeyFile(contestId)}`;
+/** The command that stops and removes contest `contestId`'s relay service. */
+export function relayUninstallCommand(contestId: number): string {
+  return `sudo ./broccoli-feeds relay uninstall --contest ${contestId}`;
 }

@@ -124,6 +124,28 @@ async fn the_relay_lets_only_a_current_feed_token_read_and_stops_once_taken_over
     })
     .await;
 
+    // MediaMTX answers its API before its WebRTC listener is up.
+    until("the relay serves WebRTC", || async {
+        let addr = WEBRTC.trim_start_matches("http://");
+        tokio::net::TcpStream::connect(addr).await.is_ok()
+    })
+    .await;
+
+    // Its report reaches the setup page, with the machine's own addresses
+    // as WHEP addresses to pick from.
+    let feeds = format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/relay/feeds");
+    let res = app.get_with_token(&feeds, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(res.body["heard_secs_ago"].is_number(), "{}", res.text);
+    let addresses = res.body["addresses"].as_array().expect("addresses");
+    assert!(
+        addresses.iter().all(|address| address
+            .as_str()
+            .is_some_and(|a| a.starts_with("http://") && a.ends_with(":8889"))),
+        "{}",
+        res.text
+    );
+
     // A feed token of the contest passes the sign-in check; with no team
     // publishing, MediaMTX then finds no stream.
     let feed = format!("c{contest}/u7/cam");

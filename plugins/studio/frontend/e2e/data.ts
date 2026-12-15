@@ -348,6 +348,7 @@ export function relayStatus(heard: number | null = 1.2) {
     .filter((feed) => feed.state === 'up').length;
   return {
     heard_secs_ago: heard,
+    addresses: ['http://10.0.0.5:8889', 'http://192.168.8.20:8889'],
     up: feedsUp,
     expected: teams.length * 2,
     teams,

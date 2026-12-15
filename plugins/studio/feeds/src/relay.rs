@@ -9,6 +9,7 @@
 //! one unless that one takes over. A relay that was taken over learns it
 //! from its next report and stops.
 
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -59,6 +60,10 @@ pub struct RelayOptions {
     /// The name this relay reports under.
     pub source: String,
 }
+
+/// The exit code of a relay another relay took over: whatever restarts it
+/// must not, or the two would take the contest from each other.
+pub const REPLACED_EXIT: u8 = 3;
 
 /// Why the relay stopped.
 #[derive(Debug, PartialEq, Eq)]
@@ -349,7 +354,7 @@ enum Reported {
 async fn report_feeds(client: &reqwest::Client, url: &str, feeds: &[FeedReport]) -> Reported {
     match client
         .post(url)
-        .json(&json!({ "feeds": feeds }))
+        .json(&json!({ "feeds": feeds, "addresses": own_addresses() }))
         .send()
         .await
     {
@@ -370,6 +375,39 @@ async fn report_feeds(client: &reqwest::Client, url: &str, feeds: &[FeedReport])
         Err(e) => {
             warn!("reporting to studio: {}", e.without_url());
             Reported::Failed
+        }
+    }
+}
+
+/// Interfaces that are never the lab network: containers and VM bridges.
+const VIRTUAL_INTERFACES: [&str; 6] = ["docker", "br-", "veth", "virbr", "cni", "flannel"];
+
+/// The machine's IPv4 addresses that teams and overlays can reach: not
+/// loopback, link-local or a container bridge's, sorted.
+pub fn lan_addresses(interfaces: Vec<(String, IpAddr)>) -> Vec<String> {
+    let mut addresses: Vec<String> = interfaces
+        .into_iter()
+        .filter(|(name, _)| !VIRTUAL_INTERFACES.iter().any(|v| name.starts_with(v)))
+        .filter_map(|(_, ip)| match ip {
+            IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified() => {
+                Some(ip.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    addresses.sort();
+    addresses.dedup();
+    addresses
+}
+
+/// This machine's addresses, read again for every report, so a changed
+/// lease shows on the setup page.
+fn own_addresses() -> Vec<String> {
+    match local_ip_address::list_afinet_netifas() {
+        Ok(interfaces) => lan_addresses(interfaces),
+        Err(e) => {
+            warn!("listing this machine's addresses: {e}");
+            Vec::new()
         }
     }
 }
@@ -486,5 +524,18 @@ mod tests {
     fn a_config_fetch_is_retried_sooner_at_first_then_every_ten_seconds() {
         let waits: Vec<_> = (0..6).map(retry_delay).map(|d| d.as_secs()).collect();
         assert_eq!(waits, [1, 2, 5, 10, 10, 10]);
+    }
+
+    #[test]
+    fn the_relay_reports_only_its_lab_addresses() {
+        let interfaces = vec![
+            ("lo".to_string(), IpAddr::from([127, 0, 0, 1])),
+            ("eth0".to_string(), IpAddr::from([10, 0, 0, 5])),
+            ("docker0".to_string(), IpAddr::from([172, 17, 0, 1])),
+            ("wlan0".to_string(), IpAddr::from([169, 254, 3, 4])),
+            ("eth1".to_string(), IpAddr::from([192, 168, 1, 9])),
+            ("eth0".to_string(), "fe80::1".parse().unwrap()),
+        ];
+        assert_eq!(lan_addresses(interfaces), ["10.0.0.5", "192.168.1.9"]);
     }
 }

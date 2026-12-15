@@ -1,5 +1,5 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
+import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, Label, QueryView, toast } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +13,48 @@ import type { RelayFeed, RelayStatus } from '../feed/types.ts';
 const RELAY_POLL_MS = 2_000;
 
 /** A relay silent this long has stopped: it reports every 2 seconds. */
-const QUIET_AFTER_SECS = 10;
+export const QUIET_AFTER_SECS = 10;
+
+/** How often this browser checks it reaches the relay's address. */
+const REACH_POLL_MS = 10_000;
+
+/** How long a check that the relay answers may take. */
+const REACH_TIMEOUT_MS = 3_000;
+
+/** The relay as it last reported, read as often as it reports. */
+export function useRelayStatus(contestId: number) {
+  const studio = useStudioApi(contestId);
+  return useQuery({
+    queryKey: ['studio', String(contestId), 'relay'],
+    queryFn: studio.relayFeeds,
+    refetchInterval: pollInterval(RELAY_POLL_MS),
+  });
+}
+
+/**
+ * Whether this browser reaches the relay at `url`: any answer counts, as
+ * the overlays play from the same address. A page on https reaching for an
+ * http relay is blocked, as it would be in the overlay. Null while checking
+ * or with no address.
+ */
+export function useRelayReach(url: string | null): boolean | null {
+  const query = useQuery({
+    queryKey: ['studio', 'relay-reach', url],
+    enabled: url !== null,
+    queryFn: () =>
+      fetch(`${url}/`, {
+        mode: 'no-cors',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(REACH_TIMEOUT_MS),
+      }).then(
+        () => true,
+        () => false,
+      ),
+    refetchInterval: pollInterval(REACH_POLL_MS),
+    retry: false,
+  });
+  return url === null ? null : (query.data ?? null);
+}
 
 /**
  * Where the overlays play each team's screen and webcam from: the media
@@ -71,12 +112,7 @@ function Relay({
   relayKey: ReactNode;
 }) {
   const { t } = useTranslation();
-  const studio = useStudioApi(contestId);
-  const relayQuery = useQuery({
-    queryKey: ['studio', String(contestId), 'relay'],
-    queryFn: studio.relayFeeds,
-    refetchInterval: pollInterval(RELAY_POLL_MS),
-  });
+  const relayQuery = useRelayStatus(contestId);
   return (
     <section
       className="flex flex-col gap-2"
@@ -227,6 +263,12 @@ function RelayForm({
   const id = useId();
   const [relay, setRelay] = useState(saved ?? '');
   const changed = relay.trim() !== (saved ?? '');
+  // The addresses the relay machine reported for itself, one click each.
+  const relayState = useQueryState(useRelayStatus(contestId));
+  const offered =
+    relayState.status === 'data'
+      ? relayState.data.addresses.filter((address) => address !== saved)
+      : [];
 
   const save = useMutation({
     mutationFn: (relay_url: string | null) => studio.saveFeeds({ relay_url }),
@@ -281,6 +323,32 @@ function RelayForm({
           </Button>
         ) : null}
       </div>
+      {offered.length > 0 ? (
+        <div
+          className="flex flex-wrap items-center gap-2"
+          data-testid="relay-offered"
+        >
+          <span className="text-xs text-muted-foreground">
+            {t('studio.setup.feeds.offered')}
+          </span>
+          {offered.map((address) => (
+            <Button
+              key={address}
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="font-mono"
+              disabled={save.isPending}
+              onClick={() => {
+                setRelay(address);
+                save.mutate(address);
+              }}
+            >
+              {t('studio.setup.feeds.use', { address })}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <p className="text-xs text-muted-foreground">
         {saved ? t('studio.setup.feeds.on') : t('studio.setup.feeds.none')}
       </p>

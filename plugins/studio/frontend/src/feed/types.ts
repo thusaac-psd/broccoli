@@ -135,6 +135,8 @@ export interface RelayTeam {
 export interface RelayStatus {
   /** Seconds since the relay last reported; null before it ever has. */
   heard_secs_ago: number | null;
+  /** The relay machine's own WHEP addresses, such as http://10.0.0.5:8889. */
+  addresses: string[];
   up: number;
   expected: number;
   /** Failures first. */

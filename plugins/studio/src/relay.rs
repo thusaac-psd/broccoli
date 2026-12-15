@@ -115,6 +115,35 @@ pub struct FeedReport {
 #[derive(Debug, Deserialize)]
 pub struct RelayReport {
     pub feeds: Vec<FeedReport>,
+    /// The relay machine's own IPv4 addresses on the lab network, which
+    /// the setup page offers as the relay's address.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+}
+
+/// The port the relay serves WHEP on.
+pub const WHEP_PORT: u16 = 8889;
+
+/// The most addresses kept from one report.
+pub const REPORT_ADDRESSES_MAX: usize = 8;
+
+/// The relay's WHEP addresses from the IPv4 addresses it reported, such as
+/// `http://10.0.0.5:8889`. What is not an IPv4 address is dropped.
+pub fn relay_urls(addresses: &[String]) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for address in addresses {
+        let Ok(ip) = address.trim().parse::<std::net::Ipv4Addr>() else {
+            continue;
+        };
+        let url = format!("http://{ip}:{WHEP_PORT}");
+        if !urls.contains(&url) {
+            urls.push(url);
+        }
+        if urls.len() == REPORT_ADDRESSES_MAX {
+            break;
+        }
+    }
+    urls
 }
 
 /// The most feeds one report holds: a webcam and a screen for each team of
@@ -129,11 +158,13 @@ pub fn record_report(host: &Host, secret: &str, report: &RelayReport) -> Result<
     }
     let feeds = serde_json::to_value(&report.feeds)
         .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
+    let addresses = Value::from(relay_urls(&report.addresses)).to_string();
     // Each feed keeps its bitrate since the last report, from the bytes it
     // received in between, on the database clock.
     let recorded = host.db.execute_with_args(
         &format!(
-            "UPDATE studio_feed f SET relay_seen_at = now(), relay_feeds = COALESCE(( \
+            "UPDATE studio_feed f SET relay_seen_at = now(), relay_addresses = $3::jsonb, \
+             relay_feeds = COALESCE(( \
                SELECT jsonb_agg(n.v || jsonb_build_object('kbps', \
                  CASE WHEN o.v IS NOT NULL AND f.relay_seen_at < now() \
                        AND (n.v->>'bytes_received')::numeric >= (o.v->>'bytes_received')::numeric \
@@ -145,7 +176,11 @@ pub fn record_report(host: &Host, secret: &str, report: &RelayReport) -> Result<
              WHERE f.relay_secret_hash = {}",
             hash_of(1)
         ),
-        &[Value::from(secret), Value::from(feeds.to_string())],
+        &[
+            Value::from(secret),
+            Value::from(feeds.to_string()),
+            Value::from(addresses),
+        ],
     )?;
     Ok(recorded > 0)
 }
@@ -203,6 +238,8 @@ impl TeamFeedStatus {
 pub struct RelayStatus {
     /// Seconds since the relay last reported; `None` before its first.
     pub heard_secs_ago: Option<f64>,
+    /// The WHEP addresses the relay machine reported for itself.
+    pub addresses: Vec<String>,
     /// Feeds up, out of a webcam and a screen for each team.
     pub up: usize,
     pub expected: usize,
@@ -239,6 +276,7 @@ pub fn relay_status(
     teams: Vec<Team>,
     feeds: &[StoredFeed],
     heard_secs_ago: Option<f64>,
+    addresses: Vec<String>,
 ) -> RelayStatus {
     let status = |user_id: i32, kind: &str| {
         feeds
@@ -280,6 +318,7 @@ pub fn relay_status(
         .count();
     RelayStatus {
         heard_secs_ago,
+        addresses,
         up,
         expected: teams.len() * 2,
         teams,
@@ -290,19 +329,20 @@ pub fn relay_status(
 struct RelayRow {
     heard_secs_ago: Option<f64>,
     feeds: Option<Value>,
+    addresses: Option<Vec<String>>,
 }
 
 /// Contest `contest_id`'s relay and every registered team's feeds.
 pub fn read_relay_status(host: &Host, contest_id: i32) -> Result<RelayStatus, SdkError> {
     let row: Option<RelayRow> = host.db.query_one_with_args(
         "SELECT extract(epoch FROM now() - relay_seen_at)::float8 AS heard_secs_ago, \
-                relay_feeds AS feeds \
+                relay_feeds AS feeds, relay_addresses AS addresses \
          FROM studio_feed WHERE contest_id = $1 AND relay_secret_hash IS NOT NULL",
         &[Value::from(contest_id)],
     )?;
-    let (heard_secs_ago, feeds) = match row {
-        Some(row) => (row.heard_secs_ago, row.feeds),
-        None => (None, None),
+    let (heard_secs_ago, feeds, addresses) = match row {
+        Some(row) => (row.heard_secs_ago, row.feeds, row.addresses),
+        None => (None, None, None),
     };
     let feeds: Vec<StoredFeed> = match feeds {
         Some(feeds) => serde_json::from_value(feeds)
@@ -315,7 +355,13 @@ pub fn read_relay_status(host: &Host, contest_id: i32) -> Result<RelayStatus, Sd
          WHERE cu.contest_id = $1 AND u.deleted_at IS NULL",
         &[Value::from(contest_id)],
     )?;
-    Ok(relay_status(contest_id, teams, &feeds, heard_secs_ago))
+    Ok(relay_status(
+        contest_id,
+        teams,
+        &feeds,
+        heard_secs_ago,
+        addresses.unwrap_or_default(),
+    ))
 }
 
 /// What the relay asks before letting a client publish or read: MediaMTX's
@@ -436,7 +482,7 @@ pub fn mediamtx_config(contest_id: i32) -> String {
          rtspAddress: :8554\n\
          rtspTransports: [tcp]\n\
          webrtc: yes\n\
-         webrtcAddress: :8889\n\
+         webrtcAddress: :{WHEP_PORT}\n\
          webrtcAllowOrigins: ['*']\n\
          authMethod: http\n\
          authHTTPExclude:\n\
@@ -517,7 +563,7 @@ mod tests {
             // Another contest's feed counts for nothing here.
             feed("c8/u2/cam", true, Some(1)),
         ];
-        let status = relay_status(7, teams, &feeds, Some(1.5));
+        let status = relay_status(7, teams, &feeds, Some(1.5), Vec::new());
         let order: Vec<_> = status.teams.iter().map(|t| t.user_id).collect();
         assert_eq!(order, [3, 2, 1]);
         assert_eq!(status.up, 3);
@@ -537,5 +583,25 @@ mod tests {
         assert!(config.contains("'~^c7/u[1-9][0-9]*/(cam|screen)$': {}"));
         assert!(!config.contains("all_others"));
         assert!(!config.contains("authHTTPAddress"));
+    }
+
+    #[test]
+    fn the_relay_addresses_become_whep_addresses() {
+        let reported: Vec<String> = [
+            "10.0.0.5",
+            " 192.168.1.9 ",
+            "10.0.0.5",
+            "fe80::1",
+            "evil/x",
+            "",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            relay_urls(&reported),
+            ["http://10.0.0.5:8889", "http://192.168.1.9:8889"]
+        );
+        let many: Vec<String> = (1..=20).map(|n| format!("10.0.0.{n}")).collect();
+        assert_eq!(relay_urls(&many).len(), REPORT_ADDRESSES_MAX);
     }
 }

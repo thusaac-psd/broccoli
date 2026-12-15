@@ -34,6 +34,7 @@ import {
   type BroadcastKey,
   type BroadcastScope,
   useBroadcastApi,
+  useStudioApi,
 } from '../console/api.ts';
 import { useConsoleKey } from '../console/console-key.ts';
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
@@ -52,8 +53,8 @@ import {
   mcAddress,
   OVERLAY_SOURCES,
   overlayAddress,
-  relayCommand,
-  relayKeyCommand,
+  relayInstallCommand,
+  relayUninstallCommand,
 } from './addresses.ts';
 import { DeskNotes } from './DeskNotes.tsx';
 import { collectionFileName, sceneCollection } from './obs.ts';
@@ -64,7 +65,7 @@ import {
   type Read as PreflightRead,
 } from './preflight.ts';
 import { Qr } from './Qr.tsx';
-import { TeamFeeds } from './TeamFeeds.tsx';
+import { TeamFeeds, useRelayReach, useRelayStatus } from './TeamFeeds.tsx';
 
 const KEYS_POLL_MS = 10_000;
 const SOURCES_POLL_MS = 3_000;
@@ -411,16 +412,17 @@ function MadeKeyDialog({
           <div className="flex flex-col gap-3" data-testid="relay-commands">
             <LoopbackWarning origin={origin} />
             <Address
-              label={t('studio.setup.made.relayKey')}
-              value={relayKeyCommand(contestId, made.key)}
+              label={t('studio.setup.made.relayInstall')}
+              value={relayInstallCommand(origin, contestId)}
             />
-            <Address
-              label={t('studio.setup.made.relayRun')}
-              value={relayCommand(origin, contestId)}
-            />
+            <Address label={t('studio.setup.made.relayKey')} value={made.key} />
             <p className="text-xs text-muted-foreground">
               {t('studio.setup.made.relayHint')}
             </p>
+            <Address
+              label={t('studio.setup.made.relayUninstall')}
+              value={relayUninstallCommand(contestId)}
+            />
           </div>
         ) : made.scope === 'desk' ? (
           <div className="flex flex-col gap-3">
@@ -710,6 +712,14 @@ function Preflight({
       )
     : null;
 
+  const studio = useStudioApi(contestId);
+  const feedsQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'feeds'],
+    queryFn: studio.feeds,
+  });
+  const relayStatus = useRelayStatus(contestId).data;
+  const relayUrl = feedsQuery.data?.relay_url ?? null;
+  const reachable = useRelayReach(relayUrl);
   const board = feed.board.data;
   const checks = preflight({
     overlayKeys: overlayKeys ?? 0,
@@ -724,6 +734,15 @@ function Preflight({
     ),
     runs: read(feed.runs, () => feed.runs.data),
     show: read(feed.show, () => show),
+    relay:
+      feedsQuery.data && relayStatus
+        ? {
+            saved: relayUrl,
+            heardSecsAgo: relayStatus.heard_secs_ago,
+            addresses: relayStatus.addresses,
+            reachable,
+          }
+        : null,
   }).map((check) =>
     check.id === 'key' && overlayKeys === null
       ? { ...check, state: 'unknown' as const }
