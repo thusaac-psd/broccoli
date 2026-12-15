@@ -23,6 +23,13 @@ share one socket:
   `ready` lists the contests joined, so a contest asked for and missing is
   refused and its views poll.
 
+The joined contests and the viewer's permissions are fixed when the stream
+opens, and hold until its token expires (it then ends with `reauth`). Every
+read that an event prompts checks visibility again, so a change in between
+can delay a hint but never show more. Host code publishes site events to a
+`Permission` or `User` audience: a `Contest` audience on a site event wakes
+every signed-in tab.
+
 A `change` names its contest (`contest`) when it has one. Every channel shares
 one id space, the Redis stream's, so a tab that joins or leaves a contest
 reconnects with `Last-Event-ID` and misses nothing.
