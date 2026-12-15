@@ -1,8 +1,9 @@
 use crate::error::SdkError;
 use crate::types::host_io::LiveAudience;
 
-/// Live updates (manifest permission `"live"`): tell a contest's pages that
-/// one of this plugin's topics changed, so they read it again now instead
+/// Live updates (manifest permission `"live"`): tell a contest's pages, or
+/// the site's pages outside any contest, that one of this plugin's topics
+/// changed, so they read it again now instead
 /// of on their next poll. A page hears it as `<plugin_id>.<name>` (the web
 /// SDK's `useLiveTopic`). The event carries nothing but the topic: the page
 /// reads the change through this plugin's routes, so it shows each viewer
@@ -39,6 +40,22 @@ impl Live {
         name: &str,
         audience: LiveAudience,
     ) -> Result<(), SdkError> {
+        self.send(Some(contest_id), name, audience)
+    }
+
+    /// Tell the site's pages outside any contest (an admin list, a station
+    /// page) that `name` changed. `audience` says who may hear of it: most
+    /// often the viewers holding a permission.
+    pub fn publish_site(&self, name: &str, audience: LiveAudience) -> Result<(), SdkError> {
+        self.send(None, name, audience)
+    }
+
+    fn send(
+        &self,
+        contest_id: Option<i32>,
+        name: &str,
+        audience: LiveAudience,
+    ) -> Result<(), SdkError> {
         let input = crate::types::host_io::LivePublishInput {
             contest_id,
             name: name.to_string(),
@@ -61,6 +78,19 @@ impl Live {
     pub fn publish(
         &self,
         contest_id: i32,
+        name: &str,
+        audience: LiveAudience,
+    ) -> Result<(), SdkError> {
+        self.record(Some(contest_id), name, audience)
+    }
+
+    pub fn publish_site(&self, name: &str, audience: LiveAudience) -> Result<(), SdkError> {
+        self.record(None, name, audience)
+    }
+
+    fn record(
+        &self,
+        contest_id: Option<i32>,
         name: &str,
         audience: LiveAudience,
     ) -> Result<(), SdkError> {
@@ -126,7 +156,7 @@ mod tests {
         live.announce_after_judging(practice, "board").unwrap();
         let published = live.published();
         assert_eq!(published.len(), 1);
-        assert_eq!(published[0].contest_id, 4);
+        assert_eq!(published[0].contest_id, Some(4));
         assert_eq!(published[0].name, "board");
         assert_eq!(published[0].audience, LiveAudience::Contest);
     }
@@ -141,7 +171,19 @@ mod tests {
         live.announce_after_submission(practice, "board").unwrap();
         let published = live.published();
         assert_eq!(published.len(), 1);
-        assert_eq!(published[0].contest_id, 4);
+        assert_eq!(published[0].contest_id, Some(4));
         assert_eq!(published[0].audience, LiveAudience::Contest);
+    }
+
+    #[test]
+    fn a_site_publish_names_no_contest() {
+        let live = Live::new();
+        let admins = LiveAudience::Permission {
+            permission: "print:manage".into(),
+        };
+        live.publish_site("stations", admins.clone()).unwrap();
+        let published = live.published();
+        assert_eq!(published[0].contest_id, None);
+        assert_eq!(published[0].audience, admins);
     }
 }

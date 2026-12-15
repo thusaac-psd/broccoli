@@ -14,7 +14,7 @@ import {
   readsAsNow,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveTopic } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch, WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
@@ -217,7 +217,7 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   // their polls would, never all at once. While it hears, the poll is only a safety
   // net (`liveBoardPace`).
   const heard = useLiveTopic(
-    autoRefresh ? contestId : null,
+    autoRefresh ? contestChannel(contestId) : null,
     'ioi.board',
     () => {
       void queryClient.invalidateQueries({

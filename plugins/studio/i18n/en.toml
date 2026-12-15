@@ -593,6 +593,11 @@
 'studio.setup.machines.thumbs' = 'Small copies for the feed wall'
 'studio.setup.machines.thumbsOn' = 'Each machine also sends a 320×180 copy at 2 frames a second, about 60 kbps, so the console can show every team at once.'
 'studio.setup.machines.thumbsOff' = "The console's feed wall shows team photos only. Turn it on to see every team live; machines follow within 10 s."
+'studio.setup.machines.thumbsRestart' = 'Switching restarts every machine’s capture: each feed drops for a moment, the one on air too.'
+'studio.setup.machines.thumbsConfirmTitle' = 'Restart every team’s capture?'
+'studio.setup.machines.thumbsConfirmBody' = 'Every machine restarts its capture to change this. Each team’s screen and webcam drop for a moment, including any feed on air now.'
+'studio.setup.machines.thumbsConfirmOn' = 'Turn on and restart'
+'studio.setup.machines.thumbsConfirmOff' = 'Turn off and restart'
 'studio.setup.machines.paused' = 'Every machine has stopped capturing. Turn it back on to resume within 10 s.'
 'studio.setup.machines.seats.open' = 'Import seat map'
 'studio.setup.machines.seats.title' = 'Import seat map'

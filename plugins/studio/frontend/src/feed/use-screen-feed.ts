@@ -1,5 +1,9 @@
 import { useApiBasePath, useApiFetch } from '@broccoli/web-sdk/api';
-import { LiveConnection, type LiveState } from '@broccoli/web-sdk/live';
+import {
+  contestChannel,
+  LiveConnection,
+  type LiveState,
+} from '@broccoli/web-sdk/live';
 import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -340,35 +344,34 @@ export function useScreenFeed(
     };
 
     // The stream: what changed, as it changes.
-    const connection = new LiveConnection(
-      `${base}/contests/${contestId}/events`,
-      {
-        fetch: keyedFetch,
-        sleep,
-        // A browser source in OBS may report itself hidden while it is on
-        // air; a screen listens whatever it reports.
-        visibility: { shown: () => true, onChange: () => () => {} },
-      },
-    );
+    const connection = new LiveConnection(base, {
+      contest: contestId,
+      fetch: keyedFetch,
+      sleep,
+      // A browser source in OBS may report itself hidden while it is on
+      // air; a screen listens whatever it reports.
+      visibility: { shown: () => true, onChange: () => () => {} },
+    });
+    const channel = contestChannel(contestId) ?? 'site';
     const stops = [
-      connection.subscribe('studio.show', () => heard('show')),
-      connection.subscribe('studio.feeds', () => heard('feeds')),
-      connection.subscribe('studio.kit', () => heard('kit')),
+      connection.subscribe(channel, 'studio.show', () => heard('show')),
+      connection.subscribe(channel, 'studio.feeds', () => heard('feeds')),
+      connection.subscribe(channel, 'studio.kit', () => heard('kit')),
       ...(withCrib
-        ? [connection.subscribe('studio.crib', () => heard('crib'))]
+        ? [connection.subscribe(channel, 'studio.crib', () => heard('crib'))]
         : []),
       ...(contestType
         ? [
-            connection.subscribe(`${contestType}.board`, () => {
+            connection.subscribe(channel, `${contestType}.board`, () => {
               heard('board');
               heard('runs');
             }),
-            connection.subscribe(`${contestType}.ceremony`, () =>
+            connection.subscribe(channel, `${contestType}.ceremony`, () =>
               heard('ceremony'),
             ),
           ]
         : []),
-      connection.subscribe('contest', () => heard('contest')),
+      connection.subscribe(channel, 'contest', () => heard('contest')),
       connection.onState(() =>
         setFeed((current) => ({ ...current, live: connection.getState() })),
       ),

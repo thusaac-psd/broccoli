@@ -13,6 +13,7 @@ pub fn routes(settings: super::RouteSettings) -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::meta::get_version))
         .routes(routes!(handlers::health::get_health))
         .routes(routes!(handlers::system::list_staff_alerts))
+        .routes(routes!(handlers::live::stream_events))
         .nest("/auth", auth_routes())
         .nest("/users", user_routes())
         .nest("/roles", role_routes())

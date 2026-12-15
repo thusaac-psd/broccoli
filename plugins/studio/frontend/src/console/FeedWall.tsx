@@ -1,5 +1,6 @@
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Button,
   Input,
@@ -10,7 +11,6 @@ import {
   SelectValue,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
 import {
   memo,
   type ReactNode,
@@ -118,10 +118,14 @@ export const FeedWall = memo(function FeedWall({
     return teams;
   }, [relayState]);
   const captureState = useQueryState(
-    useQuery<Capture>({
+    useLiveQuery<Capture>({
       queryKey: ['studio', String(contestId), 'capture'],
       queryFn: studio.capture,
-      refetchInterval: pollInterval(CAPTURE_POLL_MS),
+      pace: CAPTURE_POLL_MS,
+      live: {
+        pollOnly:
+          'machines report by beating, with no event: their state moves with time',
+      },
     }),
   );
   // Until the setting is read, tiles try to play.

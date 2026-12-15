@@ -2837,6 +2837,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/events': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Hear when what a page shows changes
+     * @description A tab's one `text/event-stream`: it tells the page when what it shows has changed, so the page reads it again then instead of polling. It carries the site's events for the signed-in viewer (an admin list, the viewer's own submission outside a contest) and the events of each contest named in `contests` that the viewer may read. It opens with `ready` (`{reset, contests}`: read everything again when `reset`; `contests` lists the joined contests, and one asked for and missing is refused), then sends `change` events (`{topic, contest?, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect; every channel shares one id space, so a page that joins or leaves a contest reconnects without missing anything), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.
+     */
+    get: operations['streamEvents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/health': {
     parameters: {
       query?: never;
@@ -19828,6 +19848,62 @@ export interface operations {
         };
       };
       /** @description Durable queue depth exceeded (QUEUE_OVERLOADED) */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  streamEvents: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The id of the last event the page heard, to replay what it missed */
+        'Last-Event-ID'?: string | null;
+      };
+      path: {
+        /**
+         * @description The contests to hear besides the site, comma-separated, at most
+         *     [`MAX_JOINED_CONTESTS`].
+         */
+        contests: string | null;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The event stream */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/event-stream': string;
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
       503: {
         headers: {
           [name: string]: unknown;
