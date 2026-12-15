@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { BoardFeed } from './feed/types.ts';
 import {
   aroundTeams,
+  insetOf,
   readTeams,
   ROTATE_EVERY_MS,
   rotation,
@@ -85,4 +86,14 @@ test('a rotating split steps down the board every twenty seconds and wraps', () 
   assert.deepEqual(rotation(b, 4, 2 * ROTATE_EVERY_MS + 5), [108, 109]);
   assert.deepEqual(rotation(b, 4, 3 * ROTATE_EVERY_MS), [100, 101, 102, 103]);
   assert.deepEqual(rotation(board(0), 4, 0), []);
+});
+
+test('a slot’s webcam sits inside its screen, in the bottom right corner', () => {
+  for (const { video } of [...splitSlots(4), ...splitSlots(8)]) {
+    const cam = insetOf(video);
+    assert.ok(cam.x > video.x + video.w / 2 && cam.y > video.y + video.h / 2);
+    assert.ok(cam.x + cam.w < video.x + video.w);
+    assert.ok(cam.y + cam.h < video.y + video.h);
+    assert.ok(Math.abs(cam.w / cam.h - 16 / 9) < 0.05);
+  }
 });

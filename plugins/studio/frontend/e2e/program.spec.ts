@@ -75,6 +75,9 @@ async function open(
 }
 
 test.describe('program overlay', () => {
+  // The fake relay answers each offer in the page; one still answering when
+  // a check ends is dropped, not reported.
+  test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
   test.skip(
     ({ viewport }) => (viewport?.width ?? 0) < 1000,
     'a 1920×1080 frame',
@@ -312,6 +315,44 @@ test.describe('program overlay', () => {
     await expect
       .poll(() => new Set(offers.map((offer) => offer.path)).size)
       .toBe(5);
+    expect(offers.every((offer) => offer.path.endsWith('/cam/whep'))).toBe(
+      true,
+    );
+  });
+
+  test('a split can carry each team’s webcam in the corner of its screen, and drops it while results are held', async ({
+    page,
+  }) => {
+    const rows = board(false).rows;
+    const teams = rows.slice(0, 4).map((row) => row.user_id);
+    let held = false;
+    const offers = await serveRelay(page, 0);
+    await open(page, [
+      ['GET', at(SHOW), () => show('split', { teams, view: 'both' })],
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+      ['GET', at(`${FEED}/board`), () => board(held)],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(
+      screen.locator('.split .feed.inset[data-state="playing"]'),
+    ).toHaveCount(4);
+    const paths = new Set(offers.map((offer) => offer.path));
+    for (const team of teams) {
+      expect(paths).toContain(`/c1/u${team}/screen/whep`);
+      expect(paths).toContain(`/c1/u${team}/cam/whep`);
+    }
+    // Each webcam lies inside its team's screen.
+    const slot = screen.locator('.split .slot').first();
+    const big = (await slot.locator('.feed:not(.inset)').boundingBox())!;
+    const cam = (await slot.locator('.feed.inset').boundingBox())!;
+    expect(cam.x).toBeGreaterThan(big.x);
+    expect(cam.y + cam.height).toBeLessThan(big.y + big.height);
+    held = true;
+    offers.length = 0;
+    await page.reload();
+    await expect(screen.locator('.split .plate .frozen')).toHaveCount(4);
+    await expect(screen.locator('.split .feed.inset')).toHaveCount(0);
+    await expect.poll(() => offers.length).toBeGreaterThan(0);
     expect(offers.every((offer) => offer.path.endsWith('/cam/whep'))).toBe(
       true,
     );

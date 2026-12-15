@@ -55,6 +55,20 @@ const FOUR = grid(2, 2, () => ({ w: 604, h: 340 }));
 /** Eight panels, four by two: the video across the top, the plate under. */
 const EIGHT = grid(4, 2, (w) => ({ w, h: Math.round((w * 9) / 16) }));
 
+/** Where a slot's webcam sits over its screen: a third of the video's
+    width, in its bottom right corner, clear of the edge. */
+export function insetOf(video: Slot): Slot {
+  const w = Math.round(video.w / 3);
+  const h = Math.round((w * 9) / 16);
+  const edge = Math.round(video.w / 40);
+  return {
+    x: video.x + video.w - w - edge,
+    y: video.y + video.h - h - edge,
+    w,
+    h,
+  };
+}
+
 /** The panels for `count` teams: four for up to four, eight beyond. */
 export function splitSlots(count: number): SplitCell[] {
   return count > 4 ? EIGHT : FOUR;
