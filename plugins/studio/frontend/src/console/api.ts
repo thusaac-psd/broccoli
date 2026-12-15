@@ -109,6 +109,9 @@ export function useStudioApi(contestId: number) {
         assignment: { user_id: number | null; stopped: boolean },
       ) =>
         send<Capture>('PUT', `${base}/capture/agents/${machineId}`, assignment),
+      /** Confirms a re-enrolled machine is the one at its seat. */
+      confirmMachine: (machineId: number) =>
+        send<Capture>('POST', `${base}/capture/agents/${machineId}/confirm`),
       forgetMachine: (machineId: number) =>
         send<Capture>('POST', `${base}/capture/agents/${machineId}/forget`),
       /** Assigns machines from `hostname,username` lines. */

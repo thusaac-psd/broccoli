@@ -94,6 +94,8 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     let code = res.body["code"].as_str().unwrap().to_string();
     let expires = res.body["code_expires_in_secs"].as_f64().unwrap();
     assert!((86_000.0..=86_400.0).contains(&expires), "{expires}");
+    // The contest is under way, so the page warns while the code is live.
+    assert_eq!(res.body["started"], true);
     let view = res.body.clone();
     let alpha = team(&view, "cap_alpha");
     let beta = team(&view, "cap_beta");
@@ -279,16 +281,71 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     .await;
     assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
 
-    // A machine enrolling again gets a new secret: the old one stops.
+    // The code passes through every machine, so it cannot take over a
+    // running one: enrolling under the name of a machine that just beat is
+    // refused, and that machine keeps its feeds.
+    let res = app.post_without_token(&beat_route(two), &report()).await;
+    assert_eq!(res.status, 200, "{}", res.text);
     let res = app
         .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-02" }))
         .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
+    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
+
+    // Once it has gone silent, a machine of that name (reinstalled, say)
+    // enrols again with a new secret, keeps the team, and is marked
+    // re-enrolled until staff confirm it.
+    app.db
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format(\
+               'UPDATE %I.studio_capture_agent SET seen_at = now() - interval ''31 seconds'' \
+                WHERE hostname = ''lab-02''', \
+               (SELECT table_schema FROM information_schema.tables \
+                WHERE table_name = 'studio_capture_agent')); END $$",
+        )
+        .await
+        .unwrap();
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-02" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
     let renewed = res.body["secret"].as_str().unwrap().to_string();
     assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 403);
     assert_eq!(
         check("publish", alpha_cam.clone(), renewed.clone()).await,
         200
     );
+    let listed = |view: &Value, hostname: &str| {
+        view["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["hostname"] == hostname)
+            .unwrap()
+            .clone()
+    };
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    assert_eq!(
+        listed(&res.body, "lab-02")["reenrolled"],
+        true,
+        "{}",
+        res.text
+    );
+    assert_eq!(listed(&res.body, "lab-02")["username"], "cap_alpha");
+    // A machine enrolled once is no re-enrolment.
+    assert_eq!(listed(&res.body, "lab-01")["reenrolled"], false);
+    let res = app
+        .post_with_token(
+            &studio(contest, &format!("capture/agents/{lab2}/confirm")),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(listed(&res.body, "lab-02")["reenrolled"], false);
 
     // Forgetting a machine ends its secret at once.
     let res = app

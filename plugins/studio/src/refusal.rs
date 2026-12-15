@@ -45,6 +45,8 @@ broccoli_server_sdk::refusal_codes! {
         InvalidHostname = "INVALID_HOSTNAME",
         /// The contest has as many machines as it enrols.
         TooManyMachines = "TOO_MANY_MACHINES",
+        /// A machine enrolled under the hostname of one that is running.
+        MachineActive = "MACHINE_ACTIVE",
         /// A capture agent beat with a secret no machine holds: it was
         /// forgotten, or enrolled again elsewhere.
         AgentUnknown = "AGENT_UNKNOWN",

@@ -216,6 +216,13 @@ handler = "api_capture_forget"
 
 [[server.routes]]
 method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/agents/{agent_id}/confirm"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_confirm"
+
+[[server.routes]]
+method = "POST"
 path = "/api/plugins/studio/contests/{contest_id}/capture/seats"
 contest = "{contest_id}"
 permission = "contest:manage"

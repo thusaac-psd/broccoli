@@ -50,6 +50,46 @@ export function needsAttention(state: MachineState): boolean {
   );
 }
 
+/** How urgent each state is, most urgent first. */
+const RANK: Record<MachineState, number> = {
+  silent: 0,
+  failing: 1,
+  screenOnly: 2,
+  camOnly: 2,
+  unassigned: 3,
+  stopped: 5,
+  paused: 6,
+  capturing: 7,
+};
+
+/** Whether a machine needs someone: its state, or a re-enrolment to confirm. */
+export function machineNeedsAttention(
+  machine: CaptureMachine,
+  state: MachineState,
+): boolean {
+  return needsAttention(state) || machine.reenrolled;
+}
+
+/**
+ * The machines with their states, trouble first: by how urgent the state
+ * is, a re-enrolment to confirm counting with the unassigned, then by
+ * hostname.
+ */
+export function troubleFirst(
+  machines: CaptureMachine[],
+  paused: boolean,
+): { machine: CaptureMachine; state: MachineState }[] {
+  const rank = (machine: CaptureMachine, state: MachineState) =>
+    machine.reenrolled ? Math.min(RANK[state], 4) : RANK[state];
+  return machines
+    .map((machine) => ({ machine, state: machineState(machine, paused) }))
+    .sort(
+      (a, b) =>
+        rank(a.machine, a.state) - rank(b.machine, b.state) ||
+        a.machine.hostname.localeCompare(b.machine.hostname),
+    );
+}
+
 /** Hours and minutes left on a code, rounded up so it never reads 0 m early. */
 export function expiresIn(secs: number): { hours: number; minutes: number } {
   const minutes = Math.max(0, Math.ceil(secs / 60));

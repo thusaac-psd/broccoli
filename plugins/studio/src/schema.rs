@@ -131,6 +131,7 @@ const STATEMENTS: &[&str] = &[
         enrolled_at TIMESTAMPTZ NOT NULL,
         seen_at     TIMESTAMPTZ,
         report      JSONB,
+        reenrolled_at TIMESTAMPTZ,
         UNIQUE (contest_id, hostname)
     )
     "#,

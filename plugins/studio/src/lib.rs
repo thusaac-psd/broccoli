@@ -63,6 +63,7 @@ mod entry {
     http_entry!(api_capture_switch => handlers::handle_capture_switch);
     http_entry!(api_capture_assign => handlers::handle_capture_assign);
     http_entry!(api_capture_forget => handlers::handle_capture_forget);
+    http_entry!(api_capture_confirm => handlers::handle_capture_confirm);
     http_entry!(api_capture_seats => handlers::handle_capture_seats);
     http_entry!(api_capture_enrol => handlers::handle_capture_enrol);
     http_entry!(api_capture_beat => handlers::handle_capture_beat);

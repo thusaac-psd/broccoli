@@ -19,7 +19,8 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { Fragment, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
 import type {
@@ -31,9 +32,9 @@ import type {
 import { Address } from './Address.tsx';
 import {
   expiresIn,
+  machineNeedsAttention,
   type MachineState,
-  machineState,
-  needsAttention,
+  troubleFirst,
 } from './machines.ts';
 
 /** How often the machine list is read: twice a beat. */
@@ -160,6 +161,15 @@ function EnrolCode({
           <p className="text-xs text-muted-foreground">
             {left ? t('studio.setup.machines.code.expires', left) : null}
           </p>
+          {capture.started ? (
+            <p
+              className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs"
+              role="note"
+              data-testid="code-live-warning"
+            >
+              {t('studio.setup.machines.code.liveWhileRunning')}
+            </p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -406,11 +416,18 @@ function Machines({
   capture: Capture;
 }) {
   const { t } = useTranslation();
-  const states = capture.agents.map((machine) =>
-    machineState(machine, capture.paused),
-  );
-  const capturing = states.filter((state) => state === 'capturing').length;
-  const attention = states.filter(needsAttention).length;
+  const switchId = useId();
+  const [onlyAttention, setOnlyAttention] = useState(false);
+  const sorted = troubleFirst(capture.agents, capture.paused);
+  const capturing = sorted.filter(({ state }) => state === 'capturing').length;
+  const attention = sorted.filter(({ machine, state }) =>
+    machineNeedsAttention(machine, state),
+  ).length;
+  const shown = onlyAttention
+    ? sorted.filter(({ machine, state }) =>
+        machineNeedsAttention(machine, state),
+      )
+    : sorted;
   // Which machine holds each team, so the picker says a pick moves it.
   const holder = new Map<number, string>();
   for (const machine of capture.agents) {
@@ -430,7 +447,21 @@ function Machines({
                   : []),
               ].join(' · ')}
         </p>
-        <ImportSeats contestId={contestId} />
+        <div className="flex flex-wrap items-center gap-3">
+          {capture.agents.length > 0 ? (
+            <div className="flex items-center gap-2">
+              <Switch
+                id={switchId}
+                checked={onlyAttention}
+                onCheckedChange={setOnlyAttention}
+              />
+              <Label htmlFor={switchId} className="text-sm">
+                {t('studio.setup.machines.onlyAttention')}
+              </Label>
+            </div>
+          ) : null}
+          <ImportSeats contestId={contestId} />
+        </div>
       </div>
       {capture.agents.length > 0 ? (
         <div className="max-h-[32rem] overflow-auto rounded-md border">
@@ -463,12 +494,12 @@ function Machines({
               </tr>
             </thead>
             <tbody className="divide-y">
-              {capture.agents.map((machine, i) => (
+              {shown.map(({ machine, state }) => (
                 <MachineRow
                   key={machine.id}
                   contestId={contestId}
                   machine={machine}
-                  state={states[i]}
+                  state={state}
                   teams={capture.teams}
                   holder={holder}
                 />
@@ -499,12 +530,19 @@ function MachineRow({
   const studio = useStudioApi(contestId);
   const setCapture = useSetCapture(contestId);
   const [confirm, confirmDialog] = useConfirmDialog();
+  const [open, setOpen] = useState(false);
+  const onError = (error: unknown) =>
+    toast.error(errorMessage(error, t('studio.setup.machines.failed')));
   const assign = useMutation({
     mutationFn: (assignment: { user_id: number | null; stopped: boolean }) =>
       studio.assignMachine(machine.id, assignment),
     onSuccess: setCapture,
-    onError: (error) =>
-      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+    onError,
+  });
+  const confirmed = useMutation({
+    mutationFn: () => studio.confirmMachine(machine.id),
+    onSuccess: setCapture,
+    onError,
   });
   const teamOption = (team: CaptureTeam): RecordOption => {
     const on = holder.get(team.user_id);
@@ -536,81 +574,166 @@ function MachineRow({
       onConfirm: async () => setCapture(await studio.forgetMachine(machine.id)),
     });
   return (
-    <tr data-testid="machine" data-state={state}>
-      <td className="px-3 py-1.5">
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate font-mono text-xs" title={machine.hostname}>
-            {machine.hostname}
-          </span>
-          {machine.report?.version ? (
-            <span className="truncate text-xs text-muted-foreground">
-              {t('studio.setup.machines.version', {
-                version: machine.report.version,
+    <Fragment>
+      <tr
+        data-testid="machine"
+        data-state={state}
+        data-reenrolled={machine.reenrolled || undefined}
+      >
+        <td className="px-1.5 py-1.5 align-top">
+          <div className="flex min-w-0 items-start gap-1">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-6 shrink-0"
+              aria-expanded={open}
+              aria-label={t('studio.setup.machines.details', {
+                hostname: machine.hostname,
               })}
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <ChevronDown /> : <ChevronRight />}
+            </Button>
+            <span className="min-w-0 break-all pt-0.5 font-mono text-xs">
+              {machine.hostname}
             </span>
-          ) : null}
-        </div>
-      </td>
-      <td className="px-3 py-1.5">
-        <RecordPicker
-          label={t('studio.setup.machines.teamOf', {
-            hostname: machine.hostname,
-          })}
-          placeholder={t('studio.setup.machines.noTeam')}
-          searchPlaceholder={t('studio.setup.machines.findTeam')}
-          queryKey={['studio', String(contestId), 'capture-teams', machine.id]}
-          load={async (search) => {
-            const needle = search.toLowerCase();
-            return teams
-              .filter((team) =>
-                [team.display_name, team.username, team.room, team.seat]
-                  .filter(Boolean)
-                  .some((text) => text?.toLowerCase().includes(needle)),
-              )
-              .map(teamOption);
-          }}
-          selected={selected}
-          onChange={(option) =>
-            assign.mutate({
-              user_id: option === null ? null : Number(option.value),
-              stopped: machine.stopped,
-            })
-          }
-        />
-      </td>
-      <td className="px-3 py-1.5">
-        <div className="flex min-w-0 flex-col">
-          <span className={STATE_CLASS[state]}>
-            {t(`studio.setup.machines.states.${state}`)}
-          </span>
-          <Detail machine={machine} state={state} />
-        </div>
-      </td>
-      <td className="whitespace-nowrap px-3 py-1.5 text-right">
-        {machine.user_id !== null ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={assign.isPending}
-            onClick={() =>
+          </div>
+        </td>
+        <td className="px-3 py-1.5">
+          <RecordPicker
+            label={t('studio.setup.machines.teamOf', {
+              hostname: machine.hostname,
+            })}
+            placeholder={t('studio.setup.machines.noTeam')}
+            searchPlaceholder={t('studio.setup.machines.findTeam')}
+            queryKey={[
+              'studio',
+              String(contestId),
+              'capture-teams',
+              machine.id,
+            ]}
+            load={async (search) => {
+              const needle = search.toLowerCase();
+              return teams
+                .filter((team) =>
+                  [team.display_name, team.username, team.room, team.seat]
+                    .filter(Boolean)
+                    .some((text) => text?.toLowerCase().includes(needle)),
+                )
+                .map(teamOption);
+            }}
+            selected={selected}
+            onChange={(option) =>
               assign.mutate({
-                user_id: machine.user_id,
-                stopped: !machine.stopped,
+                user_id: option === null ? null : Number(option.value),
+                stopped: machine.stopped,
               })
             }
-          >
-            {machine.stopped
-              ? t('studio.setup.machines.start')
-              : t('studio.setup.machines.stop')}
+          />
+        </td>
+        <td className="px-3 py-1.5">
+          <div className="flex min-w-0 flex-col">
+            <span className={STATE_CLASS[state]}>
+              {t(`studio.setup.machines.states.${state}`)}
+            </span>
+            <Detail machine={machine} state={state} />
+            {machine.reenrolled ? (
+              <span className="flex flex-wrap items-center gap-x-2 text-xs">
+                <span className="text-amber-700 dark:text-amber-400">
+                  {t('studio.setup.machines.reenrolled')}
+                </span>
+                <Button
+                  type="button"
+                  variant="link"
+                  size="sm"
+                  className="h-auto p-0 text-xs"
+                  disabled={confirmed.isPending}
+                  onClick={() => confirmed.mutate()}
+                >
+                  {t('studio.setup.machines.confirm')}
+                </Button>
+              </span>
+            ) : null}
+          </div>
+        </td>
+        <td className="whitespace-nowrap px-3 py-1.5 text-right">
+          {machine.user_id !== null ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={assign.isPending}
+              onClick={() =>
+                assign.mutate({
+                  user_id: machine.user_id,
+                  stopped: !machine.stopped,
+                })
+              }
+            >
+              {machine.stopped
+                ? t('studio.setup.machines.start')
+                : t('studio.setup.machines.stop')}
+            </Button>
+          ) : null}
+          <Button type="button" variant="ghost" size="sm" onClick={forget}>
+            {t('studio.setup.machines.forget')}
           </Button>
-        ) : null}
-        <Button type="button" variant="ghost" size="sm" onClick={forget}>
-          {t('studio.setup.machines.forget')}
-        </Button>
-        {confirmDialog}
-      </td>
-    </tr>
+          {confirmDialog}
+        </td>
+      </tr>
+      {open ? (
+        <tr data-testid="machine-details" className="bg-muted/40">
+          <td colSpan={4} className="px-3 py-2">
+            <Facts machine={machine} />
+          </td>
+        </tr>
+      ) : null}
+    </Fragment>
+  );
+}
+
+/** Everything a machine last reported, uncut. */
+function Facts({ machine }: { machine: CaptureMachine }) {
+  const { t } = useTranslation();
+  const format = useFormat();
+  const report = machine.report;
+  const seen = machine.seen_secs_ago;
+  const rows: [string, string][] = [
+    [
+      t('studio.setup.machines.facts.seen'),
+      seen === null
+        ? t('studio.setup.machines.neverBeat')
+        : t('studio.setup.machines.facts.secsAgo', { secs: Math.round(seen) }),
+    ],
+    [
+      t('studio.setup.machines.facts.cameras'),
+      report && report.cameras.length > 0
+        ? format.list(report.cameras)
+        : t('studio.setup.machines.noCamera'),
+    ],
+    [
+      t('studio.setup.machines.facts.screen'),
+      report?.screen
+        ? t('studio.setup.machines.facts.screenFound')
+        : t('studio.setup.machines.facts.screenMissing'),
+    ],
+    [t('studio.setup.machines.facts.restarts'), String(report?.restarts ?? 0)],
+    [t('studio.setup.machines.facts.version'), report?.version ?? ''],
+    [
+      t('studio.setup.machines.facts.error'),
+      report?.last_error ?? t('studio.setup.machines.facts.noError'),
+    ],
+  ];
+  return (
+    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs">
+      {rows.map(([label, value]) => (
+        <Fragment key={label}>
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="whitespace-pre-wrap break-words">{value}</dd>
+        </Fragment>
+      ))}
+    </dl>
   );
 }
 
