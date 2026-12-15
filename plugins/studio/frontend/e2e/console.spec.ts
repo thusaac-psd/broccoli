@@ -961,6 +961,10 @@ test.describe('director console', () => {
 test.describe('feed wall', () => {
   const RELAY_URL = 'http://relay.test:8889';
 
+  // The fake relay answers each offer in the page; one still answering when
+  // a check ends is dropped, not reported.
+  test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+
   async function openWall(
     page: Page,
     {
