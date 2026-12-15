@@ -98,12 +98,17 @@ pub fn assess(
         }
         if now - source.last_seen_at >= SILENT_ALERT_AFTER {
             silent.push(source.contest_id);
-        } else if source
+            continue;
+        }
+        // A source both degraded and behind counts for each: old data on
+        // air is the worse fault and must not hide behind the other.
+        if source
             .degraded_since
             .is_some_and(|since| now - since >= DEGRADED_ALERT_AFTER)
         {
             degraded.push(source.contest_id);
-        } else if source.kind == ON_AIR_KIND
+        }
+        if source.kind == ON_AIR_KIND
             && source.data_age_ms.is_some_and(|age| age >= BEHIND_ALERT_MS)
         {
             behind.push(source.contest_id);
@@ -283,14 +288,14 @@ mod tests {
     }
 
     #[test]
-    fn a_degraded_overlay_alerts_as_degraded_not_behind() {
+    fn a_degraded_overlay_that_is_also_behind_alerts_as_both() {
         let now = at(1_000);
         let overlay = broadcast_source::Model {
             degraded_since: Some(at(0)),
             ..source(1, ON_AIR_KIND, 1_000, Some(BEHIND_ALERT_MS))
         };
         let on_air = assess(&[overlay], &watching(&[1]), now);
-        assert_eq!((on_air.degraded, on_air.behind), (1, 0));
+        assert_eq!((on_air.degraded, on_air.behind), (1, 1));
     }
 
     fn encoder(seen: i64, streamed: Option<i64>) -> broadcast_source::Model {

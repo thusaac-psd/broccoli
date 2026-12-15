@@ -286,14 +286,14 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         Ok(status) => format!("MediaMTX exited ({status}); the relay started it again"),
                         Err(e) => format!("MediaMTX could not be waited on ({e}); the relay started it again"),
                     };
-                    issue(&client, &server, &options, "media-restart", &summary).await;
+                    tokio::spawn(issue(client.clone(), server.clone(), options.clone(), "media-restart", summary));
                 }
                 tokio::time::sleep(RESTART_AFTER).await;
                 child = start(&options, &config_file, &auth, &errors)?;
             }
             Some(line) = error_lines.recv() => {
                 if raised.due("media", Instant::now()) {
-                    issue(&client, &server, &options, "media", &line).await;
+                    tokio::spawn(issue(client.clone(), server.clone(), options.clone(), "media", line));
                 }
             }
             _ = tick.tick() => {
@@ -351,13 +351,14 @@ impl Conditions {
     }
 }
 
-/// Tells Operations of `condition` on this relay, with `summary`.
+/// Tells Operations of `condition` on this relay, with `summary`. Spawned,
+/// so a slow server never holds up a report.
 async fn issue(
-    client: &reqwest::Client,
-    server: &str,
-    options: &RelayOptions,
-    condition: &str,
-    summary: &str,
+    client: reqwest::Client,
+    server: String,
+    options: RelayOptions,
+    condition: &'static str,
+    summary: String,
 ) {
     let url = format!(
         "{server}/api/v1/contests/{}/broadcast/issues",
