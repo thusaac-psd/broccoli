@@ -1140,7 +1140,17 @@ test.describe('team machines', () => {
     const writes = await machines(page, capture());
     const thumbs = page.getByTestId('capture-thumbs');
     await expect(thumbs).toBeChecked();
+    await expect(
+      page.getByText('each feed drops for a moment, the one on air too'),
+    ).toBeVisible();
+    // The contest has started: every feed restarts, so it asks first.
     await thumbs.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Restart every team’s capture?');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(thumbs).toBeChecked();
+    await thumbs.click();
+    await dialog.getByRole('button', { name: 'Turn off and restart' }).click();
     await expect(thumbs).not.toBeChecked();
     await expect(
       page.getByText("The console's feed wall shows team photos only."),
@@ -1151,6 +1161,7 @@ test.describe('team machines', () => {
       'capturing',
     );
     await thumbs.click();
+    await dialog.getByRole('button', { name: 'Turn on and restart' }).click();
     await expect(thumbs).toBeChecked();
     expect(writes.map((w) => w.body)).toEqual([
       { thumbs: false },

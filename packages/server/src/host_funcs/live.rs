@@ -57,17 +57,28 @@ mod tests {
         let event = event_of(
             "queue-board",
             LivePublishInput {
-                contest_id: 4,
+                contest_id: Some(4),
                 name: "queue".into(),
                 audience: LiveAudience::Staff,
             },
         )
         .unwrap();
         assert_eq!(event.topic, "queue-board.queue");
-        assert_eq!(event.contest_id, 4);
+        assert_eq!(event.contest_id, Some(4));
+        // With no contest, a site event: the topic is still the plugin's.
+        let site = event_of(
+            "queue-board",
+            serde_json::from_str(
+                r#"{"name":"stations","audience":{"kind":"permission","permission":"queue-board:manage"}}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(site.topic, "queue-board.stations");
+        assert_eq!(site.contest_id, None);
         for bad in ["", "Queue", "a.b", "../x", &"x".repeat(MAX_NAME_LEN + 1)] {
             let input = LivePublishInput {
-                contest_id: 4,
+                contest_id: Some(4),
                 name: bad.into(),
                 audience: LiveAudience::Contest,
             };

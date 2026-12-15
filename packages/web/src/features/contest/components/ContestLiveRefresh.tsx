@@ -1,4 +1,5 @@
-import { useLiveRefresh } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveTopic } from '@broccoli/web-sdk/live';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { contestQueryKey } from '../hooks/use-contest-info';
 
@@ -8,7 +9,14 @@ import { contestQueryKey } from '../hooks/use-contest-info';
  * the contest. Mounted once, by the contest layout. Renders nothing.
  */
 export function ContestLiveRefresh({ contestId }: { contestId: number }) {
-  useLiveRefresh(contestId, 'contest', contestQueryKey(contestId));
-  useLiveRefresh(contestId, 'contest', ['contest-problems', contestId]);
+  const queryClient = useQueryClient();
+  useLiveTopic(contestChannel(contestId), 'contest', () => {
+    void queryClient.invalidateQueries({
+      queryKey: contestQueryKey(contestId),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: ['contest-problems', contestId],
+    });
+  });
   return null;
 }
