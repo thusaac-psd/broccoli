@@ -4594,8 +4594,9 @@ export interface components {
      *     material (notes for the people presenting it), which an overlay key,
      *     whose address sits in every on-air source, never reads; and may take a
      *     relay key, held by the machine that serves the broadcast's media, for
-     *     what only that machine does. A display key, held by a screen in public view,
-     *     hall, reads what an overlay key reads.
+     *     what only that machine does. A display key is held by a screen in
+     *     public view, where anyone in the room reads it: a route shows it what it
+     *     shows an overlay key at most, and may show it less.
      * @enum {string}
      */
     BroadcastScope: 'overlay' | 'desk' | 'relay' | 'display';
