@@ -1,11 +1,12 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import {
   getStatusLabel,
   getVerdictFilterLabel,
+  LIST_POLL_MS,
   listPollPace,
   parseVerdictFilter,
   SUBMISSION_STATUS_FILTER_OPTIONS,
@@ -24,7 +25,6 @@ import {
   SearchInput,
   SignInPrompt,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { BookOpen, CircleCheck, Code2, ListFilter, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -197,7 +197,7 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
     status: toSubmissionStatus(appliedStatus),
     verdict: toVerdictParam(appliedVerdict),
   };
-  const submissionsQuery = useQuery({
+  const submissionsQuery = useLiveQuery({
     queryKey: submissionViewKeys.list(
       'contest',
       String(contestId),
@@ -221,9 +221,19 @@ export function ContestSubmissions({ contestId }: { contestId: number }) {
       }),
     // Rows still being judged move on their own: re-read the page until
     // every row it shows is settled.
-    refetchInterval: pollInterval<SubmissionListPage>((page) =>
-      listPollPace(page?.data),
-    ),
+    pace: (page: SubmissionListPage | undefined) => listPollPace(page?.data),
+    live: {
+      channel: contestChannel(contestId),
+      // A viewer hears when their own submission's result is in, at once.
+      // One who may read every submission also hears every new row and
+      // result, so their poll slows; another's poll keeps its pace for the
+      // other rows it shows. Either reads no faster than the poll would.
+      topics: canPickUser ? ['submission', 'submissions'] : 'submission',
+      invalidates: submissionViewKeys.list('contest', String(contestId)),
+      spreadMs: 0,
+      minIntervalMs: LIST_POLL_MS,
+      livePace: canPickUser ? undefined : null,
+    },
   });
 
   const selection = useSubmissionSelection({

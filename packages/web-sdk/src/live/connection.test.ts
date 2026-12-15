@@ -7,7 +7,12 @@ import {
   parseFrames,
 } from './connection.ts';
 import { livePace } from './pace.ts';
-import { LIVE_SPREAD_MS, liveQueryPace, throttled } from './use-live.ts';
+import {
+  joinInvalidation,
+  LIVE_SPREAD_MS,
+  liveQueryPace,
+  throttled,
+} from './use-live.ts';
 
 test('frames split on blank lines, keep the rest, and drop heartbeats', () => {
   const { frames, rest } = parseFrames(
@@ -652,4 +657,56 @@ test('a refused stream still says refused after the tab is hidden and shown', as
   h.show(true);
   assert.equal(h.connection.getStatus('site').reason, 'refused');
   assert.equal(h.opened.length, 1);
+});
+
+test('views of one query share one subscription, read once per change, and leave it with the last', async () => {
+  const h = harness();
+  const stream = streamResponse();
+  h.answers.push(() => stream.response);
+  const reads: string[] = [];
+  const immediate: typeof throttled = (run) => ({
+    call: (subject) => run(subject),
+    cancel: () => {},
+  });
+  const open = () => ({
+    channel: 'contest:4' as const,
+    topics: ['submission'],
+    options: {},
+    invalidate: () => reads.push('read'),
+  });
+  const leaveA = joinInvalidation(
+    h.connection,
+    'k',
+    open,
+    (s) => s === 1,
+    immediate,
+  );
+  const leaveB = joinInvalidation(
+    h.connection,
+    'k',
+    open,
+    (s) => s === 2,
+    immediate,
+  );
+  await settle();
+  stream.send('ready', { reset: false, contests: [4] });
+  stream.send('change', { topic: 'submission', contest: 4, subject: 2 }, '1-0');
+  stream.send('change', { topic: 'submission', contest: 4, subject: 3 }, '2-0');
+  stream.send('reset', {});
+  await settle();
+  // One read for subject 2 (B's), none for 3, one for the reset.
+  assert.deepEqual(reads, ['read', 'read']);
+  leaveA();
+  await settle();
+  assert.equal(h.opened[0]?.init.signal?.aborted, false);
+  leaveB();
+  await settle();
+  assert.equal(h.opened[0]?.init.signal?.aborted, true);
+});
+
+test('a pace that reads the channel state is kept as it is while live', () => {
+  const pace = (_: unknown, live: boolean) => (live ? 9_000 : 3_000);
+  assert.equal(liveQueryPace(pace, undefined, true, null), 9_000);
+  assert.equal(liveQueryPace(pace, undefined, false, null), 3_000);
+  assert.equal(liveQueryPace(5_000, undefined, true, null), 5_000);
 });

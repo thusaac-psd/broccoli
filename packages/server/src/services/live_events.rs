@@ -4,8 +4,9 @@
 //! # What an event is
 //!
 //! A [`LiveEvent`] names a topic (`clarifications`, `contest`, `submission`,
-//! or a plugin's own as `<plugin_id>.<name>`), where it happened (a contest,
-//! or the site outside any contest) and who may hear of it ([`Audience`]). It carries no content: a page that
+//! `submissions`, or a plugin's own as `<plugin_id>.<name>`), where it
+//! happened (a contest, or the site outside any contest) and who may hear of
+//! it ([`Audience`]). It carries no content: a page that
 //! hears it reads the change through the same route, with the same
 //! visibility, as its poll would. So an event can never show a viewer
 //! anything the read would not, a frozen board included; at most it tells
@@ -94,6 +95,9 @@ pub mod topics {
     /// A viewer's own submission's result (`subject` is its id), in its
     /// contest or, outside any contest, on the site.
     pub const SUBMISSION: &str = "submission";
+    /// Some submission of a contest was made or its result changed; only
+    /// viewers who may read every submission hear it.
+    pub const SUBMISSIONS: &str = "submissions";
 }
 
 /// Who may hear of an event, inside the event's scope: a contest's event
@@ -494,6 +498,20 @@ impl LiveEvents {
             contest_id,
             audience: Audience::User { user_id },
             subject: Some(submission_id.into()),
+        });
+    }
+
+    /// Tell whoever may read every submission of a contest that one was
+    /// made or its result changed. A contestant never hears it: their own
+    /// submissions are told by [`Self::submission_changed`].
+    pub fn submissions_changed(&self, contest_id: i32) {
+        self.publish(LiveEvent {
+            topic: topics::SUBMISSIONS.into(),
+            contest_id: Some(contest_id),
+            audience: Audience::Permission {
+                permission: broccoli_server_sdk::permissions::SUBMISSION_VIEW_ALL.into(),
+            },
+            subject: None,
         });
     }
 

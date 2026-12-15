@@ -1,0 +1,190 @@
+import { expect, type Page } from '@playwright/test';
+
+import { runClockSettled } from './api';
+
+/** A change the stream tells: what `change` carries. */
+export interface LiveChange {
+  topic: string;
+  contest?: number;
+  subject?: number;
+}
+
+/**
+ * Serves the tab's live stream (`GET /events`) from inside the page, held
+ * open for as long as the page wants it, where the API mock can only answer
+ * once and close. It opens with `ready` for the contests asked, beats every
+ * 15 s as the server does, and tells each change `sendLiveChange` names.
+ * Without it, or after `takeLiveDown`, the mock answers that live updates
+ * are off, and the page polls.
+ */
+export async function serveLiveStream(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const send = window.fetch.bind(window);
+    const open = new Set<ReadableStreamDefaultController<Uint8Array>>();
+    const encoder = new TextEncoder();
+    let lastId = 0;
+    const frame = (text: string) => {
+      for (const stream of open) {
+        try {
+          stream.enqueue(encoder.encode(text));
+        } catch {
+          open.delete(stream);
+        }
+      }
+    };
+    const live = {
+      down: false,
+      opened: 0,
+      change(change: unknown) {
+        lastId += 1;
+        frame(
+          `event: change\nid: ${lastId}-0\ndata: ${JSON.stringify(change)}\n\n`,
+        );
+      },
+      close() {
+        for (const stream of open) {
+          try {
+            stream.close();
+          } catch {
+            // Already closed by the page.
+          }
+        }
+        open.clear();
+      },
+    };
+    (window as unknown as { __live: typeof live }).__live = live;
+    setInterval(() => frame(': beat\n\n'), 15_000);
+    window.fetch = (input, init) => {
+      const url = new URL(
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url,
+        location.href,
+      );
+      if (live.down || !/\/api\/v1\/events$/.test(url.pathname)) {
+        return send(input, init);
+      }
+      live.opened += 1;
+      const contests = (url.searchParams.get('contests') ?? '')
+        .split(',')
+        .filter(Boolean)
+        .map(Number);
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          open.add(stream);
+          stream.enqueue(
+            encoder.encode(
+              `event: ready\nid: ${lastId}-0\ndata: ${JSON.stringify({
+                reset: true,
+                contests,
+              })}\n\n`,
+            ),
+          );
+          init?.signal?.addEventListener('abort', () => {
+            open.delete(stream);
+            try {
+              stream.error(new DOMException('aborted', 'AbortError'));
+            } catch {
+              // Already closed.
+            }
+          });
+        },
+      });
+      return Promise.resolve(
+        new Response(body, {
+          headers: { 'content-type': 'text/event-stream' },
+        }),
+      );
+    };
+  });
+}
+
+/** Tells every open stream of the page that `change` happened. */
+export async function sendLiveChange(page: Page, change: LiveChange) {
+  await page.evaluate(
+    (c) =>
+      (
+        window as unknown as { __live: { change(c: unknown): void } }
+      ).__live.change(c),
+    change,
+  );
+}
+
+/**
+ * Ends every stream and answers from now on that live updates are off, as
+ * a server with them turned off does: the page polls.
+ */
+export async function takeLiveDown(page: Page) {
+  await page.evaluate(() => {
+    const live = (
+      window as unknown as { __live: { down: boolean; close(): void } }
+    ).__live;
+    live.down = true;
+    live.close();
+  });
+}
+
+/** Counts the page's reads of the API paths `path` matches. */
+export function countReads(page: Page, path: RegExp): () => number {
+  let reads = 0;
+  page.on('request', (request) => {
+    if (request.method() !== 'GET') return;
+    const url = new URL(request.url());
+    if (path.test(url.pathname.replace(/^\/api\/v1/, ''))) reads += 1;
+  });
+  return () => reads;
+}
+
+/**
+ * Waits until the page's stream is open and every view settled on it (a
+ * view that joins a contest late reopens the stream, and reads once).
+ */
+export async function settleLive(page: Page, quietMs = 5_000) {
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { __live: { opened: number } }).__live.opened,
+      ),
+    )
+    .toBeGreaterThan(0);
+  await runClockSettled(page, quietMs, 1_000);
+}
+
+/**
+ * The proof every live view gives: while the stream is live, the view reads
+ * nothing in `quietMs`, then reads again within it once `change` is told.
+ */
+export async function expectReadOnChange(
+  page: Page,
+  reads: () => number,
+  change: LiveChange,
+  quietMs = 5_000,
+) {
+  await settleLive(page, quietMs);
+  const before = reads();
+  await runClockSettled(page, quietMs, 1_000);
+  expect(reads(), 'a live view reads nothing unasked').toBe(before);
+  await sendLiveChange(page, change);
+  await runClockSettled(page, quietMs, 1_000);
+  expect(reads(), 'a change the view hears reads it again').toBe(before + 1);
+}
+
+/**
+ * The fallback every live view keeps: with the stream down, the view reads
+ * again within `withinMs`, at its own pace, without any change told.
+ */
+export async function expectPollsWhileDown(
+  page: Page,
+  reads: () => number,
+  withinMs: number,
+) {
+  await takeLiveDown(page);
+  const before = reads();
+  await runClockSettled(page, withinMs, 1_000);
+  expect(reads(), 'a view whose stream is down still polls').toBeGreaterThan(
+    before,
+  );
+}

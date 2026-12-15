@@ -861,6 +861,8 @@ pub async fn create_contest_submission(
         })
     };
     let model = attempt.settle(inserted.await)?;
+    // The contest's full submission list shows the new row now.
+    state.live.submissions_changed(contest_id);
 
     fire_after_submission_hooks(
         &state,
