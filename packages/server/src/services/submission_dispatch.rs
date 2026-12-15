@@ -190,9 +190,7 @@ async fn dispatch_after_judging_hooks(
 ) {
     // Its author's page reads the result now; what of it the author may see
     // is the read's to decide.
-    if let Some(contest_id) = sub.contest_id {
-        live.submission_changed(contest_id, sub.user_id, sub.id);
-    }
+    live.submission_changed(sub.contest_id, sub.user_id, sub.id);
     let verdict = sub
         .verdict
         .as_ref()

@@ -41,6 +41,7 @@ import {
   type MachineState,
   troubleFirst,
 } from './machines.ts';
+import { useRelayStatus } from './TeamFeeds.tsx';
 
 /** How often the machine list is read: twice a beat. */
 const CAPTURE_POLL_MS = 5_000;
@@ -84,7 +85,11 @@ export function TeamMachines({ contestId }: { contestId: number }) {
               <EnrolCode contestId={contestId} capture={capture} />
               <div className="flex min-w-0 flex-col gap-3">
                 <PauseAll contestId={contestId} paused={capture.paused} />
-                <WallCopies contestId={contestId} thumbs={capture.thumbs} />
+                <WallCopies
+                  contestId={contestId}
+                  thumbs={capture.thumbs}
+                  started={capture.started}
+                />
                 <InstallAgent />
               </div>
             </div>
@@ -359,14 +364,29 @@ function PauseAll({
 }
 
 /** Whether machines send the small copies the console's feed wall plays. */
+/**
+ * The small copies' switch. A change restarts every machine's capture, so
+ * each feed drops for a moment, the one on air included: once the contest
+ * has started or a team feed is being watched, it asks first.
+ */
 function WallCopies({
   contestId,
   thumbs,
+  started,
 }: {
   contestId: number;
   thumbs: boolean;
+  /** The contest has started. */
+  started: boolean;
 }) {
   const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const relayState = useQueryState(useRelayStatus(contestId));
+  const watched =
+    relayState.status === 'data' &&
+    relayState.data.teams.some(
+      (team) => team.cam.readers > 0 || team.screen.readers > 0,
+    );
   const errorMessage = useErrorMessage();
   const studio = useStudioApi(contestId);
   const setCapture = useSetCapture(contestId);
@@ -384,7 +404,18 @@ function WallCopies({
           id={id}
           checked={thumbs}
           disabled={change.isPending}
-          onCheckedChange={(on) => change.mutate(on)}
+          onCheckedChange={(on) =>
+            started || watched
+              ? confirm({
+                  title: t('studio.setup.machines.thumbsConfirmTitle'),
+                  description: t('studio.setup.machines.thumbsConfirmBody'),
+                  confirmLabel: on
+                    ? t('studio.setup.machines.thumbsConfirmOn')
+                    : t('studio.setup.machines.thumbsConfirmOff'),
+                  onConfirm: () => change.mutate(on),
+                })
+              : change.mutate(on)
+          }
           data-testid="capture-thumbs"
         />
         <Label htmlFor={id} className="text-sm font-semibold">
@@ -394,8 +425,10 @@ function WallCopies({
       <p className="text-xs text-muted-foreground">
         {thumbs
           ? t('studio.setup.machines.thumbsOn')
-          : t('studio.setup.machines.thumbsOff')}
+          : t('studio.setup.machines.thumbsOff')}{' '}
+        {t('studio.setup.machines.thumbsRestart')}
       </p>
+      {confirmDialog}
     </div>
   );
 }

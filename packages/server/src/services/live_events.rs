@@ -1,11 +1,11 @@
-//! Live updates: one stream per contest page that says when what the page
-//! shows has changed, so the page reads it again then instead of polling.
+//! Live updates: one stream per page that says when what the page shows has
+//! changed, so the page reads it again then instead of polling.
 //!
 //! # What an event is
 //!
 //! A [`LiveEvent`] names a topic (`clarifications`, `contest`, `submission`,
-//! or a plugin's own as `<plugin_id>.<name>`), the contest it happened in and
-//! who may hear of it ([`Audience`]). It carries no content: a page that
+//! or a plugin's own as `<plugin_id>.<name>`), where it happened (a contest,
+//! or the site outside any contest) and who may hear of it ([`Audience`]). It carries no content: a page that
 //! hears it reads the change through the same route, with the same
 //! visibility, as its poll would. So an event can never show a viewer
 //! anything the read would not, a frozen board included; at most it tells
@@ -91,21 +91,26 @@ pub mod topics {
     pub const CLARIFICATIONS: &str = "clarifications";
     /// The contest itself or its problem list.
     pub const CONTEST: &str = "contest";
-    /// A viewer's own submission's result (`subject` is its id).
+    /// A viewer's own submission's result (`subject` is its id), in its
+    /// contest or, outside any contest, on the site.
     pub const SUBMISSION: &str = "submission";
 }
 
-/// Who may hear of an event. Every audience is inside the event's contest:
-/// a stream is opened for one contest, by a viewer that contest admits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Who may hear of an event, inside the event's scope: a contest's event
+/// reaches only streams that joined that contest, by viewers it admits, and
+/// a site event only streams of a signed-in viewer.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Audience {
-    /// Everyone the contest admits.
+    /// Everyone the scope admits: a contest's viewers, or for a site event
+    /// every signed-in viewer.
     Contest,
     /// Contest staff only (`permissions::is_staff`).
     Staff,
     /// One user.
     User { user_id: i32 },
+    /// Viewers whose token holds `permission`. A broadcast key holds none.
+    Permission { permission: String },
 }
 
 impl From<LiveAudience> for Audience {
@@ -114,6 +119,7 @@ impl From<LiveAudience> for Audience {
             LiveAudience::Contest => Self::Contest,
             LiveAudience::Staff => Self::Staff,
             LiveAudience::User { user_id } => Self::User { user_id },
+            LiveAudience::Permission { permission } => Self::Permission { permission },
         }
     }
 }
@@ -122,7 +128,9 @@ impl From<LiveAudience> for Audience {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LiveEvent {
     pub topic: String,
-    pub contest_id: i32,
+    /// The contest it happened in, or `None` for the site outside any
+    /// contest (an admin list, a submission outside a contest).
+    pub contest_id: Option<i32>,
     pub audience: Audience,
     /// An id the audience can already read (a viewer's own submission).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,23 +138,35 @@ pub struct LiveEvent {
 }
 
 /// What one stream's viewer may hear.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct Listener {
-    pub contest_id: i32,
+    /// The contests the stream joined, each one the viewer may read.
+    pub contests: Vec<i32>,
+    /// Whether the stream hears site events: only a signed-in viewer's.
+    pub site: bool,
     /// The viewer; `None` for a broadcast key, which is no user and hears
     /// only what the whole contest hears.
     pub user_id: Option<i32>,
     pub staff: bool,
+    /// The permissions the viewer's token holds; none for a broadcast key.
+    pub permissions: Vec<String>,
 }
 
 impl Listener {
     /// Whether this viewer may hear of `event`.
     pub fn hears(&self, event: &LiveEvent) -> bool {
-        event.contest_id == self.contest_id
-            && match event.audience {
+        let in_scope = match event.contest_id {
+            Some(contest_id) => self.contests.contains(&contest_id),
+            None => self.site,
+        };
+        in_scope
+            && match &event.audience {
                 Audience::Contest => true,
                 Audience::Staff => self.staff,
-                Audience::User { user_id } => self.user_id == Some(user_id),
+                Audience::User { user_id } => self.user_id == Some(*user_id),
+                Audience::Permission { permission } => {
+                    self.permissions.iter().any(|held| held == permission)
+                }
             }
     }
 }
@@ -449,7 +469,7 @@ impl LiveEvents {
         for audience in audiences {
             self.publish(LiveEvent {
                 topic: topics::CLARIFICATIONS.into(),
-                contest_id,
+                contest_id: Some(contest_id),
                 audience,
                 subject: None,
             });
@@ -460,14 +480,15 @@ impl LiveEvents {
     pub fn contest_changed(&self, contest_id: i32) {
         self.publish(LiveEvent {
             topic: topics::CONTEST.into(),
-            contest_id,
+            contest_id: Some(contest_id),
             audience: Audience::Contest,
             subject: None,
         });
     }
 
-    /// Tell a submission's author that its result changed.
-    pub fn submission_changed(&self, contest_id: i32, user_id: i32, submission_id: i32) {
+    /// Tell a submission's author that its result changed: in its contest,
+    /// or on the site for one outside any contest.
+    pub fn submission_changed(&self, contest_id: Option<i32>, user_id: i32, submission_id: i32) {
         self.publish(LiveEvent {
             topic: topics::SUBMISSION.into(),
             contest_id,
@@ -826,7 +847,7 @@ mod tests {
     fn event(audience: Audience) -> LiveEvent {
         LiveEvent {
             topic: "clarifications".into(),
-            contest_id: 7,
+            contest_id: Some(7),
             audience,
             subject: None,
         }
@@ -835,19 +856,19 @@ mod tests {
     #[test]
     fn a_viewer_hears_only_its_contest_and_its_audience() {
         let contestant = Listener {
-            contest_id: 7,
+            contests: vec![7],
             user_id: Some(3),
-            staff: false,
+            ..Listener::default()
         };
         let staff = Listener {
             staff: true,
             user_id: Some(9),
-            ..contestant
+            ..contestant.clone()
         };
         // A broadcast key: no user, not staff.
         let broadcast = Listener {
             user_id: None,
-            ..contestant
+            ..contestant.clone()
         };
         assert!(broadcast.hears(&event(Audience::Contest)));
         assert!(!broadcast.hears(&event(Audience::Staff)));
@@ -861,10 +882,61 @@ mod tests {
         // names staff.
         assert!(!staff.hears(&event(Audience::User { user_id: 3 })));
         let elsewhere = LiveEvent {
-            contest_id: 8,
+            contest_id: Some(8),
             ..event(Audience::Contest)
         };
         assert!(!contestant.hears(&elsewhere));
+        // A stream that did not join the site hears no site event.
+        let site = |audience| LiveEvent {
+            contest_id: None,
+            ..event(audience)
+        };
+        assert!(!contestant.hears(&site(Audience::Contest)));
+        assert!(!broadcast.hears(&site(Audience::Contest)));
+    }
+
+    #[test]
+    fn a_site_event_reaches_only_the_viewers_its_audience_names() {
+        let site = |audience| LiveEvent {
+            topic: "dlq".into(),
+            contest_id: None,
+            audience,
+            subject: None,
+        };
+        let admins = || Audience::Permission {
+            permission: "system:admin".into(),
+        };
+        let admin = Listener {
+            site: true,
+            user_id: Some(1),
+            permissions: vec!["system:admin".into()],
+            ..Listener::default()
+        };
+        let contestant = Listener {
+            site: true,
+            contests: vec![7],
+            user_id: Some(3),
+            permissions: vec!["submission:submit".into()],
+            ..Listener::default()
+        };
+        assert!(admin.hears(&site(admins())));
+        assert!(!contestant.hears(&site(admins())));
+        assert!(contestant.hears(&site(Audience::User { user_id: 3 })));
+        assert!(!admin.hears(&site(Audience::User { user_id: 3 })));
+        assert!(admin.hears(&site(Audience::Contest)));
+        // A permission names who hears in a contest too, never beyond it.
+        let in_contest = |contest_id| LiveEvent {
+            contest_id: Some(contest_id),
+            ..site(admins())
+        };
+        assert!(!admin.hears(&in_contest(7)));
+        assert!(!contestant.hears(&in_contest(7)));
+        let joined = Listener {
+            contests: vec![7],
+            ..admin.clone()
+        };
+        assert!(joined.hears(&in_contest(7)));
+        assert!(!joined.hears(&in_contest(8)));
     }
 
     #[test]
