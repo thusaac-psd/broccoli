@@ -1,6 +1,6 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   PageLayout,
@@ -78,14 +78,17 @@ function SimilarityContent({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const location = useLocation();
   const api = useSimilarityApi(contestId);
-  const query = useQuery({
+  const query = useLiveQuery<Overview>({
     queryKey: keys.overview(contestId),
     queryFn: () => api.overview(),
-    refetchInterval: pollInterval<Overview>((data) =>
+    pace: (data) =>
       data?.problems.some((p) => p.pending || comparingReferences(p))
         ? RUNNING_POLL_MS
         : false,
-    ),
+    // Only staff watch it, and only while a comparison runs.
+    live: {
+      pollOnly: 'a comparison advances in timer steps, which no event tells',
+    },
   });
 
   // Each problem publishes pairs and matches independently. Refresh the

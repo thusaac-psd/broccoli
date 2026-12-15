@@ -1,6 +1,6 @@
 import { usePluginApi } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
+import { keepPreviousData } from '@tanstack/react-query';
 
 import type { ContestInfoResponse } from './types';
 
@@ -22,7 +22,7 @@ export function useCodelinkQuery<T extends ContestInfoResponse>(
   params = '',
 ) {
   const api = usePluginApi('codelink-qualifier');
-  return useQuery({
+  return useLiveQuery<T>({
     queryKey: [`codelink-qualifier-${endpoint}`, contestId, params],
     enabled: !!contestId,
     queryFn: () => api.get<T>(codelinkPath(contestId!, endpoint, params)),
@@ -30,9 +30,13 @@ export function useCodelinkQuery<T extends ContestInfoResponse>(
     placeholderData: keepPreviousData,
     // Polling starts after the server supplies this contest's interval. Zero
     // disables it. Continuing across phase changes includes queued judgements.
-    refetchInterval: pollInterval<T>((data) => {
+    pace: (data) => {
       const seconds = data?.scoreboard_refresh_seconds;
       return autoRefresh && seconds ? seconds * 1000 : false;
-    }),
+    },
+    live: {
+      pollOnly:
+        'the organizer sets how often the board refreshes (scoreboard_refresh_seconds)',
+    },
   });
 }

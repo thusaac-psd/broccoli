@@ -1,20 +1,11 @@
 import { expect, type Page, test } from '@playwright/test';
 
+import { cursorPage, runClockSettled, submission } from './api';
 import {
-  cursorPage,
-  mockApi,
-  NOW,
-  runClockSettled,
-  submission,
-  type Viewer,
-} from './api';
-import {
-  countReads,
-  expectPollsWhileDown,
-  expectReadOnChange,
-  type LiveChange,
+  type LiveView,
+  liveViewChecks,
+  openLiveView,
   sendLiveChange,
-  serveLiveStream,
   settleLive,
 } from './live';
 
@@ -28,19 +19,6 @@ const judging = {
   status: 'Running',
   verdict: null,
 };
-
-interface LiveView {
-  name: string;
-  viewer: Viewer;
-  path: string;
-  /** The API path the view reads, without `/api/v1`. */
-  reads: RegExp;
-  change: LiveChange;
-  /** How long its own poll may take while the stream is down. */
-  pollsWithinMs: number;
-  /** Serves what keeps the view polling, after the mock. */
-  pending?: (page: Page) => Promise<void>;
-}
 
 const VIEWS: LiveView[] = [
   {
@@ -132,35 +110,13 @@ async function servePendingList(page: Page) {
   );
 }
 
-async function open(page: Page, view: LiveView, pending: boolean) {
-  await page.clock.install({ time: NOW });
-  await serveLiveStream(page);
-  await mockApi(page, view.viewer);
-  if (pending) await view.pending?.(page);
-  const reads = countReads(page, view.reads);
-  await page.goto(view.path);
-  return reads;
-}
-
-for (const view of VIEWS) {
-  test(`${view.name} reads again when the stream tells of a change`, async ({
-    page,
-  }) => {
-    const reads = await open(page, view, false);
-    await expectReadOnChange(page, reads, view.change);
-  });
-
-  test(`${view.name} still polls once the stream is down`, async ({ page }) => {
-    const reads = await open(page, view, true);
-    await expectPollsWhileDown(page, reads, view.pollsWithinMs);
-  });
-}
+liveViewChecks(VIEWS);
 
 test('a submission reads nothing when another submission of its viewer is judged', async ({
   page,
 }) => {
   const view = VIEWS.find((v) => v.path === '/submissions/1')!;
-  const reads = await open(page, view, false);
+  const reads = await openLiveView(page, view, false);
   await settleLive(page);
   const before = reads();
   await sendLiveChange(page, { topic: 'submission', contest: 1, subject: 2 });

@@ -1,6 +1,7 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
+import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import { useProblemPresentation } from '@broccoli/web-sdk/problem';
 import { useQuery } from '@tanstack/react-query';
 
@@ -75,7 +76,10 @@ export function usePlayerSubmissions(
 ) {
   const apiClient = useApiClient();
   const { user } = useAuth();
-  return useQuery({
+  // A viewer who reads every submission hears each new row and result;
+  // another hears only their own, so their poll keeps its pace.
+  const allHeard = !!user?.permissions.includes(SUBMISSION_VIEW_ALL);
+  return useLiveQuery({
     queryKey: [
       'codelink-bracket-submissions',
       contestId,
@@ -83,7 +87,14 @@ export function usePlayerSubmissions(
       viewerCacheKey(user),
     ],
     enabled,
-    refetchInterval: pollInterval(5_000),
+    pace: 5_000,
+    live: {
+      channel: contestChannel(contestId),
+      topics: allHeard ? ['submission', 'submissions'] : 'submission',
+      spreadMs: 0,
+      minIntervalMs: 5_000,
+      livePace: allHeard ? undefined : null,
+    },
     queryFn: async () => {
       const { data, error } = await apiClient.GET(
         '/contests/{id}/submissions',

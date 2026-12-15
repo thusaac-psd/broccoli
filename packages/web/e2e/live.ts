@@ -1,6 +1,12 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
-import { runClockSettled } from './api';
+import {
+  mockApi,
+  type MockOptions,
+  NOW,
+  runClockSettled,
+  type Viewer,
+} from './api';
 
 /** A change the stream tells: what `change` carries. */
 export interface LiveChange {
@@ -126,13 +132,22 @@ export async function takeLiveDown(page: Page) {
   });
 }
 
-/** Counts the page's reads of the API paths `path` matches. */
-export function countReads(page: Page, path: RegExp): () => number {
+/**
+ * Counts the page's reads of the API paths `path` matches, and of those
+ * only the ones whose query `search` matches.
+ */
+export function countReads(
+  page: Page,
+  path: RegExp,
+  search?: RegExp,
+): () => number {
   let reads = 0;
   page.on('request', (request) => {
     if (request.method() !== 'GET') return;
     const url = new URL(request.url());
-    if (path.test(url.pathname.replace(/^\/api\/v1/, ''))) reads += 1;
+    if (!path.test(url.pathname.replace(/^\/api\/v1/, ''))) return;
+    if (search && !search.test(url.search)) return;
+    reads += 1;
   });
   return () => reads;
 }
@@ -187,4 +202,76 @@ export async function expectPollsWhileDown(
   expect(reads(), 'a view whose stream is down still polls').toBeGreaterThan(
     before,
   );
+}
+
+/** A view that reads changing data live, as its checks open it. */
+export interface LiveView {
+  name: string;
+  viewer: Viewer;
+  path: string;
+  /** What the mock serves besides the core: plugins, a contest type. */
+  served?: Pick<MockOptions, 'plugins' | 'contestType' | 'pluginRoutes'>;
+  /** The API path the view reads, without `/api/v1`. */
+  reads: RegExp;
+  /** Of those reads, the ones whose query this matches (all by default). */
+  readsQuery?: RegExp;
+  /** Brings the view up once the page loads, such as by opening a dialog. */
+  show?: (page: Page) => Promise<void>;
+  /** How long it stays quiet, and how soon it reads a change (5 s). */
+  quietMs?: number;
+  change: LiveChange;
+  /** How long its own poll may take while the stream is down. */
+  pollsWithinMs: number;
+  /** Serves what keeps the view polling, after the mock. */
+  pending?: (page: Page) => Promise<void>;
+  /**
+   * What the page's `Math.random` answers, for a view whose reads are
+   * spread over a whole poll (a board): 0 reads at once.
+   */
+  random?: number;
+}
+
+/** Opens `view` on a page with the live stream served, counting its reads. */
+export async function openLiveView(
+  page: Page,
+  view: LiveView,
+  pending: boolean,
+) {
+  await page.clock.install({ time: NOW });
+  await serveLiveStream(page);
+  await mockApi(page, view.viewer, view.served);
+  // After the mock, which seeds the page's `Math.random` itself.
+  if (view.random !== undefined) {
+    await page.addInitScript((value) => {
+      Math.random = () => value;
+    }, view.random);
+  }
+  if (pending) await view.pending?.(page);
+  const reads = countReads(page, view.reads, view.readsQuery);
+  await page.goto(view.path);
+  await view.show?.(page);
+  return reads;
+}
+
+/**
+ * The two checks every live view passes: it reads again when the stream
+ * tells it its topic changed (and not before), and it still polls at its own
+ * pace once the stream is down.
+ */
+export function liveViewChecks(views: readonly LiveView[]) {
+  for (const view of views) {
+    test(`${view.name} reads again when the stream tells of a change`, async ({
+      page,
+    }) => {
+      const reads = await openLiveView(page, view, false);
+      await expectReadOnChange(page, reads, view.change, view.quietMs);
+    });
+
+    test(`${view.name} still polls once the stream is down`, async ({
+      page,
+    }) => {
+      const reads = await openLiveView(page, view, true);
+      await expectPollsWhileDown(page, reads, view.pollsWithinMs);
+    });
+  }
 }

@@ -1,4 +1,5 @@
 import { useApiClient, usePluginApi } from '@broccoli/web-sdk/api';
+import { contestChannel } from '@broccoli/web-sdk/live';
 import { useMemo } from 'react';
 
 import type {
@@ -51,6 +52,21 @@ export const balloonKeys = {
   ],
   summary: (contestId: number) => [...balloonKeys.all(contestId), 'summary'],
 };
+
+/** How often the board polls while it hears nothing. */
+export const BOARD_POLL_MS = 4_000;
+
+/**
+ * Where the balloons' views hear that they moved (`balloons.board`, told to
+ * runners after each result and each move): every view of the contest reads
+ * again, no more often than the board polls, through one subscription.
+ */
+export const balloonsLive = (contestId: number | undefined) => ({
+  channel: contestId === undefined ? null : contestChannel(contestId),
+  topics: 'balloons.board',
+  invalidates: balloonKeys.all(contestId ?? 0),
+  minIntervalMs: BOARD_POLL_MS,
+});
 
 /** Rows a list page holds. */
 export const PER_PAGE = 20;

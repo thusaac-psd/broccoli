@@ -4,12 +4,9 @@ import {
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import {
-  pollInterval,
-  unsettledMessageKey,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { unsettledMessageKey, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   CONTEST_MANAGE,
   isStaff,
@@ -31,7 +28,7 @@ import {
   Timestamp,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -119,7 +116,7 @@ function MatchDetail({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const query = useQuery({
+  const query = useLiveQuery<MatchView>({
     queryKey: [
       'codelink-bracket-match',
       contestId,
@@ -127,9 +124,11 @@ function MatchDetail({
       viewerCacheKey(auth.user),
     ],
     queryFn: () => api.getMatch(contestId, matchId),
-    refetchInterval: pollInterval<MatchView>((match) =>
-      match?.state === 'decided' ? false : 3_000,
-    ),
+    pace: (match) => (match?.state === 'decided' ? false : 3_000),
+    live: {
+      pollOnly:
+        'a match moves with its own clock (ordering deadline, game time), which no event tells',
+    },
   });
   const state = useQueryState(query);
   const match = query.data;

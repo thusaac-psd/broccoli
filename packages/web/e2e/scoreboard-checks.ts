@@ -10,6 +10,7 @@ import {
   test,
 } from './api';
 import { listedPage } from './listed';
+import { liveViewChecks } from './live';
 
 const UNAVAILABLE = {
   status: 503,
@@ -62,6 +63,20 @@ export function scoreboardChecks({
   live,
   exported,
 }: ScoreboardPlugin) {
+  // A board hears `<plugin>.board` after each result; its reads are spread
+  // over a whole board poll, drawn here at once.
+  liveViewChecks([
+    {
+      name: `the ${plugin} board`,
+      viewer: 'contestant',
+      path: '/contests/1/rankings',
+      served: { plugins: [plugin], contestType: plugin },
+      reads: live[1],
+      change: { topic: `${plugin}.board`, contest: 1 },
+      pollsWithinMs: 40_000,
+      random: 0,
+    },
+  ]);
   test('the scoreboard exports as CSV the table it publishes', async ({
     page,
   }) => {

@@ -8,22 +8,17 @@ import {
   useScoreboardExport,
   useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import {
   formatDateTime,
   formatRelativeSeconds,
   readsAsNow,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { contestChannel, useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Button, Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -271,34 +266,19 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   const [now, setNow] = useState(Date.now());
 
   const paging = useScoreboardPaging();
-  const queryClient = useQueryClient();
   // Hears that the board changed after a result, and reads the page it
   // shows then: at most once per the seat's board pace, after the server's
   // shared copy of the board has turned over, and at a moment spread over a
   // whole pace, so the seats of a busy contest read the board as evenly as
-  // their polls would, never all at once. While it hears, the poll is only a safety
-  // net (`liveBoardPace`).
-  const heard = useLiveTopic(
-    autoRefresh ? contestChannel(contestId) : null,
-    'icpc.board',
-    () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['icpc-standings', contestId],
-      });
-    },
-    {
-      spreadMs: SEAT_PACE.liveBoardPollMs,
-      minIntervalMs: SEAT_PACE.liveBoardPollMs,
-      minDelayMs: SHARED_BOARD_TURNOVER_MS,
-    },
-  );
-  const query = useQuery<StandingsResponse>({
+  // their polls would, never all at once. While it hears, the poll is only a
+  // safety net (`liveBoardPace`, told whether the channel is live).
+  const query = useLiveQuery<StandingsResponse>({
     queryKey: ['icpc-standings', contestId, paging.params],
     enabled: contestId !== undefined,
     queryFn: () => api.getStandings(contestId!, paging.params),
     placeholderData: keepPreviousData,
     retry: 2,
-    refetchInterval: pollInterval<StandingsResponse>((d) => {
+    pace: (d, heard) => {
       // A board refreshes while the server says it may still change
       // (`live`: the contest runs, a submission is still being judged, or a
       // frozen board awaits its reveal, so the reveal reaches viewers who
@@ -306,7 +286,16 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
       // phase does (`contestPollPace`).
       if (!autoRefresh || d === undefined) return false;
       return liveBoardPace(contest, d.live, serverNow(), SEAT_PACE, heard);
-    }),
+    },
+    live: {
+      channel: autoRefresh ? contestChannel(contestId) : null,
+      topics: 'icpc.board',
+      invalidates: ['icpc-standings', contestId],
+      spreadMs: SEAT_PACE.liveBoardPollMs,
+      minIntervalMs: SEAT_PACE.liveBoardPollMs,
+      minDelayMs: SHARED_BOARD_TURNOVER_MS,
+      livePace: null,
+    },
   });
   const { data: standings, dataUpdatedAt, refetch } = query;
   // The page exports the whole board, fetched when asked, with the values

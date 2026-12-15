@@ -4,12 +4,9 @@ import {
   useServerNow,
   useServerTimeReached,
 } from '@broccoli/web-sdk/api';
-import {
-  pollInterval,
-  unsettledMessageKey,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { unsettledMessageKey, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { announceSubmissionVisibilityChange } from '@broccoli/web-sdk/submission';
 import {
   Button,
@@ -17,7 +14,7 @@ import {
   RefreshFailedNotice,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useIoiApi } from './hooks/useIoiApi';
@@ -66,7 +63,7 @@ export function TokenPanel({
   const tokenMode = contestInfo?.token_mode;
   const showTokens = tokenMode !== undefined && tokenMode !== 'none';
 
-  const tokenQuery = useQuery({
+  const tokenQuery = useLiveQuery({
     queryKey: ioiKeys.tokenStatus(cId),
     enabled: !!cId && showTokens,
     queryFn: async (): Promise<TokenStatusResponse | null> => {
@@ -83,7 +80,8 @@ export function TokenPanel({
         throw error;
       }
     },
-    refetchInterval: pollInterval(60000),
+    pace: 60_000,
+    live: { pollOnly: 'tokens regenerate with time, which no event tells' },
   });
   const tokenStatus = tokenQuery.data;
   const infoState = useQueryState(infoQuery);

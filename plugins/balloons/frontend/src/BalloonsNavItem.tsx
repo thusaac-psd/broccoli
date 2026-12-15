@@ -1,13 +1,13 @@
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import { SidebarNavItem } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { Balloon } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 
-import { balloonKeys, useBalloonsApi } from './lib/api';
+import { balloonKeys, balloonsLive, useBalloonsApi } from './lib/api';
 import { balloonsPath } from './lib/contest-route';
 
 /** How often the sidebar counts waiting balloons. */
@@ -30,11 +30,14 @@ export function BalloonsNavItem({ contestId }: Props) {
   const { user } = useAuth();
   const isManager = user?.permissions?.includes(CONTEST_MANAGE) ?? false;
   const api = useBalloonsApi(contestId ?? 0);
-  const summary = useQuery({
+  const summary = useLiveQuery({
     queryKey: balloonKeys.summary(contestId ?? 0),
     queryFn: () => api.summary(),
     enabled: contestId !== undefined,
-    refetchInterval: pollInterval(SUMMARY_POLL_MS),
+    pace: SUMMARY_POLL_MS,
+    // Balloons held for the end join the queue when the contest ends, which
+    // no event tells: the count keeps its pace.
+    live: { ...balloonsLive(contestId), livePace: null },
   });
 
   // A summary that failed to load hides the badge, never the organizer's way

@@ -31,7 +31,7 @@ sidebar_position: 8
 | `contest` | 比赛或其题目列表被修改，或比赛暂停、恢复 | 整场比赛 |
 | `submission` | 某个提交出结果（`subject` 为提交 ID），在其比赛中，比赛外的提交则在站点上 | 提交者 |
 | `submissions` | 比赛中有新提交或某个提交出结果 | 持有 `submission:view_all` 权限的查看者 |
-| `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时） | 由插件指定 |
+| `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时；气球面板在每次出结果和跑腿员操作后，发给持有 `contest:assist` 的人；打印任务状态变化时，发给提交者） | 由插件指定 |
 
 受众可以是范围内的所有人（`Contest`：比赛的查看者；站点事件则为所有已登录的查看者）、比赛工作人员、单个用户，或令牌持有某项权限的查看者（`Permission`）。广播密钥不是用户，也不持有任何权限。
 

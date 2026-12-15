@@ -8,7 +8,14 @@ zh-CN = "i18n/zh-CN.toml"
 
 [server]
 entry = "balloons_plugin.wasm"
-permissions = ["logger", "sql", "config:read"]
+permissions = ["logger", "sql", "config:read", "live"]
+
+# Tells the contest's runners after each result that the balloons may have
+# moved, so their views read the board now instead of on their next poll.
+[[server.hooks]]
+topic = "after_judging"
+function = "announce_result"
+mode = "notify"
 
 # Every route is for the people running the venue. A runner holds
 # `contest:assist`, which shows who solved what but no submission; colors are

@@ -23,6 +23,13 @@ mod entry {
         Ok("ok".into())
     }
 
+    /// Tells the contest's runners, after each result, that the balloons
+    /// may have moved (`balloons.board`).
+    #[plugin_fn]
+    pub fn announce_result(input: String) -> FnResult<String> {
+        Ok(handlers::announce_result(&Host::new(), &input)?)
+    }
+
     macro_rules! http_entry {
         ($name:ident => $handler:path) => {
             #[plugin_fn]

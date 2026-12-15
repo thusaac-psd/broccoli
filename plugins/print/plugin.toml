@@ -8,7 +8,7 @@ zh-CN = "i18n/zh-CN.toml"
 
 [server]
 entry = "print_plugin.wasm"
-permissions = ["logger", "sql", "config:read"]
+permissions = ["logger", "sql", "config:read", "live"]
 
 # Prints a submission's own source, so its SQL reads submission.files.
 [server.sql]
