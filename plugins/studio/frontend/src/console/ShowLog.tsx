@@ -1,7 +1,6 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { QueryView, Timestamp } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 
 import { useStudioApi } from './api.ts';
 import { useNoteText } from './AutoCut.tsx';
@@ -22,10 +21,18 @@ export function ShowLog({
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
   const noteText = useNoteText();
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: ['studio', String(contestId), 'log', String(version)],
     queryFn: () => studio.log(LOG_LIMIT),
-    refetchInterval: pollInterval(LOG_POLL_MS),
+    pace: LOG_POLL_MS,
+    // Every move the log lists is announced as it is made, on air or in
+    // preview, by this console or another.
+    live: {
+      channel: contestChannel(contestId),
+      topics: ['studio.show', 'studio.preview'],
+      invalidates: ['studio', String(contestId), 'log'],
+      spreadMs: 0,
+    },
     placeholderData: (previous) => previous,
   });
   return (

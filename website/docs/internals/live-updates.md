@@ -53,7 +53,7 @@ audience, and nothing else:
 | `ops.issues` | a contestant reports an issue, or one is resolved, on the site | viewers holding `system:view` |
 | `plugins` | a plugin is enabled, disabled, uploaded, removed or reloaded, or a server's report of what it loaded changes, on the site | viewers holding `plugin:manage` |
 | `registries` | a server's report of what it loaded changes, so what it can judge may have, on the site | every signed-in viewer |
-| `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal; the balloon board after every result and runner's move, to `contest:assist`; a print job sent or moved, to its author and on the site to `contest:assist`) | as the plugin says |
+| `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal; the balloon board after every result and runner's move, to `contest:assist`; a print job sent or moved, to its author and on the site to `contest:assist`; the studio's show, preview, notes, feeds, slates and kit to the contest, and its recording setting to staff) | as the plugin says |
 
 An audience is everyone the scope admits (`Contest`: a contest's viewers, or
 every signed-in viewer for a site event), contest staff, one user, or the
@@ -149,7 +149,8 @@ change at once, and on the others within about 10 seconds.
 `@broccoli/web-sdk/live` holds the tab's one `LiveConnection`. Views read
 through `useLiveQuery`, which pairs a TanStack query with the topics that
 change it, and a guard (`eslint-rules/no-direct-poll.test.ts`) keeps any view
-from setting `refetchInterval` or calling `pollInterval` itself. Views that
+from setting `refetchInterval` or calling `pollInterval` itself, with no
+exceptions. Views that
 mount together are joined in one reconnect. Each channel reports its state
 (`useLiveStatus`): live, or polling because it is connecting, reconnecting,
 down, buffered, off, refused or hidden. `LiveIndicator` shows it.
@@ -158,4 +159,5 @@ A server-paged table (`DataTable`, `useServerTable`) reads through
 `useLiveQuery` too, with its `poll` prop. Views whose data moves with time
 rather than with events say so with `pollOnly` and the reason: the
 operations page's overview and alerts, queue, workers, log tail and broadcast
-sources, the queues table and running exports.
+sources, the queues table and running exports; in the studio, overlay
+sources, capture machines, the relay's report and broadcast keys' last use.

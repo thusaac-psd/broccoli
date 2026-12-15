@@ -1,7 +1,8 @@
 import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useSidebarState } from '@broccoli/web-sdk/sidebar';
 import {
   Button,
@@ -517,10 +518,16 @@ function Desk({
 
   // The contest's slates: what the composer picks from, and whether the
   // slate on air has a later save.
-  const slatesQuery = useQuery({
+  const slatesQuery = useLiveQuery({
     queryKey: ['studio', String(contestId), 'slates'],
     queryFn: studio.slates,
-    refetchInterval: pollInterval(SLATES_POLL_MS),
+    pace: SLATES_POLL_MS,
+    // Every save of a slate is announced, so a later save shows at once.
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'studio.slates',
+      spreadMs: 0,
+    },
   });
   const slatesState = useQueryState(slatesQuery);
   const slateList =
@@ -548,10 +555,14 @@ function Desk({
     ? { ...preview, version: previewLatest.version }
     : preview;
 
-  const sourcesQuery = useQuery({
+  const sourcesQuery = useLiveQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
-    refetchInterval: pollInterval(SOURCES_POLL_MS),
+    pace: SOURCES_POLL_MS,
+    live: {
+      pollOnly:
+        "a source's state follows its overlay's heartbeats, which no event names",
+    },
   });
   const sourcesState = useQueryState(sourcesQuery);
   const sinceMs = show?.changed_at_ms ?? null;
