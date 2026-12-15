@@ -326,7 +326,9 @@ pub async fn get_broadcast_asset(
         (Some(pass), _) => {
             pass.contest_id == contest_id
                 && match pass.scope {
-                    BroadcastScope::Overlay | BroadcastScope::Desk => true,
+                    BroadcastScope::Overlay | BroadcastScope::Desk | BroadcastScope::Display => {
+                        true
+                    }
                     BroadcastScope::Relay => false,
                 }
         }

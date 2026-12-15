@@ -83,7 +83,9 @@ pub struct RouteContest {
 /// material (notes for the people presenting it), which an overlay key,
 /// whose address sits in every on-air source, never reads; and may take a
 /// relay key, held by the machine that serves the broadcast's media, for
-/// what only that machine does.
+/// what only that machine does. A display key is held by a screen in
+/// public view, where anyone in the room reads it: a route shows it what it
+/// shows an overlay key at most, and may show it less.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
@@ -100,6 +102,9 @@ pub enum BroadcastScope {
     Desk,
     /// The machine that serves the broadcast's media to its sources.
     Relay,
+    /// A screen in public view: a projector in the hall, a lobby TV, a
+    /// contestant's own machine.
+    Display,
 }
 
 impl BroadcastScope {
@@ -108,6 +113,7 @@ impl BroadcastScope {
             Self::Overlay => "overlay",
             Self::Desk => "desk",
             Self::Relay => "relay",
+            Self::Display => "display",
         }
     }
 }
@@ -118,7 +124,7 @@ impl std::fmt::Display for BroadcastScope {
     }
 }
 
-/// A scope name that is not `overlay`, `desk` or `relay`.
+/// A scope name that is not `overlay`, `desk`, `relay` or `display`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownBroadcastScope(pub String);
 
@@ -138,6 +144,7 @@ impl std::str::FromStr for BroadcastScope {
             "overlay" => Ok(Self::Overlay),
             "desk" => Ok(Self::Desk),
             "relay" => Ok(Self::Relay),
+            "display" => Ok(Self::Display),
             _ => Err(UnknownBroadcastScope(s.to_string())),
         }
     }
@@ -153,6 +160,7 @@ mod tests {
             BroadcastScope::Overlay,
             BroadcastScope::Desk,
             BroadcastScope::Relay,
+            BroadcastScope::Display,
         ] {
             assert_eq!(scope.as_str().parse::<BroadcastScope>(), Ok(scope));
             assert_eq!(

@@ -168,6 +168,66 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_update_slate_on_air"
 
+# The venue: its groups and screens for the Screens page, and a screen's
+# own question of what to show. Every change announces `studio.venue`.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/venue"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_venue"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/venue"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_save_venue"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/venue/pair"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_pair_screen"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/venue/screens/{screen_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_update_screen"
+
+[[server.routes]]
+method = "DELETE"
+path = "/api/plugins/studio/contests/{contest_id}/venue/screens/{screen_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_forget_screen"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/venue/screens/{screen_id}/identify"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_identify_screen"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/venue/waiting/clear"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_clear_waiting"
+
+# A venue screen's question of what to show, with no sign-in and no key
+# until it is paired: its secret and the contest ride in the body, never
+# the address. The first ask makes the screen.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/venue/hello"
+handler = "api_screen_hello"
+access = "public"
+
 # The brand kit slates bind to. Read as a slate is (a key or the contest's
 # staff); saving it announces `studio.kit`.
 [[server.routes]]
@@ -419,6 +479,8 @@ McScreen = "McScreen"
 DockScreen = "DockScreen"
 SlateEditor = "SlateEditor"
 RecordingNotice = "RecordingNotice"
+VenueScreen = "VenueScreen"
+VenueScreens = "VenueScreens"
 
 # Atop every contest's pages: what capture sends and what is recorded,
 # for whoever takes part.
@@ -460,6 +522,22 @@ title = "studio.slates.title"
 path = "/screen/contests/:contestId/program"
 component = "ProgramScreen"
 title = "studio.screen.program"
+frame = "none"
+
+# The venue's screens: pairing each by its code, grouping them, what each
+# group or screen shows, and how each stands.
+[[web.routes]]
+path = "/contests/:contestId/studio/screens"
+component = "VenueScreens"
+title = "studio.venue.screensTitle"
+
+# A venue screen: a hall projector, a lobby TV or a team machine in a
+# kiosk browser, opened with no key and no sign-in. It shows a code to pair
+# it by on the Screens page, then what it is assigned.
+[[web.routes]]
+path = "/screen/contests/:contestId/venue"
+component = "VenueScreen"
+title = "studio.venue.title"
 frame = "none"
 
 # The MC's page, on a tablet at the desk: what is on air and next, and a crib

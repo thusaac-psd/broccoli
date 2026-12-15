@@ -47,19 +47,31 @@ pub(crate) fn new_secret(host: &Host) -> Result<String, SdkError> {
 /// A new feed token for contest `contest_id`'s team feeds, valid for
 /// [`READ_TOKEN_SECS`]. Tokens past their time are cleared as it is made.
 pub fn issue_read_token(host: &Host, contest_id: i32) -> Result<String, SdkError> {
+    issue_token(host, contest_id, "read")
+}
+
+/// A new feed token for contest `contest_id`'s webcams only, valid for
+/// [`READ_TOKEN_SECS`]: what a screen in public view is given while teams'
+/// screens may not be shown there.
+pub fn issue_cams_token(host: &Host, contest_id: i32) -> Result<String, SdkError> {
+    issue_token(host, contest_id, "cams")
+}
+
+fn issue_token(host: &Host, contest_id: i32, kind: &str) -> Result<String, SdkError> {
     host.db
         .execute("DELETE FROM studio_feed_token WHERE expires_at < now()")?;
     let token = new_secret(host)?;
     host.db.execute_with_args(
         &format!(
             "INSERT INTO studio_feed_token (token_hash, contest_id, kind, expires_at) \
-             VALUES ({}, $2, 'read', now() + make_interval(secs => $3::double precision))",
+             VALUES ({}, $2, $4, now() + make_interval(secs => $3::double precision))",
             hash_of(1)
         ),
         &[
             Value::from(token.as_str()),
             Value::from(contest_id),
             Value::from(READ_TOKEN_SECS),
+            Value::from(kind),
         ],
     )?;
     Ok(token)
@@ -653,19 +665,21 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
             None => Ok(false),
         };
     }
-    // A read token reads any team live; a playback token one team's
-    // recordings.
-    let (kind, user_id) = if request.action == "playback" {
-        ("playback", Value::from(path.user_id))
+    // A read token reads any team live; a cams token only their webcams;
+    // a playback token one team's recordings.
+    let (kinds, user_id) = if request.action == "playback" {
+        (["playback", "playback"], Value::from(path.user_id))
+    } else if path.kind.starts_with("cam") {
+        (["read", "cams"], Value::Null)
     } else {
-        ("read", Value::Null)
+        (["read", "read"], Value::Null)
     };
     let found: Option<Value> = host.db.query_one_with_args(
         &format!(
             "SELECT true AS ok FROM studio_feed f \
              JOIN studio_feed_token t ON t.contest_id = f.contest_id \
              WHERE f.relay_secret_hash = {} AND f.contest_id = $3 \
-               AND t.token_hash = {} AND t.kind = $4 AND t.expires_at > now() \
+               AND t.token_hash = {} AND t.kind IN ($4, $6) AND t.expires_at > now() \
                AND ($5::integer IS NULL OR t.user_id = $5::integer)",
             hash_of(1),
             hash_of(2)
@@ -674,8 +688,9 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
             Value::from(secret),
             Value::from(token),
             Value::from(path.contest_id),
-            Value::from(kind),
+            Value::from(kinds[0]),
             user_id,
+            Value::from(kinds[1]),
         ],
     )?;
     Ok(found.is_some())

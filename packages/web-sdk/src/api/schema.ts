@@ -1384,7 +1384,7 @@ export interface paths {
     put?: never;
     /**
      * Make a broadcast key
-     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, and take a relay key for what only that machine does. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, and take a relay key for what only that machine does. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
      */
     post: operations['createBroadcastKey'];
     delete?: never;
@@ -4594,10 +4594,12 @@ export interface components {
      *     material (notes for the people presenting it), which an overlay key,
      *     whose address sits in every on-air source, never reads; and may take a
      *     relay key, held by the machine that serves the broadcast's media, for
-     *     what only that machine does.
+     *     what only that machine does. A display key is held by a screen in
+     *     public view, where anyone in the room reads it: a route shows it what it
+     *     shows an overlay key at most, and may show it less.
      * @enum {string}
      */
-    BroadcastScope: 'overlay' | 'desk' | 'relay';
+    BroadcastScope: 'overlay' | 'desk' | 'relay' | 'display';
     /**
      * @description How a source stands by its reports alone. A source that reports on time
      *     with fresh data but follows an older show version than the show's is

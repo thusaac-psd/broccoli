@@ -20,6 +20,8 @@ use crate::show::{self, Move, Shot};
 use crate::slate::{self, Slate};
 use crate::slates::{self, Refused};
 use crate::store::{self, Mover, Stored};
+use crate::venue::{self, Item, Plan};
+use crate::venues;
 
 /// The live topic a move of what is on air announces (take, undo, hold):
 /// pages hear `studio.show`.
@@ -559,9 +561,19 @@ pub fn handle_feed_token(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let (info, _) = broadcast_reader(req)?;
-    let token = relay::issue_read_token(host, info.id)?;
+    // A screen in public view is in contestants' sight: it plays webcams
+    // only, unless the contest has ended and staff let teams' screens on
+    // air while results are hidden.
+    let screens = info.broadcast != Some(BroadcastScope::Display)
+        || (info.phase.has_ended() && feeds::read(host, info.id)?.screens_while_held);
+    let token = if screens {
+        relay::issue_read_token(host, info.id)?
+    } else {
+        relay::issue_cams_token(host, info.id)?
+    };
     ok(serde_json::json!({
         "token": token,
+        "screens": screens,
         "expires_in_secs": relay::READ_TOKEN_SECS,
     }))
 }
@@ -1185,4 +1197,296 @@ pub fn handle_save_kit(
             .info(&format!("Could not announce the kit: {error}"));
     }
     json(&stored)
+}
+
+/// Announced when a venue screen pairs, moves or is forgotten, or the
+/// venue's groups are saved: every venue screen and the Screens page read
+/// again.
+pub const VENUE_TOPIC: &str = "venue";
+
+fn announce_venue(host: &Host, contest_id: i32) {
+    // Venue routes answer venue keys and staff only, so the hint carries
+    // nothing.
+    if let Err(error) = host
+        .live
+        .publish(contest_id, VENUE_TOPIC, LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the venue: {error}"));
+    }
+}
+
+fn invalid_venue(reason: String) -> ApiError {
+    PluginHttpResponse::refuse(400, Refusal::InvalidVenue, reason.clone())
+        .detail("reason", reason)
+        .into()
+}
+
+fn no_such_screen() -> ApiError {
+    PluginHttpResponse::refuse(404, Refusal::NoSuchScreen, "No such screen in this contest").into()
+}
+
+fn screen_id(req: &PluginHttpRequest) -> Result<i64, ApiError> {
+    req.params
+        .get("screen_id")
+        .and_then(|id| id.parse().ok())
+        .ok_or_else(no_such_screen)
+}
+
+/// `group` when the venue has it, or the refusal.
+fn known_group(host: &Host, contest_id: i32, group: &str) -> Result<(), ApiError> {
+    let plan = venues::read(host, contest_id)?.plan;
+    if plan.groups.iter().any(|g| g.id == group) {
+        Ok(())
+    } else {
+        Err(invalid_venue(format!("The venue has no group '{group}'")))
+    }
+}
+
+/// The venue for the Screens page: the groups at their version, and every
+/// screen, paired or waiting with its code.
+pub fn handle_venue(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let stored = venues::read(host, contest_id)?;
+    let screens = venues::screens(host, contest_id)?;
+    ok(serde_json::json!({
+        "version": stored.version,
+        "plan": stored.plan,
+        "screens": screens,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SaveVenue {
+    /// The version the Screens page read: 0 before the first save.
+    version: i64,
+    plan: Plan,
+}
+
+/// Saves the venue's groups as their next version; announces
+/// `studio.venue`.
+pub fn handle_save_venue(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: SaveVenue = parse_body(req)?;
+    let plan = body.plan.checked().map_err(invalid_venue)?;
+    let stored = venues::save(host, contest_id, body.version, &plan, by(req))?.map_err(
+        |version| -> ApiError {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::VenueChanged,
+                format!("The venue is at version {version}: someone saved it since"),
+            )
+            .detail("version", version)
+            .into()
+        },
+    )?;
+    announce_venue(host, contest_id);
+    json(&stored)
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    code: String,
+    name: String,
+    group: String,
+    /// The display key the Screens page made for the screen, and its id.
+    key: String,
+    key_id: i32,
+}
+
+/// Pairs the waiting screen that shows `code`; announces `studio.venue`, so
+/// the screen starts showing its group's item at once.
+pub fn handle_pair_screen(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: Pair = parse_body(req)?;
+    let name = venue::checked_name(&body.name, true).map_err(invalid_venue)?;
+    let no_code = || -> ApiError {
+        PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchCode,
+            "No waiting screen shows that code: check it, or reload the screen for a new one",
+        )
+        .into()
+    };
+    known_group(host, contest_id, &body.group)?;
+    let code = venue::normalize_code(&body.code).ok_or_else(no_code)?;
+    if body.key.is_empty() || body.key.len() > 200 {
+        return Err(invalid_venue(
+            "A screen is paired with its display key".into(),
+        ));
+    }
+    let id = venues::pair(
+        host,
+        contest_id,
+        &code,
+        &name,
+        &body.group,
+        &body.key,
+        body.key_id,
+    )?
+    .ok_or_else(no_code)?;
+    announce_venue(host, contest_id);
+    ok(serde_json::json!({ "id": id }))
+}
+
+#[derive(Deserialize)]
+struct UpdateScreen {
+    name: String,
+    group: String,
+    /// Its own item, or none to show its group's.
+    #[serde(default)]
+    item: Option<Item>,
+}
+
+/// Renames a screen, moves it to a group, or gives it its own item;
+/// announces `studio.venue`.
+pub fn handle_update_screen(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let id = screen_id(req)?;
+    let body: UpdateScreen = parse_body(req)?;
+    let name = venue::checked_name(&body.name, true).map_err(invalid_venue)?;
+    let item = body
+        .item
+        .map(Item::checked)
+        .transpose()
+        .map_err(invalid_venue)?;
+    known_group(host, contest_id, &body.group)?;
+    if !venues::update(host, contest_id, id, &name, &body.group, item.as_ref())? {
+        return Err(no_such_screen());
+    }
+    announce_venue(host, contest_id);
+    ok(serde_json::json!({ "id": id }))
+}
+
+/// Forgets a screen; its browser shows a new pairing code. Answers the id
+/// of the key made for it, for the Screens page to revoke. Announces
+/// `studio.venue`.
+pub fn handle_forget_screen(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let key_id = venues::forget(host, contest_id, screen_id(req)?)?.ok_or_else(no_such_screen)?;
+    announce_venue(host, contest_id);
+    ok(serde_json::json!({ "key_id": key_id }))
+}
+
+/// Has a paired screen show its name large for a few seconds, so staff
+/// find it by eye. Announces `studio.venue`.
+pub fn handle_identify_screen(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    if !venues::identify(host, contest_id, screen_id(req)?)? {
+        return Err(no_such_screen());
+    }
+    announce_venue(host, contest_id);
+    ok(serde_json::json!({}))
+}
+
+/// Forgets every screen waiting to be paired: any that is real shows a new
+/// code at its next ask.
+pub fn handle_clear_waiting(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let cleared = venues::clear_waiting(host, contest_id)?;
+    announce_venue(host, contest_id);
+    ok(serde_json::json!({ "cleared": cleared }))
+}
+
+#[derive(Deserialize)]
+struct HelloRequest {
+    contest_id: i32,
+    /// The secret the screen was given before, if it has one.
+    #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
+    report: venues::Report,
+}
+
+/// A venue screen asking what to show: its secret (new on first ask), and
+/// either the code it shows until it is paired or, once it is, its name,
+/// what it shows now and, once, its display key. A slate is stamped with
+/// its latest save; a slate since deleted shows Program. Public: the
+/// screen has no sign-in, and no key until it is paired.
+pub fn handle_screen_hello(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: HelloRequest = parse_body(req)?;
+    let contest_id = body.contest_id;
+    let token = body
+        .token
+        .as_deref()
+        .filter(|t| !t.is_empty() && t.len() <= 128);
+    let agent = req
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, value)| value.as_str());
+    let hello = venues::hello(host, contest_id, token, &body.report.trimmed(), agent)?.map_err(
+        |refused| -> ApiError {
+            match refused {
+                venues::HelloRefused::NoContest => {
+                    PluginHttpResponse::refuse(404, Refusal::NoSuchScreen, "No such contest").into()
+                }
+                venues::HelloRefused::Full => PluginHttpResponse::refuse(
+                    409,
+                    Refusal::ScreensFull,
+                    format!("A contest pairs at most {} screens", venue::SCREENS_MAX),
+                )
+                .into(),
+            }
+        },
+    )?;
+    let showing = if hello.screen.name.is_some() {
+        let plan = venues::read(host, contest_id)?.plan;
+        let item = plan.resolve(hello.screen.group.as_deref(), hello.screen.item.as_ref());
+        Some(stamped(host, contest_id, item)?)
+    } else {
+        None
+    };
+    ok(serde_json::json!({
+        "token": hello.token,
+        "id": hello.screen.id,
+        "name": hello.screen.name,
+        "code": hello.screen.code,
+        "showing": showing,
+        "key": hello.key,
+        "identify_ms": hello.identify_ms,
+        // A screen with no pairing is anyone's: it learns nothing of the
+        // contest until staff pair it.
+        "contest_title": hello.screen.name.as_ref().map(|_| hello.contest_title),
+    }))
+}
+
+/// `item` with a slate's latest version added to it, as a show stamps a
+/// slate taken to preview; the stream when the slate is gone.
+fn stamped(host: &Host, contest_id: i32, item: Item) -> Result<Item, ApiError> {
+    let Item::Shot { mut shot } = item else {
+        return Ok(item);
+    };
+    let Some(id) = venue::slate_of(&shot) else {
+        return Ok(Item::Shot { shot });
+    };
+    Ok(match slates::read(host, contest_id, id, None)? {
+        Some(stored) => {
+            shot.params.insert("version".into(), stored.version.into());
+            Item::Shot { shot }
+        }
+        None => Item::Program,
+    })
 }

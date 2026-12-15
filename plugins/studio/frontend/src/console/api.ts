@@ -236,9 +236,10 @@ export interface LogEntry {
 
 /**
  * Who a broadcast key is for: the on-air sources, the people presenting
- * the broadcast, who alone read the desk's notes, or the media relay.
+ * the broadcast, who alone read the desk's notes, the media relay, or a
+ * screen in public view (a venue screen).
  */
-export type BroadcastScope = 'overlay' | 'desk' | 'relay';
+export type BroadcastScope = 'overlay' | 'desk' | 'relay' | 'display';
 
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {
@@ -290,6 +291,29 @@ export function useBroadcastApi(contestId: number) {
         );
         if (error) throw error;
         return data.key;
+      },
+      /** A display key for one venue screen: the key, and its id to
+          revoke it by when the screen is forgotten. */
+      makeScreenKey: async (
+        label: string,
+      ): Promise<{ key: string; id: number }> => {
+        const { data, error } = await client.POST(
+          '/contests/{id}/broadcast-keys',
+          {
+            params: { path: { id: contestId } },
+            body: { label, scope: 'display' },
+          },
+        );
+        if (error) throw error;
+        return { key: data.key, id: data.broadcast_key.id };
+      },
+      /** Removes a source from the list, with the issues it reported. */
+      forgetSource: async (source: string): Promise<void> => {
+        const { error } = await client.DELETE(
+          '/contests/{id}/broadcast/sources/{source}',
+          { params: { path: { id: contestId, source } } },
+        );
+        if (error) throw error;
       },
     }),
     [client, contestId],
