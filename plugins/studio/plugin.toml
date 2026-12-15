@@ -170,6 +170,79 @@ path = "/api/plugins/studio/relay/report"
 handler = "api_relay_report"
 access = "public"
 
+# Capture: the setup page's view of the enrolment code, the switch and
+# every enrolled machine, and staff's moves on them.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/capture"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/capture"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_switch"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/code"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_code"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/code/revoke"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_revoke"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/capture/agents/{agent_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_assign"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/agents/{agent_id}/forget"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_forget"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/agents/{agent_id}/confirm"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_confirm"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/capture/seats"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_capture_seats"
+
+# A machine enrols, called with no user: the enrolment code in the body
+# names the contest.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/capture/enrol"
+handler = "api_capture_enrol"
+access = "public"
+
+# A capture agent's beat, every 10 seconds, with its secret in the query.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/capture/beat"
+handler = "api_capture_beat"
+access = "public"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"

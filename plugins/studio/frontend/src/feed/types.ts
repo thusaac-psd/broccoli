@@ -197,3 +197,67 @@ export interface CeremonyFeed {
     problem?: number;
   };
 }
+
+/** What a capture machine said in its last beat. */
+export interface MachineReport {
+  /** The webcams it found, by name. */
+  cameras: string[];
+  /** Whether it can capture its screen. */
+  screen: boolean;
+  cam_running: boolean;
+  screen_running: boolean;
+  /** Restarts of its capture since the agent started. */
+  restarts: number;
+  last_error: string | null;
+  version: string;
+}
+
+/** A contestant machine enrolled to capture its team. */
+export interface CaptureMachine {
+  id: number;
+  hostname: string;
+  /** The team it captures; null while unassigned. */
+  user_id: number | null;
+  username: string | null;
+  display_name: string | null;
+  room: string | null;
+  seat: string | null;
+  /** Staff stopped this machine alone. */
+  stopped: boolean;
+  /** Null before its first beat. */
+  seen_secs_ago: number | null;
+  report: MachineReport | null;
+  /** It enrolled again under a name already enrolled; staff have not yet
+      confirmed it is the machine at that seat. */
+  reenrolled: boolean;
+}
+
+/** A team a machine can be assigned to. */
+export interface CaptureTeam {
+  user_id: number;
+  username: string;
+  display_name: string;
+  room: string | null;
+  seat: string | null;
+}
+
+/** The contest's capture machines (`studio`'s `capture` route). */
+export interface Capture {
+  /** The enrolment code, while one is live. */
+  code: string | null;
+  code_expires_in_secs: number | null;
+  /** Every machine stops capturing. */
+  paused: boolean;
+  /** The contest has started, so a live code should be revoked. */
+  started: boolean;
+  /** Unassigned first. */
+  agents: CaptureMachine[];
+  teams: CaptureTeam[];
+}
+
+/** What a seat map import did. */
+export interface SeatsApplied {
+  assigned: number;
+  unknown_hosts: string[];
+  unknown_teams: string[];
+}

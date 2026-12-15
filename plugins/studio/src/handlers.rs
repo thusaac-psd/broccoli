@@ -7,6 +7,7 @@ use broccoli_server_sdk::types::host_io::LiveAudience;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused};
 use crate::crib;
 use crate::feeds::{self, Feeds};
 use crate::presets::{self, Invalid, Presets};
@@ -465,4 +466,215 @@ pub fn handle_relay_feeds(
     let info = req.contest().map_err(ApiError::internal)?;
     let status = relay::read_relay_status(host, info.id)?;
     ok(serde_json::to_value(status).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+fn by(req: &PluginHttpRequest) -> &str {
+    req.auth.as_ref().map_or("", |a| a.username.as_str())
+}
+
+fn json<T: serde::Serialize>(value: &T) -> Result<PluginHttpResponse, ApiError> {
+    ok(serde_json::to_value(value).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+fn agent_id(req: &PluginHttpRequest) -> Result<i64, ApiError> {
+    Ok(req.param("agent_id")?)
+}
+
+/// Capture for the setup page: the enrolment code, the switch, every
+/// machine and every team a machine can be assigned.
+pub fn handle_capture(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    json(&capture::read(host, contest_id(req)?)?)
+}
+
+/// A new enrolment code, replacing the one before.
+pub fn handle_capture_code(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    capture::make_code(host, contest_id, by(req))?;
+    json(&capture::read(host, contest_id)?)
+}
+
+/// Revokes the enrolment code; enrolled machines keep working.
+pub fn handle_capture_revoke(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    capture::revoke_code(host, contest_id, by(req))?;
+    json(&capture::read(host, contest_id)?)
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    paused: bool,
+}
+
+/// Pauses capture on every machine, or resumes it: each stops or starts
+/// within one beat.
+pub fn handle_capture_switch(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let switch: Switch = parse_body(req)?;
+    capture::set_paused(host, contest_id, switch.paused, by(req))?;
+    json(&capture::read(host, contest_id)?)
+}
+
+/// Sets one machine's team, and whether it is stopped.
+pub fn handle_capture_assign(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let assignment: Assignment = parse_body(req)?;
+    match capture::assign(host, contest_id, agent_id(req)?, assignment)? {
+        Ok(()) => json(&capture::read(host, contest_id)?),
+        Err(AssignRefused::NoAgent) => Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchMachine,
+            "No such machine in this contest",
+        )
+        .into()),
+        Err(AssignRefused::NoTeam) => Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::NoSuchTeam,
+            "No such team in this contest",
+        )
+        .into()),
+    }
+}
+
+/// Forgets one machine: its secret stops working at once.
+pub fn handle_capture_forget(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    if !capture::forget(host, contest_id, agent_id(req)?)? {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchMachine,
+            "No such machine in this contest",
+        )
+        .into());
+    }
+    json(&capture::read(host, contest_id)?)
+}
+
+/// Staff confirm a re-enrolled machine is the one at its seat.
+pub fn handle_capture_confirm(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    if !capture::confirm(host, contest_id, agent_id(req)?)? {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchMachine,
+            "No such machine in this contest",
+        )
+        .into());
+    }
+    json(&capture::read(host, contest_id)?)
+}
+
+#[derive(Deserialize)]
+struct SeatMap {
+    text: String,
+}
+
+/// The longest seat map taken, in bytes: a line per machine of a large
+/// final.
+const SEAT_MAP_MAX: usize = 200_000;
+
+/// Assigns machines their teams from a seat map, `hostname,username` a line.
+pub fn handle_capture_seats(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let map: SeatMap = parse_body(req)?;
+    if map.text.len() > SEAT_MAP_MAX {
+        return Err(PluginHttpResponse::refuse(
+            413,
+            Refusal::InvalidRequestBody,
+            format!("A seat map is at most {SEAT_MAP_MAX} bytes"),
+        )
+        .into());
+    }
+    let applied = capture::apply_seats(host, contest_id, &map.text)?;
+    json(&serde_json::json!({
+        "applied": applied,
+        "capture": capture::read(host, contest_id)?,
+    }))
+}
+
+#[derive(Deserialize)]
+struct Enrolment {
+    code: String,
+    hostname: String,
+}
+
+/// A machine enrols with the contest's code and its hostname, and gets its
+/// secret, once. Called with no user: the code names the contest.
+pub fn handle_capture_enrol(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let enrolment: Enrolment = parse_body(req)?;
+    match capture::enrol(host, enrolment.code.trim(), enrolment.hostname.trim())? {
+        Ok(enrolled) => json(&enrolled),
+        Err(EnrolRefused::Code) => Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::EnrolCodeInvalid,
+            "The enrolment code is not valid",
+        )
+        .into()),
+        Err(EnrolRefused::Hostname) => Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::InvalidHostname,
+            format!(
+                "A hostname is 1 to {} letters, digits, '.', '-' and '_'",
+                capture::HOSTNAME_MAX
+            ),
+        )
+        .into()),
+        Err(EnrolRefused::Full) => Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::TooManyMachines,
+            format!("A contest enrols at most {} machines", capture::AGENTS_MAX),
+        )
+        .into()),
+        Err(EnrolRefused::Active) => Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::MachineActive,
+            "A machine with this hostname is running in this contest",
+        )
+        .into()),
+    }
+}
+
+/// A capture agent's beat, every 10 seconds, with its secret in the query:
+/// what it found and runs. The answer says what it captures and where.
+pub fn handle_capture_beat(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let report: AgentReport = parse_body(req)?;
+    let secret = req.query.get("secret").map_or("", String::as_str);
+    match capture::beat(host, secret, report)? {
+        Some(orders) => json(&orders),
+        None => Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::AgentUnknown,
+            "This machine is not enrolled",
+        )
+        .into()),
+    }
 }

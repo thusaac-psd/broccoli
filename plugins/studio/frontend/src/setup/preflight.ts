@@ -17,6 +17,7 @@ export interface Check {
     | 'boardTeams'
     | 'runFeed'
     | 'relay'
+    | 'enrolCode'
     | 'onAir';
   state: CheckState;
   /** Which of the line's fixes applies, when it has more than one. */
@@ -45,6 +46,9 @@ export interface PreflightInput {
   show: Read<Show>;
   /** The team feeds' relay; null while not read. */
   relay: RelayInput | null;
+  /** The contest has started and the capture machines' enrolment code
+      still works, so anyone holding it can enrol a machine. */
+  codeLiveWhileRunning?: boolean;
 }
 
 export interface RelayInput {
@@ -199,6 +203,9 @@ export function preflight(input: PreflightInput): Check[] {
   checks.push(feedLine('runFeed', input.runs, 'warn'));
   const relay = relayLine(input.relay, input.sources);
   if (relay) checks.push(relay);
+  if (input.codeLiveWhileRunning) {
+    checks.push({ id: 'enrolCode', state: 'warn' });
+  }
 
   const { show } = input;
   checks.push(

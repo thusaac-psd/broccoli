@@ -7,7 +7,18 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, FEEDS, RELAY, relayStatus, SHOW, show } from './data';
+import {
+  board,
+  CAPTURE,
+  capture,
+  CODE,
+  FEED,
+  FEEDS,
+  RELAY,
+  relayStatus,
+  SHOW,
+  show,
+} from './data';
 
 // Broadcast setup: a key for OBS with its addresses and scene collection,
 // the keys the contest has, and the preflight before going on air.
@@ -719,5 +730,348 @@ test.describe('broadcast setup', () => {
       )
       .toBe(FRESH);
     await expect(check(page, 'boardFeed')).toHaveAttribute('data-state', 'ok');
+  });
+});
+
+test.describe('team machines', () => {
+  /** The row of the machine called `hostname`. */
+  const row = (page: Page, hostname: string) =>
+    page
+      .getByTestId('machine')
+      .filter({ has: page.getByText(hostname, { exact: true }) });
+
+  const machinesTab = (page: Page) =>
+    page.getByTestId('studio-setup').getByRole('tab').nth(3);
+
+  /** The capture route answering `state`, and every write it took. */
+  async function machines(
+    page: Page,
+    state: ReturnType<typeof capture>,
+    locale = 'en',
+  ) {
+    const writes: { method: string; path: string; body: unknown }[] = [];
+    let current = state;
+    await open(page, {
+      locale,
+      routes: [['GET', at(CAPTURE), () => current]],
+      before: (p) =>
+        p.route(/\/studio\/contests\/1\/capture(\/.*)?$/, (route, request) => {
+          if (request.method() === 'GET') return route.fallback();
+          const path = new URL(request.url()).pathname.replace(
+            /^.*\/capture/,
+            '',
+          );
+          const body = request.postDataJSON() as Record<string, unknown>;
+          writes.push({ method: request.method(), path, body });
+          if (path.endsWith('/confirm')) {
+            const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
+            current = {
+              ...current,
+              agents: current.agents.map((agent) =>
+                agent.id === id ? { ...agent, reenrolled: false } : agent,
+              ),
+            };
+            return route.fulfill({ json: current });
+          }
+          if (path === '/code') {
+            current = {
+              ...current,
+              code: 'f'.repeat(64),
+              code_expires_in_secs: 86_400,
+            };
+          } else if (path === '/code/revoke') {
+            current = { ...current, code: null, code_expires_in_secs: null };
+          } else if (path === '') {
+            current = { ...current, paused: body.paused as boolean };
+          } else if (path === '/seats') {
+            return route.fulfill({
+              json: {
+                applied: {
+                  assigned: 2,
+                  unknown_hosts: ['lab-z-99'],
+                  unknown_teams: ['nobody', 'ghost'],
+                },
+                capture: current,
+              },
+            });
+          } else {
+            const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
+            if (path.endsWith('/forget')) {
+              current = {
+                ...current,
+                agents: current.agents.filter((agent) => agent.id !== id),
+              };
+            } else {
+              const { user_id, stopped } = body as {
+                user_id: number | null;
+                stopped: boolean;
+              };
+              const team = current.teams.find((t) => t.user_id === user_id);
+              current = {
+                ...current,
+                agents: current.agents.map((agent) =>
+                  agent.id === id
+                    ? {
+                        ...agent,
+                        user_id,
+                        stopped,
+                        username: team?.username ?? null,
+                        display_name: team?.display_name ?? null,
+                        room: team?.room ?? null,
+                        seat: team?.seat ?? null,
+                      }
+                    : agent.user_id === user_id && user_id !== null
+                      ? {
+                          ...agent,
+                          user_id: null,
+                          username: null,
+                          display_name: null,
+                          room: null,
+                          seat: null,
+                        }
+                      : agent,
+                ),
+              };
+            }
+          }
+          return route.fulfill({ json: current });
+        }),
+    });
+    await machinesTab(page).click();
+    return writes;
+  }
+
+  test('lists 200 machines, trouble first, in both languages', async ({
+    page,
+  }) => {
+    for (const locale of ['en', 'zh-CN']) {
+      await machines(page, capture(), locale);
+      const section = page.getByTestId('machines');
+      await expect(section.getByTestId('machines-summary')).toHaveText(
+        locale === 'en'
+          ? '200 machines · 193 capturing · 7 need attention'
+          : '200 台机器 · 193 台采集中 · 7 台需处理',
+      );
+      const rows = section.getByTestId('machine');
+      await expect(rows).toHaveCount(200);
+      // Silent, then not capturing, then one feed short, then without a
+      // team or enrolled again, then stopped, then the rest by hostname.
+      const order = await rows.evaluateAll((all) =>
+        all
+          .slice(0, 9)
+          .map(
+            (row) =>
+              `${row.getAttribute('data-state')}${row.hasAttribute('data-reenrolled') ? '+again' : ''}`,
+          ),
+      );
+      expect(order).toEqual([
+        'silent',
+        'silent',
+        'failing',
+        'screenOnly',
+        'unassigned',
+        'unassigned',
+        'capturing+again',
+        'stopped',
+        'capturing',
+      ]);
+      await expect(rows.nth(0)).toContainText(
+        locale === 'en' ? 'Has not reported yet' : '还没有上报',
+      );
+      await expect(rows.nth(1)).toContainText(
+        locale === 'en' ? 'Silent for 75 s' : '已失联 75 秒',
+      );
+      await expect(rows.nth(3)).toContainText('Device or resource busy');
+      await expect(rows.nth(6)).toContainText(
+        locale === 'en' ? 'Enrolled again' : '重新登记过',
+      );
+      // The table stays inside its scroll area; an error stays on its row
+      // and a long hostname wraps whole.
+      const scroller = section.locator('.overflow-auto').first();
+      const box = (await scroller.boundingBox())!;
+      expect(box.height).toBeLessThanOrEqual(32 * 16 + 2);
+      expect((await rows.nth(3).boundingBox())!.height).toBeLessThan(72);
+      await expect(
+        rows.filter({ hasText: 'workstation.contest.example.internal' }),
+      ).toContainText(
+        'lab-hall-a-row-12-seat-05-workstation.contest.example.internal',
+      );
+      const code = section.getByTestId('enrol-code');
+      await expect(code.getByRole('textbox')).toHaveValue(CODE);
+      await expect(code).toContainText(
+        locale === 'en' ? 'Expires in 23 h 54 min' : '23 小时 54 分钟后失效',
+      );
+      // The contest is under way: the code should not stay live.
+      await expect(code.getByTestId('code-live-warning')).toContainText(
+        locale === 'en' ? 'Revoke it once every machine' : '请作废',
+      );
+      await expect(check(page, 'enrolCode')).toHaveAttribute(
+        'data-state',
+        'warn',
+      );
+    }
+  });
+
+  test('shows only the machines needing attention, and a row in full', async ({
+    page,
+  }) => {
+    await machines(page, capture());
+    const rows = page.getByTestId('machine');
+    await page
+      .getByRole('switch', { name: 'Only those needing attention' })
+      .click();
+    await expect(rows).toHaveCount(7);
+    await rows
+      .nth(3)
+      .getByRole('button', { name: 'Details of lab-a-07' })
+      .click();
+    const details = page.getByTestId('machine-details');
+    await expect(details).toContainText(
+      'v4l2: /dev/video0: Device or resource busy; another program holds the webcam',
+    );
+    await expect(details).toContainText(
+      'Logitech HD Pro Webcam C920 (046d:082d) on the front USB port',
+    );
+    await expect(details).toContainText('Restarts4');
+  });
+
+  test('confirms a machine that enrolled again', async ({ page }) => {
+    const writes = await machines(page, capture());
+    const again = page.locator('[data-testid="machine"][data-reenrolled]');
+    await expect(again).toHaveCount(1);
+    await again.getByRole('button', { name: 'It is ours' }).click();
+    await expect(again).toHaveCount(0);
+    expect(writes.map((w) => w.path)).toEqual(['/agents/10/confirm']);
+  });
+
+  test('says machines wait while no relay is set', async ({ page }) => {
+    await machines(page, capture());
+    await expect(page.getByTestId('machines-no-relay')).toBeVisible();
+  });
+
+  test('makes an enrolment code and revokes it only once confirmed', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture({ code: null }));
+    const panel = page.getByTestId('enrol-code');
+    await panel.getByRole('button', { name: 'Make code' }).click();
+    const code = panel.getByRole('textbox');
+    await expect(code).toHaveValue('f'.repeat(64));
+    await panel.getByRole('button', { name: 'Revoke' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Cancel' })
+      .click();
+    await expect(code).toHaveValue('f'.repeat(64));
+    await panel.getByRole('button', { name: 'Revoke' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Revoke' })
+      .click();
+    await expect(
+      panel.getByRole('button', { name: 'Make code' }),
+    ).toBeVisible();
+    expect(writes.map((w) => w.path)).toEqual(['/code', '/code/revoke']);
+  });
+
+  test('assigns a team found by seat, moving it off its old machine, and stops one machine', async ({
+    page,
+  }) => {
+    const state = capture();
+    const writes = await machines(page, state);
+    // Machine 1 has no team; give it the team machine 9 captures.
+    const target = state.teams[8];
+    await row(page, 'lab-a-01')
+      .getByRole('button', { name: `Team on ${state.agents[0].hostname}` })
+      .click();
+    const search = page.getByRole('combobox');
+    await search.fill(target.seat);
+    const option = page
+      .getByRole('option')
+      .filter({ hasText: target.display_name });
+    await expect(option).toContainText(`on ${state.agents[8].hostname}`);
+    await option.click();
+    await expect(row(page, 'lab-a-01')).toContainText(target.display_name);
+    await expect(row(page, 'lab-a-09')).toHaveAttribute(
+      'data-state',
+      'unassigned',
+    );
+    const eleventh = row(page, 'lab-a-11');
+    await eleventh.getByRole('button', { name: 'Stop' }).click();
+    await expect(eleventh).toHaveAttribute('data-state', 'stopped');
+    await eleventh.getByRole('button', { name: 'Start' }).click();
+    await expect(eleventh).toHaveAttribute('data-state', 'capturing');
+    expect(writes).toEqual([
+      {
+        method: 'PUT',
+        path: '/agents/1',
+        body: { user_id: target.user_id, stopped: false },
+      },
+      {
+        method: 'PUT',
+        path: '/agents/11',
+        body: { user_id: state.teams[10].user_id, stopped: true },
+      },
+      {
+        method: 'PUT',
+        path: '/agents/11',
+        body: { user_id: state.teams[10].user_id, stopped: false },
+      },
+    ]);
+  });
+
+  test('turns capture off on every machine and back on', async ({ page }) => {
+    const writes = await machines(page, capture());
+    const on = page.getByTestId('capture-on');
+    await on.click();
+    await expect(row(page, 'lab-a-09')).toHaveAttribute('data-state', 'paused');
+    await expect(
+      page.getByText('Every machine has stopped capturing.'),
+    ).toBeVisible();
+    await on.click();
+    await expect(row(page, 'lab-a-09')).toHaveAttribute(
+      'data-state',
+      'capturing',
+    );
+    expect(writes.map((w) => w.body)).toEqual([
+      { paused: true },
+      { paused: false },
+    ]);
+  });
+
+  test('imports a seat map and names what it could not match', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    await page.getByRole('button', { name: 'Import seat map' }).click();
+    const dialog = page.getByRole('dialog');
+    const text = 'hostname,username\nlab-a-01,team1\nlab-z-99,team2';
+    await dialog.getByRole('textbox', { name: 'Seat map' }).fill(text);
+    await dialog.getByRole('button', { name: 'Assign' }).click();
+    const result = dialog.getByTestId('seats-result');
+    await expect(result).toContainText('2 machines assigned');
+    await expect(result).toContainText('1 hostname has not enrolled');
+    await expect(result).toContainText('lab-z-99');
+    await expect(result).toContainText(
+      '2 usernames are not teams in this contest',
+    );
+    await expect(result).toContainText('nobody and ghost');
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toEqual([
+      { method: 'POST', path: '/seats', body: { text } },
+    ]);
+  });
+
+  test('forgets a machine only once confirmed', async ({ page }) => {
+    const writes = await machines(page, capture());
+    const rows = page.getByTestId('machine');
+    await row(page, 'lab-a-01').getByRole('button', { name: 'Forget' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Forget' })
+      .click();
+    await expect(rows).toHaveCount(199);
+    expect(writes.map((w) => w.path)).toEqual(['/agents/1/forget']);
   });
 });

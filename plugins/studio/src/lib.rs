@@ -5,6 +5,7 @@
 //! show is. The show never holds contest data: overlays read that through the
 //! contest plugin's own spectator routes, whatever the contest type.
 
+pub mod capture;
 pub mod crib;
 pub mod feeds;
 pub mod handlers;
@@ -56,4 +57,14 @@ mod entry {
     http_entry!(api_relay_auth => handlers::handle_relay_auth);
     http_entry!(api_relay_report => handlers::handle_relay_report);
     http_entry!(api_relay_feeds => handlers::handle_relay_feeds);
+    http_entry!(api_capture => handlers::handle_capture);
+    http_entry!(api_capture_code => handlers::handle_capture_code);
+    http_entry!(api_capture_revoke => handlers::handle_capture_revoke);
+    http_entry!(api_capture_switch => handlers::handle_capture_switch);
+    http_entry!(api_capture_assign => handlers::handle_capture_assign);
+    http_entry!(api_capture_forget => handlers::handle_capture_forget);
+    http_entry!(api_capture_confirm => handlers::handle_capture_confirm);
+    http_entry!(api_capture_seats => handlers::handle_capture_seats);
+    http_entry!(api_capture_enrol => handlers::handle_capture_enrol);
+    http_entry!(api_capture_beat => handlers::handle_capture_beat);
 }

@@ -1,0 +1,401 @@
+//! Capture agents: a machine enrols with the contest's code, staff assign it
+//! a team, and its secret then publishes that team's feeds and nothing else.
+
+use sea_orm::ConnectionTrait;
+use serde_json::{Value, json};
+
+use crate::common::{E2eTestApp, TestResponse};
+
+fn studio(contest: i32, name: &str) -> String {
+    format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/{name}")
+}
+
+const ENROL: &str = "/api/v1/p/studio/api/plugins/studio/capture/enrol";
+
+fn beat_route(secret: &str) -> String {
+    format!("/api/v1/p/studio/api/plugins/studio/capture/beat?secret={secret}")
+}
+
+async fn with_key(app: &E2eTestApp, path: &str, key: &str) -> TestResponse {
+    let res = app
+        .client
+        .get(format!("{}{path}", app.base_url))
+        .header("X-Broadcast-Key", key)
+        .send()
+        .await
+        .unwrap();
+    TestResponse::from_response(res).await
+}
+
+/// What MediaMTX sends its sign-in check for `action` on `path`.
+fn ask(action: &str, path: &str, token: &str) -> Value {
+    json!({
+        "ip": "10.0.0.9", "user": "", "password": "", "token": token,
+        "action": action, "path": path, "protocol": "webrtc",
+        "id": "6b6cf1fc-2416-4e11-a3dd-a809da6f8839", "query": "",
+        "userAgent": "test",
+    })
+}
+
+fn report() -> Value {
+    json!({
+        "cameras": ["HD Webcam"], "screen": true,
+        "cam_running": true, "screen_running": true,
+        "restarts": 0, "version": "0.1.0",
+    })
+}
+
+/// The team `username` of `view`, by its user id.
+fn team(view: &Value, username: &str) -> i64 {
+    view["teams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["username"] == username)
+        .unwrap()["user_id"]
+        .as_i64()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("cap_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    let other = app
+        .create_typed_contest(&admin, "Warm-up", "ioi", true, false)
+        .await;
+    for name in ["cap_alpha", "cap_beta"] {
+        let token = app.create_authenticated_user(name, "pass1234").await;
+        app.register_for_contest(contest, &token).await;
+    }
+    let contestant = app.create_authenticated_user("cap_gamma", "pass1234").await;
+    app.register_for_contest(contest, &contestant).await;
+
+    // No code yet: nothing enrols. A contestant cannot make one.
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": "nope", "hostname": "lab-01" }))
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.ENROL_CODE_INVALID");
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let code = res.body["code"].as_str().unwrap().to_string();
+    let expires = res.body["code_expires_in_secs"].as_f64().unwrap();
+    assert!((86_000.0..=86_400.0).contains(&expires), "{expires}");
+    // The contest is under way, so the page warns while the code is live.
+    assert_eq!(res.body["started"], true);
+    let view = res.body.clone();
+    let alpha = team(&view, "cap_alpha");
+    let beta = team(&view, "cap_beta");
+
+    // A machine enrols with the code and its hostname; a bad hostname is
+    // refused.
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab 01" }))
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.INVALID_HOSTNAME");
+    let mut secrets = Vec::new();
+    for hostname in ["lab-01", "lab-02"] {
+        let res = app
+            .post_without_token(ENROL, &json!({ "code": code, "hostname": hostname }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["contest_id"], contest);
+        secrets.push(res.body["secret"].as_str().unwrap().to_string());
+    }
+    let (one, two) = (&secrets[0], &secrets[1]);
+
+    // Unassigned, a machine is told to capture nothing.
+    let res = app.post_without_token(&beat_route(one), &report()).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["idle"], "unassigned");
+    assert_eq!(res.body["cam_path"], Value::Null);
+    let res = app
+        .post_without_token(&beat_route("forged"), &report())
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.AGENT_UNKNOWN");
+
+    // The relay starts, so the sign-in check exists.
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "relay", "scope": "relay" }),
+            &admin,
+        )
+        .await;
+    let relay_key = res.body["key"].as_str().unwrap().to_string();
+    let res = with_key(&app, &studio(contest, "relay/config"), &relay_key).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let auth = res.body["auth_path"].as_str().unwrap().to_string();
+    let alpha_cam = format!("c{contest}/u{alpha}/cam");
+    let alpha_screen = format!("c{contest}/u{alpha}/screen");
+    let beta_cam = format!("c{contest}/u{beta}/cam");
+    let check = |action: &'static str, path: String, token: String| {
+        let app = &app;
+        let auth = auth.clone();
+        async move {
+            app.post_without_token(&auth, &ask(action, &path, &token))
+                .await
+                .status
+        }
+    };
+    // Enrolled but unassigned: it publishes nothing.
+    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
+
+    // Staff assign machines from a seat map; unknown names are listed.
+    let res = app
+        .post_with_token(
+            &studio(contest, "capture/seats"),
+            &json!({ "text": "hostname,username\nlab-01,cap_alpha\nlab-02,cap_beta\nlab-09,cap_alpha\nlab-02,nobody\n" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["applied"]["unknown_hosts"], json!(["lab-09"]));
+    assert_eq!(res.body["applied"]["unknown_teams"], json!(["nobody"]));
+    let agents = res.body["capture"]["agents"].as_array().unwrap().clone();
+    let agent = |hostname: &str| {
+        agents.iter().find(|a| a["hostname"] == hostname).unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (lab1, lab2) = (agent("lab-01"), agent("lab-02"));
+
+    // No relay address yet: still nothing to publish to.
+    let res = app.post_without_token(&beat_route(one), &report()).await;
+    assert_eq!(res.body["idle"], "no_relay", "{}", res.text);
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds"),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.post_without_token(&beat_route(one), &report()).await;
+    assert_eq!(res.body["idle"], Value::Null, "{}", res.text);
+    assert_eq!(res.body["team"]["username"], "cap_alpha");
+    assert_eq!(res.body["relay_url"], "http://10.0.0.5:8889");
+    assert_eq!(res.body["cam_path"], alpha_cam);
+    assert_eq!(res.body["webcam"]["kbps"], 1000);
+    assert_eq!(res.body["screen"]["fps"], 5);
+
+    // The machine publishes its own team's two feeds, and nothing else: not
+    // another team's, not another contest's, and it never reads.
+    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 200);
+    assert_eq!(
+        check("publish", alpha_screen.clone(), one.clone()).await,
+        200
+    );
+    assert_eq!(check("publish", beta_cam.clone(), one.clone()).await, 403);
+    assert_eq!(check("publish", beta_cam.clone(), two.clone()).await, 200);
+    assert_eq!(
+        check("publish", format!("c{other}/u{alpha}/cam"), one.clone()).await,
+        403
+    );
+    assert_eq!(check("read", alpha_cam.clone(), one.clone()).await, 403);
+    assert_eq!(check("playback", alpha_cam.clone(), one.clone()).await, 403);
+    // A contestant's own session is no capture token.
+    assert_eq!(
+        check("publish", alpha_cam.clone(), contestant.clone()).await,
+        403
+    );
+
+    // The setup page sees what each machine reported.
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    let listed = res.body["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["hostname"] == "lab-01")
+        .unwrap()
+        .clone();
+    assert_eq!(listed["username"], "cap_alpha");
+    assert_eq!(listed["report"]["cameras"], json!(["HD Webcam"]));
+    assert!(listed["seen_secs_ago"].as_f64().unwrap() < 30.0);
+
+    // Stopping one machine stops its publishing, at its next beat too.
+    let assign = |agent: i64, user: Value, stopped: bool| {
+        let app = &app;
+        let admin = admin.clone();
+        async move {
+            app.put_with_token(
+                &studio(contest, &format!("capture/agents/{agent}")),
+                &json!({ "user_id": user, "stopped": stopped }),
+                &admin,
+            )
+            .await
+        }
+    };
+    let res = assign(lab1, json!(alpha), true).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
+    let res = app.post_without_token(&beat_route(one), &report()).await;
+    assert_eq!(res.body["idle"], "stopped");
+    let res = assign(lab1, json!(alpha), false).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // A team has one machine: giving lab-02 team alpha takes it from lab-01.
+    let res = assign(lab2, json!(alpha), false).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
+    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
+    assert_eq!(check("publish", beta_cam.clone(), two.clone()).await, 403);
+    let res = assign(lab2, json!(999_999), false).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.NO_SUCH_TEAM");
+
+    // Pausing capture stops every machine; resuming lets them on again.
+    let res = app
+        .put_with_token(
+            &studio(contest, "capture"),
+            &json!({ "paused": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 403);
+    let res = app.post_without_token(&beat_route(two), &report()).await;
+    assert_eq!(res.body["idle"], "paused");
+    app.put_with_token(
+        &studio(contest, "capture"),
+        &json!({ "paused": false }),
+        &admin,
+    )
+    .await;
+    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
+
+    // The code passes through every machine, so it cannot take over a
+    // running one: enrolling under the name of a machine that just beat is
+    // refused, and that machine keeps its feeds.
+    let res = app.post_without_token(&beat_route(two), &report()).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-02" }))
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
+    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
+
+    // Once it has gone silent, a machine of that name (reinstalled, say)
+    // enrols again with a new secret, keeps the team, and is marked
+    // re-enrolled until staff confirm it.
+    app.db
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format(\
+               'UPDATE %I.studio_capture_agent SET seen_at = now() - interval ''31 seconds'' \
+                WHERE hostname = ''lab-02''', \
+               (SELECT table_schema FROM information_schema.tables \
+                WHERE table_name = 'studio_capture_agent')); END $$",
+        )
+        .await
+        .unwrap();
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-02" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let renewed = res.body["secret"].as_str().unwrap().to_string();
+    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 403);
+    assert_eq!(
+        check("publish", alpha_cam.clone(), renewed.clone()).await,
+        200
+    );
+    let listed = |view: &Value, hostname: &str| {
+        view["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["hostname"] == hostname)
+            .unwrap()
+            .clone()
+    };
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    assert_eq!(
+        listed(&res.body, "lab-02")["reenrolled"],
+        true,
+        "{}",
+        res.text
+    );
+    assert_eq!(listed(&res.body, "lab-02")["username"], "cap_alpha");
+    // A machine enrolled once is no re-enrolment.
+    assert_eq!(listed(&res.body, "lab-01")["reenrolled"], false);
+    let res = app
+        .post_with_token(
+            &studio(contest, &format!("capture/agents/{lab2}/confirm")),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(listed(&res.body, "lab-02")["reenrolled"], false);
+
+    // Forgetting a machine ends its secret at once.
+    let res = app
+        .post_with_token(
+            &studio(contest, &format!("capture/agents/{lab2}/forget")),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        check("publish", alpha_cam.clone(), renewed.clone()).await,
+        403
+    );
+    let res = app
+        .post_without_token(&beat_route(&renewed), &report())
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+
+    // A revoked code enrols nothing; so does an expired one.
+    let res = app
+        .post_with_token(&studio(contest, "capture/code/revoke"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["code"], Value::Null);
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    let fresh = res.body["code"].as_str().unwrap().to_string();
+    assert_ne!(fresh, code);
+    // The table lives in the plugin's own schema.
+    app.db
+        .execute_unprepared(
+            "DO $$ BEGIN EXECUTE format(\
+               'UPDATE %I.studio_capture SET code_expires_at = now() - interval ''1 second''', \
+               (SELECT table_schema FROM information_schema.tables \
+                WHERE table_name = 'studio_capture')); END $$",
+        )
+        .await
+        .unwrap();
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": fresh, "hostname": "lab-03" }))
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    // Machines already enrolled keep working.
+    assert_eq!(check("publish", beta_cam.clone(), two.clone()).await, 403);
+    let res = app.post_without_token(&beat_route(one), &report()).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}

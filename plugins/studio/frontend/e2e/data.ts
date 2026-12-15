@@ -354,3 +354,77 @@ export function relayStatus(heard: number | null = 1.2) {
     teams,
   };
 }
+
+export const CAPTURE = SHOW.replace(/\/show$/, '/capture');
+
+/**
+ * A contest's capture machines at size: every team of the extreme board,
+ * one machine each, with two unassigned, two silent, one stopped, one with
+ * only its screen, one with neither feed, one enrolled again, and a long
+ * hostname.
+ */
+export const CODE =
+  '3f9c1e7a5b2d4c8e9a0f6b1d2c3e4f5a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4';
+
+export function capture({
+  paused = false,
+  code = CODE,
+}: { paused?: boolean; code?: string | null } = {}) {
+  const rows = board(false, { extreme: true }).rows;
+  const teams = rows.map((row, i) => ({
+    user_id: row.user_id,
+    username: row.username,
+    display_name: row.display_name,
+    room: `Hall ${String.fromCharCode(65 + Math.floor(i / 50))}`,
+    seat: String((i % 50) + 1).padStart(2, '0'),
+  }));
+  const report = (cam: boolean, screen: boolean, error: string | null) => ({
+    cameras: ['Logitech HD Pro Webcam C920 (046d:082d) on the front USB port'],
+    screen: true,
+    cam_running: cam,
+    screen_running: screen,
+    restarts: error ? 4 : 0,
+    last_error: error,
+    version: '0.1.0',
+  });
+  const agents = teams.map((team, i) => {
+    const hostname =
+      i === 4
+        ? 'lab-hall-a-row-12-seat-05-workstation.contest.example.internal'
+        : `lab-${team.room.slice(-1).toLowerCase()}-${team.seat}`;
+    const assigned = i >= 2;
+    const silent = i === 2 || i === 3;
+    return {
+      id: i + 1,
+      hostname,
+      user_id: assigned ? team.user_id : null,
+      username: assigned ? team.username : null,
+      display_name: assigned ? team.display_name : null,
+      room: assigned ? team.room : null,
+      seat: assigned ? team.seat : null,
+      stopped: i === 5,
+      reenrolled: i === 9,
+      seen_secs_ago: i === 2 ? null : silent ? 74.6 : 3.2,
+      report:
+        i === 2
+          ? null
+          : i === 6
+            ? report(
+                false,
+                true,
+                'v4l2: /dev/video0: Device or resource busy; another program holds the webcam',
+              )
+            : i === 7
+              ? report(false, false, 'x11grab: cannot open display :0')
+              : report(true, true, null),
+    };
+  });
+  return {
+    code,
+    code_expires_in_secs: code ? 86_000 : null,
+    paused,
+    started: true,
+    agents,
+    teams,
+  };
+}
