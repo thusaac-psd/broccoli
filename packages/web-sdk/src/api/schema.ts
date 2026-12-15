@@ -14359,7 +14359,7 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        /** @description A broadcast key for this contest */
+        /** @description An overlay or desk broadcast key for this contest */
         'X-Broadcast-Key'?: string | null;
       };
       path: {

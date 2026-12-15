@@ -57,10 +57,14 @@ async fn with_key(app: &TestApp, path: &str, key: &str) -> TestResponse {
 }
 
 async fn key(app: &TestApp, contest: i32, admin: &str) -> String {
+    scoped_key(app, contest, admin, "overlay").await
+}
+
+async fn scoped_key(app: &TestApp, contest: i32, admin: &str, scope: &str) -> String {
     let res = app
         .post_with_token(
             &format!("{}/broadcast-keys", routes::contest(contest)),
-            &json!({ "label": "OBS" }),
+            &json!({ "label": scope, "scope": scope }),
             admin,
         )
         .await;
@@ -241,6 +245,13 @@ async fn a_picture_is_read_by_staff_and_the_contests_keys_and_no_one_else() {
     let key = key(&app, contest, &admin).await;
     let res = with_key(&app, &asset(contest, &hash), &key).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    let desk = scoped_key(&app, contest, &admin, "desk").await;
+    let res = with_key(&app, &asset(contest, &hash), &desk).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    // The relay serves media and draws nothing.
+    let relay = scoped_key(&app, contest, &admin, "relay").await;
+    let res = with_key(&app, &asset(contest, &hash), &relay).await;
+    assert_eq!(res.status, 404, "{}", res.text);
     // Another contest's key, a contestant and nobody read nothing, even
     // once the contest publishes its results.
     let other = app.create_contest(&admin, "Other", true, false).await;
