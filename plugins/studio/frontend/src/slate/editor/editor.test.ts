@@ -9,6 +9,7 @@ import {
   BLOCKS_MAX,
   distribute,
   duplicate,
+  moveTo,
   nudge,
   remove,
   restack,
@@ -204,4 +205,14 @@ test('restack moves a block in the drawing order; delete keeps locked blocks', (
     remove(s, new Set(['a', 'c'])).blocks.map((b) => b.id),
     ['b', 'c'],
   );
+});
+
+test('moveTo puts a block anywhere in the drawing order', () => {
+  const s = slate(text('a', 0, 0), text('b', 0, 0), text('c', 0, 0));
+  const ids = (next: typeof s) => next.blocks.map((b) => b.id);
+  assert.deepEqual(ids(moveTo(s, 'a', 2)), ['b', 'c', 'a']);
+  assert.deepEqual(ids(moveTo(s, 'c', 0)), ['c', 'a', 'b']);
+  assert.deepEqual(ids(moveTo(s, 'b', 9)), ['a', 'c', 'b']);
+  assert.equal(moveTo(s, 'b', 1), s);
+  assert.equal(moveTo(s, 'x', 0), s);
 });

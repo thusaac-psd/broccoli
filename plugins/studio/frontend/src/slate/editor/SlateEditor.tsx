@@ -40,13 +40,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceAround,
-  ArrowDown,
-  ArrowUp,
   Copy,
-  Eye,
-  EyeOff,
-  Lock,
-  LockOpen,
   Plus,
   Redo2,
   Trash2,
@@ -81,7 +75,10 @@ import { KINDS, newBlock } from './blocks.ts';
 import { EditorCanvas } from './EditorCanvas.tsx';
 import * as history from './history.ts';
 import { Inspector } from './Inspector.tsx';
+import { KitPanel } from './KitPanel.tsx';
+import { Layers } from './Layers.tsx';
 import * as ops from './ops.ts';
+import { PicturesPanel } from './PicturesPanel.tsx';
 
 /**
  * The slate editor: the contest's slates, one open at a time, laid out on
@@ -144,6 +141,10 @@ const ALIGN_TOOLS = [
   ['vcenter', AlignCenterHorizontal],
   ['bottom', AlignEndHorizontal],
 ] as const;
+
+/** The editor's views: the slates, the brand kit, the pictures. */
+const VIEWS = ['slates', 'kit', 'pictures'] as const;
+type View = (typeof VIEWS)[number];
 
 const listKey = (contestId: number) => ['studio', String(contestId), 'slates'];
 
@@ -416,20 +417,33 @@ function Workbench({
     }
   };
 
-  const upload = async (file: File) => {
-    try {
-      await api.upload(file);
-      await queryClient.invalidateQueries({
+  const refreshAssets = useCallback(
+    () =>
+      queryClient.invalidateQueries({
         queryKey: ['studio', String(contestId), 'assets'],
-      });
+      }),
+    [contestId, queryClient],
+  );
+  const upload = async (file: File): Promise<Asset | null> => {
+    try {
+      const asset = await api.upload(file);
+      await refreshAssets();
+      return asset;
     } catch (error) {
       toast.error(errorMessage(error, t('studio.slates.editor.uploadFailed')));
+      return null;
     }
+  };
+  const deleteAsset = async (hash: string) => {
+    await api.removeAsset(hash);
+    await refreshAssets();
   };
 
   // The keys: never while typing in a field.
-  const latest = useRef({ open, selected, save, step, change });
-  latest.current = { open, selected, save, step, change };
+  const [view, setView] = useState<View>('slates');
+  const [kitDirty, setKitDirty] = useState(false);
+  const latest = useRef({ open, selected, save, step, change, view });
+  latest.current = { open, selected, save, step, change, view };
   useEffect(() => {
     const typing = (target: EventTarget | null) =>
       target instanceof HTMLElement &&
@@ -442,8 +456,9 @@ function Workbench({
         save: s,
         step: st,
         change: ch,
+        view: v,
       } = latest.current;
-      if (!o) return;
+      if (!o || v !== 'slates') return;
       const mod = event.ctrlKey || event.metaKey;
       if (mod && event.key.toLowerCase() === 's') {
         event.preventDefault();
@@ -504,14 +519,15 @@ function Workbench({
 
   // Leaving the page with unsaved changes asks first.
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty && !kitDirty) return;
     const onLeave = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
-  }, [dirty]);
+  }, [dirty, kitDirty]);
 
   const viewport = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState<'fit' | 1>('fit');
+  const [safeArea, setSafeArea] = useState(false);
   const [fitScale, setFitScale] = useState(0.5);
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -530,7 +546,8 @@ function Workbench({
     const observer = new ResizeObserver(fit);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [open !== null]);
+    // The viewport is drawn again when the slate opens or the view returns.
+  }, [open !== null, view]);
   const scale = zoom === 'fit' ? fitScale : 1;
 
   const block =
@@ -541,9 +558,15 @@ function Workbench({
   const data = useMemo(
     () =>
       contest
-        ? { contest, board: feed.board.data, runs: feed.runs.data, now }
+        ? {
+            contest,
+            board: feed.board.data,
+            runs: feed.runs.data,
+            now,
+            kit: feed.slates.kit,
+          }
         : null,
-    [contest, feed.board.data, feed.runs.data, now],
+    [contest, feed.board.data, feed.runs.data, now, feed.slates.kit],
   );
 
   const select = (ids: string[], toggle: boolean) =>
@@ -601,104 +624,142 @@ function Workbench({
     <div className="flex h-svh min-h-[36rem] flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <h1 className="text-sm font-semibold">{t('studio.slates.title')}</h1>
-        {slates && slates.length > 0 ? (
-          <Select
-            value={open ? String(open.base.id) : undefined}
-            onValueChange={(id) => leaving(() => load(Number(id)))}
-          >
-            <SelectTrigger
-              className="h-8 w-auto max-w-64"
-              aria-label={t('studio.slates.editor.pick')}
-              data-testid="slate-pick"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {slates.map((s) => (
-                <SelectItem key={s.id} value={String(s.id)}>
-                  {s.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        ) : null}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
+        <div
+          className="mr-2 flex rounded-md border p-0.5"
+          role="tablist"
+          aria-label={t('studio.slates.title')}
+        >
+          {VIEWS.map((v) => (
+            <button
+              key={v}
               type="button"
-              variant="outline"
-              size="sm"
-              data-testid="slate-menu"
+              role="tab"
+              aria-selected={view === v}
+              data-view={v}
+              onClick={() => setView(v)}
+              className={cn(
+                'h-7 rounded px-2.5 text-sm transition-colors',
+                view === v
+                  ? 'bg-secondary font-medium'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
             >
-              {t('studio.slates.editor.slateMenu')}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start">
-            <DropdownMenuItem
-              onSelect={() =>
-                leaving(() => void create(t('studio.slates.editor.untitled')))
-              }
-              data-testid="slate-new"
-            >
-              {t('studio.slates.editor.new')}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={!open}
-              onSelect={() =>
-                open &&
-                leaving(
-                  () =>
-                    void create(
-                      t('studio.slates.editor.copyName', {
-                        name: open.name,
-                      }).slice(0, 80),
-                      open.history.present,
-                    ),
-                )
-              }
-            >
-              {t('studio.slates.editor.duplicateSlate')}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => importInput.current?.click()}>
-              {t('studio.slates.editor.import')}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!open} onSelect={exportJson}>
-              {t('studio.slates.editor.export')}
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              disabled={!open}
-              onSelect={remove}
-              className="text-destructive"
-            >
-              {t('studio.slates.editor.delete')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <input
-          ref={importInput}
-          type="file"
-          accept="application/json,.json"
-          className="hidden"
-          aria-label={t('studio.slates.editor.import')}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) leaving(() => void importJson(file));
-            event.target.value = '';
-          }}
-        />
-        {open ? (
-          <Input
-            className="h-8 w-48"
-            value={open.name}
-            maxLength={80}
-            aria-label={t('studio.slates.editor.name')}
-            onChange={(event) => setOpen({ ...open, name: event.target.value })}
-          />
+              {t(`studio.slates.views.${v}`)}
+              {(v === 'slates' && dirty) || (v === 'kit' && kitDirty) ? (
+                <span
+                  aria-hidden
+                  className="ml-1.5 inline-block size-1.5 rounded-full bg-amber-500 align-middle"
+                />
+              ) : null}
+            </button>
+          ))}
+        </div>
+        {view === 'slates' ? (
+          <>
+            {slates && slates.length > 0 ? (
+              <Select
+                value={open ? String(open.base.id) : undefined}
+                onValueChange={(id) => leaving(() => load(Number(id)))}
+              >
+                <SelectTrigger
+                  className="h-8 w-auto max-w-64"
+                  aria-label={t('studio.slates.editor.pick')}
+                  data-testid="slate-pick"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {slates.map((s) => (
+                    <SelectItem key={s.id} value={String(s.id)}>
+                      {s.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="slate-menu"
+                >
+                  {t('studio.slates.editor.slateMenu')}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                <DropdownMenuItem
+                  onSelect={() =>
+                    leaving(
+                      () => void create(t('studio.slates.editor.untitled')),
+                    )
+                  }
+                  data-testid="slate-new"
+                >
+                  {t('studio.slates.editor.new')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={!open}
+                  onSelect={() =>
+                    open &&
+                    leaving(
+                      () =>
+                        void create(
+                          t('studio.slates.editor.copyName', {
+                            name: open.name,
+                          }).slice(0, 80),
+                          open.history.present,
+                        ),
+                    )
+                  }
+                >
+                  {t('studio.slates.editor.duplicateSlate')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => importInput.current?.click()}>
+                  {t('studio.slates.editor.import')}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={!open} onSelect={exportJson}>
+                  {t('studio.slates.editor.export')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  disabled={!open}
+                  onSelect={remove}
+                  className="text-destructive"
+                >
+                  {t('studio.slates.editor.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <input
+              ref={importInput}
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              aria-label={t('studio.slates.editor.import')}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) leaving(() => void importJson(file));
+                event.target.value = '';
+              }}
+            />
+            {open ? (
+              <Input
+                className="h-8 w-48"
+                value={open.name}
+                maxLength={80}
+                aria-label={t('studio.slates.editor.name')}
+                onChange={(event) =>
+                  setOpen({ ...open, name: event.target.value })
+                }
+              />
+            ) : null}
+          </>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
-          {dirty ? (
+          {view === 'slates' && dirty ? (
             <span
               className="text-xs text-amber-700 dark:text-amber-400"
               data-testid="slate-dirty"
@@ -706,15 +767,17 @@ function Workbench({
               {t('studio.slates.editor.unsaved')}
             </span>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            disabled={!open || !dirty || saving || !open.name.trim()}
-            onClick={() => void save()}
-            data-testid="slate-save"
-          >
-            {t('studio.slates.editor.save')}
-          </Button>
+          {view === 'slates' ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={!open || !dirty || saving || !open.name.trim()}
+              onClick={() => void save()}
+              data-testid="slate-save"
+            >
+              {t('studio.slates.editor.save')}
+            </Button>
+          ) : null}
           <Button asChild variant="ghost" size="sm">
             <Link to={`/contests/${contestId}/studio`}>
               {t('studio.slates.editor.toConsole')}
@@ -723,7 +786,26 @@ function Workbench({
         </div>
       </div>
 
-      {!open || !slate ? (
+      {view === 'kit' ? (
+        <KitPanel
+          api={api}
+          assets={assets}
+          artwork={feed.slates.artwork}
+          want={feed.slates.want}
+          onUpload={upload}
+          preview={slate && data ? { slate, data } : null}
+          onDirty={setKitDirty}
+        />
+      ) : view === 'pictures' ? (
+        <PicturesPanel
+          assets={assets}
+          artwork={feed.slates.artwork}
+          slates={slates}
+          kit={feed.slates.kit}
+          onUpload={upload}
+          onDelete={deleteAsset}
+        />
+      ) : !open || !slate ? (
         <div className="p-6">
           {slates && slates.length === 0 ? (
             <EmptyState>
@@ -745,7 +827,7 @@ function Workbench({
           )}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_18rem]">
           <div className="flex min-h-0 min-w-0 flex-col">
             <div
               className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1"
@@ -839,6 +921,18 @@ function Workbench({
                 <Button
                   type="button"
                   size="sm"
+                  variant={safeArea ? 'secondary' : 'ghost'}
+                  className="h-8"
+                  aria-pressed={safeArea}
+                  onClick={() => setSafeArea((on) => !on)}
+                  data-testid="slate-safe-area"
+                >
+                  {t('studio.slates.editor.safeArea')}
+                </Button>
+                <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+                <Button
+                  type="button"
+                  size="sm"
                   variant={zoom === 'fit' ? 'secondary' : 'ghost'}
                   className="h-8"
                   onClick={() => setZoom('fit')}
@@ -860,7 +954,9 @@ function Workbench({
               ref={viewport}
               className={cn(
                 'min-h-0 flex-1 bg-muted/40 p-3',
-                zoom === 1 ? 'overflow-auto' : 'overflow-hidden',
+                zoom === 1
+                  ? 'overflow-auto'
+                  : 'flex items-center justify-center overflow-hidden',
               )}
             >
               {data ? (
@@ -869,6 +965,7 @@ function Workbench({
                   selected={selected}
                   scale={zoom === 'fit' ? Math.max(0.1, scale - 0.02) : scale}
                   data={data}
+                  safeArea={safeArea}
                   artwork={feed.slates.artwork}
                   onSelect={select}
                   onGesture={gesture}
@@ -877,6 +974,14 @@ function Workbench({
                 />
               ) : null}
             </div>
+            <div className="max-h-[38%] shrink-0 overflow-y-auto border-t p-3">
+              <Layers
+                slate={slate}
+                selected={selected}
+                onSelect={select}
+                onChange={change}
+              />
+            </div>
           </div>
           <aside className="flex min-h-0 flex-col gap-4 overflow-y-auto border-l p-3">
             <Inspector
@@ -884,6 +989,7 @@ function Workbench({
               slate={slate}
               assets={assets}
               artwork={feed.slates.artwork}
+              kit={feed.slates.kit}
               onProps={(patch) =>
                 block && change(ops.setProps(slate, block.id, patch))
               }
@@ -892,12 +998,6 @@ function Workbench({
               }
               onBackground={(background) => change({ ...slate, background })}
               onUpload={(file) => void upload(file)}
-            />
-            <Layers
-              slate={slate}
-              selected={selected}
-              onSelect={select}
-              onChange={change}
             />
           </aside>
         </div>
@@ -935,139 +1035,4 @@ function Workbench({
       {confirmDialog}
     </div>
   );
-}
-
-/** The slate's blocks, top first: pick, lock, hide and restack them. */
-function Layers({
-  slate,
-  selected,
-  onSelect,
-  onChange,
-}: {
-  slate: Slate;
-  selected: ReadonlySet<string>;
-  onSelect: (ids: string[], toggle: boolean) => void;
-  onChange: (slate: Slate) => void;
-}) {
-  const { t } = useTranslation();
-  const blocks = [...slate.blocks].reverse();
-  return (
-    <section className="flex flex-col gap-2" aria-labelledby="slate-layers">
-      <h3 id="slate-layers" className="text-sm font-semibold">
-        {t('studio.slates.editor.layers')}
-      </h3>
-      {blocks.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {t('studio.slates.editor.empty')}
-        </p>
-      ) : (
-        <ul className="divide-y rounded-md border" data-testid="slate-layers">
-          {blocks.map((b, i) => (
-            <li
-              key={b.id}
-              className={cn(
-                'flex items-center gap-1 px-2 py-1 text-sm',
-                selected.has(b.id) && 'bg-sky-600/10',
-              )}
-              data-layer={b.id}
-            >
-              <button
-                type="button"
-                className="min-w-0 flex-1 truncate text-left"
-                onClick={(event) =>
-                  onSelect(
-                    [b.id],
-                    event.shiftKey || event.ctrlKey || event.metaKey,
-                  )
-                }
-              >
-                <span
-                  className={cn(
-                    b.hidden && 'text-muted-foreground line-through',
-                  )}
-                >
-                  {layerName(b, t)}
-                </span>
-              </button>
-              <IconToggle
-                label={t(
-                  b.hidden
-                    ? 'studio.slates.editor.show'
-                    : 'studio.slates.editor.hide',
-                )}
-                onClick={() =>
-                  onChange(
-                    ops.flag(slate, new Set([b.id]), 'hidden', !b.hidden),
-                  )
-                }
-              >
-                {b.hidden ? <EyeOff /> : <Eye />}
-              </IconToggle>
-              <IconToggle
-                label={t(
-                  b.locked
-                    ? 'studio.slates.editor.unlock'
-                    : 'studio.slates.editor.lock',
-                )}
-                onClick={() =>
-                  onChange(
-                    ops.flag(slate, new Set([b.id]), 'locked', !b.locked),
-                  )
-                }
-              >
-                {b.locked ? <Lock /> : <LockOpen />}
-              </IconToggle>
-              <IconToggle
-                label={t('studio.slates.editor.forward')}
-                disabled={i === 0}
-                onClick={() => onChange(ops.restack(slate, b.id, 1))}
-              >
-                <ArrowUp />
-              </IconToggle>
-              <IconToggle
-                label={t('studio.slates.editor.backward')}
-                disabled={i === blocks.length - 1}
-                onClick={() => onChange(ops.restack(slate, b.id, -1))}
-              >
-                <ArrowDown />
-              </IconToggle>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function IconToggle({
-  label,
-  onClick,
-  disabled = false,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  disabled?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-7 [&_svg]:size-3.5"
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </Button>
-  );
-}
-
-/** A layer's name: a text block's own words, else its kind. */
-function layerName(b: Block, t: (key: string) => string): string {
-  if (b.kind === 'text') return b.props.text.split('\n')[0]!.slice(0, 40);
-  return t(`studio.slates.editor.kinds.${b.kind}`);
 }

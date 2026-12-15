@@ -18,6 +18,13 @@ import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { fitText, LEADING, roleSize } from './fit.ts';
 import {
+  EMPTY_KIT,
+  type Kit,
+  kitSlot,
+  needsPlate,
+  readableColour,
+} from './kit.ts';
+import {
   type Block,
   CANVAS,
   type Colour,
@@ -34,6 +41,8 @@ export interface SlateData {
   runs: RunFeed | null;
   /** Server time, epoch milliseconds. */
   now: number;
+  /** The contest's brand kit; the empty kit while it loads. */
+  kit?: Kit;
 }
 
 interface Props extends SlateData {
@@ -62,10 +71,29 @@ const JUSTIFY = { start: 'flex-start', center: 'center', end: 'flex-end' };
  * the editor draw this same frame scaled.
  */
 export function SlateCanvas({ slate, artwork, ...data }: Props) {
+  const kit = data.kit ?? EMPTY_KIT;
   const bg = slate.background;
-  const bgUrl = bg.source === 'asset' && bg.asset ? artwork(bg.asset) : null;
+  const bgUrl =
+    bg.source === 'asset' && bg.asset
+      ? artwork(bg.asset)
+      : bg.source === 'kit' && kit.background
+        ? artwork(kit.background)
+        : null;
+  // A kit colour text can't be read in sets that text in paper instead.
+  const frame: CSSProperties & Record<`--${string}`, string> = {
+    width: CANVAS.w,
+    height: CANVAS.h,
+  };
+  if (kit.accent) {
+    frame['--bc-slate-accent'] =
+      readableColour(kit, 'accent') ?? 'var(--bc-paper)';
+  }
+  if (kit.secondary) {
+    frame['--bc-slate-secondary'] =
+      readableColour(kit, 'secondary') ?? 'var(--bc-paper)';
+  }
   return (
-    <div className="bc-slate" style={{ width: CANVAS.w, height: CANVAS.h }}>
+    <div className="bc-slate" data-tone={kit.tone} style={frame}>
       {bgUrl ? (
         <img
           className="bc-slate-bg"
@@ -126,7 +154,10 @@ function BlockBody({
       );
     }
     case 'image': {
-      const url = isHash(block.props.asset) ? artwork(block.props.asset) : null;
+      const slot = kitSlot(block.props.asset);
+      const kit = data.kit ?? EMPTY_KIT;
+      const picture = slot ? kit[slot] : block.props.asset;
+      const url = picture && isHash(picture) ? artwork(picture) : null;
       if (!url) return null;
       return (
         <img
@@ -196,11 +227,76 @@ function BlockBody({
     case 'live':
       return <LiveBlock feed={block.props.feed} block={block} data={data} />;
     case 'sponsors':
-      // The brand kit's sponsor logos: none until the contest sets a kit.
-      return null;
+      return (
+        <Sponsors
+          kit={data.kit ?? EMPTY_KIT}
+          layout={block.props.layout}
+          block={block}
+          artwork={artwork}
+        />
+      );
     default:
       return block satisfies never;
   }
+}
+
+/**
+ * The kit's sponsor logos in order: one row, or a grid as square as the
+ * block allows. A logo that would vanish on the frame sits on a plate;
+ * one not loaded yet keeps its place empty.
+ */
+function Sponsors({
+  kit,
+  layout,
+  block,
+  artwork,
+}: {
+  kit: Kit;
+  layout: 'strip' | 'grid';
+  block: Block;
+  artwork: Pictures;
+}) {
+  const count = kit.sponsors.length;
+  if (count === 0) return null;
+  let columns = count;
+  if (layout === 'grid') {
+    // The column count whose cells come closest to the block's own shape.
+    let best = Infinity;
+    for (let c = 1; c <= count; c++) {
+      const rows = Math.ceil(count / c);
+      const cell = Math.min(block.w / c, block.h / rows);
+      const waste = block.w * block.h - cell * cell * count;
+      if (waste < best) {
+        best = waste;
+        columns = c;
+      }
+    }
+  }
+  return (
+    <div
+      className="bc-slate-sponsors"
+      data-layout={layout}
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
+    >
+      {kit.sponsors.map((sponsor) => {
+        const url = artwork(sponsor.asset);
+        return (
+          <div key={sponsor.asset} className="bc-slate-sponsor">
+            {url ? (
+              <span
+                className="bc-slate-plate"
+                data-plate={
+                  needsPlate(sponsor, kit.tone) ? kit.tone : undefined
+                }
+              >
+                <img src={url} alt="" />
+              </span>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 /** The text a clock block shows. */

@@ -192,6 +192,18 @@ export function restack(slate: Slate, id: string, by: 1 | -1): Slate {
   return { ...slate, blocks };
 }
 
+/** Moves block `id` to `index` in the drawing order (0 is the bottom). */
+export function moveTo(slate: Slate, id: string, index: number): Slate {
+  const from = slate.blocks.findIndex((b) => b.id === id);
+  if (from < 0) return slate;
+  const to = Math.min(Math.max(0, index), slate.blocks.length - 1);
+  if (to === from) return slate;
+  const blocks = [...slate.blocks];
+  const [moved] = blocks.splice(from, 1);
+  blocks.splice(to, 0, moved!);
+  return { ...slate, blocks };
+}
+
 /** Sets a flag on the chosen blocks. */
 export function flag(
   slate: Slate,

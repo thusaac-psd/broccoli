@@ -1127,6 +1127,7 @@
   inset: 0;
   overflow: hidden;
   background: var(--bc-ink);
+  color: var(--bc-paper);
 }
 .bc-screen .bc-slate-bg {
   position: absolute;
@@ -1234,4 +1235,62 @@
   font-size: var(--bc-size-s);
   font-weight: var(--bc-weight);
   color: var(--bc-paper-2);
+}
+
+/* The brand kit's sponsor logos: each fitted whole in an equal cell. A
+   logo that would vanish on the frame sits on a plate of the other tone. */
+.bc-screen .bc-slate-sponsors {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  gap: var(--bc-4);
+}
+.bc-screen .bc-slate-sponsor {
+  display: flex;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+}
+/* Hugs the logo, so a plate is the logo's size plus a margin, not the
+   cell's. */
+.bc-screen .bc-slate-plate {
+  display: flex;
+  height: 100%;
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: var(--bc-2);
+  border-radius: var(--bc-radius);
+}
+.bc-screen .bc-slate-plate[data-plate='dark'] {
+  background: #f3f1ec;
+}
+.bc-screen .bc-slate-plate[data-plate='light'] {
+  background: #14171d;
+}
+.bc-screen .bc-slate-plate img {
+  height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+/* A light-toned slate: dark text on a light frame. Its live panels stay
+   dark, as they are on the board. Each text colour passes 4.5:1 on the
+   light frame. */
+.bc-screen .bc-slate[data-tone='light'] {
+  --bc-ink: #f3f1ec;
+  --bc-paper: #14171d;
+  --bc-paper-2: #4a5260;
+  --bc-slate-accent: #7a5c00;
+  --bc-slate-secondary: #2f5d93;
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-slate-live,
+.bc-screen .bc-slate[data-tone='light'] .bc-slate-bar {
+  --bc-ink: #0f1218;
+  --bc-paper: #f3f1ec;
+  --bc-paper-2: #b4bac4;
+  color: var(--bc-paper);
 }

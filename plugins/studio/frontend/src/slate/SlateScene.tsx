@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 
 import type { Pictures } from '../feed/use-screen-feed.ts';
+import type { Kit } from './kit.ts';
 import { readSlate, type Slate, slatePictures } from './model.ts';
 import { SlateCanvas, type SlateData } from './SlateCanvas.tsx';
 
@@ -14,6 +15,8 @@ export interface SlateSource {
   artwork: Pictures;
   /** Asks for these pictures to be loaded. */
   want: (hashes: string[]) => void;
+  /** The contest's brand kit, read live. */
+  kit: Kit;
 }
 
 type Loaded =
@@ -68,11 +71,21 @@ export function SlateScene({
   if (!loaded || loaded.at !== at) {
     // The previous slate stays up until the next one loads.
     return loaded && 'slate' in loaded ? (
-      <SlateCanvas slate={loaded.slate} artwork={source.artwork} {...data} />
+      <SlateCanvas
+        slate={loaded.slate}
+        artwork={source.artwork}
+        {...data}
+        kit={source.kit}
+      />
     ) : null;
   }
   if ('failed' in loaded) return <>{fallback}</>;
   return (
-    <SlateCanvas slate={loaded.slate} artwork={source.artwork} {...data} />
+    <SlateCanvas
+      slate={loaded.slate}
+      artwork={source.artwork}
+      {...data}
+      kit={source.kit}
+    />
   );
 }
