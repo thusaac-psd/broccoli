@@ -946,6 +946,32 @@ test.describe('director console', () => {
     );
   });
 
+  test('with a relay, a split can show each screen with its webcam in the corner', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
+        ],
+      ],
+      before: (page) =>
+        page.route('http://relay.test/**', (route) =>
+          route.fulfill({ status: 503 }),
+        ),
+    });
+    await page.locator('[role="radio"][data-scene="split"]').click();
+    const view = page.getByRole('radiogroup', { name: 'Each slot shows' });
+    await expect(
+      view.getByRole('radio', { name: 'Screen', exact: true }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: 'Top 4' }).click();
+    await view.getByRole('radio', { name: 'Screen + webcam' }).click();
+    await expect.poll(() => state.preview.params.view).toBe('both');
+  });
+
   test('without a relay, the team focus offers no big picture', async ({
     page,
   }) => {

@@ -180,7 +180,12 @@ export function Composer({
             />
           ) : null}
           {scene === 'split' ? (
-            <SplitFields params={params} set={set} board={board} />
+            <SplitFields
+              params={params}
+              set={set}
+              board={board}
+              hasFeeds={hasFeeds}
+            />
           ) : null}
           {scene === 'stats' ? (
             <Group label={t('studio.console.field.problemMark')}>
@@ -393,10 +398,12 @@ function SplitFields({
   params,
   set,
   board,
+  hasFeeds,
 }: {
   params: Record<string, unknown>;
   set: Set;
   board: BoardFeed | null;
+  hasFeeds: boolean;
 }) {
   const { t } = useTranslation();
   const rows = new Map((board?.rows ?? []).map((row) => [row.user_id, row]));
@@ -407,6 +414,7 @@ function SplitFields({
   const choose = (next: number[]) => set({ teams: next, rotate: undefined });
   return (
     <div className="flex flex-col gap-2">
+      {hasFeeds ? <SplitView params={params} set={set} /> : null}
       <Group label={t('studio.console.split.choose')}>
         <Button
           type="button"
@@ -509,6 +517,49 @@ function SplitFields({
 
 /** What the team focus scene's big slot plays. */
 const VIEWS = ['screen', 'cam'] as const;
+
+/** What each split slot plays: the screen, the screen with the webcam in
+    its corner, or the webcam. */
+const SPLIT_VIEWS = ['screen', 'both', 'cam'] as const;
+
+function SplitView({
+  params,
+  set,
+}: {
+  params: Record<string, unknown>;
+  set: Set;
+}) {
+  const { t } = useTranslation();
+  const current =
+    params.view === 'cam' || params.view === 'both' ? params.view : 'screen';
+  return (
+    <Group label={t('studio.console.split.viewLabel')}>
+      <div
+        className="flex gap-1"
+        role="radiogroup"
+        aria-label={t('studio.console.split.viewLabel')}
+      >
+        {SPLIT_VIEWS.map((view) => (
+          <button
+            key={view}
+            type="button"
+            role="radio"
+            aria-checked={view === current}
+            className={cn(
+              'whitespace-nowrap rounded-md border px-2 py-1 text-sm',
+              view === current
+                ? 'border-emerald-600 bg-emerald-600/10'
+                : 'hover:bg-accent',
+            )}
+            onClick={() => set({ view: view === 'screen' ? undefined : view })}
+          >
+            {t(`studio.console.split.view.${view}`)}
+          </button>
+        ))}
+      </div>
+    </Group>
+  );
+}
 
 /** A labelled row of the composer, its controls on one line under the label. */
 /**

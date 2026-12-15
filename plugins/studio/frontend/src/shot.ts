@@ -28,8 +28,10 @@ export interface SceneShot {
   around?: number;
   /** team: the team's user id. */
   team?: number;
-  /** team: the big slot plays the webcam rather than the screen. */
-  view?: 'cam';
+  /** team: the big slot plays the webcam rather than the screen. split:
+      each slot plays the webcam, or (`both`) the screen with the webcam
+      in its corner. */
+  view?: 'cam' | 'both';
   /** split: the teams, in slot order. */
   teams?: number[];
   /** split: steps down the board in groups of this many instead. */
@@ -76,7 +78,12 @@ export function resolveShot(
     page: whole(p.page),
     around: whole(p.around),
     team: whole(p.team),
-    view: p.view === 'cam' ? 'cam' : undefined,
+    view:
+      p.view === 'cam'
+        ? 'cam'
+        : p.view === 'both' && program.scene === 'split'
+          ? 'both'
+          : undefined,
     teams: program.scene === 'split' ? readTeams(p.teams) : undefined,
     rotate: p.rotate === 4 || p.rotate === 8 ? p.rotate : undefined,
     problem: text(p.problem, 8),
