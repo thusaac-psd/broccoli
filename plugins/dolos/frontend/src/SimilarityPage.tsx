@@ -184,6 +184,12 @@ function Loaded({
     problemId: idParam('problem'),
     userId: idParam('user'),
   }));
+  const api = useSimilarityApi(contestId);
+  const habitsToReview = useQuery({
+    queryKey: keys.habitsToReview(contestId),
+    queryFn: () =>
+      api.habits({}, { page: 1, per_page: 1 }).then((r) => r.to_review),
+  });
   const aiToReview = overview.problems.reduce(
     (n, p) => n + p.reference_flagged_unreviewed,
     0,
@@ -205,7 +211,14 @@ function Loaded({
               </span>
             )}
           </TabsTrigger>
-          <TabsTrigger value="habits">{t('dolos.tab.habits')}</TabsTrigger>
+          <TabsTrigger value="habits" className="gap-1.5">
+            {t('dolos.tab.habits')}
+            {habitsToReview.data !== undefined && habitsToReview.data > 0 && (
+              <span className="rounded-full bg-amber-500/15 px-1.5 text-xs font-medium tabular-nums text-amber-800 dark:text-amber-300">
+                {habitsToReview.data}
+              </span>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="clusters">{t('dolos.tab.clusters')}</TabsTrigger>
           <TabsTrigger value="problems">{t('dolos.tab.problems')}</TabsTrigger>
           <TabsTrigger value="references">

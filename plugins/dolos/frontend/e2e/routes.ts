@@ -242,6 +242,9 @@ export const HABITS = [
     problems: 2,
     match_id: 1,
     reference_similarity: 0.87,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [
       { habit: 'guarded_read', shown: true },
       { habit: 'reserve', shown: true },
@@ -274,6 +277,9 @@ export const HABITS = [
     problems: 2,
     match_id: null,
     reference_similarity: null,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [
       { habit: 'static_cast', shown: true },
       { habit: 'sentence_comment', shown: true },
@@ -298,6 +304,9 @@ export const HABITS = [
     problems: 1,
     match_id: null,
     reference_similarity: null,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [
       { habit: 'tie_nullptr', shown: true },
       { habit: 'std_prefix', shown: true },
@@ -321,6 +330,9 @@ export const HABITS = [
     problems: 1,
     match_id: null,
     reference_similarity: null,
+    review: 'unreviewed',
+    review_note: '',
+    review_changed: false,
     reasons: [{ habit: 'global_array', shown: true }],
   },
 ];
@@ -483,6 +495,7 @@ const ATTEMPT = {
   verdict: 'WrongAnswer',
   attempt: 1,
   previous_id: null,
+  ai_flags: [],
 };
 const list = (data: unknown[]) => ({
   data,
@@ -503,6 +516,7 @@ export const ROUTES: MockRoute[] = [
           previous_id: 10,
           match_id: 42,
           match_similarity: 0.89,
+          ai_flags: ['habits', 'structure'],
           verdict: 'Accepted',
           score: 100,
         },
@@ -656,6 +670,9 @@ export const ROUTES: MockRoute[] = [
         field_programs: 9126,
       },
       flag_one_in: 200,
+      to_review: HABITS.length,
+      structure_problems: 1,
+      structure_needs: { references: 5, submissions: 30 },
       pagination: {
         page: 1,
         per_page: 25,
@@ -692,6 +709,11 @@ export const ROUTES: MockRoute[] = [
         right: { language: 'cpp', source: SOURCE_AI },
       },
     }),
+  ],
+  [
+    'POST',
+    new RegExp(`^${BASE}/habits/reviews$`),
+    () => ({ data: { updated: 1 } }),
   ],
   [
     'GET',

@@ -1,11 +1,23 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
+  Checkbox,
   DataTable,
   type DataTableColumn,
   FilterDropdown,
+  toast,
+  useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { Bot, Columns2, ListChecks } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  Bot,
+  CheckCircle2,
+  CircleDashed,
+  Columns2,
+  Filter,
+  ListChecks,
+  XCircle,
+} from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -13,6 +25,7 @@ import { keys, useSimilarityApi } from '../api';
 import { percent, personName } from '../lib/format';
 import { similarityPath, submissionPath } from '../lib/links';
 import type { PageParams } from '../lib/query';
+import { settled } from '../lib/settle';
 import { useResultTable } from '../lib/useResultTable';
 import type {
   FlaggedHabits,
@@ -20,12 +33,19 @@ import type {
   HabitPage,
   HabitReason,
   Overview,
+  Review,
 } from '../types';
+import { BulkActionBar } from './BulkActionBar';
 import { ProblemLabel } from './CompareDialog';
+import { HabitsExport } from './HabitsExport';
 import { ReferenceCompareDialog } from './ReferenceMatches';
+import { ReviewPill } from './ReviewPill';
 import { StructureCompareDialog } from './StructureCompare';
 
 const PER_PAGE = 25;
+
+/** A row is one contestant on one problem, and so is a decision. */
+const rowKey = (row: FlaggedHabits) => `${row.problem_id}:${row.user_id}`;
 
 /**
  * Submissions whose coding habits or structure look most like the contest's AI
@@ -48,6 +68,9 @@ export function HabitsTable({
   const [page, setPage] = useState<HabitPage | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [likeness, setLikeness] = useState<number | null>(null);
+  const queryClient = useQueryClient();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirm, confirmDialog] = useConfirmDialog();
 
   const fetchHabits = useCallback(
     async (_api: unknown, params: PageParams) => {
@@ -58,8 +81,93 @@ export function HabitsTable({
     [api, filters],
   );
 
+  const toggle = useCallback((key: string, on: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const reviewSelected = useCallback(
+    async (status: Review) => {
+      const rows = [...selected].map(
+        (key) => key.split(':').map(Number) as [number, number],
+      );
+      try {
+        const data = await settled(api.reviewHabits(rows, status), t);
+        toast.success(
+          t(`dolos.habits.bulkDone.${status}`, {
+            count: data?.data.updated ?? rows.length,
+          }),
+        );
+        setSelected(new Set());
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: keys.all(contestId) });
+      }
+    },
+    [api, contestId, queryClient, selected, t],
+  );
+
+  const askReview = (status: Review) =>
+    confirm({
+      title: t(`dolos.matches.bulkTitle.${status}`),
+      description: t(
+        status === 'unreviewed'
+          ? 'dolos.habits.bulkConfirm.unreviewed'
+          : `dolos.matches.bulkConfirm.${status}`,
+        { count: selected.size },
+      ),
+      confirmLabel: t(`dolos.matches.action.${status}`),
+      destructive: status === 'confirmed',
+      failureMessage: t('dolos.review.failed'),
+      onConfirm: () => reviewSelected(status),
+    });
+
   const columns = useMemo<DataTableColumn<FlaggedHabits>[]>(
     () => [
+      {
+        id: 'select',
+        header: ({ table }) => {
+          const ids = table
+            .getRowModel()
+            .rows.map((r) => rowKey(r.original as FlaggedHabits));
+          const all = ids.length > 0 && ids.every((id) => selected.has(id));
+          const some = ids.some((id) => selected.has(id));
+          return (
+            <Checkbox
+              aria-label={t('dolos.pairs.selectPage')}
+              checked={all ? true : some ? 'indeterminate' : false}
+              onCheckedChange={() =>
+                setSelected((prev) => {
+                  const next = new Set(prev);
+                  for (const id of ids) {
+                    if (all) next.delete(id);
+                    else next.add(id);
+                  }
+                  return next;
+                })
+              }
+            />
+          );
+        },
+        cell: ({ row }) => (
+          <Checkbox
+            aria-label={t('dolos.habits.select', {
+              name: personName(
+                row.original.username,
+                row.original.display_name,
+              ),
+              problem: row.original.label ?? '?',
+            })}
+            checked={selected.has(rowKey(row.original))}
+            onCheckedChange={(checked) =>
+              toggle(rowKey(row.original), checked === true)
+            }
+          />
+        ),
+      },
       {
         id: 'contestant',
         header: t('dolos.matches.col.contestant'),
@@ -126,6 +234,20 @@ export function HabitsTable({
         ),
       },
       {
+        id: 'review',
+        header: t('dolos.pairs.col.review'),
+        cell: ({ row }) => (
+          <span className="inline-flex flex-col items-start gap-1">
+            <ReviewPill review={row.original.review} kind="reference" />
+            {row.original.review_changed && (
+              <span className="text-xs text-muted-foreground">
+                {t('dolos.habits.reviewedEarlier')}
+              </span>
+            )}
+          </span>
+        ),
+      },
+      {
         id: 'reference',
         header: t('dolos.habits.col.reference'),
         cell: ({ row }) => {
@@ -147,8 +269,19 @@ export function HabitsTable({
         },
       },
     ],
-    [contestId, t],
+    [contestId, selected, t, toggle],
   );
+
+  const setFilter = (next: HabitFilters) => {
+    setSelected(new Set());
+    onFiltersChange(next);
+  };
+  const reviewOptions = [
+    { value: 'all', label: t('dolos.filter.anyReview') },
+    { value: 'unreviewed', label: t('dolos.review.unreviewed') },
+    { value: 'confirmed', label: t('dolos.matches.review.confirmed') },
+    { value: 'dismissed', label: t('dolos.matches.review.dismissed') },
+  ];
 
   const problemOptions = [
     { value: 'all', label: t('dolos.filter.allProblems') },
@@ -165,19 +298,33 @@ export function HabitsTable({
         value={filters.problemId == null ? 'all' : String(filters.problemId)}
         options={problemOptions}
         onChange={(v) =>
-          onFiltersChange({
+          setFilter({
             ...filters,
             problemId: v === 'all' ? undefined : Number(v),
           })
         }
         className="w-auto max-w-72"
       />
-      {(filters.problemId != null || filters.userId != null) && (
+      <FilterDropdown
+        icon={<Filter className="h-4 w-4" />}
+        value={filters.review ?? 'all'}
+        options={reviewOptions}
+        onChange={(v) =>
+          setFilter({
+            ...filters,
+            review: v === 'all' ? undefined : (v as Review),
+          })
+        }
+        className="w-auto"
+      />
+      {(filters.problemId != null ||
+        filters.userId != null ||
+        filters.review != null) && (
         <Button
           variant="ghost"
           size="sm"
           className="h-9 text-xs"
-          onClick={() => onFiltersChange({})}
+          onClick={() => setFilter({})}
         >
           {t('dolos.filter.reset')}
         </Button>
@@ -198,6 +345,15 @@ export function HabitsTable({
               field: profile.field_programs,
               oneIn: page?.flag_one_in ?? 0,
             })}
+        {page &&
+          page.structure_problems < overview.problems.length &&
+          ' ' +
+            t('dolos.habits.structureCoverage', {
+              count: page.structure_problems,
+              total: overview.problems.length,
+              references: page.structure_needs.references,
+              submissions: page.structure_needs.submissions,
+            })}
         {profile &&
           !profile.fitted &&
           ' ' +
@@ -206,6 +362,38 @@ export function HabitsTable({
               count: profile.model_programs,
             })}
       </p>
+      <BulkActionBar
+        selectedCount={selected.size}
+        onClear={() => setSelected(new Set())}
+      >
+        <Button
+          variant="destructive"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onClick={() => askReview('confirmed')}
+        >
+          <XCircle className="h-3.5 w-3.5" />
+          {t('dolos.matches.action.confirmed')}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onClick={() => askReview('dismissed')}
+        >
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          {t('dolos.matches.action.dismissed')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1 text-xs"
+          onClick={() => askReview('unreviewed')}
+        >
+          <CircleDashed className="h-3.5 w-3.5" />
+          {t('dolos.bulk.action.unreviewed')}
+        </Button>
+      </BulkActionBar>
       <DataTable<FlaggedHabits>
         {...table.controls}
         columns={columns}
@@ -216,6 +404,15 @@ export function HabitsTable({
         defaultPerPage={PER_PAGE}
         emptyMessage={t('dolos.habits.empty')}
         toolbar={toolbar}
+        actions={
+          <HabitsExport
+            contestId={contestId}
+            filters={filters}
+            search={table.controls.state.search ?? ''}
+            selected={selected}
+            rowKey={rowKey}
+          />
+        }
       />
       <ReferenceCompareDialog
         contestId={contestId}
@@ -228,6 +425,7 @@ export function HabitsTable({
         submissionId={likeness}
         onClose={() => setLikeness(null)}
       />
+      {confirmDialog}
     </div>
   );
 }

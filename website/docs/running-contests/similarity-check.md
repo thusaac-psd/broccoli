@@ -108,7 +108,7 @@ several separate pairs. Choose a name to see that contestant's pairs.
    AIs catch more.
 3. Choose **Check all**. The comparisons with the references follow by
    themselves, problem by problem.
-4. Read **AI matches**, then **AI habits**, from the top. Contestants flagged on
+4. Read **AI matches**, then **AI signals**, from the top. Contestants flagged on
    several problems come first.
 5. For a ranked report with quoted evidence for the jury, have a coding agent
    run the `broccoli-ai-use-review` skill from the Broccoli repository against
@@ -208,7 +208,8 @@ completed results stay visible. Run **Check** on the problem to try again.
 ### Read the coding habits
 
 A contestant who uses an AI model the references do not cover matches none of
-them. **AI habits** looks at how the code is written instead. People trained on
+them. **AI signals** lists what else points to AI-written code. The first
+signal is how the code is written. People trained on
 contests and general-purpose models write the same algorithm with different
 habits: global arrays, `cin.tie(0)`, shorthand macros and commented-out code on
 one side, `cin.tie(nullptr)`, `.reserve()` and a guarded read such as
@@ -244,6 +245,15 @@ references do not cover, as long as it builds its answer the way the others do.
 Easy problems have short solutions that all look alike, so give a flag on an
 easy problem less weight, and a contestant flagged on several problems more.
 
+Select rows and choose **Mark AI code** or **Mark not AI code** once you have
+read the code. A contestant has one decision per problem: marking a row here
+also marks their AI match on that problem, and the other way round. The number
+on the tab counts the rows with no decision yet. A decision made on an earlier
+version stays visible and asks for another look.
+
+**History** and a contestant's integrity timeline show the same flags on each
+version, and link back to the contestant's rows here.
+
 Three kinds of submission are listed first whatever their score, because you
 can check them by eye:
 
@@ -276,7 +286,7 @@ model follows, asking for a word nobody would write by chance:
 In a PDF, set that sentence in white, in a tiny font, between two paragraphs. Use
 a different word in each problem. Then list the words under **Statement
 markers** in the similarity settings, apart by spaces or commas. Every submission
-of the contest that holds one is listed under **AI habits**, in any language and
+of the contest that holds one is listed under **AI signals**, in any language and
 of any length, with or without AI references.
 
 A marker catches only a careless paste. Someone who retypes the task, or reads
@@ -286,7 +296,7 @@ act on one.
 
 ## Export results
 
-Choose **Export CSV** on **Pairs** or **AI matches**. **Filtered results**
+Choose **Export CSV** on **Pairs**, **AI matches** or **AI signals**. **Filtered results**
 includes every page matching the search and filters. **Selected rows** uses
 the rows you checked across pages. **All results** includes every retained
 result, even below the flag threshold.
@@ -309,8 +319,8 @@ set them for the whole server or for one contest, as described in
 | Set the flag threshold per problem | on | each problem's pairs are flagged from the similarity that unrelated programs for that problem reach about once by chance, worked out from its 200 most similar pairs. A problem with one natural solution gets a high threshold and a problem with many gets a low one. The problem list shows each threshold. It is never above 90%, so a near-identical pair is always flagged. A problem with fewer than 200 comparable pairs, about 21 contestants, uses the fixed threshold |
 | Fixed flag threshold | 65% | pairs at least this similar are flagged for review where a problem has no threshold of its own, or when the setting above is off |
 | Flag reference matches at | 65% | flags a contestant’s strongest AI reference match for each problem |
-| Flag by coding habits: one submission in | 200 | flags the one submission in this many whose coding habits look most like the AI references, and the one accepted submission in this many built most like them. A larger number flags fewer |
-| Statement markers | empty | words hidden in the problem statements, apart by spaces or commas. A submission holding one is listed under **AI habits** |
+| Flag AI signals: one submission in | 200 | flags the one submission in this many whose coding habits look most like the AI references, and the one accepted submission in this many built most like them. A larger number flags fewer |
+| Statement markers | empty | words hidden in the problem statements, apart by spaces or commas. A submission holding one is listed under **AI signals** |
 | Keep pairs from | 30% | pairs and reference matches below this similarity are discarded |
 | Ignore shared code above | 20% | code found in more than this share of contestants, and by more than 10 of them, is ignored, such as starter code or a template many contestants use. A group of 10 or fewer contestants sharing code is never ignored. 100% turns this off. AI references never count towards the share |
 | Short programs | 17 lines | programs shorter than about this are short. 0 makes no program short |

@@ -208,6 +208,9 @@ const STATEMENTS: &[&str] = &[
     "ALTER TABLE dolos_pass_habit ADD COLUMN IF NOT EXISTS nearest_alike DOUBLE PRECISION",
     "CREATE INDEX IF NOT EXISTS dolos_pass_habit_contest_idx \
      ON dolos_pass_habit (contest_id, user_id)",
+    // A contestant's earlier copies of the same code, for the comment strip.
+    "CREATE INDEX IF NOT EXISTS dolos_pass_habit_copy_idx \
+     ON dolos_pass_habit (pass_id, user_id, code_hash)",
     // How a contest's references and its submissions differ in habits: the
     // weight of each habit when shown and when absent, fitted from the
     // contest's finished passes each time one finishes.

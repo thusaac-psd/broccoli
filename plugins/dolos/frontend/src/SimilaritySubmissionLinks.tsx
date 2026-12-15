@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import { keys, useSimilarityApi } from './api';
+import { AiFlagsChip } from './components/AiFlagsChip';
 import { CompareDialog } from './components/CompareDialog';
 import { ReferenceCompareDialog } from './components/ReferenceMatches';
 import { flagThreshold, percent, personName, tone } from './lib/format';
@@ -124,7 +125,8 @@ function Links({
     (m) =>
       m.submission_id === submissionId && m.similarity * 100 >= referenceFlag,
   );
-  if (pairs.length === 0 && !match) return null;
+  const flags = links.data.flags.find((f) => f.submission_id === submissionId);
+  if (pairs.length === 0 && !match && !flags) return null;
   const shown = pairs.slice(0, ROW_PAIRS);
   const more = pairs.length - shown.length;
 
@@ -146,6 +148,14 @@ function Links({
           match={match}
           flagThreshold={referenceFlag}
           onOpen={() => setOpenMatch(match.id)}
+        />
+      )}
+      {flags && (
+        <AiFlagsChip
+          contestId={contestId}
+          userId={flags.user_id}
+          problemId={flags.problem_id}
+          kinds={flags.kinds}
         />
       )}
       <CompareDialog
