@@ -8,12 +8,16 @@ import { submitClosesAt } from '@broccoli/web-sdk/contest';
 import {
   loadedData,
   PLUGIN_OUTAGE_POLL_MS,
-  pollInterval,
   registryChoices,
   useQueryState,
   useRegistries,
 } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  contestChannel,
+  SITE_CHANNEL,
+  useLiveQuery,
+} from '@broccoli/web-sdk/live';
 import {
   CONTEST_MANAGE,
   PROBLEM_EDIT,
@@ -28,6 +32,7 @@ import {
 } from '@broccoli/web-sdk/problem';
 import type { SubmissionSummary } from '@broccoli/web-sdk/submission';
 import {
+  LIST_POLL_MS,
   listPollPace,
   submissionViewKeys,
   SubmitGatingProvider,
@@ -162,7 +167,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
         contest?.plugin_outage?.state ?? null,
       ]
     : ['problem', problemId, null, viewerKey];
-  const problemQuery = useQuery({
+  const problemQuery = useLiveQuery({
     queryKey: problemKey,
     enabled:
       authReady &&
@@ -178,10 +183,9 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     // While a plugin its submissions need is out, asked whether it is back,
     // so the page opens submissions again once it is (a contest's own
     // outage is polled by `useContestInfo`).
-    refetchInterval: pollInterval<Awaited<ReturnType<typeof fetchProblem>>>(
-      (problem) =>
-        problemClosed(scope, problem) ? PLUGIN_OUTAGE_POLL_MS : false,
-    ),
+    pace: (problem: Awaited<ReturnType<typeof fetchProblem>> | undefined) =>
+      problemClosed(scope, problem) ? PLUGIN_OUTAGE_POLL_MS : false,
+    live: { pollOnly: 'a plugin coming back says nothing on the stream' },
   });
   const { data: problem, error } = problemQuery;
   // A first load that failed shows its failure while it is asked again.
@@ -215,7 +219,7 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
   // Only for the problem's label; the page does not depend on it.
   const contestProblems = useContestProblems(contestId).data;
 
-  const historyQuery = useQuery<SubmissionSummary[]>({
+  const historyQuery = useLiveQuery<SubmissionSummary[]>({
     queryKey: submissionViewKeys.list(
       'problem-recent',
       contestId,
@@ -263,7 +267,14 @@ function ProblemPage({ problemId, contestId }: ProblemViewProps) {
     // A submission made before the viewer left this page and came back is
     // polled by no entry of this mount: re-read the history until every row
     // it shows is settled.
-    refetchInterval: pollInterval<SubmissionSummary[]>(listPollPace),
+    pace: listPollPace,
+    // Every row is the viewer's own, whose results they hear at once.
+    live: {
+      channel: contestId ? contestChannel(contestId) : SITE_CHANNEL,
+      topics: 'submission',
+      spreadMs: 0,
+      minIntervalMs: LIST_POLL_MS,
+    },
   });
   const submissionHistory = historyQuery.data ?? [];
   const historyState = useQueryState(historyQuery);

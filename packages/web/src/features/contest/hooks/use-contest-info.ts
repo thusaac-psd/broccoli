@@ -1,9 +1,7 @@
 import { parseApiError, serverNow, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuthReady } from '@broccoli/web-sdk/auth';
 import { type Contest, contestPollPace } from '@broccoli/web-sdk/contest';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { contestChannel, useLiveStatus } from '@broccoli/web-sdk/live';
-import { useQuery } from '@tanstack/react-query';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useEffect, useState } from 'react';
 
 /** The query key of the contest `contestId`, for refetching it from elsewhere. */
@@ -25,9 +23,7 @@ export const contestQueryKey = (contestId: number) => ['contest', contestId];
 export function useContestInfo(contestId: number) {
   const apiClient = useApiClient();
   const authReady = useAuthReady();
-  // The contest layout refreshes the contest on every change it hears of.
-  const heard = useLiveStatus(contestChannel(contestId)).state === 'live';
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: contestQueryKey(contestId),
     enabled: authReady && Number.isFinite(contestId),
     queryFn: async ({ signal }) => {
@@ -38,9 +34,16 @@ export function useContestInfo(contestId: number) {
       if (error) throw error;
       return data;
     },
-    refetchInterval: pollInterval<Contest>((contest) =>
-      contest ? contestPollPace(contest, serverNow(), undefined, heard) : false,
-    ),
+    // Every view shares one subscription: an edit, a pause or a resume
+    // reads the contest once. Its phase turns over with time, not with an
+    // event, so its pace keeps every deadline and slows only a pause.
+    pace: (contest: Contest | undefined, live) =>
+      contest ? contestPollPace(contest, serverNow(), undefined, live) : false,
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'contest',
+      livePace: null,
+    },
   });
   return {
     contest: query.data,

@@ -15,7 +15,7 @@ import { useQuery } from '@tanstack/react-query';
  * on every read. Asked again whenever the contest's end or pause moves or
  * the contest changes: a time change touches the contest's
  * `updated_at`, and the contest's live event refreshes the contest
- * (`ContestLiveRefresh`), so the viewer's own window, countdown and
+ * (`useContestInfo` hears it), so the viewer's own window, countdown and
  * Submit/Run gate follow a change at once. `undefined` while it is being
  * asked for the first time, so a page that reads nothing before the
  * viewer's own start can wait for it.

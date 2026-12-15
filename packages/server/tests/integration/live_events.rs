@@ -739,3 +739,40 @@ async fn a_broadcast_key_opens_no_tab_stream() {
         .unwrap();
     assert_eq!(res.status(), 401);
 }
+
+#[tokio::test]
+async fn only_viewers_who_read_every_submission_hear_the_contests_submissions() {
+    let c = live_contest().await;
+    let problem_id = c.app.create_problem(&c.admin, "Live problem").await;
+    c.app
+        .add_problem_to_contest(c.id, problem_id, &c.admin)
+        .await;
+    let mut admin = Stream::tab(&c.app, &[c.id], &c.admin, None).await;
+    let mut alice = Stream::tab(&c.app, &[c.id], &c.alice, None).await;
+    admin.expect("ready").await;
+    alice.expect("ready").await;
+
+    // Bob submits: the staff list hears of the new row, a contestant not.
+    let res = c
+        .app
+        .post_with_token(
+            &routes::contest_problem_submissions(c.id, problem_id),
+            &json!({
+                "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                "language": "cpp",
+            }),
+            &c.bob,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let heard = admin.expect("change").await;
+    assert_eq!(
+        heard.data,
+        json!({ "topic": "submissions", "contest": c.id })
+    );
+
+    // A marker every contestant hears: Alice hears it first, so she heard
+    // nothing of the staff's event before it.
+    announce(&c, "Marker").await;
+    assert_eq!(alice.expect("change").await.data["topic"], "clarifications");
+}

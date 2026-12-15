@@ -1,8 +1,7 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useProblemPresentation } from '@broccoli/web-sdk/problem';
-import { useQuery } from '@tanstack/react-query';
 
 import { fetchContestProblemList } from '@/features/contest/api/fetch-contest-problem-list';
 import { useContestContentGate } from '@/features/contest/hooks/use-contest-content-gate';
@@ -24,11 +23,20 @@ export function useContestProblems(contestId: number | null | undefined) {
   const id = contestId ?? NaN;
   const { contest, awaitingStart, ready } = useContestContentGate(contestId);
 
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: ['contest-problems', contestId, viewerCacheKey(user)],
     enabled: ready,
     queryFn: () => fetchContestProblemList(apiClient, id),
-    refetchInterval: pollInterval(() => problemListRefetchInterval(contest)),
+    // An edit to the list is heard; what a viewer may see also turns over
+    // with the contest's time (a round a plugin reveals as it begins), which
+    // no event says, so the running poll keeps its pace.
+    pace: () => problemListRefetchInterval(contest),
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'contest',
+      invalidates: ['contest-problems', contestId],
+      livePace: null,
+    },
   });
 
   return {

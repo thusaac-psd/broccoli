@@ -1,7 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-
 import { useApiClient } from '@/api';
-import { pollInterval } from '@/hooks/poll';
+import { useLiveQuery } from '@/live/use-live';
 import { fetchTestCasePage } from '@/submission/fetch-test-case-page';
 import { submissionViewKeys } from '@/submission/query-keys';
 
@@ -26,7 +24,7 @@ export function useTestCasePage({
 }) {
   const api = useApiClient();
   const ids = testCaseIds?.join(',');
-  return useQuery({
+  return useLiveQuery({
     queryKey: submissionViewKeys.testCases(
       submissionId,
       judgementId,
@@ -37,7 +35,10 @@ export function useTestCasePage({
       live,
     ),
     enabled: enabled && (!testCaseIds || testCaseIds.length > 0),
-    refetchInterval: pollInterval(() => (live ? 1000 : false)),
+    pace: live ? 1000 : false,
+    live: {
+      pollOnly: 'test cases finish one by one, which the stream does not tell',
+    },
     queryFn: ({ signal }) =>
       fetchTestCasePage(
         api,

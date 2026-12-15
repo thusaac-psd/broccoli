@@ -1,11 +1,10 @@
 import { serverNow, useApiClient } from '@broccoli/web-sdk/api';
 import { type Contest, contestPollPace } from '@broccoli/web-sdk/contest';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
 import { ContestSlotContext, Slot } from '@broccoli/web-sdk/slot';
 import { QueryView, Skeleton } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useParams } from 'react-router';
 
@@ -29,7 +28,7 @@ export default function PublicRankingPage() {
   // Until plugins have loaded nothing can be said; after, an empty slot
   // means this contest's type shows no scoreboard.
   const { isLoading } = usePluginRegistry();
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: ['contest-spectate', contestId],
     enabled: Number.isFinite(contestId),
     queryFn: async ({ signal }) => {
@@ -41,10 +40,15 @@ export default function PublicRankingPage() {
       return data;
     },
     // The board paces itself on the contest's phase, so the contest turns
-    // over when its phase does.
-    refetchInterval: pollInterval<Contest>((contest) =>
-      contest ? contestPollPace(contest, serverNow()) : false,
-    ),
+    // over when its phase does; an edit, a pause or a resume is heard, where
+    // the viewer may hear the contest (a spectator who may not polls).
+    pace: (contest: Contest | undefined, live) =>
+      contest ? contestPollPace(contest, serverNow(), undefined, live) : false,
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'contest',
+      livePace: null,
+    },
   });
   const contest = query.data ?? null;
   const slot = useMemo(

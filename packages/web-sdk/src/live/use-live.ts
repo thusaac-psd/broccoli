@@ -165,9 +165,12 @@ export interface LiveSource extends LiveTopicOptions {
   /**
    * The pace while the channel is live, from the usual one (the usual
    * pace times `LIVE_POLL_FACTOR` by default), a safety net for a lost
-   * event.
+   * event. `null` keeps the pace as it is: for a pace that already reads
+   * whether the channel is live (its second argument), or that follows
+   * what moves with time rather than with events (a contest's start, a
+   * judgement's progress).
    */
-  livePace?: (pace: number) => number | false;
+  livePace?: ((pace: number) => number | false) | null;
 }
 
 /**
@@ -179,11 +182,14 @@ export interface PollOnly {
   pollOnly: string;
 }
 
-/** The pace of a query: a number of ms, `false` to stop, or by its data. */
+/**
+ * The pace of a query: a number of ms, `false` to stop, or by its data and
+ * whether its channel is live.
+ */
 export type LivePace<T> =
   | number
   | false
-  | ((data: T | undefined) => number | false);
+  | ((data: T | undefined, live: boolean) => number | false);
 
 export type LiveQueryOptions<
   TQueryFnData,
@@ -219,33 +225,52 @@ export function useLiveQuery<
 ): UseQueryResult<TData, TError> {
   const { pace, live: source, ...query } = options;
   const queryClient = useQueryClient();
+  const connection = useConnection();
   const heard = 'pollOnly' in source ? null : source;
   const enabled = query.enabled !== false;
-  const invalidates = useRef<QueryKey>(query.queryKey);
-  invalidates.current = heard?.invalidates ?? query.queryKey;
+  const channel = heard && enabled ? heard.channel : null;
+  const invalidates = heard?.invalidates ?? query.queryKey;
+  const topics = heard
+    ? typeof heard.topics === 'string'
+      ? heard.topics
+      : heard.topics.join('\n')
+    : '';
   const accepts = useRef(heard?.subject);
   accepts.current = heard?.subject;
+  const spreadMs = heard?.spreadMs;
+  const minIntervalMs = heard?.minIntervalMs;
+  const minDelayMs = heard?.minDelayMs;
+  const invalidatesKey = JSON.stringify(invalidates);
 
-  const live = useLiveTopic(
-    heard && enabled ? heard.channel : null,
-    heard?.topics ?? [],
-    (subject) => {
-      if (
-        subject !== undefined &&
-        accepts.current &&
-        !accepts.current(subject)
-      ) {
-        return;
-      }
-      void queryClient.invalidateQueries({ queryKey: invalidates.current });
-    },
-    {
-      spreadMs: heard?.spreadMs,
-      minIntervalMs: heard?.minIntervalMs,
-      minDelayMs: heard?.minDelayMs,
-    },
-  );
-  const slower = heard?.livePace ?? defaultLivePace;
+  useEffect(() => {
+    if (!connection || !channel || !topics) return;
+    return joinInvalidation(
+      connection,
+      `${channel}\n${topics}\n${invalidatesKey}`,
+      () => ({
+        channel,
+        topics: topics.split('\n'),
+        options: { spreadMs, minIntervalMs, minDelayMs },
+        invalidate: () =>
+          void queryClient.invalidateQueries({
+            queryKey: JSON.parse(invalidatesKey) as QueryKey,
+          }),
+      }),
+      (subject) => accepts.current?.(subject) ?? true,
+    );
+  }, [
+    connection,
+    queryClient,
+    channel,
+    topics,
+    invalidatesKey,
+    spreadMs,
+    minIntervalMs,
+    minDelayMs,
+  ]);
+  const live = useLiveStatus(channel).state === 'live';
+  const slower =
+    heard?.livePace === null ? null : (heard?.livePace ?? defaultLivePace);
 
   return useQuery({
     ...query,
@@ -253,6 +278,76 @@ export function useLiveQuery<
       liveQueryPace(pace, data, heard ? live : null, slower),
     ),
   });
+}
+
+interface SharedInvalidation {
+  /** Each view's filter on the subject an event names. */
+  accepts: Set<(subject: number) => boolean>;
+  stop: () => void;
+}
+
+/** Each connection's shared invalidations, by key. */
+const invalidations = new WeakMap<
+  LiveConnection,
+  Map<string, SharedInvalidation>
+>();
+
+/**
+ * Join the one subscription that reads the queries under one key again on
+ * its topics, opening it for the first view: every view of a shared query
+ * (a contest every page of it shows) reads once per change, not once per
+ * view, and at one spread moment. The views' subject filters are joined:
+ * an event any of them accepts reads the queries again. Returns the leave.
+ */
+export function joinInvalidation(
+  connection: LiveConnection,
+  key: string,
+  open: () => {
+    channel: LiveChannel;
+    topics: readonly string[];
+    options: LiveTopicOptions;
+    invalidate: () => void;
+  },
+  accept: (subject: number) => boolean,
+  schedule: typeof throttled = throttled,
+): () => void {
+  let byKey = invalidations.get(connection);
+  if (!byKey) {
+    byKey = new Map();
+    invalidations.set(connection, byKey);
+  }
+  const table = byKey;
+  let shared = table.get(key);
+  if (!shared) {
+    const { channel, topics, options, invalidate } = open();
+    const accepts = new Set<(subject: number) => boolean>();
+    const throttle = schedule((subject) => {
+      if (subject !== undefined && ![...accepts].some((a) => a(subject))) {
+        return;
+      }
+      invalidate();
+    }, options);
+    const unsubscribes = topics.map((topic) =>
+      connection.subscribe(channel, topic, throttle.call),
+    );
+    shared = {
+      accepts,
+      stop: () => {
+        unsubscribes.forEach((unsubscribe) => unsubscribe());
+        throttle.cancel();
+      },
+    };
+    table.set(key, shared);
+  }
+  const joined = shared;
+  joined.accepts.add(accept);
+  return () => {
+    joined.accepts.delete(accept);
+    if (joined.accepts.size === 0) {
+      joined.stop();
+      if (table.get(key) === joined) table.delete(key);
+    }
+  };
 }
 
 /**
@@ -263,10 +358,10 @@ export function liveQueryPace<T>(
   pace: LivePace<T>,
   data: T | undefined,
   live: boolean | null,
-  slower: (pace: number) => number | false = defaultLivePace,
+  slower: ((pace: number) => number | false) | null = defaultLivePace,
 ): number | false {
-  const every = typeof pace === 'function' ? pace(data) : pace;
-  if (every === false || !live) return every;
+  const every = typeof pace === 'function' ? pace(data, live === true) : pace;
+  if (every === false || !live || slower === null) return every;
   return slower(every);
 }
 

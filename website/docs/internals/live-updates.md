@@ -48,6 +48,7 @@ audience, and nothing else:
 | `clarifications` | a question, reply, announcement, visibility toggle or resolve | the contest if the thread is public, else staff, its author and its recipient |
 | `contest` | the contest or its problem list is edited, or the contest is paused or resumed | the contest |
 | `submission` | a submission's result is in (`subject` is its id), in its contest or, outside one, on the site | its author |
+| `submissions` | a contest submission is made or its result is in | viewers holding `submission:view_all` |
 | `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal) | as the plugin says |
 
 An audience is everyone the scope admits (`Contest`: a contest's viewers, or
@@ -60,9 +61,12 @@ same visibility checks, as its poll. So the stream never shows a viewer
 anything the route would not, a frozen board included. The only id an event
 carries, `subject`, is one its audience can already read.
 
-Every live view keeps polling at its slow pace, so a lost event (a full
-buffer, Redis down, a write path that publishes none) delays a change until
-the next poll and never hides it.
+Every live view keeps polling, so a lost event (a full buffer, Redis down, a
+write path that publishes none) delays a change until the next poll and never
+hides it. A view whose every change is heard polls `LIVE_POLL_FACTOR` times
+as seldom while live; a view that also follows what moves with time and no
+event tells (a contest's phase, a judgement's progress, another contestant's
+row) keeps its usual pace.
 
 ## Fan-out across servers
 

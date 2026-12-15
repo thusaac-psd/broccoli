@@ -1,13 +1,9 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import type { CreateClarificationBody } from '@broccoli/web-sdk/clarification';
-import {
-  isAlreadyDone,
-  pollInterval,
-  useIdempotentRequest,
-} from '@broccoli/web-sdk/hooks';
+import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { contestChannel, livePace, useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -74,20 +70,16 @@ export function useClarifications(
   pace: number | false,
 ) {
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const queryKey = ['contest-clarifications', contestId];
-  const live = useLiveTopic(
-    enabled && pace !== false ? contestChannel(contestId) : null,
-    'clarifications',
-    () => void queryClient.invalidateQueries({ queryKey }),
-    { minDelayMs: PUBLIC_THREADS_TURNOVER_MS },
-  );
-  const shown = livePace(live, pace);
-  return useQuery({
-    queryKey,
+  return useLiveQuery({
+    queryKey: ['contest-clarifications', contestId],
     queryFn: () => fetchClarifications(apiClient, contestId),
     enabled,
-    ...(shown === false ? {} : { refetchInterval: pollInterval(shown) }),
+    pace,
+    live: {
+      channel: pace === false ? null : contestChannel(contestId),
+      topics: 'clarifications',
+      minDelayMs: PUBLIC_THREADS_TURNOVER_MS,
+    },
   });
 }
 

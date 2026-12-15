@@ -113,7 +113,11 @@ const standings = useLiveQuery({
 
 The query reads again on every event of its topics, and polls only ten times
 as seldom while the tab hears events, as a safety net (`livePace` sets
-another slow pace). While the stream is connecting, down, held back by a
+another slow pace). A pace that also follows what moves with time and no
+event tells, such as a contest's phase, keeps its pace with `livePace: null`;
+a pace function's second argument says whether the channel is live. Views
+that read one query on one topic share one subscription, so one change reads
+it once however many views show it. While the stream is connecting, down, held back by a
 proxy, refused or off, it polls at its pace. `subject` filters events by the
 id they name, such as one submission.
 

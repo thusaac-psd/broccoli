@@ -6,7 +6,6 @@ import type { ReactNode } from 'react';
 
 import { NotFoundState } from '@/components/NotFoundState';
 import { ClarificationNotices } from '@/features/clarification/components/ClarificationNotices';
-import { ContestLiveRefresh } from '@/features/contest/components/ContestLiveRefresh';
 import {
   ContestHeldBanner,
   ContestPausedBanner,
@@ -67,7 +66,6 @@ export function ContestFrame({
       <ClarificationNotices contestId={contestId} />
       <ContestPausedBanner contestId={contestId} />
       <ContestHeldBanner contestId={contestId} />
-      <ContestLiveRefresh contestId={contestId} />
       <Slot name="contest.layout" className="flex min-h-0 flex-1 flex-col">
         {children}
       </Slot>

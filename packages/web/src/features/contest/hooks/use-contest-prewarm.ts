@@ -1,7 +1,7 @@
 import { type ApiSchemas, useApiClient } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -38,7 +38,9 @@ export function useContestPrewarm(contestId: number, active: boolean) {
     },
   });
 
-  const statusQuery = useQuery({
+  const statusQuery = useLiveQuery<
+    ApiSchemas['WarmStatusResponse'] | undefined
+  >({
     queryKey: ['prewarm-status', contestId, jobId],
     enabled: active,
     queryFn: async () => {
@@ -55,14 +57,17 @@ export function useContestPrewarm(contestId: number, active: boolean) {
       return data;
     },
     // Poll while a warm is starting or any live judge is still in flight.
-    refetchInterval: pollInterval<ApiSchemas['WarmStatusResponse']>((data) => {
+    pace: (data) => {
       if (startMutation.isPending) return 1200;
       if (!data) return 1500;
       const inFlight = data.workers.some(
         (w) => w.state === 'warming' || w.state === 'pending',
       );
       return inFlight ? 1500 : false;
-    }),
+    },
+    live: {
+      pollOnly: "a warm's progress on each worker says nothing on the stream",
+    },
   });
 
   return {
