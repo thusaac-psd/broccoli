@@ -65,6 +65,9 @@ export interface RelayInput {
   /** Whether this browser reaches `saved`; null while checking. Only
       asked while no overlay reports, as the overlays say for themselves. */
   reachable: boolean | null;
+  /** This page is served over https, whose pages browsers keep from
+      playing an http relay. */
+  secure?: boolean;
 }
 
 /** A relay silent this long has stopped: it reports every 2 seconds. */
@@ -79,7 +82,7 @@ function relayLine(
   sources: PreflightInput['sources'],
 ): Check | null {
   if (relay === null) return { id: 'relay', state: 'unknown' };
-  const { saved, heardSecsAgo, addresses, reachable } = relay;
+  const { saved, heardSecsAgo, addresses, reachable, secure } = relay;
   if (saved === null) {
     return heardSecsAgo === null
       ? null
@@ -97,6 +100,16 @@ function relayLine(
       state: 'fail',
       reason: 'overlays',
       values: { count: cut },
+    };
+  }
+  // Staff pages on https (the console's monitors, playback) can't play an
+  // http relay, whatever the overlays report.
+  if (secure && saved.startsWith('http:')) {
+    return {
+      id: 'relay',
+      state: 'warn',
+      reason: 'mixed',
+      values: { address: saved },
     };
   }
   if (reporting.length === 0 && reachable === null) {

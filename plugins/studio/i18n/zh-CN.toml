@@ -623,8 +623,9 @@
 'studio.setup.preflight.relay.fix.unset' = '中继已在运行，但尚未设置中继地址，队伍场景会显示队伍照片。请在“选手画面”中选择它的地址。'
 'studio.setup.preflight.relay.fix.silent' = '中继没有上报。请在中继机器上启动它，或关闭选手画面。'
 'studio.setup.preflight.relay.fix.overlays' = '有 {count} 个叠加层无法访问中继，队伍场景会显示队伍照片。请确认中继机器开放了 8889 端口，且运行 OBS 的机器能访问它。'
-'studio.setup.preflight.relay.fix.unreachable' = '这台电脑无法访问 {address}。请检查地址，并确认中继机器开放了 8889 端口。使用 https 的 Broccoli 无法播放 http 中继的画面。'
+'studio.setup.preflight.relay.fix.unreachable' = '这台电脑无法访问 {address}。请检查地址，并确认中继机器开放了 8889 端口。'
 'studio.setup.preflight.relay.fix.elsewhere' = '中继机器上报的地址中没有 {address}。请在“选手画面”中改用它上报的地址。'
+'studio.setup.preflight.relay.fix.mixed' = 'Broccoli 使用 https，而 {address} 的中继使用 http，浏览器会阻止从中继播放：导播台的监视画面、录像回放以及通过 https 加载的叠加画面都会受影响。请在比赛内网用 http 打开 Broccoli，或为中继配置 https。'
 'studio.setup.preflight.enrolCode.label' = '注册码仍然有效'
 'studio.setup.preflight.enrolCode.fix' = '比赛已开始，拿到注册码的人都能登记机器。所有机器登记完后，请在选手机器页作废。'
 'studio.setup.preflight.machines.label' = '选手机器在采集'
@@ -753,6 +754,7 @@
 'studio.playback.title' = "录像：{team}"
 'studio.playback.logged' = "查看录像会以你的名字记录在“录像”页。"
 'studio.playback.unreachable' = "这台电脑连不上 {address} 的中继。请在比赛内网中打开本页。"
+'studio.playback.mixed' = '当前页面使用 https，而 {address} 的中继使用 http，浏览器会阻止播放。请在比赛内网用 http 打开 Broccoli，或为中继配置 https。'
 'studio.playback.none.cam' = "这支队伍没有摄像头录像。"
 'studio.playback.none.screen' = "这支队伍没有屏幕录像。"
 'studio.playback.pick' = "在左侧选一段录像播放。"

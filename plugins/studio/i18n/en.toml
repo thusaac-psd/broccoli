@@ -623,8 +623,9 @@
 'studio.setup.preflight.relay.fix.unset' = 'A relay is running but no relay address is set, so team scenes show photos. Pick its address under Team feeds.'
 'studio.setup.preflight.relay.fix.silent' = 'The relay is not reporting. Start it on the relay machine, or turn team feeds off.'
 'studio.setup.preflight.relay.fix.overlays' = '{count, plural, one {# overlay cannot} other {# overlays cannot}} reach the relay, so team scenes show photos. Check that port 8889 is open on the relay machine and that OBS’s machine can reach it.'
-'studio.setup.preflight.relay.fix.unreachable' = 'This computer cannot reach {address}. Check the address and that port 8889 is open on the relay machine. A Broccoli on https cannot play from an http relay.'
+'studio.setup.preflight.relay.fix.unreachable' = 'This computer cannot reach {address}. Check the address and that port 8889 is open on the relay machine.'
 'studio.setup.preflight.relay.fix.elsewhere' = 'The relay machine does not report {address} as its own. Use one of the addresses it reports under Team feeds.'
+'studio.setup.preflight.relay.fix.mixed' = 'Broccoli is on https and the relay at {address} is on http, so browsers block playing from it: the console’s monitors, playback, and overlays loaded over https. Open Broccoli over http on the lab network, or serve the relay over https.'
 'studio.setup.preflight.enrolCode.label' = 'Enrolment code still works'
 'studio.setup.preflight.enrolCode.fix' = 'The contest has started, and anyone holding the code can enrol a machine. Revoke it under Team machines once every machine has enrolled.'
 'studio.setup.preflight.machines.label' = 'Team machines capturing'
@@ -753,6 +754,7 @@
 'studio.playback.title' = "Recordings: {team}"
 'studio.playback.logged' = "Opening a team's recordings is logged with your name on the Recording tab."
 'studio.playback.unreachable' = "Cannot reach the relay at {address} from this computer. Open this page on the lab network."
+'studio.playback.mixed' = 'This page is on https and the relay at {address} is on http, so the browser blocks playing from it. Open Broccoli over http on the lab network, or serve the relay over https.'
 'studio.playback.none.cam' = "No webcam recordings for this team."
 'studio.playback.none.screen' = "No screen recordings for this team."
 'studio.playback.pick' = "Pick a stretch on the left to play it."
