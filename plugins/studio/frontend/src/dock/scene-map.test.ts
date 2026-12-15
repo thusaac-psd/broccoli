@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { cutTo, defaultMap, usableMap } from './scene-map.ts';
+import { SCENE_NAMES } from '../setup/obs.ts';
+import { COLLECTION_NAMES, cutTo, defaultMap, usableMap } from './scene-map.ts';
 
 const NAMES = {
   graphics: ['Program', '节目'],
@@ -37,4 +38,19 @@ test('a take cuts only to a mapped scene OBS is not already on', () => {
   assert.equal(cutTo('board', map, 'Program'), null);
   assert.equal(cutTo('bracket-from-the-future', map, 'Studio'), null);
   assert.equal(cutTo('board', { ...map, board: null }, 'Studio'), null);
+});
+
+test('the dock finds the desk of the collection it downloads and of older ones', () => {
+  const now = defaultMap(Object.values(SCENE_NAMES), COLLECTION_NAMES);
+  assert.equal(now.board, 'Program');
+  assert.equal(now['lower-third'], 'Desk');
+  // A collection imported before the desk scenes calls it Studio.
+  const older = defaultMap(
+    ['Program', 'Studio', 'Check card'],
+    COLLECTION_NAMES,
+  );
+  assert.equal(older.board, 'Program');
+  assert.equal(older['lower-third'], 'Studio');
+  const olderZh = defaultMap(['节目', '演播室', '检查卡'], COLLECTION_NAMES);
+  assert.equal(olderZh.blank, '演播室');
 });

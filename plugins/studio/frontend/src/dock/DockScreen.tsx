@@ -24,22 +24,15 @@ import type { Scene } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
 import type { ObsLink } from './obs-socket.ts';
 import {
+  COLLECTION_NAMES,
   cutTo,
   defaultMap,
-  type Role,
   type SceneMap,
   usableMap,
 } from './scene-map.ts';
 import { DROPPING, streamShowing } from './stream-health.ts';
 import { useObs } from './use-obs.ts';
 import { useReloads } from './use-reloads.ts';
-
-/** The names the downloaded collection gives its scenes, in every
-    language it is made in, so the dock finds them wherever it runs. */
-const COLLECTION_NAMES: Record<Role, readonly string[]> = {
-  graphics: ['Program', '节目'],
-  studio: ['Studio', '演播室'],
-};
 
 /** What leaves a scene to the director in OBS. */
 const LEAVE = '__leave__';

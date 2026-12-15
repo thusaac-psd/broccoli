@@ -25,7 +25,6 @@ import {
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
@@ -59,7 +58,7 @@ import {
 } from './addresses.ts';
 import { DeskNotes } from './DeskNotes.tsx';
 import { machineNeedsAttention, troubleFirst } from './machines.ts';
-import { collectionFileName, sceneCollection } from './obs.ts';
+import { ObsExport } from './ObsExport.tsx';
 import {
   type Check as PreflightCheck,
   overall,
@@ -381,33 +380,6 @@ function MadeKeyDialog({
   const mainDockUrl = dockAddress(origin, contestId, made.key, mainDock);
   const backupDockUrl = dockAddress(origin, contestId, made.key, backupDock);
 
-  const download = () => {
-    const collection = sceneCollection({
-      name: t('studio.setup.obs.collection', { label: made.label }),
-      scenes: {
-        program: t('studio.setup.obs.programScene'),
-        studio: t('studio.setup.obs.studioScene'),
-        check: t('studio.setup.obs.checkScene'),
-      },
-      sources: {
-        overlay: t('studio.setup.obs.overlaySource'),
-        check: t('studio.setup.obs.checkSource'),
-      },
-      programUrl: mainUrl,
-      checkUrl,
-      uuid: () => crypto.randomUUID(),
-    });
-    const blob = new Blob([JSON.stringify(collection, null, 2)], {
-      type: 'application/json',
-    });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = collectionFileName(contestId);
-    link.click();
-    // Revoked once the browser has long started the download, never before.
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
-  };
-
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
       <DialogContent
@@ -478,19 +450,12 @@ function MadeKeyDialog({
               </p>
             </div>
             <Address label={t('studio.setup.made.key')} value={made.key} />
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                onClick={download}
-                data-testid="download-obs"
-              >
-                <Download />
-                {t('studio.setup.obs.download')}
-              </Button>
-              <span className="text-xs text-muted-foreground">
-                {t('studio.setup.obs.hint')}
-              </span>
-            </div>
+            <ObsExport
+              contestId={contestId}
+              label={made.label}
+              programUrl={mainUrl}
+              checkUrl={checkUrl}
+            />
           </div>
         )}
         <DialogFooter>

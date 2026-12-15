@@ -220,6 +220,10 @@ test.describe('broadcast setup', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeVisible();
 
+    await dialog.getByTestId('obs-system').click();
+    await page.getByRole('option', { name: 'Linux' }).click();
+    await dialog.getByTestId('obs-cameras').click();
+    await page.getByRole('option', { name: '2' }).click();
     const download = page.waitForEvent('download');
     await page.getByTestId('download-obs').click();
     const file = await download;
@@ -229,10 +233,19 @@ test.describe('broadcast setup', () => {
     ) as {
       name: string;
       current_scene: string;
-      sources: { id: string; settings: { url?: string } }[];
+      scene_order: { name: string }[];
+      sources: { id: string; name: string; settings: { url?: string } }[];
     };
     expect(collection.name).toBe('Broccoli broadcast · OBS main');
     expect(collection.current_scene).toBe('Program');
+    expect(collection.scene_order.map((s) => s.name)).toContain(
+      'Desk two-shot',
+    );
+    expect(
+      collection.sources
+        .filter((s) => s.id === 'v4l2_input')
+        .map((s) => s.name),
+    ).toEqual(['Camera 1', 'Camera 2']);
     const urls = collection.sources
       .filter((s) => s.id === 'browser_source')
       .map((s) => s.settings.url);

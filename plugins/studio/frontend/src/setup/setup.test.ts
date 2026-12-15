@@ -10,7 +10,13 @@ import {
   relayInstallCommand,
   relayUninstallCommand,
 } from './addresses.ts';
-import { collectionFileName, sceneCollection } from './obs.ts';
+import {
+  collectionFileName,
+  OBS_SYSTEMS,
+  type ObsSystem,
+  sceneCollection,
+  SOURCE_NAMES,
+} from './obs.ts';
 import { overall, preflight } from './preflight.ts';
 
 test('an overlay address carries the key and its name in the fragment only', () => {
@@ -39,56 +45,160 @@ test('an overlay address carries the key and its name in the fragment only', () 
   );
 });
 
-test('the scene collection puts the overlay, locked, full frame, on the program and studio scenes', () => {
+type Item = {
+  name: string;
+  source_uuid: string;
+  locked: boolean;
+  pos: { x: number; y: number };
+  bounds: { x: number; y: number };
+  crop_to_bounds: boolean;
+};
+type Collected = {
+  id: string;
+  name: string;
+  uuid: string;
+  muted: boolean;
+  settings: Record<string, unknown> & { items?: Item[] };
+};
+
+function collect(
+  system: ObsSystem,
+  cameras: number,
+  mic: boolean,
+): {
+  collection: ReturnType<typeof sceneCollection>;
+  byName: Map<string, Collected>;
+} {
   let n = 0;
   const collection = sceneCollection({
     name: 'Finals',
-    scenes: { program: 'Program', studio: 'Studio', check: 'Check' },
-    sources: { overlay: 'Overlay', check: 'Overlay check' },
+    system,
+    cameras,
+    mic,
+    cutName: 'Cut',
     programUrl: 'https://oj.example/p',
     checkUrl: 'https://oj.example/c',
     uuid: () => `u${++n}`,
   });
+  const byName = new Map(
+    collection.sources.map((s) => [s.name, s as unknown as Collected]),
+  );
+  return { collection, byName };
+}
+
+const itemsOf = (byName: Map<string, Collected>, scene: string) =>
+  byName.get(scene)!.settings.items!.map((item) => item.name);
+
+test('the scene collection lays out every scene over one locked, full-frame overlay', () => {
+  const { collection, byName } = collect('linux', 2, true);
   // What OBS's importer requires.
   assert.equal(collection.name, 'Finals');
   assert.equal(collection.current_scene, 'Program');
-  assert.ok(Array.isArray(collection.sources));
-
-  const byName = new Map(collection.sources.map((s) => [s.name, s]));
-  const overlay = byName.get('Overlay') as {
-    id: string;
-    uuid: string;
-    settings: { url: string; width: number; height: number };
-  };
-  assert.equal(overlay.id, 'browser_source');
-  assert.deepEqual(
-    {
-      url: overlay.settings.url,
-      width: overlay.settings.width,
-      height: overlay.settings.height,
-    },
-    { url: 'https://oj.example/p', width: 1920, height: 1080 },
-  );
-  const program = byName.get('Program') as {
-    settings: {
-      items: { source_uuid: string; name: string; locked: boolean }[];
-    };
-  };
-  const [item] = program.settings.items;
-  assert.equal(item!.source_uuid, overlay.uuid);
-  assert.equal(item!.name, 'Overlay');
-  assert.equal(item!.locked, true);
-  // The studio scene lays the same overlay over the cameras.
-  const studio = byName.get('Studio') as typeof program;
-  assert.equal(studio.settings.items[0]!.source_uuid, overlay.uuid);
+  assert.equal(collection.current_transition, 'Cut');
   assert.deepEqual(
     collection.scene_order.map((s) => s.name),
-    ['Program', 'Studio', 'Check'],
+    ['Program', 'Program with desk', 'Desk', 'Desk two-shot', 'Break', 'Check'],
   );
+  const overlay = byName.get(SOURCE_NAMES.overlay)!;
+  assert.equal(overlay.id, 'browser_source');
+  assert.deepEqual(
+    [overlay.settings.url, overlay.settings.width, overlay.settings.height],
+    ['https://oj.example/p', 1920, 1080],
+  );
+  for (const scene of ['Program', 'Program with desk', 'Desk', 'Break']) {
+    const item = byName
+      .get(scene)!
+      .settings.items!.find((i) => i.name === SOURCE_NAMES.overlay)!;
+    assert.equal(item.source_uuid, overlay.uuid, scene);
+    assert.equal(item.locked, true, scene);
+  }
+  // Bottom first: the cameras sit under the overlay, the desk picture over it.
+  assert.deepEqual(itemsOf(byName, 'Desk'), [
+    'Camera 1',
+    SOURCE_NAMES.overlay,
+    'Desk mic',
+  ]);
+  assert.deepEqual(itemsOf(byName, 'Program with desk'), [
+    SOURCE_NAMES.overlay,
+    'Desk frame',
+    'Camera 1',
+    'Desk mic',
+  ]);
+  assert.deepEqual(itemsOf(byName, 'Desk two-shot'), [
+    'Camera 1',
+    'Camera 2',
+    SOURCE_NAMES.overlay,
+    'Desk mic',
+  ]);
+  // A break and the check card carry no desk mic.
+  assert.deepEqual(itemsOf(byName, 'Break'), [
+    SOURCE_NAMES.overlay,
+    'Break music',
+  ]);
+  assert.deepEqual(itemsOf(byName, 'Check'), [SOURCE_NAMES.check]);
+  assert.equal(byName.get('Break music')!.muted, true);
+  assert.equal(byName.get('Break music')!.settings.local_file, '');
   // Every id unique.
   const uuids = collection.sources.map((s) => s.uuid);
   assert.equal(new Set(uuids).size, uuids.length);
+  // No stream settings ride along.
+  assert.doesNotMatch(JSON.stringify(collection), /rtmp|stream_key|"key"/i);
   assert.equal(collectionFileName(7), 'broccoli-contest-7-broadcast.json');
+});
+
+test('the desk picture sits clear of the ticker column and the bottom bar', () => {
+  const { byName } = collect('windows', 1, false);
+  const cam = byName
+    .get('Program with desk')!
+    .settings.items!.find((i) => i.name === 'Camera 1')!;
+  // The ticker ends at 608 (eight rows), the bar starts at 968.
+  assert.ok(cam.pos.y >= 608 + 16);
+  assert.ok(cam.pos.y + cam.bounds.y <= 968 - 16);
+  assert.ok(cam.pos.x >= 1376 && cam.pos.x + cam.bounds.x <= 1856);
+  assert.equal(cam.crop_to_bounds, true);
+});
+
+test('each system gets its own capture kinds', () => {
+  const kinds: Record<ObsSystem, [string, string]> = {
+    windows: ['dshow_input', 'wasapi_input_capture'],
+    macos: ['macos-avcapture', 'coreaudio_input_capture'],
+    linux: ['v4l2_input', 'pulse_input_capture'],
+  };
+  for (const system of OBS_SYSTEMS) {
+    const { byName } = collect(system, 3, true);
+    const [camera, mic] = kinds[system];
+    for (const n of [1, 2, 3]) {
+      assert.equal(byName.get(`Camera ${n}`)!.id, camera, system);
+      assert.deepEqual(byName.get(`Camera ${n}`)!.settings, {}, system);
+    }
+    assert.equal(byName.get('Desk mic')!.id, mic, system);
+  }
+});
+
+test('the scenes follow the cameras and the mic the desk has', () => {
+  // A third camera is a source for the crew to place, in no scene.
+  const three = collect('linux', 3, true);
+  for (const scene of three.collection.scene_order)
+    assert.ok(!itemsOf(three.byName, scene.name).includes('Camera 3'));
+  // One camera: no two-shot.
+  const one = collect('linux', 1, true);
+  assert.ok(!one.byName.has('Desk two-shot'));
+  assert.ok(one.byName.has('Program with desk'));
+  // No camera: Desk stays for the crew's own sources; no desk picture.
+  const none = collect('linux', 0, true);
+  assert.deepEqual(
+    none.collection.scene_order.map((s) => s.name),
+    ['Program', 'Desk', 'Break', 'Check'],
+  );
+  assert.deepEqual(itemsOf(none.byName, 'Desk'), [
+    SOURCE_NAMES.overlay,
+    'Desk mic',
+  ]);
+  assert.ok(!none.byName.has('Desk frame'));
+  // No mic: no mic source and no mic in any scene.
+  const quiet = collect('linux', 2, false);
+  assert.ok(!quiet.byName.has('Desk mic'));
+  assert.ok(!JSON.stringify(quiet.collection).includes('Desk mic'));
 });
 
 const show = (scene: string): Show => ({
