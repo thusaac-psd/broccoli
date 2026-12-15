@@ -82,6 +82,13 @@ test.describe('venue screen', () => {
     const screen = new FakeScreen();
     const { keyed, leaked } = await openScreen(page, screen);
     await expect(page.getByTestId('venue-code')).toHaveText(CODE);
+    // Its QR opens the Screens page with the code filled in.
+    await expect(
+      page.locator('[data-testid="venue-pairing"] svg[data-qr]'),
+    ).toHaveAttribute(
+      'data-qr',
+      /\/contests\/1\/studio\/screens\?code=7K3-M9Q$/,
+    );
     // Nothing is read with a key while it waits.
     expect(keyed).toEqual([]);
 
@@ -197,7 +204,12 @@ class FakeVenue {
   }
 }
 
-async function openPage(page: Page, venue: FakeVenue, locale = 'en') {
+async function openPage(
+  page: Page,
+  venue: FakeVenue,
+  locale = 'en',
+  query = '',
+) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript((lang) => {
     if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
@@ -242,11 +254,17 @@ async function openPage(page: Page, venue: FakeVenue, locale = 'en') {
     ],
   ];
   await mockApi(page, 'admin', { plugins: ['studio'], pluginRoutes: routes });
-  await page.goto('/contests/1/studio/screens');
+  await page.goto(`/contests/1/studio/screens${query}`);
   await expect(page.getByTestId('venue-screens')).toBeVisible();
 }
 
 test.describe('screens page', () => {
+  test('a scanned code arrives filled in', async ({ page }) => {
+    await openPage(page, new FakeVenue(), 'en', '?code=7K3-M9Q');
+    await expect(page.getByLabel('Code')).toHaveValue('7K3-M9Q');
+    await expect(page.getByTestId('venue-match')).toContainText('Firefox 133');
+  });
+
   test('pairs a screen by its code and forgets one, revoking its key', async ({
     page,
   }) => {
