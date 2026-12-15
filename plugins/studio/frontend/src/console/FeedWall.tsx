@@ -74,6 +74,7 @@ export const FeedWall = memo(function FeedWall({
   onAir,
   suggested,
   heldBack,
+  screensWhileHeld,
   onTeam,
   onTake,
   filterRef,
@@ -89,6 +90,8 @@ export const FeedWall = memo(function FeedWall({
   suggested: readonly number[];
   /** The board holds results back: screens may not go on air. */
   heldBack: boolean;
+  /** Staff let screens on air while results are hidden. */
+  screensWhileHeld: boolean;
   onTeam: (row: BoardRow) => void;
   onTake: () => void;
   filterRef?: RefObject<HTMLInputElement | null>;
@@ -294,7 +297,14 @@ export const FeedWall = memo(function FeedWall({
             {t('studio.console.wall.easing', { tiles: cap })}
           </span>
         ) : null}
-        {heldBack && view !== 'cam' ? (
+        {screensWhileHeld ? (
+          <span
+            className="font-semibold text-amber-700 dark:text-amber-400"
+            data-testid="wall-held"
+          >
+            {t('studio.console.status.screensWhileHeld')}
+          </span>
+        ) : heldBack && view !== 'cam' ? (
           <span
             className="text-amber-700 dark:text-amber-400"
             data-testid="wall-held"

@@ -297,6 +297,57 @@ test.describe('broadcast setup', () => {
     ).toBeVisible();
   });
 
+  test('lets screens on air while results are hidden only after a confirm naming the leak, and back off at once', async ({
+    page,
+  }) => {
+    const writes: unknown[] = [];
+    let on = false;
+    const feeds = () => ({
+      relay_url: 'http://10.0.0.5:8889',
+      tokens_enforced: true,
+      screens_while_held: on,
+    });
+    await open(page, {
+      routes: [['GET', at(FEEDS), feeds]],
+      before: (p) =>
+        p.route(
+          /\/studio\/contests\/1\/feeds\/screens-while-held$/,
+          (route, request) => {
+            const body = request.postDataJSON() as { on: boolean };
+            writes.push(body);
+            on = body.on;
+            return route.fulfill({ json: feeds() });
+          },
+        ),
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    const toggle = page.getByTestId('screens-while-held');
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(
+      'Contestants’ screens can show their own verdicts during the freeze',
+    );
+    // Cancelled, nothing is written.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(toggle).not.toBeChecked();
+    expect(writes).toEqual([]);
+    await toggle.click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Allow screens' })
+      .click();
+    await expect(toggle).toBeChecked();
+    await expect(
+      page.getByText('On: screens can go on air during the freeze.'),
+    ).toBeVisible();
+    // Off needs no confirm.
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(writes).toEqual([{ on: true }, { on: false }]);
+  });
+
   test('saves the relay team feeds play from, shows why one is refused, and turns feeds off', async ({
     page,
   }) => {

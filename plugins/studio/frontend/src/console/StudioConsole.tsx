@@ -613,6 +613,7 @@ function Desk({
         live={feed.live}
         counts={counts}
         held={held}
+        screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
         actions={
           <>
             {show?.changed_by ? (
@@ -822,6 +823,7 @@ function Desk({
               onAir={onAirTeam}
               suggested={suggestedTeams}
               heldBack={feed.board.data?.held_back ?? false}
+              screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
               onTeam={standingsPicks.onTeam}
               onTake={take}
               filterRef={searchRef}

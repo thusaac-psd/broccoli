@@ -105,6 +105,9 @@ export function useStudioApi(contestId: number) {
         if (!response.ok) throw await toRequestError(response);
         return (await response.json()) as FeedSettings;
       },
+      /** Lets team screens on air while results are hidden, or stops it. */
+      setScreensWhileHeld: (on: boolean) =>
+        send<FeedSettings>('PUT', `${base}/feeds/screens-while-held`, { on }),
       /** The contest's capture machines, its code and its teams. */
       capture: () => api.get<Capture>(`${base}/capture`),
       makeCaptureCode: () => send<Capture>('POST', `${base}/capture/code`),

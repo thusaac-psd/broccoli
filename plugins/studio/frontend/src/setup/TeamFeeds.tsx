@@ -1,13 +1,21 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
 import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input, Label, QueryView, toast } from '@broccoli/web-sdk/ui';
+import {
+  Button,
+  Input,
+  Label,
+  QueryView,
+  Switch,
+  toast,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
-import type { RelayFeed, RelayStatus } from '../feed/types.ts';
+import type { FeedSettings, RelayFeed, RelayStatus } from '../feed/types.ts';
 import { RecordingsButton } from './Playback.tsx';
 
 /** How often the relay's table is read: as often as the relay reports. */
@@ -57,19 +65,94 @@ export function TeamFeeds({
       </p>
       <QueryView query={feedsQuery}>
         {(feeds) => (
-          <RelayForm
-            // A relay saved elsewhere resets the draft.
-            key={feeds.relay_url ?? ''}
-            contestId={contestId}
-            saved={feeds.relay_url}
-            enforced={feeds.tokens_enforced}
-            justSaved={justSaved === feeds.relay_url}
-            onSaved={setJustSaved}
-          />
+          <>
+            <RelayForm
+              // A relay saved elsewhere resets the draft.
+              key={feeds.relay_url ?? ''}
+              contestId={contestId}
+              saved={feeds.relay_url}
+              enforced={feeds.tokens_enforced}
+              justSaved={justSaved === feeds.relay_url}
+              onSaved={setJustSaved}
+            />
+            <ScreensWhileHeld
+              contestId={contestId}
+              on={feeds.screens_while_held}
+            />
+          </>
         )}
       </QueryView>
       <Relay contestId={contestId} relayKey={relayKey} />
     </section>
+  );
+}
+
+/**
+ * Whether team screens may go on air while results are hidden. Off unless
+ * staff turn it on, after a confirm naming what it reveals: a team's
+ * screen can show its own verdicts.
+ */
+function ScreensWhileHeld({
+  contestId,
+  on,
+}: {
+  contestId: number;
+  on: boolean;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const queryClient = useQueryClient();
+  const id = useId();
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const change = useMutation({
+    mutationFn: studio.setScreensWhileHeld,
+    onSuccess: (saved: FeedSettings) =>
+      queryClient.setQueryData(['studio', String(contestId), 'feeds'], saved),
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.feeds.heldFailed'))),
+  });
+  return (
+    <div
+      className={
+        on
+          ? 'flex flex-col gap-1 rounded-md border border-amber-500/60 p-3'
+          : 'flex flex-col gap-1 rounded-md border p-3'
+      }
+    >
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={on}
+          disabled={change.isPending}
+          onCheckedChange={(next) =>
+            next
+              ? confirm({
+                  title: t('studio.setup.feeds.heldConfirmTitle'),
+                  description: t('studio.setup.feeds.heldConfirmBody'),
+                  confirmLabel: t('studio.setup.feeds.heldConfirm'),
+                  destructive: true,
+                  onConfirm: () => change.mutate(true),
+                })
+              : change.mutate(false)
+          }
+          data-testid="screens-while-held"
+        />
+        <Label htmlFor={id} className="text-sm font-semibold">
+          {t('studio.setup.feeds.held')}
+        </Label>
+      </div>
+      <p
+        className={
+          on
+            ? 'text-xs text-amber-700 dark:text-amber-400'
+            : 'text-xs text-muted-foreground'
+        }
+      >
+        {on ? t('studio.setup.feeds.heldOn') : t('studio.setup.feeds.heldOff')}
+      </p>
+      {confirmDialog}
+    </div>
   );
 }
 
