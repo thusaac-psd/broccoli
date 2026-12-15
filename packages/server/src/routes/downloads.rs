@@ -84,6 +84,15 @@ impl Downloads {
             }
             tools.push(Tool::load(&path, name)?);
         }
+        if dir.join(MANIFEST).is_file() {
+            tracing::warn!(
+                dir = %dir.display(),
+                "the downloads directory holds a manifest.json of its own, so it is one tool's \
+                 directory: server.downloads_dir names the directory holding one directory per \
+                 tool (such as /srv/downloads, holding stress-test and feeds), and its own \
+                 manifest is not served"
+            );
+        }
         if tools.is_empty() {
             return Ok(None);
         }

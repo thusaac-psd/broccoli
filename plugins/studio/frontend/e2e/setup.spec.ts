@@ -796,7 +796,7 @@ test.describe('team machines', () => {
             if (path === '/code') {
               current = {
                 ...current,
-                code: 'f'.repeat(64),
+                code: 'ZZZZ-ZZZZ-ZZZZ',
                 code_expires_in_secs: 86_400,
               };
             } else if (path === '/code/revoke') {
@@ -1027,6 +1027,19 @@ test.describe('team machines', () => {
     await expect(page.getByTestId('machines-no-relay')).toBeVisible();
   });
 
+  test('says when many wrong enrolment codes came in', async ({ page }) => {
+    await machines(page, capture({ guessing: true }));
+    await expect(page.getByTestId('code-guessing')).toContainText(
+      'Many wrong enrolment codes',
+    );
+  });
+
+  test('says nothing of wrong codes when there were few', async ({ page }) => {
+    await machines(page, capture());
+    await expect(page.getByTestId('enrol-code')).toBeVisible();
+    await expect(page.getByTestId('code-guessing')).toHaveCount(0);
+  });
+
   test('makes an enrolment code and revokes it only once confirmed', async ({
     page,
   }) => {
@@ -1034,13 +1047,13 @@ test.describe('team machines', () => {
     const panel = page.getByTestId('enrol-code');
     await panel.getByRole('button', { name: 'Make code' }).click();
     const code = panel.getByRole('textbox');
-    await expect(code).toHaveValue('f'.repeat(64));
+    await expect(code).toHaveValue('ZZZZ-ZZZZ-ZZZZ');
     await panel.getByRole('button', { name: 'Revoke' }).click();
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Cancel' })
       .click();
-    await expect(code).toHaveValue('f'.repeat(64));
+    await expect(code).toHaveValue('ZZZZ-ZZZZ-ZZZZ');
     await panel.getByRole('button', { name: 'Revoke' }).click();
     await page
       .getByRole('dialog')
