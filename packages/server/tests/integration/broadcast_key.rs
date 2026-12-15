@@ -200,6 +200,24 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     let res = get_with_key(&app, &route, &relay, None).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["contest"]["broadcast"], "relay");
+    // And a display key, for a screen in public view: the route is told so,
+    // and it is no sign-in either.
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": "Hall", "scope": "display" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["broadcast_key"]["scope"], "display");
+    let display = res.body["key"].as_str().unwrap().to_string();
+    let res = get_with_key(&app, &route, &display, None).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["broadcast"], "display");
+    assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
+    let res = get_with_key(&app, &routes::contest(contest), &display, None).await;
+    assert_eq!(res.status, 401, "{}", res.text);
     let res = app
         .post_with_token(
             &keys(contest),
