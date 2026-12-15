@@ -88,9 +88,11 @@ impl View {
                 titles: started,
                 notes: started,
             },
-            // A relay key serves media and reads the crib no further than
-            // an overlay key does.
-            Reader::Key(BroadcastScope::Overlay | BroadcastScope::Relay) => Self {
+            // A relay key serves media and a display key draws a screen in
+            // public view: neither reads the crib further than an overlay key.
+            Reader::Key(
+                BroadcastScope::Overlay | BroadcastScope::Relay | BroadcastScope::Display,
+            ) => Self {
                 pronunciations: false,
                 titles: started,
                 notes: false,
@@ -258,6 +260,15 @@ mod tests {
                     titles: true,
                     notes: false,
                 },
+                "{phase:?}"
+            );
+        }
+        // A screen in public view reads what an overlay reads, never the
+        // desk's notes.
+        for phase in [Unactivated, Upcoming, Running, Ended, Deactivated] {
+            assert_eq!(
+                View::of(Reader::Key(BroadcastScope::Display), phase),
+                overlay(phase),
                 "{phase:?}"
             );
         }

@@ -14,7 +14,14 @@ import {
   toast,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LayoutTemplate, Pause, Play, Settings2, Undo2 } from 'lucide-react';
+import {
+  LayoutTemplate,
+  MonitorSpeaker,
+  Pause,
+  Play,
+  Settings2,
+  Undo2,
+} from 'lucide-react';
 import {
   type SetStateAction,
   useCallback,
@@ -673,6 +680,12 @@ function Desk({
               <Link to={`/contests/${contestId}/studio/slates`}>
                 <LayoutTemplate />
                 {t('studio.slates.title')}
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
+              <Link to={`/contests/${contestId}/studio/screens`}>
+                <MonitorSpeaker />
+                {t('studio.venue.screensTitle')}
               </Link>
             </Button>
             <Button asChild variant="ghost" size="sm">

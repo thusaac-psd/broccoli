@@ -13,7 +13,7 @@ pub struct Migration;
 
 impl MigrationName for Migration {
     fn name(&self) -> &str {
-        "m0065_live_dlq_notify"
+        "m0066_live_dlq_notify"
     }
 }
 

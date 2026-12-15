@@ -20,6 +20,8 @@ pub mod show;
 pub mod slate;
 pub mod slates;
 pub mod store;
+pub mod venue;
+pub mod venues;
 
 #[cfg(target_arch = "wasm32")]
 mod entry {
@@ -85,6 +87,14 @@ mod entry {
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
     http_entry!(api_playback => handlers::handle_playback);
     http_entry!(api_slates => handlers::handle_slates);
+    http_entry!(api_venue => handlers::handle_venue);
+    http_entry!(api_save_venue => handlers::handle_save_venue);
+    http_entry!(api_pair_screen => handlers::handle_pair_screen);
+    http_entry!(api_update_screen => handlers::handle_update_screen);
+    http_entry!(api_forget_screen => handlers::handle_forget_screen);
+    http_entry!(api_identify_screen => handlers::handle_identify_screen);
+    http_entry!(api_clear_waiting => handlers::handle_clear_waiting);
+    http_entry!(api_screen_hello => handlers::handle_screen_hello);
     http_entry!(api_slate => handlers::handle_slate);
     http_entry!(api_create_slate => handlers::handle_create_slate);
     http_entry!(api_save_slate => handlers::handle_save_slate);

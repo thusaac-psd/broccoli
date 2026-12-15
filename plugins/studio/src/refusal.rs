@@ -84,6 +84,18 @@ broccoli_server_sdk::refusal_codes! {
         /// by hand lately, the shot on air is too new or not one it may
         /// leave, or it showed the team lately.
         AutoWaits = "AUTO_WAITS",
+        /// A venue plan or screen that does not check: a bad group id, a
+        /// group twice, a name too long, or a slate item with no slate.
+        InvalidVenue = "INVALID_VENUE",
+        /// The venue's groups were saved since the Screens page read them.
+        VenueChanged = "VENUE_CHANGED",
+        /// A pairing code that no waiting screen shows: mistyped, or past
+        /// its time.
+        NoSuchCode = "NO_SUCH_CODE",
+        /// The contest already has as many screens as it may.
+        ScreensFull = "SCREENS_FULL",
+        /// No screen of the contest has that id: it was forgotten.
+        NoSuchScreen = "NO_SUCH_SCREEN",
     }
 }
 

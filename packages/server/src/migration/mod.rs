@@ -96,7 +96,8 @@ mod m0061_broadcast_source_streaming;
 mod m0062_broadcast_key_relay_scope;
 mod m0063_broadcast_source_degraded;
 mod m0064_contest_broadcast_asset;
-mod m0065_live_dlq_notify;
+mod m0065_broadcast_key_display_scope;
+mod m0066_live_dlq_notify;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -334,7 +335,8 @@ impl MigratorTrait for Migrator {
             Box::new(m0062_broadcast_key_relay_scope::Migration),
             Box::new(m0063_broadcast_source_degraded::Migration),
             Box::new(m0064_contest_broadcast_asset::Migration),
-            Box::new(m0065_live_dlq_notify::Migration),
+            Box::new(m0065_broadcast_key_display_scope::Migration),
+            Box::new(m0066_live_dlq_notify::Migration),
         ]
     }
 }

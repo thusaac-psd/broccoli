@@ -24,3 +24,4 @@ mod relay;
 mod relay_media;
 mod show;
 mod slates;
+mod venue;
