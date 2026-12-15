@@ -304,6 +304,17 @@ test('the relay line is left out without team feeds and says what to fix with th
     line({ ...relay, addresses: ['http://10.0.0.6:8889'] })?.reason,
     'elsewhere',
   );
+  // Broccoli on https can't play an http relay in this browser.
+  assert.deepEqual(line({ ...relay, secure: true }), {
+    id: 'relay',
+    state: 'warn',
+    reason: 'mixed',
+    values: { address: 'http://10.0.0.5:8889' },
+  });
+  assert.equal(
+    line({ ...relay, saved: 'https://relay.lab:8889', secure: true })?.state,
+    'ok',
+  );
   // Overlays that report speak for the machine that plays the feeds: this
   // page's own reach no longer counts.
   const live = { standing: 'live' as const, release: 'studio@1' };

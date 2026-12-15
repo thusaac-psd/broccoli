@@ -17,12 +17,14 @@ import { useState } from 'react';
 import { useStudioApi } from '../console/api.ts';
 import type { PlaybackGrant } from '../feed/types.ts';
 import {
+  blockedByHttps,
   clockOf,
   type FeedKind,
   listUrl,
   playUrl,
   SEEK_STEP_SECS,
   type Span,
+  spansDays,
   spansOf,
 } from './playback.ts';
 
@@ -148,6 +150,11 @@ function Player({
       const unreachable = new TranslatedError(
         t('studio.playback.unreachable', { address: grant.base }),
       );
+      if (blockedByHttps(window.location.protocol, grant.base)) {
+        throw new TranslatedError(
+          t('studio.playback.mixed', { address: grant.base }),
+        );
+      }
       let response: Response;
       try {
         response = await fetch(listUrl(grant.base, path, grant.token));
@@ -213,7 +220,10 @@ function Player({
                         onClick={() => void play(span, 0)}
                       >
                         <span className="tabular-nums">
-                          <Timestamp value={span.startMs} format="time" />
+                          <Timestamp
+                            value={span.startMs}
+                            format={spansDays(list) ? 'dateTime' : 'time'}
+                          />
                         </span>
                         <span className="text-xs tabular-nums text-muted-foreground">
                           {clockOf(span.secs)}
@@ -240,6 +250,7 @@ function Player({
               />
               <Seek
                 span={picked.span}
+                withDay={spansDays(spans.data ?? [picked.span])}
                 offset={picked.offset}
                 onSeek={(offset) => void play(picked.span, offset)}
               />
@@ -258,10 +269,13 @@ function Player({
 /** Where in a stretch playing starts, in steps, by the relay's clock. */
 function Seek({
   span,
+  withDay,
   offset,
   onSeek,
 }: {
   span: Span;
+  /** The stretches run over more than one day: say which. */
+  withDay: boolean;
   offset: number;
   onSeek: (offset: number) => void;
 }) {
@@ -281,7 +295,7 @@ function Seek({
           {t('studio.playback.from')}{' '}
           <Timestamp
             value={span.startMs + draft * 1000}
-            format="time"
+            format={withDay ? 'dateTime' : 'time'}
             className="text-foreground tabular-nums"
           />
         </span>

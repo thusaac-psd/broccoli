@@ -76,3 +76,29 @@ export function clockOf(secs: number): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
+
+/** The local calendar day an instant falls on. */
+const localDay = (ms: number) => new Date(ms).toDateString();
+
+/**
+ * Whether `spans` run over more than one day, so a time alone would not
+ * say which: a contest across midnight, or a feed kept over several days.
+ */
+export function spansDays(
+  spans: readonly Span[],
+  dayOf: (ms: number) => string = localDay,
+): boolean {
+  if (spans.length === 0) return false;
+  const first = dayOf(spans[0]!.startMs);
+  return spans.some(
+    (span) =>
+      dayOf(span.startMs) !== first ||
+      dayOf(span.startMs + span.secs * 1000) !== first,
+  );
+}
+
+/** Whether a page served with `pageProtocol` is kept from reading `base`
+    by the browser: an https page and an http relay. */
+export function blockedByHttps(pageProtocol: string, base: string): boolean {
+  return pageProtocol === 'https:' && base.startsWith('http:');
+}
