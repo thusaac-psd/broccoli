@@ -81,9 +81,9 @@ pub struct ServerConfig {
     /// server in production.
     #[serde(default = "default_frontend_dist")]
     pub frontend_dist: PathBuf,
-    /// Directory holding the stress-test downloads served at `/downloads`:
-    /// one binary per platform and `manifest.json`. Unset, or a directory
-    /// without `manifest.json`, serves no downloads.
+    /// Directory holding the tool downloads served at `/downloads`: one
+    /// directory per tool, each with `manifest.json` and one binary per
+    /// platform. Unset, or a directory with no tool, serves no downloads.
     #[serde(default)]
     pub downloads_dir: Option<PathBuf>,
     /// CIDR ranges for trusted L7 proxies. Empty means no proxy headers are

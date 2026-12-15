@@ -82,6 +82,23 @@ export function relayInstallCommand(origin: string, contestId: number): string {
   return `sudo ./broccoli-feeds relay install --server ${origin} --contest ${contestId}`;
 }
 
+/**
+ * The command that installs the capture agent on a Linux contestant machine:
+ * the script and the agent both come from this server, and the agent asks
+ * for the enrolment code on the terminal, so the code is never typed into
+ * the command or saved.
+ */
+export function captureInstallCommand(origin: string): string {
+  return `curl -fsSL ${origin}/assets/studio/capture-install.sh | sudo sh -s -- ${origin}`;
+}
+
+/** The command that removes everything the capture agent's install left. */
+export const CAPTURE_UNINSTALL_COMMAND =
+  'sudo /usr/local/lib/broccoli-capture/broccoli-feeds capture uninstall';
+
+/** Where this server lists the capture agent's downloads and digests. */
+export const CAPTURE_MANIFEST_PATH = '/downloads/feeds/manifest.json';
+
 /** The command that stops and removes contest `contestId`'s relay service. */
 export function relayUninstallCommand(contestId: number): string {
   return `sudo ./broccoli-feeds relay uninstall --contest ${contestId}`;

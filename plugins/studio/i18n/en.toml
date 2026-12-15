@@ -327,6 +327,14 @@
 'studio.setup.machines.title' = 'Team machines'
 'studio.setup.machines.hint' = 'Each contestant machine runs the capture agent, which sends its own team’s screen and webcam to the media relay. A machine captures only once it has a team. The desktop must run an Xorg session, since Wayland hides the screen. The feeds are for the broadcast, not for proctoring.'
 'studio.setup.machines.noRelay' = 'No media relay is set in Team feeds: machines enrol and wait, and start capturing once a relay is set.'
+'studio.setup.machines.install.title' = 'Install on each machine'
+'studio.setup.machines.install.command' = 'Run on each Linux machine'
+'studio.setup.machines.install.hint' = 'It downloads the agent from this server, asks for the enrolment code and never saves it, and starts the agent at boot. A scripted rollout passes the code as BROCCOLI_CAPTURE_CODE instead. The machine needs ffmpeg and an Xorg desktop.'
+'studio.setup.machines.install.digests' = 'SHA-256 of the agent'
+'studio.setup.machines.install.digestsHint' = "The install checks the download against these. They come from this server, so they catch a damaged download, not a tampered server: compare them with the release's own to be sure where it came from."
+'studio.setup.machines.install.uninstall' = 'Remove from a machine'
+'studio.setup.machines.install.missing' = "This server hands out no capture agent: it runs without the release's downloads. Copy broccoli-feeds from the release bundle's tools/studio to each machine and run: sudo ./broccoli-feeds capture install --server {origin}"
+'studio.setup.machines.install.failed' = "Could not read the agent's digests from this server."
 'studio.setup.machines.failed' = 'Could not change capture.'
 'studio.setup.machines.code.title' = 'Enrolment code'
 'studio.setup.machines.code.label' = 'Code'

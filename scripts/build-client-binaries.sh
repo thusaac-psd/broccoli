@@ -4,8 +4,10 @@
 #
 #   scripts/build-client-binaries.sh SET PLATFORM TARGET [EXT]
 #
-#   SET       stress-test  the stress-test tool, which the server image embeds
-#             clients      the contestant CLI and the print client
+#   SET       downloads  the tools the server image serves at /downloads: the
+#                        stress-test tool, and on Linux the studio capture
+#                        agent (broccoli-feeds)
+#             clients    the contestant CLI and the print client
 #   PLATFORM  the release's platform name, such as linux-x86_64
 #   TARGET    a Rust target triple, or universal2-apple-darwin for one macOS
 #             binary of both architectures
@@ -55,9 +57,13 @@ build() {
 }
 
 case "${set_name}" in
-  stress-test)
+  downloads)
     build broccoli-stress-test broccoli-stress-test release target \
       -p stress-test --release
+    if [[ "${platform}" == linux-* ]]; then
+      build broccoli-feeds broccoli-feeds release target \
+        -p broccoli-feeds --release
+    fi
     ;;
   clients)
     build broccoli-cli broccoli release-cli target \
@@ -66,7 +72,7 @@ case "${set_name}" in
       --manifest-path plugins/print/client/Cargo.toml --release
     ;;
   *)
-    echo "error: unknown set '${set_name}' (stress-test or clients)" >&2
+    echo "error: unknown set '${set_name}' (downloads or clients)" >&2
     exit 2
     ;;
 esac

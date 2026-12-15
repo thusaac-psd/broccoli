@@ -118,12 +118,58 @@ pub fn uninstall(contest: i32) -> anyhow::Result<()> {
 
 /// The capture agent's service; a machine runs one.
 pub const CAPTURE_SERVICE: &str = "broccoli-capture";
-/// Where the installed capture agent keeps its enrolment.
-pub const CAPTURE_DIR: &str = "/var/lib/broccoli-capture";
 
-/// The systemd unit that runs `exe capture run`, sending feeds with
-/// `ffmpeg`. A machine staff forgot stops for good ([`REFUSED_EXIT`]).
-pub fn capture_unit(exe: &Path, ffmpeg: &Path) -> String {
+/// Where an installed capture agent's files go, under `root`: `/` on a
+/// contestant machine, another directory to stage or test an install, which
+/// then starts no service. Uninstalling removes every one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureLayout {
+    root: PathBuf,
+}
+
+impl CaptureLayout {
+    /// The machine's own: under `/`, with the service started.
+    pub fn system() -> Self {
+        Self::under(Path::new("/"))
+    }
+
+    pub fn under(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// Whether this is the running system's layout, whose service systemd
+    /// starts and stops.
+    pub fn is_system(&self) -> bool {
+        self.root == Path::new("/")
+    }
+
+    pub fn unit_file(&self) -> PathBuf {
+        self.root
+            .join(UNIT_DIR.trim_start_matches('/'))
+            .join(format!("{CAPTURE_SERVICE}.service"))
+    }
+
+    /// The machine's enrolment.
+    pub fn state_dir(&self) -> PathBuf {
+        self.root.join("var/lib/broccoli-capture")
+    }
+
+    /// The agent's own copy of this program.
+    pub fn lib_dir(&self) -> PathBuf {
+        self.root.join("usr/local/lib/broccoli-capture")
+    }
+
+    pub fn exe(&self) -> PathBuf {
+        self.lib_dir().join("broccoli-feeds")
+    }
+}
+
+/// The systemd unit that runs `exe capture run`, keeping the enrolment in
+/// `state`, sending feeds with `ffmpeg`. A machine staff forgot stops for
+/// good ([`REFUSED_EXIT`]).
+pub fn capture_unit(exe: &Path, state: &Path, ffmpeg: &Path) -> String {
     format!(
         "[Unit]\n\
          Description=Broccoli capture agent: this machine's screen and webcam for the broadcast\n\
@@ -131,7 +177,7 @@ pub fn capture_unit(exe: &Path, ffmpeg: &Path) -> String {
          After=network-online.target\n\
          \n\
          [Service]\n\
-         ExecStart={exe} capture run --dir {CAPTURE_DIR} --ffmpeg {ffmpeg}\n\
+         ExecStart={exe} capture run --dir {state} --ffmpeg {ffmpeg}\n\
          Restart=always\n\
          RestartSec=5\n\
          RestartPreventExitStatus={REFUSED_EXIT}\n\
@@ -139,38 +185,69 @@ pub fn capture_unit(exe: &Path, ffmpeg: &Path) -> String {
          [Install]\n\
          WantedBy=multi-user.target\n",
         exe = exe.display(),
+        state = state.display(),
         ffmpeg = ffmpeg.display(),
     )
 }
 
-/// Installs and starts the capture agent as a service. The machine has
-/// enrolled into [`CAPTURE_DIR`] first.
-pub fn install_capture(exe: &Path, ffmpeg: &Path) -> anyhow::Result<()> {
-    let unit_file = Path::new(UNIT_DIR).join(format!("{CAPTURE_SERVICE}.service"));
-    fs::write(&unit_file, capture_unit(exe, ffmpeg))
+/// Installs the capture agent in `layout`: this program (`exe`) copied to
+/// the layout's own place, and its service, started when the layout is the
+/// system's. The machine has enrolled into the layout's state first.
+pub fn install_capture(layout: &CaptureLayout, exe: &Path, ffmpeg: &Path) -> anyhow::Result<()> {
+    let lib = layout.lib_dir();
+    fs::create_dir_all(&lib)
+        .with_context(|| format!("creating {}; run the install with sudo", lib.display()))?;
+    let own = layout.exe();
+    if fs::canonicalize(exe).ok() != fs::canonicalize(&own).ok() {
+        // Copied beside, then renamed over, so a running agent's file is
+        // never written in place.
+        let staged = lib.join(".broccoli-feeds.new");
+        fs::copy(exe, &staged)
+            .with_context(|| format!("copying this program to {}", lib.display()))?;
+        fs::rename(&staged, &own).with_context(|| format!("installing {}", own.display()))?;
+    }
+    let unit_file = layout.unit_file();
+    if let Some(dir) = unit_file.parent() {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    fs::write(&unit_file, capture_unit(&own, &layout.state_dir(), ffmpeg))
         .with_context(|| format!("writing {}; run the install with sudo", unit_file.display()))?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", CAPTURE_SERVICE])?;
-    // A reinstall enrols again: the running agent restarts on the new one.
-    systemctl(&["restart", CAPTURE_SERVICE])?;
+    if layout.is_system() {
+        systemctl(&["daemon-reload"])?;
+        systemctl(&["enable", "--now", CAPTURE_SERVICE])?;
+        // A reinstall enrols again: the running agent restarts on the new one.
+        systemctl(&["restart", CAPTURE_SERVICE])?;
+    }
     Ok(())
 }
 
-/// Stops the capture agent and removes its service and enrolment.
-pub fn uninstall_capture() -> anyhow::Result<()> {
-    let _ = systemctl(&["disable", "--now", CAPTURE_SERVICE]);
-    let unit_file = Path::new(UNIT_DIR).join(format!("{CAPTURE_SERVICE}.service"));
-    match fs::remove_file(&unit_file) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("removing {}", unit_file.display())),
+/// Removes `path`, a file or a directory, if it is there.
+fn remove(path: &Path) -> anyhow::Result<()> {
+    let removed = if path.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    };
+    match removed {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).with_context(|| format!("removing {}", path.display())),
     }
-    match fs::remove_dir_all(CAPTURE_DIR) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("removing {CAPTURE_DIR}")),
+}
+
+/// Stops the capture agent and removes everything its install left: its
+/// service, the machine's enrolment and its copy of this program.
+pub fn uninstall_capture(layout: &CaptureLayout) -> anyhow::Result<()> {
+    if layout.is_system() {
+        // A service already gone is no error: the files go either way.
+        let _ = systemctl(&["disable", "--now", CAPTURE_SERVICE]);
     }
-    systemctl(&["daemon-reload"])?;
+    for path in [layout.unit_file(), layout.state_dir(), layout.lib_dir()] {
+        remove(&path)?;
+    }
+    if layout.is_system() {
+        systemctl(&["daemon-reload"])?;
+    }
     Ok(())
 }
 
@@ -202,16 +279,63 @@ mod tests {
 
     #[test]
     fn the_capture_unit_restarts_the_agent_unless_staff_forgot_the_machine() {
+        let layout = CaptureLayout::system();
         let unit = capture_unit(
-            Path::new("/opt/broccoli/broccoli-feeds"),
+            &layout.exe(),
+            &layout.state_dir(),
             Path::new("/usr/bin/ffmpeg"),
         );
         assert!(unit.contains(
-            "ExecStart=/opt/broccoli/broccoli-feeds capture run \
+            "ExecStart=/usr/local/lib/broccoli-capture/broccoli-feeds capture run \
              --dir /var/lib/broccoli-capture --ffmpeg /usr/bin/ffmpeg\n"
         ));
         assert!(unit.contains("Restart=always\n"));
         assert!(unit.contains("RestartPreventExitStatus=4\n"));
+    }
+
+    /// Every file under `dir`.
+    fn files(dir: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn uninstalling_the_capture_agent_leaves_nothing_behind() {
+        let root =
+            std::env::temp_dir().join(format!("broccoli-capture-root-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let layout = CaptureLayout::under(&root);
+        assert!(!layout.is_system());
+        // The program the install script downloaded, and the enrolment.
+        let downloaded = root.join("downloaded-broccoli-feeds");
+        fs::write(&downloaded, b"program").unwrap();
+        fs::create_dir_all(layout.state_dir()).unwrap();
+        fs::write(layout.state_dir().join("enrolment.json"), b"{}").unwrap();
+
+        install_capture(&layout, &downloaded, Path::new("/usr/bin/ffmpeg")).unwrap();
+        assert_eq!(fs::read(layout.exe()).unwrap(), b"program");
+        let unit = fs::read_to_string(layout.unit_file()).unwrap();
+        assert!(unit.contains(&format!("ExecStart={} capture run", layout.exe().display())));
+        // Installing again from its own copy keeps it.
+        install_capture(&layout, &layout.exe(), Path::new("/usr/bin/ffmpeg")).unwrap();
+        assert_eq!(fs::read(layout.exe()).unwrap(), b"program");
+
+        fs::remove_file(&downloaded).unwrap();
+        uninstall_capture(&layout).unwrap();
+        assert_eq!(files(&root), Vec::<PathBuf>::new());
+        assert!(!layout.lib_dir().exists() && !layout.state_dir().exists());
+        // Uninstalling again is no error.
+        uninstall_capture(&layout).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -15,5 +15,6 @@ broccoli-feeds = { path = "../feeds" }
 reqwest.workspace = true
 sea-orm.workspace = true
 serde_json.workspace = true
+tempfile = "3"
 tokio.workspace = true
 tokio-util.workspace = true

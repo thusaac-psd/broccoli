@@ -1,0 +1,6 @@
+{
+  "version": "test-fixture",
+  "platforms": {
+    "linux-x86_64": {}
+  }
+}

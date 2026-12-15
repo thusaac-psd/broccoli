@@ -98,7 +98,7 @@ jobs:
       - uses: ./.github/actions/plugin-assets
         if: steps.existing.outputs.found != 'true'
 
-      - name: Stage the newest release's stress-test downloads
+      - name: Stage the newest release's downloads
         if: steps.existing.outputs.found != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -107,8 +107,8 @@ jobs:
           set -euo pipefail
           tag="$(gh api "repos/$REPO/releases?per_page=1" --jq '.[0].tag_name')"
           gh release download "$tag" -R "$REPO" -D "$RUNNER_TEMP/stress" -p 'broccoli-stress-test-*'
-          ./scripts/stage-stress-test-downloads.sh "$RUNNER_TEMP/stress" "$tag" "$REPO" \
-            "$RUNNER_TEMP/stress-test-downloads"
+          ./scripts/stage-downloads.sh "$RUNNER_TEMP/stress" "$tag" "$REPO" \
+            "$RUNNER_TEMP/downloads"
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         if: steps.existing.outputs.found != 'true'
@@ -121,7 +121,7 @@ jobs:
           file: Dockerfile.server
           target: runtime
           build-contexts: |
-            stress-test-downloads=${{ runner.temp }}/stress-test-downloads
+            downloads=${{ runner.temp }}/downloads
           platforms: linux/amd64
           push: true
           provenance: false

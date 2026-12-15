@@ -747,102 +747,157 @@ test.describe('team machines', () => {
     page.getByTestId('studio-setup').getByRole('tab').nth(3);
 
   /** The capture route answering `state`, and every write it took. */
+  /** This server's capture agent downloads, as `/downloads` lists them. */
+  const AGENT_MANIFEST = {
+    version: '0.9.0',
+    platforms: {
+      'linux-x86_64': { sha256: 'a'.repeat(64) },
+      'linux-aarch64': { sha256: 'b'.repeat(64) },
+    },
+  };
+
   async function machines(
     page: Page,
     state: ReturnType<typeof capture>,
     locale = 'en',
+    manifest: object | null = AGENT_MANIFEST,
   ) {
     const writes: { method: string; path: string; body: unknown }[] = [];
     let current = state;
     await open(page, {
       locale,
       routes: [['GET', at(CAPTURE), () => current]],
-      before: (p) =>
-        p.route(/\/studio\/contests\/1\/capture(\/.*)?$/, (route, request) => {
-          if (request.method() === 'GET') return route.fallback();
-          const path = new URL(request.url()).pathname.replace(
-            /^.*\/capture/,
-            '',
-          );
-          const body = request.postDataJSON() as Record<string, unknown>;
-          writes.push({ method: request.method(), path, body });
-          if (path.endsWith('/confirm')) {
-            const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
-            current = {
-              ...current,
-              agents: current.agents.map((agent) =>
-                agent.id === id ? { ...agent, reenrolled: false } : agent,
-              ),
-            };
-            return route.fulfill({ json: current });
-          }
-          if (path === '/code') {
-            current = {
-              ...current,
-              code: 'f'.repeat(64),
-              code_expires_in_secs: 86_400,
-            };
-          } else if (path === '/code/revoke') {
-            current = { ...current, code: null, code_expires_in_secs: null };
-          } else if (path === '') {
-            current = { ...current, paused: body.paused as boolean };
-          } else if (path === '/seats') {
-            return route.fulfill({
-              json: {
-                applied: {
-                  assigned: 2,
-                  unknown_hosts: ['lab-z-99'],
-                  unknown_teams: ['nobody', 'ghost'],
-                },
-                capture: current,
-              },
-            });
-          } else {
-            const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
-            if (path.endsWith('/forget')) {
-              current = {
-                ...current,
-                agents: current.agents.filter((agent) => agent.id !== id),
-              };
-            } else {
-              const { user_id, stopped } = body as {
-                user_id: number | null;
-                stopped: boolean;
-              };
-              const team = current.teams.find((t) => t.user_id === user_id);
+      before: async (p) => {
+        await p.route('**/downloads/feeds/manifest.json', (route) =>
+          manifest
+            ? route.fulfill({ json: manifest })
+            : route.fulfill({ status: 404, body: '' }),
+        );
+        await p.route(
+          /\/studio\/contests\/1\/capture(\/.*)?$/,
+          (route, request) => {
+            if (request.method() === 'GET') return route.fallback();
+            const path = new URL(request.url()).pathname.replace(
+              /^.*\/capture/,
+              '',
+            );
+            const body = request.postDataJSON() as Record<string, unknown>;
+            writes.push({ method: request.method(), path, body });
+            if (path.endsWith('/confirm')) {
+              const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
               current = {
                 ...current,
                 agents: current.agents.map((agent) =>
-                  agent.id === id
-                    ? {
-                        ...agent,
-                        user_id,
-                        stopped,
-                        username: team?.username ?? null,
-                        display_name: team?.display_name ?? null,
-                        room: team?.room ?? null,
-                        seat: team?.seat ?? null,
-                      }
-                    : agent.user_id === user_id && user_id !== null
-                      ? {
-                          ...agent,
-                          user_id: null,
-                          username: null,
-                          display_name: null,
-                          room: null,
-                          seat: null,
-                        }
-                      : agent,
+                  agent.id === id ? { ...agent, reenrolled: false } : agent,
                 ),
               };
+              return route.fulfill({ json: current });
             }
-          }
-          return route.fulfill({ json: current });
-        }),
+            if (path === '/code') {
+              current = {
+                ...current,
+                code: 'f'.repeat(64),
+                code_expires_in_secs: 86_400,
+              };
+            } else if (path === '/code/revoke') {
+              current = { ...current, code: null, code_expires_in_secs: null };
+            } else if (path === '') {
+              current = { ...current, paused: body.paused as boolean };
+            } else if (path === '/seats') {
+              return route.fulfill({
+                json: {
+                  applied: {
+                    assigned: 2,
+                    unknown_hosts: ['lab-z-99'],
+                    unknown_teams: ['nobody', 'ghost'],
+                  },
+                  capture: current,
+                },
+              });
+            } else {
+              const id = Number(/\/agents\/(\d+)/.exec(path)?.[1]);
+              if (path.endsWith('/forget')) {
+                current = {
+                  ...current,
+                  agents: current.agents.filter((agent) => agent.id !== id),
+                };
+              } else {
+                const { user_id, stopped } = body as {
+                  user_id: number | null;
+                  stopped: boolean;
+                };
+                const team = current.teams.find((t) => t.user_id === user_id);
+                current = {
+                  ...current,
+                  agents: current.agents.map((agent) =>
+                    agent.id === id
+                      ? {
+                          ...agent,
+                          user_id,
+                          stopped,
+                          username: team?.username ?? null,
+                          display_name: team?.display_name ?? null,
+                          room: team?.room ?? null,
+                          seat: team?.seat ?? null,
+                        }
+                      : agent.user_id === user_id && user_id !== null
+                        ? {
+                            ...agent,
+                            user_id: null,
+                            username: null,
+                            display_name: null,
+                            room: null,
+                            seat: null,
+                          }
+                        : agent,
+                  ),
+                };
+              }
+            }
+            return route.fulfill({ json: current });
+          },
+        );
+      },
     });
     await machinesTab(page).click();
     return writes;
   }
+
+  test('gives the one command that installs the agent, its digests and its removal', async ({
+    page,
+  }) => {
+    await machines(page, capture());
+    const install = page.getByTestId('install-agent');
+    const origin = new URL(page.url()).origin;
+    await expect(
+      install.getByRole('textbox', { name: 'Run on each Linux machine' }),
+    ).toHaveValue(
+      `curl -fsSL ${origin}/assets/studio/capture-install.sh | sudo sh -s -- ${origin}`,
+    );
+    const digests = install.getByTestId('install-digests');
+    await expect(digests).toContainText(`linux-x86_64${'a'.repeat(64)}`);
+    await expect(digests).toContainText(`linux-aarch64${'b'.repeat(64)}`);
+    await expect(digests).toContainText('not a tampered server');
+    await expect(
+      install.getByRole('textbox', { name: 'Remove from a machine' }),
+    ).toHaveValue(
+      'sudo /usr/local/lib/broccoli-capture/broccoli-feeds capture uninstall',
+    );
+  });
+
+  test('says how to install by hand when the server hands out no agent', async ({
+    page,
+  }) => {
+    await machines(page, capture(), 'en', null);
+    const install = page.getByTestId('install-agent');
+    await expect(install.getByTestId('install-missing')).toContainText(
+      'capture install --server',
+    );
+    await expect(install.getByTestId('install-digests')).toHaveCount(0);
+    await expect(
+      install.getByRole('textbox', { name: 'Run on each Linux machine' }),
+    ).toHaveCount(0);
+  });
 
   test('lists 200 machines, trouble first, in both languages', async ({
     page,

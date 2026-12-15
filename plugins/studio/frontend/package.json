@@ -13,7 +13,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsdown --dts && node scripts/copy-fonts.mjs",
+    "build": "tsdown --dts && node scripts/copy-fonts.mjs && node scripts/copy-installer.mjs",
     "dev": "tsdown --watch --sourcemap",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

@@ -682,7 +682,7 @@ pub struct SpawnOptions {
     pub shared_db: Option<TestDatabase>,
     /// Sets `plugin.uploads_enabled = false`.
     pub plugin_uploads_disabled: bool,
-    /// `server.downloads_dir`: the stress-test downloads to serve.
+    /// `server.downloads_dir`: the tool downloads to serve.
     pub downloads_dir: Option<PathBuf>,
     /// Submissions and code runs per user per minute; `None` keeps the
     /// fixture default (no limit tested).
