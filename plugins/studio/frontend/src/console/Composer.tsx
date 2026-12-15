@@ -3,6 +3,7 @@ import { Button, Input, Label } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
+import { Link } from 'react-router';
 
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { firstSolveOf } from '../scenes/Cards.tsx';
@@ -55,6 +56,8 @@ interface Props {
   hasFeeds?: boolean;
   /** The contest's slates, once read. */
   slates?: SlateSummary[] | null;
+  /** Where the slate editor opens. */
+  slatesHref?: string;
 }
 
 /**
@@ -70,6 +73,7 @@ export function Composer({
   onSavePresets,
   hasFeeds = false,
   slates = null,
+  slatesHref,
 }: Props) {
   const { t } = useTranslation();
   const scene = draft.scene as Scene;
@@ -207,7 +211,12 @@ export function Composer({
             </div>
           ) : null}
           {scene === 'slate' ? (
-            <SlateFields params={params} set={set} slates={slates} />
+            <SlateFields
+              params={params}
+              set={set}
+              slates={slates}
+              href={slatesHref}
+            />
           ) : null}
           {scene === 'hold' ? (
             <TextField
@@ -490,10 +499,12 @@ function SlateFields({
   params,
   set,
   slates,
+  href,
 }: {
   params: Record<string, unknown>;
   set: (patch: Record<string, unknown>) => void;
   slates: SlateSummary[] | null;
+  href?: string;
 }) {
   const { t } = useTranslation();
   if (!slates) return null;
@@ -501,6 +512,14 @@ function SlateFields({
     return (
       <p className="text-sm text-muted-foreground">
         {t('studio.console.slate.none')}
+        {href ? (
+          <>
+            {' '}
+            <Link to={href} className="text-foreground underline">
+              {t('studio.console.slate.edit')}
+            </Link>
+          </>
+        ) : null}
       </p>
     );
   }

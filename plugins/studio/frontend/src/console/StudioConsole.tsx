@@ -14,7 +14,7 @@ import {
   toast,
 } from '@broccoli/web-sdk/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pause, Play, Settings2, Undo2 } from 'lucide-react';
+import { LayoutTemplate, Pause, Play, Settings2, Undo2 } from 'lucide-react';
 import {
   type SetStateAction,
   useCallback,
@@ -482,6 +482,18 @@ function Desk({
         )
       : undefined;
 
+  // A slate in preview with a later save than the one on air: preview
+  // draws that save, which is what Update on air or the next take brings.
+  const previewLatest =
+    preview.scene === 'slate' &&
+    slateList?.find(
+      (slate) =>
+        slate.id === preview.slate && slate.version > (preview.version ?? 0),
+    );
+  const previewShown = previewLatest
+    ? { ...preview, version: previewLatest.version }
+    : preview;
+
   const sourcesQuery = useQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
@@ -579,6 +591,12 @@ function Desk({
               </span>
             ) : null}
             <Button asChild variant="ghost" size="sm">
+              <Link to={`/contests/${contestId}/studio/slates`}>
+                <LayoutTemplate />
+                {t('studio.slates.title')}
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
               <Link to={`/contests/${contestId}/studio/setup`}>
                 <Settings2 />
                 {t('studio.console.setup')}
@@ -593,7 +611,7 @@ function Desk({
           <Pane
             label={t('studio.console.preview')}
             tone="preview"
-            shot={preview}
+            shot={previewShown}
             contest={contest}
             board={feed.board.data}
             runs={feed.runs.data}
@@ -617,6 +635,13 @@ function Desk({
               ) : previewPending ? (
                 <span className="text-xs text-muted-foreground">
                   {t('studio.console.sending')}
+                </span>
+              ) : previewLatest ? (
+                <span
+                  className="text-xs text-amber-700 dark:text-amber-400"
+                  data-testid="preview-latest-save"
+                >
+                  {t('studio.console.slateLatest')}
                 </span>
               ) : onProgram ? (
                 <span
@@ -748,6 +773,7 @@ function Desk({
               onSavePresets={savePresets}
               hasFeeds={Boolean(feed.feeds.data?.relay_url)}
               slates={slateList}
+              slatesHref={`/contests/${contestId}/studio/slates`}
             />
           </section>
         ) : null}

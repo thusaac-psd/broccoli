@@ -1,0 +1,577 @@
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  Button,
+  Input,
+  Label,
+  NumberInput,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+  WithTooltip,
+} from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
+import { type ReactNode, useId, useRef } from 'react';
+
+import type { Pictures } from '../../feed/use-screen-feed.ts';
+import type {
+  Align,
+  Block,
+  Colour,
+  Fit,
+  Role,
+  Slate,
+  TypeSet,
+} from '../model.ts';
+import type { Asset } from './api.ts';
+import type { Rect } from './snap.ts';
+
+const POSITION = ['x', 'y', 'w', 'h'] as const;
+const STATS = ['teams', 'problems', 'length'] as const;
+const ROLES: Role[] = ['display', 'title', 'kicker', 'body', 'small'];
+const ALIGNS: Align[] = ['start', 'center', 'end'];
+const COLOURS: Colour[] = [
+  'paper',
+  'muted',
+  'accent',
+  'secondary',
+  'white',
+  'black',
+];
+/** How each colour role shows in the picker: the placeholder theme's. */
+const SWATCH: Record<Colour, string> = {
+  paper: '#f3f1ec',
+  muted: '#b4bac4',
+  accent: '#d4a72c',
+  secondary: '#8fb3e0',
+  white: '#ffffff',
+  black: '#000000',
+};
+const STEPS = [-2, -1, 0, 1, 2] as const;
+const KIT_PICTURES = ['kit:logo', 'kit:wordmark', 'kit:background'] as const;
+
+interface Props {
+  block: Block | null;
+  slate: Slate;
+  assets: Asset[] | null;
+  artwork: Pictures;
+  onProps: (patch: Record<string, unknown>) => void;
+  onPlace: (rect: Rect) => void;
+  onBackground: (background: Slate['background']) => void;
+  onUpload: (file: File) => void;
+}
+
+/**
+ * What the chosen block is set to, every choice a pick from the theme's
+ * roles, never a free font or colour; with nothing chosen, the slate's
+ * background.
+ */
+export function Inspector({
+  block,
+  slate,
+  assets,
+  artwork,
+  onProps,
+  onPlace,
+  onBackground,
+  onUpload,
+}: Props) {
+  const { t } = useTranslation();
+  if (!block) {
+    const bg = slate.background;
+    return (
+      <div className="flex flex-col gap-3" data-testid="inspector-background">
+        <h3 className="text-sm font-semibold">
+          {t('studio.slates.editor.background')}
+        </h3>
+        <Segmented
+          label={t('studio.slates.editor.backgroundSource')}
+          value={bg.source}
+          options={(['theme', 'kit', 'asset'] as const).map((value) => ({
+            value,
+            label: t(`studio.slates.editor.bg.${value}`),
+          }))}
+          onChange={(source) =>
+            onBackground(
+              source === 'asset'
+                ? { ...bg, source, asset: bg.asset ?? assets?.[0]?.hash }
+                : { source, fit: bg.fit },
+            )
+          }
+        />
+        {bg.source === 'asset' ? (
+          <>
+            <PicturePicker
+              value={bg.asset ?? null}
+              assets={assets}
+              artwork={artwork}
+              kit={false}
+              onChange={(asset) => onBackground({ ...bg, asset })}
+              onUpload={onUpload}
+            />
+            <FitField
+              value={bg.fit}
+              onChange={(fit) => onBackground({ ...bg, fit })}
+            />
+          </>
+        ) : null}
+      </div>
+    );
+  }
+
+  const props = block.props as Record<string, unknown>;
+  const typed = 'role' in props;
+  return (
+    <div className="flex flex-col gap-3" data-testid="inspector-block">
+      <h3 className="text-sm font-semibold">
+        {t(`studio.slates.editor.kinds.${block.kind}`)}
+      </h3>
+      <div className="grid grid-cols-2 gap-2">
+        {POSITION.map((key) => (
+          <Field key={key} label={t(`studio.slates.editor.position.${key}`)}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={block[key]}
+                integer
+                min={key === 'w' || key === 'h' ? 8 : 0}
+                max={key === 'x' || key === 'w' ? 1920 : 1080}
+                onChange={(value) => {
+                  if (value === undefined) return;
+                  onPlace({
+                    x: block.x,
+                    y: block.y,
+                    w: block.w,
+                    h: block.h,
+                    [key]: value,
+                  });
+                }}
+              />
+            )}
+          </Field>
+        ))}
+      </div>
+
+      {block.kind === 'text' ? (
+        <Field label={t('studio.slates.editor.text')}>
+          {(id) => (
+            <Textarea
+              id={id}
+              value={block.props.text}
+              maxLength={500}
+              rows={3}
+              onChange={(event) => onProps({ text: event.target.value })}
+            />
+          )}
+        </Field>
+      ) : null}
+      {block.kind === 'clock' ? (
+        <SelectField
+          label={t('studio.slates.editor.clockMode')}
+          value={block.props.mode}
+          options={(['to_start', 'to_end', 'contest', 'local'] as const).map(
+            (value) => ({
+              value,
+              label: t(`studio.slates.editor.clock.${value}`),
+            }),
+          )}
+          onChange={(mode) => onProps({ mode })}
+        />
+      ) : null}
+      {block.kind === 'stats' ? (
+        <Field label={t('studio.slates.editor.statsItems')}>
+          {() => (
+            <div className="flex flex-wrap gap-1">
+              {STATS.map((item) => {
+                const on = block.props.items.includes(item);
+                return (
+                  <Button
+                    key={item}
+                    type="button"
+                    size="sm"
+                    variant={on ? 'default' : 'outline'}
+                    aria-pressed={on}
+                    disabled={on && block.props.items.length === 1}
+                    onClick={() =>
+                      onProps({
+                        items: on
+                          ? block.props.items.filter((i) => i !== item)
+                          : (['teams', 'problems', 'length'] as const).filter(
+                              (i) =>
+                                i === item || block.props.items.includes(i),
+                            ),
+                      })
+                    }
+                  >
+                    {t(`studio.slate.stats.${item}`)}
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+        </Field>
+      ) : null}
+      {block.kind === 'image' ? (
+        <>
+          <PicturePicker
+            value={block.props.asset}
+            assets={assets}
+            artwork={artwork}
+            kit
+            onChange={(asset) => onProps({ asset })}
+            onUpload={onUpload}
+          />
+          <FitField
+            value={block.props.fit}
+            onChange={(fit) => onProps({ fit })}
+          />
+          <Field label={t('studio.slates.editor.opacity')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={block.props.opacity ?? 100}
+                integer
+                min={0}
+                max={100}
+                unit="%"
+                onChange={(opacity) =>
+                  opacity !== undefined && onProps({ opacity })
+                }
+              />
+            )}
+          </Field>
+        </>
+      ) : null}
+      {block.kind === 'qr' ? (
+        <Field label={t('studio.slates.editor.qrUrl')}>
+          {(id) => (
+            <Input
+              id={id}
+              value={block.props.url}
+              maxLength={500}
+              onChange={(event) => onProps({ url: event.target.value.trim() })}
+            />
+          )}
+        </Field>
+      ) : null}
+      {block.kind === 'live' ? (
+        <SelectField
+          label={t('studio.slates.editor.liveFeed')}
+          value={block.props.feed}
+          options={(['top', 'ticker', 'bar'] as const).map((value) => ({
+            value,
+            label: t(`studio.slates.editor.live.${value}`),
+          }))}
+          onChange={(feed) => onProps({ feed })}
+        />
+      ) : null}
+      {block.kind === 'sponsors' ? (
+        <SelectField
+          label={t('studio.slates.editor.sponsorLayout')}
+          value={block.props.layout}
+          options={(['strip', 'grid'] as const).map((value) => ({
+            value,
+            label: t(`studio.slates.editor.sponsors.${value}`),
+          }))}
+          onChange={(layout) => onProps({ layout })}
+        />
+      ) : null}
+      {typed ? (
+        <TypeFields set={block.props as TypeSet} onProps={onProps} />
+      ) : null}
+    </div>
+  );
+}
+
+function TypeFields({
+  set,
+  onProps,
+}: {
+  set: TypeSet;
+  onProps: (patch: Record<string, unknown>) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <SelectField
+        label={t('studio.slates.editor.role')}
+        value={set.role}
+        options={ROLES.map((value) => ({
+          value,
+          label: t(`studio.slates.editor.roles.${value}`),
+        }))}
+        onChange={(role) => onProps({ role })}
+      />
+      <Segmented
+        label={t('studio.slates.editor.size')}
+        value={String(set.step ?? 0)}
+        options={STEPS.map((step) => ({
+          value: String(step),
+          label: step > 0 ? `+${step}` : String(step),
+        }))}
+        onChange={(step) => onProps({ step: Number(step) })}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <Segmented
+          label={t('studio.slates.editor.alignLabel')}
+          value={set.align}
+          options={ALIGNS.map((value) => ({
+            value,
+            label: t(`studio.slates.editor.aligns.${value}`),
+          }))}
+          onChange={(align) => onProps({ align })}
+        />
+        <Segmented
+          label={t('studio.slates.editor.weight')}
+          value={set.weight}
+          options={(['regular', 'bold'] as const).map((value) => ({
+            value,
+            label: t(`studio.slates.editor.weights.${value}`),
+          }))}
+          onChange={(weight) => onProps({ weight })}
+        />
+      </div>
+      <Field label={t('studio.slates.editor.colour')}>
+        {() => (
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="radiogroup"
+            aria-label={t('studio.slates.editor.colour')}
+          >
+            {COLOURS.map((colour) => (
+              <button
+                key={colour}
+                type="button"
+                role="radio"
+                aria-checked={set.colour === colour}
+                title={t(`studio.slates.editor.colours.${colour}`)}
+                aria-label={t(`studio.slates.editor.colours.${colour}`)}
+                data-colour={colour}
+                onClick={() => onProps({ colour })}
+                className={cn(
+                  'size-7 rounded-full border',
+                  set.colour === colour
+                    ? 'ring-2 ring-sky-500 ring-offset-2 ring-offset-background'
+                    : '',
+                )}
+                style={{ background: SWATCH[colour] }}
+              />
+            ))}
+          </div>
+        )}
+      </Field>
+    </>
+  );
+}
+
+function PicturePicker({
+  value,
+  assets,
+  artwork,
+  kit,
+  onChange,
+  onUpload,
+}: {
+  value: string | null;
+  assets: Asset[] | null;
+  artwork: Pictures;
+  kit: boolean;
+  onChange: (asset: string) => void;
+  onUpload: (file: File) => void;
+}) {
+  const { t } = useTranslation();
+  const file = useRef<HTMLInputElement>(null);
+  return (
+    <Field label={t('studio.slates.editor.picture')}>
+      {() => (
+        <div className="flex flex-col gap-2">
+          {kit ? (
+            <div className="flex flex-wrap gap-1">
+              {KIT_PICTURES.map((slot) => (
+                <Button
+                  key={slot}
+                  type="button"
+                  size="sm"
+                  variant={value === slot ? 'default' : 'outline'}
+                  aria-pressed={value === slot}
+                  onClick={() => onChange(slot)}
+                >
+                  {t(`studio.slates.editor.kit.${slot.slice(4)}`)}
+                </Button>
+              ))}
+            </div>
+          ) : null}
+          <div
+            className="grid max-h-48 grid-cols-4 gap-1 overflow-y-auto"
+            role="radiogroup"
+            aria-label={t('studio.slates.editor.picture')}
+          >
+            {(assets ?? []).map((asset) => {
+              const url = artwork(asset.hash);
+              return (
+                <WithTooltip key={asset.hash} content={asset.name}>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={value === asset.hash}
+                    aria-label={asset.name}
+                    onClick={() => onChange(asset.hash)}
+                    className={cn(
+                      'aspect-square overflow-hidden rounded border bg-muted',
+                      value === asset.hash && 'ring-2 ring-sky-500',
+                    )}
+                  >
+                    {url ? (
+                      <img
+                        src={url}
+                        alt=""
+                        className="size-full object-contain"
+                      />
+                    ) : null}
+                  </button>
+                </WithTooltip>
+              );
+            })}
+          </div>
+          <input
+            ref={file}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            aria-label={t('studio.slates.editor.upload')}
+            onChange={(event) => {
+              const chosen = event.target.files?.[0];
+              if (chosen) onUpload(chosen);
+              event.target.value = '';
+            }}
+          />
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => file.current?.click()}
+            >
+              {t('studio.slates.editor.upload')}
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              {t('studio.slates.editor.uploadHint')}
+            </span>
+          </div>
+        </div>
+      )}
+    </Field>
+  );
+}
+
+function FitField({
+  value,
+  onChange,
+}: {
+  value: Fit;
+  onChange: (fit: Fit) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Segmented
+      label={t('studio.slates.editor.fit')}
+      value={value}
+      options={(['cover', 'contain'] as const).map((fit) => ({
+        value: fit,
+        label: t(`studio.slates.editor.fits.${fit}`),
+      }))}
+      onChange={onChange}
+    />
+  );
+}
+
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: (id: string) => ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
+      {children(id)}
+    </div>
+  );
+}
+
+function SelectField<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <Field label={label}>
+      {(id) => (
+        <Select value={value} onValueChange={(next) => onChange(next as T)}>
+          <SelectTrigger id={id} className="h-8">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  );
+}
+
+function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-xs font-medium leading-none">{label}</span>
+      <div className="flex" role="radiogroup" aria-label={label}>
+        {options.map((option, i) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={value === option.value}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'h-8 flex-1 border px-2 text-sm transition-colors',
+              i > 0 && '-ml-px',
+              i === 0 && 'rounded-l-md',
+              i === options.length - 1 && 'rounded-r-md',
+              value === option.value
+                ? 'z-10 border-sky-600 bg-sky-600/10'
+                : 'hover:bg-accent',
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
