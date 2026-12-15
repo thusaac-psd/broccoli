@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
-use server::routes::downloads::StressTestDownloads;
+use server::routes::downloads::Downloads;
 
 use crate::common::{SpawnOptions, TestApp};
 
 fn fixture_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/embedded-stress-test")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/downloads")
 }
 
 async fn spawn_with_downloads() -> TestApp {
@@ -26,21 +26,28 @@ async fn no_downloads_dir_serves_no_downloads() {
 }
 
 #[test]
-fn a_dir_without_a_manifest_holds_no_downloads() {
+fn a_dir_without_a_tool_holds_no_downloads() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(StressTestDownloads::load(dir.path()).unwrap().is_none());
+    std::fs::create_dir(dir.path().join("empty")).unwrap();
+    assert!(Downloads::load(dir.path()).unwrap().is_none());
+    assert!(
+        Downloads::load(&dir.path().join("missing"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
 fn a_manifest_without_every_binary_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("stress-test")).unwrap();
     std::fs::copy(
-        fixture_dir().join("manifest.json"),
-        dir.path().join("manifest.json"),
+        fixture_dir().join("stress-test/manifest.json"),
+        dir.path().join("stress-test/manifest.json"),
     )
     .unwrap();
-    let err = StressTestDownloads::load(dir.path()).err().unwrap();
-    assert!(format!("{err:#}").contains("linux-x86_64"), "{err:#}");
+    let err = Downloads::load(dir.path()).err().unwrap();
+    assert!(format!("{err:#}").contains("stress-test/linux-"), "{err:#}");
 }
 
 #[tokio::test]
@@ -108,7 +115,9 @@ async fn downloads_serves_sha256_file() {
 #[tokio::test]
 async fn manifest_endpoint_returns_json_with_all_platforms() {
     let app = spawn_with_downloads().await;
-    let resp = app.get_without_token("/downloads/manifest.json").await;
+    let resp = app
+        .get_without_token("/downloads/stress-test/manifest.json")
+        .await;
     assert_eq!(resp.status, 200);
     let platforms = resp
         .body
@@ -132,7 +141,9 @@ async fn manifest_endpoint_returns_json_with_all_platforms() {
 #[tokio::test]
 async fn manifest_rewrites_urls_to_relative_server_paths() {
     let app = spawn_with_downloads().await;
-    let resp = app.get_without_token("/downloads/manifest.json").await;
+    let resp = app
+        .get_without_token("/downloads/stress-test/manifest.json")
+        .await;
     let url = resp
         .body
         .pointer("/platforms/linux-x86_64/url")
@@ -143,6 +154,55 @@ async fn manifest_rewrites_urls_to_relative_server_paths() {
         !url.contains("github.com"),
         "manifest leaked github URL: {url}"
     );
+}
+
+#[tokio::test]
+async fn every_tool_is_served_with_its_own_manifest_and_digests() {
+    let app = spawn_with_downloads().await;
+    let resp = app.get_without_token("/downloads/agent/linux-x86_64").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.text.as_bytes(), b"FIXTURE-AGENT-X86");
+    let cd = resp.headers.get("content-disposition").unwrap();
+    assert!(cd.to_str().unwrap().contains("broccoli-agent-linux-x86_64"));
+    let sum = app
+        .get_without_token("/downloads/agent/linux-x86_64.sha256")
+        .await;
+    let digest = sum.text.split_whitespace().next().unwrap().to_string();
+    // The manifest carries the digest and size of the copy served here.
+    let resp = app
+        .get_without_token("/downloads/agent/manifest.json")
+        .await;
+    assert_eq!(resp.status, 200);
+    let linux = &resp.body["platforms"]["linux-x86_64"];
+    assert_eq!(linux["sha256"], digest.as_str(), "{}", resp.text);
+    assert_eq!(linux["size_bytes"], 17);
+    assert_eq!(linux["url"], "/downloads/agent/linux-x86_64");
+    assert!(resp.body["platforms"].get("windows-x86_64").is_none());
+    // A platform the tool does not ship and an unknown tool are not found.
+    let resp = app
+        .get_without_token("/downloads/agent/windows-x86_64")
+        .await;
+    assert_eq!(resp.status, 404);
+    let resp = app
+        .get_without_token("/downloads/nothing/linux-x86_64")
+        .await;
+    assert_eq!(resp.status, 404);
+}
+
+#[tokio::test]
+async fn the_stress_test_manifest_names_the_digests_served_here() {
+    let app = spawn_with_downloads().await;
+    let resp = app
+        .get_without_token("/downloads/stress-test/manifest.json")
+        .await;
+    let sha = resp.body["platforms"]["linux-x86_64"]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let sum = app
+        .get_without_token("/downloads/stress-test/linux-x86_64.sha256")
+        .await;
+    assert!(sum.text.starts_with(&sha), "{} vs {}", sum.text, sha);
 }
 
 #[tokio::test]
@@ -165,7 +225,10 @@ async fn discovery_page_renders_with_all_platforms() {
             "discovery page missing {platform}"
         );
     }
-    assert!(resp.text.to_lowercase().contains("stress"));
+    assert!(resp.text.contains("broccoli-stress-test"));
+    assert!(resp.text.contains("broccoli-agent"));
+    // The page says what a checksum from the same server is worth.
+    assert!(resp.text.contains("tampered"));
 }
 
 #[tokio::test]

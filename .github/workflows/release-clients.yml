@@ -10,9 +10,10 @@ on:
     inputs:
       sets:
         description: >
-          A JSON array of the sets to build: "stress-test" (the stress-test
-          tool, which the server image embeds) and "clients" (the contestant
-          CLI and the print client).
+          A JSON array of the sets to build: "downloads" (the tools the
+          server image serves: the stress-test tool, and on Linux the studio
+          capture agent) and "clients" (the contestant CLI and the print
+          client).
         type: string
         required: true
   push:
@@ -38,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        set: ${{ fromJSON(inputs.sets || '["stress-test", "clients"]') }}
+        set: ${{ fromJSON(inputs.sets || '["downloads", "clients"]') }}
         platform:
           - name: linux-x86_64
             runner: ubuntu-latest
@@ -109,10 +110,17 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v4
-        if: matrix.set == 'stress-test'
+        if: matrix.set == 'downloads'
         with:
           name: stress-test-${{ matrix.platform.name }}
           path: staging/broccoli-stress-test-*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.set == 'downloads' && startsWith(matrix.platform.name, 'linux-')
+        with:
+          name: feeds-${{ matrix.platform.name }}
+          path: staging/broccoli-feeds-*
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4

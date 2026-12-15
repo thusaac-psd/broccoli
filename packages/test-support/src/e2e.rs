@@ -358,6 +358,8 @@ pub struct E2eOptions {
     /// Whether the worker sits in a remote lab, reaching Redis and its blob
     /// store across [`WorkerLinks`] the test steers.
     pub remote_worker: bool,
+    /// `server.downloads_dir`: the tool downloads the server serves.
+    pub downloads_dir: Option<PathBuf>,
 }
 
 impl E2eOptions {
@@ -374,6 +376,7 @@ impl E2eOptions {
             db_max_connections: Self::DEFAULT_DB_MAX_CONNECTIONS,
             worker_tools: vec![E2eTestApp::platform_tools_dir()],
             remote_worker: false,
+            downloads_dir: None,
         }
     }
 
@@ -410,6 +413,12 @@ impl E2eOptions {
     /// Put the worker in a remote lab (see [`E2eTestApp::worker_links`]).
     pub fn remote_worker(mut self) -> Self {
         self.remote_worker = true;
+        self
+    }
+
+    /// Serve the tool downloads in `dir` at `/downloads`.
+    pub fn downloads(mut self, dir: PathBuf) -> Self {
+        self.downloads_dir = Some(dir);
         self
     }
 }
@@ -945,6 +954,7 @@ impl E2eTestApp {
             db_max_connections,
             worker_tools,
             remote_worker,
+            downloads_dir,
         } = options;
         let load_plugins = !plugins.is_empty();
         let test_id = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -1009,7 +1019,7 @@ impl E2eTestApp {
                 },
                 public_base_url: None,
                 frontend_dist: PathBuf::from("/srv/dist"),
-                downloads_dir: None,
+                downloads_dir,
                 trusted_proxies: vec![],
                 id: server_id.clone(),
                 dispatcher_lease_steal_enabled: false,

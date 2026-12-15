@@ -94,11 +94,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     fi && \
     rm -rf target
 
-# The stress-test downloads the server serves at /downloads, as
-# scripts/stage-stress-test-downloads.sh lays them out. Empty unless a build
-# passes the directory in as a named build context of this name; the server
-# then serves no downloads.
-FROM scratch AS stress-test-downloads
+# The tool downloads the server serves at /downloads, a directory per tool,
+# as scripts/stage-downloads.sh lays them out. Empty unless a build passes
+# the directory in as a named build context of this name; the server then
+# serves no downloads.
+FROM scratch AS downloads
 
 # The server binary alone. A release compiles it in a job of its own, which
 # starts before the plugins are built, and hands it to the image build in
@@ -193,7 +193,7 @@ LABEL org.opencontainers.image.title="Broccoli Server" \
 COPY --from=rust-builder --chown=65532:65532 /out/broccoli-server /usr/local/bin/broccoli-server
 COPY --from=web-builder --chown=65532:65532 /out/dist /srv/dist
 COPY --from=plugin-stage --chown=65532:65532 /out/plugins /plugins
-COPY --from=stress-test-downloads --chown=65532:65532 / /srv/downloads/stress-test/
+COPY --from=downloads --chown=65532:65532 / /srv/downloads/
 COPY --from=plugin-stage --chown=65532:65532 /out/plugins-available /plugins-available
 COPY --from=tini-stage --chown=65532:65532 /usr/bin/tini /usr/bin/tini
 # Writable, uid-65532-owned HOME (see tini-stage): overrides the base image's
@@ -207,7 +207,7 @@ ENV HOME=/home/nonroot \
     BROCCOLI__PLUGIN__PLUGINS_DIR=/plugins \
     BROCCOLI__PLUGIN__CACHE_DIR=/var/cache/broccoli/plugins \
     BROCCOLI__SERVER__FRONTEND_DIST=/srv/dist \
-    BROCCOLI__SERVER__DOWNLOADS_DIR=/srv/downloads/stress-test \
+    BROCCOLI__SERVER__DOWNLOADS_DIR=/srv/downloads \
     BROCCOLI__SERVER__HOST=0.0.0.0 \
     BROCCOLI__SERVER__PORT=3000 \
     RUST_LOG=info

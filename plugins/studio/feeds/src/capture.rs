@@ -228,6 +228,12 @@ pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
     lacks
 }
 
+/// The ffmpeg package with libx264 and RTSP output on each common lab
+/// distribution: Fedora's own `ffmpeg-free` lacks libx264.
+pub const FFMPEG_PACKAGES: &str = "Debian or Ubuntu: apt install ffmpeg; \
+     Fedora: dnf install ffmpeg from RPM Fusion (not ffmpeg-free); \
+     Arch: pacman -S ffmpeg";
+
 /// Why the ffmpeg at `path` cannot send feeds, if it cannot.
 pub fn ffmpeg_problem(path: &Path) -> Option<String> {
     let listing = |what: &str| {
@@ -242,14 +248,14 @@ pub fn ffmpeg_problem(path: &Path) -> Option<String> {
             let lacks = ffmpeg_lacks(&encoders, &muxers);
             (!lacks.is_empty()).then(|| {
                 format!(
-                    "{} has no {}; install the distribution's full ffmpeg",
+                    "{} has no {}; install a full ffmpeg ({FFMPEG_PACKAGES})",
                     path.display(),
                     lacks.join(" and no ")
                 )
             })
         }
         (Err(e), _) | (_, Err(e)) => Some(format!(
-            "cannot run ffmpeg ({}): {e}; install ffmpeg or pass --ffmpeg",
+            "cannot run ffmpeg ({}): {e}; install it ({FFMPEG_PACKAGES}) or pass --ffmpeg",
             path.display()
         )),
     }

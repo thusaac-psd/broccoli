@@ -29,10 +29,11 @@ master's run failed or never ran. So a tag whose CI fails can still leave its
 images on GHCR, but it never gets a GitHub Release.
 
 The server binary compiles in a job of its own from the start of the run, while
-the plugins and the stress-test downloads build; the server image job then puts
-the binary, the plugins, the web app and the stress-test downloads (which the
-server reads from `/srv/downloads/stress-test` at startup) together without
-compiling Rust. The worker images start from the beginning too.
+the plugins and the downloads (the stress-test tool, and the studio capture
+agent for Linux) build; the server image job then puts the binary, the plugins,
+the web app and the downloads (which the server reads from `/srv/downloads`, a
+directory per tool, at startup) together without compiling Rust. The worker
+images start from the beginning too.
 
 A release builds on what master has already built: the image builds read the
 layers `images.yml` keeps in the registry (`broccoli-build-cache`), the client

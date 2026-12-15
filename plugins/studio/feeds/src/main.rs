@@ -64,10 +64,19 @@ enum CaptureCommand {
         /// The name the machine enrols as. Defaults to its hostname.
         #[arg(long)]
         hostname: Option<String>,
+        /// Install under this directory instead of `/`, starting no
+        /// service: to stage an install or test one.
+        #[arg(long, default_value = "/")]
+        root: PathBuf,
     },
-    /// Stop the agent's service and remove it and the machine's enrolment.
+    /// Stop the agent's service and remove everything its install left:
+    /// the service, the machine's enrolment and the agent's program.
     #[cfg(target_os = "linux")]
-    Uninstall,
+    Uninstall {
+        /// The directory the agent was installed under.
+        #[arg(long, default_value = "/")]
+        root: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -151,7 +160,7 @@ fn default_ffmpeg() -> PathBuf {
 /// directory on Linux, the machine's program data on Windows.
 fn default_capture_dir() -> PathBuf {
     #[cfg(target_os = "linux")]
-    let dir = PathBuf::from(broccoli_feeds::install::CAPTURE_DIR);
+    let dir = broccoli_feeds::install::CaptureLayout::system().state_dir();
     #[cfg(windows)]
     let dir = std::env::var_os("ProgramData")
         .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)
@@ -252,11 +261,12 @@ fn install(target: Target) -> anyhow::Result<()> {
 }
 
 /// The enrolment code, from `BROCCOLI_CAPTURE_CODE`, else a prompt that
-/// does not echo it.
+/// does not echo it. The prompt reads the terminal even when the install
+/// script itself arrives on standard input (`curl … | sudo sh`).
 fn capture_code() -> anyhow::Result<String> {
     let code = if let Ok(code) = std::env::var("BROCCOLI_CAPTURE_CODE") {
         code
-    } else if std::io::stdin().is_terminal() {
+    } else if std::io::stdin().is_terminal() || has_terminal() {
         dialoguer::Password::new()
             .with_prompt("Enrolment code (from Team machines on the broadcast setup page)")
             .interact()
@@ -269,6 +279,12 @@ fn capture_code() -> anyhow::Result<String> {
         anyhow::bail!("the enrolment code is empty");
     }
     Ok(code.to_string())
+}
+
+/// Whether this process has a terminal to prompt on besides its standard
+/// input.
+fn has_terminal() -> bool {
+    cfg!(unix) && std::fs::File::open("/dev/tty").is_ok()
 }
 
 /// Enrols this machine on `server` and keeps the enrolment in `dir`.
@@ -345,29 +361,37 @@ async fn capture_install(
     server: String,
     ffmpeg: Option<PathBuf>,
     hostname: Option<String>,
+    root: &std::path::Path,
 ) -> anyhow::Result<()> {
     use broccoli_feeds::install;
     let ffmpeg = std::fs::canonicalize(ffmpeg.unwrap_or_else(default_ffmpeg))
         .or_else(|_| which("ffmpeg"))
-        .context("no ffmpeg found: install the distribution's ffmpeg, or pass --ffmpeg")?;
+        .with_context(|| {
+            format!(
+                "no ffmpeg found: install it ({}), or pass --ffmpeg",
+                capture::FFMPEG_PACKAGES
+            )
+        })?;
     if let Some(problem) = capture::ffmpeg_problem(&ffmpeg) {
         anyhow::bail!(problem);
     }
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .context("finding this program")?;
-    enrol_here(
-        &server,
-        std::path::Path::new(install::CAPTURE_DIR),
-        hostname,
-    )
-    .await?;
-    install::install_capture(&exe, &ffmpeg)?;
-    println!(
-        "The capture agent runs as the service {service} and starts at boot.\n\
-         Its log: journalctl -u {service} -f",
-        service = install::CAPTURE_SERVICE,
-    );
+    let layout = install::CaptureLayout::under(root);
+    enrol_here(&server, &layout.state_dir(), hostname).await?;
+    install::install_capture(&layout, &exe, &ffmpeg)?;
+    if layout.is_system() {
+        println!(
+            "The capture agent runs as the service {service} and starts at boot.\n\
+             Its log: journalctl -u {service} -f\n\
+             To remove it: sudo {exe} capture uninstall",
+            service = install::CAPTURE_SERVICE,
+            exe = layout.exe().display(),
+        );
+    } else {
+        println!("The capture agent is staged under {}.", root.display());
+    }
     Ok(())
 }
 
@@ -400,9 +424,15 @@ async fn main() -> ExitCode {
                     server,
                     ffmpeg,
                     hostname,
-                } => capture_install(server, ffmpeg, hostname).await,
+                    root,
+                } => capture_install(server, ffmpeg, hostname, &root).await,
                 #[cfg(target_os = "linux")]
-                CaptureCommand::Uninstall => broccoli_feeds::install::uninstall_capture(),
+                CaptureCommand::Uninstall { root } => {
+                    let layout = broccoli_feeds::install::CaptureLayout::under(&root);
+                    broccoli_feeds::install::uninstall_capture(&layout).map(|()| {
+                        println!("The capture agent is gone from this machine.");
+                    })
+                }
             };
             return match done {
                 Ok(()) => ExitCode::SUCCESS,

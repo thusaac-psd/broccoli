@@ -31,6 +31,11 @@ import type {
 } from '../feed/types.ts';
 import { Address } from './Address.tsx';
 import {
+  CAPTURE_MANIFEST_PATH,
+  CAPTURE_UNINSTALL_COMMAND,
+  captureInstallCommand,
+} from './addresses.ts';
+import {
   expiresIn,
   machineNeedsAttention,
   type MachineState,
@@ -77,13 +82,103 @@ export function TeamMachines({ contestId }: { contestId: number }) {
           <>
             <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
               <EnrolCode contestId={contestId} capture={capture} />
-              <PauseAll contestId={contestId} paused={capture.paused} />
+              <div className="flex min-w-0 flex-col gap-3">
+                <PauseAll contestId={contestId} paused={capture.paused} />
+                <InstallAgent />
+              </div>
             </div>
             <Machines contestId={contestId} capture={capture} />
           </>
         )}
       </QueryView>
     </section>
+  );
+}
+
+/** The capture agent's digest for each platform, as this server lists it. */
+interface AgentManifest {
+  version: string;
+  platforms: Record<string, { sha256: string }>;
+}
+
+/**
+ * Reads this server's capture agent manifest: null when the server hands
+ * out no agent, as one run without the release's downloads.
+ */
+async function readAgentManifest(): Promise<AgentManifest | null> {
+  const response = await fetch(CAPTURE_MANIFEST_PATH);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(String(response.status));
+  return (await response.json()) as AgentManifest;
+}
+
+/**
+ * How to put the agent on a machine: one command, run once per machine,
+ * the digests it checks the download against, and how to take it off.
+ */
+function InstallAgent() {
+  const { t } = useTranslation();
+  const origin = window.location.origin;
+  const manifestQuery = useQuery({
+    queryKey: ['studio', 'capture-agent-manifest'],
+    queryFn: readAgentManifest,
+    staleTime: Infinity,
+  });
+  const manifest = useQueryState(manifestQuery);
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-md border p-3"
+      data-testid="install-agent"
+    >
+      <h3 className="text-sm font-semibold">
+        {t('studio.setup.machines.install.title')}
+      </h3>
+      {manifest.status === 'data' && manifest.data === null ? (
+        <p className="text-xs" role="note" data-testid="install-missing">
+          {t('studio.setup.machines.install.missing', { origin })}
+        </p>
+      ) : (
+        <>
+          <Address
+            label={t('studio.setup.machines.install.command')}
+            value={captureInstallCommand(origin)}
+          />
+          <p className="text-xs text-muted-foreground">
+            {t('studio.setup.machines.install.hint')}
+          </p>
+        </>
+      )}
+      {manifest.status === 'data' && manifest.data ? (
+        <div className="flex flex-col gap-1" data-testid="install-digests">
+          <p className="text-xs font-semibold">
+            {t('studio.setup.machines.install.digests')}
+          </p>
+          <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+            {Object.entries(manifest.data.platforms).map(
+              ([platform, { sha256 }]) => (
+                <Fragment key={platform}>
+                  <dt className="font-mono text-muted-foreground">
+                    {platform}
+                  </dt>
+                  <dd className="break-all font-mono">{sha256}</dd>
+                </Fragment>
+              ),
+            )}
+          </dl>
+          <p className="text-xs text-muted-foreground">
+            {t('studio.setup.machines.install.digestsHint')}
+          </p>
+        </div>
+      ) : manifest.status === 'error' ? (
+        <p className="text-xs text-muted-foreground">
+          {t('studio.setup.machines.install.failed')}
+        </p>
+      ) : null}
+      <Address
+        label={t('studio.setup.machines.install.uninstall')}
+        value={CAPTURE_UNINSTALL_COMMAND}
+      />
+    </div>
   );
 }
 

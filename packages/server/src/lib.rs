@@ -516,7 +516,7 @@ pub fn build_router(state: AppState) -> anyhow::Result<axum::Router> {
         ));
 
     let downloads = match &state.config.server.downloads_dir {
-        Some(dir) => routes::downloads::StressTestDownloads::load(dir)?,
+        Some(dir) => routes::downloads::Downloads::load(dir)?,
         None => None,
     };
 

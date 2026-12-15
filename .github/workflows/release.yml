@@ -19,7 +19,7 @@ on:
       - "scripts/build-bundle.sh"
       - "scripts/build-client-binaries.sh"
       - "scripts/plugin-assets.sh"
-      - "scripts/stage-stress-test-downloads.sh"
+      - "scripts/stage-downloads.sh"
       - "scripts/wait-for-master-ci.sh"
       - "release/install.sh"
       - ".trivyignore"
@@ -138,12 +138,13 @@ jobs:
           dockerfile: Dockerfile.worker
           failure-threshold: warning
 
-  # The stress-test tool for every platform: the server image serves them.
+  # The tools the server image serves at /downloads: the stress-test tool
+  # for every platform and the studio capture agent for Linux.
   build-stress-test:
     name: Build stress-test
     uses: ./.github/workflows/release-clients.yml
     with:
-      sets: '["stress-test"]'
+      sets: '["downloads"]'
     permissions:
       contents: read
 
@@ -243,16 +244,22 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: stress-test-*
-          path: ${{ runner.temp }}/stress-artifacts
+          path: ${{ runner.temp }}/download-artifacts
           merge-multiple: true
 
-      - name: Stage the stress-test downloads
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: feeds-*
+          path: ${{ runner.temp }}/download-artifacts
+          merge-multiple: true
+
+      - name: Stage the downloads
         env:
           TAG: ${{ env.RELEASE_TAG }}
           REPO: ${{ github.repository }}
         run: |
-          ./scripts/stage-stress-test-downloads.sh "$RUNNER_TEMP/stress-artifacts" \
-            "$TAG" "$REPO" "$RUNNER_TEMP/stress-test-downloads"
+          ./scripts/stage-downloads.sh "$RUNNER_TEMP/download-artifacts" \
+            "$TAG" "$REPO" "$RUNNER_TEMP/downloads"
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
@@ -270,7 +277,7 @@ jobs:
           target: runtime
           build-contexts: |
             rust-builder=${{ runner.temp }}/server-binary
-            stress-test-downloads=${{ runner.temp }}/stress-test-downloads
+            downloads=${{ runner.temp }}/downloads
           # linux/amd64 only: every host the contest uses is x86_64. The
           # stress-test and CLI downloads still cover aarch64.
           platforms: linux/amd64
