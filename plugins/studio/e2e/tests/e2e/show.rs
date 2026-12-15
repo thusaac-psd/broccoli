@@ -376,8 +376,8 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
         .await;
     assert!(res.body["auto"]["driver"].is_null(), "{}", res.text);
     assert_eq!(res.body["auto"]["last"]["reason"], "lapsed", "{}", res.text);
-    let res = director(&s, "auto/beat", json!({ "console": "a" })).await;
-    assert_eq!(res.body["driving"], false, "{}", res.text);
+    // The read that found it gone stopped it for good, as a move.
+    assert_eq!(res.body["version"], 6, "{}", res.text);
     let res = s
         .app
         .get_with_token(&route(s.contest, "log?limit=1"), &s.admin)
@@ -387,4 +387,6 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
         "{}",
         res.text
     );
+    let res = director(&s, "auto/beat", json!({ "console": "a" })).await;
+    assert_eq!(res.body["driving"], false, "{}", res.text);
 }

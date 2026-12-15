@@ -58,26 +58,28 @@ const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, au
      (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by, \
      (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms";
 
-/// `contest_id`'s show as it stands now, auto-cut off once its console
-/// went unheard; the blank one while nothing was ever moved.
-pub fn read(host: &Host, contest_id: i32) -> Result<Stored, SdkError> {
+/// `contest_id`'s show as it stands now, and whether reading it found
+/// auto-cut's driving console gone: the read stops auto-cut then (`stop_lapsed`)
+/// and tells the pages, so every console hears it at once. The blank show
+/// while nothing was ever moved.
+pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
         &[Value::from(contest_id)],
     )?;
-    Ok(row.map(settled).unwrap_or_else(|| Stored {
-        show: Show::default(),
-        changed_at_ms: None,
-        changed_by: None,
-    }))
-}
-
-/// `row`'s show as it stands at the time it was read.
-fn settled(row: Row) -> Stored {
+    let Some(row) = row else {
+        let blank = Stored {
+            show: Show::default(),
+            changed_at_ms: None,
+            changed_by: None,
+        };
+        return Ok((blank, false));
+    };
     let now_ms = row.now_ms;
     let mut stored = Stored::from(row);
-    stored.show = show::settle(&stored.show, now_ms).0;
-    stored
+    let (show, lapsed) = show::settle(&stored.show, now_ms);
+    stored.show = show;
+    Ok((stored, lapsed))
 }
 
 /// Who makes a move.
@@ -205,7 +207,28 @@ pub fn make_move<R>(
 /// there. False when it does not drive auto-cut, or went unheard so long
 /// that auto-cut stopped. A beat is no move: the version stays, so it never
 /// races a director's move.
-pub fn beat(host: &Host, contest_id: i32, console: &str) -> Result<bool, SdkError> {
+pub fn beat(host: &Host, contest_id: i32, console: &str) -> Result<Kept, SdkError> {
+    keep_auto(host, contest_id, Some(console))
+}
+
+/// Stops auto-cut on `contest_id`'s show if its driving console went
+/// unheard; answers whether this call stopped it.
+pub fn stop_lapsed(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
+    Ok(keep_auto(host, contest_id, None)?.lapsed)
+}
+
+/// What a beat or a lapse check did.
+pub struct Kept {
+    /// The console still drives auto-cut, and its beat is noted.
+    pub driving: bool,
+    /// Auto-cut's console was found gone, and auto-cut stopped: a move, so
+    /// the version grows and the log says so.
+    pub lapsed: bool,
+}
+
+/// Settles auto-cut on `contest_id`'s show, with the row locked: notes
+/// `console`'s beat while it drives, or stops a lapsed auto-cut.
+fn keep_auto(host: &Host, contest_id: i32, console: Option<&str>) -> Result<Kept, SdkError> {
     let txn = host.db.begin()?;
     let row: Option<Row> = txn.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1 FOR UPDATE"),
@@ -213,18 +236,22 @@ pub fn beat(host: &Host, contest_id: i32, console: &str) -> Result<bool, SdkErro
     )?;
     let Some(row) = row else {
         txn.rollback()?;
-        return Ok(false);
+        return Ok(Kept {
+            driving: false,
+            lapsed: false,
+        });
     };
     let now_ms = row.now_ms;
     let (mut current, lapsed) = show::settle(&Stored::from(row).show, now_ms);
-    let driving = match current.auto.driver.as_mut() {
-        Some(driver) if driver.console == console => {
+    let driving = match (current.auto.driver.as_mut(), console) {
+        (Some(driver), Some(console)) if driver.console == console => {
             driver.beat_at_ms = now_ms;
             true
         }
         _ => false,
     };
     if lapsed {
+        current.version += 1;
         insert_log(
             &txn,
             contest_id,
@@ -237,15 +264,16 @@ pub fn beat(host: &Host, contest_id: i32, console: &str) -> Result<bool, SdkErro
     }
     if lapsed || driving {
         txn.execute_with_args(
-            "UPDATE studio_show SET auto = $2::jsonb WHERE contest_id = $1",
+            "UPDATE studio_show SET auto = $2::jsonb, version = $3 WHERE contest_id = $1",
             &[
                 Value::from(contest_id),
                 serde_json::to_value(&current.auto).unwrap_or(Value::Null),
+                Value::from(current.version),
             ],
         )?;
     }
     txn.commit()?;
-    Ok(driving)
+    Ok(Kept { driving, lapsed })
 }
 
 /// Logs `action` on `show`, as it stands after the move.

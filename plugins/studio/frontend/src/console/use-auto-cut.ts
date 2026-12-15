@@ -17,8 +17,9 @@ function newConsoleId(): string {
 /**
  * Auto-cut on this console: its id, whether it drives auto-cut, and, while
  * it does, the beat that keeps it driving and a step each second (a cut to
- * the best fresh moment, or the way back). Any console re-reads the show
- * while auto-cut is on, so a driver that went away shows as off everywhere.
+ * the best fresh moment, or the way back). A driver that went away is
+ * stopped by the server at the next read of the show, which every page then
+ * hears.
  */
 export function useAutoCut({
   show,
@@ -70,12 +71,6 @@ export function useAutoCut({
     }, BEAT_MS);
     return () => window.clearInterval(id);
   }, [beat, consoleId, driving, reread]);
-
-  useEffect(() => {
-    if (!on) return;
-    const id = window.setInterval(reread, BEAT_MS);
-    return () => window.clearInterval(id);
-  }, [on, reread]);
 
   const busy = useRef(false);
   const second = Math.floor(nowMs / 1000);

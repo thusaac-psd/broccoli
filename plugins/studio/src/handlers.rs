@@ -88,8 +88,24 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
 /// them; overlays read the show with the key.
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
-    let stored = store::read(host, info.id)?;
+    let (mut stored, lapsed) = store::read(host, info.id)?;
+    // This read found auto-cut's console gone: stop it for good and tell
+    // every page, so each console says so without asking again.
+    if lapsed && store::stop_lapsed(host, info.id)? {
+        stored = store::read(host, info.id)?.0;
+        announce(host, info.id, ON_AIR_TOPIC);
+    }
     ok(show_body(stored, staff)?)
+}
+
+/// Tells the contest's pages `topic` changed. The change stands whether or
+/// not the hint goes out: pages also poll.
+fn announce(host: &Host, contest_id: i32, topic: &str) {
+    if let Err(error) = host.live.publish(contest_id, topic, LiveAudience::Contest) {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the show's change: {error}"));
+    }
 }
 
 /// The route's contest, and whether its reader is staff, for a read that
@@ -445,17 +461,11 @@ pub fn handle_auto_beat(
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: ConsoleRequest = parse_body(req)?;
     let contest_id = contest_id(req)?;
-    let driving = store::beat(host, contest_id, &body.console)?;
-    if !driving
-        && let Err(error) = host
-            .live
-            .publish(contest_id, ON_AIR_TOPIC, LiveAudience::Contest)
-    {
-        let _ = host
-            .log
-            .info(&format!("Could not announce auto-cut stopping: {error}"));
+    let kept = store::beat(host, contest_id, &body.console)?;
+    if kept.lapsed {
+        announce(host, contest_id, ON_AIR_TOPIC);
     }
-    ok(serde_json::json!({ "driving": driving }))
+    ok(serde_json::json!({ "driving": kept.driving }))
 }
 
 pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
