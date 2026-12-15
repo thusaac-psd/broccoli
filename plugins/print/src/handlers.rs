@@ -102,8 +102,8 @@ pub fn job_hearers(user_id: i32, contest_id: Option<i32>) -> (Option<i32>, LiveA
 /// Tell the author of job `id` that it moved (approved, printing, printed,
 /// failed, canceled), so their list reads it now. The move stands whether
 /// or not the hint goes out: the list also polls.
-fn announce_job(host: &Host, id: i64) {
-    let sent = jobs::job_owner(host, id).and_then(|owner| match owner {
+fn announce_job(host: &Host, id: i64, contest_filter: Option<i32>) {
+    let sent = jobs::job_owner(host, id, contest_filter).and_then(|owner| match owner {
         None => Ok(()),
         Some((user_id, contest_id)) => {
             let (contest_id, audience) = job_hearers(user_id, contest_id);
@@ -127,7 +127,7 @@ fn move_job(
     contest_filter: Option<i32>,
 ) -> Result<PluginHttpResponse, ApiError> {
     if jobs::apply(host, id, &change, contest_filter)? {
-        announce_job(host, id);
+        announce_job(host, id, contest_filter);
         return ok(serde_json::json!({ "ok": true }));
     }
     match jobs::job_status(host, id, contest_filter)? {

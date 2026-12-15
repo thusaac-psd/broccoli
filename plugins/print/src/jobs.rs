@@ -411,13 +411,21 @@ struct OwnerRow {
     contest_id: Option<i32>,
 }
 
-/// Whose job `id` is, and in which contest: who hears that it moved.
-pub fn job_owner(host: &Host, id: i64) -> Result<Option<(i32, Option<i32>)>, SdkError> {
+/// Whose job `id` is, and in which contest: who hears that it moved. A
+/// contest station reads only inside its own contest.
+pub fn job_owner(
+    host: &Host,
+    id: i64,
+    contest_filter: Option<i32>,
+) -> Result<Option<(i32, Option<i32>)>, SdkError> {
     let mut p = Params::new();
-    let sql = format!(
+    let mut sql = format!(
         "SELECT user_id, contest_id FROM print_job WHERE id = {}",
         p.bind(id)
     );
+    if let Some(cid) = contest_filter {
+        sql.push_str(&format!(" AND contest_id = {}", p.bind(cid)));
+    }
     Ok(host
         .db
         .query_one_with_args::<OwnerRow>(&sql, &p.into_args())?
