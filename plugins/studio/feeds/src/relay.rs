@@ -23,6 +23,8 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{Level, debug, error, info, warn};
 
+use crate::recording::{self, DiskReport, RecordAnswer};
+
 /// How often the relay reports.
 pub const REPORT_EVERY: Duration = Duration::from_secs(2);
 
@@ -44,6 +46,10 @@ pub const CONDITION_QUIET: Duration = Duration::from_secs(60);
 
 /// The wait before MediaMTX is started again after it exits.
 const RESTART_AFTER: Duration = Duration::from_secs(1);
+
+/// How often the relay measures its disk: walking the recordings takes a
+/// while once there are many.
+const DISK_EVERY: Duration = Duration::from_secs(30);
 
 /// The most time one request to the server or to MediaMTX may take.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -273,6 +279,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
     let mut answer = None;
     let mut raised = Conditions::default();
     let mut seen = std::collections::BTreeSet::new();
+    let mut recorder = Recorder::default();
     loop {
         tokio::select! {
             () = stop.cancelled() => {
@@ -290,6 +297,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 }
                 tokio::time::sleep(RESTART_AFTER).await;
                 child = start(&options, &config_file, &auth, &errors)?;
+                recorder.applied = None;
             }
             Some(line) = error_lines.recv() => {
                 if raised.due("media", Instant::now()) {
@@ -307,11 +315,28 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         None
                     }
                 };
+                recorder.measure(&options.dir).await;
+                if let Some(disk) = recorder.disk.filter(|disk| disk.free_percent() < recording::WARN_FREE_PERCENT)
+                    && raised.due("disk", Instant::now())
+                {
+                    let summary = format!(
+                        "The relay's disk has {:.1}% free; recording stops below 2%",
+                        disk.free_percent()
+                    );
+                    tokio::spawn(issue(client.clone(), server.clone(), options.clone(), "disk", summary));
+                }
                 if let Some(feeds) = &feeds {
-                    match report_feeds(&client, &report, feeds).await {
+                    let deleted = recorder.deleted.clone();
+                    match report_feeds(&client, &report, feeds, recorder.disk.as_ref(), deleted.as_deref()).await {
                         Reported::Done(new) => {
+                            if deleted.is_some() {
+                                recorder.deleted = None;
+                            }
                             if let Some(new) = &new {
                                 drop_publishers(&client, feeds, &new.drop).await;
+                                if let Some(record) = &new.record {
+                                    recorder.follow(&client, &options, record).await;
+                                }
                             }
                             answer = new;
                         }
@@ -486,9 +511,12 @@ fn start(
     auth: &str,
     errors: &UnboundedSender<String>,
 ) -> anyhow::Result<Child> {
+    let dir = std::path::absolute(&options.dir)
+        .with_context(|| format!("resolving {}", options.dir.display()))?;
     let mut child = Command::new(&options.mediamtx)
         .arg(config)
         .env("MTX_AUTHHTTPADDRESS", auth)
+        .env("MTX_PATHDEFAULTS_RECORDPATH", recording::record_path(&dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -580,6 +608,9 @@ pub struct ReportAnswer {
     /// Feeds whose publishers studio no longer allows.
     #[serde(default)]
     pub drop: Vec<String>,
+    /// What to record now, and what to delete.
+    #[serde(default)]
+    pub record: Option<RecordAnswer>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -590,10 +621,21 @@ enum Reported {
     Replaced,
 }
 
-async fn report_feeds(client: &reqwest::Client, url: &str, feeds: &[FeedReport]) -> Reported {
+async fn report_feeds(
+    client: &reqwest::Client,
+    url: &str,
+    feeds: &[FeedReport],
+    disk: Option<&DiskReport>,
+    deleted: Option<&str>,
+) -> Reported {
     match client
         .post(url)
-        .json(&json!({ "feeds": feeds, "addresses": own_addresses() }))
+        .json(&json!({
+            "feeds": feeds,
+            "addresses": own_addresses(),
+            "disk": disk,
+            "deleted": deleted,
+        }))
         .send()
         .await
     {
@@ -647,6 +689,117 @@ fn own_addresses() -> Vec<String> {
         Err(e) => {
             warn!("listing this machine's addresses: {e}");
             Vec::new()
+        }
+    }
+}
+
+/// What the relay records, and the delete it is carrying out.
+#[derive(Debug, Default)]
+struct Recorder {
+    /// What MediaMTX was last told: webcams, screens, retention. None after
+    /// MediaMTX starts, so it is told again.
+    applied: Option<(bool, bool, i32)>,
+    disk: Option<DiskReport>,
+    measured: Option<Instant>,
+    /// The delete running, by studio's id.
+    deleting: Option<(String, tokio::task::JoinHandle<std::io::Result<()>>)>,
+    /// A delete done, to report.
+    deleted: Option<String>,
+    /// The last delete carried out, so a repeated answer is not deleted
+    /// twice.
+    done: Option<String>,
+}
+
+impl Recorder {
+    /// Measures the disk every [`DISK_EVERY`], and right after a delete.
+    async fn measure(&mut self, dir: &std::path::Path) {
+        if let Some((id, handle)) = self.deleting.take_if(|(_, handle)| handle.is_finished()) {
+            match handle.await {
+                Ok(Ok(())) => {
+                    info!("deleted every recording, as staff asked");
+                    self.deleted = Some(id.clone());
+                    self.done = Some(id);
+                }
+                Ok(Err(e)) => warn!("deleting the recordings: {e}"),
+                Err(e) => warn!("deleting the recordings: {e}"),
+            }
+            self.measured = None;
+        }
+        if self.measured.is_some_and(|at| at.elapsed() < DISK_EVERY) {
+            return;
+        }
+        let dir = dir.to_path_buf();
+        match tokio::task::spawn_blocking(move || recording::disk(&dir)).await {
+            Ok(disk) => self.disk = disk,
+            Err(e) => warn!("measuring the disk: {e}"),
+        }
+        self.measured = Some(Instant::now());
+    }
+
+    /// Turns recording on or off as studio answers, and starts a delete it
+    /// asks for. Nothing records while a delete runs.
+    async fn follow(
+        &mut self,
+        client: &reqwest::Client,
+        options: &RelayOptions,
+        record: &RecordAnswer,
+    ) {
+        if let Some(id) = &record.delete
+            && self.deleting.is_none()
+            && self.done.as_ref() != Some(id)
+        {
+            self.set(
+                client,
+                options.contest,
+                (false, false, record.delete_after_days),
+            )
+            .await;
+            let dir = options.dir.clone();
+            self.deleting = Some((
+                id.clone(),
+                tokio::task::spawn_blocking(move || recording::delete_all(&dir)),
+            ));
+        }
+        let wanted = if self.deleting.is_some() {
+            (false, false, record.delete_after_days)
+        } else {
+            (record.webcams, record.screens, record.delete_after_days)
+        };
+        self.set(client, options.contest, wanted).await;
+    }
+
+    async fn set(&mut self, client: &reqwest::Client, contest: i32, wanted: (bool, bool, i32)) {
+        if self.applied == Some(wanted) {
+            return;
+        }
+        let (webcams, screens, days) = wanted;
+        let mut ok = true;
+        for (kind, on) in [("cam", webcams), ("screen", screens)] {
+            let route = recording::patch_route(&recording::path_name(contest, kind));
+            match client
+                .patch(format!("{MEDIAMTX_API}{route}"))
+                .json(&recording::patch_body(on, days))
+                .send()
+                .await
+            {
+                Ok(res) if res.status().is_success() => {}
+                Ok(res) => {
+                    warn!(
+                        kind,
+                        "MediaMTX answered {} to a recording change",
+                        res.status()
+                    );
+                    ok = false;
+                }
+                Err(e) => {
+                    warn!(kind, "changing the recording: {}", e.without_url());
+                    ok = false;
+                }
+            }
+        }
+        if ok {
+            info!(webcams, screens, days, "recording set");
+            self.applied = Some(wanted);
         }
     }
 }

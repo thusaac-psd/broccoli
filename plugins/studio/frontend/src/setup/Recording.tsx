@@ -1,0 +1,490 @@
+import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { pollInterval } from '@broccoli/web-sdk/hooks';
+import { useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  Button,
+  ChoiceCards,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
+  NumberInput,
+  QueryView,
+  Textarea,
+  Timestamp,
+  toast,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, Copy } from 'lucide-react';
+import { useId, useState } from 'react';
+
+import { useStudioApi } from '../console/api.ts';
+import type { Recording, RecordingMode } from '../feed/types.ts';
+import { noticeKey } from './notice.ts';
+import {
+  estimateOf,
+  formatBytes,
+  freePercent,
+  LOW_FREE_PERCENT,
+  recordingState,
+  tight,
+} from './recording.ts';
+
+/** How often recording is read: the relay measures its disk every 30 s. */
+const RECORDING_POLL_MS = 10_000;
+
+const recordingKey = (contestId: number) =>
+  ['studio', String(contestId), 'recording'] as const;
+
+const MODES: readonly RecordingMode[] = ['off', 'webcams', 'screens', 'both'];
+
+/**
+ * Recording on the relay: what it records, for how long, how it stands on
+ * the relay's disk, the line contestants are told, and deleting it all.
+ */
+export function RecordingPanel({ contestId }: { contestId: number }) {
+  const { t } = useTranslation();
+  const studio = useStudioApi(contestId);
+  const query = useQuery({
+    queryKey: recordingKey(contestId),
+    queryFn: studio.recording,
+    refetchInterval: pollInterval(RECORDING_POLL_MS),
+  });
+  return (
+    <section
+      className="flex flex-col gap-3"
+      aria-labelledby="studio-recording"
+      data-testid="recording"
+    >
+      <h2 id="studio-recording" className="sr-only">
+        {t('studio.setup.recording.title')}
+      </h2>
+      <p className="text-xs text-muted-foreground">
+        {t('studio.setup.recording.hint')}
+      </p>
+      <QueryView query={query}>
+        {(view) => (
+          <>
+            <Status view={view} />
+            <Warnings view={view} />
+            <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <Setting
+                key={`${view.mode}:${view.retention_days}`}
+                contestId={contestId}
+                view={view}
+              />
+              <div className="flex min-w-0 flex-col gap-3">
+                <Notice view={view} />
+                <DeleteAll contestId={contestId} view={view} />
+              </div>
+            </div>
+          </>
+        )}
+      </QueryView>
+    </section>
+  );
+}
+
+function useSetRecording(contestId: number) {
+  const queryClient = useQueryClient();
+  return (view: Recording) =>
+    queryClient.setQueryData(recordingKey(contestId), view);
+}
+
+/** One strip of what the relay does now and what its disk holds. */
+function Status({ view }: { view: Recording }) {
+  const { t } = useTranslation();
+  const state = recordingState(view);
+  const free = freePercent(view);
+  const cells: { label: string; value: React.ReactNode; testId: string }[] = [
+    {
+      label: t('studio.setup.recording.now'),
+      value: t(`studio.setup.recording.state.${state}`),
+      testId: 'recording-state',
+    },
+    {
+      label: t('studio.setup.recording.window'),
+      value: (
+        <>
+          <Timestamp value={view.window_start_ms} format="time" />
+          {' – '}
+          <Timestamp value={view.window_end_ms} format="time" />
+          <Timestamp
+            value={view.window_start_ms}
+            format="date"
+            className="block text-xs font-normal text-muted-foreground"
+          />
+        </>
+      ),
+      testId: 'recording-window',
+    },
+    {
+      label: t('studio.setup.recording.onDisk'),
+      value: view.disk ? formatBytes(view.disk.recorded_bytes) : '—',
+      testId: 'recording-on-disk',
+    },
+    {
+      label: t('studio.setup.recording.free'),
+      value:
+        view.disk && free !== null
+          ? t('studio.setup.recording.freeOf', {
+              free: formatBytes(view.disk.free_bytes),
+              percent: Math.floor(free),
+            })
+          : '—',
+      testId: 'recording-free',
+    },
+    {
+      label: t('studio.setup.recording.due'),
+      value:
+        view.due_ms === null ? (
+          '—'
+        ) : (
+          <Timestamp value={view.due_ms} format="date" />
+        ),
+      testId: 'recording-due',
+    },
+  ];
+  return (
+    <dl className="grid grid-cols-2 divide-x divide-y rounded-md border sm:grid-cols-5 sm:divide-y-0">
+      {cells.map((cell) => (
+        <div key={cell.testId} className="min-w-0 px-3 py-2">
+          <dt className="text-xs text-muted-foreground">{cell.label}</dt>
+          <dd
+            className="truncate text-sm font-semibold"
+            data-testid={cell.testId}
+          >
+            {cell.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const NOTE =
+  'rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs';
+
+/** What needs staff: a full disk, files past due, no word from the relay. */
+function Warnings({ view }: { view: Recording }) {
+  const { t } = useTranslation();
+  const free = freePercent(view);
+  return (
+    <>
+      {view.stopped_for_space ? (
+        <p className={NOTE} role="note" data-testid="recording-no-space">
+          {t('studio.setup.recording.noSpace')}
+        </p>
+      ) : free !== null && free < LOW_FREE_PERCENT ? (
+        <p className={NOTE} role="note" data-testid="recording-low-space">
+          {t('studio.setup.recording.lowSpace', { percent: free.toFixed(1) })}
+        </p>
+      ) : null}
+      {view.overdue && view.due_ms !== null ? (
+        <p className={NOTE} role="note" data-testid="recording-overdue">
+          {t('studio.setup.recording.overdue')}{' '}
+          <Timestamp value={view.due_ms} format="date" />
+        </p>
+      ) : null}
+      {view.mode !== 'off' && view.disk === null ? (
+        <p className={NOTE} role="note" data-testid="recording-no-relay">
+          {t('studio.setup.recording.noDisk')}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** What is recorded and for how long, with what it takes on disk. */
+function Setting({ contestId, view }: { contestId: number; view: Recording }) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setRecording = useSetRecording(contestId);
+  const [mode, setMode] = useState<RecordingMode>(view.mode);
+  const [days, setDays] = useState<number | undefined>(view.retention_days);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const labelId = useId();
+  const daysId = useId();
+  const save = useMutation({
+    mutationFn: () =>
+      studio.saveRecording({
+        mode,
+        retention_days: days ?? view.retention_days,
+      }),
+    onSuccess: (saved) => {
+      setRecording(saved);
+      toast.success(t('studio.setup.recording.saved'));
+    },
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.recording.failed'))),
+  });
+  const changed = mode !== view.mode || days !== view.retention_days;
+  const estimate = estimateOf(view, mode);
+  const onSave = () => {
+    if (view.mode !== 'off' || mode === 'off') {
+      save.mutate();
+      return;
+    }
+    // Turning recording on puts terabytes on the relay: say how much first.
+    confirm({
+      title: t('studio.setup.recording.turnOnTitle'),
+      description: (
+        <span className="flex flex-col gap-2">
+          <span>
+            {t('studio.setup.recording.turnOnEstimate', {
+              size: formatBytes(estimate),
+              machines: view.machines,
+            })}
+          </span>
+          <span>
+            {view.disk
+              ? t('studio.setup.recording.turnOnFree', {
+                  free: formatBytes(view.disk.free_bytes),
+                })
+              : t('studio.setup.recording.noDisk')}
+          </span>
+          {tight(view, mode) ? (
+            <span className={NOTE}>{t('studio.setup.recording.tight')}</span>
+          ) : null}
+        </span>
+      ),
+      confirmLabel: t('studio.setup.recording.turnOn'),
+      onConfirm: () => save.mutateAsync(),
+    });
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
+      <h3 id={labelId} className="text-sm font-semibold">
+        {t('studio.setup.recording.record')}
+      </h3>
+      <ChoiceCards
+        aria-labelledby={labelId}
+        columns={2}
+        value={mode}
+        onChange={setMode}
+        options={MODES.map((value) => ({
+          value,
+          title: t(`studio.setup.recording.mode.${value}`),
+          note:
+            value === 'off' ? undefined : (
+              <span data-testid={`estimate-${value}`}>
+                {t('studio.setup.recording.about', {
+                  size: formatBytes(estimateOf(view, value)),
+                })}
+              </span>
+            ),
+        }))}
+      />
+      <p
+        className={
+          tight(view, mode)
+            ? 'text-xs text-amber-700 dark:text-amber-400'
+            : 'text-xs text-muted-foreground'
+        }
+        data-testid="recording-estimate"
+      >
+        {mode === 'off'
+          ? t('studio.setup.recording.offHint')
+          : t('studio.setup.recording.estimate', {
+              size: formatBytes(estimate),
+              machines: view.machines,
+              free: view.disk ? formatBytes(view.disk.free_bytes) : '—',
+            })}
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-col gap-1">
+          <Label htmlFor={daysId} className="text-xs">
+            {t('studio.setup.recording.keep')}
+          </Label>
+          <NumberInput
+            id={daysId}
+            value={days}
+            onChange={setDays}
+            min={1}
+            max={365}
+            integer
+            unit={t('studio.setup.recording.days')}
+            className="w-32"
+          />
+        </div>
+        <Button
+          type="button"
+          disabled={!changed || days === undefined || save.isPending}
+          onClick={onSave}
+        >
+          {t('studio.setup.recording.save')}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {t('studio.setup.recording.keepHint')}
+      </p>
+      {confirmDialog}
+    </div>
+  );
+}
+
+/** The line for the contest's rules, as contestants also see it. */
+function Notice({ view }: { view: Recording }) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [copied, setCopied] = useState(false);
+  const key = noticeKey({ capture: view.machines > 0, mode: view.mode });
+  const text = key ? t(key, { days: view.retention_days }) : '';
+  const copy = () => {
+    const field = document.getElementById(id) as HTMLTextAreaElement | null;
+    field?.select();
+    navigator.clipboard?.writeText(text).then(
+      () => setCopied(true),
+      () => toast.info(t('studio.setup.copyByHand')),
+    );
+  };
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={id} className="text-sm font-semibold">
+          {t('studio.setup.recording.notice')}
+        </Label>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!text}
+          onClick={copy}
+        >
+          {copied ? <Check /> : <Copy />}
+          {t('studio.setup.recording.copy')}
+        </Button>
+      </div>
+      <Textarea
+        id={id}
+        readOnly
+        rows={2}
+        value={text}
+        className="field-sizing-content resize-none text-sm"
+        data-testid="recording-notice"
+        onFocus={(event) => event.target.select()}
+      />
+      <p className="text-xs text-muted-foreground">
+        {t('studio.setup.recording.noticeHint')}
+      </p>
+    </div>
+  );
+}
+
+/** Deletes every recording, once the person types the word to confirm. */
+function DeleteAll({
+  contestId,
+  view,
+}: {
+  contestId: number;
+  view: Recording;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setRecording = useSetRecording(contestId);
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const word = t('studio.setup.recording.deleteWord');
+  const inputId = useId();
+  const remove = useMutation({
+    mutationFn: studio.deleteRecordings,
+    onSuccess: (deleted) => {
+      setRecording(deleted);
+      setOpen(false);
+      setTyped('');
+    },
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.recording.failed'))),
+  });
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <h3 className="text-sm font-semibold">
+        {t('studio.setup.recording.deleteTitle')}
+      </h3>
+      <p
+        className="text-xs text-muted-foreground"
+        data-testid="recording-remains"
+      >
+        {view.delete_pending
+          ? t('studio.setup.recording.deleting')
+          : view.disk
+            ? t('studio.setup.recording.remains', {
+                size: formatBytes(view.disk.recorded_bytes),
+              })
+            : t('studio.setup.recording.noDisk')}
+      </p>
+      {view.deleted_ms !== null ? (
+        <p
+          className="text-xs text-muted-foreground"
+          data-testid="recording-deleted"
+        >
+          {t('studio.setup.recording.deletedBy', {
+            user: view.deleted_by ?? '',
+          })}{' '}
+          <Timestamp value={view.deleted_ms} />
+        </p>
+      ) : null}
+      <Button
+        type="button"
+        variant="destructive"
+        size="sm"
+        className="self-start"
+        disabled={view.delete_pending}
+        onClick={() => setOpen(true)}
+      >
+        {t('studio.setup.recording.delete')}
+      </Button>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setTyped('');
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('studio.setup.recording.deleteTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('studio.setup.recording.deleteHint')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={inputId} className="text-xs">
+              {t('studio.setup.recording.typeToDelete', { word })}
+            </Label>
+            <Input
+              id={inputId}
+              value={typed}
+              autoComplete="off"
+              onChange={(event) => setTyped(event.target.value)}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+            >
+              {t('studio.setup.recording.cancel')}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={typed.trim() !== word || remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {t('studio.setup.recording.delete')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

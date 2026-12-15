@@ -265,3 +265,49 @@ export interface SeatsApplied {
   unknown_hosts: string[];
   unknown_teams: string[];
 }
+
+/** Which feeds the relay records. */
+export type RecordingMode = 'off' | 'webcams' | 'screens' | 'both';
+
+/** The relay's disk, as it last reported it. */
+export interface RelayDisk {
+  free_bytes: number;
+  total_bytes: number;
+  /** What the recordings take now. */
+  recorded_bytes: number;
+}
+
+/** Recording, for the setup page (`studio`'s `recording` route). */
+export interface Recording {
+  mode: RecordingMode;
+  retention_days: number;
+  /** From half an hour before the start to half an hour after the close. */
+  window_start_ms: number;
+  window_end_ms: number;
+  in_window: boolean;
+  recording_webcams: boolean;
+  recording_screens: boolean;
+  /** The setting records, in the window, but the relay's disk is full. */
+  stopped_for_space: boolean;
+  /** Machines assigned a team and not stopped. */
+  machines: number;
+  /** What each mode takes over the window, in bytes. */
+  estimates: { webcams: number; screens: number; both: number };
+  disk: RelayDisk | null;
+  relay_heard_secs_ago: number | null;
+  /** When the newest recordings are due for deletion. */
+  due_ms: number | null;
+  /** Past due, with the relay that deletes them silent. */
+  overdue: boolean;
+  delete_pending: boolean;
+  deleted_ms: number | null;
+  deleted_by: string | null;
+  now_ms: number;
+}
+
+/** What contestants are told of capture and recording. */
+export interface RecordingNotice {
+  capture: boolean;
+  mode: RecordingMode;
+  retention_days: number;
+}

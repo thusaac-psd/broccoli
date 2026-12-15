@@ -9,6 +9,9 @@ import {
   FEED,
   FEED_TOKEN,
   FEEDS,
+  NOTICE,
+  RECORDING,
+  recording,
   RELAY,
   runs,
   SHOW,
@@ -32,6 +35,12 @@ export const ROUTES: MockRoute[] = [
       agents: [],
       teams: [],
     }),
+  ],
+  ['GET', at(RECORDING), () => recording()],
+  [
+    'GET',
+    at(NOTICE),
+    () => ({ capture: false, mode: 'off', retention_days: 30 }),
   ],
   [
     'GET',

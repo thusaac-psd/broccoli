@@ -67,6 +67,7 @@ import {
   type Read as PreflightRead,
 } from './preflight.ts';
 import { Qr } from './Qr.tsx';
+import { RecordingPanel } from './Recording.tsx';
 import { TeamFeeds, useRelayStatus } from './TeamFeeds.tsx';
 import { TeamMachines } from './TeamMachines.tsx';
 
@@ -189,7 +190,7 @@ function Setup({ contestId }: { contestId: number }) {
           defaultValue="keys"
           className="flex min-w-0 flex-col gap-3 lg:col-span-2"
         >
-          <TabsList className="self-start">
+          <TabsList className="max-w-full self-start overflow-x-auto">
             <TabsTrigger value="keys">
               {t('studio.setup.keys.title')}
             </TabsTrigger>
@@ -201,6 +202,9 @@ function Setup({ contestId }: { contestId: number }) {
             </TabsTrigger>
             <TabsTrigger value="machines">
               {t('studio.setup.machines.title')}
+            </TabsTrigger>
+            <TabsTrigger value="recording">
+              {t('studio.setup.recording.title')}
             </TabsTrigger>
           </TabsList>
           <TabsContent value="keys">
@@ -233,6 +237,9 @@ function Setup({ contestId }: { contestId: number }) {
           </TabsContent>
           <TabsContent value="machines">
             <TeamMachines contestId={contestId} />
+          </TabsContent>
+          <TabsContent value="recording">
+            <RecordingPanel contestId={contestId} />
           </TabsContent>
         </Tabs>
       </div>

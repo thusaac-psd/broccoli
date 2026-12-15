@@ -10,6 +10,7 @@ pub mod crib;
 pub mod feeds;
 pub mod handlers;
 pub mod presets;
+pub mod recording;
 pub mod refusal;
 pub mod relay;
 pub mod schema;
@@ -67,4 +68,8 @@ mod entry {
     http_entry!(api_capture_seats => handlers::handle_capture_seats);
     http_entry!(api_capture_enrol => handlers::handle_capture_enrol);
     http_entry!(api_capture_beat => handlers::handle_capture_beat);
+    http_entry!(api_recording => handlers::handle_recording);
+    http_entry!(api_save_recording => handlers::handle_save_recording);
+    http_entry!(api_delete_recordings => handlers::handle_delete_recordings);
+    http_entry!(api_recording_notice => handlers::handle_recording_notice);
 }

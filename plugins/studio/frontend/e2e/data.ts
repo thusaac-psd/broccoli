@@ -438,3 +438,46 @@ export function capture({
     teams,
   };
 }
+
+export const RECORDING = SHOW.replace(/\/show$/, '/recording');
+export const NOTICE = SHOW.replace(/\/show$/, '/recording/notice');
+
+const HOUR_MS = 3_600_000;
+
+/**
+ * The contest's recording as the setup page reads it: off by default, for
+ * the 200 machines of the extreme board, with the relay's disk reported.
+ */
+export function recording(over: Record<string, unknown> = {}) {
+  const now = NOW;
+  const perHour = (kbps: number) => ((kbps * 1000) / 8) * 200 * 3600;
+  return {
+    mode: 'off',
+    retention_days: 30,
+    window_start_ms: now - HOUR_MS,
+    window_end_ms: now + 5 * HOUR_MS,
+    in_window: true,
+    recording_webcams: false,
+    recording_screens: false,
+    stopped_for_space: false,
+    machines: 200,
+    estimates: {
+      webcams: perHour(1_000) * 6,
+      screens: perHour(1_500) * 6,
+      both: perHour(2_500) * 6,
+    },
+    disk: {
+      free_bytes: 3.2e12,
+      total_bytes: 4e12,
+      recorded_bytes: 0,
+    },
+    relay_heard_secs_ago: 1,
+    due_ms: null,
+    overdue: false,
+    delete_pending: false,
+    deleted_ms: null,
+    deleted_by: null,
+    now_ms: now,
+    ...over,
+  };
+}

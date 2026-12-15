@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use crate::common::E2eTestApp;
 use crate::relay_media::{RELAY_PORTS, WEBRTC, ask_relay, make_key, mediamtx, until};
 
-fn ffmpeg() -> PathBuf {
+pub(crate) fn ffmpeg() -> PathBuf {
     let path = std::env::var_os("FFMPEG").expect(
         "FFMPEG names an ffmpeg with libx264 and RTSP output: \
          FFMPEG=ffmpeg cargo test -p studio-e2e",
@@ -24,9 +24,9 @@ fn ffmpeg() -> PathBuf {
 }
 
 /// A test pattern in place of the machine's screen and webcam.
-struct Generated;
+pub(crate) struct Generated;
 
-fn pattern(size: (u32, u32), fps: u32) -> Input {
+pub(crate) fn pattern(size: (u32, u32), fps: u32) -> Input {
     Input {
         args: [
             "-re",

@@ -228,6 +228,39 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_capture_seats"
 
+# Recording: what the relay records and how long it keeps it, and a
+# delete of every recording, carried out by the relay.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/recording"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_recording"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/recording"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_save_recording"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/recording/delete"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_delete_recordings"
+
+# What contestants are told: whether machines capture and what is
+# recorded. Anyone signed in who sees the contest reads it, so the line
+# shows on its pages before a contestant registers.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/recording/notice"
+contest = "{contest_id}"
+access = "user"
+handler = "api_recording_notice"
+
 # A machine enrols, called with no user: the enrolment code in the body
 # names the contest.
 [[server.routes]]
@@ -257,6 +290,14 @@ StudioNavItem = "StudioNavItem"
 BroadcastSetup = "BroadcastSetup"
 McScreen = "McScreen"
 DockScreen = "DockScreen"
+RecordingNotice = "RecordingNotice"
+
+# Atop every contest's pages: what capture sends and what is recorded,
+# for whoever takes part.
+[[web.slots]]
+name = "contest.layout"
+position = "prepend"
+component = "RecordingNotice"
 
 # The director console, in the contest sidebar's Staff section.
 [[web.slots]]

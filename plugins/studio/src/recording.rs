@@ -1,0 +1,544 @@
+//! Recording: the relay's MediaMTX writes the team feeds to its own disk,
+//! in fMP4 segments, while the contest runs. Off until staff turn it on.
+//!
+//! Studio decides; the relay obeys through its report answer. Each report
+//! says what to record now: the feeds the setting names, within the
+//! contest's window (from [`MARGIN_SECS`] before its start until
+//! [`MARGIN_SECS`] after it closes, read again on every report, so an
+//! extension or a delay moves it), and only while the relay's disk keeps
+//! more than [`STOP_FREE_PERCENT`] free, so a full disk never touches live
+//! feeds. The relay deletes files past the retention itself, and deletes
+//! every recording when staff ask.
+
+use broccoli_server_sdk::contest::{ContestTime, clock, instant_ms_sql};
+use broccoli_server_sdk::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::capture::{SCREEN, WEBCAM};
+
+/// Which feeds are recorded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    #[default]
+    Off,
+    Webcams,
+    Screens,
+    Both,
+}
+
+impl Mode {
+    pub fn webcams(self) -> bool {
+        matches!(self, Self::Webcams | Self::Both)
+    }
+
+    pub fn screens(self) -> bool {
+        matches!(self, Self::Screens | Self::Both)
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Webcams => "webcams",
+            Self::Screens => "screens",
+            Self::Both => "both",
+        }
+    }
+
+    fn parse(text: &str) -> Result<Self, SdkError> {
+        match text {
+            "off" => Ok(Self::Off),
+            "webcams" => Ok(Self::Webcams),
+            "screens" => Ok(Self::Screens),
+            "both" => Ok(Self::Both),
+            other => Err(SdkError::Other(format!(
+                "the stored recording mode {other:?} is not one studio writes"
+            ))),
+        }
+    }
+}
+
+/// How long recordings are kept by default, in days.
+pub const RETENTION_DEFAULT_DAYS: i32 = 30;
+
+/// The longest retention, in days.
+pub const RETENTION_MAX_DAYS: i32 = 365;
+
+/// How long before the contest starts, and after it closes, recording runs.
+pub const MARGIN_SECS: i64 = 30 * 60;
+
+/// Below this share of the relay's disk free, the relay tells Operations.
+pub const WARN_FREE_PERCENT: f64 = 5.0;
+
+/// Below this share free, recording stops so live feeds keep the disk.
+pub const STOP_FREE_PERCENT: f64 = 2.0;
+
+/// A relay silent this long has not been deleting expired files.
+pub const RELAY_SILENT_SECS: f64 = 60.0;
+
+/// The relay's disk, as it last reported it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskReport {
+    /// Free bytes on the recordings' filesystem.
+    pub free_bytes: u64,
+    /// That filesystem's size.
+    pub total_bytes: u64,
+    /// What the recordings take now.
+    pub recorded_bytes: u64,
+}
+
+impl DiskReport {
+    /// The share of the disk free, in percent.
+    pub fn free_percent(&self) -> f64 {
+        if self.total_bytes == 0 {
+            return 100.0;
+        }
+        self.free_bytes as f64 * 100.0 / self.total_bytes as f64
+    }
+}
+
+/// The setting staff save.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Setting {
+    pub mode: Mode,
+    pub retention_days: i32,
+}
+
+/// What the relay records now, and what it deletes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RecordAnswer {
+    pub webcams: bool,
+    pub screens: bool,
+    /// MediaMTX deletes segments older than this.
+    pub delete_after_days: i32,
+    /// Delete every recording now, then report this id back as deleted.
+    pub delete: Option<String>,
+}
+
+/// Which feeds to record: the setting's, within the window, while the disk
+/// has room. The disk as last reported; none yet records.
+pub fn record_now(mode: Mode, in_window: bool, disk: Option<&DiskReport>) -> (bool, bool) {
+    if !in_window || disk.is_some_and(|disk| disk.free_percent() < STOP_FREE_PERCENT) {
+        return (false, false);
+    }
+    (mode.webcams(), mode.screens())
+}
+
+/// The bytes `machines` capturing machines record in `secs` under `mode`,
+/// at the bitrates the agents encode at.
+pub fn estimate_bytes(mode: Mode, machines: i64, secs: i64) -> u64 {
+    let kbps = u64::from(if mode.webcams() { WEBCAM.kbps } else { 0 })
+        + u64::from(if mode.screens() { SCREEN.kbps } else { 0 });
+    kbps * 1000 / 8 * machines.max(0) as u64 * secs.max(0) as u64
+}
+
+#[derive(Debug, Deserialize)]
+struct Row {
+    mode: String,
+    retention_days: i32,
+    delete_id: Option<String>,
+    disk: Option<Value>,
+    last_recorded_ms: Option<f64>,
+    deleted_ms: Option<f64>,
+    deleted_by: Option<String>,
+}
+
+/// Contest `contest_id`'s recording row, or the defaults before staff
+/// saved one.
+fn row(host: &Host, contest_id: i32) -> Result<Row, SdkError> {
+    let row: Option<Row> = host.db.query_one_with_args(
+        &format!(
+            "SELECT mode, retention_days, delete_id, disk, \
+                    {} AS last_recorded_ms, {} AS deleted_ms, deleted_by \
+             FROM studio_recording WHERE contest_id = $1",
+            instant_ms_sql("last_recorded_at"),
+            instant_ms_sql("deleted_at")
+        ),
+        &[Value::from(contest_id)],
+    )?;
+    Ok(row.unwrap_or(Row {
+        mode: Mode::Off.as_str().into(),
+        retention_days: RETENTION_DEFAULT_DAYS,
+        delete_id: None,
+        disk: None,
+        last_recorded_ms: None,
+        deleted_ms: None,
+        deleted_by: None,
+    }))
+}
+
+fn disk_of(row: &Row) -> Result<Option<DiskReport>, SdkError> {
+    row.disk
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| SdkError::Other(format!("the stored relay disk: {e}")))
+}
+
+/// The contest's recording window as of now, from its clock: an extension,
+/// a pause or a late start moves it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub now_ms: i64,
+}
+
+impl Window {
+    pub fn of(time: &ContestTime) -> Self {
+        Self {
+            start_ms: time.clock.start_ms - MARGIN_SECS * 1000,
+            end_ms: time.closes_at_ms() + MARGIN_SECS * 1000,
+            now_ms: time.now_ms,
+        }
+    }
+
+    pub fn contains_now(&self) -> bool {
+        (self.start_ms..=self.end_ms).contains(&self.now_ms)
+    }
+
+    pub fn secs(&self) -> i64 {
+        (self.end_ms - self.start_ms).max(0) / 1000
+    }
+}
+
+fn window(host: &Host, contest_id: i32) -> Result<Window, SdkError> {
+    Ok(Window::of(&clock(host, contest_id)?))
+}
+
+/// How many days contest `contest_id` keeps its recordings.
+pub fn retention_days(host: &Host, contest_id: i32) -> Result<i32, SdkError> {
+    Ok(row(host, contest_id)?.retention_days)
+}
+
+/// Saves contest `contest_id`'s setting. None when the retention is out of
+/// range.
+pub fn save(
+    host: &Host,
+    contest_id: i32,
+    setting: Setting,
+    by: &str,
+) -> Result<Option<()>, SdkError> {
+    if !(1..=RETENTION_MAX_DAYS).contains(&setting.retention_days) {
+        return Ok(None);
+    }
+    host.db.execute_with_args(
+        "INSERT INTO studio_recording (contest_id, mode, retention_days, changed_at, changed_by) \
+         VALUES ($1, $2, $3, now(), $4) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET mode = EXCLUDED.mode, retention_days = EXCLUDED.retention_days, \
+               changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[
+            Value::from(contest_id),
+            Value::from(setting.mode.as_str()),
+            Value::from(setting.retention_days),
+            Value::from(by),
+        ],
+    )?;
+    Ok(Some(()))
+}
+
+/// Asks the relay to delete every recording of contest `contest_id`; it
+/// does on its next report.
+pub fn request_delete(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        &format!(
+            "INSERT INTO studio_recording \
+               (contest_id, mode, retention_days, delete_id, delete_by, changed_at, changed_by) \
+             VALUES ($1, 'off', $2, substr({}, 1, 16), $3, now(), $3) \
+             ON CONFLICT (contest_id) DO UPDATE \
+               SET delete_id = EXCLUDED.delete_id, delete_by = EXCLUDED.delete_by",
+            crate::relay::NEW_SECRET_SQL
+        ),
+        &[
+            Value::from(contest_id),
+            Value::from(RETENTION_DEFAULT_DAYS),
+            Value::from(by),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Takes in the relay's disk and what it deleted, and answers what it
+/// records now.
+pub fn on_report(
+    host: &Host,
+    contest_id: i32,
+    disk: Option<&DiskReport>,
+    deleted: Option<&str>,
+) -> Result<RecordAnswer, SdkError> {
+    if let Some(disk) = disk {
+        let disk = serde_json::to_value(disk)
+            .map_err(|e| SdkError::Other(format!("the relay's disk: {e}")))?;
+        host.db.execute_with_args(
+            "INSERT INTO studio_recording (contest_id, mode, retention_days, disk, changed_at, changed_by) \
+             VALUES ($1, 'off', $2, $3::jsonb, now(), '') \
+             ON CONFLICT (contest_id) DO UPDATE SET disk = EXCLUDED.disk",
+            &[
+                Value::from(contest_id),
+                Value::from(RETENTION_DEFAULT_DAYS),
+                Value::from(disk.to_string()),
+            ],
+        )?;
+    }
+    if let Some(deleted) = deleted.filter(|id| !id.is_empty()) {
+        host.db.execute_with_args(
+            "UPDATE studio_recording \
+             SET delete_id = NULL, deleted_at = now(), deleted_by = delete_by, \
+                 last_recorded_at = NULL \
+             WHERE contest_id = $1 AND delete_id = $2",
+            &[Value::from(contest_id), Value::from(deleted)],
+        )?;
+    }
+    let row = row(host, contest_id)?;
+    let in_window = window(host, contest_id)?.contains_now();
+    // A delete pending stops recording until the relay says it is done.
+    let (webcams, screens) = if row.delete_id.is_some() {
+        (false, false)
+    } else {
+        record_now(Mode::parse(&row.mode)?, in_window, disk_of(&row)?.as_ref())
+    };
+    if webcams || screens {
+        host.db.execute_with_args(
+            "UPDATE studio_recording SET last_recorded_at = now() WHERE contest_id = $1",
+            &[Value::from(contest_id)],
+        )?;
+    }
+    Ok(RecordAnswer {
+        webcams,
+        screens,
+        delete_after_days: row.retention_days,
+        delete: row.delete_id,
+    })
+}
+
+/// Recording as the setup page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecordingView {
+    pub mode: Mode,
+    pub retention_days: i32,
+    /// The window, in epoch milliseconds.
+    pub window_start_ms: i64,
+    pub window_end_ms: i64,
+    pub in_window: bool,
+    /// What the relay records now, by the rules it is answered with.
+    pub recording_webcams: bool,
+    pub recording_screens: bool,
+    /// The setting records, in the window, but the disk is too full.
+    pub stopped_for_space: bool,
+    /// Machines assigned a team and not stopped.
+    pub machines: i64,
+    /// What the window takes on disk under each mode, for those machines.
+    pub estimates: Estimates,
+    /// The relay's disk as last reported; none before a relay reported.
+    pub disk: Option<DiskReport>,
+    /// Seconds since the relay last reported.
+    pub relay_heard_secs_ago: Option<f64>,
+    /// When the last recorded files are due for deletion, in epoch
+    /// milliseconds.
+    pub due_ms: Option<f64>,
+    /// Files are past due and the relay, which deletes them, is silent.
+    pub overdue: bool,
+    pub delete_pending: bool,
+    pub deleted_ms: Option<f64>,
+    pub deleted_by: Option<String>,
+    /// The database clock's now, in epoch milliseconds, for the page.
+    pub now_ms: f64,
+}
+
+/// What each mode takes over the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Estimates {
+    pub webcams: u64,
+    pub screens: u64,
+    pub both: u64,
+}
+
+#[derive(Deserialize)]
+struct Count {
+    n: i64,
+}
+
+#[derive(Deserialize)]
+struct Heard {
+    secs: Option<f64>,
+}
+
+/// Contest `contest_id`'s recording, for the setup page.
+pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
+    let row = row(host, contest_id)?;
+    let mode = Mode::parse(&row.mode)?;
+    let disk = disk_of(&row)?;
+    let window = window(host, contest_id)?;
+    let in_window = window.contains_now();
+    let (recording_webcams, recording_screens) = if row.delete_id.is_some() {
+        (false, false)
+    } else {
+        record_now(mode, in_window, disk.as_ref())
+    };
+    let machines: Option<Count> = host.db.query_one_with_args(
+        "SELECT count(*) AS n FROM studio_capture_agent \
+         WHERE contest_id = $1 AND user_id IS NOT NULL AND NOT stopped",
+        &[Value::from(contest_id)],
+    )?;
+    let machines = machines.map_or(0, |c| c.n);
+    let secs = window.secs();
+    let heard: Option<Heard> = host.db.query_one_with_args(
+        "SELECT extract(epoch FROM now() - relay_seen_at)::float8 AS secs \
+         FROM studio_feed WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    let relay_heard_secs_ago = heard.and_then(|h| h.secs);
+    let due_ms = row
+        .last_recorded_ms
+        .map(|at| at + f64::from(row.retention_days) * 86_400_000.0);
+    let now_ms = window.now_ms as f64;
+    let overdue = due_ms.is_some_and(|due| due < now_ms)
+        && relay_heard_secs_ago.is_none_or(|secs| secs > RELAY_SILENT_SECS);
+    Ok(RecordingView {
+        mode,
+        retention_days: row.retention_days,
+        window_start_ms: window.start_ms,
+        window_end_ms: window.end_ms,
+        in_window,
+        recording_webcams,
+        recording_screens,
+        stopped_for_space: in_window
+            && mode != Mode::Off
+            && row.delete_id.is_none()
+            && !recording_webcams
+            && !recording_screens,
+        machines,
+        estimates: Estimates {
+            webcams: estimate_bytes(Mode::Webcams, machines, secs),
+            screens: estimate_bytes(Mode::Screens, machines, secs),
+            both: estimate_bytes(Mode::Both, machines, secs),
+        },
+        disk,
+        relay_heard_secs_ago,
+        due_ms,
+        overdue,
+        delete_pending: row.delete_id.is_some(),
+        deleted_ms: row.deleted_ms,
+        deleted_by: row.deleted_by,
+        now_ms,
+    })
+}
+
+/// What a contestant is told: whether their contest captures machines and
+/// what it records, and for how long it keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notice {
+    pub capture: bool,
+    pub mode: Mode,
+    pub retention_days: i32,
+}
+
+/// The notice for contest `contest_id`'s contestants.
+pub fn notice(host: &Host, contest_id: i32) -> Result<Notice, SdkError> {
+    let row = row(host, contest_id)?;
+    let machines: Option<Count> = host.db.query_one_with_args(
+        "SELECT count(*) AS n FROM studio_capture_agent \
+         WHERE contest_id = $1 AND user_id IS NOT NULL AND NOT stopped",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(Notice {
+        capture: machines.is_some_and(|c| c.n > 0),
+        mode: Mode::parse(&row.mode)?,
+        retention_days: row.retention_days,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_follows_the_setting_only_within_the_window() {
+        assert_eq!(record_now(Mode::Both, true, None), (true, true));
+        assert_eq!(record_now(Mode::Webcams, true, None), (true, false));
+        assert_eq!(record_now(Mode::Screens, true, None), (false, true));
+        assert_eq!(record_now(Mode::Off, true, None), (false, false));
+        assert_eq!(record_now(Mode::Both, false, None), (false, false));
+    }
+
+    #[test]
+    fn a_nearly_full_disk_stops_recording() {
+        let disk = |free: u64| DiskReport {
+            free_bytes: free,
+            total_bytes: 1000,
+            recorded_bytes: 0,
+        };
+        assert_eq!(record_now(Mode::Both, true, Some(&disk(21))), (true, true));
+        assert_eq!(record_now(Mode::Both, true, Some(&disk(20))), (true, true));
+        assert_eq!(
+            record_now(Mode::Both, true, Some(&disk(19))),
+            (false, false)
+        );
+        assert_eq!(disk(0).free_percent(), 0.0);
+        assert_eq!(DiskReport::default().free_percent(), 100.0);
+    }
+
+    #[test]
+    fn the_estimate_is_the_encoded_bitrate_over_the_window() {
+        // 200 teams, both feeds (2.5 Mbps), a 5 hour contest and an hour of
+        // margin: 1.35 TB.
+        assert_eq!(
+            estimate_bytes(Mode::Both, 200, 6 * 3600),
+            2_500 * 125 * 200 * 6 * 3600
+        );
+        assert_eq!(estimate_bytes(Mode::Both, 200, 6 * 3600), 1_350_000_000_000);
+        assert_eq!(estimate_bytes(Mode::Webcams, 1, 8), 1_000_000);
+        assert_eq!(estimate_bytes(Mode::Screens, 1, 8), 1_500_000);
+        assert_eq!(estimate_bytes(Mode::Off, 200, 3600), 0);
+        assert_eq!(estimate_bytes(Mode::Both, -1, 3600), 0);
+    }
+
+    #[test]
+    fn a_mode_reads_back_as_saved() {
+        for mode in [Mode::Off, Mode::Webcams, Mode::Screens, Mode::Both] {
+            assert_eq!(Mode::parse(mode.as_str()).unwrap(), mode);
+        }
+        assert!(Mode::parse("anything").is_err());
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    use broccoli_server_sdk::types::{ContestClock, ContestPause};
+
+    const HOUR: i64 = 3_600_000;
+
+    fn window(now_ms: i64, end_ms: i64, pauses: Vec<ContestPause>) -> Window {
+        Window::of(&ContestTime::new(
+            ContestClock::new(10 * HOUR, end_ms, pauses),
+            now_ms,
+        ))
+    }
+
+    #[test]
+    fn the_window_opens_half_an_hour_before_the_start_and_closes_half_an_hour_after_the_end() {
+        let end = 15 * HOUR;
+        assert!(!window(10 * HOUR - HOUR / 2 - 1, end, vec![]).contains_now());
+        assert!(window(10 * HOUR - HOUR / 2, end, vec![]).contains_now());
+        assert!(window(end + HOUR / 2, end, vec![]).contains_now());
+        assert!(!window(end + HOUR / 2 + 1, end, vec![]).contains_now());
+        assert_eq!(window(0, end, vec![]).secs(), 6 * 3600);
+    }
+
+    #[test]
+    fn an_extended_or_paused_contest_keeps_recording() {
+        // Past the old end, an extension keeps the window open.
+        let now = 16 * HOUR;
+        assert!(!window(now, 15 * HOUR, vec![]).contains_now());
+        assert!(window(now, 16 * HOUR, vec![]).contains_now());
+        // A pause of an hour moves the end by an hour.
+        let paused = vec![ContestPause {
+            started_ms: 11 * HOUR,
+            ended_ms: Some(12 * HOUR),
+        }];
+        assert!(window(now, 15 * HOUR, paused).contains_now());
+    }
+}

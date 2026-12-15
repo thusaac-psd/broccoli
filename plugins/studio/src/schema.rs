@@ -118,6 +118,23 @@ const STATEMENTS: &[&str] = &[
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_code
         ON studio_capture (code) WHERE code IS NOT NULL
     "#,
+    // Recording (`recording`): each contest's setting, a delete the relay has
+    // yet to carry out, and the relay's disk as it last reported it.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_recording (
+        contest_id       INTEGER PRIMARY KEY,
+        mode             TEXT        NOT NULL,
+        retention_days   INTEGER     NOT NULL,
+        delete_id        TEXT,
+        delete_by        TEXT,
+        deleted_at       TIMESTAMPTZ,
+        deleted_by       TEXT,
+        last_recorded_at TIMESTAMPTZ,
+        disk             JSONB,
+        changed_at       TIMESTAMPTZ NOT NULL,
+        changed_by       TEXT        NOT NULL
+    )
+    "#,
     // Wrong enrolment codes of the last minute, which hold enrolment back
     // when someone is guessing.
     r#"

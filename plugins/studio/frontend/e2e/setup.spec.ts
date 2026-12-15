@@ -4,6 +4,7 @@ import {
   expect,
   mockApi,
   type MockRoute,
+  NOW,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -14,6 +15,9 @@ import {
   CODE,
   FEED,
   FEEDS,
+  NOTICE,
+  RECORDING,
+  recording,
   RELAY,
   relayStatus,
   SHOW,
@@ -1164,5 +1168,188 @@ test.describe('team machines', () => {
       .click();
     await expect(rows).toHaveCount(199);
     expect(writes.map((w) => w.path)).toEqual(['/agents/1/forget']);
+  });
+});
+
+test.describe('recording', () => {
+  async function recordingTab(
+    page: Page,
+    state: ReturnType<typeof recording>,
+    locale = 'en',
+  ) {
+    const writes: { method: string; path: string; body: unknown }[] = [];
+    let current = state;
+    const { unanswered } = await open(page, {
+      locale,
+      routes: [['GET', at(RECORDING), () => current]],
+      before: (p) =>
+        p.route(
+          /\/studio\/contests\/1\/recording(\/delete)?$/,
+          (route, request) => {
+            if (request.method() === 'GET') return route.fallback();
+            const path = new URL(request.url()).pathname.replace(
+              /^.*\/recording/,
+              '',
+            );
+            const body = request.postDataJSON() as Record<string, unknown>;
+            writes.push({ method: request.method(), path, body });
+            current =
+              path === '/delete'
+                ? { ...current, delete_pending: true }
+                : {
+                    ...current,
+                    mode: body.mode as string,
+                    retention_days: body.retention_days as number,
+                  };
+            return route.fulfill({ json: current });
+          },
+        ),
+    });
+    await page
+      .getByRole('tab', { name: locale === 'en' ? 'Recording' : '录像' })
+      .click();
+    await expect(page.getByTestId('recording')).toBeVisible();
+    return { writes, unanswered };
+  }
+
+  test('is off until turned on, and says what it takes before saving', async ({
+    page,
+  }) => {
+    const { writes, unanswered } = await recordingTab(page, recording());
+    await expect(page.getByTestId('recording-state')).toHaveText('Off');
+    await expect(page.getByTestId('estimate-both')).toHaveText('About 1.4 TB');
+    // Machines capture, so the notice says the feeds go live.
+    await expect(page.getByTestId('recording-notice')).toHaveValue(
+      'Your webcam and screen are shown on the contest broadcast. They are not recorded.',
+    );
+    await page.getByRole('radio', { name: /Webcams and screens/ }).click();
+    await expect(page.getByTestId('recording-estimate')).toContainText(
+      'About 1.4 TB over the window for 200 machines, against 3.2 TB free',
+    );
+    await page.getByRole('button', { name: 'Save' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(
+      'about 1.4 TB over the window for 200 machines',
+    );
+    await expect(dialog).toContainText('The relay has 3.2 TB free.');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    expect(writes).toEqual([]);
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Turn on' })
+      .click();
+    await expect
+      .poll(() => writes)
+      .toEqual([
+        { method: 'PUT', path: '', body: { mode: 'both', retention_days: 30 } },
+      ]);
+    // The notice follows what was saved.
+    await expect(page.getByTestId('recording-notice')).toHaveValue(
+      /Your webcam and screen are recorded during the contest .* kept for 30 days/,
+    );
+    expect(unanswered).toEqual([]);
+  });
+
+  test('warns when the estimate does not fit the relay', async ({ page }) => {
+    await recordingTab(
+      page,
+      recording({
+        disk: { free_bytes: 1e12, total_bytes: 4e12, recorded_bytes: 0 },
+      }),
+    );
+    await page.getByRole('radio', { name: /Webcams and screens/ }).click();
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByRole('dialog')).toContainText(
+      'more than four fifths of the free disk',
+    );
+  });
+
+  test('says recording stopped for space, and files past due', async ({
+    page,
+  }) => {
+    await recordingTab(
+      page,
+      recording({
+        mode: 'both',
+        stopped_for_space: true,
+        disk: { free_bytes: 6e10, total_bytes: 4e12, recorded_bytes: 3.9e12 },
+        due_ms: NOW - 86_400_000,
+        overdue: true,
+        relay_heard_secs_ago: 90_000,
+      }),
+    );
+    await expect(page.getByTestId('recording-state')).toHaveText(
+      'Stopped: disk full',
+    );
+    await expect(page.getByTestId('recording-no-space')).toContainText(
+      'Live feeds keep running',
+    );
+    await expect(page.getByTestId('recording-overdue')).toBeVisible();
+    await expect(page.getByTestId('recording-on-disk')).toHaveText('3.9 TB');
+    await expect(page.getByTestId('recording-free')).toHaveText('60.0 GB (1%)');
+  });
+
+  test('deletes every recording only once the word is typed', async ({
+    page,
+  }) => {
+    const { writes } = await recordingTab(
+      page,
+      recording({
+        mode: 'both',
+        disk: { free_bytes: 2e12, total_bytes: 4e12, recorded_bytes: 4.2e11 },
+      }),
+    );
+    await expect(page.getByTestId('recording-remains')).toHaveText(
+      '420 GB of recordings on the relay.',
+    );
+    await page.getByRole('button', { name: 'Delete recordings' }).click();
+    const dialog = page.getByRole('dialog');
+    const confirm = dialog.getByRole('button', { name: 'Delete recordings' });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel('Type DELETE to confirm').fill('delete');
+    await expect(confirm).toBeDisabled();
+    await dialog.getByLabel('Type DELETE to confirm').fill('DELETE');
+    await confirm.click();
+    await expect
+      .poll(() => writes)
+      .toEqual([{ method: 'POST', path: '/delete', body: {} }]);
+    await expect(page.getByTestId('recording-state')).toHaveText('Deleting');
+  });
+
+  test('reads in Chinese', async ({ page }) => {
+    await recordingTab(
+      page,
+      recording({ mode: 'screens', retention_days: 7 }),
+      'zh-CN',
+    );
+    await expect(page.getByTestId('recording-notice')).toHaveValue(
+      '比赛期间将录制你的屏幕画面，用于直播和赛事公正性审查；摄像头画面会在直播中出现。录像保存 7 天，仅工作人员可查看。',
+    );
+    await page.getByRole('button', { name: '删除录像' }).click();
+    await expect(
+      page.getByRole('dialog').getByLabel('输入“删除”以确认'),
+    ).toBeVisible();
+  });
+
+  test('tells contestants on the contest pages until they close it', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'GET',
+          at(NOTICE),
+          () => ({ capture: true, mode: 'both', retention_days: 14 }),
+        ],
+      ],
+    });
+    const line = page.getByTestId('recording-notice-line');
+    await expect(line).toContainText('Recordings are kept for 14 days');
+    await line.getByRole('button', { name: 'Close the notice' }).click();
+    await expect(line).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
 });

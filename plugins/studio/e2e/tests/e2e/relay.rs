@@ -109,7 +109,8 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let mediamtx = res.body["mediamtx"].as_str().unwrap();
     assert!(mediamtx.contains("authMethod: http"), "{mediamtx}");
     assert!(
-        mediamtx.contains(&format!("'~^c{contest}/u[1-9][0-9]*/(cam|screen)$'")),
+        mediamtx.contains(&format!("'~^c{contest}/u[1-9][0-9]*/cam$'"))
+            && mediamtx.contains(&format!("'~^c{contest}/u[1-9][0-9]*/screen$'")),
         "{mediamtx}"
     );
     let auth = res.body["auth_path"].as_str().unwrap().to_string();
