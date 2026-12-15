@@ -707,6 +707,14 @@ test.describe('program overlay', () => {
     await expect(slate.locator('[data-block="en"] .bc-slate-text')).toHaveClass(
       /clamped/,
     );
+    // Cut at whole lines, the last ending with an ellipsis, after the faces
+    // load as well as before.
+    await page.evaluate(() => document.fonts.ready);
+    expect(
+      await slate
+        .locator('[data-block="en"] .bc-slate-text')
+        .evaluate((el) => getComputedStyle(el).webkitLineClamp),
+    ).toBe('3');
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
   });

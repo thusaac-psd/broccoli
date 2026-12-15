@@ -259,10 +259,15 @@ function FitText({
       const fits = (size: number) => {
         el.style.fontSize = `${size}px`;
         el.style.webkitLineClamp = '';
+        el.classList.remove('clamped');
         return el.scrollHeight <= block.h + 1 && el.scrollWidth <= block.w + 1;
       };
       const next = fitText(fits, start, block.h);
+      // Set here as well as through React: a later measure (once the faces
+      // load) clears what React set and leaves the same state behind.
       el.style.fontSize = `${next.size}px`;
+      el.style.webkitLineClamp = next.clamp ? String(next.clamp) : '';
+      el.classList.toggle('clamped', next.clamp !== null);
       setFitted(next);
     };
     measure();
