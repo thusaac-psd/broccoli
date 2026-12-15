@@ -1,5 +1,5 @@
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
-import { useQuery } from '@tanstack/react-query';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Capture, RelayStatus, Show } from '../feed/types.ts';
@@ -139,18 +139,23 @@ export function useShowable(
 ): (team: number) => boolean {
   const studio = useStudioApi(contestId);
   const relayState = useQueryState(
-    useQuery<RelayStatus>({
+    useLiveQuery<RelayStatus>({
       queryKey: ['studio', String(contestId), 'relay'],
       queryFn: studio.relayFeeds,
-      refetchInterval: pollInterval(FEEDS_POLL_MS),
+      pace: FEEDS_POLL_MS,
+      live: { pollOnly: 'the relay reports its feeds with no event' },
       enabled: relayUrl !== null,
     }),
   );
   const captureState = useQueryState(
-    useQuery<Capture>({
+    useLiveQuery<Capture>({
       queryKey: ['studio', String(contestId), 'capture'],
       queryFn: studio.capture,
-      refetchInterval: pollInterval(FEEDS_POLL_MS),
+      pace: FEEDS_POLL_MS,
+      live: {
+        pollOnly:
+          'machines report by beating, with no event: their state moves with time',
+      },
       enabled: relayUrl !== null,
     }),
   );
