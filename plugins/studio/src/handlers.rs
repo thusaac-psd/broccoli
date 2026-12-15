@@ -1467,7 +1467,9 @@ pub fn handle_screen_hello(
         "showing": showing,
         "key": hello.key,
         "identify_ms": hello.identify_ms,
-        "contest_title": hello.contest_title,
+        // A screen with no pairing is anyone's: it learns nothing of the
+        // contest until staff pair it.
+        "contest_title": hello.screen.name.as_ref().map(|_| hello.contest_title),
     }))
 }
 

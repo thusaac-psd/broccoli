@@ -96,6 +96,7 @@ async fn a_screen_pairs_by_its_code_and_shows_its_groups_item_or_its_own() {
     assert_eq!(status, 200, "{first}");
     let token = first["token"].as_str().unwrap().to_string();
     let code = first["code"].as_str().unwrap().to_string();
+    assert!(first["contest_title"].is_null(), "{first}");
     assert_eq!(code.len(), 7);
     assert!(first["showing"].is_null());
     // Asked again, it is the same screen with the same code.
@@ -126,6 +127,7 @@ async fn a_screen_pairs_by_its_code_and_shows_its_groups_item_or_its_own() {
     );
     assert!(paired["identify_ms"].as_i64().unwrap() > 0, "{paired}");
     assert_eq!(paired["showing"], json!({ "kind": "program" }));
+    assert_eq!(paired["contest_title"], "Finals");
     let (_, again) = hello(&s, Some(&token)).await;
     assert!(again["key"].is_null(), "{again}");
     let listed = venue(&s).await;
@@ -234,6 +236,23 @@ async fn waiting_screens_are_capped_and_only_staff_reach_the_screens_page() {
         )
         .await;
     assert_eq!(res.status, 404, "{}", res.text);
+
+    // A waiting screen learns nothing of a contest, public or not, until
+    // it is paired.
+    let hidden = s
+        .app
+        .create_typed_contest(&s.admin, "Hidden finals", "ioi", false, false)
+        .await;
+    let res = s
+        .app
+        .post_without_token(
+            "/api/v1/p/studio/api/plugins/studio/venue/hello",
+            &json!({ "contest_id": hidden }),
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(res.body["contest_title"].is_null(), "{}", res.text);
+    assert!(!res.text.contains("Hidden finals"), "{}", res.text);
 
     // Past the waiting cap the screen unheard longest makes way, so a
     // real screen still gets a code.

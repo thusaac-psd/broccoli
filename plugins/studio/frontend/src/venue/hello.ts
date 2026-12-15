@@ -17,7 +17,8 @@ export interface Hello {
   key: string | null;
   /** How long the screen shows its name large for, from now. */
   identify_ms: number;
-  contest_title: string;
+  /** The contest's title, once the screen is paired. */
+  contest_title: string | null;
 }
 
 /** What a screen says of itself each time it asks. */

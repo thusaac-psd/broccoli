@@ -205,7 +205,7 @@ function Pairing({ code }: { code: string | null }) {
 }
 
 /** What a paired screen shows with nothing to draw: the contest's name. */
-function Holding({ title }: { title: string }) {
+function Holding({ title }: { title: string | null }) {
   return (
     <div className="bc-pairing" data-testid="venue-holding">
       <span className="bc-holding-title">{title}</span>

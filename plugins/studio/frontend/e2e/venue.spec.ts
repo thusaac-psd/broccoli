@@ -34,7 +34,7 @@ class FakeScreen {
         showing: null,
         key: null,
         identify_ms: 0,
-        contest_title: 'Finals',
+        contest_title: null,
       };
     }
     const key = this.given ? null : KEY;
