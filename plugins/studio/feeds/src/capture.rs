@@ -1,0 +1,826 @@
+//! The capture agent: runs on a contestant machine and sends its team's
+//! screen and webcam to the contest's media relay.
+//!
+//! A machine enrols once with the contest's enrolment code and keeps the
+//! secret studio answers in its state directory. Every beat it reports how
+//! it stands and studio answers its orders: the team it captures, where to
+//! publish and with which token, or why it captures nothing now. The agent
+//! runs the machine's own ffmpeg for each feed, at low priority, restarts a
+//! feed that stops with a growing wait, and follows a webcam unplugged and
+//! plugged back in.
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+
+use crate::devices::{Devices, Input};
+use crate::relay::{Refusal, Refused};
+
+/// The file in the state directory that holds the enrolment.
+pub const STATE_FILE: &str = "agent.json";
+
+/// How often the agent beats until studio says otherwise.
+const DEFAULT_BEAT: Duration = Duration::from_secs(10);
+
+/// How often the agent checks its feeds between beats.
+const SUPERVISE_EVERY: Duration = Duration::from_secs(1);
+
+/// The waits before restarting a feed that stopped, by how many times in a
+/// row it has.
+const RESTART_WAITS: [Duration; 5] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
+
+/// A feed that ran this long was healthy: its next stop waits the least.
+const HEALTHY_AFTER: Duration = Duration::from_secs(30);
+
+/// A webcam that stops within this long of starting refused what it was
+/// asked for; after two such stops it is taken as it comes.
+const REFUSED_WITHIN: Duration = Duration::from_secs(5);
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The enrolment a machine keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Enrolment {
+    pub server: String,
+    pub contest_id: i32,
+    pub secret: String,
+}
+
+/// How a feed is encoded, as studio orders it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Encode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+    pub keyframe_secs: u32,
+}
+
+/// What studio answers a beat with.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Orders {
+    pub contest_id: i32,
+    pub hostname: String,
+    /// Why it captures nothing, such as `unassigned` or `paused`.
+    pub idle: Option<String>,
+    /// Where it publishes, such as `rtsp://10.0.0.5:8554`.
+    pub publish_base: Option<String>,
+    pub publish_token: Option<String>,
+    pub cam_path: Option<String>,
+    pub screen_path: Option<String>,
+    pub webcam: Encode,
+    pub screen: Encode,
+    pub beat_secs: u32,
+}
+
+/// What the agent reports with each beat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Report {
+    pub cameras: Vec<String>,
+    pub screen: bool,
+    pub cam_running: bool,
+    pub screen_running: bool,
+    pub restarts: u32,
+    pub last_error: Option<String>,
+    pub version: String,
+}
+
+/// The two feeds a machine sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Cam,
+    Screen,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Cam => "webcam",
+            Kind::Screen => "screen",
+        }
+    }
+}
+
+/// How the agent runs.
+pub struct CaptureOptions {
+    /// The directory that holds the enrolment.
+    pub dir: PathBuf,
+    pub ffmpeg: PathBuf,
+    pub devices: Box<dyn Devices>,
+}
+
+/// Reads the enrolment kept in `dir`, if the machine has enrolled.
+pub fn load(dir: &Path) -> anyhow::Result<Option<Enrolment>> {
+    let file = dir.join(STATE_FILE);
+    match std::fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .with_context(|| format!("reading {}", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", file.display())),
+    }
+}
+
+/// Keeps `enrolment` in `dir`, readable by its owner only.
+pub fn save(dir: &Path, enrolment: &Enrolment) -> anyhow::Result<()> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let file = dir.join(STATE_FILE);
+    let text = serde_json::to_string_pretty(enrolment).context("the enrolment")?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut out = options
+        .open(&file)
+        .with_context(|| format!("writing {}", file.display()))?;
+    std::io::Write::write_all(&mut out, text.as_bytes())
+        .with_context(|| format!("writing {}", file.display()))?;
+    Ok(())
+}
+
+/// This machine's name, as studio lists it.
+pub fn hostname() -> String {
+    #[cfg(windows)]
+    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(not(windows))]
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .or_else(|_| std::fs::read_to_string("/etc/hostname"))
+        .unwrap_or_default();
+    name.trim().to_string()
+}
+
+fn client() -> anyhow::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .context("the HTTP client")
+}
+
+/// Enrols this machine as `hostname` with the contest's enrolment `code`.
+pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<Enrolment> {
+    #[derive(Deserialize)]
+    struct Enrolled {
+        contest_id: i32,
+        secret: String,
+    }
+    let server = server.trim_end_matches('/').to_string();
+    let res = client()?
+        .post(format!(
+            "{server}/api/v1/p/studio/api/plugins/studio/capture/enrol"
+        ))
+        .json(&serde_json::json!({ "code": code.trim(), "hostname": hostname }))
+        .send()
+        .await
+        .map_err(|e| e.without_url())
+        .with_context(|| format!("reaching {server}"))?;
+    let status = res.status();
+    if status.is_client_error() {
+        let refusal: Refusal = res.json().await.unwrap_or_default();
+        return Err(Refused(format!(
+            "the server refused the enrolment ({status} {}): {}",
+            refusal.code, refusal.message
+        ))
+        .into());
+    }
+    if !status.is_success() {
+        anyhow::bail!("the server answered {status} to the enrolment");
+    }
+    let enrolled: Enrolled = res.json().await.context("the enrolment answer")?;
+    Ok(Enrolment {
+        server,
+        contest_id: enrolled.contest_id,
+        secret: enrolled.secret,
+    })
+}
+
+/// What `ffmpeg` lacks of what the agent needs, from its `-encoders` and
+/// `-muxers` listings: the H.264 encoder and RTSP output.
+pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
+    let listed = |listing: &str, name: &str| {
+        listing
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(name))
+    };
+    let mut lacks = Vec::new();
+    if !listed(encoders, "libx264") {
+        lacks.push("the libx264 encoder");
+    }
+    if !listed(muxers, "rtsp") {
+        lacks.push("RTSP output");
+    }
+    lacks
+}
+
+/// Why the ffmpeg at `path` cannot send feeds, if it cannot.
+pub fn ffmpeg_problem(path: &Path) -> Option<String> {
+    let listing = |what: &str| {
+        std::process::Command::new(path)
+            .args(["-hide_banner", what])
+            .stdin(Stdio::null())
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    match (listing("-encoders"), listing("-muxers")) {
+        (Ok(encoders), Ok(muxers)) => {
+            let lacks = ffmpeg_lacks(&encoders, &muxers);
+            (!lacks.is_empty()).then(|| {
+                format!(
+                    "{} has no {}; install the distribution's full ffmpeg",
+                    path.display(),
+                    lacks.join(" and no ")
+                )
+            })
+        }
+        (Err(e), _) | (_, Err(e)) => Some(format!(
+            "cannot run ffmpeg ({}): {e}; install ffmpeg or pass --ffmpeg",
+            path.display()
+        )),
+    }
+}
+
+/// The output arguments that encode a feed for the relay and publish it to
+/// `url`: H.264 with no B-frames at a steady rate, so WebRTC plays it with
+/// little delay, on one thread.
+pub fn output_args(encode: &Encode, url: &str) -> Vec<String> {
+    let Encode {
+        width,
+        height,
+        fps,
+        kbps,
+        keyframe_secs,
+    } = *encode;
+    let gop = (fps * keyframe_secs).max(1).to_string();
+    let rate = format!("{kbps}k");
+    [
+        "-vf",
+        &format!(
+            "scale={width}:{height}:force_original_aspect_ratio=decrease,\
+             pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p"
+        ),
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-tune",
+        "zerolatency",
+        "-profile:v",
+        "baseline",
+        "-bf",
+        "0",
+        "-g",
+        &gop,
+        "-keyint_min",
+        &gop,
+        "-sc_threshold",
+        "0",
+        "-b:v",
+        &rate,
+        "-maxrate",
+        &rate,
+        "-bufsize",
+        &rate,
+        "-threads",
+        "1",
+        "-f",
+        "rtsp",
+        "-rtsp_transport",
+        "tcp",
+        url,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect()
+}
+
+/// Where a feed publishes: `path` under `base`, signed in with `token`.
+pub fn publish_url(base: &str, path: &str, token: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let (scheme, rest) = base.split_once("://").unwrap_or(("rtsp", base));
+    format!("{scheme}://agent:{token}@{rest}/{path}")
+}
+
+/// `text` with a publish token (`agent:…@` in an address) taken out, so an
+/// ffmpeg error that quotes its address never reaches the log or studio.
+pub fn redact(text: &str) -> String {
+    const MARK: &str = "agent:";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(MARK) {
+        let value = at + MARK.len();
+        out.push_str(&rest[..value]);
+        match rest[value..].find('@') {
+            Some(end) => {
+                out.push('…');
+                rest = &rest[value + end..];
+            }
+            None => {
+                rest = &rest[value..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What one feed should run: its input and encoding, and where it goes.
+/// The token is left out, since it changes every beat while the running
+/// feed, already signed in, carries on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Want {
+    input: Input,
+    encode: Encode,
+    base: String,
+    path: String,
+}
+
+/// One feed and the ffmpeg that sends it.
+struct Feed {
+    kind: Kind,
+    want: Option<Want>,
+    /// The webcam's name, for a plain retry of the same camera.
+    camera: Option<String>,
+    child: Option<Child>,
+    started: Instant,
+    stops: usize,
+    quick_stops: usize,
+    /// Take the webcam as it comes: it refused what it was asked for.
+    plain: bool,
+    retry_at: Instant,
+    error: Arc<Mutex<Option<String>>>,
+}
+
+impl Feed {
+    fn new(kind: Kind) -> Self {
+        let now = Instant::now();
+        Self {
+            kind,
+            want: None,
+            camera: None,
+            child: None,
+            started: now,
+            stops: 0,
+            quick_stops: 0,
+            plain: false,
+            retry_at: now,
+            error: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.child.is_some()
+    }
+
+    fn last_error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|e| e.clone())
+    }
+
+    fn set_error(&self, error: Option<String>) {
+        if let Ok(mut slot) = self.error.lock() {
+            *slot = error;
+        }
+    }
+
+    async fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill().await;
+        }
+    }
+}
+
+/// Starts ffmpeg for `want`, publishing with `token`, at low priority.
+fn spawn(
+    ffmpeg: &Path,
+    want: &Want,
+    token: &str,
+    error: Arc<Mutex<Option<String>>>,
+) -> anyhow::Result<Child> {
+    let url = publish_url(&want.base, &want.path, token);
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
+        .args(&want.input.args)
+        .args(output_args(&want.encode, &url))
+        .envs(want.input.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    low_priority(&mut command);
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("starting {}", ffmpeg.display()))?;
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let line = redact(line.trim());
+                if line.is_empty() {
+                    continue;
+                }
+                warn!(target: "ffmpeg", "{line}");
+                if let Ok(mut slot) = error.lock() {
+                    *slot = Some(line);
+                }
+            }
+        });
+    }
+    Ok(child)
+}
+
+/// The contestant's work comes first: ffmpeg runs at the lowest CPU
+/// priority and, on Linux, the idle I/O class.
+#[cfg(unix)]
+fn low_priority(command: &mut Command) {
+    // SAFETY: between fork and exec only async-signal-safe calls run, and
+    // these two system calls are.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+            #[cfg(target_os = "linux")]
+            {
+                const IOPRIO_WHO_PROCESS: libc::c_long = 1;
+                const IOPRIO_CLASS_IDLE: libc::c_long = 3;
+                libc::syscall(
+                    libc::SYS_ioprio_set,
+                    IOPRIO_WHO_PROCESS,
+                    0 as libc::c_long,
+                    IOPRIO_CLASS_IDLE << 13,
+                );
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(windows)]
+fn low_priority(command: &mut Command) {
+    const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW);
+}
+
+#[cfg(not(any(unix, windows)))]
+fn low_priority(_command: &mut Command) {}
+
+/// The wait before restarting a feed that has stopped `stops` times in a row.
+fn restart_wait(stops: usize) -> Duration {
+    RESTART_WAITS[stops.saturating_sub(1).min(RESTART_WAITS.len() - 1)]
+}
+
+/// Why the agent stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Stopped,
+}
+
+/// Runs the agent with `enrolment` until `stop` is cancelled. Fails only
+/// when studio no longer knows the machine ([`Refused`]), as after staff
+/// forget it or it enrols again elsewhere.
+pub async fn run(
+    options: CaptureOptions,
+    enrolment: Enrolment,
+    stop: CancellationToken,
+) -> anyhow::Result<Ended> {
+    let client = client()?;
+    let beat_url = format!(
+        "{}/api/v1/p/studio/api/plugins/studio/capture/beat?secret={}",
+        enrolment.server, enrolment.secret
+    );
+    let mut feeds = [Feed::new(Kind::Cam), Feed::new(Kind::Screen)];
+    let mut token: Option<String> = None;
+    let mut restarts: u32 = 0;
+    let mut note: Option<String> = None;
+    let mut cameras: Vec<String> = Vec::new();
+    let mut screen_ok = false;
+    let mut beat_every = DEFAULT_BEAT;
+    let mut next_beat = Instant::now();
+    let mut supervise = tokio::time::interval(SUPERVISE_EVERY);
+    info!(
+        contest = enrolment.contest_id,
+        "the capture agent is running"
+    );
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => {
+                for feed in &mut feeds {
+                    feed.stop().await;
+                }
+                return Ok(Ended::Stopped);
+            }
+            _ = supervise.tick() => {}
+        }
+        let now = Instant::now();
+        // A feed whose ffmpeg exited waits, then starts again; one that has
+        // run a while is healthy, and its last error is done with.
+        for feed in &mut feeds {
+            if feed.running() && feed.stops > 0 && now.duration_since(feed.started) >= HEALTHY_AFTER
+            {
+                feed.stops = 0;
+                feed.set_error(None);
+            }
+            let exited = match feed.child.as_mut().map(Child::try_wait) {
+                Some(Ok(Some(status))) => Some(status.to_string()),
+                Some(Err(e)) => Some(e.to_string()),
+                _ => None,
+            };
+            if let Some(status) = exited {
+                feed.child = None;
+                let ran = now.duration_since(feed.started);
+                feed.stops = if ran >= HEALTHY_AFTER {
+                    1
+                } else {
+                    feed.stops + 1
+                };
+                feed.quick_stops = if ran < REFUSED_WITHIN {
+                    feed.quick_stops + 1
+                } else {
+                    0
+                };
+                if feed.kind == Kind::Cam && feed.quick_stops >= 2 && !feed.plain {
+                    info!("the webcam refused the size asked for; taking it as it comes");
+                    feed.plain = true;
+                }
+                restarts += 1;
+                let wait = restart_wait(feed.stops);
+                warn!(feed = feed.kind.name(), %status, ?wait, "the feed stopped; starting it again");
+                if feed.last_error().is_none() {
+                    feed.set_error(Some(format!(
+                        "the {} feed stopped ({status})",
+                        feed.kind.name()
+                    )));
+                }
+                feed.retry_at = now + wait;
+            }
+        }
+
+        if now >= next_beat {
+            let report = Report {
+                cameras: cameras.clone(),
+                screen: screen_ok,
+                cam_running: feeds[0].running(),
+                screen_running: feeds[1].running(),
+                restarts,
+                last_error: note
+                    .clone()
+                    .or_else(|| {
+                        feeds
+                            .iter()
+                            .filter(|f| !f.running())
+                            .find_map(Feed::last_error)
+                    })
+                    .or_else(|| feeds.iter().find_map(Feed::last_error)),
+                version: env!("CARGO_PKG_VERSION").to_string(),
+            };
+            next_beat = now + beat_every;
+            match beat(&client, &beat_url, &report).await {
+                Beat::Orders(orders) => {
+                    beat_every = Duration::from_secs(u64::from(orders.beat_secs.max(1)));
+                    next_beat = now + beat_every;
+                    token = orders.publish_token.clone();
+                    let found = options.devices.cameras(&orders.webcam);
+                    cameras = found.iter().map(|c| c.name.clone()).collect();
+                    let screen = options.devices.screen(&orders.screen);
+                    screen_ok = screen.is_ok();
+                    note = screen.as_ref().err().cloned();
+                    let publish = orders.publish_base.clone().zip(token.clone());
+                    // The webcam: the first one found, asked for the feed's
+                    // size unless it refused that.
+                    let camera = found.first();
+                    if camera.map(|c| &c.name) != feeds[0].camera.as_ref() {
+                        feeds[0].plain = false;
+                        feeds[0].quick_stops = 0;
+                        feeds[0].camera = camera.map(|c| c.name.clone());
+                    }
+                    let cam_want = publish
+                        .as_ref()
+                        .zip(orders.cam_path.clone())
+                        .zip(camera)
+                        .map(|(((base, _), path), camera)| Want {
+                            input: if feeds[0].plain {
+                                camera.plain.clone()
+                            } else {
+                                camera.preferred.clone()
+                            },
+                            encode: orders.webcam,
+                            base: base.clone(),
+                            path,
+                        });
+                    let screen_want = publish
+                        .as_ref()
+                        .zip(orders.screen_path.clone())
+                        .zip(screen.ok())
+                        .map(|(((base, _), path), input)| Want {
+                            input,
+                            encode: orders.screen,
+                            base: base.clone(),
+                            path,
+                        });
+                    for (feed, want) in feeds.iter_mut().zip([cam_want, screen_want]) {
+                        if feed.want != want {
+                            feed.stop().await;
+                            feed.want = want;
+                            feed.stops = 0;
+                            feed.set_error(None);
+                            feed.retry_at = now;
+                        }
+                    }
+                    if let Some(idle) = &orders.idle {
+                        info!(idle, "capturing nothing now");
+                    }
+                }
+                Beat::Unknown(why) => {
+                    for feed in &mut feeds {
+                        feed.stop().await;
+                    }
+                    return Err(Refused(why).into());
+                }
+                // The relay still takes running feeds; they carry on.
+                Beat::Failed => {}
+            }
+        }
+
+        // Start what should run and does not, once its wait is over.
+        for feed in &mut feeds {
+            if feed.running() || now < feed.retry_at {
+                continue;
+            }
+            let (Some(want), Some(token)) = (&feed.want, &token) else {
+                continue;
+            };
+            match spawn(&options.ffmpeg, want, token, feed.error.clone()) {
+                Ok(child) => {
+                    info!(
+                        feed = feed.kind.name(),
+                        path = want.path,
+                        "sending the feed"
+                    );
+                    feed.child = Some(child);
+                    feed.started = now;
+                }
+                Err(e) => {
+                    feed.set_error(Some(format!("{e:#}")));
+                    feed.stops += 1;
+                    feed.retry_at = now + restart_wait(feed.stops);
+                }
+            }
+        }
+    }
+}
+
+enum Beat {
+    Orders(Box<Orders>),
+    /// Studio does not know this machine's secret.
+    Unknown(String),
+    Failed,
+}
+
+async fn beat(client: &reqwest::Client, url: &str, report: &Report) -> Beat {
+    match client.post(url).json(report).send().await {
+        Ok(res) if res.status().is_success() => match res.json::<Orders>().await {
+            Ok(orders) => Beat::Orders(Box::new(orders)),
+            Err(e) => {
+                warn!("reading the orders: {}", e.without_url());
+                Beat::Failed
+            }
+        },
+        Ok(res) if res.status() == reqwest::StatusCode::FORBIDDEN => {
+            let refusal: Refusal = res.json().await.unwrap_or_default();
+            Beat::Unknown(format!(
+                "the server no longer knows this machine ({}): {}. Enrol it again with a new code",
+                refusal.code, refusal.message
+            ))
+        }
+        Ok(res) => {
+            warn!("the server answered {} to a beat", res.status());
+            Beat::Failed
+        }
+        Err(e) => {
+            warn!("reaching the server: {}", e.without_url());
+            Beat::Failed
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WEBCAM: Encode = Encode {
+        width: 1280,
+        height: 720,
+        fps: 30,
+        kbps: 1000,
+        keyframe_secs: 2,
+    };
+
+    #[test]
+    fn a_feed_is_low_delay_h264_on_one_thread_over_rtsp() {
+        let args = output_args(&WEBCAM, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam").join(" ");
+        for part in [
+            "scale=1280:720:force_original_aspect_ratio=decrease",
+            "fps=30",
+            "-c:v libx264",
+            "-tune zerolatency",
+            "-bf 0",
+            "-g 60 -keyint_min 60",
+            "-b:v 1000k -maxrate 1000k",
+            "-threads 1",
+            "-f rtsp -rtsp_transport tcp rtsp://agent:t@10.0.0.5:8554/c1/u2/cam",
+        ] {
+            assert!(args.contains(part), "{part} in {args}");
+        }
+        assert!(args.contains("-an"));
+    }
+
+    #[test]
+    fn ffmpeg_needs_libx264_and_rtsp_output() {
+        let encoders = " V....D libx264              libx264 H.264\n V..... h264_qsv  QSV\n";
+        let muxers = " E rtp             RTP output\n E rtsp            RTSP output\n";
+        assert!(ffmpeg_lacks(encoders, muxers).is_empty());
+        assert_eq!(
+            ffmpeg_lacks(" V..... h264_qsv  QSV\n", " E rtp  RTP output\n"),
+            vec!["the libx264 encoder", "RTSP output"]
+        );
+    }
+
+    #[test]
+    fn a_feed_signs_in_with_its_token_and_never_logs_it() {
+        let url = publish_url("rtsp://10.0.0.5:8554/", "c1/u2/screen", "abc123");
+        assert_eq!(url, "rtsp://agent:abc123@10.0.0.5:8554/c1/u2/screen");
+        assert_eq!(
+            redact(&format!("[rtsp @ 0x1] Could not open {url}: 401")),
+            "[rtsp @ 0x1] Could not open rtsp://agent:…@10.0.0.5:8554/c1/u2/screen: 401"
+        );
+        assert_eq!(redact("no address here"), "no address here");
+        assert_eq!(redact("agent: none"), "agent: none");
+    }
+
+    #[test]
+    fn a_feed_that_keeps_stopping_waits_longer_each_time() {
+        assert_eq!(restart_wait(1), Duration::from_secs(1));
+        assert_eq!(restart_wait(3), Duration::from_secs(5));
+        assert_eq!(restart_wait(50), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn the_enrolment_is_kept_for_its_owner_alone() {
+        let dir = std::env::temp_dir().join(format!("capture-state-{}", std::process::id()));
+        assert_eq!(load(&dir).unwrap(), None);
+        let enrolment = Enrolment {
+            server: "http://10.0.0.2:3000".into(),
+            contest_id: 7,
+            secret: "s3cret".into(),
+        };
+        save(&dir, &enrolment).unwrap();
+        assert_eq!(load(&dir).unwrap(), Some(enrolment));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join(STATE_FILE))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn orders_read_what_studio_sends() {
+        let orders: Orders = serde_json::from_value(serde_json::json!({
+            "contest_id": 7,
+            "hostname": "lab-01",
+            "team": { "user_id": 3, "username": "t3", "display_name": "T" },
+            "idle": null,
+            "publish_base": "rtsp://10.0.0.5:8554",
+            "publish_token": "tok",
+            "cam_path": "c7/u3/cam",
+            "screen_path": "c7/u3/screen",
+            "webcam": { "width": 1280, "height": 720, "fps": 30, "kbps": 1000, "keyframe_secs": 2 },
+            "screen": { "width": 1920, "height": 1080, "fps": 5, "kbps": 1500, "keyframe_secs": 2 },
+            "beat_secs": 10
+        }))
+        .unwrap();
+        assert_eq!(orders.webcam, WEBCAM);
+        assert_eq!(orders.screen.fps, 5);
+        assert_eq!(orders.publish_token.as_deref(), Some("tok"));
+    }
+}

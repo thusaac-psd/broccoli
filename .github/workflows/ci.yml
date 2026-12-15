@@ -392,9 +392,16 @@ jobs:
 
       - uses: ./.github/actions/plugin-assets
 
-      # The studio relay's test runs the pinned MediaMTX.
+      # The studio relay's test runs the pinned MediaMTX; the capture
+      # agent's runs the distribution's ffmpeg, as contestant machines do.
       - name: Fetch MediaMTX
         run: echo "MEDIAMTX=$(./scripts/fetch-mediamtx.sh)" >> "$GITHUB_ENV"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          echo "FFMPEG=$(command -v ffmpeg)" >> "$GITHUB_ENV"
 
       - name: Test
         timeout-minutes: 45

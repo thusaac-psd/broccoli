@@ -14,7 +14,7 @@ use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::relay::{FeedPath, hash_of, new_secret};
+use crate::relay::{FeedPath, hash_of, new_secret, rtsp_base};
 
 /// How long an enrolment code lasts.
 pub const CODE_HOURS: i32 = 24;
@@ -157,8 +157,11 @@ pub struct AgentOrders {
     pub team: Option<AgentTeam>,
     /// Why it captures nothing, or none when it captures.
     pub idle: Option<Idle>,
-    /// The relay's WHIP address, such as `http://10.0.0.5:8889`.
-    pub relay_url: Option<String>,
+    /// Where it publishes over RTSP, such as `rtsp://10.0.0.5:8554`.
+    pub publish_base: Option<String>,
+    /// The password it publishes with: new at every beat, so one read off
+    /// the machine's process list is soon spent.
+    pub publish_token: Option<String>,
     /// Where it publishes, under the relay's address.
     pub cam_path: Option<String>,
     pub screen_path: Option<String>,
@@ -211,7 +214,11 @@ fn orders(row: AgentRow) -> AgentOrders {
         hostname: row.hostname,
         cam_path: path("cam"),
         screen_path: path("screen"),
-        relay_url: row.relay_url.filter(|_| idle.is_none()),
+        publish_base: row
+            .relay_url
+            .filter(|_| idle.is_none())
+            .and_then(|url| rtsp_base(&url)),
+        publish_token: None,
         team,
         idle,
         webcam: WEBCAM,
@@ -282,7 +289,7 @@ pub fn enrol(
              VALUES ($2, $3, {}, now()) \
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
-                   seen_at = NULL, report = NULL",
+                   seen_at = NULL, report = NULL, publish_hash = NULL",
             hash_of(1)
         ),
         &[
@@ -304,19 +311,6 @@ pub fn beat(
     if secret.is_empty() {
         return Ok(None);
     }
-    let report = serde_json::to_value(report.trimmed())
-        .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
-    let recorded = host.db.execute_with_args(
-        &format!(
-            "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb \
-             WHERE secret_hash = {}",
-            hash_of(1)
-        ),
-        &[Value::from(secret), Value::from(report.to_string())],
-    )?;
-    if recorded == 0 {
-        return Ok(None);
-    }
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
@@ -331,11 +325,43 @@ pub fn beat(
         ),
         &[Value::from(secret)],
     )?;
-    Ok(row.map(orders))
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let mut orders = orders(row);
+    // A capturing agent gets a new publish token; an idle one has none.
+    let token = if orders.publish_base.is_some() {
+        new_secret(host)?
+    } else {
+        String::new()
+    };
+    let report = serde_json::to_value(report.trimmed())
+        .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
+    let recorded = host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb, \
+                    publish_hash = CASE WHEN $3 = '' THEN NULL ELSE {} END \
+             WHERE secret_hash = {}",
+            hash_of(3),
+            hash_of(1)
+        ),
+        &[
+            Value::from(secret),
+            Value::from(report.to_string()),
+            Value::from(token.clone()),
+        ],
+    )?;
+    if recorded == 0 {
+        // Forgotten between the read and the write.
+        return Ok(None);
+    }
+    orders.publish_token = (!token.is_empty()).then_some(token);
+    Ok(Some(orders))
 }
 
-/// Whether the agent holding `token` may publish `path` on the relay of
-/// contest `relay_contest`: its own team's path, while it captures.
+/// Whether the agent whose latest publish token is `token` may publish
+/// `path` on the relay of contest `relay_contest`: its own team's path,
+/// while it captures. Its enrolment secret never publishes.
 pub fn may_publish(
     host: &Host,
     relay_contest: i32,
@@ -349,7 +375,7 @@ pub fn may_publish(
         &format!(
             "SELECT true AS ok FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
-             WHERE a.secret_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
+             WHERE a.publish_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
                AND NOT a.stopped AND NOT COALESCE(c.paused, false)",
             hash_of(1)
         ),
@@ -691,7 +717,10 @@ mod tests {
         assert_eq!(capturing.idle, None);
         assert_eq!(capturing.cam_path.as_deref(), Some("c7/u3/cam"));
         assert_eq!(capturing.screen_path.as_deref(), Some("c7/u3/screen"));
-        assert_eq!(capturing.relay_url.as_deref(), relay);
+        assert_eq!(
+            capturing.publish_base.as_deref(),
+            Some("rtsp://10.0.0.5:8554")
+        );
         assert_eq!(capturing.webcam, WEBCAM);
         assert_eq!(capturing.screen, SCREEN);
 
@@ -705,7 +734,7 @@ mod tests {
             assert_eq!(orders.idle, Some(idle));
             // An idle agent is told no path and no relay, so it stops.
             assert_eq!((orders.cam_path, orders.screen_path), (None, None));
-            assert_eq!(orders.relay_url, None);
+            assert_eq!(orders.publish_base, None);
         }
     }
 

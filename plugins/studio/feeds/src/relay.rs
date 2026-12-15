@@ -106,9 +106,9 @@ struct RelayConfig {
 /// A refusal's body, as the server sends it.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct Refusal {
-    code: String,
-    message: String,
+pub(crate) struct Refusal {
+    pub(crate) code: String,
+    pub(crate) message: String,
 }
 
 /// One feed as the relay reports it to studio.
@@ -153,6 +153,31 @@ pub fn feeds_of(body: &str) -> anyhow::Result<Vec<FeedReport>> {
         .collect())
 }
 
+/// `feeds` with every path in `seen` that MediaMTX no longer lists added
+/// back as down. MediaMTX drops a feed's path once its publisher leaves and
+/// no one reads it, so a team whose machine stopped sending would otherwise
+/// read as never seen, and count for nothing in the relay's health. `seen`
+/// gains the paths listed now.
+pub fn with_dropped(
+    mut feeds: Vec<FeedReport>,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Vec<FeedReport> {
+    for feed in &feeds {
+        seen.insert(feed.path.clone());
+    }
+    for path in seen.iter() {
+        if !feeds.iter().any(|feed| &feed.path == path) {
+            feeds.push(FeedReport {
+                path: path.clone(),
+                ready: false,
+                readers: 0,
+                bytes_received: 0,
+            });
+        }
+    }
+    feeds
+}
+
 /// What the relay shows in the sources list: how many feeds are up.
 pub fn showing(feeds: &[FeedReport]) -> String {
     let up = feeds.iter().filter(|feed| feed.ready).count();
@@ -191,6 +216,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
     let mut last_read = Instant::now();
     let mut answer = None;
     let mut raised = Conditions::default();
+    let mut seen = std::collections::BTreeSet::new();
     loop {
         tokio::select! {
             () = stop.cancelled() => {
@@ -218,7 +244,7 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 let feeds = match read_feeds(&client).await {
                     Ok(feeds) => {
                         last_read = Instant::now();
-                        Some(feeds)
+                        Some(with_dropped(feeds, &mut seen))
                     }
                     Err(e) => {
                         warn!("reading MediaMTX: {e:#}");
@@ -639,6 +665,34 @@ mod tests {
         );
         assert_eq!(showing(&feeds), "1 feeds up");
         assert_eq!(showing(&[]), "0 feeds up");
+    }
+
+    #[test]
+    fn a_feed_mediamtx_dropped_stays_down() {
+        let feed = |path: &str, ready: bool| FeedReport {
+            path: path.into(),
+            ready,
+            readers: 0,
+            bytes_received: 0,
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let first = with_dropped(
+            vec![feed("c7/u3/cam", true), feed("c7/u3/screen", true)],
+            &mut seen,
+        );
+        assert_eq!(first.len(), 2);
+        // The machine stops sending: MediaMTX lists neither path now.
+        let next = with_dropped(Vec::new(), &mut seen);
+        assert_eq!(
+            next,
+            vec![feed("c7/u3/cam", false), feed("c7/u3/screen", false)]
+        );
+        // Back up, it is listed as MediaMTX lists it, once.
+        let back = with_dropped(vec![feed("c7/u3/cam", true)], &mut seen);
+        assert_eq!(
+            back,
+            vec![feed("c7/u3/cam", true), feed("c7/u3/screen", false)]
+        );
     }
 
     #[test]
