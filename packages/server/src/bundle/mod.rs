@@ -365,6 +365,14 @@ const TABLES: &[Table] = &[
         },
     },
     Table {
+        name: "contest_broadcast_asset",
+        rows: |s| s.contest.map(|c| format!("contest_id = {c}")),
+        restore: Restore::Merge {
+            key: &["contest_id", "content_hash"],
+            update: true,
+        },
+    },
+    Table {
         name: "contest_problem",
         rows: |s| {
             s.contest
@@ -699,6 +707,7 @@ async fn referenced_blobs(
     if let Some(c) = scope.contest {
         sql.push_str(&format!(
             " UNION SELECT content_hash FROM contest_attachment WHERE contest_id = {c} \
+             UNION SELECT content_hash FROM contest_broadcast_asset WHERE contest_id = {c} \
              UNION SELECT logo_hash FROM contest_user WHERE contest_id = {c} \
              UNION SELECT photo_hash FROM contest_user WHERE contest_id = {c}"
         ));
@@ -1334,7 +1343,12 @@ async fn prepare_contest(
          the bundle's"
     );
     // What the bundle restores for the contest; anything else is a dependent.
-    const RESTORED: [&str; 3] = ["contest_attachment", "contest_problem", "contest_user"];
+    const RESTORED: [&str; 4] = [
+        "contest_attachment",
+        "contest_broadcast_asset",
+        "contest_problem",
+        "contest_user",
+    ];
     let mut counts = Vec::new();
     for (table, column, _) in foreign_keys_to(tx, "contest").await? {
         if RESTORED.contains(&table.as_str()) {

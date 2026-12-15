@@ -14,6 +14,7 @@ pub mod code_run_result;
 pub mod contest;
 pub mod contest_archive;
 pub mod contest_attachment;
+pub mod contest_broadcast_asset;
 pub mod contest_disqualification;
 pub mod contest_participant_pause;
 pub mod contest_pause;
