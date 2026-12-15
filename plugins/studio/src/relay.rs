@@ -129,15 +129,193 @@ pub fn record_report(host: &Host, secret: &str, report: &RelayReport) -> Result<
     }
     let feeds = serde_json::to_value(&report.feeds)
         .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
+    // Each feed keeps its bitrate since the last report, from the bytes it
+    // received in between, on the database clock.
     let recorded = host.db.execute_with_args(
         &format!(
-            "UPDATE studio_feed SET relay_seen_at = now(), relay_feeds = $2::jsonb \
-             WHERE relay_secret_hash = {}",
+            "UPDATE studio_feed f SET relay_seen_at = now(), relay_feeds = COALESCE(( \
+               SELECT jsonb_agg(n.v || jsonb_build_object('kbps', \
+                 CASE WHEN o.v IS NOT NULL AND f.relay_seen_at < now() \
+                       AND (n.v->>'bytes_received')::numeric >= (o.v->>'bytes_received')::numeric \
+                 THEN round(((n.v->>'bytes_received')::numeric - (o.v->>'bytes_received')::numeric) \
+                            * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END)) \
+               FROM jsonb_array_elements($2::jsonb) n(v) \
+               LEFT JOIN jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
+                 ON o.v->>'path' = n.v->>'path'), '[]'::jsonb) \
+             WHERE f.relay_secret_hash = {}",
             hash_of(1)
         ),
         &[Value::from(secret), Value::from(feeds.to_string())],
     )?;
     Ok(recorded > 0)
+}
+
+/// How one team feed stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum FeedState {
+    /// Published once and not now.
+    Down,
+    /// Never published.
+    Never,
+    /// Published now.
+    Up,
+}
+
+/// One team feed, as the setup page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FeedStatus {
+    pub state: FeedState,
+    pub readers: u32,
+    /// Kilobits a second since the relay's last report.
+    pub kbps: Option<u64>,
+}
+
+impl FeedStatus {
+    const NEVER: Self = Self {
+        state: FeedState::Never,
+        readers: 0,
+        kbps: None,
+    };
+}
+
+/// A team and its two feeds.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TeamFeedStatus {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+    pub room: Option<String>,
+    pub seat: Option<String>,
+    pub cam: FeedStatus,
+    pub screen: FeedStatus,
+}
+
+impl TeamFeedStatus {
+    /// The worse of its two feeds: a team with a feed down sorts first.
+    fn worst(&self) -> FeedState {
+        self.cam.state.min(self.screen.state)
+    }
+}
+
+/// The relay as the setup page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RelayStatus {
+    /// Seconds since the relay last reported; `None` before its first.
+    pub heard_secs_ago: Option<f64>,
+    /// Feeds up, out of a webcam and a screen for each team.
+    pub up: usize,
+    pub expected: usize,
+    /// Every team, the ones with a feed down first, then those never seen,
+    /// then by room, seat and username.
+    pub teams: Vec<TeamFeedStatus>,
+}
+
+/// A team as the contest registers it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Team {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+    pub room: Option<String>,
+    pub seat: Option<String>,
+}
+
+/// One feed as studio stored the relay's last report of it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StoredFeed {
+    pub path: String,
+    pub ready: bool,
+    pub readers: u32,
+    #[serde(default)]
+    pub kbps: Option<u64>,
+}
+
+/// Contest `contest_id`'s teams with their feeds as `feeds` last reported
+/// them. A feed the relay lists but no publisher holds is down; one it does
+/// not list was never published since the relay started.
+pub fn relay_status(
+    contest_id: i32,
+    teams: Vec<Team>,
+    feeds: &[StoredFeed],
+    heard_secs_ago: Option<f64>,
+) -> RelayStatus {
+    let status = |user_id: i32, kind: &str| {
+        feeds
+            .iter()
+            .find(|feed| {
+                feed_path(&feed.path).is_some_and(|path| {
+                    path.contest_id == contest_id && path.user_id == user_id && path.kind == kind
+                })
+            })
+            .map_or(FeedStatus::NEVER, |feed| FeedStatus {
+                state: if feed.ready {
+                    FeedState::Up
+                } else {
+                    FeedState::Down
+                },
+                readers: feed.readers,
+                kbps: feed.kbps.filter(|_| feed.ready),
+            })
+    };
+    let mut teams: Vec<TeamFeedStatus> = teams
+        .into_iter()
+        .map(|team| TeamFeedStatus {
+            cam: status(team.user_id, "cam"),
+            screen: status(team.user_id, "screen"),
+            user_id: team.user_id,
+            username: team.username,
+            display_name: team.display_name,
+            room: team.room,
+            seat: team.seat,
+        })
+        .collect();
+    teams.sort_by(|a, b| {
+        (a.worst(), &a.room, &a.seat, &a.username).cmp(&(b.worst(), &b.room, &b.seat, &b.username))
+    });
+    let up = teams
+        .iter()
+        .flat_map(|team| [team.cam.state, team.screen.state])
+        .filter(|state| *state == FeedState::Up)
+        .count();
+    RelayStatus {
+        heard_secs_ago,
+        up,
+        expected: teams.len() * 2,
+        teams,
+    }
+}
+
+#[derive(Deserialize)]
+struct RelayRow {
+    heard_secs_ago: Option<f64>,
+    feeds: Option<Value>,
+}
+
+/// Contest `contest_id`'s relay and every registered team's feeds.
+pub fn read_relay_status(host: &Host, contest_id: i32) -> Result<RelayStatus, SdkError> {
+    let row: Option<RelayRow> = host.db.query_one_with_args(
+        "SELECT extract(epoch FROM now() - relay_seen_at)::float8 AS heard_secs_ago, \
+                relay_feeds AS feeds \
+         FROM studio_feed WHERE contest_id = $1 AND relay_secret_hash IS NOT NULL",
+        &[Value::from(contest_id)],
+    )?;
+    let (heard_secs_ago, feeds) = match row {
+        Some(row) => (row.heard_secs_ago, row.feeds),
+        None => (None, None),
+    };
+    let feeds: Vec<StoredFeed> = match feeds {
+        Some(feeds) => serde_json::from_value(feeds)
+            .map_err(|e| SdkError::Other(format!("the stored relay report: {e}")))?,
+        None => Vec::new(),
+    };
+    let teams: Vec<Team> = host.db.query_with_args(
+        "SELECT cu.user_id, u.username, u.display_name, cu.room, cu.seat \
+         FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
+         WHERE cu.contest_id = $1 AND u.deleted_at IS NULL",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(relay_status(contest_id, teams, &feeds, heard_secs_ago))
 }
 
 /// What the relay asks before letting a client publish or read: MediaMTX's
@@ -303,6 +481,52 @@ mod tests {
         ] {
             assert_eq!(feed_path(path), None, "{path}");
         }
+    }
+
+    fn team(user_id: i32, username: &str, seat: &str) -> Team {
+        Team {
+            user_id,
+            username: username.into(),
+            display_name: username.to_uppercase(),
+            room: Some("A".into()),
+            seat: Some(seat.into()),
+        }
+    }
+
+    fn feed(path: &str, ready: bool, kbps: Option<u64>) -> StoredFeed {
+        StoredFeed {
+            path: path.into(),
+            ready,
+            readers: 1,
+            kbps,
+        }
+    }
+
+    #[test]
+    fn the_relay_status_lists_every_team_with_failures_first() {
+        let teams = vec![
+            team(1, "alpha", "01"),
+            team(2, "bravo", "02"),
+            team(3, "charlie", "03"),
+        ];
+        let feeds = [
+            feed("c7/u1/cam", true, Some(1800)),
+            feed("c7/u1/screen", true, Some(900)),
+            feed("c7/u3/cam", true, Some(1700)),
+            feed("c7/u3/screen", false, Some(5)),
+            // Another contest's feed counts for nothing here.
+            feed("c8/u2/cam", true, Some(1)),
+        ];
+        let status = relay_status(7, teams, &feeds, Some(1.5));
+        let order: Vec<_> = status.teams.iter().map(|t| t.user_id).collect();
+        assert_eq!(order, [3, 2, 1]);
+        assert_eq!(status.up, 3);
+        assert_eq!(status.expected, 6);
+        let charlie = &status.teams[0];
+        assert_eq!(charlie.screen.state, FeedState::Down);
+        assert_eq!(charlie.screen.kbps, None, "a feed that is down has no rate");
+        assert_eq!(charlie.cam.kbps, Some(1700));
+        assert_eq!(status.teams[1].cam, FeedStatus::NEVER);
     }
 
     #[test]
