@@ -5,6 +5,7 @@ import {
   EmptyState,
   Input,
   toast,
+  useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
@@ -60,6 +61,11 @@ interface Props {
   preview: { slate: Slate; data: SlateData } | null;
   /** The kit has changes not saved. */
   onDirty: (dirty: boolean) => void;
+  /**
+   * Where a slate is up now: slates read the kit live, so a save redraws a
+   * slate on program (or ready in preview) at once.
+   */
+  slateUp: 'program' | 'preview' | null;
 }
 
 interface Loaded {
@@ -80,8 +86,10 @@ export function KitPanel({
   onUpload,
   preview,
   onDirty,
+  slateUp,
 }: Props) {
   const { t } = useTranslation();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const errorMessage = useErrorMessage();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
@@ -140,6 +148,21 @@ export function KitPanel({
     } finally {
       setSaving(false);
     }
+  };
+
+  // A slate up now changes the moment the kit saves, unlike a slate edit,
+  // which goes on air only when it is taken again.
+  const ask = (over = false) => {
+    if (!slateUp) {
+      void save(over);
+      return;
+    }
+    confirm({
+      title: t(`studio.slates.kit.upTitle.${slateUp}`),
+      description: t(`studio.slates.kit.upBody.${slateUp}`),
+      confirmLabel: t('studio.slates.kit.upSave'),
+      onConfirm: () => save(over),
+    });
   };
 
   const addSponsor = async (hash: string) => {
@@ -218,7 +241,7 @@ export function KitPanel({
               type="button"
               size="sm"
               disabled={!dirty || saving}
-              onClick={() => void save()}
+              onClick={() => ask()}
               data-testid="kit-save"
             >
               {t('studio.slates.editor.save')}
@@ -240,7 +263,7 @@ export function KitPanel({
             <Button
               type="button"
               size="sm"
-              onClick={() => void save(true)}
+              onClick={() => ask(true)}
               data-testid="kit-save-over"
             >
               {t('studio.slates.editor.conflictOverwrite')}
@@ -323,6 +346,7 @@ export function KitPanel({
           </p>
         )}
       </div>
+      {confirmDialog}
     </div>
   );
 }

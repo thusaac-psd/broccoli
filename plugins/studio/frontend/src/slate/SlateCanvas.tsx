@@ -12,6 +12,7 @@ import {
   contestClock,
   contestLength,
   formatClock,
+  lengthParts,
 } from '../clock.ts';
 import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
@@ -189,7 +190,7 @@ function BlockBody({
           case 'length':
             return {
               item,
-              value: formatClock(contestLength(data.contest) * 1000),
+              value: lengthText(t, contestLength(data.contest)),
               label: t('studio.slate.stats.length'),
             };
           default:
@@ -469,4 +470,15 @@ function LiveBlock({
     default:
       return feed satisfies never;
   }
+}
+
+/** A contest length as "5 h" or "4 h 30 min", so it never reads as a clock. */
+function lengthText(
+  t: ReturnType<typeof useTranslation>['t'],
+  seconds: number,
+): string {
+  const { hours, minutes } = lengthParts(seconds);
+  if (hours === 0) return t('studio.slate.stats.minutes', { minutes });
+  if (minutes === 0) return t('studio.slate.stats.hours', { hours });
+  return t('studio.slate.stats.hoursMinutes', { hours, minutes });
 }

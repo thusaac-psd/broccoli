@@ -4,7 +4,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, png } from './data';
+import { board, FEED, png, SHOW, show } from './data';
 
 // The slate editor: blocks dragged on the real renderer, snapping to each
 // other with guides, undone and redone, and a refused save that keeps the
@@ -71,6 +71,8 @@ class FakeSlates {
     kit: { sponsors: [], tone: 'dark' },
   };
   kitSaves: Record<string, unknown>[] = [];
+  /** The scene on program. */
+  program = 'board';
   saves: { version: number; slate: unknown }[] = [];
   /** Someone else saves first: the next save is refused. */
   theirs = false;
@@ -106,6 +108,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
   await mockApi(page, 'admin', {
     plugins: ['studio'],
     pluginRoutes: [
+      ['GET', at(SHOW), () => show(state.program, { slate: 3 })],
       ['GET', at(`${FEED}/board`), () => board(false)],
       [
         'POST',
@@ -488,6 +491,10 @@ test.describe('brand kit', () => {
       canvas.locator('.bc-slate-plate[data-plate="dark"]'),
     ).toHaveCount(1);
     expect(await inkOf(page, 'a')).toBe('rgb(224, 180, 76)');
+    // The length reads in hours, never as a second clock.
+    await expect(
+      canvas.locator('[data-block="stats"] .bc-slate-figure b').nth(2),
+    ).toHaveText('5 h');
   });
 
   test('an accent too faint for text is flagged, and text in it shows in paper', async ({
@@ -515,6 +522,30 @@ test.describe('brand kit', () => {
     await page.getByTestId('kit-save').click();
     await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
     expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#1a1f2b' });
+  });
+
+  test('saving the kit while a slate is on air asks first', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    state.kit = { version: 1, kit: FULL_KIT };
+    state.program = 'slate';
+    await open(page, state);
+    await page.locator('[data-view="kit"]').click();
+    await page
+      .locator('[data-colour="accent"] input:not([type="color"])')
+      .fill('#c0392b');
+    await page.getByTestId('kit-save').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('changes what is on air now');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByTestId('kit-dirty')).toBeVisible();
+    expect(state.kitSaves).toHaveLength(0);
+
+    await page.getByTestId('kit-save').click();
+    await dialog.getByRole('button', { name: 'Save anyway' }).click();
+    await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
+    expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#c0392b' });
   });
 
   test('sponsor logos are added with a plate where needed and dragged into order', async ({

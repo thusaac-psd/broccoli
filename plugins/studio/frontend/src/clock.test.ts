@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { contestClock, formatClock } from './clock.ts';
+import { contestClock, formatClock, lengthParts } from './clock.ts';
 import type { ScreenContest } from './feed/types.ts';
 
 const at = (minute: number) =>
@@ -58,4 +58,11 @@ test('a clock reads h:mm:ss, or mm:ss under an hour', () => {
   assert.equal(formatClock(1_063_000), '17:43');
   assert.equal(formatClock(1), '00:01');
   assert.equal(formatClock(-5), '00:00');
+});
+
+test('a length reads as whole hours and minutes, to the nearest minute', () => {
+  assert.deepEqual(lengthParts(5 * 3600), { hours: 5, minutes: 0 });
+  assert.deepEqual(lengthParts(4.5 * 3600 + 29), { hours: 4, minutes: 30 });
+  assert.deepEqual(lengthParts(45 * 60 + 31), { hours: 0, minutes: 46 });
+  assert.deepEqual(lengthParts(-10), { hours: 0, minutes: 0 });
 });

@@ -61,6 +61,7 @@ import { useBroadcastApi } from '../../console/api.ts';
 import { useConsoleKey } from '../../console/console-key.ts';
 import { consoleKeyLabel } from '../../console/key-label.ts';
 import { KeyFailed } from '../../console/StudioConsole.tsx';
+import type { Show } from '../../feed/types.ts';
 import { useScreenFeed } from '../../feed/use-screen-feed.ts';
 import {
   type Block,
@@ -795,6 +796,7 @@ function Workbench({
           onUpload={upload}
           preview={slate && data ? { slate, data } : null}
           onDirty={setKitDirty}
+          slateUp={slateUp(feed.show.data)}
         />
       ) : view === 'pictures' ? (
         <PicturesPanel
@@ -1035,4 +1037,11 @@ function Workbench({
       {confirmDialog}
     </div>
   );
+}
+
+/** Where the show has a slate up now, program first. */
+function slateUp(show: Show | null): 'program' | 'preview' | null {
+  if (show?.program.scene === 'slate') return 'program';
+  if (show?.preview.scene === 'slate') return 'preview';
+  return null;
 }
