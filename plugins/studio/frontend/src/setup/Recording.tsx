@@ -83,6 +83,7 @@ export function RecordingPanel({ contestId }: { contestId: number }) {
                 <DeleteAll contestId={contestId} view={view} />
               </div>
             </div>
+            <Opened view={view} />
           </>
         )}
       </QueryView>
@@ -374,6 +375,49 @@ function Notice({ view }: { view: Recording }) {
         {t('studio.setup.recording.noticeHint')}
       </p>
     </div>
+  );
+}
+
+/** Who opened which team's recordings, newest first. */
+function Opened({ view }: { view: Recording }) {
+  const { t } = useTranslation();
+  return (
+    <section className="flex flex-col gap-2" aria-labelledby="studio-opened">
+      <h3 id="studio-opened" className="text-sm font-semibold">
+        {t('studio.setup.recording.opened')}
+      </h3>
+      {view.playbacks.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t('studio.setup.recording.openedNone')}
+        </p>
+      ) : (
+        <ul
+          className="max-h-80 divide-y overflow-y-auto rounded-md border"
+          data-testid="recording-opened"
+        >
+          {view.playbacks.map((entry, index) => (
+            <li
+              // Two openings can share a millisecond; the list only grows
+              // at the top.
+              key={`${entry.at_ms}:${entry.user_id}:${entry.viewer}:${index}`}
+              className="flex items-baseline gap-3 px-3 py-2 text-sm"
+            >
+              <Timestamp
+                value={entry.at_ms}
+                className="shrink-0 tabular-nums text-muted-foreground"
+              />
+              <span className="min-w-0 truncate">
+                {t('studio.setup.recording.openedBy', {
+                  viewer: entry.viewer,
+                  team:
+                    entry.display_name ?? t('studio.setup.recording.goneTeam'),
+                })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

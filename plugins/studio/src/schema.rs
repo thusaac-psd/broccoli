@@ -102,6 +102,8 @@ const STATEMENTS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS studio_feed_token_expiry
         ON studio_feed_token (expires_at)
     "#,
+    // A playback token reads one team's recordings only.
+    "ALTER TABLE studio_feed_token ADD COLUMN IF NOT EXISTS user_id INTEGER",
     // Capture (`capture`): each contest's enrolment code and its switch for
     // every machine at once.
     r#"
@@ -134,6 +136,21 @@ const STATEMENTS: &[&str] = &[
         changed_at       TIMESTAMPTZ NOT NULL,
         changed_by       TEXT        NOT NULL
     )
+    "#,
+    // Who opened which team's recordings, and when: each playback token
+    // issued, for staff to see, since the footage is of people.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_playback_log (
+        id         BIGSERIAL PRIMARY KEY,
+        contest_id INTEGER     NOT NULL,
+        user_id    INTEGER     NOT NULL,
+        viewer     TEXT        NOT NULL,
+        issued_at  TIMESTAMPTZ NOT NULL
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_playback_log_contest
+        ON studio_playback_log (contest_id, issued_at)
     "#,
     // Wrong enrolment codes of the last minute, which hold enrolment back
     // when someone is guessing.

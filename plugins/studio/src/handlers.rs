@@ -737,11 +737,55 @@ pub fn handle_delete_recordings(
     json(&recording::read(host, contest_id)?)
 }
 
-/// What a contestant is told of capture and recording in their contest.
+/// What a contestant is told of capture and recording in their contest:
+/// `null` for anyone not taking part, and for staff, who see it on the
+/// Recording tab instead.
 pub fn handle_recording_notice(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
+    if !info.participant || req.is_staff() {
+        return ok(serde_json::Value::Null);
+    }
     json(&recording::notice(host, info.id)?)
+}
+
+/// A playback token for one team's recordings on the relay, logged with
+/// who asked, and where to play them from.
+pub fn handle_playback(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let user_id: i32 = req.param("user_id")?;
+    let status = relay::read_relay_status(host, contest_id)?;
+    if !status.teams.iter().any(|team| team.user_id == user_id) {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchTeam,
+            "No such team in this contest",
+        )
+        .into());
+    }
+    let Some(base) = feeds::read(host, contest_id)?
+        .relay_url
+        .as_deref()
+        .and_then(relay::playback_base)
+    else {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::NoRelay,
+            "Set the relay's address first",
+        )
+        .into());
+    };
+    let token = relay::issue_playback_token(host, contest_id, user_id, by(req))?;
+    ok(serde_json::json!({
+        "token": token,
+        "expires_in_secs": relay::PLAYBACK_TOKEN_SECS,
+        "base": base,
+        "cam": format!("c{contest_id}/u{user_id}/cam"),
+        "screen": format!("c{contest_id}/u{user_id}/screen"),
+    }))
 }

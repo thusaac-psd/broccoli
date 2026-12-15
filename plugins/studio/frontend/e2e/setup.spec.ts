@@ -1352,4 +1352,152 @@ test.describe('recording', () => {
     await expect(page.getByTestId('studio-setup')).toBeVisible();
     await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
+
+  test('tells staff nothing on the contest pages', async ({ page }) => {
+    await open(page, { routes: [['GET', at(NOTICE), () => null]] });
+    await expect(page.getByTestId('studio-setup')).toBeVisible();
+    await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
+  });
+
+  test('lists who opened which team’s recordings', async ({ page }) => {
+    const playbacks = [
+      {
+        user_id: 7,
+        username: 'tsinghua_1',
+        display_name: 'Tsinghua University: Three Body Problem',
+        viewer: 'judge_li',
+        at_ms: NOW - 60_000,
+      },
+      {
+        user_id: 9,
+        username: null,
+        display_name: null,
+        viewer: 'admin',
+        at_ms: NOW - 3_600_000,
+      },
+    ];
+    await recordingTab(page, recording());
+    await expect(page.getByTestId('recording')).toContainText(
+      "No one has opened a team's recordings.",
+    );
+    for (const locale of ['en', 'zh-CN']) {
+      await recordingTab(page, recording({ playbacks }), locale);
+      const opened = page.getByTestId('recording-opened').getByRole('listitem');
+      await expect(opened).toHaveCount(2);
+      await expect(opened.first()).toContainText(
+        locale === 'en'
+          ? 'judge_li opened Tsinghua University: Three Body Problem'
+          : 'judge_li 查看了 Tsinghua University: Three Body Problem',
+      );
+      await expect(opened.nth(1)).toContainText(
+        locale === 'en'
+          ? 'admin opened a removed team'
+          : 'admin 查看了 已删除的队伍',
+      );
+    }
+  });
+});
+
+test.describe('playback', () => {
+  const GRANT = {
+    token: 'f00dcafe',
+    expires_in_secs: 600,
+    base: 'http://10.0.0.5:9996',
+    cam: 'c1/u7/cam',
+    screen: 'c1/u7/screen',
+  };
+
+  async function recordings(page: Page, list: (path: string) => unknown) {
+    const asked: string[] = [];
+    const played: string[] = [];
+    await open(page, {
+      routes: [['GET', at(RELAY), () => relayStatus()]],
+      before: async (p) => {
+        await p.route(
+          /\/studio\/contests\/1\/recording\/playback\/\d+$/,
+          (route, request) => {
+            asked.push(new URL(request.url()).pathname.split('/').pop()!);
+            return route.fulfill({ json: GRANT });
+          },
+        );
+        await p.route('http://10.0.0.5:9996/**', (route, request) => {
+          const url = new URL(request.url());
+          if (url.pathname === '/get') {
+            played.push(request.url());
+            return route.fulfill({ status: 204 });
+          }
+          const answer = list(url.searchParams.get('path')!);
+          if (answer === 'unreachable') return route.abort();
+          if (answer === 404) return route.fulfill({ status: 404 });
+          return route.fulfill({
+            json: answer,
+            headers: { 'Access-Control-Allow-Origin': '*' },
+          });
+        });
+      },
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    return { asked, played };
+  }
+
+  test('opens one team’s recordings, logged, and plays a stretch from where staff pick', async ({
+    page,
+  }) => {
+    const { asked, played } = await recordings(page, (path) =>
+      path.endsWith('/cam')
+        ? [
+            { start: '2026-12-15T09:00:00Z', duration: 5400 },
+            { start: '2026-12-15T10:31:00Z', duration: 600 },
+          ]
+        : 404,
+    );
+    const row = page.getByTestId('relay-team').nth(9);
+    const name = (await row
+      .locator('td')
+      .first()
+      .locator('span')
+      .first()
+      .textContent())!;
+    // Nothing is asked for until the dialog opens.
+    expect(asked).toEqual([]);
+    await row.getByTestId('recordings-open').click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(`Recordings: ${name}`);
+    await expect(dialog).toContainText('logged with your name');
+    expect(asked).toHaveLength(1);
+    const spans = dialog.getByTestId('recording-spans').getByRole('button');
+    await expect(spans).toHaveCount(2);
+    await expect(spans.first()).toContainText('1:30:00');
+    await expect(dialog).toContainText(
+      'Pick a stretch on the left to play it.',
+    );
+    await spans.first().click();
+    const video = dialog.getByTestId('recording-video');
+    await expect(video).toHaveAttribute('src', /\/get\?/);
+    const src = new URL((await video.getAttribute('src'))!);
+    expect(src.searchParams.get('path')).toBe('c1/u7/cam');
+    expect(src.searchParams.get('start')).toBe('2026-12-15T09:00:00.000Z');
+    expect(src.searchParams.get('duration')).toBe('5400');
+    expect(src.searchParams.get('token')).toBe('f00dcafe');
+    // Moving the start reloads from there to the end.
+    const seek = dialog.getByLabel('Where to start playing');
+    await seek.focus();
+    for (let i = 0; i < 6; i++) await seek.press('ArrowRight');
+    await expect(video).toHaveAttribute('src', /duration=5340/);
+    expect(played.length).toBeGreaterThan(0);
+    // A feed with nothing recorded says so.
+    await dialog.getByRole('button', { name: 'Screen' }).click();
+    await expect(dialog).toContainText('No screen recordings for this team.');
+    await expect(dialog.getByTestId('recording-video')).toHaveCount(0);
+  });
+
+  test('says when the relay cannot be reached from this computer', async ({
+    page,
+  }) => {
+    await recordings(page, () => 'unreachable');
+    await page.getByTestId('recordings-open').first().click();
+    await expect(page.getByRole('dialog')).toContainText(
+      'Cannot reach the relay at http://10.0.0.5:9996 from this computer.',
+    );
+  });
 });

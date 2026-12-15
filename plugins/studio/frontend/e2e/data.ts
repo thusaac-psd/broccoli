@@ -478,6 +478,7 @@ export function recording(over: Record<string, unknown> = {}) {
     deleted_ms: null,
     deleted_by: null,
     now_ms: now,
+    playbacks: [],
     ...over,
   };
 }
