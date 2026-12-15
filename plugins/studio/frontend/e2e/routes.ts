@@ -34,6 +34,7 @@ export const ROUTES: MockRoute[] = [
       code: null,
       code_expires_in_secs: null,
       paused: false,
+      thumbs: true,
       started: false,
       guessing: false,
       agents: [],

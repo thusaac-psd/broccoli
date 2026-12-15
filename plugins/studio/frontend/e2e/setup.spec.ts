@@ -806,7 +806,7 @@ test.describe('team machines', () => {
             } else if (path === '/code/revoke') {
               current = { ...current, code: null, code_expires_in_secs: null };
             } else if (path === '') {
-              current = { ...current, paused: body.paused as boolean };
+              current = { ...current, ...body };
             } else if (path === '/seats') {
               return route.fulfill({
                 json: {
@@ -1131,6 +1131,30 @@ test.describe('team machines', () => {
     expect(writes.map((w) => w.body)).toEqual([
       { paused: true },
       { paused: false },
+    ]);
+  });
+
+  test('turns the feed wall copies off and on for every machine', async ({
+    page,
+  }) => {
+    const writes = await machines(page, capture());
+    const thumbs = page.getByTestId('capture-thumbs');
+    await expect(thumbs).toBeChecked();
+    await thumbs.click();
+    await expect(thumbs).not.toBeChecked();
+    await expect(
+      page.getByText("The console's feed wall shows team photos only."),
+    ).toBeVisible();
+    // Capture itself carries on.
+    await expect(row(page, 'lab-a-09')).toHaveAttribute(
+      'data-state',
+      'capturing',
+    );
+    await thumbs.click();
+    await expect(thumbs).toBeChecked();
+    expect(writes.map((w) => w.body)).toEqual([
+      { thumbs: false },
+      { thumbs: true },
     ]);
   });
 
