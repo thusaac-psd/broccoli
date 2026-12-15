@@ -1234,7 +1234,10 @@ export async function mockApi(
         json: { token: 'e2e', expires_in: 300, ...USERS[viewer] },
       });
     }
-    if (request.method() === 'GET' && /^\/contests\/\d+\/events$/.test(path)) {
+    if (
+      request.method() === 'GET' &&
+      /^\/(contests\/\d+\/)?events$/.test(path)
+    ) {
       // The mock holds no stream open, so it answers as a server with live
       // updates off does: pages poll, and ask again after Retry-After.
       return route.fulfill({

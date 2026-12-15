@@ -1,11 +1,11 @@
 import { errorKind, RequestError } from '../api/errors.ts';
 import { nextPollDelay } from '../hooks/poll.ts';
 
-// One contest page's live stream (`GET /contests/{id}/events`): the server
-// says when something the page shows changed, and the page reads it again
-// then instead of on a timer. Every event is a hint: a view that hears them
-// still polls, slowly (`livePace`), and goes back to its usual pace whenever
-// the stream is down, refused or switched off.
+// A tab's live stream (`GET /events`): the server says when something the
+// page shows changed, and the page reads it again then instead of on a
+// timer. Every event is a hint: a view that hears them still polls, slowly
+// (`livePace`), and goes back to its usual pace whenever the stream is
+// down, held back, refused or switched off.
 
 /** The first wait before asking for a stream again after it failed. */
 export const LIVE_RETRY_MS = 2_000;
@@ -67,6 +67,73 @@ export type LiveState =
   /** Not connected (connecting, down, refused or off): views poll. */
   | 'polling';
 
+/**
+ * Why a channel's views poll at their usual pace, when they do:
+ * - `connecting`: the stream has not opened yet.
+ * - `reconnecting`: it was serving and dropped; it asks again soon.
+ * - `down`: the server could not be reached or could not serve it.
+ * - `buffered`: something between the page and the server holds the
+ *   stream back (a proxy that buffers it), so it never opens in time.
+ * - `off`: an admin turned live updates off.
+ * - `refused`: the viewer may not hear this channel (not signed in, or a
+ *   contest it may not read).
+ * - `hidden`: the tab is in the background.
+ */
+export type LiveReason =
+  | 'connecting'
+  | 'reconnecting'
+  | 'down'
+  | 'buffered'
+  | 'off'
+  | 'refused'
+  | 'hidden';
+
+/** What a channel is doing, and why it polls when it does. */
+export interface LiveStatus {
+  state: LiveState;
+  /** Set while `state` is `polling`. */
+  reason?: LiveReason;
+}
+
+/**
+ * Where a view's changes are heard: the site (outside any contest), or one
+ * contest. Every channel of a tab rides one stream.
+ */
+export type LiveChannel = 'site' | `contest:${number}`;
+
+/** The site's channel: admin lists, a submission outside any contest. */
+export const SITE_CHANNEL: LiveChannel = 'site';
+
+/** Contest `contestId`'s channel, or none while it is unknown. */
+export function contestChannel(
+  contestId: number | null | undefined,
+): LiveChannel | null {
+  return contestId != null && Number.isInteger(contestId) && contestId > 0
+    ? `contest:${contestId}`
+    : null;
+}
+
+/** The contest a channel names, if it names one. */
+function contestOf(channel: LiveChannel): number | null {
+  return channel === 'site' ? null : Number(channel.slice('contest:'.length));
+}
+
+/**
+ * How long an opened stream may take to say `ready`. The server sends it at
+ * once, so a stream still silent this long is held back on its way (a
+ * proxy that buffers responses), and would never deliver an event in time.
+ */
+export const LIVE_READY_MS = 10_000;
+
+/**
+ * The wait before asking again for a stream that was held back: such a
+ * path stays that way, so views poll and the stream is tried rarely.
+ */
+export const LIVE_BUFFERED_RETRY_MS = 120_000;
+
+/** The most contests one stream joins (as the server allows). */
+export const MAX_JOINED_CONTESTS = 4;
+
 export interface LiveConnectionDeps {
   /** Opens the stream: an authenticated fetch of `url`. */
   fetch: (url: string, init: RequestInit) => Promise<Response>;
@@ -84,6 +151,12 @@ export interface LiveConnectionDeps {
    * are not all taken by tabs in the background.
    */
   visibility?: Visibility;
+  /**
+   * Listen to this one contest's own stream (`/contests/{id}/events`)
+   * instead of the tab's: for a broadcast key, which reads one contest and
+   * no site events.
+   */
+  contest?: number;
 }
 
 /** Whether the page is shown, and when that changes. */
@@ -110,14 +183,32 @@ export function documentVisibility(): Visibility {
 /** Hears every change of one topic (`subject` when the event names one). */
 export type TopicListener = (subject: number | undefined) => void;
 
+type Outcome =
+  | { kind: 'reauth' }
+  | { kind: 'failed'; error: unknown; final: boolean; reason: LiveReason };
+
 /**
- * The stream of one contest page, shared by every view of that contest:
- * views subscribe to topics, and the stream runs while any view listens.
+ * A tab's one live stream (`GET /events`), shared by every view of the tab,
+ * as socket.io's namespaces share one socket: views subscribe to a topic on
+ * a channel (the site, or a contest), and the stream runs while any view
+ * listens and the tab is shown. It joins the contests views listen to, and
+ * reconnects, missing nothing, when that set changes.
  */
 export class LiveConnection {
-  private readonly listeners = new Map<string, Set<TopicListener>>();
+  /** Listeners by channel, then topic. */
+  private readonly listeners = new Map<
+    LiveChannel,
+    Map<string, Set<TopicListener>>
+  >();
   private readonly stateListeners = new Set<() => void>();
   private state: LiveState = 'polling';
+  private reason: LiveReason = 'connecting';
+  /** The contests the open stream joined, as its `ready` said. */
+  private joined = new Set<number>();
+  /** The contests the stream that said `ready` had asked for. */
+  private answered: number[] = [];
+  /** The contests the open stream asked for. */
+  private asked: number[] = [];
   private lastEventId: string | null = null;
   private controller: AbortController | null = null;
   /** Whether the current connection reached `ready`. */
@@ -130,24 +221,42 @@ export class LiveConnection {
   private resuming = false;
   /** Whether a connection has failed before, so the next one resumes. */
   private triedBefore = false;
+  /** Whether the stream was refused for good until a view subscribes. */
+  private refused = false;
   private stopWatchingVisibility: (() => void) | null = null;
   private readonly random: () => number;
   private readonly silence: (ms: number, signal: AbortSignal) => Promise<void>;
   private readonly visibility: Visibility;
-  private readonly url: string;
+  private readonly baseUrl: string;
   private readonly deps: LiveConnectionDeps;
 
-  constructor(url: string, deps: LiveConnectionDeps) {
-    this.url = url;
+  /** `baseUrl` is the API's (`.../api/v1`); the stream is its `/events`. */
+  constructor(baseUrl: string, deps: LiveConnectionDeps) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
     this.deps = deps;
     this.random = deps.random ?? Math.random;
     this.silence = deps.silence ?? deps.sleep;
     this.visibility = deps.visibility ?? documentVisibility();
   }
 
-  /** Whether views of this contest hear of changes now. */
+  /** Whether the stream is open (on any channel). */
   getState(): LiveState {
     return this.state;
+  }
+
+  /** Whether `channel`'s views hear of changes now, and why not if not. */
+  getStatus(channel: LiveChannel): LiveStatus {
+    if (this.state === 'live') {
+      const contest = contestOf(channel);
+      if (contest === null || this.joined.has(contest))
+        return { state: 'live' };
+      // Not joined: refused, unless the stream is about to ask for it.
+      return {
+        state: 'polling',
+        reason: this.answered.includes(contest) ? 'refused' : 'connecting',
+      };
+    }
+    return { state: 'polling', reason: this.reason };
   }
 
   /** Hear of state changes; returns the unsubscribe. */
@@ -159,15 +268,24 @@ export class LiveConnection {
   }
 
   /**
-   * Hear every change of `topic`, and every `reset` (read everything
-   * again). The stream runs while anyone listens and the page is shown.
-   * Returns the unsubscribe.
+   * Hear every change of `topic` on `channel`, and every `reset` (read
+   * everything again). The stream runs while anyone listens and the page is
+   * shown. Returns the unsubscribe.
    */
-  subscribe(topic: string, listener: TopicListener): () => void {
-    let set = this.listeners.get(topic);
+  subscribe(
+    channel: LiveChannel,
+    topic: string,
+    listener: TopicListener,
+  ): () => void {
+    let topics = this.listeners.get(channel);
+    if (!topics) {
+      topics = new Map();
+      this.listeners.set(channel, topics);
+    }
+    let set = topics.get(topic);
     if (!set) {
       set = new Set();
-      this.listeners.set(topic, set);
+      topics.set(topic, set);
     }
     set.add(listener);
     if (!this.stopWatchingVisibility) {
@@ -175,62 +293,149 @@ export class LiveConnection {
         this.follow(),
       );
     }
-    this.follow();
+    // A view that subscribes asks again for a stream refused before.
+    this.refused = false;
+    this.followSoon();
     return () => {
-      const current = this.listeners.get(topic);
+      const byTopic = this.listeners.get(channel);
+      const current = byTopic?.get(topic);
       current?.delete(listener);
-      if (current?.size === 0) this.listeners.delete(topic);
+      if (current?.size === 0) byTopic?.delete(topic);
+      if (byTopic?.size === 0) this.listeners.delete(channel);
       if (this.listeners.size === 0) {
         this.stopWatchingVisibility?.();
         this.stopWatchingVisibility = null;
       }
-      this.follow();
+      this.followSoon();
     };
   }
 
-  /** Run the stream while anyone listens and the page is shown. */
-  private follow(): void {
-    const wanted = this.listeners.size > 0 && this.visibility.shown();
-    if (wanted && !this.controller) this.start();
-    if (!wanted && this.controller) this.stop();
+  private followPending = false;
+
+  /**
+   * `follow` once the views mounting or unmounting together are done: a
+   * page that opens a contest's views at once asks for one stream joining
+   * all of them, not one per view.
+   */
+  private followSoon(): void {
+    if (this.followPending) return;
+    this.followPending = true;
+    queueMicrotask(() => {
+      this.followPending = false;
+      this.follow();
+    });
   }
 
-  private start(): void {
+  /** The contests views listen to, as the stream asks for them. */
+  private wantedContests(): number[] {
+    if (this.deps.contest !== undefined) return [this.deps.contest];
+    const contests: number[] = [];
+    for (const channel of this.listeners.keys()) {
+      const contest = contestOf(channel);
+      if (contest !== null) contests.push(contest);
+    }
+    return contests.sort((a, b) => a - b).slice(0, MAX_JOINED_CONTESTS);
+  }
+
+  /**
+   * Run the stream while anyone listens and the page is shown, asking for
+   * the contests views listen to: a change in those reconnects.
+   */
+  private follow(): void {
+    const shown = this.visibility.shown();
+    const wanted = this.listeners.size > 0 && shown && !this.refused;
+    if (!wanted) {
+      if (this.controller) this.stop(shown ? this.reason : 'hidden');
+      else if (!shown) this.setStatus('polling', 'hidden');
+      return;
+    }
+    const contests = this.wantedContests();
+    if (!this.controller) {
+      this.start(contests);
+    } else if (contests.join(',') !== this.asked.join(',')) {
+      // Joining or leaving a contest: the open stream stops, and the next
+      // resumes from the last event heard, so nothing is missed.
+      this.controller.abort();
+      this.controller = null;
+      this.resuming = true;
+      this.start(contests);
+    }
+  }
+
+  private start(contests: number[]): void {
     const controller = new AbortController();
     this.controller = controller;
+    this.asked = contests;
+    if (this.state !== 'live')
+      this.setStatus(
+        'polling',
+        this.reason === 'hidden' ? 'connecting' : this.reason,
+      );
     void this.run(controller.signal);
   }
 
-  private stop(): void {
+  private stop(reason: LiveReason): void {
     this.controller?.abort();
     this.controller = null;
-    this.setState('polling');
+    this.setStatus('polling', reason);
   }
 
-  private setState(state: LiveState): void {
-    if (this.state === state) return;
+  private setStatus(state: LiveState, reason: LiveReason): void {
+    if (this.state === state && (state === 'live' || this.reason === reason)) {
+      return;
+    }
     this.state = state;
+    this.reason = reason;
     this.stateListeners.forEach((listener) => listener());
   }
 
-  private notify(topic: string, subject: number | undefined): void {
-    this.listeners.get(topic)?.forEach((listener) => listener(subject));
+  /** Record the contests joined; a live stream's views hear the change. */
+  private setJoined(contests: number[]): void {
+    const changed =
+      contests.length !== this.joined.size ||
+      contests.some((contest) => !this.joined.has(contest));
+    this.joined = new Set(contests);
+    if (changed && this.state === 'live') {
+      this.stateListeners.forEach((listener) => listener());
+    }
+  }
+
+  private notify(
+    channel: LiveChannel,
+    topic: string,
+    subject: number | undefined,
+  ): void {
+    this.listeners
+      .get(channel)
+      ?.get(topic)
+      ?.forEach((listener) => listener(subject));
   }
 
   private notifyAll(): void {
-    for (const set of this.listeners.values()) {
-      set.forEach((listener) => listener(undefined));
+    for (const topics of this.listeners.values()) {
+      for (const set of topics.values()) {
+        set.forEach((listener) => listener(undefined));
+      }
     }
+  }
+
+  private url(): string {
+    if (this.deps.contest !== undefined) {
+      return `${this.baseUrl}/contests/${this.deps.contest}/events`;
+    }
+    const query = this.asked.length ? `?contests=${this.asked.join(',')}` : '';
+    return `${this.baseUrl}/events${query}`;
   }
 
   /** Connect, and reconnect, until stopped. */
   private async run(signal: AbortSignal): Promise<void> {
     let failures = 0;
     let lastError: unknown = null;
+    let pace = LIVE_RETRY_MS;
     while (!signal.aborted) {
       if (failures > 0) {
         await this.deps.sleep(
-          nextPollDelay(LIVE_RETRY_MS, failures, {
+          nextPollDelay(pace, failures, {
             random: this.random,
             error: lastError,
           }),
@@ -241,25 +446,37 @@ export class LiveConnection {
       this.heardReady = false;
       const outcome = await this.connectOnce(signal);
       if (signal.aborted) return;
-      this.setState('polling');
       // A connection that was serving counts no failure before it.
       if (this.heardReady) failures = 0;
       switch (outcome.kind) {
         case 'reauth':
-          // The token that opened it expired: reconnect with a fresh one,
-          // a moment apart from the pages whose tokens expired with it.
+          // The token that opened it expired, or its server is going
+          // away: reconnect with a fresh one, a moment apart from the pages
+          // whose tokens expired with it.
+          this.setStatus('polling', 'reconnecting');
           failures = 0;
           await this.deps.sleep(Math.round(this.random() * 2_000), signal);
           break;
         case 'failed':
           this.triedBefore = true;
+          this.setStatus(
+            'polling',
+            this.heardReady && outcome.reason === 'down'
+              ? 'reconnecting'
+              : outcome.reason,
+          );
           if (outcome.final) {
             // Refused for good: a view that subscribes later asks again.
+            this.refused = true;
             if (this.controller?.signal === signal) this.controller = null;
             return;
           }
           failures += 1;
           lastError = outcome.error;
+          pace =
+            outcome.reason === 'buffered'
+              ? LIVE_BUFFERED_RETRY_MS
+              : LIVE_RETRY_MS;
           break;
         default:
           outcome satisfies never;
@@ -267,40 +484,42 @@ export class LiveConnection {
     }
   }
 
-  private async connectOnce(
-    signal: AbortSignal,
-  ): Promise<
-    { kind: 'reauth' } | { kind: 'failed'; error: unknown; final: boolean }
-  > {
+  private async connectOnce(signal: AbortSignal): Promise<Outcome> {
     const headers: Record<string, string> = { Accept: 'text/event-stream' };
     if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId;
     // A first stream opened after failed tries is resuming too: its views
     // loaded before them, and polled since.
-    this.resuming = this.lastEventId !== null || this.triedBefore;
+    this.resuming =
+      this.resuming || this.lastEventId !== null || this.triedBefore;
     let response: Response;
     try {
-      response = await this.deps.fetch(this.url, {
+      response = await this.deps.fetch(this.url(), {
         headers,
         signal,
         cache: 'no-store',
       });
     } catch (error) {
-      return { kind: 'failed', error, final: false };
+      return { kind: 'failed', error, final: false, reason: 'down' };
     }
     if (!response.ok || !response.body) {
       const body: unknown = await response.json().catch(() => ({}));
       const error = RequestError.fromResponse(response, body);
       const kind = errorKind(error);
-      // A contest the viewer may not see never gets a stream: poll. Nor
-      // does a page with no session at all (`TOKEN_MISSING`), such as a
-      // spectator's public ranking: asking again would only be refused
-      // again. A session that lapsed (`TOKEN_INVALID`) keeps asking, so the
-      // stream comes back once its viewer signs in again.
+      // A viewer with no session at all (`TOKEN_MISSING`), such as a
+      // spectator's public ranking, never gets a stream: asking again would
+      // only be refused again. A session that lapsed (`TOKEN_INVALID`)
+      // keeps asking, so the stream comes back once its viewer signs in
+      // again.
       const final =
         kind === 'forbidden' ||
         kind === 'notFound' ||
         error.code === 'TOKEN_MISSING';
-      return { kind: 'failed', error, final };
+      const reason: LiveReason = final
+        ? 'refused'
+        : error.code === 'LIVE_UPDATES_OFF'
+          ? 'off'
+          : 'down';
+      return { kind: 'failed', error, final, reason };
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -310,18 +529,24 @@ export class LiveConnection {
         const quiet = new AbortController();
         const abortQuiet = () => quiet.abort();
         signal.addEventListener('abort', abortQuiet);
+        // Until `ready`, a short deadline: a stream held back on its way
+        // never opens, and its views must not wait on it.
+        const waitMs = this.heardReady ? LIVE_IDLE_MS : LIVE_READY_MS;
         const read = await Promise.race([
           reader.read(),
-          this.silence(LIVE_IDLE_MS, quiet.signal).then(
-            () => 'silent' as const,
-          ),
+          this.silence(waitMs, quiet.signal).then(() => 'silent' as const),
         ]).finally(() => {
           quiet.abort();
           signal.removeEventListener('abort', abortQuiet);
         });
         if (read === 'silent') {
           if (signal.aborted) break;
-          return { kind: 'failed', error: null, final: false };
+          return {
+            kind: 'failed',
+            error: null,
+            final: false,
+            reason: this.heardReady ? 'down' : 'buffered',
+          };
         }
         const { value, done } = read;
         if (done) break;
@@ -334,32 +559,32 @@ export class LiveConnection {
         }
       }
     } catch (error) {
-      return { kind: 'failed', error, final: false };
+      return { kind: 'failed', error, final: false, reason: 'down' };
     } finally {
       reader.cancel().catch(() => {});
     }
     // The connection dropped (a proxy, the network): reconnect, replaying
     // what was missed.
-    return { kind: 'failed', error: null, final: false };
+    return { kind: 'failed', error: null, final: false, reason: 'down' };
   }
 
   /** Act on one event; returns how the stream ended, if it did. */
-  private handle(
-    frame: LiveFrame,
-  ):
-    | { kind: 'reauth' }
-    | { kind: 'failed'; error: unknown; final: boolean }
-    | null {
+  private handle(frame: LiveFrame): Outcome | null {
     switch (frame.event) {
       case 'ready': {
         if (frame.id) this.lastEventId = frame.id;
         this.heardReady = true;
-        this.setState('live');
+        const ready = parseJson(frame.data);
+        const contests = Array.isArray(ready?.contests)
+          ? ready.contests.filter((c): c is number => typeof c === 'number')
+          : [];
+        this.answered = this.asked;
+        this.setJoined(contests);
+        this.setStatus('live', 'connecting');
         // A first stream opens as its views load: they have what it would
         // tell them, and the slow poll catches the moment in between.
-        if (this.resuming && parseJson(frame.data)?.reset === true) {
-          this.notifyAll();
-        }
+        if (this.resuming && ready?.reset === true) this.notifyAll();
+        this.resuming = false;
         return null;
       }
       case 'change': {
@@ -368,7 +593,11 @@ export class LiveConnection {
         if (typeof change?.topic === 'string') {
           const subject =
             typeof change.subject === 'number' ? change.subject : undefined;
-          this.notify(change.topic, subject);
+          const channel =
+            typeof change.contest === 'number'
+              ? contestChannel(change.contest)
+              : SITE_CHANNEL;
+          if (channel) this.notify(channel, change.topic, subject);
         }
         return null;
       }
@@ -388,6 +617,7 @@ export class LiveConnection {
             LIVE_OFF_RETRY_MS,
           ),
           final: false,
+          reason: 'off',
         };
       default:
         return null;

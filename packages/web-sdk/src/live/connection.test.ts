@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { LiveConnection, parseFrames } from './connection.ts';
+import {
+  LIVE_BUFFERED_RETRY_MS,
+  LiveConnection,
+  parseFrames,
+} from './connection.ts';
 import { livePace } from './pace.ts';
-import { throttled } from './use-live.ts';
+import { LIVE_SPREAD_MS, liveQueryPace, throttled } from './use-live.ts';
 
 test('frames split on blank lines, keep the rest, and drop heartbeats', () => {
   const { frames, rest } = parseFrames(
@@ -65,7 +69,7 @@ function harness() {
   let breakSilence: (() => void) | null = null;
   let shown = true;
   const visibilityListeners = new Set<() => void>();
-  const connection = new LiveConnection('http://x/api/v1/contests/4/events', {
+  const connection = new LiveConnection('http://x/api/v1/', {
     fetch: async (url, init) => {
       opened.push({ url, init });
       const next = answers.shift();
@@ -112,20 +116,22 @@ test('a stream goes live on ready, tells each topic its own changes, and every t
   const stream = streamResponse();
   h.answers.push(() => stream.response);
   const heard: string[] = [];
-  const offA = h.connection.subscribe('clarifications', (s) =>
+  const offA = h.connection.subscribe('contest:4', 'clarifications', (s) =>
     heard.push(`clar:${s}`),
   );
-  h.connection.subscribe('submission', (s) => heard.push(`sub:${s}`));
+  h.connection.subscribe('contest:4', 'submission', (s) =>
+    heard.push(`sub:${s}`),
+  );
   await settle();
   assert.equal(h.connection.getState(), 'polling');
 
-  stream.send('ready', { reset: false });
+  stream.send('ready', { reset: false, contests: [4] });
   await settle();
   assert.equal(h.connection.getState(), 'live');
   assert.deepEqual(heard, []);
 
-  stream.send('change', { topic: 'submission', subject: 9 }, '1-0');
-  stream.send('change', { topic: 'clarifications' }, '2-0');
+  stream.send('change', { topic: 'submission', contest: 4, subject: 9 }, '1-0');
+  stream.send('change', { topic: 'clarifications', contest: 4 }, '2-0');
   stream.send('reset', {});
   await settle();
   assert.deepEqual(heard, [
@@ -149,10 +155,10 @@ test('a dropped stream polls, then reconnects with the last id it heard', async 
   );
   const states: string[] = [];
   h.connection.onState(() => states.push(h.connection.getState()));
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
-  first.send('ready', { reset: true });
-  first.send('change', { topic: 'contest' }, '7-1');
+  first.send('ready', { reset: true, contests: [4] });
+  first.send('change', { topic: 'contest', contest: 4 }, '7-1');
   await settle();
   first.end();
   await settle();
@@ -173,7 +179,7 @@ test('a page whose stream is off waits as long as the server asks', async () => 
         headers: { 'retry-after': '600' },
       }),
   );
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
   assert.equal(h.connection.getState(), 'polling');
   assert.deepEqual(h.sleeps, [600_000]);
@@ -184,7 +190,7 @@ test('a contest the viewer may not see is never asked for again', async () => {
   h.answers.push(
     () => new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 }),
   );
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
   assert.deepEqual(h.sleeps, []);
   assert.equal(h.opened.length, 1);
@@ -196,7 +202,7 @@ test('a viewer who is not signed in is never asked for again', async () => {
     () =>
       new Response(JSON.stringify({ code: 'TOKEN_MISSING' }), { status: 401 }),
   );
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
   assert.deepEqual(h.sleeps, []);
   assert.equal(h.opened.length, 1);
@@ -206,9 +212,9 @@ test('an expired token reconnects at once, without backing off', async () => {
   const h = harness();
   const first = streamResponse();
   h.answers.push(() => first.response);
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
-  first.send('ready', { reset: false });
+  first.send('ready', { reset: false, contests: [4] });
   first.send('reauth', {});
   await settle();
   assert.deepEqual(h.sleeps, [0]);
@@ -218,11 +224,12 @@ test('the last listener stops the stream', async () => {
   const h = harness();
   const stream = streamResponse();
   h.answers.push(() => stream.response);
-  const off = h.connection.subscribe('contest', () => {});
+  const off = h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
-  stream.send('ready', { reset: false });
+  stream.send('ready', { reset: false, contests: [4] });
   await settle();
   off();
+  await settle();
   assert.equal(h.connection.getState(), 'polling');
   assert.equal(h.opened[0]?.init.signal?.aborted, true);
 });
@@ -284,9 +291,9 @@ test('a stream silent past its heartbeats is counted dead and asked for again', 
   const h = harness();
   const first = streamResponse();
   h.answers.push(() => first.response);
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
-  first.send('ready', { reset: false }, '3-0');
+  first.send('ready', { reset: false, contests: [4] }, '3-0');
   await settle();
   assert.equal(h.connection.getState(), 'live');
   h.silent();
@@ -305,9 +312,9 @@ test('a hidden page holds no stream, and asks again once shown', async () => {
   const h = harness();
   const first = streamResponse();
   h.answers.push(() => first.response);
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
-  first.send('ready', { reset: false }, '5-0');
+  first.send('ready', { reset: false, contests: [4] }, '5-0');
   await settle();
   h.show(false);
   assert.equal(h.connection.getState(), 'polling');
@@ -322,7 +329,7 @@ test('a hidden page holds no stream, and asks again once shown', async () => {
 test('a page hidden when it subscribes opens nothing until shown', async () => {
   const h = harness();
   h.show(false);
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
   assert.equal(h.opened.length, 0);
   h.show(true);
@@ -339,16 +346,16 @@ test('a first stream does not make views read again what they just loaded, a res
     () => second.response,
   );
   const heard: (number | undefined)[] = [];
-  h.connection.subscribe('contest', (s) => heard.push(s));
+  h.connection.subscribe('contest:4', 'contest', (s) => heard.push(s));
   await settle();
-  first.send('ready', { reset: true }, '1-0');
+  first.send('ready', { reset: true, contests: [4] }, '1-0');
   await settle();
   assert.deepEqual(heard, []);
   first.end();
   await settle();
   h.wake();
   await settle();
-  second.send('ready', { reset: true }, '9-0');
+  second.send('ready', { reset: true, contests: [4] }, '9-0');
   await settle();
   assert.deepEqual(heard, [undefined]);
 });
@@ -365,11 +372,11 @@ test('a first stream that opens after failed tries makes views read again what t
     () => stream.response,
   );
   const heard: (number | undefined)[] = [];
-  h.connection.subscribe('contest', (s) => heard.push(s));
+  h.connection.subscribe('contest:4', 'contest', (s) => heard.push(s));
   await settle();
   h.wake();
   await settle();
-  stream.send('ready', { reset: true }, '3-0');
+  stream.send('ready', { reset: true, contests: [4] }, '3-0');
   await settle();
   assert.equal(h.connection.getState(), 'live');
   assert.deepEqual(heard, [undefined]);
@@ -380,10 +387,196 @@ test('a stream refused for good is asked for again when a view subscribes later'
   h.answers.push(
     () => new Response(JSON.stringify({ code: 'NOT_FOUND' }), { status: 404 }),
   );
-  h.connection.subscribe('contest', () => {});
+  h.connection.subscribe('contest:4', 'contest', () => {});
   await settle();
   assert.equal(h.opened.length, 1);
-  h.connection.subscribe('clarifications', () => {});
+  h.connection.subscribe('contest:4', 'clarifications', () => {});
   await settle();
   assert.equal(h.opened.length, 2);
+});
+
+test('a tab holds one stream for the site and its contests, and routes each change to its channel', async () => {
+  const h = harness();
+  const stream = streamResponse();
+  h.answers.push(() => stream.response);
+  const heard: string[] = [];
+  h.connection.subscribe('site', 'submission', (s) => heard.push(`site:${s}`));
+  h.connection.subscribe('contest:4', 'submission', (s) =>
+    heard.push(`c4:${s}`),
+  );
+  await settle();
+  assert.equal(h.opened.length, 1);
+  assert.equal(h.opened[0]?.url, 'http://x/api/v1/events?contests=4');
+  stream.send('ready', { reset: false, contests: [4] }, '1-0');
+  await settle();
+  assert.deepEqual(h.connection.getStatus('site'), { state: 'live' });
+  assert.deepEqual(h.connection.getStatus('contest:4'), { state: 'live' });
+  stream.send('change', { topic: 'submission', subject: 1 }, '2-0');
+  stream.send('change', { topic: 'submission', contest: 4, subject: 2 }, '3-0');
+  stream.send('change', { topic: 'submission', contest: 5, subject: 3 }, '4-0');
+  await settle();
+  assert.deepEqual(heard, ['site:1', 'c4:2']);
+});
+
+test('joining another contest reconnects from the last event heard, without a failure', async () => {
+  const h = harness();
+  const first = streamResponse();
+  const second = streamResponse();
+  h.answers.push(
+    () => first.response,
+    () => second.response,
+  );
+  h.connection.subscribe('site', 'dlq', () => {});
+  await settle();
+  assert.equal(h.opened[0]?.url, 'http://x/api/v1/events');
+  first.send('ready', { reset: false }, '6-0');
+  await settle();
+  const heard: (number | undefined)[] = [];
+  h.connection.subscribe('contest:7', 'contest', (s) => heard.push(s));
+  // Not joined yet: its views poll while the stream asks for it.
+  assert.equal(h.connection.getStatus('contest:7').state, 'polling');
+  await settle();
+  assert.equal(h.opened[0]?.init.signal?.aborted, true);
+  assert.equal(h.opened[1]?.url, 'http://x/api/v1/events?contests=7');
+  const headers = h.opened[1]?.init.headers as Record<string, string>;
+  assert.equal(headers['Last-Event-ID'], '6-0');
+  assert.deepEqual(h.sleeps, []);
+  second.send('ready', { reset: false, contests: [7] }, '6-0');
+  await settle();
+  assert.deepEqual(h.connection.getStatus('contest:7'), { state: 'live' });
+  // Resumed with nothing lost: no view reads everything again.
+  assert.deepEqual(heard, []);
+});
+
+test('a contest the stream did not join is refused while the site stays live', async () => {
+  const h = harness();
+  const stream = streamResponse();
+  h.answers.push(() => stream.response);
+  h.connection.subscribe('contest:9', 'contest', () => {});
+  await settle();
+  stream.send('ready', { reset: false, contests: [] });
+  await settle();
+  assert.deepEqual(h.connection.getStatus('site'), { state: 'live' });
+  assert.deepEqual(h.connection.getStatus('contest:9'), {
+    state: 'polling',
+    reason: 'refused',
+  });
+});
+
+test('a stream held back past its ready deadline counts as buffered and is asked for rarely', async () => {
+  const h = harness();
+  const stream = streamResponse();
+  h.answers.push(() => stream.response);
+  h.connection.subscribe('site', 'dlq', () => {});
+  await settle();
+  // Opened, but nothing arrives: a proxy holds the response back.
+  h.silent();
+  await settle();
+  assert.deepEqual(h.connection.getStatus('site'), {
+    state: 'polling',
+    reason: 'buffered',
+  });
+  assert.deepEqual(h.sleeps, [LIVE_BUFFERED_RETRY_MS]);
+});
+
+test('each state says why views poll', async () => {
+  const h = harness();
+  assert.deepEqual(h.connection.getStatus('site'), {
+    state: 'polling',
+    reason: 'connecting',
+  });
+  h.answers.push(
+    () =>
+      new Response(JSON.stringify({ code: 'LIVE_UPDATES_OFF' }), {
+        status: 503,
+        headers: { 'retry-after': '600' },
+      }),
+  );
+  h.connection.subscribe('site', 'dlq', () => {});
+  await settle();
+  assert.equal(h.connection.getStatus('site').reason, 'off');
+  h.show(false);
+  assert.equal(h.connection.getStatus('site').reason, 'hidden');
+});
+
+test('after a server restart, a reset reaches every seat spread over the window, never at once', async () => {
+  // 200 seats, each with its own stream and a view throttled as views are.
+  const waits: number[] = [];
+  let seed = 1;
+  const random = () => {
+    // A fixed sequence, so the test is deterministic.
+    seed = (seed * 48271) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let seat = 0; seat < 200; seat += 1) {
+    const h = harness();
+    const stream = streamResponse();
+    h.answers.push(() => stream.response);
+    const view = throttled(
+      () => {},
+      {},
+      {
+        random,
+        now: () => 0,
+        wait: async (ms) => {
+          waits.push(ms);
+        },
+        visible: async () => {},
+      },
+    );
+    h.connection.subscribe('contest:4', 'plugin-a.board', view.call);
+    await settle();
+    stream.send('ready', { reset: false, contests: [4] }, '1-0');
+    stream.send('reset', {});
+    await settle();
+  }
+  assert.equal(waits.length, 200);
+  // Spread across the whole window: no tenth of it holds more than a fifth.
+  const buckets = new Array<number>(10).fill(0);
+  for (const wait of waits) {
+    assert.ok(wait >= 0 && wait <= LIVE_SPREAD_MS);
+    buckets[Math.min(9, Math.floor((wait / LIVE_SPREAD_MS) * 10))] += 1;
+  }
+  assert.ok(Math.max(...buckets) <= 40, `${buckets}`);
+});
+
+test('a live query polls slowly while live, at its pace otherwise, and a poll-only one always at its pace', () => {
+  assert.equal(liveQueryPace(5_000, undefined, true), 50_000);
+  assert.equal(liveQueryPace(5_000, undefined, false), 5_000);
+  assert.equal(liveQueryPace(5_000, undefined, null), 5_000);
+  assert.equal(
+    liveQueryPace((n: number | undefined) => (n ? 1_000 : false), 1, true),
+    10_000,
+  );
+  assert.equal(
+    liveQueryPace(() => false, undefined, true),
+    false,
+  );
+  assert.equal(
+    liveQueryPace(5_000, undefined, true, () => 7_000),
+    7_000,
+  );
+});
+
+test("a broadcast key's stream listens to its one contest's own route", async () => {
+  const opened: string[] = [];
+  const stream = streamResponse();
+  const connection = new LiveConnection('http://x/api/v1', {
+    contest: 3,
+    fetch: async (url) => {
+      opened.push(url);
+      return stream.response;
+    },
+    sleep: () => new Promise<void>(() => {}),
+    visibility: { shown: () => true, onChange: () => () => {} },
+  });
+  const heard: string[] = [];
+  connection.subscribe('contest:3', 'plugin-a.show', () => heard.push('show'));
+  await settle();
+  assert.deepEqual(opened, ['http://x/api/v1/contests/3/events']);
+  stream.send('ready', { reset: false, contests: [3] });
+  stream.send('change', { topic: 'plugin-a.show', contest: 3 }, '1-0');
+  await settle();
+  assert.deepEqual(heard, ['show']);
+  assert.equal(connection.getState(), 'live');
 });

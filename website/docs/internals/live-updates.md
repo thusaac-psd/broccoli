@@ -99,7 +99,10 @@ few events per burst.
 - On `GET /contests/{id}/events`, a contest the viewer may not read answers
   404, and the page does not ask again while it stays shown.
 
-The page counts a stream silent for 45 seconds as dead and asks again. A tab
+The page counts a stream that has not said `ready` within 10 seconds as held
+back by a proxy that buffers it (`buffered`): its views poll at their usual
+pace, and it asks again only every two minutes or so. Once open, it counts a
+stream silent for 45 seconds as dead and asks again. A tab
 in the background holds no stream: it closes it when hidden and reconnects,
 replaying what it missed, when shown again. So a shown tab holds one
 connection, and a contestant with many tabs open holds one or two in all,
@@ -122,3 +125,13 @@ every 5 seconds. While off, nothing is published, the stream route answers
 `503 LIVE_UPDATES_OFF` with `Retry-After: 600`, and pages poll at their usual
 paces. Turning it off ends every open stream on the server that took the
 change at once, and on the others within about 10 seconds.
+
+## The client
+
+`@broccoli/web-sdk/live` holds the tab's one `LiveConnection`. Views read
+through `useLiveQuery`, which pairs a TanStack query with the topics that
+change it, and a guard (`eslint-rules/no-direct-poll.test.ts`) keeps any view
+from setting `refetchInterval` or calling `pollInterval` itself. Views that
+mount together are joined in one reconnect. Each channel reports its state
+(`useLiveStatus`): live, or polling because it is connecting, reconnecting,
+down, buffered, off, refused or hidden. `LiveIndicator` shows it.

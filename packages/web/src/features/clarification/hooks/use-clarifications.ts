@@ -7,7 +7,7 @@ import {
 } from '@broccoli/web-sdk/hooks';
 import type { I18nContextValue } from '@broccoli/web-sdk/i18n';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { livePace, useLiveRefresh } from '@broccoli/web-sdk/live';
+import { contestChannel, livePace, useLiveTopic } from '@broccoli/web-sdk/live';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
@@ -74,11 +74,12 @@ export function useClarifications(
   pace: number | false,
 ) {
   const apiClient = useApiClient();
+  const queryClient = useQueryClient();
   const queryKey = ['contest-clarifications', contestId];
-  const live = useLiveRefresh(
-    enabled && pace !== false ? contestId : null,
+  const live = useLiveTopic(
+    enabled && pace !== false ? contestChannel(contestId) : null,
     'clarifications',
-    queryKey,
+    () => void queryClient.invalidateQueries({ queryKey }),
     { minDelayMs: PUBLIC_THREADS_TURNOVER_MS },
   );
   const shown = livePace(live, pace);
