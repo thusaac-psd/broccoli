@@ -1,0 +1,296 @@
+import {
+  expect,
+  mockApi,
+  type MockRoute,
+  type Page,
+  test,
+} from '../../../../packages/web/e2e/api';
+import { board, FEED, servePictures, SHOW, show } from './data';
+
+// Venue screens: a screen with no key shows a code, picks up its own key
+// once it is paired and shows its name, then what its group shows; and the
+// Screens page pairs a screen by its code and forgets one, revoking its key.
+
+const KEY = 'bk_venue_screen';
+const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
+const HELLO = '/p/studio/api/plugins/studio/venue/hello';
+const VENUE = SHOW.replace(/\/show$/, '/venue');
+const CODE = '7K3-M9Q';
+
+/** The studio's side of one screen. */
+class FakeScreen {
+  paired = false;
+  /** Its key went out with an answer already. */
+  given = false;
+  asked = 0;
+  hello() {
+    this.asked += 1;
+    if (!this.paired) {
+      return {
+        token: 'screen-secret',
+        id: 4,
+        name: null,
+        code: CODE,
+        showing: null,
+        key: null,
+        identify_ms: 0,
+        contest_title: 'Finals',
+      };
+    }
+    const key = this.given ? null : KEY;
+    this.given = true;
+    return {
+      token: 'screen-secret',
+      id: 4,
+      name: 'Left projector',
+      code: null,
+      showing: { kind: 'shot', shot: { scene: 'board', params: {} } },
+      key,
+      identify_ms: key ? 10_000 : 0,
+      contest_title: 'Finals',
+    };
+  }
+}
+
+async function openScreen(page: Page, screen: FakeScreen, locale = 'en') {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.addInitScript((lang) => {
+    if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+  }, locale);
+  const routes: MockRoute[] = [
+    ['POST', at(HELLO), () => screen.hello()],
+    ['GET', at(SHOW), () => show('board')],
+    ['GET', at(`${FEED}/board`), () => board(false)],
+  ];
+  await mockApi(page, 'guest', { plugins: ['studio'], pluginRoutes: routes });
+  await servePictures(page, KEY);
+  const keyed: string[] = [];
+  const leaked: string[] = [];
+  page.on('request', (request) => {
+    const url = request.url();
+    if (url.includes(KEY) || url.includes('screen-secret')) leaked.push(url);
+    if (request.headers()['x-broadcast-key'] === KEY) keyed.push(url);
+  });
+  await page.goto('/screen/contests/1/venue');
+  return { keyed, leaked };
+}
+
+test.describe('venue screen', () => {
+  test('shows a code, then its name and its group’s item once paired', async ({
+    page,
+  }) => {
+    const screen = new FakeScreen();
+    const { keyed, leaked } = await openScreen(page, screen);
+    await expect(page.getByTestId('venue-code')).toHaveText(CODE);
+    // Nothing is read with a key while it waits.
+    expect(keyed).toEqual([]);
+
+    screen.paired = true;
+    await page.clock.runFor(4_000);
+    await expect(page.getByTestId('venue-name')).toHaveText('Left projector');
+    await expect(page.locator('.bc-screen')).toBeVisible();
+    await expect.poll(() => keyed.length).toBeGreaterThan(0);
+    expect(
+      await page.evaluate(() => localStorage.getItem('broccoli-venue-key-1')),
+    ).toBe(KEY);
+    // The name goes after its few seconds; the key stays, given once.
+    await page.clock.runFor(16_000);
+    await expect(page.getByTestId('venue-name')).toHaveCount(0);
+    await expect(page.locator('.bc-screen')).toBeVisible();
+    // The key and the secret never ride in an address.
+    expect(leaked).toEqual([]);
+  });
+
+  test('a forgotten screen drops its key and shows a new code', async ({
+    page,
+  }) => {
+    const screen = new FakeScreen();
+    screen.paired = true;
+    await openScreen(page, screen);
+    await expect(page.locator('.bc-screen')).toBeVisible();
+    screen.paired = false;
+    await page.clock.runFor(15_000);
+    await expect(page.getByTestId('venue-code')).toHaveText(CODE);
+    expect(
+      await page.evaluate(() => localStorage.getItem('broccoli-venue-key-1')),
+    ).toBeNull();
+  });
+});
+
+/** The venue as the mocked studio keeps it. */
+class FakeVenue {
+  revoked: number[] = [];
+  forgotten: number[] = [];
+  paired = 0;
+  read() {
+    const seen = Date.parse('2026-06-01T09:59:58Z');
+    return {
+      version: 1,
+      plan: {
+        groups: [
+          { id: 'hall', name: '', item: { kind: 'program' } },
+          { id: 'lobby', name: '', item: { kind: 'program' } },
+          { id: 'teams', name: '', item: { kind: 'program' } },
+        ],
+      },
+      screens: [
+        {
+          id: 1,
+          name: 'Left projector',
+          group: 'hall',
+          item: null,
+          code: null,
+          paired_at_ms: seen - 60_000,
+          seen_at_ms: seen,
+          report: {
+            width: 1920,
+            height: 1080,
+            live: true,
+            showing: 'board',
+            fault: null,
+          },
+          agent:
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+          key_id: 21,
+          key_waiting: false,
+        },
+        {
+          id: 2,
+          name: 'Lobby TV',
+          group: 'lobby',
+          item: { kind: 'shot', shot: { scene: 'hold', params: {} } },
+          code: null,
+          paired_at_ms: seen - 60_000,
+          seen_at_ms: seen - 120_000,
+          report: {
+            width: 3840,
+            height: 2160,
+            live: false,
+            showing: 'hold',
+            fault: null,
+          },
+          agent: 'Mozilla/5.0 (Windows NT 10.0) Chrome/131.0',
+          key_id: 22,
+          key_waiting: false,
+        },
+        {
+          id: 3,
+          name: null,
+          group: null,
+          item: null,
+          code: CODE,
+          paired_at_ms: null,
+          seen_at_ms: seen,
+          report: {
+            width: 1280,
+            height: 800,
+            live: false,
+            showing: 'code',
+            fault: null,
+          },
+          agent: 'Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0',
+          key_id: null,
+          key_waiting: false,
+        },
+      ],
+    };
+  }
+}
+
+async function openPage(page: Page, venue: FakeVenue, locale = 'en') {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.addInitScript((lang) => {
+    if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+  }, locale);
+  const routes: MockRoute[] = [
+    ['GET', at(VENUE), () => venue.read()],
+    [
+      'POST',
+      at(`${VENUE}/pair`),
+      () => {
+        venue.paired += 1;
+        return { id: 3 };
+      },
+    ],
+    [
+      'DELETE',
+      /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/venue\/screens\/\d+$/,
+      (url) => {
+        venue.forgotten.push(Number(url.pathname.split('/').pop()));
+        return { key_id: 22 };
+      },
+    ],
+    [
+      'POST',
+      /^\/contests\/1\/broadcast-keys$/,
+      () => ({ key: KEY, broadcast_key: { id: 30, label: 'screen' } }),
+    ],
+    [
+      'POST',
+      /^\/contests\/1\/broadcast-keys\/\d+\/revoke$/,
+      (url) => {
+        venue.revoked.push(Number(url.pathname.split('/').at(-2)));
+        return {};
+      },
+    ],
+    ['GET', /^\/contests\/1\/broadcast-keys$/, () => ({ keys: [] })],
+    ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources: [] })],
+    [
+      'GET',
+      at(SHOW.replace(/\/show$/, '/slates')),
+      () => ({ slates: [], max: 50 }),
+    ],
+  ];
+  await mockApi(page, 'admin', { plugins: ['studio'], pluginRoutes: routes });
+  await page.goto('/contests/1/studio/screens');
+  await expect(page.getByTestId('venue-screens')).toBeVisible();
+}
+
+test.describe('screens page', () => {
+  test('pairs a screen by its code and forgets one, revoking its key', async ({
+    page,
+  }) => {
+    const venue = new FakeVenue();
+    await openPage(page, venue);
+    await expect(page.getByTestId('venue-standing').first()).toHaveText('Live');
+    await expect(page.getByTestId('venue-standing').nth(1)).toHaveText(
+      'Silent',
+    );
+
+    await page.getByLabel('Code').fill('7k3 m9q');
+    await expect(page.getByTestId('venue-match')).toContainText(
+      'Firefox 133, Linux, 1280×800',
+    );
+    await page.getByLabel('Name').fill('Right projector');
+    await page.getByRole('button', { name: 'Pair', exact: true }).click();
+    await expect(page.getByText('Right projector is paired')).toBeVisible();
+    expect(venue.paired).toBe(1);
+
+    await page.getByRole('button', { name: 'Actions for Lobby TV' }).click();
+    await page.getByRole('menuitem', { name: 'Forget' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Forget' })
+      .click();
+    await expect.poll(() => venue.revoked).toContain(22);
+    expect(venue.forgotten).toEqual([2]);
+  });
+
+  test('looks right in English and Chinese', async ({ page }, info) => {
+    test.skip(info.project.name !== 'desktop');
+    for (const locale of ['en', 'zh-CN']) {
+      const venue = new FakeVenue();
+      await openPage(page, venue, locale);
+      await page.getByRole('switch').click();
+      await page.screenshot({
+        path: `test-results/venue-screens-${locale}.png`,
+      });
+      const screen = new FakeScreen();
+      await openScreen(page, screen, locale);
+      await expect(page.getByTestId('venue-code')).toBeVisible();
+      await page.screenshot({
+        path: `test-results/venue-pairing-${locale}.png`,
+      });
+    }
+  });
+});

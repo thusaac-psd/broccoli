@@ -302,3 +302,92 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let res = app.post_without_token(&new_report, &feeds).await;
     assert_eq!(res.status, 200, "{}", res.text);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_display_key_reads_webcams_only_until_staff_let_screens_on_after_the_end() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("display_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest SET start_time = now() - interval '1 hour', \
+               end_time = now() + interval '1 hour' WHERE id = {contest}"
+        ))
+        .await
+        .unwrap();
+    let display = make_key(&app, &admin, contest, "display").await;
+    let overlay = make_key(&app, &admin, contest, "overlay").await;
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let res = with_key(&app, &studio(contest, "relay/config"), &relay_key).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let auth = res.body["auth_path"].as_str().unwrap().to_string();
+    let cam = format!("c{contest}/u7/cam");
+    let cam_thumb = format!("c{contest}/u7/cam-thumb");
+    let screen = format!("c{contest}/u7/screen");
+    let token_route = studio(contest, "feeds/token");
+
+    // Reads `path` with a token `key` is given now.
+    let reads = |key: String, path: String| {
+        let (app, auth, token_route) = (&app, &auth, &token_route);
+        async move {
+            let res = with_key(app, token_route, &key).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            let token = res.body["token"].as_str().unwrap().to_string();
+            let screens = res.body["screens"].as_bool().unwrap();
+            let res = app
+                .post_without_token(auth, &ask("read", &path, &token))
+                .await;
+            (screens, res.status == 200)
+        }
+    };
+
+    // While the contest runs, a display key reads webcams only, even with
+    // screens let on air while results are hidden; an overlay key reads
+    // both.
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds/screens-while-held"),
+            &json!({ "on": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(reads(display.clone(), cam.clone()).await, (false, true));
+    assert_eq!(
+        reads(display.clone(), cam_thumb.clone()).await,
+        (false, true)
+    );
+    assert_eq!(reads(display.clone(), screen.clone()).await, (false, false));
+    assert_eq!(reads(overlay.clone(), screen.clone()).await, (true, true));
+
+    // Ended, with results still hidden: webcams only, until staff let
+    // screens on air.
+    app.db
+        .execute_unprepared(&format!(
+            "UPDATE contest SET end_time = now() - interval '1 minute' WHERE id = {contest}"
+        ))
+        .await
+        .unwrap();
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds/screens-while-held"),
+            &json!({ "on": false }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(reads(display.clone(), screen.clone()).await, (false, false));
+    let res = app
+        .put_with_token(
+            &studio(contest, "feeds/screens-while-held"),
+            &json!({ "on": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(reads(display.clone(), screen.clone()).await, (true, true));
+}

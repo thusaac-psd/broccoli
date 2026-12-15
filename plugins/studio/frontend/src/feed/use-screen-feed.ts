@@ -140,8 +140,18 @@ export function useScreenFeed(
   {
     withPictures = true,
     withCrib = false,
-  }: { withPictures?: boolean; withCrib?: boolean } = {},
+    onVenue,
+  }: {
+    withPictures?: boolean;
+    withCrib?: boolean;
+    /** Called when the venue's screens or groups change: a venue screen
+        listens on the same stream to learn what to show. */
+    onVenue?: () => void;
+  } = {},
 ): ScreenFeed {
+  const venueHeard = useRef(onVenue);
+  venueHeard.current = onVenue;
+  const withVenue = onVenue !== undefined;
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   const [feed, setFeed] = useState<
@@ -360,6 +370,13 @@ export function useScreenFeed(
       ...(withCrib
         ? [connection.subscribe(channel, 'studio.crib', () => heard('crib'))]
         : []),
+      ...(withVenue
+        ? [
+            connection.subscribe(channel, 'studio.venue', () =>
+              venueHeard.current?.(),
+            ),
+          ]
+        : []),
       ...(contestType
         ? [
             connection.subscribe(channel, `${contestType}.board`, () => {
@@ -397,7 +414,7 @@ export function useScreenFeed(
       stops.forEach((stop) => stop());
       Object.values(readers).forEach((reader) => reader.stop());
     };
-  }, [base, contestId, contestType, keyedFetch, withCrib]);
+  }, [base, contestId, contestType, keyedFetch, withCrib, withVenue]);
 
   const read = useCallback(
     async (team: number): Promise<RunFeed> => {

@@ -20,9 +20,10 @@ interface Beat {
    * What sort of screen it is: `overlay` for one that draws the show, which
    * the studio holds to Program; `check` for a check card, which never
    * draws it and so is never counted as an overlay; `mc` for the MC's
-   * page; `dock` for the dock in OBS, which says how the stream stands.
+   * page; `dock` for the dock in OBS, which says how the stream stands;
+   * `venue` for a screen in the hall or on a team's machine.
    */
-  kind: 'overlay' | 'check' | 'mc' | 'dock';
+  kind: 'overlay' | 'check' | 'mc' | 'dock' | 'venue';
   /** What it draws now. */
   showing: string;
   showVersion: number | null;
@@ -31,6 +32,9 @@ interface Beat {
   /** For the dock: whether OBS is sending the stream, or null when it
       cannot tell. Operations is alerted when it stays off in a contest. */
   streaming?: boolean | null;
+  /** Whether Operations watches it as it watches an overlay: alerted
+      once it goes silent in a contest. */
+  watched?: boolean;
   /** Whether it does part of its work only: for an overlay, that it
       cannot reach the team feeds. Operations is alerted once it lasts. */
   degraded?: boolean;
@@ -63,6 +67,7 @@ export function useHeartbeat(beat: Beat) {
           release: RELEASE,
           streaming: now.streaming ?? undefined,
           degraded: now.degraded ?? false,
+          watched: now.watched ?? false,
         };
         try {
           await apiFetch(`${base}/contests/${contestId}/broadcast/heartbeat`, {

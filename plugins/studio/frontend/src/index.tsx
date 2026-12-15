@@ -6,3 +6,5 @@ export { ProgramScreen } from './ProgramScreen.tsx';
 export { BroadcastSetup } from './setup/BroadcastSetup.tsx';
 export { RecordingNotice } from './setup/RecordingNotice.tsx';
 export { SlateEditor } from './slate/editor/SlateEditor.tsx';
+export { VenueScreen } from './venue/VenueScreen.tsx';
+export { VenueScreens } from './venue/VenueScreens.tsx';

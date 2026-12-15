@@ -241,6 +241,47 @@ const STATEMENTS: &[&str] = &[
         changed_by  TEXT        NOT NULL
     )
     "#,
+    // Each contest's venue groups and what each shows. A save names the
+    // version it read.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_venue (
+        contest_id  INTEGER     PRIMARY KEY,
+        version     BIGINT      NOT NULL,
+        body        JSONB       NOT NULL,
+        changed_at  TIMESTAMPTZ NOT NULL,
+        changed_by  TEXT        NOT NULL
+    )
+    "#,
+    // The venue screens: one row per browser, made when it first asks to
+    // pair. `token_hash` is the hash of the screen's own secret, which its
+    // browser keeps; `code` is what it shows until it is paired; `name` is
+    // set once it is. `key_pending` is the broadcast key made for it, kept
+    // only until the screen picks it up or `key_pending_until` passes.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_venue_screen (
+        id                BIGSERIAL   PRIMARY KEY,
+        contest_id        INTEGER     NOT NULL,
+        token_hash        TEXT        NOT NULL UNIQUE,
+        code              TEXT,
+        code_expires_at   TIMESTAMPTZ,
+        name              TEXT,
+        group_id          TEXT,
+        item              JSONB,
+        created_at        TIMESTAMPTZ NOT NULL,
+        paired_at         TIMESTAMPTZ,
+        seen_at           TIMESTAMPTZ NOT NULL,
+        report            JSONB,
+        agent             TEXT,
+        key_id            INTEGER,
+        key_pending       TEXT,
+        key_pending_until TIMESTAMPTZ,
+        identify_until    TIMESTAMPTZ
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_venue_screen_contest
+        ON studio_venue_screen (contest_id)
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

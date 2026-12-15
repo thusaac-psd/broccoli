@@ -1310,3 +1310,73 @@
   --bc-paper-2: #b4bac4;
   color: var(--bc-paper);
 }
+
+/* A venue screen: the frame fitted to the display, on the dark ground,
+   with no cursor over the hall. */
+.bc-venue {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #0b0d12;
+  cursor: none;
+}
+.bc-venue-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1920px;
+  height: 1080px;
+  transform-origin: 50% 50%;
+}
+.bc-venue-frame .bc-screen {
+  position: absolute;
+}
+
+/* The pairing code, read from across a hall: sized to the display, not
+   the frame. */
+.bc-pairing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3vh;
+  font-family: var(--bc-face);
+  color: #f3f1ec;
+  text-align: center;
+}
+.bc-pairing-label {
+  font-size: 4vh;
+  letter-spacing: 0.04em;
+  color: #9aa3b2;
+}
+.bc-pairing-code {
+  font-size: 22vh;
+  font-weight: 700;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+.bc-pairing-hint {
+  max-width: 80vw;
+  font-size: 3.2vh;
+  color: #c7ccd6;
+}
+
+/* A paired screen's name, large, so staff find it by eye. */
+.bc-venue-name {
+  position: absolute;
+  inset: auto 0 8vh;
+  text-align: center;
+  font-family: var(--bc-face);
+  font-size: 12vh;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 0.4vh 2vh rgb(0 0 0 / 70%);
+}
+
+.bc-holding-title {
+  max-width: 80vw;
+  font-size: 7vh;
+  font-weight: 600;
+  text-align: center;
+}

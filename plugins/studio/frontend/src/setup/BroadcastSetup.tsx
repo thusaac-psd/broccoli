@@ -286,7 +286,7 @@ function NewKeyButton({
   onMade,
 }: {
   contestId: number;
-  scope: BroadcastScope;
+  scope: keyof typeof NEW_KEY_TEXT;
   onMade: (made: Made) => void;
 }) {
   const { t } = useTranslation();
@@ -532,7 +532,14 @@ function KeyList({
   const [showRevoked, setShowRevoked] = useState(false);
   const switchId = useId();
   const keyName = useKeyName();
-  const shown = keys.filter((key) => showRevoked || !key.revoked_at);
+  // Each venue screen holds a display key of its own, made and revoked on
+  // the Screens page: listed there, and counted here.
+  const shown = keys.filter(
+    (key) => key.scope !== 'display' && (showRevoked || !key.revoked_at),
+  );
+  const screenKeys = keys.filter(
+    (key) => key.scope === 'display' && !key.revoked_at,
+  ).length;
   const revoke = (key: BroadcastKey) =>
     confirm({
       title: t('studio.setup.keys.revokeTitle', { label: keyName(key.label) }),
@@ -609,6 +616,11 @@ function KeyList({
             </li>
           ))}
         </ul>
+      )}
+      {screenKeys > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {t('studio.setup.keys.screenKeys', { count: screenKeys })}
+        </p>
       )}
       {confirmDialog}
     </div>
