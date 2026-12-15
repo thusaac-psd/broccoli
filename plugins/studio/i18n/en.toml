@@ -13,6 +13,8 @@
 'studio.apiError.RELAY_KEY' = 'A relay key only fetches the relay’s own settings. Open overlays and the console with an OBS or MC tablet key.'
 'studio.apiError.NOT_RELAY' = 'Only the media relay, with its own key, reads this.'
 'studio.apiError.FEED_REFUSED' = 'The relay refused this feed: the token is missing, expired or for another contest.'
+'studio.apiError.RELAY_BUSY' = 'Another relay is running for this contest. Stop it first, or start this one with --take-over to replace it.'
+'studio.apiError.RELAY_REPLACED' = 'Another relay took over this contest, so this one has stopped.'
 'studio.apiError.NOTE_TOO_LONG' = 'A problem’s idea or note is longer than {max} characters.'
 'studio.screen.program' = 'Program overlay'
 'studio.mc.title' = 'MC crib'

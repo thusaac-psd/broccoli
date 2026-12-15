@@ -32,6 +32,12 @@ broccoli_server_sdk::refusal_codes! {
         NotRelay = "NOT_RELAY",
         /// The relay's sign-in check refused a publish or a read.
         FeedRefused = "FEED_REFUSED",
+        /// Another relay of the contest is running; a relay replaces it only
+        /// when started to take over.
+        RelayBusy = "RELAY_BUSY",
+        /// A relay reported with a secret that is no longer the contest's:
+        /// another relay took over.
+        RelayReplaced = "RELAY_REPLACED",
     }
 }
 

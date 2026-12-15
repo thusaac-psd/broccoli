@@ -18,6 +18,8 @@ members = [
   # itself builds to WASM as its own workspace root (its `[workspace]`).
   "plugins/e2e-support",
   "plugins/*/e2e",
+  # Studio's native tool: the media relay for team feeds.
+  "plugins/studio/feeds",
 ]
 # All members EXCEPT packages/stress-test (test harness),
 # packages/broccoli-compare and packages/source-guard (the worker's platform

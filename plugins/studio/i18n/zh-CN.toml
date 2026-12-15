@@ -13,6 +13,8 @@
 'studio.apiError.RELAY_KEY' = '中继密钥只能读取中继自己的设置。叠加层和导播台请使用 OBS 或主持人平板的密钥。'
 'studio.apiError.NOT_RELAY' = '只有媒体中继能用自己的密钥读取此内容。'
 'studio.apiError.FEED_REFUSED' = '中继拒绝了此路画面：令牌缺失、已过期或属于其他比赛。'
+'studio.apiError.RELAY_BUSY' = '本场比赛已有另一个中继在运行。请先停止它，或用 --take-over 启动本中继以接替它。'
+'studio.apiError.RELAY_REPLACED' = '另一个中继已接替本场比赛，本中继已停止。'
 'studio.apiError.NOTE_TOO_LONG' = '题目思路或备注不能超过 {max} 个字符。'
 'studio.screen.program' = '直播叠加画面'
 'studio.mc.title' = '主持人提词'

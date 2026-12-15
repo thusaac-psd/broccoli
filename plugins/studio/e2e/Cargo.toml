@@ -11,7 +11,9 @@ workspace = "../../.."
 plugin-e2e-support = { path = "../../e2e-support" }
 
 [dev-dependencies]
+broccoli-feeds = { path = "../feeds" }
 reqwest.workspace = true
 sea-orm.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true

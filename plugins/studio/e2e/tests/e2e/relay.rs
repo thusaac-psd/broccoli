@@ -113,7 +113,16 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         "{mediamtx}"
     );
     let auth = res.body["auth_path"].as_str().unwrap().to_string();
-    assert!(auth.starts_with("/api/v1/p/studio/api/plugins/studio/relay/"));
+    // The secret rides in the query, which the server does not log.
+    assert!(
+        auth.starts_with("/api/v1/p/studio/api/plugins/studio/relay/auth?secret="),
+        "{auth}"
+    );
+    let report = res.body["report_path"].as_str().unwrap().to_string();
+    assert!(
+        report.starts_with("/api/v1/p/studio/api/plugins/studio/relay/report?secret="),
+        "{report}"
+    );
     let res = app.get_with_token(&studio(contest, "feeds"), &admin).await;
     assert_eq!(res.body["tokens_enforced"], true, "{}", res.text);
 
@@ -160,7 +169,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         assert_eq!(res.status, 403, "{what}: {}", res.text);
         assert_eq!(res.body["code"], "studio.FEED_REFUSED", "{}", res.text);
     }
-    let forged_secret = "/api/v1/p/studio/api/plugins/studio/relay/0000/auth";
+    let forged_secret = "/api/v1/p/studio/api/plugins/studio/relay/auth?secret=0000";
     let res = app
         .post_without_token(forged_secret, &ask("read", &feed, &tokens[0]))
         .await;
@@ -182,7 +191,16 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         .await;
     assert_eq!(res.status, 403, "{}", res.text);
 
-    // A new config fetch makes a new secret: the old one passes nothing.
+    // The relay reports its feeds with its secret.
+    let feeds = json!({ "feeds": [
+        { "path": feed, "ready": true, "readers": 2, "bytes_received": 1000 },
+    ] });
+    let res = app.post_without_token(&report, &feeds).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // While it reports, a second relay starting for the contest is refused,
+    // so it never silently locks the first out; it takes over only when
+    // asked to.
     let res = with_key(&app, &token_route, &overlay).await;
     let fresh = res.body["token"].as_str().unwrap().to_string();
     let res = app
@@ -190,7 +208,16 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let res = with_key(&app, &config_route, &relay_key).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.RELAY_BUSY", "{}", res.text);
+    let res = app
+        .post_without_token(&auth, &ask("read", &feed, &fresh))
+        .await;
+    assert_eq!(res.status, 200, "the first relay still works: {}", res.text);
+    let res = with_key(&app, &format!("{config_route}?take_over=1"), &relay_key).await;
+    assert_eq!(res.status, 200, "{}", res.text);
     let new_auth = res.body["auth_path"].as_str().unwrap().to_string();
+    let new_report = res.body["report_path"].as_str().unwrap().to_string();
     assert_ne!(new_auth, auth);
     let res = app
         .post_without_token(&auth, &ask("read", &feed, &fresh))
@@ -199,5 +226,12 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let res = app
         .post_without_token(&new_auth, &ask("read", &feed, &fresh))
         .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // The replaced relay learns it from its next report, and stops.
+    let res = app.post_without_token(&report, &feeds).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.RELAY_REPLACED", "{}", res.text);
+    let res = app.post_without_token(&new_report, &feeds).await;
     assert_eq!(res.status, 200, "{}", res.text);
 }

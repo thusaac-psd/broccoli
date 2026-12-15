@@ -1,0 +1,25 @@
+# The studio plugin's native tools: `broccoli-feeds`, which runs the media
+# relay that team feeds are published to and played from. A root workspace
+# member, while the plugin itself builds to WASM as its own workspace root.
+[package]
+name = "broccoli-feeds"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Runs the media relay for Broccoli studio's team feeds"
+workspace = "../../.."
+
+[[bin]]
+name = "broccoli-feeds"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+reqwest.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

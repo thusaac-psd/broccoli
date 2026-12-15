@@ -7,7 +7,7 @@
 //! it expires on the database clock and is checked by one lookup.
 
 use broccoli_server_sdk::prelude::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// How long a feed token reads team feeds; the overlay asks for a new one
@@ -59,23 +59,85 @@ pub fn issue_read_token(host: &Host, contest_id: i32) -> Result<String, SdkError
     Ok(token)
 }
 
+/// How long after a relay's last report another relay starting for the
+/// same contest is refused, unless it takes over: the relay reports every
+/// 2 seconds, so a relay silent this long is gone.
+pub const RELAY_QUIET_SECS: i64 = 10;
+
 /// A new secret for contest `contest_id`'s relay, replacing any before it:
-/// the relay's sign-in check answers only for the newest.
-pub fn rotate_relay_secret(host: &Host, contest_id: i32) -> Result<String, SdkError> {
+/// the relay's sign-in check answers only for the newest. `None` while
+/// another relay of the contest was heard in the last [`RELAY_QUIET_SECS`],
+/// unless `take_over`, so a second relay never silently locks out the
+/// first.
+pub fn rotate_relay_secret(
+    host: &Host,
+    contest_id: i32,
+    take_over: bool,
+) -> Result<Option<String>, SdkError> {
     let secret = new_secret(host)?;
-    host.db.execute_with_args(
+    let rotated = host.db.execute_with_args(
         &format!(
             "INSERT INTO studio_feed (contest_id, relay_url, changed_at, changed_by, \
                                       relay_secret_hash, relay_seen_at) \
              VALUES ($2, NULL, now(), 'relay', {}, now()) \
              ON CONFLICT (contest_id) DO UPDATE \
                SET relay_secret_hash = EXCLUDED.relay_secret_hash, \
-                   relay_seen_at = EXCLUDED.relay_seen_at",
+                   relay_seen_at = EXCLUDED.relay_seen_at \
+             WHERE $3 OR studio_feed.relay_secret_hash IS NULL \
+                OR studio_feed.relay_seen_at IS NULL \
+                OR studio_feed.relay_seen_at < now() - make_interval(secs => $4::double precision)",
             hash_of(1)
         ),
-        &[Value::from(secret.as_str()), Value::from(contest_id)],
+        &[
+            Value::from(secret.as_str()),
+            Value::from(contest_id),
+            Value::from(take_over),
+            Value::from(RELAY_QUIET_SECS),
+        ],
     )?;
-    Ok(secret)
+    Ok((rotated > 0).then_some(secret))
+}
+
+/// One feed as the relay last saw it.
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+pub struct FeedReport {
+    /// The feed's path on the relay.
+    pub path: String,
+    /// Whether a team publishes it now.
+    pub ready: bool,
+    /// How many clients read it.
+    pub readers: u32,
+    /// Bytes received since it was published.
+    pub bytes_received: u64,
+}
+
+/// What the relay reports every 2 seconds.
+#[derive(Debug, Deserialize)]
+pub struct RelayReport {
+    pub feeds: Vec<FeedReport>,
+}
+
+/// The most feeds one report holds: a webcam and a screen for each team of
+/// a large final, with a margin.
+pub const REPORT_FEEDS_MAX: usize = 1_000;
+
+/// Records `report` from the relay holding `secret`. False when `secret` is
+/// not the current one: another relay took over, and this one stops.
+pub fn record_report(host: &Host, secret: &str, report: &RelayReport) -> Result<bool, SdkError> {
+    if secret.is_empty() {
+        return Ok(false);
+    }
+    let feeds = serde_json::to_value(&report.feeds)
+        .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
+    let recorded = host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_feed SET relay_seen_at = now(), relay_feeds = $2::jsonb \
+             WHERE relay_secret_hash = {}",
+            hash_of(1)
+        ),
+        &[Value::from(secret), Value::from(feeds.to_string())],
+    )?;
+    Ok(recorded > 0)
 }
 
 /// What the relay asks before letting a client publish or read: MediaMTX's
@@ -160,9 +222,16 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
     Ok(found.is_some())
 }
 
-/// Where the relay asks its sign-in check, under the server's address.
+/// Where the relay asks its sign-in check, under the server's address. The
+/// secret rides in the query, which the server never logs, not in the path,
+/// which it logs for every request.
 pub fn auth_path(secret: &str) -> String {
-    format!("/api/v1/p/studio/api/plugins/studio/relay/{secret}/auth")
+    format!("/api/v1/p/studio/api/plugins/studio/relay/auth?secret={secret}")
+}
+
+/// Where the relay reports its feeds, under the server's address.
+pub fn report_path(secret: &str) -> String {
+    format!("/api/v1/p/studio/api/plugins/studio/relay/report?secret={secret}")
 }
 
 /// MediaMTX's config for contest `contest_id`'s relay. The sign-in check's

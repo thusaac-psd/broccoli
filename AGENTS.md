@@ -92,6 +92,12 @@ Members of the root `Cargo.toml` workspace:
   (`plugin-e2e-support`): each plugin's host-side tests, members of this
   workspace (the `plugins/*/e2e` glob) but not `default-members`. See "Where
   tests live" below.
+- A plugin's native tools, such as `plugins/studio/feeds` (`broccoli-feeds`, the
+  media relay): standalone programs that reach the server over HTTP only. Each
+  is listed as a member and has its own row in the crate graph. Only its own
+  plugin's test crate depends on it. Its end-to-end test runs the pinned
+  MediaMTX (`MEDIAMTX="$(scripts/fetch-mediamtx.sh)"`), which the `just` test
+  recipes and CI fetch.
 
 `third_party/extism` is extism 1.41.0 vendored as a `[patch.crates-io]`, with
 fixes to how a call's deadline, cancel and store reset interact;

@@ -146,12 +146,20 @@ handler = "api_relay_config"
 access = "spectator"
 
 # The relay's sign-in check, called by MediaMTX with no user: the secret of
-# its config in the path names the contest, and the handler lets through
+# its config in the query names the contest, and the handler lets through
 # only a read with a feed token of that contest.
 [[server.routes]]
 method = "POST"
-path = "/api/plugins/studio/relay/{secret}/auth"
+path = "/api/plugins/studio/relay/auth"
 handler = "api_relay_auth"
+access = "public"
+
+# The relay's report of its feeds, every 2 seconds, with the secret of its
+# config in the query.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/relay/report"
+handler = "api_relay_report"
 access = "public"
 
 [web]

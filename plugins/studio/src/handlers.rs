@@ -373,10 +373,11 @@ pub fn handle_feed_token(
     }))
 }
 
-/// The relay's MediaMTX config and where it asks its sign-in check, for the
-/// contest's relay key only. Each fetch makes the relay a new secret, so a
-/// config fetched before stops passing the check, and marks feed tokens
-/// enforced.
+/// The relay's MediaMTX config, where it asks its sign-in check and where it
+/// reports, for the contest's relay key only. Each fetch makes the relay a
+/// new secret, so a config fetched before stops passing the check, and marks
+/// feed tokens enforced. While another relay of the contest reports, a fetch
+/// is refused unless it asks to take over (`?take_over=1`).
 pub fn handle_relay_config(
     host: &Host,
     req: &PluginHttpRequest,
@@ -390,25 +391,66 @@ pub fn handle_relay_config(
         )
         .into());
     }
-    let secret = relay::rotate_relay_secret(host, info.id)?;
+    let take_over = req.query.get("take_over").is_some_and(|v| v == "1");
+    let Some(secret) = relay::rotate_relay_secret(host, info.id, take_over)? else {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::RelayBusy,
+            "Another relay is running for this contest",
+        )
+        .into());
+    };
     ok(serde_json::json!({
         "mediamtx": relay::mediamtx_config(info.id),
         "auth_path": relay::auth_path(&secret),
+        "report_path": relay::report_path(&secret),
     }))
 }
 
+/// The secret a relay route was called with, from its query.
+fn relay_secret(req: &PluginHttpRequest) -> &str {
+    req.query.get("secret").map_or("", String::as_str)
+}
+
 /// The relay's sign-in check, called by MediaMTX before every publish and
-/// read with the secret of its config in the path. Answers 200 to let the
+/// read with the secret of its config in the query. Answers 200 to let the
 /// client through and 403 otherwise; it says nothing of why.
 pub fn handle_relay_auth(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    let secret = req.params.get("secret").map_or("", String::as_str);
     let request: relay::AuthRequest = parse_body(req)?;
-    if relay::allows(host, secret, &request)? {
+    if relay::allows(host, relay_secret(req), &request)? {
         ok(serde_json::json!({}))
     } else {
         Err(PluginHttpResponse::refuse(403, Refusal::FeedRefused, "Refused").into())
+    }
+}
+
+/// The relay's report of its feeds, every 2 seconds, with the secret of its
+/// config in the query. Refused once another relay has taken over, which
+/// tells this one to stop.
+pub fn handle_relay_report(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let report: relay::RelayReport = parse_body(req)?;
+    if report.feeds.len() > relay::REPORT_FEEDS_MAX {
+        return Err(PluginHttpResponse::refuse(
+            413,
+            Refusal::InvalidRequestBody,
+            format!("A report holds at most {} feeds", relay::REPORT_FEEDS_MAX),
+        )
+        .into());
+    }
+    if relay::record_report(host, relay_secret(req), &report)? {
+        ok(serde_json::json!({}))
+    } else {
+        Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::RelayReplaced,
+            "Another relay took over this contest",
+        )
+        .into())
     }
 }

@@ -392,6 +392,10 @@ jobs:
 
       - uses: ./.github/actions/plugin-assets
 
+      # The studio relay's test runs the pinned MediaMTX.
+      - name: Fetch MediaMTX
+        run: echo "MEDIAMTX=$(./scripts/fetch-mediamtx.sh)" >> "$GITHUB_ENV"
+
       - name: Test
         timeout-minutes: 45
         env:
