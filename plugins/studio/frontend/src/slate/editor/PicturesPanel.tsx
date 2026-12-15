@@ -7,13 +7,19 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { Trash2 } from 'lucide-react';
-import { useRef } from 'react';
+import { ImageUp, Trash2 } from 'lucide-react';
 
 import type { Pictures } from '../../feed/use-screen-feed.ts';
 import { type Kit, KIT_SLOTS } from '../kit.ts';
 import type { SlateSummary } from '../model.ts';
 import type { Asset } from './api.ts';
+import {
+  DropTarget,
+  type Upload,
+  UploadStatus,
+  useFilePicker,
+  useUploads,
+} from './uploads.tsx';
 
 interface Props {
   assets: Asset[] | null;
@@ -21,7 +27,7 @@ interface Props {
   slates: SlateSummary[] | null;
   /** The kit as saved. */
   kit: Kit;
-  onUpload: (file: File) => Promise<Asset | null>;
+  onUpload: Upload;
   onDelete: (hash: string) => Promise<void>;
 }
 
@@ -61,7 +67,8 @@ export function PicturesPanel({
   const format = useFormat();
   const errorMessage = useErrorMessage();
   const [confirm, confirmDialog] = useConfirmDialog();
-  const file = useRef<HTMLInputElement>(null);
+  const uploads = useUploads(onUpload);
+  const picker = useFilePicker(uploads.start);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="pictures-panel">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
@@ -71,32 +78,29 @@ export function PicturesPanel({
         <span className="text-xs text-muted-foreground">
           {t('studio.slates.editor.uploadHint')}
         </span>
-        <input
-          ref={file}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          aria-label={t('studio.slates.editor.upload')}
-          onChange={(event) => {
-            const chosen = event.target.files?.[0];
-            if (chosen) void onUpload(chosen);
-            event.target.value = '';
-          }}
-        />
+        {picker.input}
         <Button
           type="button"
           size="sm"
           className="ml-auto"
-          onClick={() => file.current?.click()}
+          onClick={picker.open}
+          data-testid="pictures-upload"
         >
+          <ImageUp />
           {t('studio.slates.editor.upload')}
         </Button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <DropTarget
+        onFiles={uploads.start}
+        className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3"
+      >
+        <UploadStatus uploads={uploads} />
         {!assets || !slates ? (
           <EmptyState>{t('studio.console.connecting')}</EmptyState>
         ) : assets.length === 0 ? (
-          <EmptyState>{t('studio.slates.pictures.none')}</EmptyState>
+          <p className="text-sm text-muted-foreground">
+            {t('studio.slates.pictures.none')}
+          </p>
         ) : (
           <ul className="divide-y rounded-md border">
             {assets.map((asset) => {
@@ -180,7 +184,15 @@ export function PicturesPanel({
             })}
           </ul>
         )}
-      </div>
+        <button
+          type="button"
+          onClick={picker.open}
+          className="flex min-h-24 flex-1 flex-col items-center justify-center gap-1 rounded-md border border-dashed text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ImageUp className="size-5" aria-hidden />
+          {t('studio.slates.upload.area')}
+        </button>
+      </DropTarget>
       {confirmDialog}
     </div>
   );

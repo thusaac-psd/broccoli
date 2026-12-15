@@ -13,21 +13,30 @@ import {
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { type ReactNode, useId, useRef } from 'react';
+import { type ReactNode, useId } from 'react';
 
 import type { Pictures } from '../../feed/use-screen-feed.ts';
 import { type Kit, readableColour } from '../kit.ts';
-import type {
-  Align,
-  Block,
-  Colour,
-  Fit,
-  Role,
-  Slate,
-  TypeSet,
+import {
+  type Align,
+  type Block,
+  type Colour,
+  type Fit,
+  type Role,
+  type Slate,
+  SPONSOR_LAYOUTS,
+  type TypeSet,
 } from '../model.ts';
 import type { Asset } from './api.ts';
 import type { Rect } from './snap.ts';
+import {
+  DropTarget,
+  type Upload,
+  UploadStatus,
+  UploadTile,
+  useFilePicker,
+  useUploads,
+} from './uploads.tsx';
 
 const POSITION = ['x', 'y', 'w', 'h'] as const;
 const STATS = ['teams', 'problems', 'length'] as const;
@@ -73,7 +82,7 @@ interface Props {
   onProps: (patch: Record<string, unknown>) => void;
   onPlace: (rect: Rect) => void;
   onBackground: (background: Slate['background']) => void;
-  onUpload: (file: File) => void;
+  onUpload: Upload;
 }
 
 /**
@@ -285,7 +294,7 @@ export function Inspector({
         <SelectField
           label={t('studio.slates.editor.sponsorLayout')}
           value={block.props.layout}
-          options={(['strip', 'grid'] as const).map((value) => ({
+          options={SPONSOR_LAYOUTS.map((value) => ({
             value,
             label: t(`studio.slates.editor.sponsors.${value}`),
           }))}
@@ -392,6 +401,8 @@ export function PicturePicker({
   onClear,
   onUpload,
   compact = false,
+  multiple = false,
+  testId,
 }: {
   value: string | null;
   assets: Asset[] | null;
@@ -399,21 +410,45 @@ export function PicturePicker({
   kit: boolean;
   /** The field's name; "Picture" when left out. */
   label?: string;
+  /** A picture picked, or one just uploaded here. */
   onChange: (asset: string) => void;
   /** Offers to leave the field empty. */
   onClear?: () => void;
-  onUpload: (file: File) => void;
+  onUpload: Upload;
   /** Small tiles and no upload hint, for a panel of several pickers that
       says it once. */
   compact?: boolean;
+  /** Takes several pictures at once, each passed to `onChange`. */
+  multiple?: boolean;
+  testId?: string;
 }) {
   const { t } = useTranslation();
-  const file = useRef<HTMLInputElement>(null);
   const name = label ?? t('studio.slates.editor.picture');
+  const uploads = useUploads(onUpload, (asset) => onChange(asset.hash));
+  const picker = useFilePicker(uploads.start, multiple);
   return (
-    <Field label={name}>
+    <Field
+      label={name}
+      action={
+        onClear && value ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-5 px-1.5 text-xs"
+            onClick={onClear}
+          >
+            {t('studio.slates.kit.clear')}
+          </Button>
+        ) : null
+      }
+    >
       {() => (
-        <div className="flex flex-col gap-2">
+        <DropTarget
+          onFiles={uploads.start}
+          className="flex flex-col gap-2"
+          testId={testId}
+        >
           {kit ? (
             <div className="flex flex-wrap gap-1">
               {KIT_PICTURES.map((slot) => (
@@ -435,69 +470,45 @@ export function PicturePicker({
               'grid gap-1 overflow-y-auto',
               compact ? 'max-h-32 grid-cols-6' : 'max-h-48 grid-cols-4',
             )}
-            role="radiogroup"
-            aria-label={name}
           >
-            {(assets ?? []).map((asset) => {
-              const url = artwork(asset.hash);
-              return (
-                <WithTooltip key={asset.hash} content={asset.name}>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={value === asset.hash}
-                    aria-label={asset.name}
-                    onClick={() => onChange(asset.hash)}
-                    className={cn(
-                      'aspect-square overflow-hidden rounded border bg-muted',
-                      value === asset.hash && 'ring-2 ring-sky-500',
-                    )}
-                  >
-                    {url ? (
-                      <img
-                        src={url}
-                        alt=""
-                        className="size-full object-contain"
-                      />
-                    ) : null}
-                  </button>
-                </WithTooltip>
-              );
-            })}
+            <UploadTile onClick={picker.open} busy={uploads.busy} />
+            <div className="contents" role="radiogroup" aria-label={name}>
+              {(assets ?? []).map((asset) => {
+                const url = artwork(asset.hash);
+                return (
+                  <WithTooltip key={asset.hash} content={asset.name}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={value === asset.hash}
+                      aria-label={asset.name}
+                      onClick={() => onChange(asset.hash)}
+                      className={cn(
+                        'aspect-square overflow-hidden rounded border bg-muted',
+                        value === asset.hash && 'ring-2 ring-sky-500',
+                      )}
+                    >
+                      {url ? (
+                        <img
+                          src={url}
+                          alt=""
+                          className="size-full object-contain"
+                        />
+                      ) : null}
+                    </button>
+                  </WithTooltip>
+                );
+              })}
+            </div>
           </div>
-          <input
-            ref={file}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            aria-label={t('studio.slates.editor.upload')}
-            onChange={(event) => {
-              const chosen = event.target.files?.[0];
-              if (chosen) onUpload(chosen);
-              event.target.value = '';
-            }}
-          />
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => file.current?.click()}
-            >
-              {t('studio.slates.editor.upload')}
-            </Button>
-            {onClear && value ? (
-              <Button type="button" size="sm" variant="ghost" onClick={onClear}>
-                {t('studio.slates.kit.clear')}
-              </Button>
-            ) : null}
-          </div>
+          {picker.input}
+          <UploadStatus uploads={uploads} />
           {compact ? null : (
             <span className="text-xs text-muted-foreground">
               {t('studio.slates.editor.uploadHint')}
             </span>
           )}
-        </div>
+        </DropTarget>
       )}
     </Field>
   );
@@ -526,17 +537,23 @@ function FitField({
 
 export function Field({
   label,
+  action,
   children,
 }: {
   label: string;
+  /** A small control on the label's line, such as Clear. */
+  action?: ReactNode;
   children: (id: string) => ReactNode;
 }) {
   const id = useId();
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <Label htmlFor={id} className="text-xs">
-        {label}
-      </Label>
+      <div className="flex min-h-5 items-center justify-between gap-2">
+        <Label htmlFor={id} className="text-xs">
+          {label}
+        </Label>
+        {action}
+      </div>
       {children(id)}
     </div>
   );
@@ -596,7 +613,7 @@ export function Segmented<T extends string>({
             aria-checked={value === option.value}
             onClick={() => onChange(option.value)}
             className={cn(
-              'h-8 flex-1 border px-2 text-sm transition-colors',
+              'h-8 min-w-0 flex-1 truncate whitespace-nowrap border px-2 text-sm transition-colors',
               i > 0 && '-ml-px',
               i === 0 && 'rounded-l-md',
               i === options.length - 1 && 'rounded-r-md',

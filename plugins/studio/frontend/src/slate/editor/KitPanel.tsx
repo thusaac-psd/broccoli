@@ -40,6 +40,7 @@ import { DropMark, Grip } from './Grip.tsx';
 import { Field, PicturePicker, Segmented } from './Inspector.tsx';
 import { measureLuma } from './luma.ts';
 import { useReorder } from './reorder.ts';
+import type { Upload } from './uploads.tsx';
 
 /** The theme's own colours, as `screen.css` sets them per tone. */
 const THEME_COLOUR: Record<Tone, Record<'accent' | 'secondary', string>> = {
@@ -55,8 +56,7 @@ interface Props {
   assets: Asset[] | null;
   artwork: Pictures;
   want: (hashes: string[]) => void;
-  /** Uploads a picture; null when the upload failed (and said so). */
-  onUpload: (file: File) => Promise<Asset | null>;
+  onUpload: Upload;
   /** The slate open in the editor, drawn with the kit as it is edited. */
   preview: { slate: Slate; data: SlateData } | null;
   /** The kit has changes not saved. */
@@ -307,11 +307,8 @@ export function KitPanel({
                 compact
                 onChange={(hash) => set({ [slot]: hash })}
                 onClear={() => set({ [slot]: undefined })}
-                onUpload={(file) =>
-                  void onUpload(file).then(
-                    (asset) => asset && set({ [slot]: asset.hash }),
-                  )
-                }
+                onUpload={onUpload}
+                testId={`kit-slot-${slot}`}
               />
             ))}
           </Section>
@@ -321,11 +318,7 @@ export function KitPanel({
             artwork={artwork}
             named={named}
             onAdd={(hash) => void addSponsor(hash)}
-            onUpload={(file) =>
-              void onUpload(file).then(
-                (asset) => asset && void addSponsor(asset.hash),
-              )
-            }
+            onUpload={onUpload}
             onChange={(sponsors) => set({ sponsors })}
           />
         </div>
@@ -469,7 +462,7 @@ function Sponsors({
   artwork: Pictures;
   named: (hash: string) => string;
   onAdd: (hash: string) => void;
-  onUpload: (file: File) => void;
+  onUpload: Upload;
   onChange: (sponsors: Kit['sponsors']) => void;
 }) {
   const { t } = useTranslation();
@@ -567,6 +560,8 @@ function Sponsors({
           artwork={artwork}
           kit={false}
           compact
+          multiple
+          testId="kit-add-sponsor"
           onChange={onAdd}
           onUpload={onUpload}
         />

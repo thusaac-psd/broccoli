@@ -21,11 +21,6 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Input,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
@@ -71,6 +66,7 @@ import {
   slatePictures,
   type StoredSlate,
 } from '../model.ts';
+import { SlateThumb } from '../SlateThumb.tsx';
 import { type Asset, useSlatesApi } from './api.ts';
 import { KINDS, newBlock } from './blocks.ts';
 import { EditorCanvas } from './EditorCanvas.tsx';
@@ -425,15 +421,11 @@ function Workbench({
       }),
     [contestId, queryClient],
   );
-  const upload = async (file: File): Promise<Asset | null> => {
-    try {
-      const asset = await api.upload(file);
-      await refreshAssets();
-      return asset;
-    } catch (error) {
-      toast.error(errorMessage(error, t('studio.slates.editor.uploadFailed')));
-      return null;
-    }
+  // A failed upload rejects: the field it was started from says why.
+  const upload = async (file: File): Promise<Asset> => {
+    const asset = await api.upload(file);
+    await refreshAssets();
+    return asset;
   };
   const deleteAsset = async (hash: string) => {
     await api.removeAsset(hash);
@@ -639,7 +631,7 @@ function Workbench({
               data-view={v}
               onClick={() => setView(v)}
               className={cn(
-                'h-7 rounded px-2.5 text-sm transition-colors',
+                'h-7 whitespace-nowrap rounded px-2.5 text-sm transition-colors',
                 view === v
                   ? 'bg-secondary font-medium'
                   : 'text-muted-foreground hover:text-foreground',
@@ -657,27 +649,6 @@ function Workbench({
         </div>
         {view === 'slates' ? (
           <>
-            {slates && slates.length > 0 ? (
-              <Select
-                value={open ? String(open.base.id) : undefined}
-                onValueChange={(id) => leaving(() => load(Number(id)))}
-              >
-                <SelectTrigger
-                  className="h-8 w-auto max-w-64"
-                  aria-label={t('studio.slates.editor.pick')}
-                  data-testid="slate-pick"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {slates.map((s) => (
-                    <SelectItem key={s.id} value={String(s.id)}>
-                      {s.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -696,7 +667,6 @@ function Workbench({
                       () => void create(t('studio.slates.editor.untitled')),
                     )
                   }
-                  data-testid="slate-new"
                 >
                   {t('studio.slates.editor.new')}
                 </DropdownMenuItem>
@@ -829,7 +799,58 @@ function Workbench({
           )}
         </div>
       ) : (
-        <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="grid min-h-0 flex-1 lg:grid-cols-[10rem_minmax(0,1fr)_18rem]">
+          <nav
+            className="flex min-h-0 flex-col gap-2 overflow-y-auto border-r p-2 max-lg:hidden"
+            aria-label={t('studio.slates.editor.pick')}
+            data-testid="slate-rail"
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 w-full"
+              onClick={() =>
+                leaving(() => void create(t('studio.slates.editor.untitled')))
+              }
+              data-testid="slate-new"
+            >
+              <Plus />
+              {t('studio.slates.editor.new')}
+            </Button>
+            {(slates ?? []).map((s) => {
+              const current = s.id === open.base.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  aria-current={current ? 'page' : undefined}
+                  data-slate={s.id}
+                  title={s.name}
+                  onClick={() => current || leaving(() => load(s.id))}
+                  className={cn(
+                    'flex min-w-0 flex-col gap-1 rounded-md border p-1 text-left text-xs transition-colors',
+                    current
+                      ? 'border-sky-600 bg-sky-600/10'
+                      : 'hover:bg-accent',
+                  )}
+                >
+                  {data ? (
+                    <SlateThumb
+                      id={s.id}
+                      version={s.version}
+                      source={feed.slates}
+                      data={data}
+                      draft={current ? slate : undefined}
+                    />
+                  ) : null}
+                  <span className="truncate px-0.5">
+                    {current ? open.name || s.name : s.name}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
           <div className="flex min-h-0 min-w-0 flex-col">
             <div
               className="flex flex-wrap items-center gap-0.5 border-b px-2 py-1"
@@ -999,7 +1020,7 @@ function Workbench({
                 block && change(ops.place(slate, block.id, rect))
               }
               onBackground={(background) => change({ ...slate, background })}
-              onUpload={(file) => void upload(file)}
+              onUpload={upload}
             />
           </aside>
         </div>

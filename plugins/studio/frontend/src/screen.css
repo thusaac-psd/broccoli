@@ -1254,6 +1254,10 @@
   align-items: center;
   justify-content: center;
 }
+/* A rotating block brings each logo in as the last one leaves. */
+.bc-screen .bc-slate-sponsors[data-layout='rotate'] .bc-slate-sponsor {
+  animation: bc-enter 600ms ease-out;
+}
 /* Hugs the logo, so a plate is the logo's size plus a margin, not the
    cell's. */
 .bc-screen .bc-slate-plate {
