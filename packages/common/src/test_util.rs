@@ -40,11 +40,7 @@ pub async fn redis() -> (ContainerAsync<Redis>, String) {
 /// container keeps its URL, with every write appended and synced so a
 /// restart keeps all of it.
 pub async fn restartable_redis() -> (ContainerAsync<Redis>, String) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .expect("free port")
-        .local_addr()
-        .expect("local addr")
-        .port();
+    let port = fixed_host_port();
     let container = redis_image()
         .with_mapped_port(port, ContainerPort::Tcp(6379))
         .with_cmd([
@@ -58,6 +54,37 @@ pub async fn restartable_redis() -> (ContainerAsync<Redis>, String) {
         .await
         .expect("start redis");
     (container, format!("redis://127.0.0.1:{port}"))
+}
+
+/// The ports [`fixed_host_port`] hands out: below every operating system's
+/// ephemeral range (Linux starts at 32768, macOS and Windows at 49152), where
+/// neither the OS nor Docker picks a port for anything that asks for any
+/// free one.
+const FIXED_PORTS: std::ops::Range<u16> = 20_000..32_000;
+
+/// A host port for a container that is stopped and started again and must
+/// keep its port. The port is free while the container is stopped, so one
+/// that Docker or the OS could hand to another container or socket, as an
+/// ephemeral port, may be taken by the time the container starts again; one
+/// from [`FIXED_PORTS`] is never handed out that way. Each call in a process
+/// takes the next port, and processes start at different ones, so two
+/// tests never pick the same port.
+fn fixed_host_port() -> u16 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let span = u32::from(FIXED_PORTS.end - FIXED_PORTS.start);
+    let first = std::process::id().wrapping_mul(97) % span;
+    for _ in 0..span {
+        let offset = (first + NEXT.fetch_add(1, Ordering::Relaxed)) % span;
+        let port = FIXED_PORTS.start + offset as u16;
+        // Docker publishes on every address, so the port must be free on
+        // all of them.
+        if std::net::TcpListener::bind(("0.0.0.0", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free port in {FIXED_PORTS:?}");
 }
 
 /// Start a stopped [`restartable_redis`] again and wait until it accepts
