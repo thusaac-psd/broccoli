@@ -1,0 +1,149 @@
+// A slate as the server stores it (`slate.rs`): a 1920×1080 frame of blocks
+// that the overlays draw as the `slate` scene. The server checks every
+// slate before it stores one; a screen still reads each field it draws with
+// a guard, so a newer console's slate never breaks an older overlay.
+
+/** The canvas every slate is laid out on. */
+export const CANVAS = { w: 1920, h: 1080 } as const;
+
+export type Role = 'display' | 'title' | 'kicker' | 'body' | 'small';
+export type Align = 'start' | 'center' | 'end';
+export type Weight = 'regular' | 'bold';
+export type Colour =
+  | 'paper'
+  | 'muted'
+  | 'accent'
+  | 'secondary'
+  | 'white'
+  | 'black';
+export type Fit = 'cover' | 'contain';
+
+/** How a block sets its text: a role the theme draws, never a free font. */
+export interface TypeSet {
+  role: Role;
+  align: Align;
+  weight: Weight;
+  colour: Colour;
+  /** One step smaller (-1) or larger (1) than the role. */
+  step?: -1 | 0 | 1;
+}
+
+export type BlockContent =
+  | { kind: 'text'; props: TypeSet & { text: string } }
+  | {
+      kind: 'image';
+      props: { asset: string; fit: Fit; opacity?: number };
+    }
+  | {
+      kind: 'clock';
+      props: TypeSet & { mode: 'contest' | 'to_start' | 'to_end' | 'local' };
+    }
+  | { kind: 'title'; props: TypeSet }
+  | {
+      kind: 'stats';
+      props: TypeSet & { items: ('teams' | 'problems' | 'length')[] };
+    }
+  | { kind: 'sponsors'; props: { layout: 'strip' | 'grid' } }
+  | { kind: 'qr'; props: { url: string } }
+  | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } };
+
+export type Block = BlockContent & {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  locked?: boolean;
+  hidden?: boolean;
+};
+
+export interface Slate {
+  theme: string;
+  background: {
+    source: 'theme' | 'kit' | 'asset';
+    asset?: string;
+    fit: Fit;
+  };
+  blocks: Block[];
+}
+
+/** One slate at one version, as the server answers it. */
+export interface StoredSlate {
+  id: number;
+  name: string;
+  version: number;
+  slate: Slate;
+}
+
+/** One slate as the console lists it. */
+export interface SlateSummary {
+  id: number;
+  name: string;
+  version: number;
+  changed_at_ms: number;
+  changed_by: string;
+  pictures: string[];
+}
+
+const KINDS = new Set([
+  'text',
+  'image',
+  'clock',
+  'title',
+  'stats',
+  'sponsors',
+  'qr',
+  'live',
+]);
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isWhole = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isInteger(value);
+
+/**
+ * The blocks of `value` this screen can draw, in order: a block of a kind
+ * it does not know, or with no place on the canvas, is left out, so the
+ * rest still draws. Null when `value` is not a slate at all.
+ */
+export function readSlate(value: unknown): Slate | null {
+  if (!isObject(value) || !isObject(value.background)) return null;
+  if (!Array.isArray(value.blocks)) return null;
+  const bg = value.background;
+  const source =
+    bg.source === 'kit' || bg.source === 'asset' ? bg.source : 'theme';
+  const blocks: Block[] = [];
+  for (const raw of value.blocks) {
+    if (!isObject(raw) || typeof raw.kind !== 'string') continue;
+    if (!KINDS.has(raw.kind) || !isObject(raw.props)) continue;
+    if (![raw.x, raw.y, raw.w, raw.h].every(isWhole)) continue;
+    blocks.push(raw as unknown as Block);
+  }
+  return {
+    theme: typeof value.theme === 'string' ? value.theme : 'default',
+    background: {
+      source,
+      asset: typeof bg.asset === 'string' ? bg.asset : undefined,
+      fit: bg.fit === 'contain' ? 'contain' : 'cover',
+    },
+    blocks,
+  };
+}
+
+/** A content hash as the host names broadcast pictures. */
+export const isHash = (text: string): boolean => /^[0-9a-f]{64}$/.test(text);
+
+/** The broadcast pictures `slate` draws, by hash, each once. */
+export function slatePictures(slate: Slate): string[] {
+  const out = new Set<string>();
+  if (slate.background.source === 'asset' && slate.background.asset) {
+    out.add(slate.background.asset);
+  }
+  for (const block of slate.blocks) {
+    if (block.kind === 'image' && isHash(block.props.asset)) {
+      out.add(block.props.asset);
+    }
+  }
+  return [...out].filter(isHash);
+}

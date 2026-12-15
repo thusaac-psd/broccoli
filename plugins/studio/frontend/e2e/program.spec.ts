@@ -12,6 +12,7 @@ import {
   FEED,
   FEED_TOKEN,
   FEEDS,
+  LOGO,
   logoHash,
   photoHash,
   runs,
@@ -106,6 +107,17 @@ async function open(
     pluginRoutes: routes,
   });
   const pictures = await servePictures(page, KEY, failPictures);
+  // Broadcast pictures for slates, answered only with the key.
+  const artwork: boolean[] = [];
+  await page.route(
+    /\/api\/v1\/contests\/1\/broadcast-assets\/[0-9a-f]{64}$/,
+    (route) => {
+      const keyed = route.request().headers()['x-broadcast-key'] === KEY;
+      artwork.push(keyed);
+      if (!keyed) return route.fulfill({ status: 404, json: {} });
+      return route.fulfill({ body: LOGO, contentType: 'image/png' });
+    },
+  );
   const keyed: string[] = [];
   const leaked: string[] = [];
   page.on('request', (request) => {
@@ -117,7 +129,7 @@ async function open(
     if (request.headers()['x-broadcast-key'] === KEY) keyed.push(url);
   });
   await page.goto(address);
-  return { unanswered, keyed, leaked, pictures };
+  return { unanswered, keyed, leaked, pictures, artwork };
 }
 
 test.describe('program overlay', () => {
@@ -587,6 +599,132 @@ test.describe('program overlay', () => {
     await expect(a.locator('.first .who')).toHaveText(firstA.display_name);
     await expect(stats.locator('.row.featured .lbl')).toHaveText('C');
     await expect(stats.locator('.head .frozen')).toBeVisible();
+  });
+
+  test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
+    page,
+  }) => {
+    const hash = 'a'.repeat(64);
+    const asked: { version: string | null }[] = [];
+    const text = (id: string, words: string, box: number[], role: string) => ({
+      id,
+      kind: 'text',
+      x: box[0],
+      y: box[1],
+      w: box[2],
+      h: box[3],
+      props: {
+        text: words,
+        role,
+        align: 'center',
+        weight: 'bold',
+        colour: 'paper',
+      },
+    });
+    const { unanswered, leaked, artwork } = await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        (url) => {
+          asked.push({ version: url.searchParams.get('version') });
+          return {
+            id: 7,
+            name: 'Opening',
+            version: 2,
+            slate: {
+              theme: 'default',
+              background: { source: 'theme', fit: 'cover' },
+              blocks: [
+                text(
+                  'zh',
+                  '第五十一届国际大学生程序设计竞赛亚洲区域赛总决赛暨颁奖典礼即将开始，请各位选手和观众耐心等待',
+                  [96, 96, 1728, 216],
+                  'display',
+                ),
+                text(
+                  'en',
+                  'The 51st International Collegiate Programming Contest Asia Regional Finals and Awards Ceremony will begin shortly. '.repeat(
+                    4,
+                  ),
+                  [96, 400, 900, 120],
+                  'title',
+                ),
+                {
+                  id: 'logo',
+                  kind: 'image',
+                  x: 1400,
+                  y: 400,
+                  w: 400,
+                  h: 400,
+                  props: { asset: hash, fit: 'contain' },
+                },
+                {
+                  id: 'kit',
+                  kind: 'image',
+                  x: 96,
+                  y: 600,
+                  w: 400,
+                  h: 200,
+                  props: { asset: 'kit:logo', fit: 'contain' },
+                },
+              ],
+            },
+          };
+        },
+      ],
+    ]);
+    const slate = page.locator('.bc-screen .bc-slate');
+    await expect(slate.locator('[data-block="logo"] img')).toBeVisible();
+    expect(asked[0]).toEqual({ version: '2' });
+    expect(artwork.length).toBeGreaterThan(0);
+    expect(artwork.every(Boolean)).toBe(true);
+    // A kit slot the contest left empty draws nothing.
+    await expect(slate.locator('[data-block="kit"] img')).toHaveCount(0);
+    for (const id of ['zh', 'en']) {
+      const block = slate.locator(`[data-block="${id}"]`);
+      const inner = block.locator('.bc-slate-text');
+      const [outer, box] = [
+        await block.boundingBox(),
+        await inner.boundingBox(),
+      ];
+      expect(box!.y).toBeGreaterThanOrEqual(outer!.y - 1);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(
+        outer!.y + outer!.height + 1,
+      );
+      const size = await inner.evaluate((el) =>
+        parseFloat(getComputedStyle(el).fontSize),
+      );
+      expect(size).toBeGreaterThanOrEqual(28);
+    }
+    // The Han title shrinks below its role size and keeps every character;
+    // the long English one reaches the floor and ends with an ellipsis.
+    const zh = slate.locator('[data-block="zh"] .bc-slate-text');
+    expect(
+      await zh.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+    ).toBeLessThan(144);
+    await expect(zh).not.toHaveClass(/clamped/);
+    await expect(slate.locator('[data-block="en"] .bc-slate-text')).toHaveClass(
+      /clamped/,
+    );
+    expect(leaked).toEqual([]);
+    expect(unanswered).toEqual([]);
+  });
+
+  test('a slate that is gone holds the frame with the text hold', async ({
+    page,
+  }) => {
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () =>
+          new ErrorReply(404, { code: 'studio.NO_SUCH_SLATE', message: '' }),
+      ],
+    ]);
+    await expect(page.locator('.bc-screen .hold')).toBeVisible();
+    await expect(page.locator('.bc-screen .bc-slate')).toHaveCount(0);
   });
 
   test('a scene this screen does not know keeps the one on air', async ({

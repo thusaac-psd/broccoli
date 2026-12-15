@@ -13,6 +13,7 @@ export const SCENES = [
   'lower-third',
   'hold',
   'ceremony',
+  'slate',
 ] as const;
 export type Scene = (typeof SCENES)[number];
 
@@ -43,6 +44,9 @@ export interface SceneShot {
   role?: string;
   /** hold: what the frame says. */
   text?: string;
+  /** slate: the slate's id, and the version taken (the server stamps it). */
+  slate?: number;
+  version?: number;
 }
 
 const text = (value: unknown, max = 200): string | undefined =>
@@ -81,5 +85,7 @@ export function resolveShot(
     name: text(p.name, 80),
     role: text(p.role, 80),
     text: text(p.text),
+    slate: whole(p.slate),
+    version: whole(p.version),
   };
 }

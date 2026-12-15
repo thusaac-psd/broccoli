@@ -31,6 +31,7 @@ import { Stats } from './scenes/Stats.tsx';
 import { TeamCard, teamOf } from './scenes/TeamCard.tsx';
 import { Ticker } from './scenes/Ticker.tsx';
 import type { SceneShot } from './shot.ts';
+import { SlateScene, type SlateSource } from './slate/SlateScene.tsx';
 import { rotation } from './split.ts';
 
 interface Props {
@@ -58,6 +59,8 @@ interface Props {
   screens?: boolean;
   /** The feed token to show the relay. */
   feedToken?: FeedToken;
+  /** Where the slate scene reads slates and their pictures. */
+  slates?: SlateSource;
 }
 
 /** The big slot of the team focus scene, and its name bar. */
@@ -83,6 +86,7 @@ export function ShotFrame({
   feeds = null,
   screens = false,
   feedToken,
+  slates,
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
@@ -237,6 +241,19 @@ export function ShotFrame({
     case 'hold':
       scene = <HoldFrame text={shot.text ?? null} clock={clock} />;
       break;
+    case 'slate':
+      // A slate that cannot be drawn (deleted, unreadable) holds the frame
+      // with the text hold, never a blank one.
+      scene = (
+        <SlateScene
+          id={shot.slate ?? null}
+          version={shot.version ?? null}
+          source={slates}
+          data={{ contest, board, runs, now }}
+          fallback={<HoldFrame text={null} clock={clock} />}
+        />
+      );
+      break;
     case 'ceremony':
       // Before a presenter starts it, or where the contest has none, the
       // desk stays up.
@@ -271,6 +288,9 @@ export function shotName(shot: SceneShot): string {
     shot.problem ??
     (shot.rotate !== undefined ? `rotate${shot.rotate}` : undefined) ??
     (shot.teams?.length ? shot.teams.join(',') : undefined) ??
+    (shot.slate !== undefined
+      ? `${shot.slate}@${shot.version ?? ''}`
+      : undefined) ??
     (shot.team !== undefined
       ? String(shot.team)
       : shot.page !== undefined

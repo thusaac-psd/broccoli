@@ -16,6 +16,7 @@ import {
   runs,
   SHOW,
   show,
+  SLATES,
 } from './data';
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
@@ -23,6 +24,7 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
   ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
+  ['GET', at(SLATES), () => ({ slates: [], max: 100 })],
   [
     'GET',
     at(CAPTURE),

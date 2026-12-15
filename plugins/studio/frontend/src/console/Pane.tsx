@@ -10,6 +10,7 @@ import type {
 import type { FeedToken, Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import type { SceneShot } from '../shot.ts';
 import { ShotFrame } from '../ShotFrame.tsx';
+import type { SlateSource } from '../slate/SlateScene.tsx';
 
 const FRAME_WIDTH = 1920;
 
@@ -36,6 +37,7 @@ interface Props {
   screens?: boolean;
   /** The feed token to show the relay. */
   feedToken?: FeedToken;
+  slates?: SlateSource;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
 }
@@ -60,6 +62,7 @@ export function Pane({
   feeds = null,
   screens = false,
   feedToken,
+  slates,
   flags,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
@@ -132,6 +135,7 @@ export function Pane({
               feeds={inView ? feeds : null}
               screens={screens}
               feedToken={feedToken}
+              slates={slates}
             />
           </div>
         ) : null}

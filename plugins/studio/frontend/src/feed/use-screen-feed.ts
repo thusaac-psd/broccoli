@@ -4,6 +4,7 @@ import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { contestClock } from '../clock.ts';
+import type { SlateSource } from '../slate/SlateScene.tsx';
 import { Coalescer } from './coalesce.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
@@ -77,6 +78,8 @@ export interface ScreenFeed {
   teamRuns: TeamRuns;
   /** The feed token to show the relay, or null when none could be had. */
   feedToken: FeedToken;
+  /** Slates by version, and the broadcast pictures they draw. */
+  slates: SlateSource;
 }
 
 /** Hands out the page's current feed token (`FeedTokens`). */
@@ -133,7 +136,7 @@ export function useScreenFeed(
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   const [feed, setFeed] = useState<
-    Omit<ScreenFeed, 'pictures' | 'teamRuns' | 'feedToken'>
+    Omit<ScreenFeed, 'pictures' | 'teamRuns' | 'feedToken' | 'slates'>
   >(() => ({
     contest: empty(),
     show: empty(),
@@ -200,6 +203,61 @@ export function useScreenFeed(
       next.close();
     };
   }, [base, contestId]);
+  // The contest's broadcast pictures, for slates: fetched with the key as
+  // team pictures are, and loaded only when a slate draws one.
+  const [artworkCache, setArtworkCache] = useState<PictureCache | null>(null);
+  const [artwork, setArtwork] = useState<Pictures>(() => NO_PICTURES);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const next = new PictureCache({
+      load: async (hash) => {
+        const response = await fetchRef.current(
+          `${base}/contests/${contestId}/broadcast-assets/${hash}`,
+          { cache: 'default' },
+        );
+        if (!response.ok) throw new ReadFailed(response.status);
+        return response.blob();
+      },
+      toUrl: (blob) => URL.createObjectURL(blob),
+      revoke: (url) => URL.revokeObjectURL(url),
+      onChange: () => {
+        timer ??= setTimeout(() => {
+          timer = undefined;
+          setArtwork(() => (hash: string | null | undefined) => next.url(hash));
+        }, PICTURE_DRAW_MS);
+      },
+    });
+    setArtworkCache(next);
+    setArtwork(() => NO_PICTURES);
+    return () => {
+      clearTimeout(timer);
+      next.close();
+    };
+  }, [base, contestId]);
+  const slates = useMemo<SlateSource>(() => {
+    // One version of a slate never changes: each is read once.
+    const versions = new Map<string, Promise<unknown>>();
+    return {
+      read: (id, version) => {
+        const at = `${id}@${version}`;
+        let read = versions.get(at);
+        if (!read) {
+          read = keyedFetch(
+            `${base}/p/studio/api/plugins/studio/contests/${contestId}/slates/${id}?version=${version}`,
+          ).then(async (response) => {
+            if (!response.ok) throw new ReadFailed(response.status);
+            return response.json() as Promise<unknown>;
+          });
+          // A failed read is asked again next time.
+          read.catch(() => versions.delete(at));
+          versions.set(at, read);
+        }
+        return read;
+      },
+      artwork,
+      want: (hashes) => artworkCache?.want(hashes),
+    };
+  }, [keyedFetch, base, contestId, artwork, artworkCache]);
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {
@@ -347,8 +405,8 @@ export function useScreenFeed(
     return () => tokens.get();
   }, [keyedFetch, base, contestId]);
   return useMemo(
-    () => ({ ...feed, pictures, teamRuns, feedToken }),
-    [feed, pictures, teamRuns, feedToken],
+    () => ({ ...feed, pictures, teamRuns, feedToken, slates }),
+    [feed, pictures, teamRuns, feedToken, slates],
   );
 }
 

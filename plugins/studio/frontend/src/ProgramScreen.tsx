@@ -114,6 +114,7 @@ export function ProgramScreen() {
       feeds={feed.feeds.data}
       screens={screensOnAir(feed, now, performance.now())}
       feedToken={feed.feedToken}
+      slates={feed.slates}
     />
   );
 }
