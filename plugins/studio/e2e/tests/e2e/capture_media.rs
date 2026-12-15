@@ -148,16 +148,35 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         }
     };
     assign(false).await;
+    // The token a beat from this machine gets, as a copy of its secret would.
+    let publish_token = || {
+        let (app, secret) = (&app, enrolment.secret.clone());
+        async move {
+            let res = app
+                .post_without_token(
+                    &format!("/api/v1/p/studio/api/plugins/studio/capture/beat?secret={secret}"),
+                    &json!({ "cameras": [], "screen": true, "cam_running": true,
+                             "screen_running": true, "restarts": 0, "version": "test" }),
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body["publish_token"].as_str().unwrap().to_string()
+        }
+    };
 
-    let agent = tokio::spawn(capture::run(
-        CaptureOptions {
-            dir: dir.join("agent"),
-            ffmpeg,
-            devices: Box::new(Generated),
-        },
-        enrolment.clone(),
-        stop.clone(),
-    ));
+    let run_agent = |halt: CancellationToken| {
+        tokio::spawn(capture::run(
+            CaptureOptions {
+                dir: dir.join("agent"),
+                ffmpeg: ffmpeg.clone(),
+                devices: Box::new(Generated),
+            },
+            enrolment.clone(),
+            halt,
+        ))
+    };
+    let halt = CancellationToken::new();
+    let agent = run_agent(halt.clone());
 
     // Both feeds come up on the relay, and the setup page sees them run.
     until("both feeds are up on the relay", || async {
@@ -176,17 +195,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     .await;
 
     // A token read off the machine cannot replace its running feed.
-    let res = app
-        .post_without_token(
-            &format!(
-                "/api/v1/p/studio/api/plugins/studio/capture/beat?secret={}",
-                enrolment.secret
-            ),
-            &json!({ "cameras": [], "screen": true, "cam_running": true,
-                     "screen_running": true, "restarts": 0, "version": "test" }),
-        )
-        .await;
-    let token = res.body["publish_token"].as_str().unwrap().to_string();
+    let token = publish_token().await;
     let path = format!("c{contest}/u{user}/cam");
     let status = ask_relay(&path, "whip", &token).await;
     assert!(
@@ -218,6 +227,54 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     })
     .await;
 
+    // A publisher that ignores its orders is dropped by the relay once
+    // staff stop the machine: it never beats, so only the relay ends it.
+    halt.cancel();
+    agent.await.unwrap().unwrap();
+    until("both feeds are down after the agent quits", || async {
+        feeds_of(&app, &admin, contest, user).await == ("down".into(), "down".into())
+    })
+    .await;
+    let token = publish_token().await;
+    let mut rogue = tokio::process::Command::new(&ffmpeg)
+        .args(pattern((640, 360), 15).args)
+        .args(capture::output_args(
+            &Encode {
+                width: 640,
+                height: 360,
+                fps: 15,
+                kbps: 500,
+                keyframe_secs: 1,
+            },
+            &capture::publish_url("rtsp://127.0.0.1:8554", &path, &token),
+        ))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    until("the disobedient publisher is up", || async {
+        feeds_of(&app, &admin, contest, user).await.0 == "up"
+    })
+    .await;
+    assign(true).await;
+    let exited = tokio::time::timeout(std::time::Duration::from_secs(30), rogue.wait())
+        .await
+        .expect("the relay drops the stopped machine's publisher");
+    assert!(exited.is_ok());
+    until("its feed is down", || async {
+        feeds_of(&app, &admin, contest, user).await.0 == "down"
+    })
+    .await;
+    assign(false).await;
+    let halt = CancellationToken::new();
+    let agent = run_agent(halt.clone());
+    until("both feeds are up from the agent again", || async {
+        feeds_of(&app, &admin, contest, user).await == ("up".into(), "up".into())
+    })
+    .await;
+
     // Forgotten, the agent stops for good: no retry brings it back.
     let res = app
         .post_with_token(
@@ -236,6 +293,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
         error.downcast_ref::<relay::Refused>().is_some(),
         "{error:#}"
     );
+    halt.cancel();
     stop.cancel();
     let _ = std::fs::remove_dir_all(dir);
 }

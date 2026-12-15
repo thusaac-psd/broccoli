@@ -71,6 +71,8 @@ import { TeamMachines } from './TeamMachines.tsx';
 
 const KEYS_POLL_MS = 10_000;
 const SOURCES_POLL_MS = 3_000;
+/** The capture machines' code changes rarely: read now and then. */
+const CAPTURE_POLL_MS = 10_000;
 
 /**
  * Setting up a contest's broadcast: a key for OBS with every address and an
@@ -687,6 +689,12 @@ function Preflight({
   const relayStatus = useRelayStatus(contestId).data;
   const relayUrl = feedsQuery.data?.relay_url ?? null;
   const reachable = useRelayReach(relayUrl);
+  const captureQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'capture'],
+    queryFn: studio.capture,
+    refetchInterval: pollInterval(CAPTURE_POLL_MS),
+  });
+  const capture = useQueryState(captureQuery);
   const board = feed.board.data;
   const checks = preflight({
     overlayKeys: overlayKeys ?? 0,
@@ -710,6 +718,10 @@ function Preflight({
             reachable,
           }
         : null,
+    codeLiveWhileRunning:
+      capture.status === 'data' &&
+      capture.data.started &&
+      capture.data.code !== null,
   }).map((check) =>
     check.id === 'key' && overlayKeys === null
       ? { ...check, state: 'unknown' as const }

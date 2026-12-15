@@ -118,6 +118,31 @@ pub struct FeedReport {
     pub ready: bool,
     pub readers: u32,
     pub bytes_received: u64,
+    /// Who publishes it, for dropping them; kept on the relay.
+    #[serde(skip)]
+    pub source: Option<Source>,
+}
+
+/// A feed's publisher, as MediaMTX names it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Source {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub id: String,
+}
+
+impl Source {
+    /// MediaMTX's API route that drops this publisher, for the kinds the
+    /// relay's config serves.
+    pub fn kick_path(&self) -> Option<String> {
+        let kind = match self.kind.as_str() {
+            "rtspSession" => "rtspsessions",
+            "rtspsSession" => "rtspssessions",
+            "webRTCSession" => "webrtcsessions",
+            _ => return None,
+        };
+        Some(format!("/v3/{kind}/kick/{}", self.id))
+    }
 }
 
 /// MediaMTX's list of paths (`GET /v3/paths/list`).
@@ -136,6 +161,8 @@ struct PathItem {
     readers: Vec<serde_json::Value>,
     #[serde(default)]
     bytes_received: u64,
+    #[serde(default)]
+    source: Option<Source>,
 }
 
 /// The feeds in MediaMTX's path list `body`.
@@ -149,6 +176,7 @@ pub fn feeds_of(body: &str) -> anyhow::Result<Vec<FeedReport>> {
             ready: item.ready,
             readers: u32::try_from(item.readers.len()).unwrap_or(u32::MAX),
             bytes_received: item.bytes_received,
+            source: item.source,
         })
         .collect())
 }
@@ -172,10 +200,38 @@ pub fn with_dropped(
                 ready: false,
                 readers: 0,
                 bytes_received: 0,
+                source: None,
             });
         }
     }
     feeds
+}
+
+/// Drops the publishers of `paths` among `feeds`, as studio asks: their
+/// machines may no longer publish.
+async fn drop_publishers(client: &reqwest::Client, feeds: &[FeedReport], paths: &[String]) {
+    for feed in feeds.iter().filter(|feed| paths.contains(&feed.path)) {
+        let Some(kick) = feed.source.as_ref().and_then(Source::kick_path) else {
+            continue;
+        };
+        info!(
+            path = feed.path,
+            "dropping a publisher studio no longer allows"
+        );
+        match client.post(format!("{MEDIAMTX_API}{kick}")).send().await {
+            Ok(res) if res.status().is_success() => {}
+            Ok(res) => warn!(
+                path = feed.path,
+                "MediaMTX answered {} to a drop",
+                res.status()
+            ),
+            Err(e) => warn!(
+                path = feed.path,
+                "dropping a publisher: {}",
+                e.without_url()
+            ),
+        }
+    }
 }
 
 /// What the relay shows in the sources list: how many feeds are up.
@@ -253,7 +309,12 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                 };
                 if let Some(feeds) = &feeds {
                     match report_feeds(&client, &report, feeds).await {
-                        Reported::Done(new) => answer = new,
+                        Reported::Done(new) => {
+                            if let Some(new) = &new {
+                                drop_publishers(&client, feeds, &new.drop).await;
+                            }
+                            answer = new;
+                        }
                         Reported::Failed => {}
                         Reported::Replaced => {
                             error!(
@@ -515,6 +576,9 @@ pub struct ReportAnswer {
     pub expected: usize,
     /// Too many feeds dropped, by studio's rule.
     pub degraded: bool,
+    /// Feeds whose publishers studio no longer allows.
+    #[serde(default)]
+    pub drop: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -654,15 +718,39 @@ mod tests {
                     ready: true,
                     readers: 2,
                     bytes_received: 123456,
+                    source: Some(Source {
+                        kind: "webRTCSession".into(),
+                        id: "x".into()
+                    }),
                 },
                 FeedReport {
                     path: "c7/u4/screen".into(),
                     ready: false,
                     readers: 0,
                     bytes_received: 0,
+                    source: None,
                 },
             ]
         );
+        assert_eq!(
+            feeds[0]
+                .source
+                .as_ref()
+                .and_then(Source::kick_path)
+                .as_deref(),
+            Some("/v3/webrtcsessions/kick/x")
+        );
+        let rtsp = Source {
+            kind: "rtspSession".into(),
+            id: "a1".into(),
+        };
+        assert_eq!(
+            rtsp.kick_path().as_deref(),
+            Some("/v3/rtspsessions/kick/a1")
+        );
+        // What studio receives leaves the publisher out.
+        let sent = serde_json::to_value(&feeds[0]).unwrap();
+        assert!(sent.get("source").is_none(), "{sent}");
         assert_eq!(showing(&feeds), "1 feeds up");
         assert_eq!(showing(&[]), "0 feeds up");
     }
@@ -674,6 +762,7 @@ mod tests {
             ready,
             readers: 0,
             bytes_received: 0,
+            source: None,
         };
         let mut seen = std::collections::BTreeSet::new();
         let first = with_dropped(

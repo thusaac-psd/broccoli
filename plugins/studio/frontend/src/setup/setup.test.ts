@@ -211,6 +211,33 @@ test('the relay installs as a service and its key never goes on the command line
   );
 });
 
+test('a code machines still enrol with warns once the contest runs', () => {
+  const lines = (codeLiveWhileRunning?: boolean) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 200, full: true } },
+      runs: { data: {} },
+      show: { data: show('board') },
+      relay: noFeeds,
+      codeLiveWhileRunning,
+    });
+  assert.equal(
+    lines().find((c) => c.id === 'enrolCode'),
+    undefined,
+  );
+  assert.equal(
+    lines(false).find((c) => c.id === 'enrolCode'),
+    undefined,
+  );
+  assert.deepEqual(
+    lines(true).find((c) => c.id === 'enrolCode'),
+    { id: 'enrolCode', state: 'warn' },
+  );
+  assert.equal(overall(lines(true)), 'warn');
+});
+
 test('the relay line is left out without team feeds and says what to fix with them', () => {
   type Input = Parameters<typeof preflight>[0];
   const line = (relay: Input['relay'], sources: Input['sources'] = []) =>

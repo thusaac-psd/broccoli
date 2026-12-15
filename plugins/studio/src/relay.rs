@@ -317,6 +317,27 @@ pub struct ReportAnswer {
     /// not now. Feeds never published do not count, so a relay waiting for
     /// teams to start is not degraded.
     pub degraded: bool,
+    /// Feeds published now that no machine may publish: its machine was
+    /// stopped, paused, given another team or forgotten. The relay drops
+    /// their publishers, so staff stopping a machine takes its feeds off at
+    /// once, not at its next beat, even from an agent that does not obey.
+    pub drop: Vec<String>,
+}
+
+/// The paths among `feeds` that are published now but whose team in
+/// contest `contest_id` is not in `allowed`, the teams a machine may
+/// currently publish for.
+pub fn to_drop(feeds: &[FeedReport], contest_id: i32, allowed: &[i32]) -> Vec<String> {
+    feeds
+        .iter()
+        .filter(|feed| feed.ready)
+        .filter(|feed| {
+            feed_path(&feed.path).is_some_and(|path| {
+                path.contest_id == contest_id && !allowed.contains(&path.user_id)
+            })
+        })
+        .map(|feed| feed.path.clone())
+        .collect()
 }
 
 impl RelayStatus {
@@ -331,6 +352,7 @@ impl RelayStatus {
             up: self.up,
             expected: self.expected,
             degraded: down * 10 > self.expected,
+            drop: Vec::new(),
         }
     }
 }
@@ -606,6 +628,28 @@ pub fn mediamtx_config(contest_id: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relay_drops_publishers_no_machine_may_publish_for() {
+        let feed = |path: &str, ready: bool| FeedReport {
+            path: path.into(),
+            ready,
+            readers: 0,
+            bytes_received: 0,
+        };
+        let feeds = [
+            feed("c7/u3/cam", true),
+            feed("c7/u3/screen", true),
+            feed("c7/u4/cam", true),
+            feed("c7/u5/cam", false),
+            feed("c8/u9/cam", true),
+        ];
+        assert_eq!(to_drop(&feeds, 7, &[3]), vec!["c7/u4/cam".to_string()]);
+        assert_eq!(
+            to_drop(&feeds, 7, &[]),
+            vec!["c7/u3/cam", "c7/u3/screen", "c7/u4/cam"]
+        );
+    }
 
     #[test]
     fn agents_publish_over_rtsp_to_the_relays_own_host() {

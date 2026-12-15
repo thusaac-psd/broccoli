@@ -360,11 +360,15 @@ export const CAPTURE = SHOW.replace(/\/show$/, '/capture');
 /**
  * A contest's capture machines at size: every team of the extreme board,
  * one machine each, with two unassigned, two silent, one stopped, one with
- * only its screen, one with neither feed, and a long hostname.
+ * only its screen, one with neither feed, one enrolled again, and a long
+ * hostname.
  */
+export const CODE =
+  '3f9c1e7a5b2d4c8e9a0f6b1d2c3e4f5a7b8c9d0e1f2a3b4c5d6e7f8091a2b3c4';
+
 export function capture({
   paused = false,
-  code = 'K7QH-2MXP',
+  code = CODE,
 }: { paused?: boolean; code?: string | null } = {}) {
   const rows = board(false, { extreme: true }).rows;
   const teams = rows.map((row, i) => ({
@@ -399,6 +403,7 @@ export function capture({
       room: assigned ? team.room : null,
       seat: assigned ? team.seat : null,
       stopped: i === 5,
+      reenrolled: i === 9,
       seen_secs_ago: i === 2 ? null : silent ? 74.6 : 3.2,
       report:
         i === 2
@@ -418,6 +423,7 @@ export function capture({
     code,
     code_expires_in_secs: code ? 86_000 : null,
     paused,
+    started: true,
     agents,
     teams,
   };

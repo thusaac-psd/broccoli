@@ -446,7 +446,12 @@ pub fn handle_relay_report(
         .into());
     }
     if let Some(contest_id) = relay::record_report(host, relay_secret(req), &report)? {
-        let answer = relay::read_relay_status(host, contest_id)?.answer();
+        let mut answer = relay::read_relay_status(host, contest_id)?.answer();
+        answer.drop = relay::to_drop(
+            &report.feeds,
+            contest_id,
+            &capture::publishing(host, contest_id)?,
+        );
         ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
@@ -567,6 +572,23 @@ pub fn handle_capture_forget(
     json(&capture::read(host, contest_id)?)
 }
 
+/// Staff confirm a re-enrolled machine is the one at its seat.
+pub fn handle_capture_confirm(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    if !capture::confirm(host, contest_id, agent_id(req)?)? {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchMachine,
+            "No such machine in this contest",
+        )
+        .into());
+    }
+    json(&capture::read(host, contest_id)?)
+}
+
 #[derive(Deserialize)]
 struct SeatMap {
     text: String,
@@ -632,6 +654,12 @@ pub fn handle_capture_enrol(
             409,
             Refusal::TooManyMachines,
             format!("A contest enrols at most {} machines", capture::AGENTS_MAX),
+        )
+        .into()),
+        Err(EnrolRefused::Active) => Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::MachineActive,
+            "A machine with this hostname is running in this contest",
         )
         .into()),
     }

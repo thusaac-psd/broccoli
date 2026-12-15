@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { CaptureMachine, MachineReport } from '../feed/types.ts';
-import { expiresIn, machineState, needsAttention } from './machines.ts';
+import {
+  expiresIn,
+  machineNeedsAttention,
+  machineState,
+  needsAttention,
+  troubleFirst,
+} from './machines.ts';
 
 const report = (cam: boolean, screen: boolean): MachineReport => ({
   cameras: ['USB Camera'],
@@ -25,6 +31,7 @@ const machine = (over: Partial<CaptureMachine> = {}): CaptureMachine => ({
   stopped: false,
   seen_secs_ago: 3,
   report: report(true, true),
+  reenrolled: false,
   ...over,
 });
 
@@ -69,6 +76,30 @@ test('only states someone must act on need attention', () => {
   assert.equal(needsAttention('paused'), false);
   assert.equal(needsAttention('silent'), true);
   assert.equal(needsAttention('camOnly'), true);
+});
+
+test('trouble comes first, then by hostname', () => {
+  const sorted = troubleFirst(
+    [
+      machine({ id: 1, hostname: 'b-ok' }),
+      machine({ id: 2, hostname: 'a-ok' }),
+      machine({ id: 3, hostname: 'z-silent', seen_secs_ago: null }),
+      machine({ id: 4, hostname: 'c-new', reenrolled: true }),
+      machine({ id: 5, hostname: 'd-free', user_id: null }),
+      machine({ id: 6, hostname: 'e-stopped', stopped: true }),
+      machine({ id: 7, hostname: 'f-screen', report: report(false, true) }),
+    ],
+    false,
+  );
+  assert.deepEqual(
+    sorted.map(({ machine }) => machine.hostname),
+    ['z-silent', 'f-screen', 'd-free', 'c-new', 'e-stopped', 'a-ok', 'b-ok'],
+  );
+  assert.equal(machineNeedsAttention(sorted[3].machine, sorted[3].state), true);
+  assert.equal(
+    machineNeedsAttention(sorted[5].machine, sorted[5].state),
+    false,
+  );
 });
 
 test('a code expiry rounds up to the minute', () => {

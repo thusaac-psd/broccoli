@@ -246,6 +246,9 @@ pub enum EnrolRefused {
     Hostname,
     /// The contest has [`AGENTS_MAX`] machines.
     Full,
+    /// A machine of this hostname beat within [`SILENT_SECS`]: it is
+    /// running, and only staff forgetting it frees its name.
+    Active,
 }
 
 /// An enrolled machine: its contest and its secret, shown to it once.
@@ -255,8 +258,11 @@ pub struct Enrolled {
     pub secret: String,
 }
 
-/// Enrols the machine `hostname` with enrolment code `code`. A machine that
-/// enrols again (reinstalled, say) gets a new secret and keeps its team.
+/// Enrols the machine `hostname` with enrolment code `code`. The code
+/// passes through every contestant machine, so a hostname already enrolled
+/// is taken again only while its machine is silent: a reinstalled machine
+/// gets a new secret and keeps its team, and is marked re-enrolled until
+/// staff confirm it, since anyone holding the code could have sent it.
 pub fn enrol(
     host: &Host,
     code: &str,
@@ -283,21 +289,27 @@ pub fn enrol(
         return Ok(Err(EnrolRefused::Full));
     }
     let secret = new_secret(host)?;
-    host.db.execute_with_args(
+    let taken = host.db.execute_with_args(
         &format!(
             "INSERT INTO studio_capture_agent (contest_id, hostname, secret_hash, enrolled_at) \
              VALUES ($2, $3, {}, now()) \
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
-                   seen_at = NULL, report = NULL, publish_hash = NULL",
+                   seen_at = NULL, report = NULL, publish_hash = NULL, reenrolled_at = now() \
+               WHERE studio_capture_agent.seen_at IS NULL \
+                  OR studio_capture_agent.seen_at < now() - make_interval(secs => $4::float8)",
             hash_of(1)
         ),
         &[
             Value::from(secret.as_str()),
             Value::from(contest_id),
             Value::from(hostname),
+            Value::from(SILENT_SECS),
         ],
     )?;
+    if taken == 0 {
+        return Ok(Err(EnrolRefused::Active));
+    }
     Ok(Ok(Enrolled { contest_id, secret }))
 }
 
@@ -386,6 +398,24 @@ pub fn may_publish(
         ],
     )?;
     Ok(found.is_some())
+}
+
+#[derive(Debug, Deserialize)]
+struct Publisher {
+    user_id: i32,
+}
+
+/// The teams of contest `contest_id` a machine may currently publish for: each
+/// assigned to a machine that is not stopped, while capture is not paused.
+pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
+    let rows: Vec<Publisher> = host.db.query_with_args(
+        "SELECT a.user_id FROM studio_capture_agent a \
+         LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
+         WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
+           AND NOT a.stopped AND NOT COALESCE(c.paused, false)",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(rows.into_iter().map(|row| row.user_id).collect())
 }
 
 /// A new enrolment code for contest `contest_id`, valid for
@@ -512,6 +542,15 @@ pub fn forget(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkEr
     Ok(removed > 0)
 }
 
+/// Staff confirm a re-enrolled machine is the one at its seat.
+pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkError> {
+    let confirmed = host.db.execute_with_args(
+        "UPDATE studio_capture_agent SET reenrolled_at = NULL WHERE contest_id = $1 AND id = $2",
+        &[Value::from(contest_id), Value::from(agent_id)],
+    )?;
+    Ok(confirmed > 0)
+}
+
 /// One line of a seat map: a machine and the team that sits at it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seat<'a> {
@@ -606,6 +645,9 @@ pub struct AgentView {
     /// Seconds since it last beat; none before its first beat.
     pub seen_secs_ago: Option<f64>,
     pub report: Option<AgentReport>,
+    /// It enrolled again under a name already enrolled, and staff have not
+    /// yet confirmed it is the machine at that seat.
+    pub reenrolled: bool,
 }
 
 /// A team a machine can be assigned.
@@ -625,6 +667,9 @@ pub struct CaptureView {
     pub code: Option<String>,
     pub code_expires_in_secs: Option<f64>,
     pub paused: bool,
+    /// The contest has started: a code still live lets anyone holding it
+    /// enrol, so the page says to revoke it.
+    pub started: bool,
     /// Every machine: unassigned first, then by hostname.
     pub agents: Vec<AgentView>,
     /// Every team, by room, seat and username.
@@ -636,6 +681,11 @@ struct CaptureRow {
     code: Option<String>,
     expires_in_secs: Option<f64>,
     paused: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct Started {
+    started: bool,
 }
 
 /// Contest `contest_id`'s capture: its code, its switch and every machine.
@@ -650,7 +700,8 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
     )?;
     let agents: Vec<AgentView> = host.db.query_with_args(
         "SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
-                a.stopped, extract(epoch FROM now() - a.seen_at)::float8 AS seen_secs_ago, a.report \
+                a.stopped, extract(epoch FROM now() - a.seen_at)::float8 AS seen_secs_ago, a.report, \
+                a.reenrolled_at IS NOT NULL AS reenrolled \
          FROM studio_capture_agent a \
          LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
          LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
@@ -665,6 +716,13 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
          ORDER BY cu.room NULLS LAST, cu.seat NULLS LAST, u.username",
         &[Value::from(contest_id)],
     )?;
+    let started: Option<Started> = host.db.query_one_with_args(
+        &format!(
+            "SELECT {} >= 0 AS started FROM contest c WHERE c.id = $1",
+            broccoli_server_sdk::contest::elapsed_ms_sql("c", "now()")
+        ),
+        &[Value::from(contest_id)],
+    )?;
     let (code, code_expires_in_secs, paused) = match row {
         Some(row) => (row.code, row.expires_in_secs, row.paused),
         None => (None, None, false),
@@ -673,6 +731,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         code,
         code_expires_in_secs,
         paused,
+        started: started.is_some_and(|s| s.started),
         agents,
         teams,
     })

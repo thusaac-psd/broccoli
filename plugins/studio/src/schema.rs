@@ -132,6 +132,7 @@ const STATEMENTS: &[&str] = &[
         seen_at     TIMESTAMPTZ,
         report      JSONB,
         publish_hash TEXT,
+        reenrolled_at TIMESTAMPTZ,
         UNIQUE (contest_id, hostname)
     )
     "#,

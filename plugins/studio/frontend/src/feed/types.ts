@@ -227,6 +227,9 @@ export interface CaptureMachine {
   /** Null before its first beat. */
   seen_secs_ago: number | null;
   report: MachineReport | null;
+  /** It enrolled again under a name already enrolled; staff have not yet
+      confirmed it is the machine at that seat. */
+  reenrolled: boolean;
 }
 
 /** A team a machine can be assigned to. */
@@ -245,6 +248,8 @@ export interface Capture {
   code_expires_in_secs: number | null;
   /** Every machine stops capturing. */
   paused: boolean;
+  /** The contest has started, so a live code should be revoked. */
+  started: boolean;
   /** Unassigned first. */
   agents: CaptureMachine[];
   teams: CaptureTeam[];
