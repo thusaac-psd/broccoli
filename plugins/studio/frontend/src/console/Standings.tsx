@@ -4,6 +4,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { LayoutList } from 'lucide-react';
 import {
   memo,
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
@@ -44,6 +45,8 @@ interface Props {
   boardView: { page: number; around?: number } | null;
   /** Another page of the board scene in preview. */
   onBoardPage: (page: number) => void;
+  /** Shown in place of the title: the switch to the feed wall. */
+  heading?: ReactNode;
 }
 
 /**
@@ -61,6 +64,7 @@ export const Standings = memo(function Standings({
   onProblem,
   boardView,
   onBoardPage,
+  heading,
 }: Props) {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -95,10 +99,11 @@ export const Standings = memo(function Standings({
       className="flex min-h-0 flex-col overflow-hidden rounded-md border"
       aria-labelledby={id}
     >
-      <div className="flex items-center gap-3 border-b px-3 py-1.5">
-        <h2 id={id} className="text-sm font-semibold">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5">
+        <h2 id={id} className={heading ? 'sr-only' : 'text-sm font-semibold'}>
           {t('studio.console.standings.title')}
         </h2>
+        {heading}
         <div className="relative ml-auto w-64 max-w-full">
           <Input
             ref={filterRef}

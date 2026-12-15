@@ -6,7 +6,20 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, FEEDS, runs, servePictures, SHOW, show } from './data';
+import {
+  board,
+  CAPTURE,
+  capture,
+  FEED,
+  FEEDS,
+  RELAY,
+  relayStatus,
+  runs,
+  servePictures,
+  SHOW,
+  show,
+} from './data';
+import { serveRelay } from './relay';
 
 // The director console: preview and program drawn from what a broadcast key
 // reads, the next shot built below, Take, Undo and Hold, and every overlay's
@@ -933,5 +946,162 @@ test.describe('director console', () => {
     await expect(
       page.getByRole('radiogroup', { name: 'Big picture' }),
     ).toHaveCount(0);
+  });
+});
+
+test.describe('feed wall', () => {
+  const RELAY_URL = 'http://relay.test:8889';
+
+  async function openWall(
+    page: Page,
+    {
+      thumbs = true,
+      heldBack = false,
+      state = new FakeShow(),
+    }: { thumbs?: boolean; heldBack?: boolean; state?: FakeShow } = {},
+  ) {
+    let offers: { path: string }[] = [];
+    const opened = await open(page, {
+      state,
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: RELAY_URL, tokens_enforced: true }),
+        ],
+        ['GET', at(RELAY), () => relayStatus()],
+        ['GET', at(CAPTURE), () => ({ ...capture(), thumbs })],
+        ['GET', at(`${FEED}/board`), () => board(heldBack)],
+      ],
+      before: async (page) => {
+        offers = await serveRelay(page, RELAY_URL, KEY, 0);
+      },
+    });
+    await page
+      .getByTestId('lower-switch')
+      .getByRole('radio', { name: 'Feed wall' })
+      .click();
+    return { ...opened, offers: () => offers };
+  }
+
+  const wall = (page: Page) => page.getByTestId('feed-wall');
+  const tile = (page: Page, team: number) =>
+    wall(page).locator(`li[data-team="${team}"]`);
+
+  test('every team has a tile, and only the tiles on screen play their small copies', async ({
+    page,
+  }) => {
+    const { offers } = await openWall(page);
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(200);
+    const playing = wall(page).locator('li[data-state="live"]');
+    await expect(playing.first()).toBeVisible();
+    const live = await playing.count();
+    expect(live).toBeGreaterThan(0);
+    expect(live).toBeLessThan(48);
+    // Screen and webcam copies, never a full feed.
+    await expect.poll(() => offers().length).toBeGreaterThanOrEqual(live * 2);
+    const paths = offers().map((offer) => offer.path);
+    expect(
+      paths.every((path) => /\/c1\/u\d+\/(screen|cam)-thumb\/whep$/.test(path)),
+    ).toBe(true);
+    // An up team's tile plays both its copies.
+    await expect(
+      tile(page, 1010).locator('video[data-state="playing"]'),
+    ).toHaveCount(2);
+    // A team far down the wall rests until it is scrolled to.
+    const last = tile(page, 1199);
+    await expect(last).toHaveAttribute('data-state', 'resting');
+    expect(paths.some((path) => path.includes('/u1199/'))).toBe(false);
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toHaveAttribute('data-state', 'live');
+    await expect
+      .poll(() => offers().some((offer) => offer.path.includes('/u1199/')))
+      .toBe(true);
+    await expect(page.getByTestId('wall-live')).toContainText('of 200');
+  });
+
+  test('a tile puts its team in preview, then takes it on air', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    await openWall(page, { state });
+    const team = board(false).rows[10]!;
+    await tile(page, team.user_id)
+      .getByRole('button', { name: `${team.display_name} to preview` })
+      .click();
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'team', params: { team: team.user_id } });
+    await tile(page, team.user_id).getByTestId('wall-take').click();
+    await expect.poll(() => state.program.scene).toBe('team');
+    await expect(
+      tile(page, team.user_id).getByText('On air', { exact: true }),
+    ).toBeVisible();
+  });
+
+  test('filters narrow the wall with no typing, and a seat finds its team', async ({
+    page,
+  }) => {
+    await openWall(page);
+    const filter = page.getByTestId('wall-filter');
+    await filter.getByRole('radio', { name: 'Top 12' }).click();
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(12);
+    await filter.getByRole('radio', { name: 'Around' }).click();
+    await expect(
+      page.getByText('Put a team in preview to see the teams around it.'),
+    ).toBeVisible();
+    await filter.getByRole('radio', { name: 'All' }).click();
+    await page.getByRole('textbox', { name: 'Find a team' }).fill('Hall B 07');
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(1);
+    await expect(wall(page).locator('li[data-team]')).toHaveAttribute(
+      'data-team',
+      '1056',
+    );
+  });
+
+  test('a tile with no picture says why', async ({ page }) => {
+    await openWall(page);
+    // Team 2's webcam and screen dropped; team 5's machine never sent.
+    await expect(tile(page, 1001)).toHaveAttribute('data-state', 'down');
+    await expect(tile(page, 1001)).toContainText(
+      'Feed dropped: the machine stopped sending',
+    );
+    await expect(tile(page, 1005)).toHaveAttribute('data-state', 'never');
+    await expect(tile(page, 1005)).toContainText(
+      'No machine has sent this team’s feed',
+    );
+  });
+
+  test('with the small copies off, no tile asks the relay', async ({
+    page,
+  }) => {
+    const { offers } = await openWall(page, { thumbs: false });
+    await expect(tile(page, 1010)).toHaveAttribute('data-state', 'copiesOff');
+    await expect(tile(page, 1010)).toContainText(
+      'Small copies are off in setup',
+    );
+    expect(offers()).toEqual([]);
+  });
+
+  test('while results are hidden, the wall says screens may not go on air', async ({
+    page,
+  }) => {
+    await openWall(page, { heldBack: true });
+    await expect(page.getByTestId('wall-held')).toHaveText(
+      'Results are hidden: screens are visible to you here, not allowed on air',
+    );
+    await page
+      .getByTestId('wall-view')
+      .getByRole('radio', { name: 'Webcams' })
+      .click();
+    await expect(page.getByTestId('wall-held')).toHaveCount(0);
+  });
+
+  test('without a relay, the console shows only the standings', async ({
+    page,
+  }) => {
+    await open(page);
+    await expect(page.getByTestId('lower-switch')).toHaveCount(0);
+    await expect(page.getByTestId('standings')).toBeVisible();
   });
 });
