@@ -460,13 +460,15 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
 /**
  * Whether team screens may go on air now (`screensAllowed`), from the
  * page's live board read, never a board a held show keeps: at server time
- * `nowMs` and `performance.now()` `perfNow`.
+ * `nowMs` and `performance.now()` `perfNow`. Staff letting screens on air
+ * while results are hidden (`screens_while_held`) allows them throughout.
  */
 export function screensOnAir(
   feed: ScreenFeed,
   nowMs: number,
   perfNow: number,
 ): boolean {
+  if (feed.feeds.data?.screens_while_held) return true;
   const board = feed.board.data;
   const contest = feed.contest.data;
   if (!board || !contest || feed.board.okAt === null) return false;

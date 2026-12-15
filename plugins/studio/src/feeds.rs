@@ -67,6 +67,8 @@ struct Row {
     relay_url: Option<String>,
     #[serde(default)]
     enforced: bool,
+    #[serde(default)]
+    screens_while_held: bool,
 }
 
 /// The feed settings as read: the relay address, and whether the relay has
@@ -75,18 +77,22 @@ struct Row {
 pub struct FeedsView {
     pub relay_url: Option<String>,
     pub tokens_enforced: bool,
+    /// Team screens may go on air while results are hidden. Off unless
+    /// staff turned it on: a screen can show its team's own verdicts.
+    pub screens_while_held: bool,
 }
 
 /// `contest_id`'s feed settings; none while nothing was saved.
 pub fn read(host: &Host, contest_id: i32) -> Result<FeedsView, SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
-        "SELECT relay_url, relay_seen_at IS NOT NULL AS enforced \
+        "SELECT relay_url, relay_seen_at IS NOT NULL AS enforced, screens_while_held \
          FROM studio_feed WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
     Ok(row.map_or_else(FeedsView::default, |r| FeedsView {
         relay_url: r.relay_url,
         tokens_enforced: r.enforced,
+        screens_while_held: r.screens_while_held,
     }))
 }
 
@@ -104,6 +110,44 @@ pub fn write(host: &Host, contest_id: i32, feeds: &Feeds, by: &str) -> Result<()
             Value::from(by),
         ],
     )?;
+    Ok(())
+}
+
+/// Lets team screens on air while `contest_id`'s results are hidden, or
+/// stops it, and writes who did so into the show's log.
+pub fn set_screens_while_held(
+    host: &Host,
+    contest_id: i32,
+    on: bool,
+    by_user: Option<i32>,
+    by: &str,
+) -> Result<(), SdkError> {
+    let txn = host.db.begin()?;
+    txn.execute_with_args(
+        "INSERT INTO studio_feed (contest_id, relay_url, screens_while_held, changed_at, changed_by) \
+         VALUES ($1, NULL, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET screens_while_held = EXCLUDED.screens_while_held, \
+               changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(on), Value::from(by)],
+    )?;
+    txn.execute_with_args(
+        "INSERT INTO studio_show_log \
+           (contest_id, version, action, shot, held, at, by_user, by_name) \
+         SELECT $1, COALESCE(s.version, 0), $2, NULL, COALESCE(s.held, false), now(), $3, $4 \
+         FROM (SELECT 1) one LEFT JOIN studio_show s ON s.contest_id = $1",
+        &[
+            Value::from(contest_id),
+            Value::from(if on {
+                "screens-while-held-on"
+            } else {
+                "screens-while-held-off"
+            }),
+            by_user.map_or(Value::Null, Value::from),
+            Value::from(by),
+        ],
+    )?;
+    txn.commit()?;
     Ok(())
 }
 

@@ -1106,6 +1106,42 @@ test.describe('feed wall', () => {
     await expect(page.getByTestId('wall-held')).toHaveCount(0);
   });
 
+  test('while staff let screens on air during the freeze, the console and the wall say so', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({
+            relay_url: RELAY_URL,
+            tokens_enforced: true,
+            screens_while_held: true,
+          }),
+        ],
+        ['GET', at(RELAY), () => relayStatus()],
+        ['GET', at(CAPTURE), () => capture()],
+        ['GET', at(`${FEED}/board`), () => board(true)],
+      ],
+    });
+    await expect(page.getByTestId('screens-while-held-on')).toHaveText(
+      'Screens allowed on air while results are hidden',
+    );
+    // The mocked server offers no live stream: the console says its
+    // updates come late, not how it gets them.
+    await expect(page.getByTestId('updates-delayed')).toHaveText(
+      'Updates delayed, reconnecting',
+    );
+    await page
+      .getByTestId('lower-switch')
+      .getByRole('radio', { name: 'Feed wall' })
+      .click();
+    await expect(page.getByTestId('wall-held')).toHaveText(
+      'Screens allowed on air while results are hidden',
+    );
+  });
+
   test('without a relay, the console shows only the standings', async ({
     page,
   }) => {

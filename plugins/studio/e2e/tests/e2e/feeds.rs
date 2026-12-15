@@ -45,7 +45,7 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
 
     assert_eq!(
         read_with_key().await,
-        json!({ "relay_url": null, "tokens_enforced": false })
+        json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false })
     );
 
     // Saved trimmed, without its trailing slash.
@@ -57,7 +57,11 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let saved = json!({ "relay_url": "http://10.0.0.5:8889", "tokens_enforced": false });
+    let saved = json!({
+        "relay_url": "http://10.0.0.5:8889",
+        "tokens_enforced": false,
+        "screens_while_held": false
+    });
     assert_eq!(res.body, saved);
     assert_eq!(read_with_key().await, saved);
     let res = app.get_with_token(&route(contest), &admin).await;
@@ -95,6 +99,66 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         read_with_key().await,
-        json!({ "relay_url": null, "tokens_enforced": false })
+        json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_let_screens_on_air_while_results_are_hidden_and_the_log_says_who() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("held_admin", "pass1234", "admin")
+        .await;
+    let contestant = app.create_authenticated_user("held_team", "pass1234").await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    app.register_for_contest(contest, &contestant).await;
+    let switch = format!("{}/screens-while-held", route(contest));
+
+    // A team cannot turn it on.
+    let res = app
+        .put_with_token(&switch, &json!({ "on": true }), &contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+
+    let res = app
+        .put_with_token(&switch, &json!({ "on": true }), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["screens_while_held"], true, "{}", res.text);
+    // Setting the relay keeps it.
+    let res = app
+        .put_with_token(
+            &route(contest),
+            &json!({ "relay_url": "http://10.0.0.5:8889" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.body["screens_while_held"], true, "{}", res.text);
+    let res = app
+        .put_with_token(&switch, &json!({ "on": false }), &admin)
+        .await;
+    assert_eq!(res.body["screens_while_held"], false, "{}", res.text);
+
+    // Both changes are in the show's log, newest first, with who made them.
+    let res = app
+        .get_with_token(
+            &format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/log"),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let entries = res.body["entries"].as_array().cloned().unwrap();
+    let actions: Vec<_> = entries
+        .iter()
+        .map(|e| (e["action"].as_str().unwrap(), e["by"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            ("screens-while-held-off", "held_admin"),
+            ("screens-while-held-on", "held_admin")
+        ]
     );
 }
