@@ -50,6 +50,8 @@ broccoli_server_sdk::refusal_codes! {
         TooManyMachines = "TOO_MANY_MACHINES",
         /// A machine enrolled under the hostname of one that is running.
         MachineActive = "MACHINE_ACTIVE",
+        /// Recordings kept for fewer than 1 or more than 365 days.
+        InvalidRetention = "INVALID_RETENTION",
         /// A capture agent beat with a secret no machine holds: it was
         /// forgotten, or enrolled again elsewhere.
         AgentUnknown = "AGENT_UNKNOWN",

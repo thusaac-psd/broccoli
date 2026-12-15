@@ -11,4 +11,5 @@ pub mod capture;
 pub mod devices;
 #[cfg(target_os = "linux")]
 pub mod install;
+pub mod recording;
 pub mod relay;

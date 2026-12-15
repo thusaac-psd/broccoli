@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { Recording } from '../feed/types.ts';
+import {
+  estimateOf,
+  formatBytes,
+  freePercent,
+  recordingState,
+  tight,
+} from './recording.ts';
+
+const view = (over: Partial<Recording> = {}): Recording => ({
+  mode: 'both',
+  retention_days: 30,
+  window_start_ms: 1_000,
+  window_end_ms: 9_000,
+  in_window: true,
+  recording_webcams: true,
+  recording_screens: true,
+  stopped_for_space: false,
+  machines: 200,
+  estimates: { webcams: 540e9, screens: 810e9, both: 1350e9 },
+  disk: { free_bytes: 2e12, total_bytes: 4e12, recorded_bytes: 0 },
+  relay_heard_secs_ago: 1,
+  due_ms: null,
+  overdue: false,
+  delete_pending: false,
+  deleted_ms: null,
+  deleted_by: null,
+  now_ms: 5_000,
+  ...over,
+});
+
+test('sizes read in the unit that keeps them short', () => {
+  assert.equal(formatBytes(0), '0 B');
+  assert.equal(formatBytes(999), '999 B');
+  assert.equal(formatBytes(12_345_678), '12.3 MB');
+  assert.equal(formatBytes(640e9), '640 GB');
+  assert.equal(formatBytes(1350e9), '1.4 TB');
+  assert.equal(formatBytes(-5), '0 B');
+});
+
+test('the state says why nothing is recorded', () => {
+  assert.equal(recordingState(view()), 'recording');
+  assert.equal(recordingState(view({ mode: 'off' })), 'off');
+  const idle = { recording_webcams: false, recording_screens: false };
+  assert.equal(
+    recordingState(view({ ...idle, now_ms: 500, in_window: false })),
+    'before_window',
+  );
+  assert.equal(
+    recordingState(view({ ...idle, now_ms: 9_500, in_window: false })),
+    'after_window',
+  );
+  assert.equal(
+    recordingState(view({ ...idle, stopped_for_space: true })),
+    'no_space',
+  );
+  assert.equal(
+    recordingState(view({ ...idle, delete_pending: true })),
+    'deleting',
+  );
+});
+
+test('an estimate is tight past four fifths of the free disk', () => {
+  assert.equal(estimateOf(view(), 'off'), 0);
+  assert.equal(estimateOf(view(), 'screens'), 810e9);
+  assert.equal(tight(view(), 'both'), false);
+  assert.equal(
+    tight(
+      view({
+        disk: { free_bytes: 1.6e12, total_bytes: 4e12, recorded_bytes: 0 },
+      }),
+      'both',
+    ),
+    true,
+  );
+  assert.equal(tight(view({ disk: null }), 'both'), false);
+  assert.equal(freePercent(view()), 50);
+  assert.equal(freePercent(view({ disk: null })), null);
+});

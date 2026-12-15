@@ -18,6 +18,8 @@ mod capture_media;
 mod crib;
 mod feeds;
 mod presets;
+mod recording;
+mod recording_media;
 mod relay;
 mod relay_media;
 mod show;

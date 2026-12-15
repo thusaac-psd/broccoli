@@ -11,6 +11,7 @@ use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused}
 use crate::crib;
 use crate::feeds::{self, Feeds};
 use crate::presets::{self, Invalid, Presets};
+use crate::recording::{self, Setting};
 use crate::refusal::Refusal;
 use crate::relay;
 use crate::show::{self, Move, Shot};
@@ -403,7 +404,7 @@ pub fn handle_relay_config(
         .into());
     };
     ok(serde_json::json!({
-        "mediamtx": relay::mediamtx_config(info.id),
+        "mediamtx": relay::mediamtx_config(info.id, recording::retention_days(host, info.id)?),
         "auth_path": relay::auth_path(&secret),
         "report_path": relay::report_path(&secret),
     }))
@@ -452,6 +453,12 @@ pub fn handle_relay_report(
             contest_id,
             &capture::publishing(host, contest_id)?,
         );
+        answer.record = Some(recording::on_report(
+            host,
+            contest_id,
+            report.disk.as_ref(),
+            report.deleted.as_deref(),
+        )?);
         ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
@@ -688,4 +695,53 @@ pub fn handle_capture_beat(
         )
         .into()),
     }
+}
+
+/// Recording, for the setup page.
+pub fn handle_recording(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    json(&recording::read(host, contest_id(req)?)?)
+}
+
+/// Saves what is recorded and for how long it is kept. The relay follows on
+/// its next report.
+pub fn handle_save_recording(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let setting: Setting = parse_body(req)?;
+    if recording::save(host, contest_id, setting, by(req))?.is_none() {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::InvalidRetention,
+            format!(
+                "Recordings are kept 1 to {} days",
+                recording::RETENTION_MAX_DAYS
+            ),
+        )
+        .into());
+    }
+    json(&recording::read(host, contest_id)?)
+}
+
+/// Asks the relay to delete every recording of the contest.
+pub fn handle_delete_recordings(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    recording::request_delete(host, contest_id, by(req))?;
+    json(&recording::read(host, contest_id)?)
+}
+
+/// What a contestant is told of capture and recording in their contest.
+pub fn handle_recording_notice(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    json(&recording::notice(host, info.id)?)
 }

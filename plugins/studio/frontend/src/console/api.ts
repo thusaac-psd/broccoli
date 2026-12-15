@@ -9,6 +9,8 @@ import type {
   Capture,
   Crib,
   FeedSettings,
+  Recording,
+  RecordingMode,
   RelayStatus,
   SeatsApplied,
   Shot,
@@ -121,6 +123,15 @@ export function useStudioApi(contestId: number) {
           `${base}/capture/seats`,
           { text },
         ),
+      /** What the relay records, and the disk it records to. */
+      recording: () => api.get<Recording>(`${base}/recording`),
+      saveRecording: (setting: {
+        mode: RecordingMode;
+        retention_days: number;
+      }) => send<Recording>('PUT', `${base}/recording`, setting),
+      /** Has the relay delete every recording of the contest. */
+      deleteRecordings: () =>
+        send<Recording>('POST', `${base}/recording/delete`),
       /** Writes a problem's desk note; both fields empty clear it. */
       saveNote: async (
         problemId: number,
