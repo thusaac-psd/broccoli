@@ -1,18 +1,33 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, Label, QueryView, toast } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
+import type { RelayFeed, RelayStatus } from '../feed/types.ts';
+
+/** How often the relay's table is read: as often as the relay reports. */
+const RELAY_POLL_MS = 2_000;
+
+/** A relay silent this long has stopped: it reports every 2 seconds. */
+const QUIET_AFTER_SECS = 10;
 
 /**
  * Where the overlays play each team's screen and webcam from: the media
  * relay's address on the lab network. Without one, team scenes show the
  * team photo and the split stays off the console's feed controls.
  */
-export function TeamFeeds({ contestId }: { contestId: number }) {
+export function TeamFeeds({
+  contestId,
+  relayKey,
+}: {
+  contestId: number;
+  /** The control that makes a relay key. */
+  relayKey: ReactNode;
+}) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
   const feedsQuery = useQuery({
@@ -42,7 +57,153 @@ export function TeamFeeds({ contestId }: { contestId: number }) {
           />
         )}
       </QueryView>
+      <Relay contestId={contestId} relayKey={relayKey} />
     </section>
+  );
+}
+
+/** The relay as it last reported, and every team's two feeds. */
+function Relay({
+  contestId,
+  relayKey,
+}: {
+  contestId: number;
+  relayKey: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const studio = useStudioApi(contestId);
+  const relayQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'relay'],
+    queryFn: studio.relayFeeds,
+    refetchInterval: pollInterval(RELAY_POLL_MS),
+  });
+  return (
+    <section
+      className="flex flex-col gap-2"
+      aria-labelledby="studio-relay"
+      data-testid="relay"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="studio-relay" className="text-sm font-semibold">
+          {t('studio.setup.relay.title')}
+        </h3>
+        {relayKey}
+      </div>
+      <QueryView query={relayQuery}>
+        {(status) => <RelayTable status={status} />}
+      </QueryView>
+    </section>
+  );
+}
+
+function RelayTable({ status }: { status: RelayStatus }) {
+  const { t } = useTranslation();
+  const heard = status.heard_secs_ago;
+  const quiet = heard !== null && heard >= QUIET_AFTER_SECS;
+  return (
+    <div className="flex flex-col gap-2">
+      <p
+        className={
+          heard === null || quiet
+            ? 'text-sm text-amber-700 dark:text-amber-400'
+            : 'text-sm'
+        }
+        role="status"
+        data-testid="relay-state"
+      >
+        {heard === null
+          ? t('studio.setup.relay.none')
+          : [
+              quiet
+                ? t('studio.setup.relay.quiet', { secs: Math.round(heard) })
+                : t('studio.setup.relay.heard', { secs: Math.round(heard) }),
+              t('studio.setup.relay.up', {
+                up: status.up,
+                expected: status.expected,
+              }),
+            ].join(' · ')}
+      </p>
+      {status.teams.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t('studio.setup.relay.noTeams')}
+        </p>
+      ) : (
+        <div className="max-h-[28rem] overflow-auto rounded-md border">
+          <table
+            className="w-full table-fixed text-sm"
+            data-testid="relay-teams"
+          >
+            <colgroup>
+              <col />
+              <col className="w-28" />
+              <col className="w-36" />
+              <col className="w-36" />
+            </colgroup>
+            <thead className="sticky top-0 bg-background text-left text-xs text-muted-foreground">
+              <tr className="border-b">
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.relay.team')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.relay.seat')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.relay.cam')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.relay.screen')}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {status.teams.map((team) => (
+                <tr key={team.user_id} data-testid="relay-team">
+                  <td className="px-3 py-2">
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate">{team.display_name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {team.username}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="truncate px-3 py-2 tabular-nums text-muted-foreground">
+                    {[team.room, team.seat].filter(Boolean).join(' ')}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    <FeedCell feed={team.cam} />
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2">
+                    <FeedCell feed={team.screen} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STATE_CLASS: Record<RelayFeed['state'], string> = {
+  up: 'text-emerald-700 dark:text-emerald-400',
+  down: 'font-semibold text-red-700 dark:text-red-400',
+  never: 'text-muted-foreground',
+};
+
+function FeedCell({ feed }: { feed: RelayFeed }) {
+  const { t } = useTranslation();
+  return (
+    <span className="flex items-baseline gap-2" data-state={feed.state}>
+      <span className={STATE_CLASS[feed.state]}>
+        {t(`studio.setup.relay.state.${feed.state}`)}
+      </span>
+      {feed.kbps !== null ? (
+        <span className="text-xs tabular-nums text-muted-foreground">
+          {t('studio.setup.relay.kbps', { kbps: feed.kbps })}
+        </span>
+      ) : null}
+    </span>
   );
 }
 

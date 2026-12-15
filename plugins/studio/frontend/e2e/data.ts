@@ -312,3 +312,44 @@ export function ceremony({
     ...(focus ? { focus } : {}),
   };
 }
+
+/** Where the setup page reads the relay and every team's feeds. */
+export const RELAY = SHOW.replace(/\/show$/, '/relay/feeds');
+
+/**
+ * The relay as a 200-team final shows it mid-contest, failures first as
+ * studio sorts them: three teams with a feed down, five never seen, the
+ * rest up, with the long names the board has.
+ */
+export function relayStatus(heard: number | null = 1.2) {
+  const rows = board(false, { extreme: true }).rows;
+  const up = (kbps: number) => ({ state: 'up', readers: 2, kbps });
+  const teams = rows.map((row, i) => ({
+    user_id: row.user_id,
+    username: row.username,
+    display_name: row.display_name,
+    room: `Hall ${String.fromCharCode(65 + Math.floor(i / 50))}`,
+    seat: String((i % 50) + 1).padStart(2, '0'),
+    cam:
+      i < 3
+        ? { state: 'down', readers: 0, kbps: null }
+        : i < 8
+          ? { state: 'never', readers: 0, kbps: null }
+          : up(1800 + (i % 7) * 40),
+    screen:
+      i === 1
+        ? { state: 'down', readers: 0, kbps: null }
+        : i < 8
+          ? { state: 'never', readers: 0, kbps: null }
+          : up(900 + (i % 5) * 30),
+  }));
+  const feedsUp = teams
+    .flatMap((team) => [team.cam, team.screen])
+    .filter((feed) => feed.state === 'up').length;
+  return {
+    heard_secs_ago: heard,
+    up: feedsUp,
+    expected: teams.length * 2,
+    teams,
+  };
+}

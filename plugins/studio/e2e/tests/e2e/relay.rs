@@ -198,6 +198,45 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let res = app.post_without_token(&report, &feeds).await;
     assert_eq!(res.status, 200, "{}", res.text);
 
+    // Staff see every team with its feeds; a team's rate comes from the
+    // bytes between two reports.
+    let status_route = studio(contest, "relay/feeds");
+    let res = with_key(&app, &status_route, &overlay).await;
+    assert_ne!(res.status, 200, "only staff read the relay's feeds");
+    let res = app.get_with_token(&status_route, &admin).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["expected"], 2, "{}", res.text);
+    let team = &res.body["teams"][0];
+    assert_eq!(team["username"], "relay_team", "{}", res.text);
+    assert_eq!(team["cam"]["state"], "never", "{}", res.text);
+    let team_id = team["user_id"].as_i64().unwrap();
+    let team_cam = format!("c{contest}/u{team_id}/cam");
+    for bytes in [1_000, 2_000_000] {
+        let report_body = json!({ "feeds": [
+            { "path": team_cam, "ready": true, "readers": 3, "bytes_received": bytes },
+            { "path": format!("c{contest}/u{team_id}/screen"), "ready": false,
+              "readers": 0, "bytes_received": 0 },
+        ] });
+        let res = app.post_without_token(&report, &report_body).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    let res = app.get_with_token(&status_route, &admin).await;
+    let team = &res.body["teams"][0];
+    assert_eq!(team["cam"]["state"], "up", "{}", res.text);
+    assert_eq!(team["cam"]["readers"], 3, "{}", res.text);
+    assert!(
+        team["cam"]["kbps"].as_u64().is_some_and(|k| k > 0),
+        "{}",
+        res.text
+    );
+    assert_eq!(team["screen"]["state"], "down", "{}", res.text);
+    assert_eq!(res.body["up"], 1, "{}", res.text);
+    assert!(
+        res.body["heard_secs_ago"].as_f64().is_some(),
+        "{}",
+        res.text
+    );
+
     // While it reports, a second relay starting for the contest is refused,
     // so it never silently locks the first out; it takes over only when
     // asked to.

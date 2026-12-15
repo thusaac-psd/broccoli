@@ -237,6 +237,14 @@ fi
 cp "$STRESS_BIN" "$WORK/stress-test/broccoli-stress-test"
 cp "$ROOT/packages/stress-test/README.md" "$WORK/stress-test/README.md"
 
+# A plugin's native tools, such as a relay that runs beside the platform,
+# staged by the plugin's own `bundle-tools.sh` into `tools/<plugin>/`.
+for stage in "$ROOT"/plugins/*/bundle-tools.sh; do
+  [[ -f "$stage" ]] || continue
+  plugin="$(basename "$(dirname "$stage")")"
+  "$stage" "$WORK/tools/$plugin"
+done
+
 tar --no-xattrs -C "$DIST" -cf - "$BUNDLE_NAME" | "${GZIP_CMD[@]}" > "$DIST/$BUNDLE_NAME.tar.gz"
 if command -v sha256sum >/dev/null 2>&1; then
   (cd "$DIST" && sha256sum "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256")

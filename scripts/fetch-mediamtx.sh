@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fetches the pinned MediaMTX release, checked against its SHA-256, into
-# the target directory, and prints the path of its executable. The studio
-# relay's end-to-end test runs it (`MEDIAMTX`); a fetched copy is reused.
+# the target directory, and prints the path of its executable, with its
+# LICENSE beside it. The studio relay's end-to-end test runs it
+# (`MEDIAMTX`), and the release bundle ships it; a fetched copy is reused.
 #
 #   MEDIAMTX="$(scripts/fetch-mediamtx.sh)" cargo test -p studio-e2e
 #
@@ -26,7 +27,7 @@ esac
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${CARGO_TARGET_DIR:-${ROOT_DIR}/target}/test-tools/mediamtx-${VERSION}"
 BIN="${DIR}/mediamtx"
-if [[ ! -x "${BIN}" ]]; then
+if [[ ! -x "${BIN}" || ! -f "${DIR}/LICENSE" ]]; then
   mkdir -p "${DIR}"
   ARCHIVE="${DIR}/mediamtx.tar.gz"
   curl -fsSL --retry 3 -o "${ARCHIVE}" \
@@ -37,7 +38,7 @@ if [[ ! -x "${BIN}" ]]; then
     echo "error: MediaMTX ${VERSION} (${PLATFORM}) does not match its pinned SHA-256" >&2
     exit 1
   fi
-  tar -xzf "${ARCHIVE}" -C "${DIR}" mediamtx
+  tar -xzf "${ARCHIVE}" -C "${DIR}" mediamtx LICENSE
   rm -f "${ARCHIVE}"
 fi
 echo "${BIN}"

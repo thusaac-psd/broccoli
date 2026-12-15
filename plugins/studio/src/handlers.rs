@@ -454,3 +454,13 @@ pub fn handle_relay_report(
         .into())
     }
 }
+
+/// The relay and every team's feeds, for the setup page.
+pub fn handle_relay_feeds(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    let status = relay::read_relay_status(host, info.id)?;
+    ok(serde_json::to_value(status).map_err(|e| ApiError::internal(e.to_string()))?)
+}

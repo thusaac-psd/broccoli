@@ -5,7 +5,13 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useCallback, useMemo, useRef } from 'react';
 
-import type { Crib, FeedSettings, Shot, Show } from '../feed/types.ts';
+import type {
+  Crib,
+  FeedSettings,
+  RelayStatus,
+  Shot,
+  Show,
+} from '../feed/types.ts';
 import type { Source } from './model.ts';
 
 const ROUTES = '/api/plugins/studio/contests';
@@ -60,6 +66,8 @@ export function useStudioApi(contestId: number) {
         return (await response.json()) as Presets;
       },
       feeds: () => api.get<FeedSettings>(`${base}/feeds`),
+      /** The relay and every team's feeds. */
+      relayFeeds: () => api.get<RelayStatus>(`${base}/relay/feeds`),
       /** Sets the relay team feeds play from; null takes them off. */
       saveFeeds: async (feeds: {
         relay_url: string | null;

@@ -3,7 +3,13 @@ import { test } from 'node:test';
 
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
-import { consoleAddress, isLoopback, overlayAddress } from './addresses.ts';
+import {
+  consoleAddress,
+  isLoopback,
+  overlayAddress,
+  relayCommand,
+  relayKeyCommand,
+} from './addresses.ts';
 import { collectionFileName, sceneCollection } from './obs.ts';
 import { overall, preflight } from './preflight.ts';
 
@@ -180,4 +186,17 @@ test('a loopback origin is told from a venue address', () => {
   assert.equal(isLoopback('http://[::1]:3000'), true);
   assert.equal(isLoopback('http://10.0.3.7'), false);
   assert.equal(isLoopback('https://oj.example'), false);
+});
+
+test('the relay key goes to a file only its owner reads, never on the command line', () => {
+  assert.equal(
+    relayKeyCommand(7, 'bk_abc-123'),
+    "(umask 077; printf '%s\\n' 'bk_abc-123' > relay-c7.key)",
+  );
+  const run = relayCommand('http://10.0.0.2:3000', 7);
+  assert.equal(
+    run,
+    './broccoli-feeds relay --server http://10.0.0.2:3000 --contest 7 --key-file relay-c7.key',
+  );
+  assert.ok(!run.includes('bk_'));
 });

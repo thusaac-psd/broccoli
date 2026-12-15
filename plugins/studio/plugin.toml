@@ -145,6 +145,14 @@ contest = "{contest_id}"
 handler = "api_relay_config"
 access = "spectator"
 
+# The relay and every team's feeds, for the setup page.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/relay/feeds"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_relay_feeds"
+
 # The relay's sign-in check, called by MediaMTX with no user: the secret of
 # its config in the query names the contest, and the handler lets through
 # only a read with a feed token of that contest.
