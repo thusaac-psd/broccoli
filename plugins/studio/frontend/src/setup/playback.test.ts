@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { clockOf, listUrl, playUrl, spansOf } from './playback.ts';
+import {
+  blockedByHttps,
+  clockOf,
+  listUrl,
+  playUrl,
+  spansDays,
+  spansOf,
+} from './playback.ts';
 
 test("the relay's list becomes stretches, oldest first", () => {
   const spans = spansOf([
@@ -49,4 +56,28 @@ test('lengths read as a clock', () => {
   assert.equal(clockOf(0), '0:00');
   assert.equal(clockOf(65.9), '1:05');
   assert.equal(clockOf(3729), '1:02:09');
+});
+
+test('stretches past midnight need their day shown', () => {
+  const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const day = spansOf([
+    { start: '2026-12-15T09:00:00Z', duration: 3600 },
+    { start: '2026-12-15T13:00:00Z', duration: 600 },
+  ]);
+  assert.equal(spansDays(day, utcDay), false);
+  assert.equal(spansDays([], utcDay), false);
+  // One stretch that runs past midnight is enough.
+  const late = spansOf([{ start: '2026-12-15T23:30:00Z', duration: 3600 }]);
+  assert.equal(spansDays(late, utcDay), true);
+  const two = spansOf([
+    { start: '2026-12-15T09:00:00Z', duration: 60 },
+    { start: '2026-12-16T09:00:00Z', duration: 60 },
+  ]);
+  assert.equal(spansDays(two, utcDay), true);
+});
+
+test('an https page can not play an http relay', () => {
+  assert.equal(blockedByHttps('https:', 'http://10.0.0.5:9996'), true);
+  assert.equal(blockedByHttps('http:', 'http://10.0.0.5:9996'), false);
+  assert.equal(blockedByHttps('https:', 'https://relay.lab:9996'), false);
 });
