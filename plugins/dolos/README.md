@@ -74,7 +74,7 @@ covers the submission, reference and revision shown at review time. When any of
 these changes, a flagged match returns to the review queue with the earlier
 decision and note visible.
 
-**AI habits** covers AI models the references do not: each AI comparison reads
+**AI signals** covers AI models the references do not: each AI comparison reads
 the coding habits of the references and of every C or C++ submission, the
 contest's profile is fitted from them once 30 references are read, and the
 submissions that look most like the references are listed with the habits behind
@@ -83,6 +83,11 @@ resubmitted with its comments stripped are listed whatever the score, and so is
 any submission that holds a statement marker: a word from the
 `statement_markers` setting, which the staff hide in a statement for a model to
 repeat. It is a reason to read the code, not a finding.
+
+A row is reviewed with the decision of the contestant's reference match on that
+problem (`dolos_reference_review`), so the two lists never disagree. The list
+exports as CSV, and **History** and the integrity timeline show each version's
+flags.
 
 The same tab lists accepted C++ submissions built like a problem's references
 (`src/engine/structure.rs`). Each comparison keeps which of the problem's common

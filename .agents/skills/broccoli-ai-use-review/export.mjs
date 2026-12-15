@@ -180,6 +180,7 @@ const team = (id, username) => {
       firstTry: 0,
       attempts: new Map(),
       habit: new Set(),
+      structure: new Map(),
       direct: [],
       reference: new Map(),
       pair: 0,
@@ -201,6 +202,7 @@ for (const s of submissions) {
 for (const h of habits) {
   const t = team(h.user_id, h.username);
   if (h.score != null) t.habit.add(h.label);
+  if (h.structure) t.structure.set(h.label, h.structure.reference_label);
   if (h.marker) t.direct.push(`marker ${h.label} #${h.submission_id}`);
   if (h.note) t.direct.push(`note ${h.label} #${h.submission_id}`);
   if (h.stripped_from)
@@ -234,6 +236,7 @@ await writeFile(
       'first_try',
       'direct',
       'habit_problems',
+      'structure_problems',
       'reference_matches',
       'top_pair',
     ],
@@ -247,6 +250,10 @@ await writeFile(
         `${t.firstTry}/${t.solved.size}`,
         t.direct.join('; '),
         [...t.habit].sort().join(''),
+        [...t.structure]
+          .sort()
+          .map(([problem, reference]) => `${problem}:${reference}`)
+          .join(' '),
         [...t.reference]
           .map(([problem, s]) => `${problem}:${percent(s)}`)
           .join(' '),

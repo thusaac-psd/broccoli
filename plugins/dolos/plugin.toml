@@ -137,6 +137,13 @@ handler = "api_get_likeness"
 
 [[server.routes]]
 method = "POST"
+path = "/api/plugins/dolos/contests/{contest_id}/habits/reviews"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_review_habits"
+
+[[server.routes]]
+method = "POST"
 path = "/api/plugins/dolos/contests/{contest_id}/reference-reviews"
 contest = "{contest_id}"
 permission = "contest:manage"
@@ -229,7 +236,7 @@ unit = "%"
 
 [config.similarity.properties.habit_flag_one_in]
 type = "integer"
-title = "Flag by coding habits: one submission in"
+title = "Flag AI signals: one submission in"
 description = "How many submissions it takes to flag the one whose habits look most like the AI references. Accepted submissions built most like them are flagged at the same rate. A larger number flags fewer."
 default = 200
 min = 20
@@ -238,7 +245,7 @@ max = 5000
 [config.similarity.properties.statement_markers]
 type = "string"
 title = "Statement markers"
-description = "Words hidden in the problem statements that only a model pasted the whole statement would repeat, apart by spaces or commas. A submission holding one is listed under AI habits."
+description = "Words hidden in the problem statements that only a model pasted the whole statement would repeat, apart by spaces or commas. A submission holding one is listed under AI signals."
 default = ""
 
 [config.similarity.properties.min_similarity]

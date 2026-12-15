@@ -83,10 +83,28 @@ fn page(
         total: i64,
         data: Vec<Value>,
     }
-    let result: Page = host
+    let mut result: Page = host
         .db
         .query_one_with_args(&sql, &p.into_args())?
         .ok_or_else(missing)?;
+    if matches!(list, List::History) {
+        // Each version says what the AI signals list flags it for.
+        let ids: Vec<i32> = result
+            .data
+            .iter()
+            .filter_map(|row| row["id"].as_i64().and_then(|id| i32::try_from(id).ok()))
+            .collect();
+        let cfg = crate::config::load(host, contest)?;
+        let flags =
+            crate::habits::flags_of(host, contest, cfg.habit_flag_one_in, &cfg.markers(), &ids)?;
+        for row in &mut result.data {
+            let kinds = flags
+                .iter()
+                .find(|f| row["id"].as_i64() == Some(i64::from(f.submission_id)))
+                .map_or(&[][..], |f| &f.kinds[..]);
+            row["ai_flags"] = json!(kinds);
+        }
+    }
     ok(json!({
         "data": result.data,
         "pagination": {

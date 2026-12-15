@@ -92,6 +92,23 @@ export interface SubmissionLinks {
   pairs: Pair[];
   /** Each submission's closest reference, most similar first. */
   matches: ReferenceMatch[];
+  /** What the AI signals list flags each submission for. */
+  flags: AiFlags[];
+}
+
+/** A reason a submission is on the AI signals list. */
+export type AiFlagKind =
+  | 'marker'
+  | 'comment'
+  | 'stripped'
+  | 'habits'
+  | 'structure';
+
+export interface AiFlags {
+  submission_id: number;
+  problem_id: number;
+  user_id: number;
+  kinds: AiFlagKind[];
 }
 
 /** `[start row, start column, end row, end column]`: zero-based, columns in UTF-8 bytes, the end inclusive. */
@@ -207,6 +224,7 @@ export interface MatchFilters {
 export interface HabitFilters {
   problemId?: number;
   userId?: number;
+  review?: Review;
 }
 
 /** One habit behind a flag: shown, or one people show that is absent. */
@@ -238,6 +256,11 @@ export interface FlaggedHabits {
   problems: number;
   match_id: number | null;
   reference_similarity: number | null;
+  /** The decision on this contestant and problem, shared with AI matches. */
+  review: Review;
+  review_note: string;
+  /** The decision was made on another version. */
+  review_changed: boolean;
   reasons: HabitReason[];
 }
 
@@ -279,6 +302,12 @@ export interface HabitProfile {
 export interface HabitPage extends Paged<FlaggedHabits> {
   profile: HabitProfile;
   flag_one_in: number;
+  /** Rows across the contest with no decision yet. */
+  to_review: number;
+  /** Problems whose accepted submissions have a structure score. */
+  structure_problems: number;
+  /** What a problem needs before its structure is scored. */
+  structure_needs: { references: number; submissions: number };
 }
 
 /** A stored reference solution, without its source. */
@@ -341,6 +370,8 @@ export interface Attempt extends ProblemRow, Author {
   score: number | null;
   verdict: import('@broccoli/web-sdk/submission').Verdict | null;
   status: import('@broccoli/web-sdk/submission').SubmissionStatus;
+  /** What the AI signals list flags this version for. */
+  ai_flags: AiFlagKind[];
   match_id: number | null;
   match_similarity: number | null;
   previous_id: number | null;

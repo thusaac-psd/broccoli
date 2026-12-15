@@ -78,5 +78,6 @@ mod entry {
     http_entry!(api_list_habits => handlers::handle_list_habits);
     http_entry!(api_get_match => handlers::handle_get_match);
     http_entry!(api_get_likeness => handlers::handle_get_likeness);
+    http_entry!(api_review_habits => handlers::handle_review_habits);
     http_entry!(api_review_matches => handlers::handle_review_matches);
 }

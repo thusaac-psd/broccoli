@@ -22,6 +22,7 @@ import { keys, useSimilarityApi } from '../api';
 import { elapsedTime, percent, personName } from '../lib/format';
 import { submissionPath } from '../lib/links';
 import type { AnalysisRows, Attempt, Overview, Paged, Passage } from '../types';
+import { AiFlagsChip } from './AiFlagsChip';
 import { AnalysisDialog } from './AnalysisDialog';
 import { ReferenceCompareDialog } from './ReferenceMatches';
 
@@ -128,7 +129,13 @@ export function AnalysisPanel({
               : getStatusLabel(row.status, t)}
             {row.score != null && ' · ' + row.score}
           </span>
-          <div className="ml-auto flex flex-wrap gap-1">
+          <div className="ml-auto flex flex-wrap items-center gap-1">
+            <AiFlagsChip
+              contestId={contestId}
+              userId={row.user_id}
+              problemId={row.problem_id}
+              kinds={row.ai_flags}
+            />
             {row.match_id != null && row.match_similarity != null && (
               <Button
                 size="sm"
