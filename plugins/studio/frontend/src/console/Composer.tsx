@@ -9,6 +9,9 @@ import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
 import { firstSolveOf } from '../scenes/Cards.tsx';
 import type { Scene } from '../shot.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import type { SlateData } from '../slate/SlateCanvas.tsx';
+import type { SlateSource } from '../slate/SlateScene.tsx';
+import { SlateThumb } from '../slate/SlateThumb.tsx';
 import { aroundTeams, readTeams, SPLIT_MAX, topTeams } from '../split.ts';
 import type { Presets } from './api.ts';
 
@@ -58,6 +61,9 @@ interface Props {
   slates?: SlateSummary[] | null;
   /** Where the slate editor opens. */
   slatesHref?: string;
+  /** What the slate cards draw with: the screen's slates and live data. */
+  slateSource?: SlateSource;
+  slateData?: SlateData | null;
 }
 
 /**
@@ -74,6 +80,8 @@ export function Composer({
   hasFeeds = false,
   slates = null,
   slatesHref,
+  slateSource,
+  slateData = null,
 }: Props) {
   const { t } = useTranslation();
   const scene = draft.scene as Scene;
@@ -101,40 +109,57 @@ export function Composer({
         role="radiogroup"
         aria-label={t('studio.console.scene')}
       >
-        {scenes.map((name, index) => (
-          <button
-            key={name}
-            type="button"
-            role="radio"
-            aria-checked={scene === name}
-            data-scene={name}
-            title={
-              index < KEYED
-                ? t('studio.console.sceneKey', {
-                    scene: t(`studio.console.scenes.${name}`),
-                    key: index + 1,
-                  })
-                : t(`studio.console.scenes.${name}`)
-            }
-            onClick={() => choose(name)}
-            className={
-              'flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors ' +
-              (scene === name
-                ? 'border-emerald-600 bg-emerald-600/10'
-                : 'hover:bg-accent')
-            }
-          >
-            <span className="truncate">
-              {t(`studio.console.scenes.${name}`)}
-            </span>
-            {index < KEYED ? (
-              <kbd className="rounded border px-1 font-mono text-xs text-muted-foreground">
-                {index + 1}
-              </kbd>
-            ) : null}
-          </button>
-        ))}
+        {scenes.map((name, index) =>
+          name === 'slate' ? null : (
+            <button
+              key={name}
+              type="button"
+              role="radio"
+              aria-checked={scene === name}
+              data-scene={name}
+              title={
+                index < KEYED
+                  ? t('studio.console.sceneKey', {
+                      scene: t(`studio.console.scenes.${name}`),
+                      key: index + 1,
+                    })
+                  : t(`studio.console.scenes.${name}`)
+              }
+              onClick={() => choose(name)}
+              className={
+                'flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors ' +
+                (scene === name
+                  ? 'border-emerald-600 bg-emerald-600/10'
+                  : 'hover:bg-accent')
+              }
+            >
+              <span className="truncate">
+                {t(`studio.console.scenes.${name}`)}
+              </span>
+              {index < KEYED ? (
+                <kbd className="rounded border px-1 font-mono text-xs text-muted-foreground">
+                  {index + 1}
+                </kbd>
+              ) : null}
+            </button>
+          ),
+        )}
       </div>
+
+      {scenes.includes('slate') ? (
+        <SlateCards
+          chosen={
+            scene === 'slate' && typeof params.slate === 'number'
+              ? params.slate
+              : null
+          }
+          onChoose={(slate) => onChange({ scene: 'slate', params: { slate } })}
+          slates={slates}
+          href={slatesHref}
+          source={slateSource}
+          data={slateData}
+        />
+      ) : null}
 
       <div
         className={cn(
@@ -209,14 +234,6 @@ export function Composer({
                 onChange={(note) => set({ note })}
               />
             </div>
-          ) : null}
-          {scene === 'slate' ? (
-            <SlateFields
-              params={params}
-              set={set}
-              slates={slates}
-              href={slatesHref}
-            />
           ) : null}
           {scene === 'hold' ? (
             <TextField
@@ -494,62 +511,81 @@ function SplitFields({
 const VIEWS = ['screen', 'cam'] as const;
 
 /** A labelled row of the composer, its controls on one line under the label. */
-/** Which slate goes on air: picked from the contest's, never typed. */
-function SlateFields({
-  params,
-  set,
+/**
+ * Every slate as a card that draws it: one press readies it in preview.
+ * The last card opens the editor.
+ */
+function SlateCards({
+  chosen,
+  onChoose,
   slates,
   href,
+  source,
+  data,
 }: {
-  params: Record<string, unknown>;
-  set: (patch: Record<string, unknown>) => void;
+  chosen: number | null;
+  onChoose: (slate: number) => void;
   slates: SlateSummary[] | null;
   href?: string;
+  source?: SlateSource;
+  data: SlateData | null;
 }) {
   const { t } = useTranslation();
   if (!slates) return null;
-  if (slates.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t('studio.console.slate.none')}
-        {href ? (
-          <>
-            {' '}
-            <Link to={href} className="text-foreground underline">
-              {t('studio.console.slate.edit')}
-            </Link>
-          </>
-        ) : null}
-      </p>
-    );
-  }
   return (
-    <Group label={t('studio.console.slate.label')}>
-      <div
-        role="radiogroup"
-        aria-label={t('studio.console.slate.label')}
-        className="flex max-h-28 min-w-0 flex-wrap gap-1 overflow-y-auto"
-      >
-        {slates.map((slate) => (
-          <button
-            key={slate.id}
-            type="button"
-            role="radio"
-            aria-checked={params.slate === slate.id}
-            data-slate={slate.id}
-            onClick={() => set({ slate: slate.id, version: undefined })}
-            className={cn(
-              'max-w-56 truncate rounded-md border px-2 py-1 text-sm transition-colors',
-              params.slate === slate.id
-                ? 'border-emerald-600 bg-emerald-600/10'
-                : 'hover:bg-accent',
-            )}
-          >
-            {slate.name}
-          </button>
-        ))}
-      </div>
-    </Group>
+    <div
+      className="grid max-h-[11.5rem] grid-cols-4 gap-1 overflow-y-auto xl:grid-cols-8"
+      role="radiogroup"
+      aria-label={t('studio.console.slate.label')}
+      data-testid="slate-cards"
+    >
+      {slates.map((slate) => (
+        <button
+          key={slate.id}
+          type="button"
+          role="radio"
+          aria-checked={chosen === slate.id}
+          aria-label={slate.name}
+          data-slate={slate.id}
+          title={slate.name}
+          onClick={() => onChoose(slate.id)}
+          className={cn(
+            'flex min-w-0 flex-col gap-1 rounded-md border p-1 text-left text-sm transition-colors',
+            chosen === slate.id
+              ? 'border-emerald-600 bg-emerald-600/10'
+              : 'hover:bg-accent',
+          )}
+        >
+          {source && data ? (
+            <SlateThumb
+              id={slate.id}
+              version={slate.version}
+              source={source}
+              data={data}
+            />
+          ) : (
+            <div className="bc-monitor" aria-hidden />
+          )}
+          <span className="truncate px-0.5 leading-tight">{slate.name}</span>
+        </button>
+      ))}
+      {href ? (
+        <Link
+          to={href}
+          className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-md border border-dashed p-2 text-center text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          data-testid="slate-cards-edit"
+        >
+          {slates.length === 0 ? (
+            <span className="text-xs">{t('studio.console.slate.none')}</span>
+          ) : null}
+          <span>
+            {slates.length === 0
+              ? t('studio.console.slate.edit')
+              : t('studio.console.slate.manage')}
+          </span>
+        </Link>
+      ) : null}
+    </div>
   );
 }
 

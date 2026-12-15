@@ -28,6 +28,10 @@ export interface TypeSet {
   step?: -2 | -1 | 0 | 1 | 2;
 }
 
+/** How a sponsors block lays the logos out: all in a row, a grid, or one at a time. */
+export const SPONSOR_LAYOUTS = ['strip', 'grid', 'rotate'] as const;
+export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
+
 export type BlockContent =
   | { kind: 'text'; props: TypeSet & { text: string } }
   | {
@@ -43,7 +47,7 @@ export type BlockContent =
       kind: 'stats';
       props: TypeSet & { items: ('teams' | 'problems' | 'length')[] };
     }
-  | { kind: 'sponsors'; props: { layout: 'strip' | 'grid' } }
+  | { kind: 'sponsors'; props: { layout: SponsorLayout } }
   | { kind: 'qr'; props: { url: string } }
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } };
 

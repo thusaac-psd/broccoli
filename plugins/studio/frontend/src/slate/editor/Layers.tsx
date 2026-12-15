@@ -43,7 +43,7 @@ export function Layers({
             <li
               key={b.id}
               className={cn(
-                'relative flex items-center gap-1 px-2 py-1 text-sm',
+                'relative flex items-center gap-1 px-2 py-0.5 text-sm',
                 selected.has(b.id) && 'bg-sky-600/10',
                 gap?.id === b.id && 'opacity-60',
               )}
@@ -136,7 +136,7 @@ function IconToggle({
       type="button"
       variant="ghost"
       size="icon"
-      className="size-7 [&_svg]:size-3.5"
+      className="size-6 [&_svg]:size-3.5"
       title={label}
       aria-label={label}
       disabled={disabled}

@@ -186,6 +186,7 @@ enum Stat {
 enum SponsorLayout {
     Strip,
     Grid,
+    Rotate,
 }
 
 #[derive(Deserialize)]

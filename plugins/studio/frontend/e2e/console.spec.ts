@@ -611,7 +611,7 @@ test.describe('director console', () => {
     await expect(list).not.toHaveAttribute('data-stale');
   });
 
-  test('a slate is picked, not typed, and one on air with a later save offers to update it', async ({
+  test('each slate is a card that draws it, one press readies it, and one on air with a later save offers to update it', async ({
     page,
   }) => {
     const state = new FakeShow();
@@ -620,9 +620,18 @@ test.describe('director console', () => {
       { id: 5, name: 'Lunch break', version: 1 },
     ];
     await open(page, { state });
-    await page.locator('[role="radio"][data-scene="slate"]').click();
-    // Nothing goes to preview until a slate is picked.
-    await page.locator('[role="radio"][data-slate="4"]').click();
+    // No separate slate scene: the cards are the slates, each drawn.
+    await expect(
+      page.locator('[role="radio"][data-scene="slate"]'),
+    ).toHaveCount(0);
+    const cards = page.getByTestId('slate-cards');
+    await expect(cards.locator('[data-slate="5"] .bc-slate')).toContainText(
+      'Lunch break v1',
+    );
+    await expect(cards.getByTestId('slate-cards-edit')).toHaveText(
+      'Edit slates',
+    );
+    await cards.getByRole('radio', { name: 'Opening' }).click();
     await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
       'Opening v3',
     );
