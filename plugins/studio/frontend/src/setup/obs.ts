@@ -69,8 +69,11 @@ export interface SceneCollectionInput {
   uuid: () => string;
 }
 
-const WIDTH = 1920;
-const HEIGHT = 1080;
+/** The base canvas every item of the collection is placed on. */
+export const CANVAS = { width: 1920, height: 1080 } as const;
+
+const WIDTH = CANVAS.width;
+const HEIGHT = CANVAS.height;
 
 // OBS's `obs_bounds_type` and alignment flags.
 const BOUNDS_NONE = 0;

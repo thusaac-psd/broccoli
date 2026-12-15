@@ -15,6 +15,15 @@ import {
 
 /** How often the stream's status is read. */
 const STREAM_EVERY_MS = 2_000;
+/** How many stream reads pass between reads of the canvas, which OBS
+    announces no change of. */
+const CANVAS_EVERY_READS = 5;
+
+/** OBS's base canvas, in pixels. */
+export interface Canvas {
+  width: number;
+  height: number;
+}
 
 export interface Obs {
   link: ObsLink;
@@ -23,6 +32,8 @@ export interface Obs {
   /** The scene on air in OBS. */
   program: string | null;
   stream: StreamHealth | null;
+  /** The base canvas; null until read. */
+  canvas: Canvas | null;
   /** The open connection, for requests; null while there is none. */
   socket: ObsSocket | null;
 }
@@ -41,6 +52,7 @@ export function useObs(password: string | null): Obs {
   const [program, setProgram] = useState<string | null>(null);
   const [stream, setStream] = useState<StreamHealth | null>(null);
   const [socket, setSocket] = useState<ObsSocket | null>(null);
+  const [canvas, setCanvas] = useState<Canvas | null>(null);
   const watch = useRef(new StreamWatch());
 
   useEffect(() => {
@@ -59,6 +71,18 @@ export function useObs(password: string | null): Obs {
           .map((scene) => scene.sceneName),
       );
       setProgram(list.currentProgramSceneName);
+    };
+    const readCanvas = async (obs: ObsSocket) => {
+      const video = await obs.request<{
+        baseWidth: number;
+        baseHeight: number;
+      }>('GetVideoSettings');
+      if (!live) return;
+      setCanvas((was) =>
+        was?.width === video.baseWidth && was.height === video.baseHeight
+          ? was
+          : { width: video.baseWidth, height: video.baseHeight },
+      );
     };
     const onEvent = (event: ObsEvent) => {
       const data = event.eventData ?? {};
@@ -83,16 +107,22 @@ export function useObs(password: string | null): Obs {
         if (next === 'connected') {
           setSocket(obs);
           void readScenes(obs).catch(() => {});
+          void readCanvas(obs).catch(() => {});
         } else {
           setSocket(null);
           setStream(null);
+          setCanvas(null);
         }
       },
       onEvent,
     });
     obs.start();
+    let reads = 0;
     const timer = window.setInterval(() => {
       if (!obs.connected) return;
+      reads += 1;
+      if (reads % CANVAS_EVERY_READS === 0)
+        void readCanvas(obs).catch(() => {});
       // Timed when asked: OBS answers in its own time, the counters are
       // as of the request.
       const at = performance.now();
@@ -111,5 +141,5 @@ export function useObs(password: string | null): Obs {
     };
   }, [password]);
 
-  return { link, scenes, program, stream, socket };
+  return { link, scenes, program, stream, canvas, socket };
 }

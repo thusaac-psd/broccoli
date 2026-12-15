@@ -140,6 +140,7 @@ export function ObsExport({
       </div>
       <ul className="flex list-disc flex-col gap-1 pl-4 text-xs text-muted-foreground">
         <li>{t('studio.setup.obs.hint', { version: OBS_VERSION })}</li>
+        <li>{t('studio.setup.obs.canvas')}</li>
         <li>{t('studio.setup.obs.scenes')}</li>
         <li>{t('studio.setup.obs.stream')}</li>
       </ul>
