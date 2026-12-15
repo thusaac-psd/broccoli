@@ -16,6 +16,7 @@ import {
   type Handle,
   type Measure,
   type Rect,
+  SAFE,
   snapMove,
   snapResize,
 } from './snap.ts';
@@ -25,6 +26,8 @@ interface Props {
   selected: ReadonlySet<string>;
   scale: number;
   data: SlateData;
+  /** Draws the safe area, the margin a screen may crop. */
+  safeArea: boolean;
   artwork: Pictures;
   /** Picks blocks; `toggle` adds or takes one away (Shift, Ctrl). */
   onSelect: (ids: string[], toggle: boolean) => void;
@@ -72,6 +75,7 @@ export function EditorCanvas({
   selected,
   scale,
   data,
+  safeArea,
   artwork,
   onSelect,
   onGesture,
@@ -198,18 +202,33 @@ export function EditorCanvas({
 
   return (
     <div
-      className="bc-monitor shadow-sm"
+      className="relative shrink-0"
       style={{ width: CANVAS.w * scale, height: CANVAS.h * scale }}
       data-testid="slate-canvas"
     >
-      <div
-        className="bc-monitor-frame"
-        style={{ transform: `scale(${scale})` }}
-      >
-        <div className="bc-screen">
-          <SlateCanvas slate={slate} artwork={artwork} {...data} />
+      <div className="bc-monitor absolute inset-0 shadow-sm">
+        <div
+          className="bc-monitor-frame"
+          style={{ transform: `scale(${scale})` }}
+        >
+          <div className="bc-screen">
+            <SlateCanvas slate={slate} artwork={artwork} {...data} />
+          </div>
         </div>
       </div>
+      {safeArea ? (
+        <div
+          aria-hidden
+          data-safe-area
+          className="pointer-events-none absolute border border-dashed border-amber-400/80"
+          style={{
+            left: SAFE.x * scale,
+            top: SAFE.y * scale,
+            right: SAFE.x * scale,
+            bottom: SAFE.y * scale,
+          }}
+        />
+      ) : null}
       <div
         className="absolute inset-0 touch-none select-none"
         onPointerDown={(event) => {
@@ -233,9 +252,10 @@ export function EditorCanvas({
               className={cn(
                 'absolute outline-offset-0',
                 block.locked ? 'cursor-default' : 'cursor-move',
+                // Outside the block, so it never covers what the block draws.
                 selected.has(block.id)
-                  ? 'outline outline-2 outline-sky-500'
-                  : 'hover:outline hover:outline-1 hover:outline-sky-400/70',
+                  ? 'outline outline-2 outline-offset-[3px] outline-sky-500'
+                  : 'hover:outline hover:outline-1 hover:outline-offset-[3px] hover:outline-sky-400/70',
               )}
               style={{
                 left: block.x * scale,
@@ -252,7 +272,7 @@ export function EditorCanvas({
               <div
                 key={`${handle.x}-${handle.y}`}
                 data-handle={`${handle.x ?? 'mid'}-${handle.y ?? 'mid'}`}
-                className="absolute z-10 size-3 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-sky-600 bg-white"
+                className="absolute z-10 size-3 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-sky-600 bg-white before:absolute before:-inset-2 before:content-['']"
                 style={{
                   left:
                     (one.x +
@@ -261,7 +281,8 @@ export function EditorCanvas({
                         : handle.x === 'end'
                           ? one.w
                           : one.w / 2)) *
-                    scale,
+                      scale +
+                    outward(handle.x),
                   top:
                     (one.y +
                       (handle.y === 'start'
@@ -269,7 +290,8 @@ export function EditorCanvas({
                         : handle.y === 'end'
                           ? one.h
                           : one.h / 2)) *
-                    scale,
+                      scale +
+                    outward(handle.y),
                   cursor: cursorOf(handle),
                 }}
                 onPointerDown={(event) => begin(event, one, handle)}
@@ -285,6 +307,14 @@ export function EditorCanvas({
       </div>
     </div>
   );
+}
+
+/** How far a handle sits out from the block's edge, in screen pixels: off
+    the block, so it never covers its first or last letter. */
+const HANDLE_OUT = 8;
+
+function outward(side: 'start' | 'end' | null): number {
+  return side === 'start' ? -HANDLE_OUT : side === 'end' ? HANDLE_OUT : 0;
 }
 
 function cursorOf(h: Handle): string {

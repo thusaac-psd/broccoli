@@ -72,6 +72,11 @@ broccoli_server_sdk::refusal_codes! {
         SlateChanged = "SLATE_CHANGED",
         /// "Update on air" for a slate the show does not have on air.
         SlateNotOnAir = "SLATE_NOT_ON_AIR",
+        /// A brand kit that does not check: a slot that names no picture,
+        /// a colour that is not `#rrggbb`, or too many sponsor logos.
+        InvalidKit = "INVALID_KIT",
+        /// The brand kit was saved since the editor read it.
+        KitChanged = "KIT_CHANGED",
     }
 }
 

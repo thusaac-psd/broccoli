@@ -7,6 +7,7 @@ import {
 } from '@broccoli/web-sdk/api';
 import { useMemo } from 'react';
 
+import type { Kit, StoredKit } from '../kit.ts';
 import type { Slate, SlateSummary, StoredSlate } from '../model.ts';
 
 /** One of the contest's broadcast pictures, as the host lists it. */
@@ -25,6 +26,7 @@ export function useSlatesApi(contestId: number) {
   const base = useApiBasePath();
   return useMemo(() => {
     const slates = `/api/plugins/studio/contests/${contestId}/slates`;
+    const kit = `/api/plugins/studio/contests/${contestId}/kit`;
     const send = async <T>(
       method: 'POST' | 'PUT' | 'DELETE',
       path: string,
@@ -49,6 +51,11 @@ export function useSlatesApi(contestId: number) {
       save: (id: number, version: number, name: string, slate: Slate) =>
         send<StoredSlate>('PUT', `${slates}/${id}`, { version, name, slate }),
       remove: (id: number) => send<null>('DELETE', `${slates}/${id}`),
+      kit: () => api.get<StoredKit>(kit),
+      /** Saves over the version read; refused with `KIT_CHANGED` when
+          someone saved since. */
+      saveKit: (version: number, next: Kit) =>
+        send<StoredKit>('PUT', kit, { version, kit: next }),
       assets: async (): Promise<Asset[]> => {
         const { data, error } = await client.GET(
           '/contests/{id}/broadcast-assets',
@@ -56,6 +63,13 @@ export function useSlatesApi(contestId: number) {
         );
         if (error) throw error;
         return data.assets;
+      },
+      removeAsset: async (hash: string): Promise<void> => {
+        const { error } = await client.DELETE(
+          '/contests/{id}/broadcast-assets/{hash}',
+          { params: { path: { id: contestId, hash } } },
+        );
+        if (error) throw error;
       },
       upload: async (file: File): Promise<Asset> => {
         const form = new FormData();

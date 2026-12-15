@@ -285,3 +285,77 @@ async fn a_slate_that_does_not_check_is_refused_and_only_staff_write() {
     assert_eq!(res.status, 404, "{}", res.text);
     assert_eq!(res.body["code"], "studio.NO_SUCH_SLATE");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_brand_kit_is_read_by_a_key_and_saved_over_the_version_read() {
+    let s = setup().await;
+    let hash = "a".repeat(64);
+
+    // Never saved: the empty kit at version 0, for a key as for staff.
+    let (status, body) = with_key(&s, &route(s.contest, "kit"), &s.key).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["version"], 0);
+    assert_eq!(body["kit"]["tone"], "dark");
+
+    let kit = json!({
+        "logo": hash,
+        "sponsors": [{ "asset": hash, "luma": 0.2 }],
+        "accent": "#d4a72c",
+    });
+    let res = s
+        .app
+        .put_with_token(
+            &route(s.contest, "kit"),
+            &json!({ "version": 0, "kit": kit }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["version"], 1);
+    let (_, body) = with_key(&s, &route(s.contest, "kit"), &s.key).await;
+    assert_eq!(body["kit"]["logo"], hash);
+    assert_eq!(body["kit"]["sponsors"][0]["luma"], 0.2);
+
+    // A save from the version before is refused.
+    let res = s
+        .app
+        .put_with_token(
+            &route(s.contest, "kit"),
+            &json!({ "version": 0, "kit": {} }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.KIT_CHANGED");
+
+    // What can't be drawn is refused with its reason.
+    let res = s
+        .app
+        .put_with_token(
+            &route(s.contest, "kit"),
+            &json!({ "version": 1, "kit": { "accent": "gold" } }),
+            &s.admin,
+        )
+        .await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.INVALID_KIT");
+
+    // Contestants and relay keys neither read nor save it.
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "kit"), &s.contestant)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let res = s
+        .app
+        .put_with_token(
+            &route(s.contest, "kit"),
+            &json!({ "version": 1, "kit": {} }),
+            &s.contestant,
+        )
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let relay = key(&s.app, s.contest, &s.admin, "relay").await;
+    let (status, _) = with_key(&s, &route(s.contest, "kit"), &relay).await;
+    assert_eq!(status, 403);
+}

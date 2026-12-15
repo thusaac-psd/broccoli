@@ -4,6 +4,7 @@ import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { contestClock } from '../clock.ts';
+import { kitPictures, readKit } from '../slate/kit.ts';
 import type { SlateSource } from '../slate/SlateScene.tsx';
 import { Coalescer } from './coalesce.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
@@ -32,6 +33,7 @@ const POLL_MS = {
   crib: 15_000,
   ceremony: 2_000,
   feeds: 15_000,
+  kit: 15_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
@@ -71,6 +73,8 @@ export interface ScreenFeed {
   ceremony: Source<CeremonyFeed>;
   /** Where team feeds play from (`studio`'s `feeds` route). */
   feeds: Source<FeedSettings>;
+  /** The brand kit slates bind to, as the `kit` route answers it. */
+  kit: Source<unknown>;
   live: LiveState;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
@@ -106,7 +110,8 @@ type Name =
   | 'runs'
   | 'crib'
   | 'ceremony'
-  | 'feeds';
+  | 'feeds'
+  | 'kit';
 
 class ReadFailed {
   readonly status: number;
@@ -145,6 +150,7 @@ export function useScreenFeed(
     crib: empty(),
     ceremony: empty(),
     feeds: empty(),
+    kit: empty(),
     live: 'polling',
   }));
   const contestType = feed.contest.data?.contest_type ?? null;
@@ -234,6 +240,15 @@ export function useScreenFeed(
       next.close();
     };
   }, [base, contestId]);
+  const kitBody = feed.kit.data;
+  const kit = useMemo(
+    () => readKit((kitBody as { kit?: unknown } | null)?.kit),
+    [kitBody],
+  );
+  // The kit's pictures load as soon as it is read: a slate may bind to any.
+  useEffect(() => {
+    artworkCache?.want(kitPictures(kit));
+  }, [artworkCache, kit]);
   const slates = useMemo<SlateSource>(() => {
     // One version of a slate never changes: each is read once.
     const versions = new Map<string, Promise<unknown>>();
@@ -256,8 +271,9 @@ export function useScreenFeed(
       },
       artwork,
       want: (hashes) => artworkCache?.want(hashes),
+      kit,
     };
-  }, [keyedFetch, base, contestId, artwork, artworkCache]);
+  }, [keyedFetch, base, contestId, artwork, artworkCache, kit]);
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {
@@ -282,6 +298,7 @@ export function useScreenFeed(
         ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/ceremony`
         : null,
       feeds: `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds`,
+      kit: `${base}/p/studio/api/plugins/studio/contests/${contestId}/kit`,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({
@@ -336,6 +353,7 @@ export function useScreenFeed(
     const stops = [
       connection.subscribe('studio.show', () => heard('show')),
       connection.subscribe('studio.feeds', () => heard('feeds')),
+      connection.subscribe('studio.kit', () => heard('kit')),
       ...(withCrib
         ? [connection.subscribe('studio.crib', () => heard('crib'))]
         : []),

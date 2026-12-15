@@ -10,6 +10,8 @@ use serde::de::DeserializeOwned;
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused};
 use crate::crib;
 use crate::feeds::{self, Feeds};
+use crate::kit::Kit;
+use crate::kits;
 use crate::presets::{self, Invalid, Presets};
 use crate::recording::{self, Setting};
 use crate::refusal::Refusal;
@@ -37,6 +39,8 @@ pub const FEEDS_TOPIC: &str = "feeds";
 /// The live topic a change of the contest's slates announces:
 /// `studio.slates`.
 pub const SLATES_TOPIC: &str = "slates";
+/// Announced when the brand kit is saved.
+pub const KIT_TOPIC: &str = "kit";
 
 /// How many moves the log answers at most.
 pub const LOG_MAX: i64 = 500;
@@ -961,4 +965,53 @@ pub fn handle_update_slate_on_air(
             version: stored.version,
         },
     )
+}
+
+/// The contest's brand kit, for a broadcast key or the contest's staff.
+pub fn handle_kit(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    json(&kits::read(host, info.id)?)
+}
+
+#[derive(Deserialize)]
+struct SaveKit {
+    /// The version the editor read: 0 for a kit never saved.
+    version: i64,
+    kit: Kit,
+}
+
+/// Saves the brand kit as its next version; announces `studio.kit`, so
+/// every slate on a screen draws it at once.
+pub fn handle_save_kit(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: SaveKit = parse_body(req)?;
+    body.kit.check().map_err(|reason| -> ApiError {
+        PluginHttpResponse::refuse(400, Refusal::InvalidKit, reason.clone())
+            .detail("reason", reason)
+            .into()
+    })?;
+    let stored = kits::save(host, contest_id, body.version, &body.kit, by(req))?.map_err(
+        |version| -> ApiError {
+            PluginHttpResponse::refuse(
+                409,
+                Refusal::KitChanged,
+                format!("The kit is at version {version}: someone saved it since"),
+            )
+            .detail("version", version)
+            .into()
+        },
+    )?;
+    // The kit answers keys and staff only, so the hint carries nothing.
+    if let Err(error) = host
+        .live
+        .publish(contest_id, KIT_TOPIC, LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the kit: {error}"));
+    }
+    json(&stored)
 }

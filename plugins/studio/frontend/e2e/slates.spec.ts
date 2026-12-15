@@ -4,7 +4,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED } from './data';
+import { board, FEED, png } from './data';
 
 // The slate editor: blocks dragged on the real renderer, snapping to each
 // other with guides, undone and redone, and a refused save that keeps the
@@ -30,12 +30,60 @@ const text = (id: string, x: number, y: number, words: string) => ({
   },
 });
 
+const hash = (c: string) => c.repeat(64);
+/** The contest's pictures: a light wordmark-like logo, a dark sponsor
+    logo, a light one, and a background. */
+const LOGO_HASH = hash('a');
+const DARK_HASH = hash('b');
+const LIGHT_HASH = hash('c');
+const BG_HASH = hash('d');
+const PICTURES: Record<string, Buffer> = {
+  [LOGO_HASH]: png(240, 120, (x, y) =>
+    Math.abs(x - 120) < 100 && Math.abs(y - 60) < 40
+      ? [212, 167, 44]
+      : [243, 241, 236],
+  ),
+  [DARK_HASH]: png(200, 100, (x, y) =>
+    (x + y) % 40 < 20 ? [20, 24, 40] : [40, 48, 80],
+  ),
+  [LIGHT_HASH]: png(200, 100, (x) =>
+    x % 50 < 25 ? [250, 250, 250] : [220, 230, 240],
+  ),
+  [BG_HASH]: png(192, 108, (x, y) => [
+    16 + Math.round((x / 192) * 30),
+    22 + Math.round((y / 108) * 20),
+    48 + Math.round((x / 192) * 40),
+  ]),
+};
+const ASSETS = [
+  { hash: LOGO_HASH, name: 'finals-logo.png', width: 240, height: 120 },
+  { hash: DARK_HASH, name: 'acme-dark.png', width: 200, height: 100 },
+  { hash: LIGHT_HASH, name: 'globex-white.png', width: 200, height: 100 },
+  { hash: BG_HASH, name: 'stage-background.png', width: 1920, height: 1080 },
+];
+
 /** The contest's slates as the mocked server keeps them. */
 class FakeSlates {
+  assets = [...ASSETS];
+  deleted: string[] = [];
+  kit: { version: number; kit: Record<string, unknown> } = {
+    version: 0,
+    kit: { sponsors: [], tone: 'dark' },
+  };
+  kitSaves: Record<string, unknown>[] = [];
   saves: { version: number; slate: unknown }[] = [];
   /** Someone else saves first: the next save is refused. */
   theirs = false;
-  slate = {
+  slate: {
+    id: number;
+    name: string;
+    version: number;
+    slate: {
+      theme: string;
+      background: Record<string, unknown>;
+      blocks: Record<string, unknown>[];
+    };
+  } = {
     id: 3,
     name: 'Welcome',
     version: 2,
@@ -64,16 +112,59 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
         /^\/contests\/1\/broadcast-keys$/,
         () => ({ key: KEY, broadcast_key: { id: 9, label: 'console' } }),
       ],
-      ['GET', /^\/contests\/1\/broadcast-assets$/, () => ({ assets: [] })],
     ],
   });
+  await page.route(/\/api\/v1\/contests\/1\/broadcast-assets$/, (route) =>
+    route.fulfill({ json: { assets: state.assets } }),
+  );
+  await page.route(
+    /\/api\/v1\/contests\/1\/broadcast-assets\/[0-9a-f]{64}$/,
+    (route, request) => {
+      const picture = new URL(request.url()).pathname.split('/').pop()!;
+      if (request.method() === 'DELETE') {
+        state.deleted.push(picture);
+        state.assets = state.assets.filter((a) => a.hash !== picture);
+        return route.fulfill({ status: 204, body: '' });
+      }
+      if (request.headers()['x-broadcast-key'] !== KEY) {
+        return route.fulfill({ status: 404, json: {} });
+      }
+      const body = PICTURES[picture];
+      if (!body) return route.fulfill({ status: 404, json: {} });
+      return route.fulfill({ body, contentType: 'image/png' });
+    },
+  );
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/kit$/,
+    (route, request) => {
+      if (request.method() === 'PUT') {
+        const body = request.postDataJSON() as {
+          version: number;
+          kit: Record<string, unknown>;
+        };
+        if (body.version !== state.kit.version) {
+          return route.fulfill({
+            status: 409,
+            json: { code: 'studio.KIT_CHANGED', message: '' },
+          });
+        }
+        state.kit = { version: state.kit.version + 1, kit: body.kit };
+        state.kitSaves.push(body.kit);
+      }
+      return route.fulfill({ json: state.kit });
+    },
+  );
   const summary = () => ({
     id: state.slate.id,
     name: state.slate.name,
     version: state.slate.version,
     changed_at_ms: 0,
     changed_by: 'admin',
-    pictures: [],
+    pictures: [
+      ...new Set(
+        JSON.stringify(state.slate.slate).match(/[0-9a-f]{64}/g) ?? [],
+      ),
+    ],
   });
   await page.route(new RegExp(`${BASE}$`), (route) =>
     route.fulfill({ json: { slates: [summary()], max: 100 } }),
@@ -263,5 +354,265 @@ test.describe('slate editor on a tablet', () => {
     await swipe(grip, { x: grip.x + 96 * s, y: grip.y + 40 * s });
     await expect(field(page, 'W')).toHaveValue('496');
     await expect(field(page, 'H')).toHaveValue('136');
+  });
+});
+
+/** A slate with every kind of block, bound to the kit where it can be. */
+function everything(): FakeSlates['slate']['slate'] {
+  const typeset = (role: string, colour = 'paper', align = 'start') => ({
+    role,
+    align,
+    weight: 'bold',
+    colour,
+  });
+  return {
+    theme: 'default',
+    background: { source: 'kit', fit: 'cover' },
+    blocks: [
+      {
+        id: 'logo',
+        x: 96,
+        y: 64,
+        w: 240,
+        h: 120,
+        kind: 'image',
+        props: { asset: 'kit:logo', fit: 'contain' },
+      },
+      {
+        id: 'a',
+        x: 96,
+        y: 232,
+        w: 1100,
+        h: 64,
+        kind: 'text',
+        props: { text: 'World Finals 2026', ...typeset('kicker', 'accent') },
+      },
+      {
+        id: 'title',
+        x: 96,
+        y: 304,
+        w: 1100,
+        h: 200,
+        kind: 'title',
+        props: typeset('display'),
+      },
+      {
+        id: 'clock',
+        x: 96,
+        y: 528,
+        w: 520,
+        h: 120,
+        kind: 'clock',
+        props: { mode: 'to_end', ...typeset('title', 'secondary') },
+      },
+      {
+        id: 'stats',
+        x: 96,
+        y: 680,
+        w: 800,
+        h: 140,
+        kind: 'stats',
+        props: {
+          items: ['teams', 'problems', 'length'],
+          ...typeset('title', 'paper'),
+        },
+      },
+      {
+        id: 'qr',
+        x: 1584,
+        y: 64,
+        w: 240,
+        h: 240,
+        kind: 'qr',
+        props: { url: 'https://example.org/finals' },
+      },
+      {
+        id: 'live',
+        x: 1264,
+        y: 360,
+        w: 560,
+        h: 448,
+        kind: 'live',
+        props: { feed: 'top' },
+      },
+      {
+        id: 'sponsors',
+        x: 96,
+        y: 872,
+        w: 1728,
+        h: 144,
+        kind: 'sponsors',
+        props: { layout: 'strip' },
+      },
+    ],
+  };
+}
+
+const FULL_KIT = {
+  logo: LOGO_HASH,
+  background: BG_HASH,
+  sponsors: [
+    { asset: DARK_HASH, luma: 0.12 },
+    { asset: LIGHT_HASH, luma: 0.93 },
+    { asset: LOGO_HASH, luma: 0.8 },
+  ],
+  accent: '#e0b44c',
+  tone: 'dark',
+};
+
+/** The colour text in block `id` is drawn in. */
+const inkOf = (page: Page, id: string) =>
+  page
+    .locator(`[data-testid="slate-canvas"] [data-block="${id}"] .bc-slate-text`)
+    .evaluate((el) => getComputedStyle(el).color);
+
+test.describe('brand kit', () => {
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'laid out at laptop width',
+  );
+
+  test('slates draw the kit: its pictures, sponsors on plates and its accent', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    state.slate.slate = everything();
+    state.kit = { version: 1, kit: FULL_KIT };
+    await open(page, state);
+    const canvas = page.getByTestId('slate-canvas');
+    await expect(canvas.locator('.bc-slate-bg')).toBeVisible();
+    await expect(canvas.locator('[data-block="logo"] img')).toBeVisible();
+    await expect(canvas.locator('.bc-slate-sponsor')).toHaveCount(3);
+    // The dark logo sits on a plate on the dark frame; the light ones not.
+    await expect(
+      canvas.locator('.bc-slate-plate[data-plate="dark"]'),
+    ).toHaveCount(1);
+    expect(await inkOf(page, 'a')).toBe('rgb(224, 180, 76)');
+  });
+
+  test('an accent too faint for text is flagged, and text in it shows in paper', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    state.slate.slate = everything();
+    state.kit = { version: 1, kit: FULL_KIT };
+    await open(page, state);
+    await page.locator('[data-view="kit"]').click();
+    const accent = page.locator('[data-colour="accent"]');
+    await expect(accent.locator('[data-contrast="pass"]')).toBeVisible();
+    await accent.locator('input:not([type="color"])').fill('#1a1f2b');
+    await expect(accent.locator('[data-contrast="fail"]')).toBeVisible();
+    // The preview draws the draft: the kicker falls back to paper.
+    await expect
+      .poll(() =>
+        page
+          .locator(
+            '[data-testid="kit-preview"] [data-block="a"] .bc-slate-text',
+          )
+          .evaluate((el) => getComputedStyle(el).color),
+      )
+      .toBe('rgb(243, 241, 236)');
+    await page.getByTestId('kit-save').click();
+    await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
+    expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#1a1f2b' });
+  });
+
+  test('sponsor logos are added with a plate where needed and dragged into order', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    await open(page, state);
+    await page.locator('[data-view="kit"]').click();
+    const picker = page.getByRole('radiogroup', { name: 'Add a logo' });
+    await picker.getByRole('radio', { name: 'acme-dark.png' }).click();
+    await expect(page.locator(`[data-sponsor="${DARK_HASH}"]`)).toBeVisible();
+    await picker.getByRole('radio', { name: 'globex-white.png' }).click();
+    const rows = page.locator('[data-testid="kit-sponsors"] [data-sponsor]');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText('On a plate');
+    await expect(rows.nth(1)).not.toContainText('On a plate');
+
+    // The second dragged above the first.
+    const grip = (await page
+      .locator(`[data-grip="${LIGHT_HASH}"]`)
+      .boundingBox())!;
+    const first = (await rows.nth(0).boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2, first.y + 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(rows.nth(0)).toHaveAttribute('data-sponsor', LIGHT_HASH);
+
+    await page.getByTestId('kit-save').click();
+    await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
+    const saved = state.kitSaves.at(-1) as {
+      sponsors: { asset: string; luma: number }[];
+    };
+    expect(saved.sponsors.map((s) => s.asset)).toEqual([LIGHT_HASH, DARK_HASH]);
+    expect(saved.sponsors[1]!.luma).toBeLessThan(0.35);
+    expect(saved.sponsors[0]!.luma).toBeGreaterThan(0.75);
+  });
+
+  test('a picture a slate or the kit uses can not be deleted', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    state.slate.slate = {
+      ...state.slate.slate,
+      background: { source: 'asset', asset: BG_HASH, fit: 'cover' },
+    };
+    state.kit = { version: 1, kit: { ...FULL_KIT, sponsors: [] } };
+    await open(page, state);
+    await page.locator('[data-view="pictures"]').click();
+    const row = (h: string) => page.locator(`[data-picture="${h}"]`);
+    await expect(row(BG_HASH)).toContainText('Used by Welcome');
+    await expect(row(LOGO_HASH)).toContainText('Kit logo');
+    await expect(row(BG_HASH).locator('[data-delete]')).toBeDisabled();
+    await expect(row(LOGO_HASH).locator('[data-delete]')).toBeDisabled();
+    await expect(row(DARK_HASH)).toContainText('Not used');
+    await row(DARK_HASH).locator('[data-delete]').click();
+    await page.getByRole('button', { name: 'Delete picture' }).last().click();
+    await expect(row(DARK_HASH)).toHaveCount(0);
+    expect(state.deleted).toEqual([DARK_HASH]);
+  });
+});
+
+test.describe('slate editor layout', () => {
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'laid out at laptop width',
+  );
+
+  test('the safe area shows on demand and layers drag into a new order', async ({
+    page,
+  }) => {
+    await open(page);
+    await expect(page.locator('[data-safe-area]')).toHaveCount(0);
+    await page.getByTestId('slate-safe-area').click();
+    await expect(page.locator('[data-safe-area]')).toBeVisible();
+
+    // Layers list the top block first: b above a. Drag a to the top.
+    const rows = page.locator('[data-testid="slate-layers"] [data-layer]');
+    await expect(rows.nth(0)).toHaveAttribute('data-layer', 'b');
+    const grip = (await page.locator('[data-grip="a"]').boundingBox())!;
+    const first = (await rows.nth(0).boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2, first.y + 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(rows.nth(0)).toHaveAttribute('data-layer', 'a');
+    await page.keyboard.press('Control+z');
+    await expect(rows.nth(0)).toHaveAttribute('data-layer', 'b');
+  });
+
+  test('resize handles sit outside the block', async ({ page }) => {
+    await open(page);
+    await page.locator('[data-edit-block="a"]').click();
+    const block = (await page.locator('[data-edit-block="a"]').boundingBox())!;
+    const corner = (await page
+      .locator('[data-handle="start-start"]')
+      .boundingBox())!;
+    expect(corner.x + corner.width).toBeLessThanOrEqual(block.x);
+    expect(corner.y + corner.height).toBeLessThanOrEqual(block.y);
   });
 });

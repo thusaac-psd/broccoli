@@ -16,6 +16,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useId, useRef } from 'react';
 
 import type { Pictures } from '../../feed/use-screen-feed.ts';
+import { type Kit, readableColour } from '../kit.ts';
 import type {
   Align,
   Block,
@@ -40,7 +41,8 @@ const COLOURS: Colour[] = [
   'white',
   'black',
 ];
-/** How each colour role shows in the picker: the placeholder theme's. */
+/** How each colour role shows in the picker: the placeholder theme's,
+    unless the kit sets it. */
 const SWATCH: Record<Colour, string> = {
   paper: '#f3f1ec',
   muted: '#b4bac4',
@@ -50,6 +52,14 @@ const SWATCH: Record<Colour, string> = {
   black: '#000000',
 };
 const STEPS = [-2, -1, 0, 1, 2] as const;
+
+/** A colour role as the slate draws it with `kit`. */
+function swatch(colour: Colour, kit: Kit): string {
+  if ((colour === 'accent' || colour === 'secondary') && kit[colour]) {
+    return readableColour(kit, colour) ?? SWATCH.paper;
+  }
+  return SWATCH[colour];
+}
 const KIT_PICTURES = ['kit:logo', 'kit:wordmark', 'kit:background'] as const;
 
 interface Props {
@@ -57,6 +67,9 @@ interface Props {
   slate: Slate;
   assets: Asset[] | null;
   artwork: Pictures;
+  /** The contest's kit, whose colours the accent and secondary swatches
+      show. */
+  kit: Kit;
   onProps: (patch: Record<string, unknown>) => void;
   onPlace: (rect: Rect) => void;
   onBackground: (background: Slate['background']) => void;
@@ -73,6 +86,7 @@ export function Inspector({
   slate,
   assets,
   artwork,
+  kit,
   onProps,
   onPlace,
   onBackground,
@@ -279,7 +293,7 @@ export function Inspector({
         />
       ) : null}
       {typed ? (
-        <TypeFields set={block.props as TypeSet} onProps={onProps} />
+        <TypeFields set={block.props as TypeSet} kit={kit} onProps={onProps} />
       ) : null}
     </div>
   );
@@ -287,9 +301,11 @@ export function Inspector({
 
 function TypeFields({
   set,
+  kit,
   onProps,
 }: {
   set: TypeSet;
+  kit: Kit;
   onProps: (patch: Record<string, unknown>) => void;
 }) {
   const { t } = useTranslation();
@@ -313,7 +329,7 @@ function TypeFields({
         }))}
         onChange={(step) => onProps({ step: Number(step) })}
       />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-col gap-3">
         <Segmented
           label={t('studio.slates.editor.alignLabel')}
           value={set.align}
@@ -356,7 +372,7 @@ function TypeFields({
                     ? 'ring-2 ring-sky-500 ring-offset-2 ring-offset-background'
                     : '',
                 )}
-                style={{ background: SWATCH[colour] }}
+                style={{ background: swatch(colour, kit) }}
               />
             ))}
           </div>
@@ -366,25 +382,36 @@ function TypeFields({
   );
 }
 
-function PicturePicker({
+export function PicturePicker({
   value,
   assets,
   artwork,
   kit,
+  label,
   onChange,
+  onClear,
   onUpload,
+  compact = false,
 }: {
   value: string | null;
   assets: Asset[] | null;
   artwork: Pictures;
   kit: boolean;
+  /** The field's name; "Picture" when left out. */
+  label?: string;
   onChange: (asset: string) => void;
+  /** Offers to leave the field empty. */
+  onClear?: () => void;
   onUpload: (file: File) => void;
+  /** Small tiles and no upload hint, for a panel of several pickers that
+      says it once. */
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const file = useRef<HTMLInputElement>(null);
+  const name = label ?? t('studio.slates.editor.picture');
   return (
-    <Field label={t('studio.slates.editor.picture')}>
+    <Field label={name}>
       {() => (
         <div className="flex flex-col gap-2">
           {kit ? (
@@ -404,9 +431,12 @@ function PicturePicker({
             </div>
           ) : null}
           <div
-            className="grid max-h-48 grid-cols-4 gap-1 overflow-y-auto"
+            className={cn(
+              'grid gap-1 overflow-y-auto',
+              compact ? 'max-h-32 grid-cols-6' : 'max-h-48 grid-cols-4',
+            )}
             role="radiogroup"
-            aria-label={t('studio.slates.editor.picture')}
+            aria-label={name}
           >
             {(assets ?? []).map((asset) => {
               const url = artwork(asset.hash);
@@ -456,10 +486,17 @@ function PicturePicker({
             >
               {t('studio.slates.editor.upload')}
             </Button>
+            {onClear && value ? (
+              <Button type="button" size="sm" variant="ghost" onClick={onClear}>
+                {t('studio.slates.kit.clear')}
+              </Button>
+            ) : null}
+          </div>
+          {compact ? null : (
             <span className="text-xs text-muted-foreground">
               {t('studio.slates.editor.uploadHint')}
             </span>
-          </div>
+          )}
         </div>
       )}
     </Field>
@@ -487,7 +524,7 @@ function FitField({
   );
 }
 
-function Field({
+export function Field({
   label,
   children,
 }: {
@@ -536,7 +573,7 @@ function SelectField<T extends string>({
   );
 }
 
-function Segmented<T extends string>({
+export function Segmented<T extends string>({
   label,
   value,
   options,

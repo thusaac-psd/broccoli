@@ -12,6 +12,7 @@ import {
   FEED,
   FEED_TOKEN,
   FEEDS,
+  KIT,
   LOGO,
   logoHash,
   photoHash,
@@ -717,6 +718,76 @@ test.describe('program overlay', () => {
     ).toBe('3');
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
+  });
+
+  test('a slate binds to the kit the overlay reads with its key', async ({
+    page,
+  }) => {
+    const hash = 'a'.repeat(64);
+    const kitReads: (string | undefined)[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname.endsWith('/contests/1/kit')) {
+        kitReads.push(request.headers()['x-broadcast-key']);
+      }
+    });
+    const { leaked } = await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      [
+        'GET',
+        at(KIT),
+        () => ({
+          version: 3,
+          kit: {
+            logo: hash,
+            sponsors: [{ asset: hash, luma: 0.1 }],
+            tone: 'dark',
+          },
+        }),
+      ],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({
+          id: 7,
+          name: 'Sponsors',
+          version: 2,
+          slate: {
+            theme: 'default',
+            background: { source: 'kit', fit: 'cover' },
+            blocks: [
+              {
+                id: 'logo',
+                kind: 'image',
+                x: 96,
+                y: 96,
+                w: 400,
+                h: 200,
+                props: { asset: 'kit:logo', fit: 'contain' },
+              },
+              {
+                id: 'sponsors',
+                kind: 'sponsors',
+                x: 96,
+                y: 800,
+                w: 1728,
+                h: 160,
+                props: { layout: 'strip' },
+              },
+            ],
+          },
+        }),
+      ],
+    ]);
+    const slate = page.locator('.bc-screen .bc-slate');
+    await expect(slate.locator('[data-block="logo"] img')).toBeVisible();
+    await expect(
+      slate.locator('.bc-slate-plate[data-plate="dark"] img'),
+    ).toBeVisible();
+    // No kit background: the theme's frame shows.
+    await expect(slate.locator('.bc-slate-bg')).toHaveCount(0);
+    expect(kitReads.length).toBeGreaterThan(0);
+    expect(kitReads.every((key) => key === KEY)).toBe(true);
+    expect(leaked).toEqual([]);
   });
 
   test('a slate that is gone holds the frame with the text hold', async ({
