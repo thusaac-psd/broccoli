@@ -11,7 +11,7 @@ export interface BrowserInput {
 /** How one source stands, as the server reads it with the key. */
 export interface SourceHealth {
   source: string;
-  health: 'live' | 'behind' | 'silent';
+  health: 'live' | 'behind' | 'degraded' | 'silent';
 }
 
 /** How long a source must stay silent, across this dock's own reads,

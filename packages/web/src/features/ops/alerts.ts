@@ -149,6 +149,7 @@ export function alertPresentation(
         },
       };
     case 'broadcast_silent':
+    case 'broadcast_degraded':
     case 'broadcast_behind':
     case 'broadcast_not_streaming':
       return {

@@ -344,8 +344,12 @@ pub enum AlertKind {
     /// `count` questions wait on a judge in the active contests, the longest
     /// for `seconds`.
     QuestionsWaiting,
-    /// `count` broadcast sources that go on air have stopped reporting.
+    /// `count` broadcast sources that go on air, or that asked to be
+    /// watched, have stopped reporting.
     BroadcastSilent,
+    /// `count` watched broadcast sources have reported themselves degraded
+    /// for a while.
+    BroadcastDegraded,
     /// `count` broadcast sources that go on air show data well behind the
     /// feed.
     BroadcastBehind,
@@ -398,6 +402,7 @@ impl AlertKind {
             | Self::ContestantsDisconnected
             | Self::TechnicalReports
             | Self::BroadcastSilent
+            | Self::BroadcastDegraded
             | Self::BroadcastBehind
             | Self::BroadcastNotStreaming => AlertTopic::System,
         }

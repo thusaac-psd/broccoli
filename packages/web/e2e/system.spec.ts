@@ -149,7 +149,7 @@ test('a system admin sees each WeCom group bot with its key hidden', async ({
   await expect(dialog.getByRole('switch', { name: 'Q&A' })).not.toBeChecked();
 });
 
-test('a quiet on-air overlay alerts and the broadcast tab lists the sources in trouble first, by key label and hint, with what each reported', async ({
+test('a quiet or degraded source alerts and the broadcast tab lists the sources in trouble first, by key label and hint, with what each reported', async ({
   page,
 }) => {
   await mockApi(page, 'admin');
@@ -166,6 +166,13 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
             contest_id: 1,
           },
           {
+            kind: 'broadcast_degraded',
+            topic: 'system',
+            severity: 'warning',
+            count: 1,
+            contest_id: 1,
+          },
+          {
             kind: 'broadcast_not_streaming',
             topic: 'system',
             severity: 'warning',
@@ -178,12 +185,12 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
   );
   const source = (
     source: string,
-    health: 'silent' | 'behind' | 'live',
+    health: 'silent' | 'degraded' | 'behind' | 'live',
     seenAgo: number,
   ) => ({
     contest_id: 1,
     source,
-    kind: 'overlay',
+    kind: health === 'degraded' ? 'relay' : 'overlay',
     health,
     key_label: 'OBS, production desk',
     key_hint: 'x9Qa',
@@ -223,20 +230,38 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
     route.fulfill({
       json: {
         contests: [
-          { id: 1, title: 'Finals', silent: 1, behind: 1, live: 1 },
-          { id: 2, title: 'Warm-up', silent: 0, behind: 0, live: 1 },
+          {
+            id: 1,
+            title: 'Finals',
+            silent: 1,
+            degraded: 1,
+            behind: 1,
+            live: 1,
+          },
+          {
+            id: 2,
+            title: 'Warm-up',
+            silent: 0,
+            degraded: 0,
+            behind: 0,
+            live: 1,
+          },
         ],
         sources: [
           source('program@obs-main', 'silent', 45),
+          source('relay', 'degraded', 1),
           source('lower@obs-main', 'behind', 2),
           source('board@obs-spare', 'live', 1),
         ],
-        pagination: { page: 1, per_page: 20, total: 3, total_pages: 1 },
+        pagination: { page: 1, per_page: 20, total: 4, total_pages: 1 },
       },
     }),
   );
   await page.goto('/admin/system');
-  await expect(page.getByText('1 on-air overlay has gone quiet')).toBeVisible();
+  await expect(
+    page.getByText('1 broadcast source has gone quiet'),
+  ).toBeVisible();
+  await expect(page.getByText('1 broadcast source is degraded')).toBeVisible();
   await expect(page.getByText('1 stream is off')).toBeVisible();
   await page
     .getByRole('link', { name: 'View broadcast sources' })
@@ -248,8 +273,10 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
     'true',
   );
   const rows = page.locator('tr[data-health]');
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(4);
   await expect(rows.first()).toHaveAttribute('data-health', 'silent');
+  await expect(rows.nth(1)).toHaveAttribute('data-health', 'degraded');
+  await expect(rows.nth(1)).toContainText('Degraded');
   await expect(rows.first()).toContainText('program@obs-main');
   await expect(rows.first()).toContainText('ends …x9Qa');
   // What the silent overlay reported shows under it.
@@ -257,7 +284,7 @@ test('a quiet on-air overlay alerts and the broadcast tab lists the sources in t
   await expect(page.getByText('Reloaded after going silent')).toBeVisible();
   await expect(page.getByText(/^3 times · 5\ds ago$/)).toBeVisible();
   await expect(page.getByRole('button', { name: /Finals/ })).toContainText(
-    '2 need attention',
+    '3 need attention',
   );
 });
 

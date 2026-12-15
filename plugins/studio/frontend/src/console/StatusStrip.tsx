@@ -32,7 +32,8 @@ export function StatusStrip({
   actions,
 }: Props) {
   const { t } = useTranslation();
-  const trouble = counts.silent + counts.behind + counts.lagging;
+  const trouble =
+    counts.silent + counts.degraded + counts.behind + counts.lagging;
   return (
     <div
       className="flex min-h-10 flex-wrap items-center gap-x-5 gap-y-1 border-b px-3 py-1.5 text-sm"
@@ -85,6 +86,11 @@ export function StatusStrip({
           : [
               counts.silent
                 ? t('studio.console.status.silent', { count: counts.silent })
+                : null,
+              counts.degraded
+                ? t('studio.console.status.degraded', {
+                    count: counts.degraded,
+                  })
                 : null,
               counts.behind
                 ? t('studio.console.status.behind', { count: counts.behind })

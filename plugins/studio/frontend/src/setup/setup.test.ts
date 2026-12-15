@@ -212,10 +212,11 @@ test('the relay installs as a service and its key never goes on the command line
 });
 
 test('the relay line is left out without team feeds and says what to fix with them', () => {
-  const line = (relay: Parameters<typeof preflight>[0]['relay']) =>
+  type Input = Parameters<typeof preflight>[0];
+  const line = (relay: Input['relay'], sources: Input['sources'] = []) =>
     preflight({
       overlayKeys: 1,
-      sources: [{ standing: 'live', release: 'studio@1' }],
+      sources,
       release: 'studio@1',
       board: { data: { teams: 200, full: true } },
       runs: { data: {} },
@@ -245,6 +246,28 @@ test('the relay line is left out without team feeds and says what to fix with th
     line({ ...relay, addresses: ['http://10.0.0.6:8889'] })?.reason,
     'elsewhere',
   );
+  // Overlays that report speak for the machine that plays the feeds: this
+  // page's own reach no longer counts.
+  const live = { standing: 'live' as const, release: 'studio@1' };
+  const cut = { standing: 'degraded' as const, release: 'studio@1' };
+  assert.equal(line({ ...relay, reachable: false }, [live])?.state, 'ok');
+  assert.deepEqual(line(relay, [live, cut, cut]), {
+    id: 'relay',
+    state: 'fail',
+    reason: 'overlays',
+    values: { count: 2 },
+  });
+  // An overlay without team feeds is still on Program.
+  const healthy = preflight({
+    overlayKeys: 1,
+    sources: [cut],
+    release: 'studio@1',
+    board: { data: { teams: 200, full: true } },
+    runs: { data: {} },
+    show: { data: show('board') },
+    relay,
+  }).find((check) => check.id === 'healthy');
+  assert.equal(healthy?.state, 'ok');
   // A name the relay cannot report for itself is taken as given.
   assert.equal(
     line({

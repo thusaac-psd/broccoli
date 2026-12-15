@@ -678,6 +678,46 @@ test.describe('program overlay', () => {
     await expect(page.locator('.bc-screen')).not.toContainText('boom');
   });
 
+  test('an overlay that cannot reach the team feeds relay says so in its heartbeat and to Operations, until it can', async ({
+    page,
+  }) => {
+    let reachable = false;
+    await page.route(`${RELAY}/**`, (route) =>
+      reachable ? route.fulfill({ status: 404 }) : route.abort(),
+    );
+    const reports: Record<string, unknown>[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/broadcast/issues'))
+        reports.push(request.postDataJSON());
+    });
+    const degraded = (value: boolean) =>
+      page.waitForRequest(
+        (request) =>
+          request.url().endsWith('/broadcast/heartbeat') &&
+          request.postDataJSON().degraded === value,
+      );
+    const cut = degraded(true);
+    await open(page, [
+      ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    ]);
+    await expect(page.locator('.bc-screen .board')).toBeVisible();
+    await page.clock.runFor(3_500);
+    expect((await cut).postDataJSON()).toMatchObject({
+      kind: 'overlay',
+      degraded: true,
+    });
+    await page.clock.runFor(3_500);
+    await expect.poll(() => reports.length).toBe(1);
+    expect(reports[0]).toMatchObject({ source: 'program', condition: 'relay' });
+
+    reachable = true;
+    const back = degraded(false);
+    for (let i = 0; i < 5; i += 1) await page.clock.runFor(3_000);
+    await back;
+    // Nothing of it ever shows on air.
+    await expect(page.locator('.bc-screen')).not.toContainText('relay');
+  });
+
   test('#check says what the screen found, never the key', async ({ page }) => {
     const beat = page.waitForRequest(/\/broadcast\/heartbeat$/);
     await open(page, [], `${PAGE}&check`);

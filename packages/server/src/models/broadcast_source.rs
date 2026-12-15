@@ -32,6 +32,16 @@ pub struct BroadcastHeartbeatRequest {
     /// window, 30 seconds with no source streaming alerts Operations.
     #[serde(default)]
     pub streaming: Option<bool>,
+    /// Have Operations watch this source as it watches an overlay: 30
+    /// seconds silent, or degraded, alerts once the contest is near. An
+    /// overlay is always watched.
+    #[serde(default)]
+    pub watched: bool,
+    /// Whether it runs but does part of its work only, by its own measure,
+    /// such as a media relay missing many of its feeds. Listed `degraded`
+    /// at once; a watched source degraded for 30 seconds alerts.
+    #[serde(default)]
+    pub degraded: bool,
 }
 
 /// What a broadcast source reports going wrong on its own page, with its
@@ -80,6 +90,8 @@ pub struct BroadcastIssueResponse {
 pub enum BroadcastSourceHealth {
     /// It reported within the last 10 seconds, with data at most 2 seconds old.
     Live,
+    /// It reports, but says it does part of its work only.
+    Degraded,
     /// It reports, but its data is more than 2 seconds old.
     Behind,
     /// It has not reported for 10 seconds: it shows its last frame.
@@ -153,6 +165,7 @@ pub struct WatchedContest {
     pub id: i32,
     pub title: String,
     pub silent: u64,
+    pub degraded: u64,
     pub behind: u64,
     pub live: u64,
 }
@@ -171,7 +184,7 @@ pub struct WatchedSourcesResponse {
     /// first.
     pub contests: Vec<WatchedContest>,
     /// A page of their sources (of `contest_id` only, when given): silent
-    /// first, then behind, then live, each by contest and name.
+    /// first, then degraded, then behind, then live, each by contest and name.
     pub sources: Vec<WatchedSource>,
     pub pagination: crate::models::shared::Pagination,
 }

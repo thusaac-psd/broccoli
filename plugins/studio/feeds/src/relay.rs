@@ -14,11 +14,12 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{Level, debug, error, info, warn};
 
@@ -36,6 +37,10 @@ const RETRY: [Duration; 4] = [
     Duration::from_secs(5),
     Duration::from_secs(10),
 ];
+
+/// How long a condition sent to Operations stays raised after it was last
+/// seen: one seen again within it is not sent again.
+pub const CONDITION_QUIET: Duration = Duration::from_secs(60);
 
 /// The wait before MediaMTX is started again after it exits.
 const RESTART_AFTER: Duration = Duration::from_secs(1);
@@ -60,6 +65,22 @@ pub struct RelayOptions {
     /// The name this relay reports under.
     pub source: String,
 }
+
+/// The exit code of a relay whose key the server refused: no restart
+/// helps until someone fixes the key, the server address or the contest.
+pub const REFUSED_EXIT: u8 = 4;
+
+/// The server refused this relay's key or contest.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// The exit code of a relay another relay took over: whatever restarts it
 /// must not, or the two would take the contest from each other.
@@ -163,10 +184,13 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
     let auth = format!("{server}{}", config.auth_path);
     let report = format!("{server}{}", config.report_path);
 
-    let mut child = start(&options, &config_file, &auth)?;
+    let (errors, mut error_lines) = unbounded_channel();
+    let mut child = start(&options, &config_file, &auth, &errors)?;
     info!(contest = options.contest, "the relay is running");
     let mut tick = tokio::time::interval(REPORT_EVERY);
     let mut last_read = Instant::now();
+    let mut answer = None;
+    let mut raised = Conditions::default();
     loop {
         tokio::select! {
             () = stop.cancelled() => {
@@ -175,8 +199,20 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
             }
             status = child.wait() => {
                 warn!(?status, "MediaMTX exited; starting it again");
+                if raised.due("media-restart", Instant::now()) {
+                    let summary = match status {
+                        Ok(status) => format!("MediaMTX exited ({status}); the relay started it again"),
+                        Err(e) => format!("MediaMTX could not be waited on ({e}); the relay started it again"),
+                    };
+                    issue(&client, &server, &options, "media-restart", &summary).await;
+                }
                 tokio::time::sleep(RESTART_AFTER).await;
-                child = start(&options, &config_file, &auth)?;
+                child = start(&options, &config_file, &auth, &errors)?;
+            }
+            Some(line) = error_lines.recv() => {
+                if raised.due("media", Instant::now()) {
+                    issue(&client, &server, &options, "media", &line).await;
+                }
             }
             _ = tick.tick() => {
                 let feeds = match read_feeds(&client).await {
@@ -189,19 +225,73 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         None
                     }
                 };
-                if let Some(feeds) = &feeds
-                    && report_feeds(&client, &report, feeds).await == Reported::Replaced
-                {
-                    error!(
-                        "another relay took over this contest, so this one stops; \
-                         start it with --take-over to take the contest back"
-                    );
-                    let _ = child.kill().await;
-                    return Ok(Ended::Replaced);
+                if let Some(feeds) = &feeds {
+                    match report_feeds(&client, &report, feeds).await {
+                        Reported::Done(new) => answer = new,
+                        Reported::Failed => {}
+                        Reported::Replaced => {
+                            error!(
+                                "another relay took over this contest, so this one stops; \
+                                 start it with --take-over to take the contest back"
+                            );
+                            let _ = child.kill().await;
+                            return Ok(Ended::Replaced);
+                        }
+                    }
                 }
-                heartbeat(&client, &server, &options, feeds.as_deref(), last_read).await;
+                heartbeat(&client, &server, &options, feeds.as_deref(), answer.as_ref(), last_read).await;
             }
         }
+    }
+}
+
+/// The conditions sent to Operations, each with when it was last seen, so
+/// a condition is sent once when it starts and again only after it has been
+/// quiet for [`CONDITION_QUIET`].
+#[derive(Debug, Default)]
+pub struct Conditions {
+    seen: std::collections::HashMap<&'static str, Instant>,
+}
+
+impl Conditions {
+    /// Notes `condition` seen at `now`; true when it is new or had gone
+    /// quiet, so it is due to be sent.
+    pub fn due(&mut self, condition: &'static str, now: Instant) -> bool {
+        match self.seen.insert(condition, now) {
+            Some(last) => now.duration_since(last) >= CONDITION_QUIET,
+            None => true,
+        }
+    }
+}
+
+/// Tells Operations of `condition` on this relay, with `summary`.
+async fn issue(
+    client: &reqwest::Client,
+    server: &str,
+    options: &RelayOptions,
+    condition: &str,
+    summary: &str,
+) {
+    let url = format!(
+        "{server}/api/v1/contests/{}/broadcast/issues",
+        options.contest
+    );
+    let body = json!({
+        "source": options.source,
+        "condition": condition,
+        "summary": summary.chars().take(300).collect::<String>(),
+        "release": env!("CARGO_PKG_VERSION"),
+    });
+    match client
+        .post(url)
+        .header("X-Broadcast-Key", &options.key)
+        .json(&body)
+        .send()
+        .await
+    {
+        Ok(res) if res.status().is_success() => {}
+        Ok(res) => warn!("the server answered {} to an issue report", res.status()),
+        Err(e) => warn!("reporting an issue: {}", e.without_url()),
     }
 }
 
@@ -217,8 +307,9 @@ async fn fetch_config(
         "{server}/api/v1/p/studio/api/plugins/studio/contests/{}/relay/config",
         options.contest
     );
+    url.push_str(&format!("?instance={}", instance_id(&options.dir)?));
     if options.take_over {
-        url.push_str("?take_over=1");
+        url.push_str("&take_over=1");
     }
     let mut attempt = 0;
     loop {
@@ -242,12 +333,12 @@ async fn fetch_config(
             Ok(res) if res.status().is_client_error() => {
                 let status = res.status();
                 let refusal: Refusal = res.json().await.unwrap_or_default();
-                bail!(
+                return Err(Refused(format!(
                     "the server refused this relay ({status} {}): {}. \
                      Check the server address, the contest and the relay key",
-                    refusal.code,
-                    refusal.message
-                );
+                    refusal.code, refusal.message
+                ))
+                .into());
             }
             Ok(res) => {
                 warn!("the server answered {} to the config fetch", res.status());
@@ -266,9 +357,47 @@ async fn fetch_config(
     }
 }
 
+/// This relay's instance id, kept in `dir`, so the same relay restarted on
+/// the same machine gets its contest back at once instead of waiting out
+/// the old one's reports. Made on first use.
+fn instance_id(dir: &std::path::Path) -> anyhow::Result<String> {
+    let file = dir.join("instance");
+    if let Ok(kept) = std::fs::read_to_string(&file) {
+        let kept = kept.trim();
+        if kept.len() == 32
+            && kept
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        {
+            return Ok(kept.to_string());
+        }
+    }
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    let id = new_instance_id();
+    std::fs::write(&file, &id).with_context(|| format!("writing {}", file.display()))?;
+    Ok(id)
+}
+
+/// 128 bits from the standard library's per-process random hash keys: an
+/// id, not a secret.
+fn new_instance_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let half = || {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u32(std::process::id());
+        hasher.finish()
+    };
+    format!("{:016x}{:016x}", half(), half())
+}
+
 /// Starts MediaMTX on `config`, asking `auth` before every read and
-/// publish.
-fn start(options: &RelayOptions, config: &PathBuf, auth: &str) -> anyhow::Result<Child> {
+/// publish. Its error lines go to `errors` as well as the log.
+fn start(
+    options: &RelayOptions,
+    config: &PathBuf,
+    auth: &str,
+    errors: &UnboundedSender<String>,
+) -> anyhow::Result<Child> {
     let mut child = Command::new(&options.mediamtx)
         .arg(config)
         .env("MTX_AUTHHTTPADDRESS", auth)
@@ -279,23 +408,31 @@ fn start(options: &RelayOptions, config: &PathBuf, auth: &str) -> anyhow::Result
         .spawn()
         .with_context(|| format!("starting MediaMTX ({})", options.mediamtx.display()))?;
     if let Some(out) = child.stdout.take() {
-        tokio::spawn(relay_log(out, Level::INFO));
+        tokio::spawn(relay_log(out, Level::INFO, errors.clone()));
     }
     if let Some(err) = child.stderr.take() {
-        tokio::spawn(relay_log(err, Level::ERROR));
+        tokio::spawn(relay_log(err, Level::ERROR, errors.clone()));
     }
     Ok(child)
 }
 
 /// Passes MediaMTX's output, line by line, into this program's log at the
 /// level MediaMTX gave it, or `unmarked` for a line with none (such as a
-/// crash on stderr), with the relay secret taken out.
-async fn relay_log(output: impl tokio::io::AsyncRead + Unpin, unmarked: Level) {
+/// crash on stderr), with the relay secret taken out. Error lines also go
+/// to `errors`, for Operations.
+async fn relay_log(
+    output: impl tokio::io::AsyncRead + Unpin,
+    unmarked: Level,
+    errors: UnboundedSender<String>,
+) {
     let mut lines = BufReader::new(output).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let line = redact(&line);
         match mediamtx_level(&line).unwrap_or(unmarked) {
-            Level::ERROR => error!(target: "mediamtx", "{line}"),
+            Level::ERROR => {
+                error!(target: "mediamtx", "{line}");
+                let _ = errors.send(line);
+            }
             Level::WARN => warn!(target: "mediamtx", "{line}"),
             Level::DEBUG => debug!(target: "mediamtx", "{line}"),
             _ => info!(target: "mediamtx", "{line}"),
@@ -344,9 +481,20 @@ async fn read_feeds(client: &reqwest::Client) -> anyhow::Result<Vec<FeedReport>>
     feeds_of(&body)
 }
 
+/// What studio answers a report: how the feeds stand against the teams
+/// registered.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReportAnswer {
+    pub up: usize,
+    pub expected: usize,
+    /// Too many feeds dropped, by studio's rule.
+    pub degraded: bool,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Reported {
-    Done,
+    /// Recorded, with studio's answer when it could be read.
+    Done(Option<ReportAnswer>),
     Failed,
     Replaced,
 }
@@ -358,7 +506,7 @@ async fn report_feeds(client: &reqwest::Client, url: &str, feeds: &[FeedReport])
         .send()
         .await
     {
-        Ok(res) if res.status().is_success() => Reported::Done,
+        Ok(res) if res.status().is_success() => Reported::Done(res.json().await.ok()),
         Ok(res) if res.status() == reqwest::StatusCode::FORBIDDEN => {
             let refusal: Refusal = res.json().await.unwrap_or_default();
             if refusal.code.ends_with("RELAY_REPLACED") {
@@ -412,7 +560,9 @@ fn own_addresses() -> Vec<String> {
     }
 }
 
-/// Tells Broccoli the relay is up, as a broadcast source of kind `relay`.
+/// Tells Broccoli the relay is up, as a broadcast source of kind `relay`
+/// that Operations watches, degraded when studio says too many feeds are
+/// down.
 /// Its data age is the time since MediaMTX last answered, so a MediaMTX
 /// that stopped answering shows as behind.
 async fn heartbeat(
@@ -420,12 +570,21 @@ async fn heartbeat(
     server: &str,
     options: &RelayOptions,
     feeds: Option<&[FeedReport]>,
+    answer: Option<&ReportAnswer>,
     last_read: Instant,
 ) {
+    let showing = match (answer, feeds) {
+        (Some(answer), _) => format!("{} of {} feeds up", answer.up, answer.expected),
+        (None, Some(feeds)) => showing(feeds),
+        (None, None) => String::new(),
+    };
+    // Watched by Operations: its silence, or too many feeds down, alerts.
     let body = json!({
         "source": options.source,
         "kind": "relay",
-        "showing": feeds.map(showing).unwrap_or_default(),
+        "showing": showing,
+        "watched": true,
+        "degraded": answer.is_some_and(|answer| answer.degraded),
         "data_age_ms": u64::try_from(last_read.elapsed().as_millis()).unwrap_or(u64::MAX),
         "release": env!("CARGO_PKG_VERSION"),
     });
@@ -537,5 +696,32 @@ mod tests {
             ("eth0".to_string(), "fe80::1".parse().unwrap()),
         ];
         assert_eq!(lan_addresses(interfaces), ["10.0.0.5", "192.168.1.9"]);
+    }
+
+    #[test]
+    fn a_condition_is_sent_once_until_it_has_been_quiet_a_minute() {
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        let mut raised = Conditions::default();
+        assert!(raised.due("media", at(0)));
+        assert!(!raised.due("media", at(30)));
+        assert!(!raised.due("media", at(80)), "seen 50 s ago");
+        assert!(raised.due("media-restart", at(80)), "each condition apart");
+        assert!(raised.due("media", at(140)));
+    }
+
+    #[test]
+    fn the_instance_id_is_kept_across_restarts() {
+        let dir =
+            std::env::temp_dir().join(format!("broccoli-feeds-instance-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = instance_id(&dir).unwrap();
+        assert_eq!(first.len(), 32);
+        assert_eq!(instance_id(&dir).unwrap(), first);
+        std::fs::write(dir.join("instance"), "not an id").unwrap();
+        let fresh = instance_id(&dir).unwrap();
+        assert_ne!(fresh, first);
+        assert_eq!(instance_id(&dir).unwrap(), fresh);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
