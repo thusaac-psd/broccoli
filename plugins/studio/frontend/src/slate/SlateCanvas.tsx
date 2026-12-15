@@ -31,6 +31,7 @@ import {
   type Colour,
   isHash,
   type Slate,
+  type SponsorLayout,
   type TypeSet,
 } from './model.ts';
 
@@ -234,6 +235,7 @@ function BlockBody({
           layout={block.props.layout}
           block={block}
           artwork={artwork}
+          now={data.now}
         />
       );
     default:
@@ -246,20 +248,31 @@ function BlockBody({
  * block allows. A logo that would vanish on the frame sits on a plate;
  * one not loaded yet keeps its place empty.
  */
+/** How long a rotating sponsors block shows each logo. */
+const SPONSOR_TURN_MS = 8000;
+
 function Sponsors({
   kit,
   layout,
   block,
   artwork,
+  now,
 }: {
   kit: Kit;
-  layout: 'strip' | 'grid';
+  layout: SponsorLayout;
   block: Block;
   artwork: Pictures;
+  now: number;
 }) {
   const count = kit.sponsors.length;
   if (count === 0) return null;
-  let columns = count;
+  // One at a time, turned by the server clock, so every screen shows the
+  // same logo at the same moment.
+  const shown =
+    layout === 'rotate'
+      ? [kit.sponsors[Math.floor(now / SPONSOR_TURN_MS) % count]!]
+      : kit.sponsors;
+  let columns = layout === 'rotate' ? 1 : count;
   if (layout === 'grid') {
     // The column count whose cells come closest to the block's own shape.
     let best = Infinity;
@@ -279,7 +292,7 @@ function Sponsors({
       data-layout={layout}
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
-      {kit.sponsors.map((sponsor) => {
+      {shown.map((sponsor) => {
         const url = artwork(sponsor.asset);
         return (
           <div key={sponsor.asset} className="bc-slate-sponsor">

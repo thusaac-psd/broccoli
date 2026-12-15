@@ -73,6 +73,8 @@ class FakeSlates {
   kitSaves: Record<string, unknown>[] = [];
   /** The scene on program. */
   program = 'board';
+  /** Uploads are refused as too large. */
+  refuseUploads = false;
   saves: { version: number; slate: unknown }[] = [];
   /** Someone else saves first: the next save is refused. */
   theirs = false;
@@ -117,8 +119,28 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
       ],
     ],
   });
-  await page.route(/\/api\/v1\/contests\/1\/broadcast-assets$/, (route) =>
-    route.fulfill({ json: { assets: state.assets } }),
+  await page.route(
+    /\/api\/v1\/contests\/1\/broadcast-assets$/,
+    (route, request) => {
+      if (request.method() !== 'POST') {
+        return route.fulfill({ json: { assets: state.assets } });
+      }
+      const name = /filename="([^"]+)"/.exec(request.postData() ?? '')?.[1];
+      if (state.refuseUploads) {
+        return route.fulfill({
+          status: 413,
+          json: { code: 'PAYLOAD_TOO_LARGE', message: 'too large' },
+        });
+      }
+      const asset = {
+        hash: String(state.assets.length).padStart(64, 'e'),
+        name: name ?? 'upload.png',
+        width: 400,
+        height: 200,
+      };
+      state.assets = [...state.assets, asset];
+      return route.fulfill({ status: 201, json: asset });
+    },
   );
   await page.route(
     /\/api\/v1\/contests\/1\/broadcast-assets\/[0-9a-f]{64}$/,
@@ -497,6 +519,25 @@ test.describe('brand kit', () => {
     ).toHaveText('5 h');
   });
 
+  test('a rotating sponsors block shows one logo at a time', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    const slate = everything();
+    for (const block of slate.blocks) {
+      if (block.kind === 'sponsors') block.props = { layout: 'rotate' };
+    }
+    state.slate.slate = slate;
+    state.kit = { version: 1, kit: FULL_KIT };
+    await open(page, state);
+    const canvas = page.getByTestId('slate-canvas');
+    await expect(
+      canvas.locator(
+        '.bc-slate-sponsors[data-layout="rotate"] .bc-slate-sponsor',
+      ),
+    ).toHaveCount(1);
+  });
+
   test('an accent too faint for text is flagged, and text in it shows in paper', async ({
     page,
   }) => {
@@ -548,6 +589,68 @@ test.describe('brand kit', () => {
     expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#c0392b' });
   });
 
+  test('a picture uploads from the field it is for, by picker or by drop, and a failure says why there', async ({
+    page,
+  }) => {
+    const state = new FakeSlates();
+    await open(page, state);
+    await page.locator('[data-view="kit"]').click();
+    const logo = page.getByTestId('kit-slot-logo');
+    await logo.locator('input[type="file"]').setInputFiles({
+      name: 'crest.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(PICTURES[LOGO_HASH]!),
+    });
+    // The picture uploaded here is the one picked here.
+    await expect(
+      logo.getByRole('radio', { name: 'crest.png' }),
+    ).toHaveAttribute('aria-checked', 'true');
+
+    // Several sponsor logos dropped from the desktop at once.
+    const sponsors = page.getByTestId('kit-add-sponsor');
+    await sponsors.evaluate((el) => {
+      const files = new DataTransfer();
+      for (const name of ['initech.png', 'umbrella.png']) {
+        files.items.add(
+          new File([new Uint8Array(8)], name, { type: 'image/png' }),
+        );
+      }
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        el.dispatchEvent(
+          new DragEvent(type, {
+            dataTransfer: files,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      }
+    });
+    await expect(
+      page.locator('[data-testid="kit-sponsors"] [data-sponsor]'),
+    ).toHaveCount(2);
+
+    // A file of the wrong kind, then a refused upload: each says why, in place.
+    await logo.locator('input[type="file"]').setInputFiles({
+      name: 'crest.svg',
+      mimeType: 'image/svg+xml',
+      buffer: Buffer.from('<svg/>'),
+    });
+    const status = logo.getByTestId('upload-status');
+    await expect(status.locator('[data-upload="failed"]')).toContainText(
+      'Not a PNG, JPEG or WebP picture.',
+    );
+    state.refuseUploads = true;
+    await logo.locator('input[type="file"]').setInputFiles({
+      name: 'huge.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(PICTURES[LOGO_HASH]!),
+    });
+    await expect(status.locator('[data-upload="failed"]')).toHaveCount(2);
+    await expect(status).toContainText('huge.png');
+    await status.getByRole('button', { name: 'Dismiss' }).first().click();
+    await expect(status.locator('[data-upload="failed"]')).toHaveCount(1);
+  });
+
   test('sponsor logos are added with a plate where needed and dragged into order', async ({
     page,
   }) => {
@@ -597,7 +700,7 @@ test.describe('brand kit', () => {
     await page.locator('[data-view="pictures"]').click();
     const row = (h: string) => page.locator(`[data-picture="${h}"]`);
     await expect(row(BG_HASH)).toContainText('Used by Welcome');
-    await expect(row(LOGO_HASH)).toContainText('Kit logo');
+    await expect(row(LOGO_HASH)).toContainText('the logo');
     await expect(row(BG_HASH).locator('[data-delete]')).toBeDisabled();
     await expect(row(LOGO_HASH).locator('[data-delete]')).toBeDisabled();
     await expect(row(DARK_HASH)).toContainText('Not used');
