@@ -25,13 +25,18 @@ Add the `live` permission in `plugin.toml`:
 permissions = ["live"]
 ```
 
-Then publish a topic name for a contest:
+Then publish a topic name for a contest, or with `publish_site` for the
+site's pages outside any contest (an admin or station page):
 
 ```rust
 use broccoli_server_sdk::prelude::*;
 
 let host = Host::new();
 host.live.publish(contest_id, "board", LiveAudience::Contest)?;
+host.live.publish_site(
+    "stations",
+    LiveAudience::Permission { permission: "print:manage".into() },
+)?;
 ```
 
 Pages hear it as `<plugin_id>.<name>`, here `icpc.board` for the ICPC plugin.
@@ -40,9 +45,10 @@ who hears it:
 
 | Audience | Who hears it |
 | --- | --- |
-| `LiveAudience::Contest` | every page of the contest |
+| `LiveAudience::Contest` | every page of the contest, or for a site event every signed-in page |
 | `LiveAudience::Staff` | contest staff only |
 | `LiveAudience::User { user_id }` | that user's pages only |
+| `LiveAudience::Permission { permission }` | the pages of viewers holding `permission` |
 
 Nothing is sent while live updates are off. One server sends an identical
 event at most once every 250 ms, and the last publish of a burst is always
