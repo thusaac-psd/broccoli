@@ -40,7 +40,7 @@ const RETRY: [Duration; 4] = [
 
 /// How long a condition sent to Operations stays raised after it was last
 /// seen: one seen again within it is not sent again.
-const CONDITION_QUIET: Duration = Duration::from_secs(60);
+pub const CONDITION_QUIET: Duration = Duration::from_secs(60);
 
 /// The wait before MediaMTX is started again after it exits.
 const RESTART_AFTER: Duration = Duration::from_secs(1);
