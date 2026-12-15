@@ -37,7 +37,10 @@ test('text that does not fit at the floor is cut to the lines that show', () => 
   assert.equal(fitText(box(2000, 600, 10), 72, 10).clamp, 1);
 });
 
-test('a role steps one size up or down, within the scale', () => {
+test('a role steps up to two sizes up or down, within the scale', () => {
+  assert.equal(roleSize('body', 2), 72);
+  assert.equal(roleSize('title', -2), 36);
+  assert.equal(roleSize('small', 2), 48);
   assert.equal(roleSize('title'), 72);
   assert.equal(roleSize('title', 1), 144);
   assert.equal(roleSize('title', -1), 48);

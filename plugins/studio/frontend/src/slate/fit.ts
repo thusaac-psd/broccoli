@@ -25,12 +25,11 @@ export const FLOOR = SCALE[0];
 /** The line height every slate text sets, as a multiple of its size. */
 export const LEADING = 1.2;
 
-/** The size a role sets at, one step up or down when asked. */
+/** The size a role sets at, up to two steps up or down when asked, never
+    past either end of the scale. */
 export function roleSize(role: Role, step: number = 0): number {
-  const at = Math.min(
-    SCALE.length - 1,
-    Math.max(0, ROLE_STEP[role] + Math.sign(step)),
-  );
+  const by = Math.max(-2, Math.min(2, Math.trunc(step)));
+  const at = Math.min(SCALE.length - 1, Math.max(0, ROLE_STEP[role] + by));
   return SCALE[at];
 }
 

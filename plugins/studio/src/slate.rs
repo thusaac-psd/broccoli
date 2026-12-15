@@ -138,8 +138,8 @@ struct TypeFields {
     _weight: Weight,
     #[serde(rename = "colour")]
     _colour: Colour,
-    /// One step smaller (-1) or larger (1) than the role, on the theme's
-    /// five-step scale.
+    /// Up to two steps smaller (-2) or larger (2) than the role, on the
+    /// theme's five-step scale.
     #[serde(default)]
     step: i8,
 }
@@ -202,8 +202,8 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
     let typed = |value: &Value| -> Result<(), String> {
         let fields: TypeFields =
             serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
-        if !(-1..=1).contains(&fields.step) {
-            return Err("step is -1, 0 or 1".into());
+        if !(-2..=2).contains(&fields.step) {
+            return Err("step is -2 to 2".into());
         }
         Ok(())
     };
@@ -471,7 +471,7 @@ mod tests {
         hex["props"]["colour"] = json!("#ff0000");
         assert!(slate(json!([hex])).is_err());
         let mut big = text_block("a", "Hi");
-        big["props"]["step"] = json!(2);
+        big["props"]["step"] = json!(3);
         assert!(slate(json!([big])).unwrap_err().contains("step"));
         let svg = json!([{ "id": "a", "kind": "image", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "asset": "https://cdn.example/a.svg", "fit": "cover" } }]);
