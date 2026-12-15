@@ -977,6 +977,16 @@ test.describe('team machines', () => {
         'data-state',
         'warn',
       );
+      // A machine on Wayland: the preflight says the lab image needs Xorg.
+      await expect(check(page, 'machines')).toHaveAttribute(
+        'data-state',
+        'warn',
+      );
+      await expect(check(page, 'machines')).toContainText(
+        locale === 'en'
+          ? 'must sign in to an Xorg session'
+          : '必须登录 Xorg 会话',
+      );
     }
   });
 

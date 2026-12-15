@@ -92,6 +92,9 @@ pub struct Orders {
 pub struct Report {
     pub cameras: Vec<String>,
     pub screen: bool,
+    /// The screen is not captured because the desktop runs on Wayland:
+    /// the lab image must sign in to Xorg.
+    pub wayland: bool,
     pub cam_running: bool,
     pub screen_running: bool,
     pub restarts: u32,
@@ -581,6 +584,7 @@ pub async fn run(
             let report = Report {
                 cameras: cameras.clone(),
                 screen: screen_ok,
+                wayland: note.as_deref() == Some(crate::devices::WAYLAND),
                 cam_running: feeds[0].running(),
                 screen_running: feeds[1].running(),
                 restarts,

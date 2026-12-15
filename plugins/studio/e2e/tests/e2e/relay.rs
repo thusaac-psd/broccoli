@@ -237,6 +237,33 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         res.text
     );
 
+    // A relay that restarted, or whose MediaMTX forgot a path once its
+    // publisher left, no longer lists the feed: it was published, so it is
+    // down, not never seen.
+    let res = app
+        .post_without_token(&report, &json!({ "feeds": [] }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&status_route, &admin).await;
+    let team = &res.body["teams"][0];
+    assert_eq!(team["cam"]["state"], "down", "{}", res.text);
+    assert_eq!(team["cam"]["readers"], 0, "{}", res.text);
+    assert_eq!(team["screen"]["state"], "down", "{}", res.text);
+    assert_eq!(res.body["up"], 0, "{}", res.text);
+    let res = app
+        .post_without_token(
+            &report,
+            &json!({ "feeds": [
+        { "path": team_cam, "ready": true, "readers": 1, "bytes_received": 10 },
+    ] }),
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app.get_with_token(&status_route, &admin).await;
+    let team = &res.body["teams"][0];
+    assert_eq!(team["cam"]["state"], "up", "{}", res.text);
+    assert_eq!(team["screen"]["state"], "down", "{}", res.text);
+
     // While it reports, a second relay starting for the contest is refused,
     // so it never silently locks the first out; it takes over only when
     // asked to.

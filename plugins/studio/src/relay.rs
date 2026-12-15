@@ -209,19 +209,29 @@ pub fn record_report(
         .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
     let addresses = Value::from(relay_urls(&report.addresses)).to_string();
     // Each feed keeps its bitrate since the last report, from the bytes it
-    // received in between, on the database clock.
+    // received in between, on the database clock. A feed published once
+    // stays listed, as down, after the relay stops listing it: MediaMTX
+    // forgets a path its publisher left, and a restarted relay never knew
+    // it, yet staff must still see that it went down.
     let recorded = host.db.execute_with_args(
         &format!(
             "UPDATE studio_feed f SET relay_seen_at = now(), relay_addresses = $3::jsonb, \
              relay_feeds = COALESCE(( \
-               SELECT jsonb_agg(n.v || jsonb_build_object('kbps', \
-                 CASE WHEN o.v IS NOT NULL AND f.relay_seen_at < now() \
-                       AND (n.v->>'bytes_received')::numeric >= (o.v->>'bytes_received')::numeric \
-                 THEN round(((n.v->>'bytes_received')::numeric - (o.v->>'bytes_received')::numeric) \
-                            * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END)) \
-               FROM jsonb_array_elements($2::jsonb) n(v) \
-               LEFT JOIN jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
-                 ON o.v->>'path' = n.v->>'path'), '[]'::jsonb) \
+               SELECT jsonb_agg(feed) FROM ( \
+                 SELECT n.v || jsonb_build_object('kbps', \
+                   CASE WHEN o.v IS NOT NULL AND f.relay_seen_at < now() \
+                         AND (n.v->>'bytes_received')::numeric >= (o.v->>'bytes_received')::numeric \
+                   THEN round(((n.v->>'bytes_received')::numeric - (o.v->>'bytes_received')::numeric) \
+                              * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END) AS feed \
+                 FROM jsonb_array_elements($2::jsonb) n(v) \
+                 LEFT JOIN jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
+                   ON o.v->>'path' = n.v->>'path' \
+                 UNION ALL \
+                 SELECT o.v || jsonb_build_object('ready', false, 'readers', 0, 'kbps', NULL) \
+                 FROM jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
+                 WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) n(v) \
+                                   WHERE n.v->>'path' = o.v->>'path') \
+                 LIMIT $4) kept), '[]'::jsonb) \
              WHERE f.relay_secret_hash = {}",
             hash_of(1)
         ),
@@ -229,6 +239,7 @@ pub fn record_report(
             Value::from(secret),
             Value::from(feeds.to_string()),
             Value::from(addresses),
+            Value::from(REPORT_FEEDS_MAX as i64),
         ],
     )?;
     if recorded == 0 {
@@ -378,8 +389,8 @@ pub struct StoredFeed {
 }
 
 /// Contest `contest_id`'s teams with their feeds as `feeds` last reported
-/// them. A feed the relay lists but no publisher holds is down; one it does
-/// not list was never published since the relay started.
+/// them. A feed stored but not ready is down; one never stored was never
+/// published.
 pub fn relay_status(
     contest_id: i32,
     teams: Vec<Team>,

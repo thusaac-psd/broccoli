@@ -13,6 +13,7 @@ import {
 const report = (cam: boolean, screen: boolean): MachineReport => ({
   cameras: ['USB Camera'],
   screen: true,
+  wayland: false,
   cam_running: cam,
   screen_running: screen,
   restarts: 0,

@@ -66,7 +66,10 @@ impl Devices for MachineDevices {
 
 #[cfg(target_os = "linux")]
 fn screen(encode: &Encode) -> Result<Input, String> {
-    let session = desktop(linux::sessions())?;
+    let session = match linux::seat_sessions() {
+        Some(seats) => seat_desktop(&seats, &linux::sessions())?,
+        None => desktop(linux::sessions())?,
+    };
     let mut input = Input::new(&[
         "-f",
         "x11grab",
@@ -240,16 +243,14 @@ pub struct Desktop {
 /// screen's.
 const FIRST_USER_UID: u32 = 1000;
 
-/// The desktop to capture from the sessions the machine's processes show:
-/// a signed-in user's X display, else the login screen's. A user's
-/// Wayland desktop is refused with what to do, since it cannot be read.
+/// The desktop to capture on a machine without logind, from the sessions
+/// its processes show: a signed-in user's X display, else the login
+/// screen's. A user's Wayland desktop is refused with what to do, since it
+/// cannot be read.
 pub fn desktop(sessions: Vec<Session>) -> Result<Desktop, String> {
     let user = |s: &&Session| s.uid >= FIRST_USER_UID;
     if sessions.iter().filter(user).any(|s| s.wayland) {
-        return Err(
-            "the desktop runs on Wayland, which hides the screen: sign in to an Xorg session"
-                .into(),
-        );
+        return Err(WAYLAND.into());
     }
     let pick = sessions
         .iter()
@@ -267,6 +268,84 @@ pub fn desktop(sessions: Vec<Session>) -> Result<Desktop, String> {
         xauthority,
     })
 }
+
+/// A login session as logind records it in `/run/systemd/sessions`: files
+/// only root writes, so a contestant cannot fake one the way they can fake
+/// a process's environment or start a display server of their own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SeatSession {
+    pub uid: u32,
+    /// `x11`, `wayland`, `tty` and so on.
+    pub kind: String,
+    /// `user`, or `greeter` for the login screen.
+    pub class: String,
+    pub seat: Option<String>,
+    pub display: Option<String>,
+    pub active: bool,
+}
+
+/// One logind session file's fields.
+pub fn seat_session_of(text: &str) -> SeatSession {
+    let mut session = SeatSession::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key {
+            "UID" => session.uid = value.parse().unwrap_or(0),
+            "TYPE" => session.kind = value.to_string(),
+            "CLASS" => session.class = value.to_string(),
+            "SEAT" if !value.is_empty() => session.seat = Some(value.to_string()),
+            "DISPLAY" if !value.is_empty() => session.display = Some(value.to_string()),
+            "ACTIVE" => session.active = value == "1",
+            _ => {}
+        }
+    }
+    session
+}
+
+/// The machine's own seat: its screen, keyboard and mouse.
+const SEAT: &str = "seat0";
+
+/// The desktop to capture: the active session on the machine's own seat,
+/// as logind records it, the signed-in user's over the login screen's.
+/// A display any process names is never trusted alone, since a contestant
+/// can start an X server of their own; `processes` only lend the
+/// authority file of the chosen session's user.
+pub fn seat_desktop(seats: &[SeatSession], processes: &[Session]) -> Result<Desktop, String> {
+    let pick = seats
+        .iter()
+        .filter(|s| s.active && s.seat.as_deref() == Some(SEAT))
+        .max_by_key(|s| s.class == "user")
+        .ok_or_else(|| "no desktop is running yet".to_string())?;
+    if pick.kind == "wayland" {
+        return Err(WAYLAND.into());
+    }
+    let Some(display) = pick.display.clone() else {
+        return Err(format!(
+            "the desktop on {SEAT} is a {} session, not Xorg: sign in to an Xorg session",
+            pick.kind
+        ));
+    };
+    let own = || processes.iter().filter(|p| p.uid == pick.uid);
+    let xauthority = own()
+        .filter(|p| p.display.as_deref() == Some(display.as_str()))
+        .find_map(|p| p.xauthority.clone())
+        .or_else(|| {
+            own()
+                .find_map(|p| p.home.as_ref())
+                .map(|home| format!("{home}/.Xauthority"))
+                .filter(|path| Path::new(path).is_file())
+        });
+    Ok(Desktop {
+        display,
+        xauthority,
+    })
+}
+
+/// Why a Wayland desktop is not captured, and what to do.
+pub const WAYLAND: &str =
+    "the desktop runs on Wayland, which hides the screen: sign in to an Xorg session";
 
 /// One process's session, from its environment (`environ`, NUL-separated).
 pub fn session_of(uid: u32, environ: &[u8]) -> Session {
@@ -296,7 +375,21 @@ mod linux {
     use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
 
-    use super::{Session, session_of};
+    use super::{SeatSession, Session, seat_session_of, session_of};
+
+    /// The login sessions logind records; none when the machine has no
+    /// logind.
+    pub fn seat_sessions() -> Option<Vec<SeatSession>> {
+        let entries = std::fs::read_dir("/run/systemd/sessions").ok()?;
+        Some(
+            entries
+                .flatten()
+                .filter(|e| !e.file_name().to_string_lossy().contains('.'))
+                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                .map(|text| seat_session_of(&text))
+                .collect(),
+        )
+    }
 
     /// The session of every process that shows a desktop, read from
     /// `/proc` (all of them when the agent runs as root, as its service
@@ -445,6 +538,61 @@ mod tests {
         let picked = desktop(vec![session(120, Some(":0"), Some("/run/gdm/auth"))]).unwrap();
         assert_eq!(picked.display, ":0");
         assert!(desktop(Vec::new()).is_err());
+    }
+
+    fn seat(uid: u32, class: &str, kind: &str, display: Option<&str>) -> SeatSession {
+        SeatSession {
+            uid,
+            kind: kind.into(),
+            class: class.into(),
+            seat: Some("seat0".into()),
+            display: display.map(String::from),
+            active: true,
+        }
+    }
+
+    #[test]
+    fn the_seats_own_session_wins_over_any_display_a_process_names() {
+        // The contestant (uid 1001) runs a second X server on :5; logind
+        // records their real session on :0.
+        let processes = vec![
+            session(1001, Some(":5"), Some("/tmp/fake")),
+            session(1001, Some(":0"), Some("/run/user/1001/gdm/Xauthority")),
+        ];
+        let greeter = seat(120, "greeter", "x11", Some(":1"));
+        let mut idle = seat(1002, "user", "x11", Some(":2"));
+        idle.active = false;
+        let mut remote = seat(1003, "user", "x11", Some(":9"));
+        remote.seat = None;
+        let picked = seat_desktop(
+            &[
+                greeter.clone(),
+                idle,
+                remote,
+                seat(1001, "user", "x11", Some(":0")),
+            ],
+            &processes,
+        )
+        .unwrap();
+        assert_eq!(
+            picked,
+            Desktop {
+                display: ":0".into(),
+                xauthority: Some("/run/user/1001/gdm/Xauthority".into())
+            }
+        );
+        // Before anyone signs in, the login screen shows.
+        assert_eq!(seat_desktop(&[greeter], &[]).unwrap().display, ":1");
+        assert!(seat_desktop(&[], &processes).is_err());
+        let error = seat_desktop(&[seat(1001, "user", "wayland", None)], &[]).unwrap_err();
+        assert!(error.contains("Xorg"), "{error}");
+    }
+
+    #[test]
+    fn a_logind_session_file_is_read() {
+        let text = "# This is private data. Do not parse.\nUID=1001\nUSER=team7\nACTIVE=1\n\
+                    IS_DISPLAY=1\nSTATE=active\nTYPE=x11\nCLASS=user\nSEAT=seat0\nDISPLAY=:0\n";
+        assert_eq!(seat_session_of(text), seat(1001, "user", "x11", Some(":0")));
     }
 
     #[test]
