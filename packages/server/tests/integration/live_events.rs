@@ -4,12 +4,19 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use server::services::live_events::{Audience, LiveEvent};
+
 use crate::common::{TestApp, routes};
 
 const LIVE_UPDATES: &str = "/api/v1/admin/settings/live-updates";
 
 fn events_path(contest_id: i32) -> String {
     format!("/api/v1/contests/{contest_id}/events")
+}
+
+fn tab_path(contests: &[i32]) -> String {
+    let joined: Vec<String> = contests.iter().map(i32::to_string).collect();
+    format!("/api/v1/events?contests={}", joined.join(","))
 }
 
 /// One event of a stream.
@@ -31,6 +38,19 @@ impl Stream {
         let mut request = app
             .client
             .get(app.url(&events_path(contest_id)))
+            .bearer_auth(token)
+            .header("Accept", "text/event-stream");
+        if let Some(last) = last {
+            request = request.header("Last-Event-ID", last);
+        }
+        Self::from(request).await
+    }
+
+    /// A tab's one stream (`GET /events`), joining `contests`.
+    async fn tab(app: &TestApp, contests: &[i32], token: &str, last: Option<&str>) -> Self {
+        let mut request = app
+            .client
+            .get(app.url(&tab_path(contests)))
             .bearer_auth(token)
             .header("Accept", "text/event-stream");
         if let Some(last) = last {
@@ -247,7 +267,10 @@ async fn every_contestant_hears_a_public_change_and_only_its_parties_a_private_o
         .await;
     assert_eq!(asked.status, 201, "{}", asked.text);
     let heard_by_bob = bob.expect("change").await;
-    assert_eq!(heard_by_bob.data, json!({ "topic": "clarifications" }));
+    assert_eq!(
+        heard_by_bob.data,
+        json!({ "topic": "clarifications", "contest": c.id })
+    );
     let heard_by_staff = staff.expect("change").await;
     assert_eq!(heard_by_staff.data["topic"], "clarifications");
 
@@ -552,6 +575,165 @@ async fn revoking_a_broadcast_key_ends_its_stream() {
         .client
         .get(c.app.url(&events_path(c.id)))
         .header("X-Broadcast-Key", &key)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+}
+
+async fn user_id(app: &TestApp, token: &str) -> i32 {
+    let me = app.get_with_token(routes::ME, token).await;
+    assert_eq!(me.status, 200, "{}", me.text);
+    me.body["id"].as_i64().expect("me has an id") as i32
+}
+
+/// A site event to the viewers holding `permission`, as a host write path
+/// or a plugin publishes it.
+fn site_event(topic: &str, permission: &str) -> LiveEvent {
+    LiveEvent {
+        topic: topic.into(),
+        contest_id: None,
+        audience: Audience::Permission {
+            permission: permission.into(),
+        },
+        subject: None,
+    }
+}
+
+#[tokio::test]
+async fn a_tab_hears_the_site_and_the_contests_it_joined_on_one_stream() {
+    let c = live_contest().await;
+    let other = c.app.create_contest(&c.admin, "Other", true, false).await;
+    c.app.register_for_contest(other, &c.alice).await;
+    let mut alice = Stream::tab(&c.app, &[c.id], &c.alice, None).await;
+    let ready = alice.expect("ready").await;
+    assert_eq!(ready.data, json!({ "reset": true, "contests": [c.id] }));
+
+    // A contest it did not join is not heard; the one it joined is, named.
+    c.app.state.live.contest_changed(other);
+    announce(&c, "Joined").await;
+    let heard = alice.expect("change").await;
+    assert_eq!(
+        heard.data,
+        json!({ "topic": "clarifications", "contest": c.id })
+    );
+
+    // Its own submission outside any contest is a site event, to it alone.
+    let alice_id = user_id(&c.app, &c.alice).await;
+    let bob_id = user_id(&c.app, &c.bob).await;
+    c.app.state.live.submission_changed(None, bob_id, 41);
+    c.app.state.live.submission_changed(None, alice_id, 42);
+    let own = alice.expect("change").await;
+    assert_eq!(own.data, json!({ "topic": "submission", "subject": 42 }));
+
+    // Reconnecting with the other contest joined replays from the one id
+    // space every channel shares: nothing missed, nothing of another's.
+    drop(alice);
+    let mut moved = Stream::tab(&c.app, &[other], &c.alice, own.id.as_deref()).await;
+    let ready = moved.expect("ready").await;
+    assert_eq!(ready.data, json!({ "reset": false, "contests": [other] }));
+    c.app.state.live.contest_changed(other);
+    let heard = moved.expect("change").await;
+    assert_eq!(heard.data, json!({ "topic": "contest", "contest": other }));
+}
+
+#[tokio::test]
+async fn a_site_event_reaches_only_the_viewers_holding_its_permission() {
+    let c = live_contest().await;
+    // Something in the stream, so a reconnect from where it opened replays.
+    announce(&c, "Before").await;
+    let mut admin = Stream::tab(&c.app, &[], &c.admin, None).await;
+    let mut alice = Stream::tab(&c.app, &[c.id], &c.alice, None).await;
+    admin.expect("ready").await;
+    let opened_at = alice.expect("ready").await.id;
+
+    c.app.state.live.publish(site_event(
+        "dlq",
+        broccoli_server_sdk::permissions::SYSTEM_ADMIN,
+    ));
+    // A marker every contestant hears: Alice hears it first, so she heard
+    // nothing of the admins' event before it.
+    announce(&c, "Marker").await;
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+    assert_eq!(alice.expect("change").await.data["topic"], "clarifications");
+
+    // Nor is it replayed to her.
+    let mut back = Stream::tab(&c.app, &[c.id], &c.alice, opened_at.as_deref()).await;
+    assert_eq!(back.expect("ready").await.data["reset"], false);
+    assert_eq!(back.expect("change").await.data["topic"], "clarifications");
+}
+
+#[tokio::test]
+async fn a_tab_joins_only_the_contests_its_viewer_may_read() {
+    let c = live_contest().await;
+    let private = c
+        .app
+        .create_contest(&c.admin, "Private", false, false)
+        .await;
+    let mut alice = Stream::tab(&c.app, &[private, c.id], &c.alice, None).await;
+    let ready = alice.expect("ready").await;
+    assert_eq!(ready.data["contests"], json!([c.id]));
+    c.app.state.live.contest_changed(private);
+    c.app.state.live.contest_changed(c.id);
+    assert_eq!(alice.expect("change").await.data["contest"], c.id);
+
+    let mut admin = Stream::tab(&c.app, &[private], &c.admin, None).await;
+    assert_eq!(
+        admin.expect("ready").await.data["contests"],
+        json!([private])
+    );
+}
+
+#[tokio::test]
+async fn a_tab_stream_needs_a_session_and_few_contests() {
+    let c = live_contest().await;
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&tab_path(&[c.id])))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 401);
+    let body: Value = res.json().await.unwrap();
+    assert_eq!(body["code"], "TOKEN_MISSING");
+
+    for path in [
+        tab_path(&[1, 2, 3, 4, 5]),
+        "/api/v1/events?contests=x".to_string(),
+    ] {
+        let res = c
+            .app
+            .client
+            .get(c.app.url(&path))
+            .bearer_auth(&c.alice)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 400, "{path}");
+    }
+
+    switch(&c.app, &c.admin, false).await;
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&tab_path(&[])))
+        .bearer_auth(&c.alice)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 503);
+}
+
+#[tokio::test]
+async fn a_broadcast_key_opens_no_tab_stream() {
+    let c = live_contest().await;
+    let (_, key) = make_key(&c, c.id).await;
+    let res = c
+        .app
+        .client
+        .get(c.app.url(&tab_path(&[c.id])))
+        .header("X-Broadcast-Key", key)
         .send()
         .await
         .unwrap();

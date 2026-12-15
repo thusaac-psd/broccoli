@@ -40,23 +40,26 @@ pub struct TimerCancelInput {
     pub key: String,
 }
 
-/// Who may hear of a live event a plugin publishes: everyone its contest
-/// admits, its staff, or one user.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Who may hear of a live event a plugin publishes: everyone its scope
+/// admits (a contest's viewers, or every signed-in viewer for a site event),
+/// contest staff, one user, or the viewers holding a permission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LiveAudience {
     Contest,
     Staff,
     User { user_id: i32 },
+    Permission { permission: String },
 }
 
-/// `live_publish` input: tell the pages of `contest_id` that `name` (the
-/// plugin's own topic, sent as `<plugin_id>.<name>`) changed. The event
-/// carries nothing else; a page that hears it reads the change through the
-/// plugin's routes.
+/// `live_publish` input: tell the pages of `contest_id`, or with none the
+/// site's pages outside any contest, that `name` (the plugin's own topic,
+/// sent as `<plugin_id>.<name>`) changed. The event carries nothing else; a
+/// page that hears it reads the change through the plugin's routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LivePublishInput {
-    pub contest_id: i32,
+    #[serde(default)]
+    pub contest_id: Option<i32>,
     pub name: String,
     pub audience: LiveAudience,
 }

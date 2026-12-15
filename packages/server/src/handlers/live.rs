@@ -1,5 +1,7 @@
-//! The live stream of a contest page and the switch that turns live updates
-//! on (see [`crate::services::live_events`]).
+//! The live stream of a page (one per tab, carrying the site and the
+//! contests it joins), the stream of one contest (for broadcast keys), and
+//! the switch that turns live updates on (see
+//! [`crate::services::live_events`]).
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -20,6 +22,7 @@ use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
+use crate::extractors::query::AppQuery;
 use crate::services::broadcast_key;
 use crate::services::live_events::{self, Delivered, EntryId, Listener, Signal};
 use crate::state::AppState;
@@ -35,12 +38,19 @@ pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// stands: a revoked key's stream ends within this.
 pub const KEY_RECHECK: Duration = Duration::from_secs(10);
 
+/// The most contests one stream joins: a tab shows one contest at a time,
+/// and a few cover a page that briefly holds two while it navigates.
+pub const MAX_JOINED_CONTESTS: usize = 4;
+
 /// The body of a `change` event: what changed, never its content.
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct LiveChange {
     /// `clarifications`, `contest`, `submission`, or a plugin's own topic
     /// as `<plugin_id>.<name>`.
     pub topic: String,
+    /// The contest it happened in; absent for a site event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contest: Option<i32>,
     /// An id the viewer can already read, such as the viewer's own
     /// submission whose result changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -53,6 +63,117 @@ pub struct LiveReady {
     /// The page must read everything it shows again: it sent no
     /// `Last-Event-ID`, or what it missed is no longer kept.
     pub reset: bool,
+    /// The contests this stream hears: of those asked for, the ones the
+    /// viewer may read. A contest asked for and missing here is refused:
+    /// its views poll.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contests: Vec<i32>,
+}
+
+/// The query of `GET /events`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct EventsQuery {
+    /// The contests to hear besides the site, comma-separated, at most
+    /// [`MAX_JOINED_CONTESTS`].
+    #[serde(default)]
+    pub contests: Option<String>,
+}
+
+/// The contest ids of `contests` (`1,2`), deduplicated in order.
+fn parse_contests(contests: Option<&str>) -> Result<Vec<i32>, AppError> {
+    let mut ids = Vec::new();
+    for part in contests.unwrap_or("").split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let id: i32 = part
+            .parse()
+            .ok()
+            .filter(|id| *id > 0)
+            .ok_or_else(|| AppError::Validation(format!("not a contest id: {part:?}")))?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.len() > MAX_JOINED_CONTESTS {
+        return Err(AppError::Validation(format!(
+            "a stream joins at most {MAX_JOINED_CONTESTS} contests"
+        )));
+    }
+    Ok(ids)
+}
+
+#[utoipa::path(
+    get,
+    path = "/events",
+    tag = "Live",
+    operation_id = "streamEvents",
+    summary = "Hear when what a page shows changes",
+    description = "A tab's one `text/event-stream`: it tells the page when what it shows has changed, so the page reads it again then instead of polling. It carries the site's events for the signed-in viewer (an admin list, the viewer's own submission outside a contest) and the events of each contest named in `contests` that the viewer may read. It opens with `ready` (`{reset, contests}`: read everything again when `reset`; `contests` lists the joined contests, and one asked for and missing is refused), then sends `change` events (`{topic, contest?, subject?}`, with an `id` to send back as `Last-Event-ID` on reconnect; every channel shares one id space, so a page that joins or leaves a contest reconnects without missing anything), `reset` (read everything again), and ends with `reauth` when the access token expires (reconnect with a fresh one) or `off` when an admin turns live updates off. An event carries no content: the page reads the change through the route that shows it. A comment is sent every 15 seconds while idle. 503 LIVE_UPDATES_OFF while live updates are off: poll, and try again after `Retry-After`.",
+    params(
+        EventsQuery,
+        ("Last-Event-ID" = Option<String>, Header, description = "The id of the last event the page heard, to replay what it missed"),
+    ),
+    responses(
+        (status = 200, description = "The event stream", content_type = "text/event-stream", body = String),
+        (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 503, description = "Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, headers, query))]
+pub async fn stream_events(
+    auth_user: Result<AuthUser, AppError>,
+    State(state): State<AppState>,
+    AppQuery(query): AppQuery<EventsQuery>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let receiver = state.live.subscribe();
+    serving(&state)?;
+    let asked = parse_contests(query.contests.as_deref())?;
+    let auth_user = auth_user?;
+    let kernel = VisibilityKernel::new(&state, Subject::from_auth_user(&auth_user));
+    let mut contests = Vec::with_capacity(asked.len());
+    for contest_id in asked {
+        if kernel
+            .decide(Action::Read, Resource::Contest(contest_id))
+            .await?
+            .is_denied()
+        {
+            continue;
+        }
+        contests.push(contest_id);
+    }
+    let listener = Listener {
+        contests,
+        site: true,
+        user_id: Some(auth_user.user_id),
+        staff: auth_user.has_permission(perm::CONTEST_MANAGE),
+        permissions: auth_user.permissions.clone(),
+    };
+    let expires_in = token_expires_in(&state, &headers)?;
+    Ok(open(&state, receiver, listener, &headers, expires_in, None).await)
+}
+
+/// Whether this server serves live updates now; otherwise the error that
+/// tells the page to poll, and when to ask again.
+fn serving(state: &AppState) -> Result<(), AppError> {
+    // A server that has not read the switch yet does not know: the page
+    // polls and asks again soon, not after the long wait an `off` asks for.
+    if !state.live.switch_known() {
+        return Err(AppError::QueueUnavailable);
+    }
+    if !state.live.switched_on() {
+        return Err(AppError::LiveUpdatesOff);
+    }
+    // On, but this server cannot read the stream right now (Redis is not
+    // answering): the page polls and asks again soon.
+    if !state.live.is_on() {
+        return Err(AppError::QueueUnavailable);
+    }
+    Ok(())
 }
 
 #[utoipa::path(
@@ -85,19 +206,7 @@ pub async fn stream_contest_events(
     // Subscribed before the switch is checked, so an `off` sent while this
     // request is checked still reaches its stream.
     let receiver = state.live.subscribe();
-    // A server that has not read the switch yet does not know: the page
-    // polls and asks again soon, not after the long wait an `off` asks for.
-    if !state.live.switch_known() {
-        return Err(AppError::QueueUnavailable);
-    }
-    if !state.live.switched_on() {
-        return Err(AppError::LiveUpdatesOff);
-    }
-    // On, but this server cannot read the stream right now (Redis is not
-    // answering): the page polls and asks again soon.
-    if !state.live.is_on() {
-        return Err(AppError::QueueUnavailable);
-    }
+    serving(&state)?;
     // A stream opened with a broadcast key is the key's, as a plugin
     // request is: it hears what the whole contest hears, never a user's or
     // staff's events, whoever's token rides beside it.
@@ -109,9 +218,8 @@ pub async fn stream_contest_events(
             }
             find_contest(&state.db, contest_id).await?;
             let listener = Listener {
-                contest_id,
-                user_id: None,
-                staff: false,
+                contests: vec![contest_id],
+                ..Listener::default()
             };
             (listener, KEY_RECHECK, Some(state.clone()))
         }
@@ -126,11 +234,13 @@ pub async fn stream_contest_events(
                 return Err(AppError::NotFound("Contest not found".into()));
             }
             let listener = Listener {
-                contest_id,
+                contests: vec![contest_id],
+                site: false,
                 user_id: Some(auth_user.user_id),
                 // Staff hear what only staff may read: private clarification
                 // threads, which only a contest manager reads.
                 staff: auth_user.has_permission(perm::CONTEST_MANAGE),
+                permissions: auth_user.permissions.clone(),
             };
             // The stream lasts as long as the token that opened it: a role
             // or a contest it no longer may see takes effect at the next
@@ -138,7 +248,21 @@ pub async fn stream_contest_events(
             (listener, token_expires_in(&state, &headers)?, None)
         }
     };
+    Ok(open(&state, receiver, listener, &headers, expires_in, recheck).await)
+}
 
+/// The stream `listener` hears: its opening (`ready`, then what it missed
+/// since `Last-Event-ID`), then every event it may hear, until its token
+/// expires (or, with `recheck`, its broadcast key is revoked) or live
+/// updates are turned off.
+async fn open(
+    state: &AppState,
+    receiver: tokio::sync::broadcast::Receiver<Signal>,
+    listener: Listener,
+    headers: &HeaderMap,
+    expires_in: Duration,
+    recheck: Option<AppState>,
+) -> Response {
     // The receiver is subscribed before the replay is read, so nothing
     // published between the two is lost; what both hold is sent once.
     let last_heard = headers
@@ -157,7 +281,13 @@ pub async fn stream_contest_events(
         Some(events) => events.last().map(|d| d.id).or(last_heard),
         None => state.live.last_id().await,
     };
-    let mut ready = json_event("ready", &LiveReady { reset });
+    let mut ready = json_event(
+        "ready",
+        &LiveReady {
+            reset,
+            contests: listener.contests.clone(),
+        },
+    );
     if let Some(id) = sent_through {
         ready = ready.id(id.to_string());
     }
@@ -175,7 +305,10 @@ pub async fn stream_contest_events(
         listener,
         sent_through,
         expires: Box::pin(tokio::time::sleep(expires_in)),
-        recheck: recheck.map(|state| KeyRecheck { state, headers }),
+        recheck: recheck.map(|state| KeyRecheck {
+            state,
+            headers: headers.clone(),
+        }),
         ended: false,
     };
     let stream = futures::stream::iter(opening)
@@ -194,7 +327,7 @@ pub async fn stream_contest_events(
         header::CACHE_CONTROL,
         HeaderValue::from_static("no-cache, no-transform"),
     );
-    Ok(response)
+    response
 }
 
 /// What a stream sends after its opening: the server's events this viewer
@@ -239,7 +372,8 @@ impl LiveStream {
             let event = tokio::select! {
                 () = &mut self.expires => {
                     if let Some(recheck) = &self.recheck
-                        && recheck.stands(self.listener.contest_id).await
+                        && let Some(&contest_id) = self.listener.contests.first()
+                        && recheck.stands(contest_id).await
                     {
                         self.expires
                             .as_mut()
@@ -295,6 +429,7 @@ fn change_event(delivered: &Delivered) -> Event {
         "change",
         &LiveChange {
             topic: delivered.event.topic.clone(),
+            contest: delivered.event.contest_id,
             subject: delivered.event.subject,
         },
     )

@@ -6,22 +6,54 @@ sidebar_position: 8
 
 # Live updates
 
-Contest pages poll. With live updates on, each page also holds one
-`text/event-stream` connection, `GET /api/v1/contests/{id}/events`, that says
-when something it shows changed. The page reads it again then and polls ten
-times as seldom. The code is `services::live_events` (publishing and fan-out)
-and `handlers::live` (the stream route and the switch).
+Pages poll. With live updates on, each tab also holds one `text/event-stream`
+connection, `GET /api/v1/events`, that says when something it shows changed.
+The page reads it again then and polls ten times as seldom. The code is
+`services::live_events` (publishing and fan-out) and `handlers::live` (the
+stream routes and the switch).
+
+## Channels
+
+One stream carries every channel the tab listens to, as socket.io namespaces
+share one socket:
+
+- The site: events outside any contest, such as an admin list or the
+  viewer's own submission outside a contest. Every signed-in tab hears it.
+- Each contest named in `?contests=1,2` (at most 4) that the viewer may read.
+  `ready` lists the contests joined, so a contest asked for and missing is
+  refused and its views poll.
+
+The joined contests and the viewer's permissions are fixed when the stream
+opens, and hold until its token expires (it then ends with `reauth`). Every
+read that an event prompts checks visibility again, so a change in between
+can delay a hint but never show more. Host code publishes site events to a
+`Permission` or `User` audience: a `Contest` audience on a site event wakes
+every signed-in tab.
+
+A `change` names its contest (`contest`) when it has one. Every channel shares
+one id space, the Redis stream's, so a tab that joins or leaves a contest
+reconnects with `Last-Event-ID` and misses nothing.
+
+`GET /api/v1/contests/{id}/events` is one contest's stream alone. Broadcast
+keys use it (overlays in OBS), since a key reads one contest and no site
+events.
 
 ## An event is a hint
 
-A `LiveEvent` names a topic, the contest and an audience, and nothing else:
+A `LiveEvent` names a topic, its scope (a contest, or the site) and an
+audience, and nothing else:
 
 | Topic | Published when | Audience |
 | --- | --- | --- |
 | `clarifications` | a question, reply, announcement, visibility toggle or resolve | the contest if the thread is public, else staff, its author and its recipient |
 | `contest` | the contest or its problem list is edited, or the contest is paused or resumed | the contest |
-| `submission` | a contest submission's result is in (`subject` is its id) | its author |
+| `submission` | a submission's result is in (`subject` is its id), in its contest or, outside one, on the site | its author |
 | `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal) | as the plugin says |
+
+An audience is everyone the scope admits (`Contest`: a contest's viewers, or
+every signed-in viewer for a site event), contest staff, one user, or the
+viewers whose token holds a permission (`Permission`). A broadcast key is no
+user and holds no permission.
 
 A page that hears an event reads the change through the same route, with the
 same visibility checks, as its poll. So the stream never shows a viewer
@@ -61,14 +93,18 @@ few events per burst.
 - It ends with `off` when an admin turns live updates off.
 - It ends with `reauth` too when the server shuts down, so its pages move to
   another server at once.
-- A contest the viewer may not read answers 404, and the page does not ask
-  again while it stays shown.
+- On `GET /events`, a contest the viewer may not read is left out of
+  `ready.contests`; with no session the route answers 401 `TOKEN_MISSING`,
+  and the page does not ask again while it stays shown.
+- On `GET /contests/{id}/events`, a contest the viewer may not read answers
+  404, and the page does not ask again while it stays shown.
 
 The page counts a stream silent for 45 seconds as dead and asks again. A tab
 in the background holds no stream: it closes it when hidden and reconnects,
-replaying what it missed, when shown again. So a contestant with many tabs
-open holds one or two connections, not one per tab, which matters over
-HTTP/1.1, where a browser opens at most six connections to one server.
+replaying what it missed, when shown again. So a shown tab holds one
+connection, and a contestant with many tabs open holds one or two in all,
+which matters over HTTP/1.1, where a browser opens at most six connections to
+one server across every tab.
 
 The response sets `Cache-Control: no-cache, no-transform` and
 `X-Accel-Buffering: no`, which nginx honours as `proxy_buffering off` for this
