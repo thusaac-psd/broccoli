@@ -8,21 +8,16 @@ import {
   useScoreboardExport,
   useScoreboardPaging,
 } from '@broccoli/web-sdk/contest';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import {
   formatRelativeSeconds,
   readsAsNow,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { contestChannel, useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Label, QueryView, Switch, WithTooltip } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { keepPreviousData } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { scoreboardTable } from './export-table';
@@ -209,28 +204,13 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
   const [now, setNow] = useState(Date.now());
 
   const paging = useScoreboardPaging();
-  const queryClient = useQueryClient();
   // Hears that the board changed after a result, and reads the page it
   // shows then: at most once per the seat's board pace, after the server's
   // shared copy of the board has turned over, and at a moment spread over a
   // whole pace, so the seats of a busy contest read the board as evenly as
-  // their polls would, never all at once. While it hears, the poll is only a safety
-  // net (`liveBoardPace`).
-  const heard = useLiveTopic(
-    autoRefresh ? contestChannel(contestId) : null,
-    'ioi.board',
-    () => {
-      void queryClient.invalidateQueries({
-        queryKey: ioiKeys.scoreboard(contestId),
-      });
-    },
-    {
-      spreadMs: SEAT_PACE.liveBoardPollMs,
-      minIntervalMs: SEAT_PACE.liveBoardPollMs,
-      minDelayMs: SHARED_BOARD_TURNOVER_MS,
-    },
-  );
-  const query = useQuery<ScoreboardResponse>({
+  // their polls would, never all at once. While it hears, the poll is only a
+  // safety net (`liveBoardPace`, told whether the channel is live).
+  const query = useLiveQuery<ScoreboardResponse>({
     queryKey: [...ioiKeys.scoreboard(contestId), paging.params],
     enabled: contestId !== undefined,
     queryFn: () => api.getScoreboard(contestId!, paging.params),
@@ -241,7 +221,7 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
     // before the start learns from the server that it has started), and
     // every board turns over when the contest's phase does
     // (`contestPollPace`).
-    refetchInterval: pollInterval<ScoreboardResponse>((scoreboard) => {
+    pace: (scoreboard, heard) => {
       if (!autoRefresh || scoreboard === undefined) return false;
       return liveBoardPace(
         contest,
@@ -250,7 +230,16 @@ export function IoiScoreboard({ contestId }: IoiScoreboardProps) {
         SEAT_PACE,
         heard,
       );
-    }),
+    },
+    live: {
+      channel: autoRefresh ? contestChannel(contestId) : null,
+      topics: 'ioi.board',
+      invalidates: ioiKeys.scoreboard(contestId),
+      spreadMs: SEAT_PACE.liveBoardPollMs,
+      minIntervalMs: SEAT_PACE.liveBoardPollMs,
+      minDelayMs: SHARED_BOARD_TURNOVER_MS,
+      livePace: null,
+    },
   });
   const { data: scoreboard, dataUpdatedAt } = query;
   // The page exports the whole board, fetched when asked, with the scores

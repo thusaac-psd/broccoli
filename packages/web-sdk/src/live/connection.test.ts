@@ -704,6 +704,38 @@ test('views of one query share one subscription, read once per change, and leave
   assert.equal(h.opened[0]?.init.signal?.aborted, true);
 });
 
+test('a view that remounts keeps the subscription and the read a change asked for', async () => {
+  const h = harness();
+  const connection = h.connection;
+  let opened = 0;
+  let cancelled = 0;
+  const kept: typeof throttled = () => ({
+    call: () => {},
+    cancel: () => {
+      cancelled += 1;
+    },
+  });
+  const open = () => {
+    opened += 1;
+    return {
+      channel: 'contest:4' as const,
+      topics: ['submission'],
+      options: {},
+      invalidate: () => {},
+    };
+  };
+  const leave = joinInvalidation(connection, 'k', open, () => true, kept);
+  // React runs a remounting view's cleanup, then its effect, in one commit.
+  leave();
+  const leaveAgain = joinInvalidation(connection, 'k', open, () => true, kept);
+  await settle();
+  assert.equal(opened, 1);
+  assert.equal(cancelled, 0);
+  leaveAgain();
+  await settle();
+  assert.equal(cancelled, 1);
+});
+
 test('a pace that reads the channel state is kept as it is while live', () => {
   const pace = (_: unknown, live: boolean) => (live ? 9_000 : 3_000);
   assert.equal(liveQueryPace(pace, undefined, true, null), 9_000);

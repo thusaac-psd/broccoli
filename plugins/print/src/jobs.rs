@@ -405,6 +405,25 @@ pub fn job_status(
         .map(|r| r.status))
 }
 
+#[derive(Deserialize)]
+struct OwnerRow {
+    user_id: i32,
+    contest_id: Option<i32>,
+}
+
+/// Whose job `id` is, and in which contest: who hears that it moved.
+pub fn job_owner(host: &Host, id: i64) -> Result<Option<(i32, Option<i32>)>, SdkError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "SELECT user_id, contest_id FROM print_job WHERE id = {}",
+        p.bind(id)
+    );
+    Ok(host
+        .db
+        .query_one_with_args::<OwnerRow>(&sql, &p.into_args())?
+        .map(|r| (r.user_id, r.contest_id)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

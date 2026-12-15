@@ -1,7 +1,6 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import { QueryLoading, QueryView } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
 
 import { MY_JOBS_KEY } from '../hooks/useAnnouncePrinted';
@@ -18,11 +17,17 @@ export function MyPrintsPanel({ contestId }: Props) {
   const { t } = useTranslation();
   const api = usePrintApi();
 
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: [...MY_JOBS_KEY, contestId],
     queryFn: () => api.myJobs(contestId),
-    refetchInterval: pollInterval(10_000),
     enabled: !!contestId,
+    pace: 10_000,
+    // Each move of the viewer's own jobs is told to them alone, at once.
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'print.jobs',
+      spreadMs: 0,
+    },
   });
 
   const jobs: PrintJob[] = query.data?.data ?? [];

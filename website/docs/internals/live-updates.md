@@ -49,7 +49,7 @@ audience, and nothing else:
 | `contest` | the contest or its problem list is edited, or the contest is paused or resumed | the contest |
 | `submission` | a submission's result is in (`subject` is its id), in its contest or, outside one, on the site | its author |
 | `submissions` | a contest submission is made or its result is in | viewers holding `submission:view_all` |
-| `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal) | as the plugin says |
+| `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal; the balloon board after every result and runner's move, to `contest:assist`; a print job's move, to its author) | as the plugin says |
 
 An audience is everyone the scope admits (`Contest`: a contest's viewers, or
 every signed-in viewer for a site event), contest staff, one user, or the

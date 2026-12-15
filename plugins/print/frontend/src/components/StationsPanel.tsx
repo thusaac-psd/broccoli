@@ -1,8 +1,7 @@
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { QueryView } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery } from '@tanstack/react-query';
 import { MonitorSmartphone, Printer } from 'lucide-react';
 
 import { usePrintApi } from '../hooks/usePrintApi';
@@ -13,10 +12,14 @@ export function StationsPanel() {
   const format = useFormat();
   const api = usePrintApi();
 
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: ['print', 'stations'],
     queryFn: () => api.listStations(),
-    refetchInterval: pollInterval(10_000),
+    pace: 10_000,
+    live: {
+      pollOnly:
+        "a station's last heartbeat ages with time, which no event tells",
+    },
   });
 
   return (

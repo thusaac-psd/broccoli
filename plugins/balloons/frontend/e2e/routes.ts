@@ -4,7 +4,39 @@ import { type MockRoute } from '../../../../packages/web/e2e/api';
 
 const BASE = '/p/balloons/api/plugins/balloons/contests/1';
 
+/** The board of a running contest: nothing held, one balloon waiting. */
+export const BOARD = {
+  contest: { id: 1, title: 'Spring Training Contest 2026', now: 0 },
+  settings: { enabled: true, hold_last_minutes: 0 },
+  problems: [
+    {
+      problem_id: 1,
+      label: 'A',
+      title: 'Sum of Two Integers',
+      color: '#ff0000',
+      color_name: 'Red',
+    },
+  ],
+  rooms: [],
+  counts: {
+    waiting: 1,
+    waiting_teams: 1,
+    held: 0,
+    mine: 0,
+    fetch: 0,
+    out: 0,
+    delivered: 0,
+  },
+  pickup: [],
+  hold_from: null,
+  participant_count: 1,
+  unseated_count: 0,
+  unseated: [],
+  me: 1,
+};
+
 export const ROUTES: MockRoute[] = [
+  ['GET', new RegExp(`^${BASE}/board$`), () => BOARD],
   // The Staff section counts the balloons waiting.
   [
     'GET',

@@ -246,7 +246,8 @@ export function useLiveQuery<
     if (!connection || !channel || !topics) return;
     return joinInvalidation(
       connection,
-      `${channel}\n${topics}\n${invalidatesKey}`,
+      // Views that pace their reads differently share no subscription.
+      `${channel}\n${topics}\n${invalidatesKey}\n${spreadMs}/${minIntervalMs}/${minDelayMs}`,
       () => ({
         channel,
         topics: topics.split('\n'),
@@ -297,7 +298,9 @@ const invalidations = new WeakMap<
  * its topics, opening it for the first view: every view of a shared query
  * (a contest every page of it shows) reads once per change, not once per
  * view, and at one spread moment. The views' subject filters are joined:
- * an event any of them accepts reads the queries again. Returns the leave.
+ * an event any of them accepts reads the queries again. `key` names the
+ * channel, topics, queries and throttle options alike, since the first view
+ * to join sets them for all. Returns the leave.
  */
 export function joinInvalidation(
   connection: LiveConnection,
@@ -343,10 +346,14 @@ export function joinInvalidation(
   joined.accepts.add(accept);
   return () => {
     joined.accepts.delete(accept);
-    if (joined.accepts.size === 0) {
+    // Stopped only once no view joins again in the same render: a view that
+    // remounts keeps the subscription, and the read a change already asked
+    // for.
+    queueMicrotask(() => {
+      if (joined.accepts.size > 0 || table.get(key) !== joined) return;
       joined.stop();
-      if (table.get(key) === joined) table.delete(key);
-    }
+      table.delete(key);
+    });
   };
 }
 

@@ -1,7 +1,7 @@
 import { useServerNow } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { LIVE_POLL_FACTOR, useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
@@ -18,7 +18,7 @@ import {
   TabsTrigger,
   toast,
 } from '@broccoli/web-sdk/ui';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
 import { useLocation } from 'react-router';
 
@@ -30,12 +30,16 @@ import { QueueView } from './components/QueueView';
 import { SetupPanel } from './components/SetupPanel';
 import { useMoves } from './hooks/useMoves';
 import { usePersistentState } from './hooks/usePersistentState';
-import { balloonKeys, useBalloonsApi } from './lib/api';
+import {
+  balloonKeys,
+  balloonsLive,
+  BOARD_POLL_MS,
+  useBalloonsApi,
+} from './lib/api';
 import { contestIdOf } from './lib/contest-route';
 import type { Board, Item, TeamCard } from './types';
 
 /** How often the counts ask for news: balloons wait seconds, not minutes. */
-const BOARD_POLL_MS = 4_000;
 
 const ALL_ROOMS = '__all__';
 
@@ -62,10 +66,17 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
     (v): v is string => typeof v === 'string',
   );
   const room = roomChoice === ALL_ROOMS ? '' : roomChoice;
-  const query = useQuery({
+  const query = useLiveQuery<Board>({
     queryKey: balloonKeys.board(contestId, room),
     queryFn: () => api.board(room),
-    refetchInterval: pollInterval(BOARD_POLL_MS),
+    // While live every solve and move is heard; balloons held for the end
+    // join the queue when the contest ends, which no event tells, so a board
+    // holding some keeps its pace.
+    pace: (board, live) =>
+      live && board?.counts.held === 0
+        ? BOARD_POLL_MS * LIVE_POLL_FACTOR
+        : BOARD_POLL_MS,
+    live: { ...balloonsLive(contestId), livePace: null },
     placeholderData: keepPreviousData,
   });
   // A room remembered from an earlier seat plan that no longer exists.

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use broccoli_server_sdk::prelude::*;
+use broccoli_server_sdk::types::host_io::LiveAudience;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -774,6 +775,40 @@ pub fn handle_summary(
     })
 }
 
+/// The topic every runner's view hears (`balloons.board`).
+pub const BOARD_TOPIC: &str = "board";
+
+/// Who hears that the balloons moved: those who run them. A solve during the
+/// freeze tells no contestant anything.
+pub fn board_audience() -> LiveAudience {
+    LiveAudience::Permission {
+        permission: "contest:assist".into(),
+    }
+}
+
+/// Tell the runners of `contest_id` that the balloons moved, so their views
+/// read the board now. The move stands whether or not the hint goes out:
+/// the views also poll.
+pub fn announce(host: &Host, contest_id: i32) {
+    if let Err(error) = host.live.publish(contest_id, BOARD_TOPIC, board_audience()) {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the balloons' move: {error}"));
+    }
+}
+
+/// An `after_judging` hook: a result in a contest may earn, or take back, a
+/// balloon. Returns the hook's answer.
+pub fn announce_result(host: &Host, input: &str) -> Result<String, SdkError> {
+    let event: broccoli_server_sdk::types::AfterJudgingEvent = serde_json::from_str(input)?;
+    if let Some(contest_id) = event.contest_id {
+        announce(host, contest_id);
+    }
+    Ok(serde_json::to_string(
+        &broccoli_server_sdk::types::HookResponse::pass(),
+    )?)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MoveRequest {
     pub items: Vec<Item>,
@@ -833,6 +868,7 @@ fn handle_move(
         mv,
         &items,
     )?;
+    announce(host, contest.id);
     ok(serde_json::json!({ "items": outcomes }))
 }
 
@@ -923,6 +959,7 @@ pub fn handle_set_colors(
     let body: ColorsRequest = parse_body(req)?;
     let colors = checked_colors(body.colors)?;
     board::set_colors(host, contest.id, &colors)?;
+    announce(host, contest.id);
     ok(serde_json::json!({ "problems": board::problems(host, contest.id)? }))
 }
 
@@ -1552,5 +1589,23 @@ mod tests {
             }])
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_result_tells_only_the_contests_runners_and_practice_tells_nobody() {
+        let host = Host::mock();
+        let in_contest =
+            r#"{"submission_id":1,"user_id":2,"problem_id":3,"contest_id":4,"verdict":"Accepted"}"#;
+        let practice = r#"{"submission_id":5,"user_id":2,"problem_id":3,"verdict":"Accepted"}"#;
+        announce_result(&host, in_contest).unwrap();
+        announce_result(&host, practice).unwrap();
+        let published = host.live.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].contest_id, Some(4));
+        assert_eq!(published[0].name, BOARD_TOPIC);
+        // Never the whole contest: a solve during the freeze tells no
+        // contestant anything.
+        assert_eq!(published[0].audience, board_audience());
+        assert_ne!(published[0].audience, LiveAudience::Contest);
     }
 }

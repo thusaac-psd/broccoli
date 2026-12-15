@@ -1,6 +1,5 @@
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { useQuery } from '@tanstack/react-query';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 
 import { liveStreamKey, useLiveStream } from '../lib/live-stream';
 import { useBracketApi } from './useBracketApi';
@@ -21,10 +20,14 @@ export function useBracket(
   const streamed = useLiveStream(
     contestId ? liveStreamKey(contestId, viewerKey) : null,
   );
-  return useQuery({
+  return useLiveQuery({
     queryKey: ['codelink-bracket-bracket', contestId, viewerKey],
     enabled: authReady && !!contestId && enabled,
     queryFn: () => api.getBracket(contestId as number),
-    refetchInterval: pollInterval(() => (streamed ? false : pollEveryMs)),
+    pace: streamed ? false : pollEveryMs,
+    live: {
+      pollOnly:
+        "the bracket's own game stream carries each snapshot while it is connected",
+    },
   });
 }

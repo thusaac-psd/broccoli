@@ -2,6 +2,7 @@
 //! `#[plugin_fn]` wrappers in `lib.rs` adapt these to the WASM ABI.
 
 use broccoli_server_sdk::prelude::*;
+use broccoli_server_sdk::types::host_io::LiveAudience;
 use serde::de::DeserializeOwned;
 
 use crate::auth;
@@ -89,6 +90,36 @@ fn sanitize_filename(raw: &str, default: &str) -> String {
 
 /// Perform `change` on job `id`, answering 404 when the job does not exist (in
 /// `contest_filter`) and 409 when its state does not allow the move.
+/// The topic a job's author hears when it moves (`print.jobs`).
+pub const JOBS_TOPIC: &str = "jobs";
+
+/// Where, and to whom, a job of `user_id` in `contest_id` is announced: its
+/// author alone, in its contest or on the site.
+pub fn job_hearers(user_id: i32, contest_id: Option<i32>) -> (Option<i32>, LiveAudience) {
+    (contest_id, LiveAudience::User { user_id })
+}
+
+/// Tell the author of job `id` that it moved (approved, printing, printed,
+/// failed, canceled), so their list reads it now. The move stands whether
+/// or not the hint goes out: the list also polls.
+fn announce_job(host: &Host, id: i64) {
+    let sent = jobs::job_owner(host, id).and_then(|owner| match owner {
+        None => Ok(()),
+        Some((user_id, contest_id)) => {
+            let (contest_id, audience) = job_hearers(user_id, contest_id);
+            match contest_id {
+                Some(contest_id) => host.live.publish(contest_id, JOBS_TOPIC, audience),
+                None => host.live.publish_site(JOBS_TOPIC, audience),
+            }
+        }
+    });
+    if let Err(error) = sent {
+        let _ = host
+            .log
+            .info(&format!("Could not announce a print job's move: {error}"));
+    }
+}
+
 fn move_job(
     host: &Host,
     id: i64,
@@ -96,6 +127,7 @@ fn move_job(
     contest_filter: Option<i32>,
 ) -> Result<PluginHttpResponse, ApiError> {
     if jobs::apply(host, id, &change, contest_filter)? {
+        announce_job(host, id);
         return ok(serde_json::json!({ "ok": true }));
     }
     match jobs::job_status(host, id, contest_filter)? {
@@ -873,5 +905,17 @@ mod tests {
         req.query.insert("status".into(), "bogus".into());
         let err = handle_admin_list_jobs(&host, &req).unwrap_err();
         assert_eq!(err.into_response().status, 400);
+    }
+
+    #[test]
+    fn a_moved_job_is_told_to_its_author_alone() {
+        assert_eq!(
+            job_hearers(10, Some(3)),
+            (Some(3), LiveAudience::User { user_id: 10 })
+        );
+        assert_eq!(
+            job_hearers(10, None),
+            (None, LiveAudience::User { user_id: 10 })
+        );
     }
 }

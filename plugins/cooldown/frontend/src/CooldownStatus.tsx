@@ -3,13 +3,14 @@
  */
 import { nothingForThisViewer, usePluginApi } from '@broccoli/web-sdk/api';
 import { useAuth, useAuthReady, viewerCacheKey } from '@broccoli/web-sdk/auth';
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { type ConfigSource, configSourceLabel } from '@broccoli/web-sdk/plugin';
 import { useSubmitGate } from '@broccoli/web-sdk/submission';
 import { QueryErrorState, RefreshFailedNotice } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 
 import { useSecondsLeft } from './lib/countdown';
@@ -44,7 +45,7 @@ export function CooldownStatus({ submission, contestId, problemId }: Props) {
   const queryClient = useQueryClient();
 
   const viewerKey = viewerCacheKey(user);
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: ['cooldown-status', contestId ?? null, problemId, viewerKey],
     enabled: authReady && !!user && problemId !== undefined,
     // A viewer the route refuses (one who does not take part in the
@@ -59,9 +60,9 @@ export function CooldownStatus({ submission, contestId, problemId }: Props) {
       return status && { ...status, receivedAt: performance.now() };
     },
     // Ask again once the wait is over, so the server confirms it.
-    refetchInterval: pollInterval<CooldownStatusRead | null>((status) =>
+    pace: (status) =>
       status && status.wait_seconds > 0 ? status.wait_seconds * 1000 : false,
-    ),
+    live: { pollOnly: 'a wait ends with time, which no event tells' },
   });
 
   const view = useQueryState(query);
