@@ -16,6 +16,15 @@ liveViewChecks([
     pollsWithinMs: 10_000,
   },
   {
+    name: 'the list of teams waiting for balloons',
+    viewer: 'admin',
+    path: '/contests/1/balloons',
+    served,
+    reads: /^\/p\/balloons\/api\/plugins\/balloons\/contests\/1\/teams$/,
+    change: { topic: 'balloons.board', contest: 1 },
+    pollsWithinMs: 10_000,
+  },
+  {
     name: 'the waiting balloons in the sidebar',
     viewer: 'admin',
     path: '/contests/1',

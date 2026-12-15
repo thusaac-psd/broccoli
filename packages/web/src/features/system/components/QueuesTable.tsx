@@ -63,7 +63,13 @@ export function QueuesTable() {
       searchable
       searchPlaceholder={t('system.queues.search')}
       defaultPerPage={20}
-      pollEveryMs={POLL_MS}
+      poll={{
+        everyMs: POLL_MS,
+        live: {
+          pollOnly:
+            'queue depths move as workers take and finish work, which no event names',
+        },
+      }}
       emptyMessage={t('system.queues.empty')}
     />
   );

@@ -30,8 +30,12 @@ sidebar_position: 8
 | `clarifications` | 提问、回复、公告、切换公开状态或标记解决 | 公开的讨论为整场比赛，否则为工作人员、提问者和接收者 |
 | `contest` | 比赛或其题目列表被修改，或比赛暂停、恢复 | 整场比赛 |
 | `submission` | 某个提交出结果（`subject` 为提交 ID），在其比赛中，比赛外的提交则在站点上 | 提交者 |
-| `submissions` | 比赛中有新提交或某个提交出结果 | 持有 `submission:view_all` 权限的查看者 |
-| `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时；气球面板在每次出结果和跑腿员操作后，发给持有 `contest:assist` 的人；打印任务状态变化时，发给提交者） | 由插件指定 |
+| `submissions` | 有新提交或某个提交出结果：在所属比赛中发布，并且无论属于哪场比赛都在站点上发布 | 持有 `submission:view_all` 权限的查看者 |
+| `dlq` | 死信到达、被重试或被处理，在站点上发布 | 持有 `dlq:manage` 权限的查看者 |
+| `ops.issues` | 选手报告问题，或某个问题被处理，在站点上发布 | 持有 `system:view` 权限的查看者 |
+| `plugins` | 插件被启用、停用、上传、移除或重新加载，或某台服务器报告的加载情况发生变化，在站点上发布 | 持有 `plugin:manage` 权限的查看者 |
+| `registries` | 某台服务器报告的加载情况发生变化，它能评测的内容可能随之变化，在站点上发布 | 所有已登录的查看者 |
+| `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时；气球面板在每次出结果和跑腿员操作后，发给持有 `contest:assist` 的人；打印任务提交或状态变化时，发给提交者，并在站点上发给持有 `contest:assist` 的人） | 由插件指定 |
 
 受众可以是范围内的所有人（`Contest`：比赛的查看者；站点事件则为所有已登录的查看者）、比赛工作人员、单个用户，或令牌持有某项权限的查看者（`Permission`）。广播密钥不是用户，也不持有任何权限。
 
@@ -44,6 +48,8 @@ sidebar_position: 8
 `LiveEvents::publish` 把事件追加到一个 Redis 流 `<queue namespace>:live`，该流保留约 20,000 条记录。每台服务器从自己的游标读取该流（`live_events::run`），再通过广播通道把每条记录交给本机上打开的事件流，因此任何副本上的写入都会到达所有副本上的所有页面。Redis 记录 ID 即 SSE 的 `id`。
 
 重新连接的页面会发送 `Last-Event-ID`，服务器最多补发 1,000 个错过的事件。如果这些事件已不存在（被裁剪，或 Redis 重启后为空），页面会收到 `ready {reset: true}` 并重新读取全部内容。落后于服务器缓冲区的事件流也会以同样方式收到 `reset`。无法读取 Redis 的服务器会结束其上的事件流，并在恢复之前对新连接返回 `503 QUEUE_UNAVAILABLE`，因此这期间其页面按原有频率轮询。
+
+大多数写入在提交处发布事件。死信队列由评测、钩子、队列消费者和运维人员写入，其中大多深处事务之中，因此由数据表自己通告：行触发器（`broccoli_live_dlq_changed`）调用 `pg_notify('broccoli_live', 'dlq')`，Postgres 在事务提交时每个事务只发送一次，回滚时不发送。每台服务器都监听 `broccoli_live`（`live_events::hear_database`）并发布收到的通告，因此页面可能从每台服务器各收到一次同一变化，其读取节奏只会读取一次。任何数据库角色（包括插件的）都可以发送通告，因此服务器只从该频道接受 `dlq`。
 
 同一台服务器在 250 毫秒内发出的相同事件会被合并，而一连串事件中的最后一个总会发出，因此每次评测后都发布的榜单事件，每一串只产生少量事件。
 
@@ -68,3 +74,5 @@ sidebar_position: 8
 ## 客户端
 
 `@broccoli/web-sdk/live` 持有标签页唯一的 `LiveConnection`。视图通过 `useLiveQuery` 读取数据，它把 TanStack 查询与改变它的主题配对；守卫测试（`eslint-rules/no-direct-poll.test.ts`）禁止视图自己设置 `refetchInterval` 或调用 `pollInterval`。同时挂载的视图会合并为一次重连。每个频道会报告自己的状态（`useLiveStatus`）：实时，或因连接中、重新连接中、服务器不可用、被缓冲、已关闭、被拒绝或标签页隐藏而轮询。`LiveIndicator` 用于显示该状态。
+
+服务端分页表格（`DataTable`、`useServerTable`）同样通过 `useLiveQuery` 读取，使用其 `poll` 属性。数据随时间而非随事件变化的视图用 `pollOnly` 写明原因：运维页面的概览与告警、队列、工作节点、日志尾部和直播信号源，以及队列表和正在进行的导出。

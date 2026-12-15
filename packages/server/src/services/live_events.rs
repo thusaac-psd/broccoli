@@ -95,9 +95,89 @@ pub mod topics {
     /// A viewer's own submission's result (`subject` is its id), in its
     /// contest or, outside any contest, on the site.
     pub const SUBMISSION: &str = "submission";
-    /// Some submission of a contest was made or its result changed; only
-    /// viewers who may read every submission hear it.
+    /// Some submission was made or its result changed, in a contest (told
+    /// in that contest) or anywhere (told on the site); only viewers who may
+    /// read every submission hear it.
     pub const SUBMISSIONS: &str = "submissions";
+    /// The dead letter queue changed: a letter arrived, was retried or was
+    /// resolved. Site only.
+    pub const DLQ: &str = "dlq";
+    /// A contestant reported an issue, or one was resolved. Site only.
+    pub const OPS_ISSUES: &str = "ops.issues";
+    /// A plugin was enabled, disabled, uploaded or reloaded, or a server's
+    /// report of what it has loaded changed. Site only.
+    pub const PLUGINS: &str = "plugins";
+    /// What the servers can judge changed (a server loaded or dropped a
+    /// language or a problem type). Site only.
+    pub const REGISTRIES: &str = "registries";
+}
+
+/// The Postgres channel the database announces host site topics on, from
+/// triggers on the tables whose every writer cannot reach [`LiveEvents`]
+/// (the dead letter queue, written while judging, by hooks and by the
+/// queue's consumer). Every server listens on it ([`hear_database`]) and
+/// publishes what it hears, so a page may hear a change once per server;
+/// its own pace lets it read once.
+pub const DB_CHANNEL: &str = "broccoli_live";
+
+/// The topics the database announces. Any role may notify, a plugin's
+/// included, so only these are taken.
+const DB_TOPICS: [&str; 1] = [topics::DLQ];
+
+/// Publish the site topics announced through [`DB_CHANNEL`], for as long as
+/// the server runs. A notification sent while this is not listening is
+/// lost: the pages' slow poll still reads that change.
+pub async fn hear_database(live: LiveEvents, url: String) {
+    const RETRY_MIN: Duration = Duration::from_millis(500);
+    const RETRY_MAX: Duration = Duration::from_secs(30);
+    let mut retry = RETRY_MIN;
+    while !live.0.stopping.load(Ordering::Relaxed) {
+        let started = Instant::now();
+        let Err(error) = hear_session(&live, &url).await;
+        live.0.hearing_database.send_replace(false);
+        tracing::warn!(%error, "Not hearing live site topics from the database; retrying");
+        tokio::time::sleep(retry).await;
+        retry = if started.elapsed() > RETRY_MAX {
+            RETRY_MIN
+        } else {
+            std::cmp::min(retry * 2, RETRY_MAX)
+        };
+    }
+}
+
+async fn hear_session(
+    live: &LiveEvents,
+    url: &str,
+) -> Result<std::convert::Infallible, sea_orm::sqlx::Error> {
+    let mut listener = sea_orm::sqlx::postgres::PgListener::connect(url).await?;
+    listener.listen(DB_CHANNEL).await?;
+    live.0.hearing_database.send_replace(true);
+    loop {
+        // `None`: reconnected after a lost connection.
+        if let Some(notification) = listener.try_recv().await?
+            && DB_TOPICS.contains(&notification.payload())
+        {
+            live.site_changed(notification.payload());
+        }
+    }
+}
+
+/// Who hears a site topic of the host's own ([`LiveEvents::site_changed`]):
+/// whoever may read what it names, by the same permission its route needs.
+pub fn site_audience(topic: &str) -> Option<Audience> {
+    use broccoli_server_sdk::permissions as perm;
+    let permission = match topic {
+        topics::DLQ => perm::DLQ_MANAGE,
+        topics::OPS_ISSUES => perm::SYSTEM_VIEW,
+        topics::PLUGINS => perm::PLUGIN_MANAGE,
+        topics::SUBMISSIONS => perm::SUBMISSION_VIEW_ALL,
+        // Every signed-in viewer reads which languages they can submit in.
+        topics::REGISTRIES => return Some(Audience::Contest),
+        _ => return None,
+    };
+    Some(Audience::Permission {
+        permission: permission.into(),
+    })
 }
 
 /// Who may hear of an event, inside the event's scope: a contest's event
@@ -268,6 +348,8 @@ struct Inner {
     attached: tokio::sync::watch::Sender<bool>,
     /// Wakes the reader when this server turns the switch on.
     wake: tokio::sync::Notify,
+    /// Whether this server listens on [`DB_CHANNEL`] ([`hear_database`]).
+    hearing_database: tokio::sync::watch::Sender<bool>,
     /// When this server last published each event, and whether a repeat
     /// waits for the end of its [`COALESCE`] gap.
     recent: std::sync::Mutex<HashMap<LiveEvent, Recent>>,
@@ -296,6 +378,7 @@ impl LiveEvents {
             known: AtomicBool::new(no_redis),
             stopping: AtomicBool::new(false),
             attached: tokio::sync::watch::Sender::new(false),
+            hearing_database: tokio::sync::watch::Sender::new(false),
             wake: tokio::sync::Notify::new(),
             recent: Default::default(),
             observers: Default::default(),
@@ -413,6 +496,14 @@ impl LiveEvents {
         }
     }
 
+    /// Resolves once this server listens on [`DB_CHANNEL`], so a change the
+    /// database announces from now on is heard.
+    pub async fn hearing_database(&self) {
+        let mut hearing = self.0.hearing_database.subscribe();
+        // An error: the sender is gone with the server.
+        let _ = hearing.wait_for(|hearing| *hearing).await;
+    }
+
     /// Hear what this server reads from the stream from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<Signal> {
         self.0.tx.subscribe()
@@ -501,18 +592,35 @@ impl LiveEvents {
         });
     }
 
-    /// Tell whoever may read every submission of a contest that one was
-    /// made or its result changed. A contestant never hears it: their own
-    /// submissions are told by [`Self::submission_changed`].
-    pub fn submissions_changed(&self, contest_id: i32) {
-        self.publish(LiveEvent {
-            topic: topics::SUBMISSIONS.into(),
-            contest_id: Some(contest_id),
-            audience: Audience::Permission {
-                permission: broccoli_server_sdk::permissions::SUBMISSION_VIEW_ALL.into(),
-            },
-            subject: None,
-        });
+    /// Tell whoever may read every submission that one was made or its
+    /// result changed: in its contest, and on the site, where the list of
+    /// every submission shows it whichever contest it is in. A contestant
+    /// never hears it: their own submissions are told by
+    /// [`Self::submission_changed`].
+    pub fn submissions_changed(&self, contest_id: Option<i32>) {
+        for scope in contest_id.into_iter().map(Some).chain([None]) {
+            self.publish(LiveEvent {
+                topic: topics::SUBMISSIONS.into(),
+                contest_id: scope,
+                audience: Audience::Permission {
+                    permission: broccoli_server_sdk::permissions::SUBMISSION_VIEW_ALL.into(),
+                },
+                subject: None,
+            });
+        }
+    }
+
+    /// Tell the site that a host topic changed, to its [`site_audience`].
+    /// A topic with none is not the host's, and nothing is sent.
+    pub fn site_changed(&self, topic: &str) {
+        if let Some(audience) = site_audience(topic) {
+            self.publish(LiveEvent {
+                topic: topic.into(),
+                contest_id: None,
+                audience,
+                subject: None,
+            });
+        }
     }
 
     /// When to send `event`, recording it as sent now when that is now.
@@ -911,6 +1019,47 @@ mod tests {
         };
         assert!(!contestant.hears(&site(Audience::Contest)));
         assert!(!broadcast.hears(&site(Audience::Contest)));
+    }
+
+    /// The host's site topics reach whoever holds the permission their
+    /// route needs, and never a contestant; what a server can judge reaches
+    /// every signed-in viewer, who reads it to submit.
+    #[test]
+    fn each_host_site_topic_reaches_only_the_readers_of_its_route() {
+        use broccoli_server_sdk::permissions as perm;
+        let contestant = Listener {
+            site: true,
+            contests: vec![7],
+            user_id: Some(3),
+            permissions: vec![perm::SUBMISSION_SUBMIT.into()],
+            ..Listener::default()
+        };
+        let holder = |permission: &str| Listener {
+            site: true,
+            user_id: Some(1),
+            permissions: vec![permission.into()],
+            ..Listener::default()
+        };
+        let sent = |topic: &str| LiveEvent {
+            topic: topic.into(),
+            contest_id: None,
+            audience: site_audience(topic).expect("a host site topic"),
+            subject: None,
+        };
+        for (topic, permission) in [
+            (topics::DLQ, perm::DLQ_MANAGE),
+            (topics::OPS_ISSUES, perm::SYSTEM_VIEW),
+            (topics::PLUGINS, perm::PLUGIN_MANAGE),
+            (topics::SUBMISSIONS, perm::SUBMISSION_VIEW_ALL),
+        ] {
+            assert!(holder(permission).hears(&sent(topic)), "{topic}");
+            assert!(!contestant.hears(&sent(topic)), "{topic}");
+            assert!(!holder(perm::CONTEST_MANAGE).hears(&sent(topic)), "{topic}");
+        }
+        assert!(contestant.hears(&sent(topics::REGISTRIES)));
+        // Not the host's: nothing is sent.
+        assert_eq!(site_audience("print.jobs"), None);
+        assert_eq!(site_audience(topics::CLARIFICATIONS), None);
     }
 
     #[test]

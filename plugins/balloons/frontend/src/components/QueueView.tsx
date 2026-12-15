@@ -28,6 +28,7 @@ export function QueueView({ board, room, problems, now, busy, take }: Props) {
   const format = useFormat();
   const api = useBalloonsApi(board.contest.id);
   const list = useBalloonList(
+    board.contest.id,
     balloonKeys.teams(board.contest.id, 'queue', room),
     (p) => api.teams('queue', { room, ...p }),
     room,

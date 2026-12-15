@@ -1,11 +1,8 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { SITE_CHANNEL, useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_REJUDGE,
   SUBMISSION_VIEW_ALL,
@@ -86,6 +83,7 @@ const KIND_LABEL = {
 } as const;
 
 const clientIssuesKey = ['ops', 'client-issues'] as const;
+const ISSUES_POLL_MS = 10_000;
 
 /**
  * What contestants' browsers ran into and what they reported, so an admin
@@ -192,9 +190,17 @@ function useClientIssues(filter: {
 }) {
   const apiClient = useApiClient();
   const { q, openOnly, since, kind, page } = filter;
-  return useQuery({
+  return useLiveQuery({
     queryKey: [...clientIssuesKey, { q, openOnly, since, kind, page }],
-    refetchInterval: pollInterval(10_000),
+    pace: ISSUES_POLL_MS,
+    // Told to `system:view` holders as each report arrives and each is
+    // resolved: every page reads again, no more often than it polled.
+    live: {
+      channel: SITE_CHANNEL,
+      topics: 'ops.issues',
+      invalidates: clientIssuesKey,
+      minIntervalMs: ISSUES_POLL_MS,
+    },
     ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET(

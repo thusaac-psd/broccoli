@@ -4,12 +4,9 @@ import {
   useApiClient,
   useErrorMessage,
 } from '@broccoli/web-sdk/api';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Button,
   EmptyState,
@@ -17,7 +14,7 @@ import {
   QueryView,
 } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Radio, X } from 'lucide-react';
 import { Fragment, useState } from 'react';
 import { toast } from 'sonner';
@@ -186,9 +183,13 @@ export function BroadcastPanel() {
 
 function useWatchedSources(contest: number | null, page: number) {
   const apiClient = useApiClient();
-  return useQuery({
+  return useLiveQuery({
     queryKey: [...watchedKey, { contest, page }],
-    refetchInterval: pollInterval(5_000),
+    pace: 5_000,
+    live: {
+      pollOnly:
+        "a source's state follows its feed's heartbeats, which no event names",
+    },
     ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET(

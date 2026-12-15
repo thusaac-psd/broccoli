@@ -1,11 +1,8 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
@@ -13,7 +10,7 @@ import {
   QueryView,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 
@@ -60,9 +57,12 @@ export function WorkersPanel({ data }: { data: SystemOverviewResponse }) {
   const q = useDebounced(search.trim());
   const [page, setPage] = useFilteredPage(q);
 
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: [...fleetKey, { q, page }],
-    refetchInterval: pollInterval(5_000),
+    pace: 5_000,
+    live: {
+      pollOnly: "a worker's state follows its heartbeats and load",
+    },
     ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/fleet', {

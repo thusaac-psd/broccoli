@@ -42,6 +42,7 @@ export function DeskPanel({ board, problems, now, busy, move }: Props) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const [view, setView] = useState<Exclude<LineView, 'fetch'>>('out');
   const list = useBalloonList(
+    board.contest.id,
     balloonKeys.lines(board.contest.id, view),
     (p) => api.lines(view, { room: '', ...p }),
     view,

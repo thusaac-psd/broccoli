@@ -1,18 +1,14 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   SUBMISSION_VIEW_ALL,
   SYSTEM_ADMIN,
 } from '@broccoli/web-sdk/permissions';
 import { getStatusLabel } from '@broccoli/web-sdk/submission';
 import { EmptyState, PaginatedList, QueryView } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, Lock, X } from 'lucide-react';
 import {
   type ReactNode,
@@ -184,9 +180,13 @@ function useJudgingQueue(filter: {
 }) {
   const apiClient = useApiClient();
   const { q, phase, problem, page } = filter;
-  return useQuery({
+  return useLiveQuery({
     queryKey: ['ops', 'queue', { q, phase, problem, page }],
-    refetchInterval: pollInterval(5_000),
+    pace: 5_000,
+    live: {
+      pollOnly:
+        'a submission moves through the queue as workers claim and judge it, and its wait grows with time',
+    },
     ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/queue', {

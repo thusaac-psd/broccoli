@@ -127,6 +127,26 @@ publishes with `publish_site`. Data that moves with time rather than with
 events your server can name, such as a queue's depth or a log tail, polls
 always: pass `live: { pollOnly: 'why it only polls' }`.
 
+A server-paged table (`DataTable`, `useServerTable`) keeps its page current
+with `poll`: the pace, and where its changes are heard or why it only polls.
+
+```tsx
+<DataTable
+  queryKey={['print', 'jobs', contestId]}
+  fetchFn={fetchJobs}
+  poll={{
+    everyMs: 10_000,
+    live: {
+      channel: SITE_CHANNEL,
+      topics: 'print.jobs',
+      // Every page of the table.
+      invalidates: ['print', 'jobs'],
+      minIntervalMs: 10_000,
+    },
+  }}
+/>
+```
+
 Reads of one change are spread over up to `spreadMs` (2 seconds by default)
 and run only while the page is visible, so a hall of contestants does not read
 the same change in the same instant. A `reset` after a server restart is

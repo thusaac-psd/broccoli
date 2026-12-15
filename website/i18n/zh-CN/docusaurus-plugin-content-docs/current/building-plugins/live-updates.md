@@ -96,6 +96,25 @@ const standings = useLiveQuery({
 
 不属于任何比赛的页面在 `SITE_CHANNEL` 上监听服务端用 `publish_site` 发布的主题。随时间而非随服务端可描述的事件变化的数据（例如队列长度、日志尾部）始终轮询：传入 `live: { pollOnly: '只轮询的原因' }`。
 
+服务端分页表格（`DataTable`、`useServerTable`）用 `poll` 保持当前页最新：给出读取节奏，以及在哪里收到变化或为何只轮询。
+
+```tsx
+<DataTable
+  queryKey={['print', 'jobs', contestId]}
+  fetchFn={fetchJobs}
+  poll={{
+    everyMs: 10_000,
+    live: {
+      channel: SITE_CHANNEL,
+      topics: 'print.jobs',
+      // 表格的每一页。
+      invalidates: ['print', 'jobs'],
+      minIntervalMs: 10_000,
+    },
+  }}
+/>
+```
+
 同一次变化的读取会分散在最多 `spreadMs`（默认 2 秒）内，并且只在页面可见时执行，避免全场选手在同一时刻读取同一变化。服务器重启后的 `reset` 也以同样方式分散。每个选手在每次出结果后都会读取的视图（例如榜单）应分散在整个轮询周期内：比赛繁忙时，读取会像轮询一样均匀到达；分散时间过短则会让所有座位在每次出结果后同时请求，拖慢所有人的服务器。`minIntervalMs` 限制读取频率：期间的事件会合并到下一次读取。`minDelayMs` 在每次读取前等待，声明为 `shared` 的路由需要它：等待时间应长于其 `max_age_ms`，否则可能读到变化之前缓存的副本。广播密钥的读取例外：服务器收到插件的事件时，会在任何页面收到事件之前，丢弃该插件针对该比赛缓存给广播密钥的共享应答，因此叠加层能立即读到变化（每 250 毫秒最多计算一次）。
 
 `LiveIndicator` 显示频道状态：“实时”“连接中”“重新连接中”，或页面的刷新频率，悬停可查看原因。页面凡是显示更新状态的地方都应使用它。需要自行绘制的视图可用 `useLiveStatus(channel)` 获取同样的状态。

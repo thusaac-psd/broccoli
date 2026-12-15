@@ -43,4 +43,13 @@ export const ROUTES: MockRoute[] = [
     new RegExp(`^${BASE}/summary$`),
     () => ({ enabled: true, waiting: 3, mine: 0 }),
   ],
+  // The queue tab's list of waiting teams.
+  [
+    'GET',
+    new RegExp(`^${BASE}/teams$`),
+    () => ({
+      data: [],
+      pagination: { page: 1, per_page: 20, total: 0, total_pages: 0 },
+    }),
+  ],
 ];
