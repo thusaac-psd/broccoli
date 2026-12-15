@@ -151,6 +151,13 @@ export function playWhep(
       });
       bearer = await token();
       if (pc !== peer) return;
+      // The page hid while the offer was readied: it asks nothing until it
+      // shows again, which connects afresh.
+      if (document.hidden) {
+        close();
+        onState('down');
+        return;
+      }
       const response = await fetch(url, {
         method: 'POST',
         headers: authorised({ 'Content-Type': 'application/sdp' }),

@@ -329,11 +329,33 @@ pub fn shows_slate(shot: &Shot, id: i64) -> bool {
 pub fn settle(show: &Show, now_ms: i64) -> (Show, bool) {
     match &show.auto.driver {
         Some(driver) if now_ms - driver.beat_at_ms > LAPSE_MS => {
+            let at_ms = driver.beat_at_ms + LAPSE_MS;
             let mut next = show.clone();
-            next.auto = Auto::off(OffReason::Lapsed, &driver.by, driver.beat_at_ms + LAPSE_MS);
+            // Auto-cut's own shot would stay on air with nobody to time
+            // its return, so it goes back with the lapse.
+            if let (Some(own), Some(back)) = (&show.auto.own, &show.auto.returns_to)
+                && own == &show.program
+            {
+                next.previous = Some(show.program.clone());
+                next.program = back.clone();
+                next.on_air_at_ms = Some(at_ms);
+            }
+            next.auto = Auto::off(OffReason::Lapsed, &driver.by, at_ms);
             (next, true)
         }
         _ => (show.clone(), false),
+    }
+}
+
+/// The team a shot shows: a team shot's `team`, a number or its digits.
+fn shot_team(shot: &Shot) -> Option<i64> {
+    if shot.scene != "team" {
+        return None;
+    }
+    match shot.params.get("team")? {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.parse().ok(),
+        _ => None,
     }
 }
 
@@ -474,7 +496,8 @@ pub fn apply(
                 .filter(|r| now_ms - r.at_ms < REPEAT_MS)
                 .cloned()
                 .collect();
-            if let Some(team) = why.team
+            let team = shot_team(&shot).or(why.team);
+            if let Some(team) = team
                 && recent.iter().any(|r| r.team == team)
             {
                 return Err((
@@ -495,7 +518,7 @@ pub fn apply(
             }
             auto.own = Some(shot);
             auto.recent = recent;
-            if let Some(team) = why.team {
+            if let Some(team) = team {
                 auto.recent.push(Recent {
                     team,
                     at_ms: now_ms,
@@ -925,5 +948,48 @@ mod tests {
             cut(&show, "a", 7, LAPSE_MS + 1),
             Err(Refusal::AutoNotDriver)
         );
+    }
+
+    #[test]
+    fn a_lapse_while_auto_cut_has_its_own_shot_on_air_goes_back() {
+        let show = auto_on(shot("board"));
+        let show = cut(&show, "a", 7, 15_000).unwrap();
+        let (show, lapsed) = settle(&show, 15_000 + LAPSE_MS);
+        assert!(lapsed);
+        assert_eq!(show.program, shot("board"));
+        assert_eq!(show.previous, Some(team(7)));
+        assert_eq!(show.on_air_at_ms, Some(LAPSE_MS));
+        assert_eq!(show.auto.own, None);
+        assert_eq!(show.auto.returns_to, None);
+    }
+
+    #[test]
+    fn a_lapse_leaves_a_shot_auto_cut_did_not_put_on_air() {
+        let show = auto_on(team(3));
+        let (show, lapsed) = settle(&show, LAPSE_MS + 1);
+        assert!(lapsed);
+        assert_eq!(show.program, team(3));
+        assert_eq!(show.on_air_at_ms, Some(0));
+    }
+
+    #[test]
+    fn the_repeat_rule_reads_the_team_from_the_shot() {
+        let show = auto_on(shot("board"));
+        let show = cut(&show, "a", 7, 15_000).unwrap();
+        let mut shot = team(7);
+        shot.params.insert("team".into(), json!("7"));
+        let again = apply(
+            &show,
+            show.version,
+            Move::AutoCut {
+                console: "a".into(),
+                shot,
+                why: why(9),
+                screens: true,
+            },
+            30_000,
+            "dana",
+        );
+        assert_eq!(again.map_err(|(code, _)| code), Err(Refusal::AutoWaits));
     }
 }
