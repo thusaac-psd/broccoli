@@ -71,7 +71,7 @@ fn code_of(hex: &str) -> Option<String> {
 
 /// The code a person typed, as it is stored: any case, with or without
 /// dashes and spaces, and with O, I and L read as 0, 1 and 1. None when it
-/// is not [`CODE_LEN`] of the code's letters.
+/// is not 12 of the code's letters.
 pub fn normalize_code(typed: &str) -> Option<String> {
     let chars: Vec<u8> = typed
         .bytes()
