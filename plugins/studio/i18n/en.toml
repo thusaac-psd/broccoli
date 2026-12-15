@@ -25,6 +25,11 @@
 'studio.apiError.NO_SUCH_MACHINE' = 'That machine is not enrolled in this contest.'
 'studio.apiError.NO_SUCH_TEAM' = 'That team is not in this contest.'
 'studio.apiError.NO_RELAY' = "Set the relay's address on the Team feeds tab first."
+'studio.apiError.NO_SUCH_SLATE' = 'This slate was deleted, or changed past the version asked for.'
+'studio.apiError.INVALID_SLATE' = "This slate can't be saved: {reason}"
+'studio.apiError.TOO_MANY_SLATES' = 'A contest keeps at most {max} slates. Delete one first.'
+'studio.apiError.SLATE_CHANGED' = 'Someone else saved this slate. Reload it, then make your change again.'
+'studio.apiError.SLATE_NOT_ON_AIR' = 'That slate is not on air.'
 'studio.apiError.NOTE_TOO_LONG' = 'A problem’s idea or note is longer than {max} characters.'
 'studio.screen.program' = 'Program overlay'
 'studio.mc.title' = 'MC crib'

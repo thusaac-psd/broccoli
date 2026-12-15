@@ -73,6 +73,56 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_log"
 
+# Slates: full frames laid out by staff, drawn by the overlays as the
+# `slate` scene. Creating, saving and deleting one announces
+# `studio.slates`.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/slates"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_slates"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/slates"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_create_slate"
+
+# One slate, at `?version=` or its latest. Declared `spectator` so a
+# broadcast key reaches it; the handler answers only a key or the
+# contest's staff, as for the show.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/slates/{slate_id}"
+contest = "{contest_id}"
+handler = "api_slate"
+access = "spectator"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/slates/{slate_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_save_slate"
+
+[[server.routes]]
+method = "DELETE"
+path = "/api/plugins/studio/contests/{contest_id}/slates/{slate_id}"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_delete_slate"
+
+# Puts a slate's latest save on air where the show has it; announces
+# `studio.show` like the moves above.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/slates/{slate_id}/update-on-air"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_update_slate_on_air"
+
 # The MC's crib: each team's pronunciation, each problem's title (staff, or
 # once the contest starts) and the desk's notes. Declared `spectator` so a
 # broadcast key reaches it; the handler answers only a key or the contest's

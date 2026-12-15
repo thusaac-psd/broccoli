@@ -189,6 +189,34 @@ const STATEMENTS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS studio_capture_agent_publish
         ON studio_capture_agent (publish_hash) WHERE publish_hash IS NOT NULL
     "#,
+    // Slates (`slate::Slate`): full frames laid out by staff. `version`
+    // grows by one with every save, and a save names the version it read.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_slate (
+        id          BIGSERIAL PRIMARY KEY,
+        contest_id  INTEGER     NOT NULL,
+        name        TEXT        NOT NULL,
+        version     BIGINT      NOT NULL,
+        body        JSONB       NOT NULL,
+        changed_at  TIMESTAMPTZ NOT NULL,
+        changed_by  TEXT        NOT NULL
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_slate_contest
+        ON studio_slate (contest_id, id)
+    "#,
+    // Each saved version of a slate, so a slate on air keeps the version
+    // that was taken while staff edit it. Versions the show no longer
+    // names are dropped past the latest few (`slates::KEPT`).
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_slate_version (
+        slate_id    BIGINT      NOT NULL REFERENCES studio_slate (id) ON DELETE CASCADE,
+        version     BIGINT      NOT NULL,
+        body        JSONB       NOT NULL,
+        PRIMARY KEY (slate_id, version)
+    )
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

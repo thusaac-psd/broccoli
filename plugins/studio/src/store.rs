@@ -127,6 +127,7 @@ pub fn make_move<R>(
         Move::Take | Move::Undo => Some(json(&next.program)),
         Move::Hold(_) => None,
         Move::Pin(_) => None,
+        Move::UpdateSlate { .. } => Some(json(&next.program)),
     };
     txn.execute_with_args(
         "INSERT INTO studio_show_log \
