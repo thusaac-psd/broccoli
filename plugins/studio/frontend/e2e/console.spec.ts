@@ -198,6 +198,13 @@ async function open(
         const latest = state.slates.find(
           (s) => s.id === state.program.params.slate,
         )!.version;
+        // A preview of the same slate moves with it, as on the server.
+        if (state.preview.params.slate === state.program.params.slate) {
+          state.preview = {
+            ...state.preview,
+            params: { ...state.preview.params, version: latest },
+          };
+        }
         state.program = {
           ...state.program,
           params: { ...state.program.params, version: latest },
@@ -606,10 +613,12 @@ test.describe('director console', () => {
     await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
       'Opening v3',
     );
-    expect(state.preview).toEqual({
-      scene: 'slate',
-      params: { slate: 4, version: 3 },
-    });
+    await expect
+      .poll(() => state.preview)
+      .toEqual({
+        scene: 'slate',
+        params: { slate: 4, version: 3 },
+      });
     await page.getByTestId('take').click();
     await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
       'Opening v3',
@@ -623,11 +632,17 @@ test.describe('director console', () => {
     await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
       'Opening v3',
     );
+    // Preview draws the latest save, and says it is not on air.
+    await expect(pane(page, 'preview').locator('.bc-slate')).toContainText(
+      'Opening v4',
+    );
+    await expect(page.getByTestId('preview-latest-save')).toBeVisible();
     await page.getByTestId('slate-update-on-air').click();
     await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
       'Opening v4',
     );
     await expect(page.getByTestId('slate-not-on-air')).toHaveCount(0);
+    await expect(page.getByTestId('preview-latest-save')).toHaveCount(0);
     expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
   });
 

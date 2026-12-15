@@ -24,8 +24,8 @@ export interface TypeSet {
   align: Align;
   weight: Weight;
   colour: Colour;
-  /** One step smaller (-1) or larger (1) than the role. */
-  step?: -1 | 0 | 1;
+  /** Up to two steps smaller (-2) or larger (2) than the role. */
+  step?: -2 | -1 | 0 | 1 | 2;
 }
 
 export type BlockContent =

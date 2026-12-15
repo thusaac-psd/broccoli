@@ -41,7 +41,7 @@
   /* Slates: the colours their text roles name (`slate/SlateCanvas.tsx`).
      Both pass 4.5:1 on --bc-ink. */
   --bc-slate-accent: #d4a72c;
-  --bc-slate-secondary: #b4bac4;
+  --bc-slate-secondary: #8fb3e0;
 
   /* Verdicts: the same meaning on every surface. --bc-paper on solved,
      rejected and pending passes 4.5:1 (4.74, 5.10, 4.68); solved and

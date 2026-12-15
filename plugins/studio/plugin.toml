@@ -348,6 +348,7 @@ StudioNavItem = "StudioNavItem"
 BroadcastSetup = "BroadcastSetup"
 McScreen = "McScreen"
 DockScreen = "DockScreen"
+SlateEditor = "SlateEditor"
 RecordingNotice = "RecordingNotice"
 
 # Atop every contest's pages: what capture sends and what is recorded,
@@ -375,6 +376,13 @@ title = "studio.console.title"
 path = "/contests/:contestId/studio/setup"
 component = "BroadcastSetup"
 title = "studio.setup.title"
+
+# Laying slates out: holding cards, welcomes and sponsor pages, saved as
+# versions the console takes to air.
+[[web.routes]]
+path = "/contests/:contestId/studio/slates"
+component = "SlateEditor"
+title = "studio.slates.title"
 
 # The program overlay OBS lays over the broadcast: what the director has on
 # air. Opened with the contest's broadcast key in the address's fragment
