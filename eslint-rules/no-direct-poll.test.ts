@@ -21,20 +21,6 @@ const OWNERS = [
  * only shrinks: a file here that no longer polls directly fails too.
  */
 const NOT_MOVED_YET = new Set([
-  'packages/web-sdk/src/hooks/use-server-table.ts',
-  'packages/web/src/features/dlq/hooks/useDlqList.ts',
-  'packages/web/src/features/dlq/hooks/useDlqStats.ts',
-  'packages/web/src/features/ops/components/BroadcastPanel.tsx',
-  'packages/web/src/features/ops/components/ContestantIssuesPanel.tsx',
-  'packages/web/src/features/ops/components/LogsPanel.tsx',
-  'packages/web/src/features/ops/components/OpsWatch.tsx',
-  'packages/web/src/features/ops/components/QueuePanel.tsx',
-  'packages/web/src/features/ops/components/SystemErrorsPanel.tsx',
-  'packages/web/src/features/ops/components/WorkersPanel.tsx',
-  'packages/web/src/features/problem/hooks/use-supported-languages.ts',
-  'packages/web/src/features/submission/components/AllSubmissions.tsx',
-  'packages/web/src/features/system/hooks/useSystemOverview.ts',
-  'packages/web/src/routes/admin_.plugins.tsx',
   'plugins/studio/frontend/src/console/ShowLog.tsx',
   'plugins/studio/frontend/src/console/StudioConsole.tsx',
   'plugins/studio/frontend/src/setup/BroadcastSetup.tsx',

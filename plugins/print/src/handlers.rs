@@ -88,38 +88,63 @@ fn sanitize_filename(raw: &str, default: &str) -> String {
     }
 }
 
-/// Perform `change` on job `id`, answering 404 when the job does not exist (in
-/// `contest_filter`) and 409 when its state does not allow the move.
-/// The topic a job's author hears when it moves (`print.jobs`).
+/// The topic a job's author, and the queue's staff, hear when it moves
+/// (`print.jobs`).
 pub const JOBS_TOPIC: &str = "jobs";
 
+/// Who works the queue (`/admin/jobs`, by the same permission).
+const QUEUE_STAFF: &str = "contest:assist";
+
 /// Where, and to whom, a job of `user_id` in `contest_id` is announced: its
-/// author alone, in its contest or on the site.
-pub fn job_hearers(user_id: i32, contest_id: Option<i32>) -> (Option<i32>, LiveAudience) {
-    (contest_id, LiveAudience::User { user_id })
+/// author, in its contest or on the site, and the queue's staff on the site,
+/// where the queue lists every contest's jobs.
+pub fn job_hearers(user_id: i32, contest_id: Option<i32>) -> [(Option<i32>, LiveAudience); 2] {
+    [(contest_id, LiveAudience::User { user_id }), queue_staff()]
 }
 
-/// Tell the author of job `id` that it moved (approved, printing, printed,
-/// failed, canceled), so their list reads it now. The move stands whether
-/// or not the hint goes out: the list also polls.
-fn announce_job(host: &Host, id: i64, contest_filter: Option<i32>) {
-    let sent = jobs::job_owner(host, id, contest_filter).and_then(|owner| match owner {
-        None => Ok(()),
-        Some((user_id, contest_id)) => {
-            let (contest_id, audience) = job_hearers(user_id, contest_id);
-            match contest_id {
-                Some(contest_id) => host.live.publish(contest_id, JOBS_TOPIC, audience),
-                None => host.live.publish_site(JOBS_TOPIC, audience),
-            }
+/// The queue's staff, who hear every new job.
+fn queue_staff() -> (Option<i32>, LiveAudience) {
+    (
+        None,
+        LiveAudience::Permission {
+            permission: QUEUE_STAFF.into(),
+        },
+    )
+}
+
+/// Send `JOBS_TOPIC` to `hearers`. The change stands whether or not the
+/// hint goes out: the lists also poll.
+fn announce(host: &Host, hearers: impl IntoIterator<Item = (Option<i32>, LiveAudience)>) {
+    for (contest_id, audience) in hearers {
+        let sent = match contest_id {
+            Some(contest_id) => host.live.publish(contest_id, JOBS_TOPIC, audience),
+            None => host.live.publish_site(JOBS_TOPIC, audience),
+        };
+        if let Err(error) = sent {
+            let _ = host
+                .log
+                .info(&format!("Could not announce a print job's change: {error}"));
         }
-    });
-    if let Err(error) = sent {
-        let _ = host
-            .log
-            .info(&format!("Could not announce a print job's move: {error}"));
     }
 }
 
+/// Tell the author of job `id` and the queue's staff that it moved
+/// (approved, printing, printed, failed, canceled), so their lists read it
+/// now.
+fn announce_job(host: &Host, id: i64, contest_filter: Option<i32>) {
+    match jobs::job_owner(host, id, contest_filter) {
+        Ok(Some((user_id, contest_id))) => announce(host, job_hearers(user_id, contest_id)),
+        Ok(None) => {}
+        Err(error) => {
+            let _ = host
+                .log
+                .info(&format!("Could not announce a print job's move: {error}"));
+        }
+    }
+}
+
+/// Perform `change` on job `id`, answering 404 when the job does not exist (in
+/// `contest_filter`) and 409 when its state does not allow the move.
 fn move_job(
     host: &Host,
     id: i64,
@@ -396,6 +421,8 @@ fn queue_jobs(
         }
         return Err(e.into());
     }
+    // The queue lists the new jobs now.
+    announce(host, [queue_staff()]);
     Ok(())
 }
 
@@ -752,6 +779,12 @@ mod tests {
             "{}",
             execs[1].sql
         );
+        // The queue's staff hear of it on the site; no contestant does.
+        let published = host.live.published();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].contest_id, None);
+        assert_eq!(published[0].name, JOBS_TOPIC);
+        assert_eq!(published[0].audience, queue_staff().1);
     }
 
     /// Before the start a contestant's print names no problem: the label
@@ -908,14 +941,20 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_job_is_told_to_its_author_alone() {
+    fn a_moved_job_is_told_to_its_author_and_the_queue_staff_alone() {
+        let staff = (
+            None,
+            LiveAudience::Permission {
+                permission: "contest:assist".into(),
+            },
+        );
         assert_eq!(
             job_hearers(10, Some(3)),
-            (Some(3), LiveAudience::User { user_id: 10 })
+            [(Some(3), LiveAudience::User { user_id: 10 }), staff.clone()]
         );
         assert_eq!(
             job_hearers(10, None),
-            (None, LiveAudience::User { user_id: 10 })
+            [(None, LiveAudience::User { user_id: 10 }), staff]
         );
     }
 }

@@ -56,6 +56,7 @@ import { StationsPanel } from './components/StationsPanel';
 import { StatusPill } from './components/StatusPill';
 import { usePrintApi } from './hooks/usePrintApi';
 import { ALL_STATUSES, formatRelative } from './lib/format';
+import { JOBS_POLL } from './lib/live';
 import type { PrintJob, StaffMove } from './types';
 
 const ANY = 'any';
@@ -597,7 +598,7 @@ export function PrintQueuePage() {
               stationFilter,
               printerFilter,
             ]}
-            pollEveryMs={10_000}
+            poll={JOBS_POLL}
             fetchFn={fetchJobs}
             searchable
             onSearchChange={setSearch}

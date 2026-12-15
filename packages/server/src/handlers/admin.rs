@@ -152,6 +152,7 @@ pub async fn enable_plugin(
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
 
     crate::plugin_lifecycle::enable(&state, &id).await?;
+    plugins_changed(&state);
 
     Ok(Json(serde_json::json!({
         "message": format!("Plugin '{}' enabled successfully", id)
@@ -236,6 +237,7 @@ pub async fn disable_plugin(
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
 
     crate::plugin_lifecycle::disable(&state, &id).await?;
+    plugins_changed(&state);
 
     Ok(Json(serde_json::json!({
         "message": format!("Plugin '{}' disabled successfully", id)
@@ -268,6 +270,7 @@ pub async fn reload_plugin(
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
 
     crate::plugin_lifecycle::reload(&state, &id).await?;
+    plugins_changed(&state);
 
     Ok(Json(serde_json::json!({
         "message": format!("Plugin '{}' reloaded successfully", id)
@@ -295,7 +298,9 @@ pub async fn reload_all_plugins(
 ) -> Result<Json<ReloadAllResponse>, AppError> {
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
 
-    Ok(Json(crate::plugin_lifecycle::reload_all(&state).await?))
+    let reloaded = crate::plugin_lifecycle::reload_all(&state).await?;
+    plugins_changed(&state);
+    Ok(Json(reloaded))
 }
 
 /// Room for the multipart framing around the archive.
@@ -543,6 +548,7 @@ pub async fn upload_plugin(
     let archive_hash = archive.hash().to_hex();
     let manifest = archive.manifest().clone();
     crate::plugin_lifecycle::install(&state, archive, replaces).await?;
+    plugins_changed(&state);
     let incompatible_configs = incompatible_configs(&state.db, &plugin_id, &manifest).await?;
     Ok(Json(PluginUploadResponse {
         message: format!("Plugin '{plugin_id}' v{version} uploaded and published"),
@@ -579,6 +585,7 @@ pub async fn remove_plugin_upload(
 ) -> Result<Json<RemoveUploadResponse>, AppError> {
     auth_user.require_permission(perm::PLUGIN_MANAGE)?;
     let outcome = crate::plugin_lifecycle::remove_upload(&state, &id, query.expect).await?;
+    plugins_changed(&state);
     let message = match outcome {
         UploadRemoval::BundleRestored => {
             format!("Removed the upload; plugin '{id}' runs its bundled version again")
@@ -586,4 +593,12 @@ pub async fn remove_plugin_upload(
         UploadRemoval::Removed => format!("Removed plugin '{id}'"),
     };
     Ok(Json(RemoveUploadResponse { outcome, message }))
+}
+
+/// Tell the plugins page that a plugin's desired state changed; each
+/// server's own report follows as it applies it.
+fn plugins_changed(state: &AppState) {
+    state
+        .live
+        .site_changed(crate::services::live_events::topics::PLUGINS);
 }

@@ -48,8 +48,12 @@ audience, and nothing else:
 | `clarifications` | a question, reply, announcement, visibility toggle or resolve | the contest if the thread is public, else staff, its author and its recipient |
 | `contest` | the contest or its problem list is edited, or the contest is paused or resumed | the contest |
 | `submission` | a submission's result is in (`subject` is its id), in its contest or, outside one, on the site | its author |
-| `submissions` | a contest submission is made or its result is in | viewers holding `submission:view_all` |
-| `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal; the balloon board after every result and runner's move, to `contest:assist`; a print job's move, to its author) | as the plugin says |
+| `submissions` | a submission is made or its result is in: in its contest, and on the site whichever contest it is in | viewers holding `submission:view_all` |
+| `dlq` | a dead letter arrives, is retried or is resolved, on the site | viewers holding `dlq:manage` |
+| `ops.issues` | a contestant reports an issue, or one is resolved, on the site | viewers holding `system:view` |
+| `plugins` | a plugin is enabled, disabled, uploaded, removed or reloaded, or a server's report of what it loaded changes, on the site | viewers holding `plugin:manage` |
+| `registries` | a server's report of what it loaded changes, so what it can judge may have, on the site | every signed-in viewer |
+| `<plugin_id>.<name>` | a plugin calls `live.publish` (the ICPC and IOI boards after every result, and the ICPC reveal; the balloon board after every result and runner's move, to `contest:assist`; a print job sent or moved, to its author and on the site to `contest:assist`) | as the plugin says |
 
 An audience is everyone the scope admits (`Contest`: a contest's viewers, or
 every signed-in viewer for a site event), contest staff, one user, or the
@@ -82,6 +86,16 @@ the page is told `ready {reset: true}` and reads everything again. A stream that
 A server that cannot read Redis ends its streams, and answers new ones
 `503 QUEUE_UNAVAILABLE` until it can, so its pages poll at their usual paces
 meanwhile.
+
+Most writes publish where they commit. The dead letter queue is written from
+judging, hooks, the queue's consumer and operators, most of them deep in a
+transaction, so its table announces itself instead: a row trigger
+(`broccoli_live_dlq_changed`) calls `pg_notify('broccoli_live', 'dlq')`,
+which Postgres sends once per transaction as it commits and never on a
+rollback. Every server listens on `broccoli_live` (`live_events::hear_database`)
+and publishes what it hears, so a page may hear one change once per server;
+its pace reads it once. Any database role may notify, a plugin's included,
+so a server takes only `dlq` from that channel.
 
 Identical events from one server within 250 ms are coalesced, and the last of
 a burst is always sent, so a board announced after every judgement costs a
@@ -139,3 +153,9 @@ from setting `refetchInterval` or calling `pollInterval` itself. Views that
 mount together are joined in one reconnect. Each channel reports its state
 (`useLiveStatus`): live, or polling because it is connecting, reconnecting,
 down, buffered, off, refused or hidden. `LiveIndicator` shows it.
+
+A server-paged table (`DataTable`, `useServerTable`) reads through
+`useLiveQuery` too, with its `poll` prop. Views whose data moves with time
+rather than with events say so with `pollOnly` and the reason: the
+operations page's overview and alerts, queue, workers, log tail and broadcast
+sources, the queues table and running exports.

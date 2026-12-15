@@ -25,6 +25,7 @@ export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
   const { t } = useTranslation();
   const api = useBalloonsApi(board.contest.id);
   const list = useBalloonList(
+    board.contest.id,
     balloonKeys.teams(board.contest.id, 'mine'),
     (p) => api.teams('mine', { room: '', ...p }),
   );

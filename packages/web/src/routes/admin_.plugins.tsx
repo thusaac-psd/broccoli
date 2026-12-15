@@ -1,7 +1,6 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import {
-  pollInterval,
   REGISTRIES_QUERY_KEY,
   useQueryState,
   useSelection,
@@ -12,6 +11,7 @@ import {
   usePluginText,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
+import { SITE_CHANNEL, useLiveQuery } from '@broccoli/web-sdk/live';
 import { PLUGIN_MANAGE } from '@broccoli/web-sdk/permissions';
 import type { PluginDetail, UploadRemoval } from '@broccoli/web-sdk/plugin';
 import { usePluginRegistry } from '@broccoli/web-sdk/plugin';
@@ -106,14 +106,21 @@ export default function PluginsPage() {
   const format = useFormat();
   const pluginText = usePluginText();
 
-  const pluginsQuery = useQuery({
+  const pluginsQuery = useLiveQuery({
     queryKey: ['admin-plugins'],
     enabled: canManagePlugins,
-    // Other servers apply a change within a few seconds: keep polling while
-    // any plugin is still converging, so the page settles on its own.
-    refetchInterval: pollInterval<PluginDetail[]>((plugins) =>
+    // Other servers apply a change within a few seconds, each telling
+    // `plugins` as its report changes. The page also keeps polling while any
+    // plugin is still converging, at the same pace live or not: a server
+    // that stops reporting leaves the fleet by its lapsed heartbeat, which
+    // no event tells.
+    pace: (plugins: PluginDetail[] | undefined) =>
       plugins?.some((p) => p.fleet.state === 'pending') ? 3000 : false,
-    ),
+    live: {
+      channel: SITE_CHANNEL,
+      topics: 'plugins',
+      livePace: null,
+    },
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/plugins');
       if (error) throw error;

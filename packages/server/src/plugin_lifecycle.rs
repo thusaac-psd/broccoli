@@ -1349,6 +1349,11 @@ async fn write_report(state: &AppState, applied: &HashMap<String, Applied>) {
     }
     match plugin_fleet::report(&state.db, &state.config.server.id, &report, &provides).await {
         Ok(()) => {
+            // The plugins page shows this server's new state, and what it
+            // can judge may have changed with it.
+            use crate::services::live_events::topics;
+            state.live.site_changed(topics::PLUGINS);
+            state.live.site_changed(topics::REGISTRIES);
             if let Ok(mut reported) = state.plugin_lifecycle.reported.lock()
                 && let Some(last) = reported.as_mut()
                 && same_report(&last.report, &report)

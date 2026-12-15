@@ -264,7 +264,12 @@ pub async fn report_client_issue(
         },
     )
     .await?;
-    if !kept {
+    if kept {
+        // The contest-day view lists it now.
+        state
+            .live
+            .site_changed(crate::services::live_events::topics::OPS_ISSUES);
+    } else {
         tracing::debug!("A client issue past the user's quota was dropped");
     }
     Ok(StatusCode::NO_CONTENT)

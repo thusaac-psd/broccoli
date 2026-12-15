@@ -765,14 +765,237 @@ async fn only_viewers_who_read_every_submission_hear_the_contests_submissions() 
         )
         .await;
     assert_eq!(res.status, 201, "{}", res.text);
-    let heard = admin.expect("change").await;
+    // In the contest, and on the site, where the list of every submission
+    // shows it: in either order.
+    let mut heard = vec![
+        admin.expect("change").await.data,
+        admin.expect("change").await.data,
+    ];
+    heard.sort_by_key(Value::to_string);
     assert_eq!(
-        heard.data,
-        json!({ "topic": "submissions", "contest": c.id })
+        heard,
+        [
+            json!({ "topic": "submissions", "contest": c.id }),
+            json!({ "topic": "submissions" }),
+        ]
     );
 
     // A marker every contestant hears: Alice hears it first, so she heard
     // nothing of the staff's event before it.
     announce(&c, "Marker").await;
     assert_eq!(alice.expect("change").await.data["topic"], "clarifications");
+}
+
+/// A site event every signed-in viewer hears, after which a stream has
+/// heard everything sent before it.
+fn site_marker() -> LiveEvent {
+    LiveEvent {
+        topic: "marker".into(),
+        contest_id: None,
+        audience: Audience::Contest,
+        subject: None,
+    }
+}
+
+/// The topics `stream` hears up to the marker.
+async fn heard_until_marker(stream: &mut Stream) -> Vec<String> {
+    let mut topics = Vec::new();
+    loop {
+        let frame = stream.expect("change").await;
+        let topic = frame.data["topic"].as_str().unwrap().to_string();
+        if topic == "marker" {
+            return topics;
+        }
+        topics.push(topic);
+    }
+}
+
+#[tokio::test]
+async fn a_submission_outside_any_contest_is_heard_on_the_site_by_who_reads_them_all() {
+    let c = live_contest().await;
+    let problem_id = c.app.create_problem(&c.admin, "Practice").await;
+    let mut admin = Stream::tab(&c.app, &[], &c.admin, None).await;
+    let mut alice = Stream::tab(&c.app, &[], &c.alice, None).await;
+    admin.expect("ready").await;
+    alice.expect("ready").await;
+
+    let res = c
+        .app
+        .post_with_token(
+            &format!("/api/v1/problems/{problem_id}/submissions"),
+            &json!({
+                "files": [{"filename": "main.cpp", "content": "int main() {}"}],
+                "language": "cpp",
+            }),
+            &c.bob,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(
+        admin.expect("change").await.data,
+        json!({ "topic": "submissions" })
+    );
+    c.app.state.live.publish(site_marker());
+    assert_eq!(heard_until_marker(&mut alice).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_dead_letter_queue_is_heard_by_whoever_manages_it_whichever_path_writes_it() {
+    use common::{DlqEnvelope, DlqErrorCode, DlqMessageType};
+    use server::dlq::DlqService;
+
+    let c = live_contest().await;
+    c.app.state.live.hearing_database().await;
+    let mut admin = Stream::tab(&c.app, &[], &c.admin, None).await;
+    let mut alice = Stream::tab(&c.app, &[c.id], &c.alice, None).await;
+    admin.expect("ready").await;
+    alice.expect("ready").await;
+
+    // Written by the queue's consumer, which holds no live events: the
+    // table's trigger tells, as the write commits.
+    let letter = DlqService::new(&c.app.db)
+        .send_to_dlq(&DlqEnvelope {
+            message_id: "live-letter".into(),
+            message_type: DlqMessageType::OperationTask,
+            submission_id: None,
+            payload: json!({}),
+            error_code: DlqErrorCode::DeserializationError,
+            error_message: "bad frame".into(),
+            retry_history: vec![],
+        })
+        .await
+        .expect("dead letter stored");
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+
+    // An operator resolving it is heard too.
+    let res = c
+        .app
+        .delete_with_token(&format!("/api/v1/dlq/{}", letter.id), &c.admin)
+        .await;
+    assert!(res.status < 300, "{} {}", res.status, res.text);
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+
+    // A statement that changes no row says nothing, and a contestant never
+    // hears the queue.
+    use sea_orm::ConnectionTrait;
+    c.app
+        .db
+        .execute_unprepared("UPDATE dead_letter_message SET resolved = TRUE WHERE id < 0")
+        .await
+        .unwrap();
+    c.app.state.live.publish(site_marker());
+    assert_eq!(heard_until_marker(&mut admin).await, Vec::<String>::new());
+    assert_eq!(heard_until_marker(&mut alice).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn only_the_dead_letter_queue_is_taken_from_the_database_channel() {
+    use sea_orm::ConnectionTrait;
+
+    let c = live_contest().await;
+    c.app.state.live.hearing_database().await;
+    let mut admin = Stream::tab(&c.app, &[], &c.admin, None).await;
+    admin.expect("ready").await;
+    // Any role may notify, a plugin's included: a host topic it names is
+    // not sent.
+    c.app
+        .db
+        .execute_unprepared("SELECT pg_notify('broccoli_live', 'submissions')")
+        .await
+        .unwrap();
+    c.app
+        .db
+        .execute_unprepared("SELECT pg_notify('broccoli_live', 'dlq')")
+        .await
+        .unwrap();
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+    c.app.state.live.publish(site_marker());
+    assert_eq!(heard_until_marker(&mut admin).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_report_and_its_resolution_are_heard_by_whoever_watches_the_issues() {
+    let c = live_contest().await;
+    let mut admin = Stream::tab(&c.app, &[], &c.admin, None).await;
+    let mut alice = Stream::tab(&c.app, &[c.id], &c.alice, None).await;
+    admin.expect("ready").await;
+    alice.expect("ready").await;
+
+    let res = c
+        .app
+        .post_with_token(
+            routes::TELEMETRY_ISSUES,
+            &json!({"kind": "report", "summary": "My screen froze"}),
+            &c.bob,
+        )
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert_eq!(
+        admin.expect("change").await.data,
+        json!({ "topic": "ops.issues" })
+    );
+
+    let issues = c
+        .app
+        .get_with_token(routes::SYSTEM_CLIENT_ISSUES, &c.admin)
+        .await;
+    let id = issues.body["issues"][0]["id"].as_i64().unwrap();
+    let res = c
+        .app
+        .post_with_token(
+            &routes::system_client_issue_resolve(id),
+            &json!({}),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(res.status, 204, "{}", res.text);
+    assert_eq!(
+        admin.expect("change").await.data,
+        json!({ "topic": "ops.issues" })
+    );
+
+    // The reporter and every other contestant hear none of it.
+    c.app.state.live.publish(site_marker());
+    assert_eq!(heard_until_marker(&mut alice).await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_plugin_change_is_heard_by_whoever_manages_plugins_and_what_it_judges_by_everyone() {
+    let app = TestApp::spawn_with_plugins().await;
+    let admin = app
+        .create_user_with_role("plugins_admin", "pass1234", "admin")
+        .await;
+    let alice = app
+        .create_user_with_role("plugins_alice", "pass1234", "contestant")
+        .await;
+    switch(&app, &admin, true).await;
+    app.state.live.serving().await;
+    let mut admin_tab = Stream::tab(&app, &[], &admin, None).await;
+    let mut alice_tab = Stream::tab(&app, &[], &alice, None).await;
+    admin_tab.expect("ready").await;
+    alice_tab.expect("ready").await;
+
+    let res = app
+        .post_with_token(
+            "/api/v1/admin/plugins/server-plugin/disable",
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.state.live.publish(site_marker());
+    let admin_heard = heard_until_marker(&mut admin_tab).await;
+    assert!(
+        admin_heard.iter().any(|t| t == "plugins"),
+        "{admin_heard:?}"
+    );
+    assert!(
+        admin_heard.iter().any(|t| t == "registries"),
+        "{admin_heard:?}"
+    );
+    let alice_heard = heard_until_marker(&mut alice_tab).await;
+    assert!(
+        alice_heard.iter().all(|t| t == "registries"),
+        "{alice_heard:?}"
+    );
 }

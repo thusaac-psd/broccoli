@@ -1,8 +1,8 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { useQuery } from '@tanstack/react-query';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 
 import type { DlqApiFilter } from '@/features/dlq/filter';
+import { DLQ_LIVE, DLQ_POLL_MS } from '@/features/dlq/live';
 
 interface Params {
   page: number;
@@ -11,19 +11,17 @@ interface Params {
   enabled?: boolean;
 }
 
-const REFETCH_INTERVAL_MS = 10_000;
-
 export function useDlqList({ page, perPage, filter, enabled = true }: Params) {
   const apiClient = useApiClient();
 
-  return useQuery({
+  return useLiveQuery({
     queryKey: ['dlq', 'list', { page, perPage, filter }],
     // `/dlq` requires dlq:manage. Callers that render before their own
-    // permission check must pass `enabled: false`, or this poll 403-loops for
+    // permission check must pass `enabled: false`, or this read 403-loops for
     // unauthorized viewers (hooks run before an early Unauthorized return).
     enabled,
-    refetchInterval: pollInterval(REFETCH_INTERVAL_MS),
-    refetchIntervalInBackground: false,
+    pace: DLQ_POLL_MS,
+    live: DLQ_LIVE,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/dlq', {
         params: { query: { page, per_page: perPage, ...filter } },

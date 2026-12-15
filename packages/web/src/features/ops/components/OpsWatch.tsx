@@ -1,13 +1,9 @@
 import { type ApiSchemas, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { CONTEST_MANAGE, SYSTEM_VIEW } from '@broccoli/web-sdk/permissions';
-import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
@@ -59,10 +55,14 @@ function useStaffAlerts(
   );
   const own = loadedData(
     useQueryState(
-      useQuery<StaffAlerts>({
+      useLiveQuery<StaffAlerts>({
         queryKey: ['staff-alerts'],
         enabled: judge,
-        refetchInterval: pollInterval<StaffAlerts>(OPS_WATCH_POLL_MS),
+        pace: OPS_WATCH_POLL_MS,
+        live: {
+          pollOnly:
+            "a question's alert turns on how long it has waited, which grows with time",
+        },
         refetchIntervalInBackground: notifying,
         queryFn: async () => {
           const { data, error } = await apiClient.GET('/alerts');

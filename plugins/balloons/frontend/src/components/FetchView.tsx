@@ -22,6 +22,7 @@ export function FetchView({ board, problems, busy, retrieved }: Props) {
   const { t } = useTranslation();
   const api = useBalloonsApi(board.contest.id);
   const list = useBalloonList(
+    board.contest.id,
     balloonKeys.lines(board.contest.id, 'fetch'),
     (p) => api.lines('fetch', { room: '', ...p }),
   );
