@@ -727,6 +727,7 @@ function Preflight({
             heardSecsAgo: relayStatus.heard_secs_ago,
             addresses: relayStatus.addresses,
             reachable,
+            secure: window.location.protocol === 'https:',
           }
         : null,
     codeLiveWhileRunning:
