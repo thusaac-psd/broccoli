@@ -62,6 +62,7 @@ use crate::visibility::{Action, Resource, Subject, VisibilityKernel};
 
 mod activity;
 mod attachments;
+mod broadcast_assets;
 mod broadcast_keys;
 mod broadcast_sources;
 mod disqualification;
@@ -75,6 +76,7 @@ mod team_images;
 
 pub use activity::*;
 pub use attachments::*;
+pub use broadcast_assets::*;
 pub use broadcast_keys::*;
 pub use broadcast_sources::*;
 pub use disqualification::*;

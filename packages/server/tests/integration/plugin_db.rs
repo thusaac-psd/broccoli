@@ -553,6 +553,9 @@ mod grants {
         "client_issue",
         "client_issue_screenshot",
         "contest_archive",
+        // A contest's broadcast artwork: served to staff and broadcast keys
+        // through the host's own route.
+        "contest_broadcast_asset",
         // Files organizers attach to a whole contest: served to contestants
         // through the host's contest gate, nothing a plugin judges or ranks.
         "contest_attachment",

@@ -293,6 +293,7 @@ pub async fn forget_unreferenced(
                  OR EXISTS (SELECT 1 FROM import_job WHERE input_hash = $1) \
                  OR EXISTS (SELECT 1 FROM problem_attachment WHERE content_hash = $1) \
                  OR EXISTS (SELECT 1 FROM contest_attachment WHERE content_hash = $1) \
+                 OR EXISTS (SELECT 1 FROM contest_broadcast_asset WHERE content_hash = $1) \
                  OR EXISTS (SELECT 1 FROM contest_user \
                             WHERE logo_hash = $1 OR photo_hash = $1) \
                  OR EXISTS (SELECT 1 FROM participant_batch \

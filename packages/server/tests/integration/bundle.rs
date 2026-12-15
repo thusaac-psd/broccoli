@@ -105,6 +105,23 @@ async fn seed_contest(app: &TestApp) -> (i32, String) {
         .upload_contest_attachment(contest, "statements.pdf", b"%PDF".to_vec(), &admin)
         .await;
     assert_eq!(statements.status, 201, "{}", statements.text);
+    // A picture of the contest's broadcast artwork.
+    let artwork = app
+        .state
+        .blob_store
+        .put(b"\x89PNG broadcast artwork")
+        .await
+        .expect("store a broadcast picture")
+        .to_hex();
+    exec(
+        app,
+        &format!(
+            "INSERT INTO contest_broadcast_asset (contest_id, content_hash, name, content_type, \
+               width, height, size, created_at) \
+             VALUES ({contest}, '{artwork}', 'Backdrop', 'image/png', 1920, 1080, 23, now())"
+        ),
+    )
+    .await;
     exec(
         app,
         &format!(
@@ -177,6 +194,7 @@ async fn a_contest_bundle_restores_every_row_and_blob_onto_another_server() {
         ("additional_file", "id"),
         ("contest", "id"),
         ("contest_attachment", "id"),
+        ("contest_broadcast_asset", "content_hash"),
         ("contest_problem", "contest_id, problem_id"),
         ("plugin_config", "scope, ref_id, namespace"),
     ] {

@@ -108,6 +108,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Plugin Config", description = "Per-plugin configuration values keyed by scope"),
         (name = "Problem Attachments", description = "Contestant-visible files attached to a problem"),
         (name = "Contest Attachments", description = "Contestant-visible files attached to a contest as a whole"),
+        (name = "Contest Broadcast Assets", description = "Artwork staff upload for a contest's broadcast, readable by staff and broadcast keys"),
         (name = "Broadcast Keys", description = "Read-only, revocable keys a contest's broadcast overlays read its spectator view with"),
         (name = "Broadcast", description = "What a contest's broadcast sources report, and how each stands"),
         (name = "Roles", description = "Role and permission management"),

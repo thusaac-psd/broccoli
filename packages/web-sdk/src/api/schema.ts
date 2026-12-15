@@ -1321,6 +1321,54 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/broadcast-assets': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the contest's broadcast pictures
+     * @description Every picture of the contest's broadcast artwork, newest first, with the most the contest may keep. Requires `contest:manage` permission.
+     */
+    get: operations['listBroadcastAssets'];
+    put?: never;
+    /**
+     * Upload a picture for the contest's broadcast
+     * @description Stores one picture of the contest's broadcast artwork: a background, the event logo, a sponsor's logo. Multipart fields: `file`, a PNG, JPEG or WebP image of at most 4 MiB and 4096 pixels a side (SVG is refused: export it as PNG), and an optional `name`, else the file's name. The same picture uploaded again keeps one copy and takes the new name. A contest keeps at most 200. Requires `contest:manage` permission.
+     */
+    post: operations['uploadBroadcastAsset'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/broadcast-assets/{hash}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read a broadcast picture
+     * @description Serves one picture of the contest's broadcast artwork to a broadcast key for the contest (the `X-Broadcast-Key` header) or a caller with `contest:manage` permission; never to anyone else, results published or not. A picture never changes under its hash, so it may be cached for good. Any other hash, or a reader who may not see it, answers 404.
+     */
+    get: operations['getBroadcastAsset'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete a broadcast picture
+     * @description Deletes one picture of the contest's broadcast artwork. The host does not know what draws it: a screen that still names it draws nothing in its place. Requires `contest:manage` permission.
+     */
+    delete: operations['deleteBroadcastAsset'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/broadcast-keys': {
     parameters: {
       query?: never;
@@ -4350,6 +4398,38 @@ export interface components {
        * @example 142857
        */
       size: number;
+    };
+    /** @description A contest's assets, newest first. */
+    BroadcastAssetListResponse: {
+      assets: components['schemas']['BroadcastAssetResponse'][];
+      /**
+       * Format: int64
+       * @description The most assets the contest may keep.
+       * @example 200
+       */
+      max: number;
+    };
+    /** @description One asset as staff list it. */
+    BroadcastAssetResponse: {
+      /** @example image/png */
+      content_type: string;
+      /** Format: date-time */
+      created_at: string;
+      /**
+       * @description The asset's content hash, for `getBroadcastAsset`.
+       * @example 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+       */
+      hash: string;
+      /** Format: int32 */
+      height: number;
+      name: string;
+      /**
+       * Format: int64
+       * @description Its size in bytes.
+       */
+      size: number;
+      /** Format: int32 */
+      width: number;
     };
     BroadcastHealthResponse: {
       /** @description Every source that has reported, by name. */
@@ -14142,6 +14222,232 @@ export interface operations {
         };
       };
       /** @description Attachment not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listBroadcastAssets: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's assets */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastAssetListResponse'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  uploadBroadcastAsset: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    /** @description The image `file` and an optional `name` */
+    requestBody?: {
+      content: {
+        'multipart/form-data': unknown;
+      };
+    };
+    responses: {
+      /** @description Asset stored */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BroadcastAssetResponse'];
+        };
+      };
+      /** @description Validation error (VALIDATION_ERROR) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Request body over the endpoint's limit (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getBroadcastAsset: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The asset's content hash */
+        hash: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The picture */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'image/*': unknown;
+        };
+      };
+      /** @description Not modified */
+      304: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such picture for this reader (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  deleteBroadcastAsset: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The asset's content hash */
+        hash: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Asset deleted */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such asset in this contest (NOT_FOUND) */
       404: {
         headers: {
           [name: string]: unknown;

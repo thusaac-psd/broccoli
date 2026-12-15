@@ -173,6 +173,10 @@ pub const NOT_ARCHIVED_TABLES: &[(&str, &str)] = &[
         "credentials for a contest's broadcast overlays; hashes of secrets",
     ),
     (
+        "contest_broadcast_asset",
+        "a contest's broadcast artwork (backgrounds, logos); pictures for the show, not contest records",
+    ),
+    (
         "broadcast_issue",
         "what a contest's broadcast overlays reported going wrong; operational",
     ),

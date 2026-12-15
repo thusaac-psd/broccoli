@@ -4,6 +4,7 @@ pub mod contest;
 pub mod diagnostics;
 pub mod filename;
 pub mod hash;
+pub mod image;
 pub mod judging;
 pub mod jwt;
 pub mod password;

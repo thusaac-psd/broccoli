@@ -362,6 +362,20 @@ fn broadcast_routes() -> OpenApiRouter<AppState> {
         )
 }
 
+fn broadcast_asset_routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(handlers::contest::list_broadcast_assets))
+        .routes(routes!(
+            handlers::contest::get_broadcast_asset,
+            handlers::contest::delete_broadcast_asset,
+        ))
+        .merge(
+            OpenApiRouter::new()
+                .routes(routes!(handlers::contest::upload_broadcast_asset))
+                .body_limit(handlers::contest::broadcast_asset_upload_body_limit()),
+        )
+}
+
 fn contest_attachment_routes() -> OpenApiRouter<AppState> {
     let read_delete = OpenApiRouter::new()
         .routes(routes!(handlers::contest::list_contest_attachments))
@@ -407,6 +421,7 @@ fn contest_routes(submission_max_size: usize) -> OpenApiRouter<AppState> {
             contest_problem_routes(submission_max_size),
         )
         .nest("/{id}/attachments", contest_attachment_routes())
+        .nest("/{id}/broadcast-assets", broadcast_asset_routes())
         .nest("/{id}/broadcast-keys", broadcast_key_routes())
         .nest("/{id}/broadcast", broadcast_routes())
         .nest("/{id}/participants", contest_participant_routes())
