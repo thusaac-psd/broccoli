@@ -425,6 +425,9 @@ pub fn handle_auto_cut(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: AutoCutRequest = parse_body(req)?;
+    // The console reads the board, which says whether results are held;
+    // staff letting screens on air while they are is the studio's own word.
+    let screens = body.screens || feeds::read(host, contest_id(req)?)?.screens_while_held;
     moved(
         host,
         req,
@@ -433,7 +436,7 @@ pub fn handle_auto_cut(
             console: body.console,
             shot: body.shot,
             why: body.why,
-            screens: body.screens,
+            screens,
         },
     )
 }
