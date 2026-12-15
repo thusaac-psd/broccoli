@@ -22,6 +22,11 @@ const STATEMENTS: &[&str] = &[
     // table an earlier release created lacks, and changes nothing on one
     // that has it.
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS pinned_run BIGINT",
+    // Auto-cut (`show::Auto`), and when program and a move by hand last
+    // changed, in epoch milliseconds: what auto-cut's rules time from.
+    "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS auto JSONB",
+    "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS on_air_at_ms BIGINT",
+    "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS manual_at_ms BIGINT",
     // Every move, so the log answers what was on air when, and who put it
     // there. `shot` is what went on air (take, undo) or into preview.
     r#"
@@ -37,6 +42,8 @@ const STATEMENTS: &[&str] = &[
         by_name     TEXT        NOT NULL
     )
     "#,
+    // Auto-cut's reason for a move it made, or why it stopped.
+    "ALTER TABLE studio_show_log ADD COLUMN IF NOT EXISTS note JSONB",
     r#"
     CREATE INDEX IF NOT EXISTS studio_show_log_contest
         ON studio_show_log (contest_id, id DESC)

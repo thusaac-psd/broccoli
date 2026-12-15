@@ -244,11 +244,25 @@ async fn a_take_is_heard_on_the_keys_stream() {
 /// once the plugin starts on it, and keeps the show it holds.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_over_an_earlier_show_table_adds_the_pin() {
-    use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
-
     let s = setup().await;
     let res = director(&s, "hold", json!({ "version": 0, "held": true })).await;
     assert_eq!(res.status, 200, "{}", res.text);
+
+    as_owner(&s, "ALTER TABLE studio_show DROP COLUMN pinned_run;").await;
+
+    s.app.restart_plugins().await;
+
+    let show = on_air(&s).await;
+    assert_eq!(show["held"], true, "{show}");
+    assert!(show["pinned_run"].is_null(), "{show}");
+    let res = director(&s, "pin", json!({ "version": 1, "run": 77 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(on_air(&s).await["pinned_run"], 77);
+}
+
+/// Runs `sql` on the plugin's tables, as their owner.
+async fn as_owner(s: &Setup, sql: &str) {
+    use sea_orm::{ConnectionTrait, DbBackend, FromQueryResult, Statement};
 
     #[derive(Debug, FromQueryResult)]
     struct Owner {
@@ -270,18 +284,109 @@ async fn a_start_over_an_earlier_show_table_adds_the_pin() {
             "BEGIN;
              SET LOCAL ROLE \"{owner}\";
              SET LOCAL search_path TO plugin_studio;
-             ALTER TABLE studio_show DROP COLUMN pinned_run;
+             {sql}
              COMMIT;"
         ))
         .await
-        .expect("the earlier table");
+        .expect(sql);
+}
 
-    s.app.restart_plugins().await;
-
-    let show = on_air(&s).await;
-    assert_eq!(show["held"], true, "{show}");
-    assert!(show["pinned_run"].is_null(), "{show}");
-    let res = director(&s, "pin", json!({ "version": 1, "run": 77 })).await;
+#[tokio::test(flavor = "multi_thread")]
+async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_its_reason() {
+    let s = setup().await;
+    let board = json!({ "scene": "board", "params": {} });
+    let stats = json!({ "scene": "stats", "params": {} });
+    let res = director(&s, "preview", json!({ "version": 0, "shot": board })).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(on_air(&s).await["pinned_run"], 77);
+    let res = director(&s, "take", json!({ "version": 1 })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = director(&s, "preview", json!({ "version": 2, "shot": stats })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = director(&s, "auto/on", json!({ "version": 3, "console": "a" })).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["auto"]["driver"]["by"], "show_admin",
+        "{}",
+        res.text
+    );
+
+    let team = json!({ "scene": "team", "params": { "team": 7 } });
+    let why = json!({ "kind": "submitted", "team": 7, "name": "Seven", "problem": "C" });
+    let cut = |console: &str| json!({ "version": 4, "console": console, "shot": team, "why": why, "screens": false });
+    // Another console may not cut.
+    let res = director(&s, "auto/cut", cut("b")).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.AUTO_NOT_DRIVER", "{}", res.text);
+    // The board went on air and preview changed just now.
+    let res = director(&s, "auto/cut", cut("a")).await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.AUTO_WAITS", "{}", res.text);
+
+    as_owner(
+        &s,
+        "UPDATE studio_show SET on_air_at_ms = on_air_at_ms - 60000, \
+           manual_at_ms = manual_at_ms - 60000;",
+    )
+    .await;
+    let res = director(&s, "auto/cut", cut("a")).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    // Straight to program, the webcam while screens may not go on air, and
+    // preview as the director left it.
+    assert_eq!(res.body["program"]["params"]["view"], "cam", "{}", res.text);
+    assert_eq!(res.body["preview"], stats, "{}", res.text);
+    assert_eq!(
+        res.body["auto"]["last"]["why"]["name"], "Seven",
+        "{}",
+        res.text
+    );
+    // The key reads what is on air, never who drives auto-cut.
+    let show = on_air(&s).await;
+    assert_eq!(show["program"]["params"]["team"], 7, "{show}");
+    assert!(show.get("auto").is_none(), "{show}");
+
+    let res = director(&s, "auto/beat", json!({ "console": "a" })).await;
+    assert_eq!(res.body["driving"], true, "{}", res.text);
+    let res = director(&s, "auto/beat", json!({ "console": "b" })).await;
+    assert_eq!(res.body["driving"], false, "{}", res.text);
+
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log?limit=2"), &s.admin)
+        .await;
+    let entries = res.body["entries"].as_array().unwrap();
+    assert_eq!(entries[0]["action"], "auto-cut", "{}", res.text);
+    assert_eq!(entries[0]["by"], "auto:show_admin", "{}", res.text);
+    assert_eq!(
+        entries[0]["note"]["why"]["kind"], "submitted",
+        "{}",
+        res.text
+    );
+    assert_eq!(entries[1]["action"], "auto-on", "{}", res.text);
+
+    // The driving console goes unheard: every reader sees auto-cut off.
+    as_owner(
+        &s,
+        "UPDATE studio_show SET auto = jsonb_set(auto, '{driver,beat_at_ms}', \
+           to_jsonb((auto->'driver'->>'beat_at_ms')::bigint - 60000));",
+    )
+    .await;
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "show"), &s.admin)
+        .await;
+    assert!(res.body["auto"]["driver"].is_null(), "{}", res.text);
+    assert_eq!(res.body["auto"]["last"]["reason"], "lapsed", "{}", res.text);
+    // The read that found it gone stopped it for good, as a move.
+    assert_eq!(res.body["version"], 6, "{}", res.text);
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log?limit=1"), &s.admin)
+        .await;
+    assert_eq!(
+        res.body["entries"][0]["action"], "auto-lapsed",
+        "{}",
+        res.text
+    );
+    let res = director(&s, "auto/beat", json!({ "console": "a" })).await;
+    assert_eq!(res.body["driving"], false, "{}", res.text);
 }

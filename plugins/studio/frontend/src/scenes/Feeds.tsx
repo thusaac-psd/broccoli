@@ -5,7 +5,7 @@ import { boardCell } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
-import { type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
+import { insetOf, type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
 
 /** A team feed's address, or null where no relay is set. */
 export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
@@ -21,6 +21,7 @@ export function Feed({
   slot,
   fallback,
   children,
+  inset = false,
 }: {
   url: string | null;
   /** The feed token to show the relay. */
@@ -29,6 +30,8 @@ export function Feed({
   fallback: ReactNode;
   /** Drawn over the feed: its name bar. */
   children?: ReactNode;
+  /** A small feed drawn over another, framed. */
+  inset?: boolean;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [state, setState] = useState<FeedState>('connecting');
@@ -40,7 +43,7 @@ export function Feed({
   const shown = url ? state : 'none';
   return (
     <div
-      className="feed"
+      className={inset ? 'feed inset' : 'feed'}
       data-state={shown}
       style={{ left: slot.x, top: slot.y, width: slot.w, height: slot.h }}
     >
@@ -121,6 +124,7 @@ export function Split({
   address,
   token,
   pictures,
+  withCam = false,
 }: {
   board: BoardFeed;
   teams: number[];
@@ -130,6 +134,8 @@ export function Split({
   kind: FeedKind;
   address: FeedAddress;
   pictures: Pictures;
+  /** Each screen carries its team's webcam in its corner. */
+  withCam?: boolean;
 }) {
   const cells = splitSlots(teams.length);
   const size = cells.length === 4 ? 4 : 8;
@@ -166,6 +172,16 @@ export function Split({
               slot={video}
               fallback={<FeedFallback row={row} pictures={pictures} />}
             />
+            {withCam && kind === 'screen' ? (
+              <Feed
+                key="cam"
+                url={address(row, 'cam')}
+                token={token}
+                slot={insetOf(video)}
+                fallback={null}
+                inset
+              />
+            ) : null}
           </div>
         );
       })}

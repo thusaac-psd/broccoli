@@ -76,6 +76,8 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
     let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
     if !staff && let Some(object) = value.as_object_mut() {
         object.remove("changed_by");
+        // Who drives auto-cut, and from which console, is the desk's.
+        object.remove("auto");
     }
     Ok(value)
 }
@@ -86,8 +88,24 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
 /// them; overlays read the show with the key.
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
-    let stored = store::read(host, info.id)?;
+    let (mut stored, lapsed) = store::read(host, info.id)?;
+    // This read found auto-cut's console gone: stop it for good and tell
+    // every page, so each console says so without asking again.
+    if lapsed && store::stop_lapsed(host, info.id)? {
+        stored = store::read(host, info.id)?.0;
+        announce(host, info.id, ON_AIR_TOPIC);
+    }
     ok(show_body(stored, staff)?)
+}
+
+/// Tells the contest's pages `topic` changed. The change stands whether or
+/// not the hint goes out: pages also poll.
+fn announce(host: &Host, contest_id: i32, topic: &str) {
+    if let Err(error) = host.live.publish(contest_id, topic, LiveAudience::Contest) {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the show's change: {error}"));
+    }
 }
 
 /// The route's contest, and whether its reader is staff, for a read that
@@ -252,11 +270,17 @@ fn moved(
         user_id: req.user_id(),
         name,
     };
-    let decided = store::make_move(host, contest_id, &mv.clone(), by, |current| {
-        show::apply(current, expected, mv)
+    let decided = store::make_move(host, contest_id, &mv.clone(), by, |current, now_ms| {
+        show::apply(current, expected, mv, now_ms, name)
     })?;
     let stored = decided.map_err(|(code, message)| {
-        let status = if matches!(code, Refusal::ShowChanged | Refusal::SlateNotOnAir) {
+        let status = if matches!(
+            code,
+            Refusal::ShowChanged
+                | Refusal::SlateNotOnAir
+                | Refusal::AutoNotDriver
+                | Refusal::AutoWaits
+        ) {
             409
         } else {
             400
@@ -331,6 +355,117 @@ pub fn handle_hold(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
 pub fn handle_pin(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let body: PinRequest = parse_body(req)?;
     moved(host, req, body.version, Move::Pin(body.run))
+}
+
+#[derive(Deserialize)]
+struct AutoOnRequest {
+    version: i64,
+    console: String,
+}
+
+#[derive(Deserialize)]
+struct AutoPauseRequest {
+    version: i64,
+    paused: bool,
+}
+
+#[derive(Deserialize)]
+struct AutoCutRequest {
+    version: i64,
+    console: String,
+    shot: Shot,
+    why: show::Why,
+    screens: bool,
+}
+
+#[derive(Deserialize)]
+struct ConsoleRequest {
+    #[serde(default)]
+    version: i64,
+    console: String,
+}
+
+/// Turns auto-cut on, driven by the console that asks.
+pub fn handle_auto_on(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: AutoOnRequest = parse_body(req)?;
+    moved(
+        host,
+        req,
+        body.version,
+        Move::AutoOn {
+            console: body.console,
+        },
+    )
+}
+
+/// Turns auto-cut off, from any console.
+pub fn handle_auto_off(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: Versioned = parse_body(req)?;
+    moved(host, req, body.version, Move::AutoOff)
+}
+
+/// Keeps the shot on air, or lets auto-cut go on.
+pub fn handle_auto_pause(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: AutoPauseRequest = parse_body(req)?;
+    moved(host, req, body.version, Move::AutoPause(body.paused))
+}
+
+/// The driving console's cut, checked against auto-cut's rules.
+pub fn handle_auto_cut(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: AutoCutRequest = parse_body(req)?;
+    moved(
+        host,
+        req,
+        body.version,
+        Move::AutoCut {
+            console: body.console,
+            shot: body.shot,
+            why: body.why,
+            screens: body.screens,
+        },
+    )
+}
+
+/// The driving console goes back to the shot auto-cut cut away from.
+pub fn handle_auto_return(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: ConsoleRequest = parse_body(req)?;
+    moved(
+        host,
+        req,
+        body.version,
+        Move::AutoReturn {
+            console: body.console,
+        },
+    )
+}
+
+/// The driving console is still there: answers whether it still drives.
+pub fn handle_auto_beat(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: ConsoleRequest = parse_body(req)?;
+    let contest_id = contest_id(req)?;
+    let kept = store::beat(host, contest_id, &body.console)?;
+    if kept.lapsed {
+        announce(host, contest_id, ON_AIR_TOPIC);
+    }
+    ok(serde_json::json!({ "driving": kept.driving }))
 }
 
 pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {

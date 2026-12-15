@@ -63,6 +63,25 @@ class FakeShow {
     lower_thirds: { name: string; role: string }[];
     notices: string[];
   } = { lower_thirds: [], notices: [] };
+  auto: {
+    driver: { console: string; by: string; beat_at_ms: number } | null;
+    paused: boolean;
+    returns_to: Shot | null;
+    own: Shot | null;
+    recent: { team: number; at_ms: number }[];
+    last: Record<string, unknown> | null;
+  } = {
+    driver: null,
+    paused: false,
+    returns_to: null,
+    own: null,
+    recent: [],
+    last: null,
+  };
+  /** Epoch milliseconds program last changed by auto-cut. */
+  onAirAt: number | null = null;
+  /** The auto-cut moves the console sent, with their bodies. */
+  autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
   body() {
     return {
@@ -72,6 +91,9 @@ class FakeShow {
       held: this.held,
       pinned_run: this.pinned_run,
       changed_by: 'admin',
+      auto: this.auto,
+      on_air_at_ms: this.onAirAt,
+      manual_at_ms: null,
     };
   }
 }
@@ -232,6 +254,61 @@ async function open(
       }
       if (action === 'hold') state.held = body.held!;
       if (action === 'pin') state.pinned_run = body.run ?? null;
+      return route.fulfill({ json: state.body() });
+    },
+  );
+  // Auto-cut's moves: the fake takes every one, so the check sees what the
+  // console asks; the server's rules are the server's own tests.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/auto\/(on|off|pause|cut|return|beat)$/,
+    (route, request) => {
+      const action = new URL(request.url()).pathname.split('/').pop()!;
+      const body = request.postDataJSON() as Record<string, unknown>;
+      state.autoMoves.push({ action, body });
+      if (action === 'beat') {
+        return route.fulfill({
+          json: { driving: state.auto.driver?.console === body.console },
+        });
+      }
+      state.version += 1;
+      if (action === 'on') {
+        state.auto = {
+          ...state.auto,
+          driver: {
+            console: body.console as string,
+            by: 'admin',
+            beat_at_ms: 0,
+          },
+          paused: false,
+        };
+      }
+      if (action === 'off') {
+        state.auto = {
+          ...state.auto,
+          driver: null,
+          own: null,
+          last: {
+            kind: 'off',
+            reason: 'turned-off',
+            by: 'admin',
+            at_ms: Date.now(),
+          },
+        };
+      }
+      if (action === 'pause') {
+        state.auto = { ...state.auto, paused: body.paused as boolean };
+      }
+      if (action === 'cut') {
+        state.previous = state.program;
+        state.program = body.shot as Shot;
+        state.onAirAt = Date.now();
+        state.auto = {
+          ...state.auto,
+          own: state.program,
+          returns_to: state.previous,
+          last: { kind: 'cut', why: body.why, at_ms: Date.now() },
+        };
+      }
       return route.fulfill({ json: state.body() });
     },
   );
@@ -946,6 +1023,32 @@ test.describe('director console', () => {
     );
   });
 
+  test('with a relay, a split can show each screen with its webcam in the corner', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
+        ],
+      ],
+      before: (page) =>
+        page.route('http://relay.test/**', (route) =>
+          route.fulfill({ status: 503 }),
+        ),
+    });
+    await page.locator('[role="radio"][data-scene="split"]').click();
+    const view = page.getByRole('radiogroup', { name: 'Each slot shows' });
+    await expect(
+      view.getByRole('radio', { name: 'Screen', exact: true }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('button', { name: 'Top 4' }).click();
+    await view.getByRole('radio', { name: 'Screen + webcam' }).click();
+    await expect.poll(() => state.preview.params.view).toBe('both');
+  });
+
   test('without a relay, the team focus offers no big picture', async ({
     page,
   }) => {
@@ -955,6 +1058,91 @@ test.describe('director console', () => {
     await expect(
       page.getByRole('radiogroup', { name: 'Big picture' }),
     ).toHaveCount(0);
+  });
+});
+
+test.describe('auto-cut', () => {
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'a desk at laptop width',
+  );
+
+  test('once on, it cuts straight to program, leaves preview alone, and says why', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    await page.getByTestId('auto-cut').click();
+    await expect(page.getByTestId('auto-cut-state')).toHaveText(
+      'On, driven here',
+    );
+    const console = state.autoMoves.find((m) => m.action === 'on')!.body
+      .console;
+    expect(console).toMatch(/^[0-9a-f]{24}$/);
+    await expect
+      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
+      .toMatchObject({
+        console,
+        shot: { scene: 'first-solve', params: { problem: 'C' } },
+        why: { kind: 'first-solve', name: '今天也要AC', problem: 'C' },
+      });
+    expect(state.preview).toEqual({ scene: 'board', params: {} });
+    const banner = page.getByTestId('auto-banner');
+    await expect(banner).toContainText('Auto-cut: 今天也要AC solves C first');
+    await expect(pane(page, 'program')).toContainText('今天也要AC');
+
+    // Keep this shot holds auto-cut on it; Undo puts back what it replaced.
+    await banner.getByTestId('auto-keep').click();
+    await expect
+      .poll(() => state.autoMoves.find((m) => m.action === 'pause')?.body)
+      .toMatchObject({ paused: true });
+    await expect(page.getByTestId('auto-cut-state')).toHaveText(
+      'Keeping this shot',
+    );
+    await banner.getByTestId('auto-undo').click();
+    await expect.poll(() => state.program.scene).toBe('board');
+  });
+
+  test('Esc turns it off, but never from a text field', async ({ page }) => {
+    const { state } = await open(page);
+    await page.getByTestId('auto-cut').click();
+    await expect(page.getByTestId('auto-cut-state')).toHaveText(
+      'On, driven here',
+    );
+    await page.keyboard.press('/');
+    await page.keyboard.press('Escape');
+    await page.getByTestId('auto-cut-state').click();
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('auto-banner')).toContainText(
+      'Auto-cut off: admin turned it off',
+    );
+    expect(state.autoMoves.filter((m) => m.action === 'off')).toHaveLength(1);
+    await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
+  });
+
+  test('a console that does not drive it never cuts, and every console says when the driver went away', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.auto.driver = { console: 'other', by: 'lee', beat_at_ms: 0 };
+    await open(page, {
+      state,
+      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    await expect(page.getByTestId('auto-cut-state')).toHaveText(
+      'On, driven by lee on another console',
+    );
+    // The show is read again while auto-cut is on; this console never cuts.
+    state.auto = {
+      ...state.auto,
+      driver: null,
+      last: { kind: 'off', reason: 'lapsed', by: 'lee', at_ms: Date.now() },
+    };
+    await expect(page.getByTestId('auto-banner')).toContainText(
+      'Auto-cut off: the console driving it stopped answering',
+    );
+    expect(state.autoMoves).toEqual([]);
   });
 });
 
@@ -971,12 +1159,19 @@ test.describe('feed wall', () => {
       thumbs = true,
       heldBack = false,
       state = new FakeShow(),
-    }: { thumbs?: boolean; heldBack?: boolean; state?: FakeShow } = {},
+      extra = [],
+    }: {
+      thumbs?: boolean;
+      heldBack?: boolean;
+      state?: FakeShow;
+      extra?: MockRoute[];
+    } = {},
   ) {
     let offers: { path: string }[] = [];
     const opened = await open(page, {
       state,
       routes: [
+        ...extra,
         [
           'GET',
           at(FEEDS),
@@ -1069,6 +1264,17 @@ test.describe('feed wall', () => {
     await expect(wall(page).locator('li[data-team]')).toHaveAttribute(
       'data-team',
       '1056',
+    );
+  });
+
+  test('a suggested team’s tile says why it is worth a cut', async ({
+    page,
+  }) => {
+    await openWall(page, {
+      extra: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
+    });
+    await expect(tile(page, 1003).getByTestId('wall-reason')).toHaveText(
+      '今天也要AC solves C first',
     );
   });
 

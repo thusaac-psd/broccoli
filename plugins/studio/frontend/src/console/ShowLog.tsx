@@ -4,6 +4,7 @@ import { QueryView, Timestamp } from '@broccoli/web-sdk/ui';
 import { useQuery } from '@tanstack/react-query';
 
 import { useStudioApi } from './api.ts';
+import { useNoteText } from './AutoCut.tsx';
 
 /** How many moves the log shows. */
 const LOG_LIMIT = 50;
@@ -20,6 +21,7 @@ export function ShowLog({
 }) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
+  const noteText = useNoteText();
   const query = useQuery({
     queryKey: ['studio', String(contestId), 'log', String(version)],
     queryFn: () => studio.log(LOG_LIMIT),
@@ -43,17 +45,19 @@ export function ShowLog({
               key={entry.id}
               className="flex items-center gap-2 px-3 py-1.5 text-sm"
             >
-              <span className="w-14 shrink-0 font-medium">
+              <span className="w-20 shrink-0 truncate font-medium">
                 {t(`studio.console.log.${entry.action}`, {
                   defaultValue: entry.action,
                 })}
               </span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                {entry.shot
-                  ? t(`studio.console.scenes.${entry.shot.scene}`, {
-                      defaultValue: entry.shot.scene,
-                    })
-                  : null}
+                {entry.note
+                  ? noteText(entry.note)
+                  : entry.shot
+                    ? t(`studio.console.scenes.${entry.shot.scene}`, {
+                        defaultValue: entry.shot.scene,
+                      })
+                    : null}
               </span>
               <span className="truncate text-xs text-muted-foreground">
                 {entry.by}

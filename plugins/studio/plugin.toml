@@ -56,6 +56,51 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_hold"
 
+# Auto-cut: turned on by one console, which then drives it (cut, return,
+# beat); any console turns it off or keeps the shot. Every rule is checked
+# here at the move, so two consoles never fight over program.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/auto/on"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_auto_on"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/auto/off"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_auto_off"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/auto/pause"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_auto_pause"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/auto/cut"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_auto_cut"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/auto/return"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_auto_return"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/auto/beat"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_auto_beat"
+
 # Keeps one run on the ticker past its time, or lets it go; announces
 # `studio.show` like the moves above.
 [[server.routes]]

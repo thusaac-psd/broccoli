@@ -37,6 +37,54 @@ export interface Show {
   changed_at_ms?: number | null;
   /** Who made the last move: read by staff only. */
   changed_by?: string | null;
+  /** Auto-cut: read by staff only. */
+  auto?: Auto;
+  /** Epoch milliseconds program last changed. */
+  on_air_at_ms?: number | null;
+  /** Epoch milliseconds the director last moved by hand. */
+  manual_at_ms?: number | null;
+}
+
+/** What made auto-cut cut: a suggested moment, in the board's own words. */
+export interface Why {
+  kind:
+    | 'first-solve'
+    | 'new-leader'
+    | 'freeze-soon'
+    | 'about-to-pass'
+    | 'many-tries'
+    | 'judging'
+    | 'submitted';
+  team?: number;
+  name?: string;
+  problem?: string;
+  passes?: string;
+  tries?: number;
+  minutes?: number;
+}
+
+/** Why auto-cut stopped. */
+export type AutoOffReason = 'turned-off' | 'take' | 'undo' | 'lapsed';
+
+/** The last thing auto-cut did. */
+export type AutoNote =
+  | { kind: 'cut'; why: Why; at_ms: number }
+  | { kind: 'return'; at_ms: number }
+  | { kind: 'off'; reason: AutoOffReason; by: string; at_ms: number };
+
+/** Auto-cut: off while it has no driver. */
+export interface Auto {
+  /** The console that turned it on, which alone cuts. */
+  driver: { console: string; by: string; beat_at_ms: number } | null;
+  /** The director keeps the shot on air. */
+  paused: boolean;
+  /** The shot it first cut away from, which it goes back to. */
+  returns_to: Shot | null;
+  /** The shot it put on air, while that is on air. */
+  own: Shot | null;
+  /** Teams it cut to in the last minute. */
+  recent: { team: number; at_ms: number }[];
+  last: AutoNote | null;
 }
 
 export type CellStatus =

@@ -188,7 +188,8 @@ export function ShotFrame({
             <Split
               board={board}
               teams={teams}
-              kind={screens ? 'screen' : 'cam'}
+              kind={screens && shot.view !== 'cam' ? 'screen' : 'cam'}
+              withCam={shot.view === 'both'}
               address={address}
               token={feedToken}
               pictures={pictures}

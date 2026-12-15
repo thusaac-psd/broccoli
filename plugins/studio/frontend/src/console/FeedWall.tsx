@@ -73,6 +73,7 @@ export const FeedWall = memo(function FeedWall({
   inPreview,
   onAir,
   suggested,
+  reasons,
   heldBack,
   screensWhileHeld,
   onTeam,
@@ -88,6 +89,8 @@ export const FeedWall = memo(function FeedWall({
   inPreview: number | null;
   onAir: number | null;
   suggested: readonly number[];
+  /** Why each suggested team is worth a cut, in a line. */
+  reasons: ReadonlyMap<number, string>;
   /** The board holds results back: screens may not go on air. */
   heldBack: boolean;
   /** Staff let screens on air while results are hidden. */
@@ -348,6 +351,7 @@ export const FeedWall = memo(function FeedWall({
                   live: live.has(row.user_id),
                 })}
                 seat={seatLabel(relayTeams.get(row.user_id))}
+                reason={reasons.get(row.user_id)}
                 token={token}
                 pictures={pictures}
                 inPreview={row.user_id === inPreview}
@@ -412,6 +416,7 @@ const Tile = memo(function Tile({
   live,
   why,
   seat,
+  reason,
   token,
   pictures,
   inPreview,
@@ -426,6 +431,7 @@ const Tile = memo(function Tile({
   live: boolean;
   why: TileWhy;
   seat: string | null;
+  reason: string | undefined;
   token: FeedToken;
   pictures: Pictures;
   inPreview: boolean;
@@ -487,8 +493,19 @@ const Tile = memo(function Tile({
         aria-label={t('studio.console.wall.pick', { team: row.display_name })}
         onClick={() => onTeam(row)}
       />
-      <span className="pointer-events-none absolute left-1 top-1 rounded bg-black/70 px-1.5 text-xs tabular-nums">
-        {row.rank ?? '–'}
+      <span className="pointer-events-none absolute left-1 top-1 flex max-w-[70%] gap-1 text-xs">
+        <span className="rounded bg-black/70 px-1.5 tabular-nums">
+          {row.rank ?? '–'}
+        </span>
+        {reason ? (
+          <span
+            className="min-w-0 truncate rounded bg-sky-700/90 px-1.5"
+            title={reason}
+            data-testid="wall-reason"
+          >
+            {reason}
+          </span>
+        ) : null}
       </span>
       {onAir ? (
         <span className="pointer-events-none absolute right-1 top-1 rounded bg-red-600 px-1.5 text-xs font-semibold">

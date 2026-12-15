@@ -50,6 +50,12 @@ mod entry {
     http_entry!(api_undo => handlers::handle_undo);
     http_entry!(api_hold => handlers::handle_hold);
     http_entry!(api_pin => handlers::handle_pin);
+    http_entry!(api_auto_on => handlers::handle_auto_on);
+    http_entry!(api_auto_off => handlers::handle_auto_off);
+    http_entry!(api_auto_pause => handlers::handle_auto_pause);
+    http_entry!(api_auto_cut => handlers::handle_auto_cut);
+    http_entry!(api_auto_return => handlers::handle_auto_return);
+    http_entry!(api_auto_beat => handlers::handle_auto_beat);
     http_entry!(api_log => handlers::handle_log);
     http_entry!(api_crib => handlers::handle_crib);
     http_entry!(api_note => handlers::handle_note);

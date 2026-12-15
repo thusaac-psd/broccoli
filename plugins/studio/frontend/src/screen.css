@@ -541,6 +541,18 @@
   object-fit: contain;
   background: #000;
 }
+/* A webcam over its team's screen in a split slot: framed, so it reads
+   as its own picture. */
+.bc-screen .feed.inset {
+  border: 3px solid var(--bc-paper, #fff);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45);
+}
+/* Until it plays it is not drawn, but stays laid out: a muted video the
+   page does not lay out is never started. */
+.bc-screen .feed.inset:not([data-state='playing']) {
+  opacity: 0;
+}
 .bc-screen .tc .photo.cam {
   position: relative;
 }

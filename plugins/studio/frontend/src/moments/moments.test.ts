@@ -15,6 +15,8 @@ import {
   FREEZE_AHEAD_SECONDS,
   freezeSoon,
   FRESH_SECONDS,
+  judging,
+  JUDGING_FRESH_SECONDS,
   manyTries,
   moments,
   nextLeader,
@@ -290,4 +292,72 @@ test('on a scored board the facts are in points', () => {
     above: { name: 'Team 1', gap: { by: 'points', count: 60 } },
     problem: { label: 'A', solved: 1, tried: 2, scored: true },
   });
+});
+
+test('a top team’s run waiting for its result is news while it is fresh, and names no verdict in the freeze', () => {
+  const board = boardOf([
+    row(1, 1, 2, [solved, solved, untried]),
+    row(2, 2, 1, [solved, untried, untried]),
+    row(30, 30, 0, [untried, untried, untried]),
+  ]);
+  const runs: RunFeed = {
+    held_back: false,
+    runs: [
+      run({
+        id: 1,
+        user_id: 2,
+        status: 'pending',
+        label: 'B',
+        contest_seconds: 900,
+      }),
+      run({
+        id: 2,
+        user_id: 2,
+        status: 'pending',
+        label: 'C',
+        contest_seconds: 950,
+      }),
+      run({
+        id: 3,
+        user_id: 1,
+        status: 'pending',
+        label: 'C',
+        contest_seconds: 940,
+      }),
+      run({
+        id: 4,
+        user_id: 30,
+        status: 'pending',
+        label: 'A',
+        contest_seconds: 950,
+      }),
+      run({
+        id: 5,
+        user_id: 1,
+        status: 'judged',
+        label: 'A',
+        contest_seconds: 950,
+      }),
+    ],
+  };
+  const found = judging(runs, board, 1000);
+  // The leader first; one run each, the newest; no team off the top.
+  assert.deepEqual(
+    found.map((m) => [m.kind, m.team?.userId, m.problem]),
+    [
+      ['judging', 1, 'C'],
+      ['judging', 2, 'C'],
+    ],
+  );
+  assert.deepEqual(
+    judging(runs, board, 940 + JUDGING_FRESH_SECONDS + 1).map(
+      (m) => m.team?.userId,
+    ),
+    [2],
+  );
+  const held = judging({ ...runs, held_back: true }, board, 1000);
+  assert.deepEqual(
+    held.map((m) => m.kind),
+    ['submitted', 'submitted'],
+  );
 });
