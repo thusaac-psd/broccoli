@@ -6,9 +6,11 @@ import {
 import { useCallback, useMemo, useRef } from 'react';
 
 import type {
+  Capture,
   Crib,
   FeedSettings,
   RelayStatus,
+  SeatsApplied,
   Shot,
   Show,
 } from '../feed/types.ts';
@@ -48,6 +50,19 @@ export function useStudioApi(contestId: number) {
       if (result.settled && result.data) return { show: result.data };
       return { unknown: true };
     };
+    const send = async <T>(
+      method: 'POST' | 'PUT',
+      path: string,
+      body?: unknown,
+    ): Promise<T> => {
+      const response = await api.fetch(path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+      if (!response.ok) throw await toRequestError(response);
+      return (await response.json()) as T;
+    };
     return {
       move,
       show: () => api.get<Show>(`${base}/show`),
@@ -80,6 +95,29 @@ export function useStudioApi(contestId: number) {
         if (!response.ok) throw await toRequestError(response);
         return (await response.json()) as FeedSettings;
       },
+      /** The contest's capture machines, its code and its teams. */
+      capture: () => api.get<Capture>(`${base}/capture`),
+      makeCaptureCode: () => send<Capture>('POST', `${base}/capture/code`),
+      revokeCaptureCode: () =>
+        send<Capture>('POST', `${base}/capture/code/revoke`),
+      /** Stops or resumes capture on every machine. */
+      setCapturePaused: (paused: boolean) =>
+        send<Capture>('PUT', `${base}/capture`, { paused }),
+      /** Gives a machine a team, or none, and stops or starts it alone. */
+      assignMachine: (
+        machineId: number,
+        assignment: { user_id: number | null; stopped: boolean },
+      ) =>
+        send<Capture>('PUT', `${base}/capture/agents/${machineId}`, assignment),
+      forgetMachine: (machineId: number) =>
+        send<Capture>('POST', `${base}/capture/agents/${machineId}/forget`),
+      /** Assigns machines from `hostname,username` lines. */
+      importSeats: (text: string) =>
+        send<{ applied: SeatsApplied; capture: Capture }>(
+          'POST',
+          `${base}/capture/seats`,
+          { text },
+        ),
       /** Writes a problem's desk note; both fields empty clear it. */
       saveNote: async (
         problemId: number,

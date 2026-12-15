@@ -1,0 +1,662 @@
+import { useErrorMessage } from '@broccoli/web-sdk/api';
+import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Label,
+  QueryView,
+  type RecordOption,
+  RecordPicker,
+  Switch,
+  Textarea,
+  toast,
+  useConfirmDialog,
+} from '@broccoli/web-sdk/ui';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useId, useState } from 'react';
+
+import { useStudioApi } from '../console/api.ts';
+import type {
+  Capture,
+  CaptureMachine,
+  CaptureTeam,
+  SeatsApplied,
+} from '../feed/types.ts';
+import { Address } from './Address.tsx';
+import {
+  expiresIn,
+  type MachineState,
+  machineState,
+  needsAttention,
+} from './machines.ts';
+
+/** How often the machine list is read: twice a beat. */
+const CAPTURE_POLL_MS = 5_000;
+
+/** The most characters a seat map holds, as the server takes it. */
+const SEATS_MAX_CHARS = 200_000;
+
+const captureKey = (contestId: number) =>
+  ['studio', String(contestId), 'capture'] as const;
+
+/**
+ * The contestant machines that capture their own team's screen and webcam:
+ * the code they enrol with, the switch that stops them all, the seat map
+ * that gives each its team, and every machine as it last beat.
+ */
+export function TeamMachines({ contestId }: { contestId: number }) {
+  const { t } = useTranslation();
+  const studio = useStudioApi(contestId);
+  const captureQuery = useQuery({
+    queryKey: captureKey(contestId),
+    queryFn: studio.capture,
+    refetchInterval: pollInterval(CAPTURE_POLL_MS),
+  });
+  return (
+    <section
+      className="flex flex-col gap-3"
+      aria-labelledby="studio-machines"
+      data-testid="machines"
+    >
+      <h2 id="studio-machines" className="sr-only">
+        {t('studio.setup.machines.title')}
+      </h2>
+      <p className="text-xs text-muted-foreground">
+        {t('studio.setup.machines.hint')}
+      </p>
+      <NoRelay contestId={contestId} />
+      <QueryView query={captureQuery}>
+        {(capture) => (
+          <>
+            <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+              <EnrolCode contestId={contestId} capture={capture} />
+              <PauseAll contestId={contestId} paused={capture.paused} />
+            </div>
+            <Machines contestId={contestId} capture={capture} />
+          </>
+        )}
+      </QueryView>
+    </section>
+  );
+}
+
+/** Writes a capture answer into the page's read of it. */
+function useSetCapture(contestId: number) {
+  const queryClient = useQueryClient();
+  return (capture: Capture) =>
+    queryClient.setQueryData(captureKey(contestId), capture);
+}
+
+/** Machines wait for a relay to publish to; say so while none is set. */
+function NoRelay({ contestId }: { contestId: number }) {
+  const { t } = useTranslation();
+  const studio = useStudioApi(contestId);
+  const feedsQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'feeds'],
+    queryFn: studio.feeds,
+  });
+  const feeds = useQueryState(feedsQuery);
+  if (feeds.status !== 'data' || feeds.data.relay_url) return null;
+  return (
+    <p
+      className="rounded-md border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-xs"
+      role="note"
+      data-testid="machines-no-relay"
+    >
+      {t('studio.setup.machines.noRelay')}
+    </p>
+  );
+}
+
+function EnrolCode({
+  contestId,
+  capture,
+}: {
+  contestId: number;
+  capture: Capture;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const onError = (error: unknown) =>
+    toast.error(errorMessage(error, t('studio.setup.machines.failed')));
+  const make = useMutation({
+    mutationFn: studio.makeCaptureCode,
+    onSuccess: setCapture,
+    onError,
+  });
+  const live = capture.code !== null && capture.code_expires_in_secs !== null;
+  const left = live ? expiresIn(capture.code_expires_in_secs ?? 0) : null;
+  const revoke = () =>
+    confirm({
+      title: t('studio.setup.machines.code.revokeTitle'),
+      description: t('studio.setup.machines.code.revokeHint'),
+      confirmLabel: t('studio.setup.machines.code.revoke'),
+      destructive: true,
+      onConfirm: async () => setCapture(await studio.revokeCaptureCode()),
+    });
+  return (
+    <div
+      className="flex flex-col gap-2 rounded-md border p-3"
+      data-testid="enrol-code"
+    >
+      <h3 className="text-sm font-semibold">
+        {t('studio.setup.machines.code.title')}
+      </h3>
+      {live && capture.code ? (
+        <>
+          <Address
+            label={t('studio.setup.machines.code.label')}
+            value={capture.code}
+          />
+          <p className="text-xs text-muted-foreground">
+            {left ? t('studio.setup.machines.code.expires', left) : null}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={make.isPending}
+              onClick={() => make.mutate()}
+            >
+              {t('studio.setup.machines.code.replace')}
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={revoke}>
+              {t('studio.setup.machines.code.revoke')}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-muted-foreground">
+            {t('studio.setup.machines.code.none')}
+          </p>
+          <Button
+            type="button"
+            className="self-start"
+            disabled={make.isPending}
+            onClick={() => make.mutate()}
+          >
+            {t('studio.setup.machines.code.make')}
+          </Button>
+        </>
+      )}
+      {confirmDialog}
+    </div>
+  );
+}
+
+function PauseAll({
+  contestId,
+  paused,
+}: {
+  contestId: number;
+  paused: boolean;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const id = useId();
+  const pause = useMutation({
+    mutationFn: studio.setCapturePaused,
+    onSuccess: setCapture,
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+  });
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={!paused}
+          disabled={pause.isPending}
+          onCheckedChange={(on) => pause.mutate(!on)}
+          data-testid="capture-on"
+        />
+        <Label htmlFor={id} className="text-sm font-semibold">
+          {t('studio.setup.machines.on')}
+        </Label>
+      </div>
+      <p
+        className={
+          paused
+            ? 'text-xs text-amber-700 dark:text-amber-400'
+            : 'text-xs text-muted-foreground'
+        }
+        role="status"
+      >
+        {paused
+          ? t('studio.setup.machines.paused')
+          : t('studio.setup.machines.running')}
+      </p>
+    </div>
+  );
+}
+
+function ImportSeats({ contestId }: { contestId: number }) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [applied, setApplied] = useState<SeatsApplied | null>(null);
+  const importing = useMutation({
+    mutationFn: studio.importSeats,
+    onSuccess: ({ applied, capture }) => {
+      setCapture(capture);
+      setApplied(applied);
+    },
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.machines.seats.failed'))),
+  });
+  const close = (next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setApplied(null);
+      importing.reset();
+    }
+  };
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="self-start"
+        onClick={() => setOpen(true)}
+      >
+        {t('studio.setup.machines.seats.open')}
+      </Button>
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t('studio.setup.machines.seats.title')}</DialogTitle>
+            <DialogDescription>
+              {t('studio.setup.machines.seats.hint')}
+            </DialogDescription>
+          </DialogHeader>
+          {applied ? (
+            <SeatsResult applied={applied} />
+          ) : (
+            <form
+              id={`${id}-form`}
+              className="flex flex-col gap-1"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (text.trim()) importing.mutate(text);
+              }}
+            >
+              <Label htmlFor={id}>
+                {t('studio.setup.machines.seats.label')}
+              </Label>
+              <Textarea
+                id={id}
+                className="h-56 font-mono text-xs"
+                value={text}
+                maxLength={SEATS_MAX_CHARS}
+                spellCheck={false}
+                placeholder={t('studio.setup.machines.seats.example')}
+                onChange={(event) => setText(event.target.value)}
+              />
+              <label className="self-start text-xs text-muted-foreground">
+                <span className="me-2">
+                  {t('studio.setup.machines.seats.file')}
+                </span>
+                <input
+                  type="file"
+                  accept=".csv,.tsv,.txt,text/csv,text/plain"
+                  className="text-xs"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void file.text().then(setText);
+                  }}
+                />
+              </label>
+            </form>
+          )}
+          <DialogFooter>
+            {applied ? (
+              <Button type="button" onClick={() => close(false)}>
+                {t('studio.setup.machines.seats.done')}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                form={`${id}-form`}
+                disabled={!text.trim() || importing.isPending}
+              >
+                {t('studio.setup.machines.seats.apply')}
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function SeatsResult({ applied }: { applied: SeatsApplied }) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex flex-col gap-3 text-sm" data-testid="seats-result">
+      <p role="status">
+        {t('studio.setup.machines.seats.assigned', { n: applied.assigned })}
+      </p>
+      {applied.unknown_hosts.length > 0 ? (
+        <Unknown
+          title={t('studio.setup.machines.seats.unknownHosts', {
+            n: applied.unknown_hosts.length,
+          })}
+          names={applied.unknown_hosts}
+        />
+      ) : null}
+      {applied.unknown_teams.length > 0 ? (
+        <Unknown
+          title={t('studio.setup.machines.seats.unknownTeams', {
+            n: applied.unknown_teams.length,
+          })}
+          names={applied.unknown_teams}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** Names a seat map gave that matched nothing, to fix and import again. */
+function Unknown({ title, names }: { title: string; names: string[] }) {
+  const format = useFormat();
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-amber-700 dark:text-amber-400">{title}</p>
+      <p className="max-h-24 overflow-y-auto break-all rounded-md border px-2 py-1 font-mono text-xs text-muted-foreground">
+        {format.list(names)}
+      </p>
+    </div>
+  );
+}
+
+const STATE_CLASS: Record<MachineState, string> = {
+  silent: 'font-semibold text-red-700 dark:text-red-400',
+  failing: 'font-semibold text-red-700 dark:text-red-400',
+  unassigned: 'text-amber-700 dark:text-amber-400',
+  screenOnly: 'text-amber-700 dark:text-amber-400',
+  camOnly: 'text-amber-700 dark:text-amber-400',
+  stopped: 'text-muted-foreground',
+  paused: 'text-muted-foreground',
+  capturing: 'text-emerald-700 dark:text-emerald-400',
+};
+
+function Machines({
+  contestId,
+  capture,
+}: {
+  contestId: number;
+  capture: Capture;
+}) {
+  const { t } = useTranslation();
+  const states = capture.agents.map((machine) =>
+    machineState(machine, capture.paused),
+  );
+  const capturing = states.filter((state) => state === 'capturing').length;
+  const attention = states.filter(needsAttention).length;
+  // Which machine holds each team, so the picker says a pick moves it.
+  const holder = new Map<number, string>();
+  for (const machine of capture.agents) {
+    if (machine.user_id !== null) holder.set(machine.user_id, machine.hostname);
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm" role="status" data-testid="machines-summary">
+          {capture.agents.length === 0
+            ? t('studio.setup.machines.empty')
+            : [
+                t('studio.setup.machines.count', { n: capture.agents.length }),
+                t('studio.setup.machines.capturing', { n: capturing }),
+                ...(attention > 0
+                  ? [t('studio.setup.machines.attention', { n: attention })]
+                  : []),
+              ].join(' · ')}
+        </p>
+        <ImportSeats contestId={contestId} />
+      </div>
+      {capture.agents.length > 0 ? (
+        <div className="max-h-[32rem] overflow-auto rounded-md border">
+          <table
+            className="w-full min-w-[36rem] table-fixed text-sm"
+            data-testid="machines-table"
+          >
+            <colgroup>
+              <col className="w-32" />
+              <col className="w-60" />
+              <col />
+              <col className="w-32" />
+            </colgroup>
+            <thead className="sticky top-0 z-10 bg-background text-left text-xs text-muted-foreground">
+              <tr className="border-b">
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.machines.machine')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.machines.team')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  {t('studio.setup.machines.state')}
+                </th>
+                <th className="px-3 py-2 font-normal">
+                  <span className="sr-only">
+                    {t('studio.setup.machines.actions')}
+                  </span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {capture.agents.map((machine, i) => (
+                <MachineRow
+                  key={machine.id}
+                  contestId={contestId}
+                  machine={machine}
+                  state={states[i]}
+                  teams={capture.teams}
+                  holder={holder}
+                />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MachineRow({
+  contestId,
+  machine,
+  state,
+  teams,
+  holder,
+}: {
+  contestId: number;
+  machine: CaptureMachine;
+  state: MachineState;
+  teams: CaptureTeam[];
+  holder: Map<number, string>;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const assign = useMutation({
+    mutationFn: (assignment: { user_id: number | null; stopped: boolean }) =>
+      studio.assignMachine(machine.id, assignment),
+    onSuccess: setCapture,
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+  });
+  const teamOption = (team: CaptureTeam): RecordOption => {
+    const on = holder.get(team.user_id);
+    const seat = [team.room, team.seat].filter(Boolean).join(' ');
+    return {
+      value: team.user_id,
+      label: team.display_name,
+      detail:
+        on && on !== machine.hostname
+          ? t('studio.setup.machines.onMachine', { hostname: on })
+          : seat || team.username,
+    };
+  };
+  const selected: RecordOption | null =
+    machine.user_id === null
+      ? null
+      : {
+          value: machine.user_id,
+          label: machine.display_name ?? machine.username ?? '',
+        };
+  const forget = () =>
+    confirm({
+      title: t('studio.setup.machines.forgetTitle', {
+        hostname: machine.hostname,
+      }),
+      description: t('studio.setup.machines.forgetHint'),
+      confirmLabel: t('studio.setup.machines.forget'),
+      destructive: true,
+      onConfirm: async () => setCapture(await studio.forgetMachine(machine.id)),
+    });
+  return (
+    <tr data-testid="machine" data-state={state}>
+      <td className="px-3 py-1.5">
+        <div className="flex min-w-0 flex-col">
+          <span className="truncate font-mono text-xs" title={machine.hostname}>
+            {machine.hostname}
+          </span>
+          {machine.report?.version ? (
+            <span className="truncate text-xs text-muted-foreground">
+              {t('studio.setup.machines.version', {
+                version: machine.report.version,
+              })}
+            </span>
+          ) : null}
+        </div>
+      </td>
+      <td className="px-3 py-1.5">
+        <RecordPicker
+          label={t('studio.setup.machines.teamOf', {
+            hostname: machine.hostname,
+          })}
+          placeholder={t('studio.setup.machines.noTeam')}
+          searchPlaceholder={t('studio.setup.machines.findTeam')}
+          queryKey={['studio', String(contestId), 'capture-teams', machine.id]}
+          load={async (search) => {
+            const needle = search.toLowerCase();
+            return teams
+              .filter((team) =>
+                [team.display_name, team.username, team.room, team.seat]
+                  .filter(Boolean)
+                  .some((text) => text?.toLowerCase().includes(needle)),
+              )
+              .map(teamOption);
+          }}
+          selected={selected}
+          onChange={(option) =>
+            assign.mutate({
+              user_id: option === null ? null : Number(option.value),
+              stopped: machine.stopped,
+            })
+          }
+        />
+      </td>
+      <td className="px-3 py-1.5">
+        <div className="flex min-w-0 flex-col">
+          <span className={STATE_CLASS[state]}>
+            {t(`studio.setup.machines.states.${state}`)}
+          </span>
+          <Detail machine={machine} state={state} />
+        </div>
+      </td>
+      <td className="whitespace-nowrap px-3 py-1.5 text-right">
+        {machine.user_id !== null ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={assign.isPending}
+            onClick={() =>
+              assign.mutate({
+                user_id: machine.user_id,
+                stopped: !machine.stopped,
+              })
+            }
+          >
+            {machine.stopped
+              ? t('studio.setup.machines.start')
+              : t('studio.setup.machines.stop')}
+          </Button>
+        ) : null}
+        <Button type="button" variant="ghost" size="sm" onClick={forget}>
+          {t('studio.setup.machines.forget')}
+        </Button>
+        {confirmDialog}
+      </td>
+    </tr>
+  );
+}
+
+/** Why a machine stands as it does: its silence, its webcam, its error. */
+function Detail({
+  machine,
+  state,
+}: {
+  machine: CaptureMachine;
+  state: MachineState;
+}) {
+  const { t } = useTranslation();
+  const format = useFormat();
+  const report = machine.report;
+  const seen = machine.seen_secs_ago;
+  const error =
+    report?.last_error && state !== 'capturing' ? report.last_error : null;
+  return (
+    <>
+      {state === 'silent' ? (
+        <span className="text-xs text-muted-foreground">
+          {seen === null
+            ? t('studio.setup.machines.neverBeat')
+            : t('studio.setup.machines.silentFor', { secs: Math.round(seen) })}
+        </span>
+      ) : report ? (
+        <span
+          className="truncate text-xs text-muted-foreground"
+          title={format.list(report.cameras)}
+        >
+          {report.cameras.length === 0
+            ? t('studio.setup.machines.noCamera')
+            : report.cameras[0]}
+          {report.restarts > 0
+            ? ` · ${t('studio.setup.machines.restarts', { n: report.restarts })}`
+            : ''}
+        </span>
+      ) : null}
+      {error ? (
+        <span
+          className="truncate text-xs text-red-700 dark:text-red-400"
+          title={error}
+        >
+          {error}
+        </span>
+      ) : null}
+    </>
+  );
+}

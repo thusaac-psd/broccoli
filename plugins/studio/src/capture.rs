@@ -1,0 +1,759 @@
+//! The capture agents: one per contestant machine, sending its webcam and
+//! screen to the relay as the team's feeds.
+//!
+//! A machine enrols with the contest's enrolment code and its hostname, and
+//! gets a secret of its own. Staff then assign it to a team, by hand or
+//! from a seat map. Every 10 seconds the agent beats with its secret: it
+//! says what it found and runs, and the answer tells it what to capture and
+//! where to publish. Its secret is also its capture token: the relay lets it
+//! publish the assigned team's two paths and nothing else, and only while
+//! the machine is assigned, not stopped and capture is not paused for the
+//! contest.
+
+use broccoli_server_sdk::prelude::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::relay::{FeedPath, hash_of, new_secret};
+
+/// How long an enrolment code lasts.
+pub const CODE_HOURS: i32 = 24;
+
+/// The most machines one contest enrols: a machine per team of a large
+/// final, with spares.
+pub const AGENTS_MAX: i64 = 1_000;
+
+/// The longest hostname kept.
+pub const HOSTNAME_MAX: usize = 64;
+
+/// How often an agent beats, in seconds.
+pub const BEAT_SECS: u32 = 10;
+
+/// An agent silent this long is listed silent.
+pub const SILENT_SECS: f64 = 30.0;
+
+/// The most lines a seat map holds.
+pub const SEATS_MAX: usize = 2_000;
+
+/// Whether `hostname` is one a machine may enrol with: 1 to
+/// [`HOSTNAME_MAX`] of letters, digits, `.`, `-` and `_`.
+pub fn valid_hostname(hostname: &str) -> bool {
+    (1..=HOSTNAME_MAX).contains(&hostname.len())
+        && hostname
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c))
+}
+
+/// How one stream is captured: the spike's settings, which cost about 5%
+/// of a core for the screen and 14 to 22% for the webcam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Encode {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub kbps: u32,
+    /// Seconds between keyframes, so a feed opened mid-stream starts soon.
+    pub keyframe_secs: u32,
+}
+
+/// The webcam: 720p30 at 1 Mbps.
+pub const WEBCAM: Encode = Encode {
+    width: 1280,
+    height: 720,
+    fps: 30,
+    kbps: 1_000,
+    keyframe_secs: 1,
+};
+
+/// The screen: 1080p5 at 1.5 Mbps.
+pub const SCREEN: Encode = Encode {
+    width: 1920,
+    height: 1080,
+    fps: 5,
+    kbps: 1_500,
+    keyframe_secs: 1,
+};
+
+/// What an agent says of itself in each beat, kept as it was last said.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AgentReport {
+    /// The webcams it found, by name.
+    pub cameras: Vec<String>,
+    /// Whether it can capture the screen.
+    pub screen: bool,
+    /// Whether each encoder runs now.
+    pub cam_running: bool,
+    pub screen_running: bool,
+    /// How many times an encoder was started again since the agent started.
+    pub restarts: u32,
+    /// Its last error, in one line.
+    pub last_error: Option<String>,
+    /// The agent's release.
+    pub version: String,
+}
+
+/// The most cameras, and the longest names and error, a report keeps.
+const CAMERAS_MAX: usize = 8;
+const NAME_MAX: usize = 100;
+const ERROR_MAX: usize = 300;
+const VERSION_MAX: usize = 32;
+
+fn cut(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+impl AgentReport {
+    /// The report cut to what is kept: a machine never stores more than a
+    /// few hundred bytes.
+    pub fn trimmed(self) -> Self {
+        Self {
+            cameras: self
+                .cameras
+                .iter()
+                .take(CAMERAS_MAX)
+                .map(|name| cut(name, NAME_MAX))
+                .collect(),
+            screen: self.screen,
+            cam_running: self.cam_running,
+            screen_running: self.screen_running,
+            restarts: self.restarts,
+            last_error: self
+                .last_error
+                .filter(|error| !error.trim().is_empty())
+                .map(|error| cut(error.trim(), ERROR_MAX)),
+            version: cut(&self.version, VERSION_MAX),
+        }
+    }
+}
+
+/// Why an agent captures nothing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Idle {
+    /// No team is assigned to the machine yet.
+    Unassigned,
+    /// Staff stopped this machine.
+    Stopped,
+    /// Staff paused capture for the whole contest.
+    Paused,
+    /// No relay address is set, so there is nowhere to publish.
+    NoRelay,
+}
+
+/// The team an agent captures for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentTeam {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+}
+
+/// What an agent is told in answer to each beat.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentOrders {
+    pub contest_id: i32,
+    pub hostname: String,
+    pub team: Option<AgentTeam>,
+    /// Why it captures nothing, or none when it captures.
+    pub idle: Option<Idle>,
+    /// The relay's WHIP address, such as `http://10.0.0.5:8889`.
+    pub relay_url: Option<String>,
+    /// Where it publishes, under the relay's address.
+    pub cam_path: Option<String>,
+    pub screen_path: Option<String>,
+    pub webcam: Encode,
+    pub screen: Encode,
+    /// Seconds to the next beat.
+    pub beat_secs: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct AgentRow {
+    contest_id: i32,
+    hostname: String,
+    user_id: Option<i32>,
+    username: Option<String>,
+    display_name: Option<String>,
+    stopped: bool,
+    paused: Option<bool>,
+    relay_url: Option<String>,
+}
+
+/// What an agent is told, from its row.
+fn orders(row: AgentRow) -> AgentOrders {
+    let team = match (row.user_id, row.username) {
+        (Some(user_id), Some(username)) => Some(AgentTeam {
+            user_id,
+            display_name: row.display_name.unwrap_or_default(),
+            username,
+        }),
+        _ => None,
+    };
+    let idle = if team.is_none() {
+        Some(Idle::Unassigned)
+    } else if row.stopped {
+        Some(Idle::Stopped)
+    } else if row.paused.unwrap_or(false) {
+        Some(Idle::Paused)
+    } else if row.relay_url.is_none() {
+        Some(Idle::NoRelay)
+    } else {
+        None
+    };
+    let path = |kind: &str| {
+        team.as_ref()
+            .filter(|_| idle.is_none())
+            .map(|team| format!("c{}/u{}/{kind}", row.contest_id, team.user_id))
+    };
+    AgentOrders {
+        contest_id: row.contest_id,
+        hostname: row.hostname,
+        cam_path: path("cam"),
+        screen_path: path("screen"),
+        relay_url: row.relay_url.filter(|_| idle.is_none()),
+        team,
+        idle,
+        webcam: WEBCAM,
+        screen: SCREEN,
+        beat_secs: BEAT_SECS,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Found {
+    contest_id: i32,
+}
+
+#[derive(Debug, Deserialize)]
+struct Count {
+    n: i64,
+}
+
+/// Why an enrolment is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnrolRefused {
+    /// No such code, or it expired or was revoked.
+    Code,
+    /// The hostname is empty, too long or has other characters.
+    Hostname,
+    /// The contest has [`AGENTS_MAX`] machines.
+    Full,
+}
+
+/// An enrolled machine: its contest and its secret, shown to it once.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Enrolled {
+    pub contest_id: i32,
+    pub secret: String,
+}
+
+/// Enrols the machine `hostname` with enrolment code `code`. A machine that
+/// enrols again (reinstalled, say) gets a new secret and keeps its team.
+pub fn enrol(
+    host: &Host,
+    code: &str,
+    hostname: &str,
+) -> Result<Result<Enrolled, EnrolRefused>, SdkError> {
+    if !valid_hostname(hostname) {
+        return Ok(Err(EnrolRefused::Hostname));
+    }
+    if code.is_empty() {
+        return Ok(Err(EnrolRefused::Code));
+    }
+    let found: Option<Found> = host.db.query_one_with_args(
+        "SELECT contest_id FROM studio_capture WHERE code = $1 AND code_expires_at > now()",
+        &[Value::from(code)],
+    )?;
+    let Some(Found { contest_id }) = found else {
+        return Ok(Err(EnrolRefused::Code));
+    };
+    let count: Option<Count> = host.db.query_one_with_args(
+        "SELECT count(*) AS n FROM studio_capture_agent WHERE contest_id = $1 AND hostname <> $2",
+        &[Value::from(contest_id), Value::from(hostname)],
+    )?;
+    if count.map_or(0, |c| c.n) >= AGENTS_MAX {
+        return Ok(Err(EnrolRefused::Full));
+    }
+    let secret = new_secret(host)?;
+    host.db.execute_with_args(
+        &format!(
+            "INSERT INTO studio_capture_agent (contest_id, hostname, secret_hash, enrolled_at) \
+             VALUES ($2, $3, {}, now()) \
+             ON CONFLICT (contest_id, hostname) DO UPDATE \
+               SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
+                   seen_at = NULL, report = NULL",
+            hash_of(1)
+        ),
+        &[
+            Value::from(secret.as_str()),
+            Value::from(contest_id),
+            Value::from(hostname),
+        ],
+    )?;
+    Ok(Ok(Enrolled { contest_id, secret }))
+}
+
+/// Records the beat of the agent holding `secret` and answers what it
+/// does next; none for a secret no machine holds.
+pub fn beat(
+    host: &Host,
+    secret: &str,
+    report: AgentReport,
+) -> Result<Option<AgentOrders>, SdkError> {
+    if secret.is_empty() {
+        return Ok(None);
+    }
+    let report = serde_json::to_value(report.trimmed())
+        .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
+    let recorded = host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb \
+             WHERE secret_hash = {}",
+            hash_of(1)
+        ),
+        &[Value::from(secret), Value::from(report.to_string())],
+    )?;
+    if recorded == 0 {
+        return Ok(None);
+    }
+    let row: Option<AgentRow> = host.db.query_one_with_args(
+        &format!(
+            "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
+                    a.stopped, c.paused, f.relay_url \
+             FROM studio_capture_agent a \
+             LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
+             LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
+             LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
+             LEFT JOIN studio_feed f ON f.contest_id = a.contest_id \
+             WHERE a.secret_hash = {}",
+            hash_of(1)
+        ),
+        &[Value::from(secret)],
+    )?;
+    Ok(row.map(orders))
+}
+
+/// Whether the agent holding `token` may publish `path` on the relay of
+/// contest `relay_contest`: its own team's path, while it captures.
+pub fn may_publish(
+    host: &Host,
+    relay_contest: i32,
+    token: &str,
+    path: &FeedPath<'_>,
+) -> Result<bool, SdkError> {
+    if token.is_empty() || path.contest_id != relay_contest {
+        return Ok(false);
+    }
+    let found: Option<Value> = host.db.query_one_with_args(
+        &format!(
+            "SELECT true AS ok FROM studio_capture_agent a \
+             LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
+             WHERE a.secret_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false)",
+            hash_of(1)
+        ),
+        &[
+            Value::from(token),
+            Value::from(path.contest_id),
+            Value::from(path.user_id),
+        ],
+    )?;
+    Ok(found.is_some())
+}
+
+/// A new enrolment code for contest `contest_id`, valid for
+/// [`CODE_HOURS`]; it replaces the one before.
+pub fn make_code(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkError> {
+    let code = new_secret(host)?;
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, changed_at, changed_by) \
+         VALUES ($1, $2, now() + make_interval(hours => $3::int), false, now(), $4) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET code = EXCLUDED.code, code_expires_at = EXCLUDED.code_expires_at, \
+               changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[
+            Value::from(contest_id),
+            Value::from(code),
+            Value::from(CODE_HOURS),
+            Value::from(by),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Revokes contest `contest_id`'s enrolment code. Machines enrolled with it
+/// keep their secrets.
+pub fn revoke_code(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "UPDATE studio_capture SET code = NULL, code_expires_at = NULL, \
+                changed_at = now(), changed_by = $2 \
+         WHERE contest_id = $1",
+        &[Value::from(contest_id), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Pauses capture on every machine of contest `contest_id`, or resumes it.
+pub fn set_paused(host: &Host, contest_id: i32, paused: bool, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET paused = EXCLUDED.paused, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(paused), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Why an assignment is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignRefused {
+    /// No such machine in the contest.
+    NoAgent,
+    /// No such team in the contest.
+    NoTeam,
+}
+
+/// What staff set on one machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Assignment {
+    /// The team it captures for; none to take its team away.
+    pub user_id: Option<i32>,
+    /// Whether it is stopped.
+    #[serde(default)]
+    pub stopped: bool,
+}
+
+fn team_exists(host: &Host, contest_id: i32, user_id: i32) -> Result<bool, SdkError> {
+    let found: Option<Value> = host.db.query_one_with_args(
+        "SELECT true AS ok FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
+         WHERE cu.contest_id = $1 AND cu.user_id = $2 AND u.deleted_at IS NULL",
+        &[Value::from(contest_id), Value::from(user_id)],
+    )?;
+    Ok(found.is_some())
+}
+
+/// Sets machine `agent_id`'s team and whether it is stopped. A team has one
+/// machine: one assigned the team already loses it, so a spare machine
+/// takes over a broken one in one step.
+pub fn assign(
+    host: &Host,
+    contest_id: i32,
+    agent_id: i64,
+    assignment: Assignment,
+) -> Result<Result<(), AssignRefused>, SdkError> {
+    if let Some(user_id) = assignment.user_id
+        && !team_exists(host, contest_id, user_id)?
+    {
+        return Ok(Err(AssignRefused::NoTeam));
+    }
+    if let Some(user_id) = assignment.user_id {
+        host.db.execute_with_args(
+            "UPDATE studio_capture_agent SET user_id = NULL \
+             WHERE contest_id = $1 AND user_id = $2 AND id <> $3",
+            &[
+                Value::from(contest_id),
+                Value::from(user_id),
+                Value::from(agent_id),
+            ],
+        )?;
+    }
+    let changed = host.db.execute_with_args(
+        "UPDATE studio_capture_agent SET user_id = $3, stopped = $4 \
+         WHERE contest_id = $1 AND id = $2",
+        &[
+            Value::from(contest_id),
+            Value::from(agent_id),
+            assignment.user_id.map_or(Value::Null, Value::from),
+            Value::from(assignment.stopped),
+        ],
+    )?;
+    Ok(if changed > 0 {
+        Ok(())
+    } else {
+        Err(AssignRefused::NoAgent)
+    })
+}
+
+/// Forgets machine `agent_id`: its secret stops working at once. It can
+/// enrol again with a current code.
+pub fn forget(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkError> {
+    let removed = host.db.execute_with_args(
+        "DELETE FROM studio_capture_agent WHERE contest_id = $1 AND id = $2",
+        &[Value::from(contest_id), Value::from(agent_id)],
+    )?;
+    Ok(removed > 0)
+}
+
+/// One line of a seat map: a machine and the team that sits at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat<'a> {
+    pub hostname: &'a str,
+    pub username: &'a str,
+}
+
+/// The seats of a seat map, `hostname,username` a line. A header line, a
+/// blank line or one without both fields is skipped; so is a line whose
+/// hostname is not one a machine could enrol with.
+pub fn seats(text: &str) -> Vec<Seat<'_>> {
+    text.lines()
+        .filter_map(|line| {
+            let (hostname, username) = line.split_once([',', '\t', ';'])?;
+            let (hostname, username) = (hostname.trim(), username.trim());
+            let username = username.split([',', '\t', ';']).next()?.trim();
+            (valid_hostname(hostname)
+                && !username.is_empty()
+                && !hostname.eq_ignore_ascii_case("hostname"))
+            .then_some(Seat { hostname, username })
+        })
+        .collect()
+}
+
+/// What a seat map did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SeatsApplied {
+    pub assigned: usize,
+    /// Machines the map names that have not enrolled.
+    pub unknown_hosts: Vec<String>,
+    /// Usernames the map names that are no team of the contest.
+    pub unknown_teams: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Id {
+    id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+struct UserId {
+    user_id: i32,
+}
+
+/// Assigns each machine of a seat map its team.
+pub fn apply_seats(host: &Host, contest_id: i32, text: &str) -> Result<SeatsApplied, SdkError> {
+    let mut applied = SeatsApplied::default();
+    for seat in seats(text).into_iter().take(SEATS_MAX) {
+        let agent: Option<Id> = host.db.query_one_with_args(
+            "SELECT id FROM studio_capture_agent WHERE contest_id = $1 AND lower(hostname) = lower($2)",
+            &[Value::from(contest_id), Value::from(seat.hostname)],
+        )?;
+        let team: Option<UserId> = host.db.query_one_with_args(
+            "SELECT cu.user_id FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
+             WHERE cu.contest_id = $1 AND lower(u.username) = lower($2) AND u.deleted_at IS NULL",
+            &[Value::from(contest_id), Value::from(seat.username)],
+        )?;
+        match (agent, team) {
+            (Some(agent), Some(team)) => {
+                let assignment = Assignment {
+                    user_id: Some(team.user_id),
+                    stopped: false,
+                };
+                if assign(host, contest_id, agent.id, assignment)?.is_ok() {
+                    applied.assigned += 1;
+                }
+            }
+            (agent, team) => {
+                if agent.is_none() {
+                    applied.unknown_hosts.push(seat.hostname.to_owned());
+                }
+                if team.is_none() {
+                    applied.unknown_teams.push(seat.username.to_owned());
+                }
+            }
+        }
+    }
+    Ok(applied)
+}
+
+/// A machine as the setup page lists it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentView {
+    pub id: i64,
+    pub hostname: String,
+    pub user_id: Option<i32>,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub room: Option<String>,
+    pub seat: Option<String>,
+    pub stopped: bool,
+    /// Seconds since it last beat; none before its first beat.
+    pub seen_secs_ago: Option<f64>,
+    pub report: Option<AgentReport>,
+}
+
+/// A team a machine can be assigned.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeamChoice {
+    pub user_id: i32,
+    pub username: String,
+    pub display_name: String,
+    pub room: Option<String>,
+    pub seat: Option<String>,
+}
+
+/// Capture for one contest, as the setup page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CaptureView {
+    /// The enrolment code; none when there is none or it expired.
+    pub code: Option<String>,
+    pub code_expires_in_secs: Option<f64>,
+    pub paused: bool,
+    /// Every machine: unassigned first, then by hostname.
+    pub agents: Vec<AgentView>,
+    /// Every team, by room, seat and username.
+    pub teams: Vec<TeamChoice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaptureRow {
+    code: Option<String>,
+    expires_in_secs: Option<f64>,
+    paused: bool,
+}
+
+/// Contest `contest_id`'s capture: its code, its switch and every machine.
+pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
+    let row: Option<CaptureRow> = host.db.query_one_with_args(
+        "SELECT CASE WHEN code_expires_at > now() THEN code END AS code, \
+                CASE WHEN code_expires_at > now() \
+                  THEN extract(epoch FROM code_expires_at - now())::float8 END AS expires_in_secs, \
+                paused \
+         FROM studio_capture WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    let agents: Vec<AgentView> = host.db.query_with_args(
+        "SELECT a.id, a.hostname, a.user_id, u.username, u.display_name, cu.room, cu.seat, \
+                a.stopped, extract(epoch FROM now() - a.seen_at)::float8 AS seen_secs_ago, a.report \
+         FROM studio_capture_agent a \
+         LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
+         LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
+         WHERE a.contest_id = $1 \
+         ORDER BY (a.user_id IS NOT NULL), lower(a.hostname)",
+        &[Value::from(contest_id)],
+    )?;
+    let teams: Vec<TeamChoice> = host.db.query_with_args(
+        "SELECT cu.user_id, u.username, u.display_name, cu.room, cu.seat \
+         FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
+         WHERE cu.contest_id = $1 AND u.deleted_at IS NULL \
+         ORDER BY cu.room NULLS LAST, cu.seat NULLS LAST, u.username",
+        &[Value::from(contest_id)],
+    )?;
+    let (code, code_expires_in_secs, paused) = match row {
+        Some(row) => (row.code, row.expires_in_secs, row.paused),
+        None => (None, None, false),
+    };
+    Ok(CaptureView {
+        code,
+        code_expires_in_secs,
+        paused,
+        agents,
+        teams,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hostname_is_letters_digits_dots_dashes_and_underscores() {
+        assert!(valid_hostname("lab-a-01.local"));
+        assert!(valid_hostname("PC_17"));
+        assert!(!valid_hostname(""));
+        assert!(!valid_hostname("lab a"));
+        assert!(!valid_hostname("lab/a"));
+        assert!(!valid_hostname(&"a".repeat(65)));
+    }
+
+    fn row(
+        user: Option<i32>,
+        stopped: bool,
+        paused: Option<bool>,
+        relay: Option<&str>,
+    ) -> AgentRow {
+        AgentRow {
+            contest_id: 7,
+            hostname: "lab-01".into(),
+            user_id: user,
+            username: user.map(|id| format!("team{id}")),
+            display_name: user.map(|_| "Team".into()),
+            stopped,
+            paused,
+            relay_url: relay.map(String::from),
+        }
+    }
+
+    #[test]
+    fn an_agent_captures_only_assigned_unstopped_unpaused_with_a_relay() {
+        let relay = Some("http://10.0.0.5:8889");
+        let capturing = orders(row(Some(3), false, None, relay));
+        assert_eq!(capturing.idle, None);
+        assert_eq!(capturing.cam_path.as_deref(), Some("c7/u3/cam"));
+        assert_eq!(capturing.screen_path.as_deref(), Some("c7/u3/screen"));
+        assert_eq!(capturing.relay_url.as_deref(), relay);
+        assert_eq!(capturing.webcam, WEBCAM);
+        assert_eq!(capturing.screen, SCREEN);
+
+        for (row, idle) in [
+            (row(None, false, None, relay), Idle::Unassigned),
+            (row(Some(3), true, None, relay), Idle::Stopped),
+            (row(Some(3), false, Some(true), relay), Idle::Paused),
+            (row(Some(3), false, Some(false), None), Idle::NoRelay),
+        ] {
+            let orders = orders(row);
+            assert_eq!(orders.idle, Some(idle));
+            // An idle agent is told no path and no relay, so it stops.
+            assert_eq!((orders.cam_path, orders.screen_path), (None, None));
+            assert_eq!(orders.relay_url, None);
+        }
+    }
+
+    #[test]
+    fn a_report_is_cut_to_what_is_kept() {
+        let report = AgentReport {
+            cameras: (0..20).map(|n| format!("{}{n}", "c".repeat(200))).collect(),
+            last_error: Some(format!("  {}  ", "e".repeat(500))),
+            version: "v".repeat(100),
+            ..AgentReport::default()
+        }
+        .trimmed();
+        assert_eq!(report.cameras.len(), CAMERAS_MAX);
+        assert!(report.cameras.iter().all(|c| c.chars().count() == NAME_MAX));
+        assert_eq!(report.last_error.unwrap().chars().count(), ERROR_MAX);
+        assert_eq!(report.version.len(), VERSION_MAX);
+        let blank = AgentReport {
+            last_error: Some("   ".into()),
+            ..AgentReport::default()
+        };
+        assert_eq!(blank.trimmed().last_error, None);
+    }
+
+    #[test]
+    fn a_seat_map_is_hostname_then_username_a_line() {
+        let text = "hostname,username\n\
+                    lab-01,team001\n\
+                    \n\
+                    lab-02 ; team002\n\
+                    lab-03\tteam003\textra\n\
+                    lab 04,team004\n\
+                    lab-05,\n";
+        assert_eq!(
+            seats(text),
+            [
+                Seat {
+                    hostname: "lab-01",
+                    username: "team001"
+                },
+                Seat {
+                    hostname: "lab-02",
+                    username: "team002"
+                },
+                Seat {
+                    hostname: "lab-03",
+                    username: "team003"
+                },
+            ]
+        );
+    }
+}

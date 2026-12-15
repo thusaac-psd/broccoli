@@ -102,6 +102,42 @@ const STATEMENTS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS studio_feed_token_expiry
         ON studio_feed_token (expires_at)
     "#,
+    // Capture (`capture`): each contest's enrolment code and its switch for
+    // every machine at once.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_capture (
+        contest_id      INTEGER PRIMARY KEY,
+        code            TEXT,
+        code_expires_at TIMESTAMPTZ,
+        paused          BOOLEAN     NOT NULL,
+        changed_at      TIMESTAMPTZ NOT NULL,
+        changed_by      TEXT        NOT NULL
+    )
+    "#,
+    r#"
+    CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_code
+        ON studio_capture (code) WHERE code IS NOT NULL
+    "#,
+    // The enrolled machines: each its secret (by hash), which is also its
+    // capture token, the team staff assigned and what it last reported.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_capture_agent (
+        id          BIGSERIAL PRIMARY KEY,
+        contest_id  INTEGER     NOT NULL,
+        hostname    TEXT        NOT NULL,
+        secret_hash TEXT        NOT NULL,
+        user_id     INTEGER,
+        stopped     BOOLEAN     NOT NULL DEFAULT false,
+        enrolled_at TIMESTAMPTZ NOT NULL,
+        seen_at     TIMESTAMPTZ,
+        report      JSONB,
+        UNIQUE (contest_id, hostname)
+    )
+    "#,
+    r#"
+    CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_agent_secret
+        ON studio_capture_agent (secret_hash)
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

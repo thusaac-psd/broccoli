@@ -38,6 +38,20 @@ broccoli_server_sdk::refusal_codes! {
         /// A relay reported with a secret that is no longer the contest's:
         /// another relay took over.
         RelayReplaced = "RELAY_REPLACED",
+        /// A machine enrolled with no code, or one that expired or was
+        /// revoked.
+        EnrolCodeInvalid = "ENROL_CODE_INVALID",
+        /// A machine enrolled with a hostname a machine cannot have.
+        InvalidHostname = "INVALID_HOSTNAME",
+        /// The contest has as many machines as it enrols.
+        TooManyMachines = "TOO_MANY_MACHINES",
+        /// A capture agent beat with a secret no machine holds: it was
+        /// forgotten, or enrolled again elsewhere.
+        AgentUnknown = "AGENT_UNKNOWN",
+        /// No such machine in the contest.
+        NoSuchMachine = "NO_SUCH_MACHINE",
+        /// A machine was assigned a team that is not in the contest.
+        NoSuchTeam = "NO_SUCH_TEAM",
     }
 }
 

@@ -4,6 +4,7 @@
 import type { MockRoute } from '../../../../packages/web/e2e/api';
 import {
   board,
+  CAPTURE,
   ceremony,
   FEED,
   FEED_TOKEN,
@@ -19,6 +20,17 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
   ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
+  [
+    'GET',
+    at(CAPTURE),
+    () => ({
+      code: null,
+      code_expires_in_secs: null,
+      paused: false,
+      agents: [],
+      teams: [],
+    }),
+  ],
   [
     'GET',
     at(RELAY),

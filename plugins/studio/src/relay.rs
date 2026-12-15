@@ -18,7 +18,7 @@ pub const READ_TOKEN_SECS: i64 = 600;
 const NEW_SECRET_SQL: &str = "replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')";
 
 /// The SQL hash of a secret held in parameter `$n`.
-fn hash_of(n: usize) -> String {
+pub(crate) fn hash_of(n: usize) -> String {
     format!("encode(sha256(convert_to(${n}, 'UTF8')), 'hex')")
 }
 
@@ -29,7 +29,7 @@ struct Issued {
 
 /// A new random secret. Read apart from the write that keeps its hash,
 /// since the host runs a query as a `SELECT` and a write cannot answer one.
-fn new_secret(host: &Host) -> Result<String, SdkError> {
+pub(crate) fn new_secret(host: &Host) -> Result<String, SdkError> {
     let issued: Option<Issued> = host
         .db
         .query_one(&format!("SELECT {NEW_SECRET_SQL} AS token"))?;
@@ -474,12 +474,14 @@ pub fn feed_path(path: &str) -> Option<FeedPath<'_>> {
     })
 }
 
-/// Whether the relay holding `secret` may let `request` through. Only a
-/// read of one of the relay's own contest's team feeds, with a feed token
-/// of that contest still in its time, passes; a publish, a playback and
-/// every other action are refused until a token kind exists for them.
+/// Whether the relay holding `secret` may let `request` through, for the
+/// relay's own contest's team feeds only: a read with a feed token of that
+/// contest still in its time, or a publish by the capture agent assigned
+/// the path's team (`capture::may_publish`). A feed token never publishes
+/// and a capture token never reads; a playback and every other action are
+/// refused.
 pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, SdkError> {
-    if request.action != "read" {
+    if request.action != "read" && request.action != "publish" {
         return Ok(false);
     }
     let Some(path) = feed_path(&request.path) else {
@@ -493,6 +495,20 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
     };
     if token.is_empty() || secret.is_empty() {
         return Ok(false);
+    }
+    if request.action == "publish" {
+        // Only a capture agent publishes, and only its own team's paths.
+        let relay: Option<RelayContest> = host.db.query_one_with_args(
+            &format!(
+                "SELECT contest_id FROM studio_feed WHERE relay_secret_hash = {}",
+                hash_of(1)
+            ),
+            &[Value::from(secret)],
+        )?;
+        return match relay {
+            Some(relay) => crate::capture::may_publish(host, relay.contest_id, token, &path),
+            None => Ok(false),
+        };
     }
     let found: Option<Value> = host.db.query_one_with_args(
         &format!(
@@ -510,6 +526,11 @@ pub fn allows(host: &Host, secret: &str, request: &AuthRequest) -> Result<bool, 
         ],
     )?;
     Ok(found.is_some())
+}
+
+#[derive(Deserialize)]
+struct RelayContest {
+    contest_id: i32,
 }
 
 /// Where the relay asks its sign-in check, under the server's address. The

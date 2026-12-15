@@ -22,11 +22,10 @@ import {
   TabsList,
   TabsTrigger,
   Timestamp,
-  toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 
@@ -45,6 +44,7 @@ import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { Address } from './Address.tsx';
 import {
   CHECK_SOURCE,
   consoleAddress,
@@ -67,6 +67,7 @@ import {
 } from './preflight.ts';
 import { Qr } from './Qr.tsx';
 import { TeamFeeds, useRelayStatus } from './TeamFeeds.tsx';
+import { TeamMachines } from './TeamMachines.tsx';
 
 const KEYS_POLL_MS = 10_000;
 const SOURCES_POLL_MS = 3_000;
@@ -175,6 +176,9 @@ function Setup({ contestId }: { contestId: number }) {
               <TabsTrigger value="feeds">
                 {t('studio.setup.feeds.title')}
               </TabsTrigger>
+              <TabsTrigger value="machines">
+                {t('studio.setup.machines.title')}
+              </TabsTrigger>
             </TabsList>
             <TabsContent value="keys">
               <section
@@ -203,6 +207,9 @@ function Setup({ contestId }: { contestId: number }) {
                   />
                 }
               />
+            </TabsContent>
+            <TabsContent value="machines">
+              <TeamMachines contestId={contestId} />
             </TabsContent>
           </Tabs>
         </div>
@@ -495,47 +502,6 @@ function LoopbackWarning({ origin }: { origin: string }) {
     >
       {t('studio.setup.loopback')}
     </p>
-  );
-}
-
-function Address({ label, value }: { label: string; value: string }) {
-  const { t } = useTranslation();
-  const id = useId();
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    // A venue server on plain http has no clipboard API: the field selects
-    // its text, ready to copy by hand.
-    const field = document.getElementById(id) as HTMLInputElement | null;
-    field?.select();
-    navigator.clipboard?.writeText(value).then(
-      () => setCopied(true),
-      () => toast.info(t('studio.setup.copyByHand')),
-    );
-  };
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <Label htmlFor={id} className="text-xs">
-        {label}
-      </Label>
-      <div className="flex gap-1.5">
-        <Input
-          id={id}
-          readOnly
-          value={value}
-          className="font-mono text-xs"
-          onFocus={(event) => event.target.select()}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          aria-label={t('studio.setup.copy', { what: label })}
-          onClick={copy}
-        >
-          {copied ? <Check /> : <Copy />}
-        </Button>
-      </div>
-    </div>
   );
 }
 
