@@ -5,7 +5,7 @@ use broccoli_server_sdk::error::SdkError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::show::{Move, Shot, Show};
+use crate::show::{self, Auto, Move, Note, Shot, Show};
 
 /// A show as read, with when and by whom it last changed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,8 +25,12 @@ struct Row {
     previous: Option<Shot>,
     held: bool,
     pinned_run: Option<i64>,
+    auto: Option<Auto>,
+    on_air_at_ms: Option<i64>,
+    manual_at_ms: Option<i64>,
     changed_at_ms: i64,
     changed_by: String,
+    now_ms: i64,
 }
 
 impl From<Row> for Stored {
@@ -39,6 +43,9 @@ impl From<Row> for Stored {
                 previous: row.previous,
                 held: row.held,
                 pinned_run: row.pinned_run,
+                auto: row.auto.unwrap_or_default(),
+                on_air_at_ms: row.on_air_at_ms,
+                manual_at_ms: row.manual_at_ms,
             },
             changed_at_ms: Some(row.changed_at_ms),
             changed_by: Some(row.changed_by),
@@ -46,20 +53,31 @@ impl From<Row> for Stored {
     }
 }
 
-const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, \
-     (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by";
+const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, auto, \
+     on_air_at_ms, manual_at_ms, \
+     (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by, \
+     (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms";
 
-/// `contest_id`'s show; the blank one while nothing was ever moved.
+/// `contest_id`'s show as it stands now, auto-cut off once its console
+/// went unheard; the blank one while nothing was ever moved.
 pub fn read(host: &Host, contest_id: i32) -> Result<Stored, SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
         &[Value::from(contest_id)],
     )?;
-    Ok(row.map(Stored::from).unwrap_or_else(|| Stored {
+    Ok(row.map(settled).unwrap_or_else(|| Stored {
         show: Show::default(),
         changed_at_ms: None,
         changed_by: None,
     }))
+}
+
+/// `row`'s show as it stands at the time it was read.
+fn settled(row: Row) -> Stored {
+    let now_ms = row.now_ms;
+    let mut stored = Stored::from(row);
+    stored.show = show::settle(&stored.show, now_ms).0;
+    stored
 }
 
 /// Who makes a move.
@@ -77,7 +95,7 @@ pub fn make_move<R>(
     contest_id: i32,
     mv: &Move,
     by: Mover<'_>,
-    decide: impl FnOnce(&Show) -> Result<Show, R>,
+    decide: impl FnOnce(&Show, i64) -> Result<Show, R>,
 ) -> Result<Result<Stored, R>, SdkError> {
     let txn = host.db.begin()?;
     let blank = serde_json::to_value(Shot::blank()).unwrap_or(Value::Null);
@@ -92,8 +110,25 @@ pub fn make_move<R>(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1 FOR UPDATE"),
         &[Value::from(contest_id)],
     )?;
-    let current = row.map(|r| Stored::from(r).show).unwrap_or_default();
-    let next = match decide(&current) {
+    let Some(row) = row else {
+        return Err(SdkError::Other("The show's row is missing".into()));
+    };
+    let now_ms = row.now_ms;
+    let (current, lapsed) = show::settle(&Stored::from(row).show, now_ms);
+    if lapsed {
+        // The console went away before this move: the log says so before
+        // the move, which writes auto-cut off with it.
+        insert_log(
+            &txn,
+            contest_id,
+            &current,
+            "auto-lapsed",
+            None,
+            current.auto.last.as_ref(),
+            (None, ""),
+        )?;
+    }
+    let next = match decide(&current, now_ms) {
         Ok(next) => next,
         Err(refused) => {
             txn.rollback()?;
@@ -105,7 +140,8 @@ pub fn make_move<R>(
     txn.execute_with_args(
         "UPDATE studio_show SET version = $2, program = $3::jsonb, preview = $4::jsonb, \
            previous = $5::jsonb, held = $6, changed_at = now(), changed_by = $7, \
-           pinned_run = $8::bigint \
+           pinned_run = $8::bigint, auto = $9::jsonb, on_air_at_ms = $10::bigint, \
+           manual_at_ms = $11::bigint \
          WHERE contest_id = $1",
         &[
             Value::from(contest_id),
@@ -116,6 +152,9 @@ pub fn make_move<R>(
             Value::from(next.held),
             Value::from(by.name),
             next.pinned_run.map_or(Value::Null, Value::from),
+            serde_json::to_value(&next.auto).unwrap_or(Value::Null),
+            next.on_air_at_ms.map_or(Value::Null, Value::from),
+            next.manual_at_ms.map_or(Value::Null, Value::from),
         ],
     )?;
     let updated: Option<Row> = txn.query_one_with_args(
@@ -124,24 +163,35 @@ pub fn make_move<R>(
     )?;
     let logged = match mv {
         Move::Preview(_) => Some(json(&next.preview)),
-        Move::Take | Move::Undo => Some(json(&next.program)),
-        Move::Hold(_) => None,
-        Move::Pin(_) => None,
+        Move::Take | Move::Undo | Move::AutoCut { .. } | Move::AutoReturn { .. } => {
+            Some(json(&next.program))
+        }
         Move::UpdateSlate { .. } => Some(json(&next.program)),
+        Move::Hold(_) | Move::Pin(_) | Move::AutoOn { .. } | Move::AutoOff | Move::AutoPause(_) => {
+            None
+        }
     };
-    txn.execute_with_args(
-        "INSERT INTO studio_show_log \
-           (contest_id, version, action, shot, held, at, by_user, by_name) \
-         VALUES ($1, $2, $3, $4::jsonb, $5, now(), $6, $7)",
-        &[
-            Value::from(contest_id),
-            Value::from(next.version),
-            Value::from(mv.action()),
-            logged.unwrap_or(Value::Null),
-            Value::from(next.held),
-            by.user_id.map_or(Value::Null, Value::from),
-            Value::from(by.name),
-        ],
+    // Auto-cut's own moves say why; a move that turned it off says that.
+    let note = match mv {
+        Move::AutoCut { .. } | Move::AutoReturn { .. } => next.auto.last.as_ref(),
+        _ if current.auto.driver.is_some() && next.auto.driver.is_none() => next.auto.last.as_ref(),
+        _ => None,
+    };
+    let auto_name;
+    let by_name = if matches!(mv, Move::AutoCut { .. } | Move::AutoReturn { .. }) {
+        auto_name = format!("auto:{}", by.name);
+        auto_name.as_str()
+    } else {
+        by.name
+    };
+    insert_log(
+        &txn,
+        contest_id,
+        &next,
+        mv.action(),
+        logged,
+        note,
+        (by.user_id, by_name),
     )?;
     txn.commit()?;
     Ok(Ok(updated.map(Stored::from).unwrap_or(Stored {
@@ -149,6 +199,83 @@ pub fn make_move<R>(
         changed_at_ms: None,
         changed_by: Some(by.name.to_owned()),
     })))
+}
+
+/// Tells `contest_id`'s show that `console`, driving auto-cut, is still
+/// there. False when it does not drive auto-cut, or went unheard so long
+/// that auto-cut stopped. A beat is no move: the version stays, so it never
+/// races a director's move.
+pub fn beat(host: &Host, contest_id: i32, console: &str) -> Result<bool, SdkError> {
+    let txn = host.db.begin()?;
+    let row: Option<Row> = txn.query_one_with_args(
+        &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1 FOR UPDATE"),
+        &[Value::from(contest_id)],
+    )?;
+    let Some(row) = row else {
+        txn.rollback()?;
+        return Ok(false);
+    };
+    let now_ms = row.now_ms;
+    let (mut current, lapsed) = show::settle(&Stored::from(row).show, now_ms);
+    let driving = match current.auto.driver.as_mut() {
+        Some(driver) if driver.console == console => {
+            driver.beat_at_ms = now_ms;
+            true
+        }
+        _ => false,
+    };
+    if lapsed {
+        insert_log(
+            &txn,
+            contest_id,
+            &current,
+            "auto-lapsed",
+            None,
+            current.auto.last.as_ref(),
+            (None, ""),
+        )?;
+    }
+    if lapsed || driving {
+        txn.execute_with_args(
+            "UPDATE studio_show SET auto = $2::jsonb WHERE contest_id = $1",
+            &[
+                Value::from(contest_id),
+                serde_json::to_value(&current.auto).unwrap_or(Value::Null),
+            ],
+        )?;
+    }
+    txn.commit()?;
+    Ok(driving)
+}
+
+/// Logs `action` on `show`, as it stands after the move.
+fn insert_log(
+    txn: &broccoli_server_sdk::Transaction,
+    contest_id: i32,
+    show: &Show,
+    action: &str,
+    shot: Option<Value>,
+    note: Option<&Note>,
+    (by_user, by_name): (Option<i32>, &str),
+) -> Result<(), SdkError> {
+    txn.execute_with_args(
+        "INSERT INTO studio_show_log \
+           (contest_id, version, action, shot, held, at, by_user, by_name, note) \
+         VALUES ($1, $2, $3, $4::jsonb, $5, now(), $6::integer, $7, $8::jsonb)",
+        &[
+            Value::from(contest_id),
+            Value::from(show.version),
+            Value::from(action),
+            shot.unwrap_or(Value::Null),
+            Value::from(show.held),
+            by_user.map_or(Value::Null, Value::from),
+            Value::from(by_name),
+            note.map_or(Value::Null, |n| {
+                serde_json::to_value(n).unwrap_or(Value::Null)
+            }),
+        ],
+    )?;
+    Ok(())
 }
 
 /// One logged move.
@@ -162,13 +289,15 @@ pub struct LogEntry {
     /// Epoch milliseconds.
     pub at_ms: i64,
     pub by: String,
+    /// Auto-cut's reason for its move, or why it stopped.
+    pub note: Option<Note>,
 }
 
 /// The `limit` latest moves on `contest_id`'s show, newest first.
 pub fn log(host: &Host, contest_id: i32, limit: i64) -> Result<Vec<LogEntry>, SdkError> {
     host.db.query_with_args(
         "SELECT id, version, action, shot, held, \
-                (extract(epoch FROM at) * 1000)::bigint AS at_ms, by_name AS by \
+                (extract(epoch FROM at) * 1000)::bigint AS at_ms, by_name AS by, note \
          FROM studio_show_log WHERE contest_id = $1 ORDER BY id DESC LIMIT $2",
         &[Value::from(contest_id), Value::from(limit)],
     )

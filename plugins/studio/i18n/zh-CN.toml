@@ -32,6 +32,8 @@
 'studio.apiError.SLATE_NOT_ON_AIR' = '该图文页不在播出中。'
 'studio.apiError.INVALID_KIT' = '标志与配色无法保存：{reason}'
 'studio.apiError.KIT_CHANGED' = '有人刚保存过标志与配色。请重新加载后再修改。'
+'studio.apiError.AUTO_NOT_DRIVER' = '自动切换已关闭，或正由另一台导播台控制。'
+'studio.apiError.AUTO_WAITS' = '自动切换正在等待，当前画面暂时保留。'
 'studio.apiError.NOTE_TOO_LONG' = '题目思路或备注不能超过 {max} 个字符。'
 'studio.screen.program' = '直播叠加画面'
 'studio.mc.title' = '主持人提词'

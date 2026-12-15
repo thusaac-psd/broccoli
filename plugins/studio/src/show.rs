@@ -60,6 +60,161 @@ impl Shot {
     }
 }
 
+/// The quiet auto-cut keeps after any move the director makes by hand.
+pub const MANUAL_QUIET_MS: i64 = 20_000;
+/// The least a shot stays on air before auto-cut moves on from it.
+pub const MIN_SHOT_MS: i64 = 15_000;
+/// How long auto-cut leaves a team before it cuts to that team again.
+pub const REPEAT_MS: i64 = 60_000;
+/// The longest auto-cut keeps its own shot on air before it goes back to
+/// the shot it cut away from. The driving console times it; the server
+/// holds it to `MIN_SHOT_MS`.
+pub const DWELL_MS: i64 = 40_000;
+/// How long the driving console may go unheard before auto-cut stops.
+pub const LAPSE_MS: i64 = 15_000;
+/// The scenes auto-cut may cut away from, besides its own shot: never a
+/// slate, a break, the desk, the ceremony or anything else the director
+/// put up on purpose.
+pub const AUTO_FROM: &[&str] = &["board", "team"];
+/// The longest console id and text in a reason.
+pub const CONSOLE_MAX: usize = 64;
+pub const WHY_TEXT_MAX: usize = 120;
+
+/// What made auto-cut cut: one of the console's suggested moments, named in
+/// words the public board already shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WhyKind {
+    FirstSolve,
+    NewLeader,
+    FreezeSoon,
+    AboutToPass,
+    ManyTries,
+    /// A team's run is being judged.
+    Judging,
+    /// A team submitted while results are hidden: no verdict is named.
+    Submitted,
+}
+
+/// Why auto-cut took a shot, as the console and the log tell it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Why {
+    pub kind: WhyKind,
+    /// The team's user id, which the repeat rule keys on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// about-to-pass: the team it passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tries: Option<u32>,
+    /// freeze-soon: whole minutes to the freeze.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<u32>,
+}
+
+impl Why {
+    fn checked(self) -> Result<Self, (Refusal, String)> {
+        let long = [&self.name, &self.problem, &self.passes]
+            .into_iter()
+            .flatten()
+            .any(|text| text.chars().count() > WHY_TEXT_MAX);
+        if long {
+            return Err((
+                Refusal::InvalidRequestBody,
+                format!("A reason's names are at most {WHY_TEXT_MAX} characters"),
+            ));
+        }
+        Ok(self)
+    }
+}
+
+/// The console that drives auto-cut: the one that turned it on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Driver {
+    /// The console's own id, made when it opened.
+    pub console: String,
+    /// Who turned it on.
+    pub by: String,
+    /// When the console last said it is still there, epoch milliseconds.
+    pub beat_at_ms: i64,
+}
+
+/// A team auto-cut cut to, and when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Recent {
+    pub team: i64,
+    pub at_ms: i64,
+}
+
+/// Why auto-cut stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OffReason {
+    /// Someone turned it off.
+    TurnedOff,
+    /// The director took a shot by hand.
+    Take,
+    /// The director undid by hand.
+    Undo,
+    /// The driving console went unheard for `LAPSE_MS`.
+    Lapsed,
+}
+
+/// The last thing auto-cut did, which every console shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Note {
+    Cut {
+        why: Why,
+        at_ms: i64,
+    },
+    /// It went back to the shot it cut away from.
+    Return {
+        at_ms: i64,
+    },
+    Off {
+        reason: OffReason,
+        by: String,
+        at_ms: i64,
+    },
+}
+
+/// Auto-cut: off while it has no driver.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Auto {
+    pub driver: Option<Driver>,
+    /// The director keeps the shot on air: no cut and no return.
+    #[serde(default)]
+    pub paused: bool,
+    /// The shot auto-cut first cut away from, which it goes back to.
+    pub returns_to: Option<Shot>,
+    /// The shot auto-cut put on air, while it is still on air.
+    pub own: Option<Shot>,
+    /// Teams it cut to in the last `REPEAT_MS`.
+    #[serde(default)]
+    pub recent: Vec<Recent>,
+    pub last: Option<Note>,
+}
+
+impl Auto {
+    /// Auto-cut turned off for `reason`, keeping only that note.
+    fn off(reason: OffReason, by: &str, at_ms: i64) -> Self {
+        Self {
+            last: Some(Note::Off {
+                reason,
+                by: by.to_owned(),
+                at_ms,
+            }),
+            ..Self::default()
+        }
+    }
+}
+
 /// A contest's show, as stored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Show {
@@ -76,6 +231,15 @@ pub struct Show {
     /// The run the director keeps on the ticker, by its id, whatever the
     /// ticker's rules for how long a run stays.
     pub pinned_run: Option<i64>,
+    /// Auto-cut, on or off, and what it did last.
+    #[serde(default)]
+    pub auto: Auto,
+    /// When program last changed, epoch milliseconds.
+    #[serde(default)]
+    pub on_air_at_ms: Option<i64>,
+    /// When the director last moved by hand, epoch milliseconds.
+    #[serde(default)]
+    pub manual_at_ms: Option<i64>,
 }
 
 impl Default for Show {
@@ -87,6 +251,9 @@ impl Default for Show {
             previous: None,
             held: false,
             pinned_run: None,
+            auto: Auto::default(),
+            on_air_at_ms: None,
+            manual_at_ms: None,
         }
     }
 }
@@ -107,6 +274,23 @@ pub enum Move {
     /// Move slate `slate`, on air or in preview, to `version`: its latest
     /// save. A slate on air keeps the version taken until this.
     UpdateSlate { slate: i64, version: i64 },
+    /// Turn auto-cut on, driven by `console`.
+    AutoOn { console: String },
+    /// Turn auto-cut off, from any console.
+    AutoOff,
+    /// Keep the shot on air, or let auto-cut go on.
+    AutoPause(bool),
+    /// The driving console cuts to `shot` for `why`. `screens` says whether
+    /// a team's screen may go on air now; when not, a team shot plays its
+    /// webcam.
+    AutoCut {
+        console: String,
+        shot: Shot,
+        why: Why,
+        screens: bool,
+    },
+    /// The driving console goes back to the shot auto-cut cut away from.
+    AutoReturn { console: String },
 }
 
 impl Move {
@@ -121,6 +305,12 @@ impl Move {
             Move::Pin(Some(_)) => "pin",
             Move::Pin(None) => "unpin",
             Move::UpdateSlate { .. } => "update-slate",
+            Move::AutoOn { .. } => "auto-on",
+            Move::AutoOff => "auto-off",
+            Move::AutoPause(true) => "auto-pause",
+            Move::AutoPause(false) => "auto-resume",
+            Move::AutoCut { .. } => "auto-cut",
+            Move::AutoReturn { .. } => "auto-return",
         }
     }
 }
@@ -134,8 +324,54 @@ pub fn shows_slate(shot: &Shot, id: i64) -> bool {
     shot.scene == SLATE && shot.params.get("slate").and_then(Value::as_i64) == Some(id)
 }
 
-/// `show` after `mv`, made on the show the console read at `expected`.
-pub fn apply(show: &Show, expected: i64, mv: Move) -> Result<Show, (Refusal, String)> {
+/// `show` as it stands at `now_ms`: auto-cut off once its driving console
+/// has gone unheard for `LAPSE_MS`, and whether that turned it off.
+pub fn settle(show: &Show, now_ms: i64) -> (Show, bool) {
+    match &show.auto.driver {
+        Some(driver) if now_ms - driver.beat_at_ms > LAPSE_MS => {
+            let mut next = show.clone();
+            next.auto = Auto::off(OffReason::Lapsed, &driver.by, driver.beat_at_ms + LAPSE_MS);
+            (next, true)
+        }
+        _ => (show.clone(), false),
+    }
+}
+
+/// Why auto-cut may not move now, if it may not.
+fn auto_waits(show: &Show, console: &str, now_ms: i64) -> Result<(), (Refusal, String)> {
+    let auto = &show.auto;
+    if auto.driver.as_ref().map(|d| d.console.as_str()) != Some(console) {
+        return Err((
+            Refusal::AutoNotDriver,
+            "Auto-cut is off, or another console drives it".into(),
+        ));
+    }
+    let wait = |why: &str| Err((Refusal::AutoWaits, why.to_owned()));
+    if auto.paused {
+        return wait("The director keeps this shot");
+    }
+    if show.held {
+        return wait("The show is held");
+    }
+    let since = |at: Option<i64>| at.map_or(i64::MAX, |at| now_ms - at);
+    if since(show.manual_at_ms) < MANUAL_QUIET_MS {
+        return wait("The director moved in the last 20 seconds");
+    }
+    if since(show.on_air_at_ms) < MIN_SHOT_MS {
+        return wait("The shot on air has run less than 15 seconds");
+    }
+    Ok(())
+}
+
+/// `show` after `mv` by `by`, made at `now_ms` on the show the console
+/// read at `expected`.
+pub fn apply(
+    show: &Show,
+    expected: i64,
+    mv: Move,
+    now_ms: i64,
+    by: &str,
+) -> Result<Show, (Refusal, String)> {
     if expected != show.version {
         return Err((
             Refusal::ShowChanged,
@@ -147,11 +383,25 @@ pub fn apply(show: &Show, expected: i64, mv: Move) -> Result<Show, (Refusal, Str
     }
     let mut next = show.clone();
     next.version += 1;
+    let by_hand = |next: &mut Show, reason: OffReason| {
+        next.manual_at_ms = Some(now_ms);
+        next.on_air_at_ms = Some(now_ms);
+        if next.auto.driver.is_some() {
+            next.auto = Auto::off(reason, by, now_ms);
+        } else {
+            next.auto.own = None;
+            next.auto.returns_to = None;
+        }
+    };
     match mv {
-        Move::Preview(shot) => next.preview = shot.checked()?,
+        Move::Preview(shot) => {
+            next.preview = shot.checked()?;
+            next.manual_at_ms = Some(now_ms);
+        }
         Move::Take => {
             next.previous = Some(show.program.clone());
             next.program = show.preview.clone();
+            by_hand(&mut next, OffReason::Take);
         }
         Move::Undo => {
             let Some(previous) = show.previous.clone() else {
@@ -162,8 +412,12 @@ pub fn apply(show: &Show, expected: i64, mv: Move) -> Result<Show, (Refusal, Str
             };
             next.previous = Some(show.program.clone());
             next.program = previous;
+            by_hand(&mut next, OffReason::Undo);
         }
-        Move::Hold(held) => next.held = held,
+        Move::Hold(held) => {
+            next.held = held;
+            next.manual_at_ms = Some(now_ms);
+        }
         Move::Pin(run) => next.pinned_run = run,
         Move::UpdateSlate { slate, version } => {
             if !shows_slate(&show.program, slate) {
@@ -174,6 +428,95 @@ pub fn apply(show: &Show, expected: i64, mv: Move) -> Result<Show, (Refusal, Str
                     shot.params.insert("version".into(), Value::from(version));
                 }
             }
+        }
+        Move::AutoOn { console } => {
+            if console.is_empty() || console.len() > CONSOLE_MAX {
+                return Err((
+                    Refusal::InvalidRequestBody,
+                    format!("A console id is 1 to {CONSOLE_MAX} bytes"),
+                ));
+            }
+            next.auto = Auto {
+                driver: Some(Driver {
+                    console,
+                    by: by.to_owned(),
+                    beat_at_ms: now_ms,
+                }),
+                ..Auto::default()
+            };
+        }
+        Move::AutoOff => next.auto = Auto::off(OffReason::TurnedOff, by, now_ms),
+        Move::AutoPause(paused) => {
+            if next.auto.driver.is_none() {
+                return Err((Refusal::AutoNotDriver, "Auto-cut is off".into()));
+            }
+            next.auto.paused = paused;
+        }
+        Move::AutoCut {
+            console,
+            mut shot,
+            why,
+            screens,
+        } => {
+            auto_waits(show, &console, now_ms)?;
+            let own = show.auto.own.as_ref() == Some(&show.program);
+            if !own && !AUTO_FROM.contains(&show.program.scene.as_str()) {
+                return Err((
+                    Refusal::AutoWaits,
+                    "The director put this shot on air: auto-cut leaves it".into(),
+                ));
+            }
+            let why = why.checked()?;
+            let recent: Vec<Recent> = show
+                .auto
+                .recent
+                .iter()
+                .filter(|r| now_ms - r.at_ms < REPEAT_MS)
+                .cloned()
+                .collect();
+            if let Some(team) = why.team
+                && recent.iter().any(|r| r.team == team)
+            {
+                return Err((
+                    Refusal::AutoWaits,
+                    "Auto-cut showed this team in the last minute".into(),
+                ));
+            }
+            if shot.scene == "team" && !screens {
+                shot.params.insert("view".into(), Value::from("cam"));
+            }
+            let shot = shot.checked()?;
+            next.previous = Some(show.program.clone());
+            next.program = shot.clone();
+            next.on_air_at_ms = Some(now_ms);
+            let auto = &mut next.auto;
+            if !own {
+                auto.returns_to = Some(show.program.clone());
+            }
+            auto.own = Some(shot);
+            auto.recent = recent;
+            if let Some(team) = why.team {
+                auto.recent.push(Recent {
+                    team,
+                    at_ms: now_ms,
+                });
+            }
+            auto.last = Some(Note::Cut { why, at_ms: now_ms });
+        }
+        Move::AutoReturn { console } => {
+            auto_waits(show, &console, now_ms)?;
+            let (Some(own), Some(back)) = (&show.auto.own, &show.auto.returns_to) else {
+                return Err((Refusal::AutoWaits, "Auto-cut has nothing on air".into()));
+            };
+            if own != &show.program {
+                return Err((Refusal::AutoWaits, "Auto-cut has nothing on air".into()));
+            }
+            next.previous = Some(show.program.clone());
+            next.program = back.clone();
+            next.on_air_at_ms = Some(now_ms);
+            next.auto.own = None;
+            next.auto.returns_to = None;
+            next.auto.last = Some(Note::Return { at_ms: now_ms });
         }
     }
     Ok(next)
@@ -194,39 +537,39 @@ mod tests {
     #[test]
     fn preview_then_take_puts_it_on_air_and_undo_puts_back_what_was() {
         let show = Show::default();
-        let show = apply(&show, 0, Move::Preview(shot("board"))).unwrap();
+        let show = apply(&show, 0, Move::Preview(shot("board")), 0, "").unwrap();
         assert_eq!((show.version, &show.program.scene), (1, &BLANK.to_string()));
-        let show = apply(&show, 1, Move::Take).unwrap();
+        let show = apply(&show, 1, Move::Take, 0, "").unwrap();
         assert_eq!(show.program, shot("board"));
         assert_eq!(show.previous, Some(Shot::blank()));
         // Preview stays loaded: taking it again is a no-op on air.
         assert_eq!(show.preview, shot("board"));
-        let show = apply(&show, 2, Move::Undo).unwrap();
+        let show = apply(&show, 2, Move::Undo, 0, "").unwrap();
         assert_eq!(show.program, Shot::blank());
         // Undo twice is redo.
-        let show = apply(&show, 3, Move::Undo).unwrap();
+        let show = apply(&show, 3, Move::Undo, 0, "").unwrap();
         assert_eq!(show.program, shot("board"));
         assert_eq!(show.version, 4);
     }
 
     #[test]
     fn a_move_on_an_old_version_is_refused() {
-        let show = apply(&Show::default(), 0, Move::Hold(true)).unwrap();
+        let show = apply(&Show::default(), 0, Move::Hold(true), 0, "").unwrap();
         assert!(show.held);
-        let (code, _) = apply(&show, 0, Move::Take).unwrap_err();
+        let (code, _) = apply(&show, 0, Move::Take, 0, "").unwrap_err();
         assert_eq!(code, Refusal::ShowChanged);
     }
 
     #[test]
     fn a_pin_keeps_one_run_until_it_is_let_go_or_replaced() {
-        let show = apply(&Show::default(), 0, Move::Pin(Some(41))).unwrap();
+        let show = apply(&Show::default(), 0, Move::Pin(Some(41)), 0, "").unwrap();
         assert_eq!(show.pinned_run, Some(41));
         // A take leaves the pin: it is the ticker's, not the shot's.
-        let show = apply(&show, 1, Move::Take).unwrap();
+        let show = apply(&show, 1, Move::Take, 0, "").unwrap();
         assert_eq!(show.pinned_run, Some(41));
-        let show = apply(&show, 2, Move::Pin(Some(42))).unwrap();
+        let show = apply(&show, 2, Move::Pin(Some(42)), 0, "").unwrap();
         assert_eq!(show.pinned_run, Some(42));
-        let show = apply(&show, 3, Move::Pin(None)).unwrap();
+        let show = apply(&show, 3, Move::Pin(None), 0, "").unwrap();
         assert_eq!(show.pinned_run, None);
         assert_eq!(Move::Pin(Some(1)).action(), "pin");
         assert_eq!(Move::Pin(None).action(), "unpin");
@@ -234,7 +577,7 @@ mod tests {
 
     #[test]
     fn undo_with_nothing_taken_is_refused() {
-        let (code, _) = apply(&Show::default(), 0, Move::Undo).unwrap_err();
+        let (code, _) = apply(&Show::default(), 0, Move::Undo, 0, "").unwrap_err();
         assert_eq!(code, Refusal::NothingToUndo);
     }
 
@@ -263,7 +606,7 @@ mod tests {
                 .cloned()
                 .unwrap(),
         };
-        let show = apply(&Show::default(), 0, Move::Preview(slate(1))).unwrap();
+        let show = apply(&Show::default(), 0, Move::Preview(slate(1)), 0, "").unwrap();
         let refused = apply(
             &show,
             1,
@@ -271,9 +614,11 @@ mod tests {
                 slate: 7,
                 version: 2,
             },
+            0,
+            "",
         );
         assert_eq!(refused.unwrap_err().0, Refusal::SlateNotOnAir);
-        let show = apply(&show, 1, Move::Take).unwrap();
+        let show = apply(&show, 1, Move::Take, 0, "").unwrap();
         let show = apply(
             &show,
             2,
@@ -281,6 +626,8 @@ mod tests {
                 slate: 7,
                 version: 3,
             },
+            0,
+            "",
         )
         .unwrap();
         assert_eq!(show.program, slate(3));
@@ -294,7 +641,289 @@ mod tests {
                 slate: 8,
                 version: 1,
             },
+            0,
+            "",
         );
         assert!(other.is_err());
+    }
+
+    /// A show on `program` since time 0, with auto-cut on and driven by
+    /// console "a", and nothing done by hand.
+    fn auto_on(program: Shot) -> Show {
+        let show = Show {
+            program,
+            on_air_at_ms: Some(0),
+            ..Show::default()
+        };
+        let console = "a".to_string();
+        apply(&show, 0, Move::AutoOn { console }, 0, "dana").unwrap()
+    }
+
+    fn team(id: i64) -> Shot {
+        Shot {
+            scene: "team".into(),
+            params: json!({ "team": id }).as_object().cloned().unwrap(),
+        }
+    }
+
+    fn why(team: i64) -> Why {
+        Why {
+            kind: WhyKind::FirstSolve,
+            team: Some(team),
+            name: Some(format!("Team {team}")),
+            problem: Some("C".into()),
+            passes: None,
+            tries: None,
+            minutes: None,
+        }
+    }
+
+    fn cut(show: &Show, console: &str, to: i64, now: i64) -> Result<Show, Refusal> {
+        apply(
+            show,
+            show.version,
+            Move::AutoCut {
+                console: console.into(),
+                shot: team(to),
+                why: why(to),
+                screens: true,
+            },
+            now,
+            "dana",
+        )
+        .map_err(|(code, _)| code)
+    }
+
+    #[test]
+    fn auto_cut_takes_straight_to_program_and_leaves_preview_alone() {
+        let mut show = auto_on(shot("board"));
+        show.preview = shot("stats");
+        let show = cut(&show, "a", 7, 15_000).unwrap();
+        assert_eq!(show.program, team(7));
+        assert_eq!(show.preview, shot("stats"));
+        assert_eq!(show.previous, Some(shot("board")));
+        assert_eq!(show.auto.returns_to, Some(shot("board")));
+        assert_eq!(
+            show.auto.last,
+            Some(Note::Cut {
+                why: why(7),
+                at_ms: 15_000
+            })
+        );
+        assert_eq!(
+            Move::AutoCut {
+                console: String::new(),
+                shot: team(1),
+                why: why(1),
+                screens: true
+            }
+            .action(),
+            "auto-cut"
+        );
+    }
+
+    #[test]
+    fn only_the_console_that_turned_auto_cut_on_may_cut() {
+        let show = auto_on(shot("board"));
+        assert_eq!(cut(&show, "b", 7, 30_000), Err(Refusal::AutoNotDriver));
+        let off = apply(&show, show.version, Move::AutoOff, 1, "lee").unwrap();
+        assert_eq!(cut(&off, "a", 7, 30_000), Err(Refusal::AutoNotDriver));
+        assert_eq!(
+            off.auto.last,
+            Some(Note::Off {
+                reason: OffReason::TurnedOff,
+                by: "lee".into(),
+                at_ms: 1
+            })
+        );
+        // Turned on again from another console, that one drives.
+        let console = "b".to_string();
+        let show = apply(&off, off.version, Move::AutoOn { console }, 2, "lee").unwrap();
+        assert!(cut(&show, "b", 7, 30_000).is_ok());
+        assert_eq!(cut(&show, "a", 7, 30_000), Err(Refusal::AutoNotDriver));
+    }
+
+    #[test]
+    fn auto_cut_waits_while_held_or_kept() {
+        let mut show = auto_on(shot("board"));
+        show.held = true;
+        assert_eq!(cut(&show, "a", 7, 30_000), Err(Refusal::AutoWaits));
+        let show = auto_on(shot("board"));
+        let kept = apply(&show, show.version, Move::AutoPause(true), 1, "dana").unwrap();
+        assert_eq!(cut(&kept, "a", 7, 30_000), Err(Refusal::AutoWaits));
+        let going = apply(&kept, kept.version, Move::AutoPause(false), 2, "dana").unwrap();
+        assert!(cut(&going, "a", 7, 30_000).is_ok());
+    }
+
+    #[test]
+    fn auto_cut_waits_20_seconds_after_a_move_by_hand() {
+        let show = auto_on(shot("board"));
+        let show = apply(
+            &show,
+            show.version,
+            Move::Preview(shot("stats")),
+            10_000,
+            "dana",
+        )
+        .unwrap();
+        assert_eq!(cut(&show, "a", 7, 29_999), Err(Refusal::AutoWaits));
+        assert!(cut(&show, "a", 7, 30_000).is_ok());
+    }
+
+    #[test]
+    fn a_shot_stays_15_seconds_before_auto_cut_moves_on() {
+        let show = auto_on(shot("board"));
+        assert_eq!(cut(&show, "a", 7, 14_999), Err(Refusal::AutoWaits));
+        let show = cut(&show, "a", 7, 15_000).unwrap();
+        assert_eq!(cut(&show, "a", 8, 29_999), Err(Refusal::AutoWaits));
+        // From its own shot to another team: back still goes to the board.
+        let show = cut(&show, "a", 8, 30_000).unwrap();
+        assert_eq!(show.auto.returns_to, Some(shot("board")));
+    }
+
+    #[test]
+    fn auto_cut_leaves_a_team_alone_for_a_minute() {
+        let show = auto_on(shot("board"));
+        let show = cut(&show, "a", 7, 15_000).unwrap();
+        let show = cut(&show, "a", 8, 30_000).unwrap();
+        assert_eq!(cut(&show, "a", 7, 74_999), Err(Refusal::AutoWaits));
+        let show = cut(&show, "a", 7, 75_000).unwrap();
+        // The minute-old cut to 7 is forgotten; 8 is still recent.
+        let teams: Vec<i64> = show.auto.recent.iter().map(|r| r.team).collect();
+        assert_eq!(teams, vec![8, 7]);
+    }
+
+    #[test]
+    fn auto_cut_never_cuts_away_from_a_shot_the_director_chose() {
+        for scene in [
+            "slate",
+            "hold",
+            "paused",
+            "ceremony",
+            "lower-third",
+            "split",
+            "blank",
+        ] {
+            let show = auto_on(shot(scene));
+            assert_eq!(
+                cut(&show, "a", 7, 60_000),
+                Err(Refusal::AutoWaits),
+                "{scene}"
+            );
+        }
+        for scene in ["board", "team"] {
+            assert!(
+                cut(&auto_on(shot(scene)), "a", 7, 60_000).is_ok(),
+                "{scene}"
+            );
+        }
+        // Its own first-solve shot is its to leave.
+        let show = auto_on(shot("board"));
+        let show = apply(
+            &show,
+            show.version,
+            Move::AutoCut {
+                console: "a".into(),
+                shot: shot("first-solve"),
+                why: why(3),
+                screens: true,
+            },
+            15_000,
+            "dana",
+        )
+        .unwrap();
+        assert!(cut(&show, "a", 7, 30_000).is_ok());
+    }
+
+    #[test]
+    fn while_screens_may_not_go_on_air_an_auto_cut_plays_the_webcam() {
+        let show = auto_on(shot("board"));
+        let held = apply(
+            &show,
+            show.version,
+            Move::AutoCut {
+                console: "a".into(),
+                shot: team(7),
+                why: Why {
+                    kind: WhyKind::Submitted,
+                    ..why(7)
+                },
+                screens: false,
+            },
+            15_000,
+            "dana",
+        )
+        .unwrap();
+        assert_eq!(held.program.params.get("view"), Some(&json!("cam")));
+        let open = cut(&show, "a", 7, 15_000).unwrap();
+        assert_eq!(open.program.params.get("view"), None);
+    }
+
+    #[test]
+    fn auto_cut_goes_back_to_where_it_cut_away_from() {
+        let show = auto_on(shot("board"));
+        let console = || "a".to_string();
+        let back = |show: &Show, now| {
+            apply(
+                show,
+                show.version,
+                Move::AutoReturn { console: console() },
+                now,
+                "dana",
+            )
+        };
+        assert_eq!(back(&show, 60_000).unwrap_err().0, Refusal::AutoWaits);
+        let show = cut(&show, "a", 7, 15_000).unwrap();
+        assert_eq!(back(&show, 29_999).unwrap_err().0, Refusal::AutoWaits);
+        let show = back(&show, 55_000).unwrap();
+        assert_eq!(show.program, shot("board"));
+        assert_eq!(show.auto.own, None);
+        assert_eq!(show.auto.last, Some(Note::Return { at_ms: 55_000 }));
+    }
+
+    #[test]
+    fn a_take_or_undo_by_hand_turns_auto_cut_off_and_says_so() {
+        let show = cut(&auto_on(shot("board")), "a", 7, 15_000).unwrap();
+        let taken = apply(&show, show.version, Move::Take, 20_000, "lee").unwrap();
+        assert_eq!(taken.auto.driver, None);
+        assert_eq!(
+            taken.auto.last,
+            Some(Note::Off {
+                reason: OffReason::Take,
+                by: "lee".into(),
+                at_ms: 20_000
+            })
+        );
+        let undone = apply(&show, show.version, Move::Undo, 20_000, "lee").unwrap();
+        assert_eq!(undone.program, shot("board"));
+        assert!(matches!(
+            undone.auto.last,
+            Some(Note::Off {
+                reason: OffReason::Undo,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn auto_cut_stops_once_its_console_goes_unheard() {
+        let show = auto_on(shot("board"));
+        let (same, lapsed) = settle(&show, LAPSE_MS);
+        assert!(!lapsed);
+        assert_eq!(same, show);
+        let (show, lapsed) = settle(&show, LAPSE_MS + 1);
+        assert!(lapsed);
+        assert_eq!(
+            show.auto.last,
+            Some(Note::Off {
+                reason: OffReason::Lapsed,
+                by: "dana".into(),
+                at_ms: LAPSE_MS
+            })
+        );
+        assert_eq!(
+            cut(&show, "a", 7, LAPSE_MS + 1),
+            Err(Refusal::AutoNotDriver)
+        );
     }
 }

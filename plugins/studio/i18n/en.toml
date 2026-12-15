@@ -32,6 +32,8 @@
 'studio.apiError.SLATE_NOT_ON_AIR' = 'That slate is not on air.'
 'studio.apiError.INVALID_KIT' = "These logos and colours can't be saved: {reason}"
 'studio.apiError.KIT_CHANGED' = 'Someone else saved the logos and colours. Reload them, then make your change again.'
+'studio.apiError.AUTO_NOT_DRIVER' = 'Auto-cut is off, or another console is driving it.'
+'studio.apiError.AUTO_WAITS' = 'Auto-cut is waiting: the shot on air stays for now.'
 'studio.apiError.NOTE_TOO_LONG' = 'A problem’s idea or note is longer than {max} characters.'
 'studio.screen.program' = 'Program overlay'
 'studio.mc.title' = 'MC crib'

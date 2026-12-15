@@ -77,6 +77,13 @@ broccoli_server_sdk::refusal_codes! {
         InvalidKit = "INVALID_KIT",
         /// The brand kit was saved since the editor read it.
         KitChanged = "KIT_CHANGED",
+        /// An auto-cut move from a console that does not drive auto-cut, or
+        /// while it is off.
+        AutoNotDriver = "AUTO_NOT_DRIVER",
+        /// Auto-cut may not move now: the director keeps the shot or moved
+        /// by hand lately, the shot on air is too new or not one it may
+        /// leave, or it showed the team lately.
+        AutoWaits = "AUTO_WAITS",
     }
 }
 
