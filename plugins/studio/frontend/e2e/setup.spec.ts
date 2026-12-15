@@ -402,7 +402,59 @@ test.describe('broadcast setup', () => {
     await expect(state).toHaveText('Silent for 42 s · 384 of 400 feeds up');
   });
 
-  test('makes a relay key with the commands that save it and start the relay', async ({
+  test('offers the relay’s own address in one click and checks this computer reaches it', async ({
+    page,
+  }) => {
+    let relay: string | null = 'http://10.0.0.9:8889';
+    const saved: unknown[] = [];
+    await open(page, {
+      routes: [
+        ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
+        ['GET', at(RELAY), () => relayStatus()],
+      ],
+      before: async (p) => {
+        // The old address is gone; the relay answers on its own.
+        await p.route('http://10.0.0.9:8889/**', (route) => route.abort());
+        await p.route('http://10.0.0.5:8889/**', (route) =>
+          route.fulfill({ status: 404 }),
+        );
+        await p.route(/\/studio\/contests\/1\/feeds$/, (route, request) => {
+          if (request.method() !== 'PUT') return route.fallback();
+          const body = request.postDataJSON() as { relay_url: string | null };
+          saved.push(body);
+          relay = body.relay_url;
+          return route.fulfill({
+            json: { relay_url: relay, tokens_enforced: true },
+          });
+        });
+      },
+    });
+    const line = page.locator('[data-check="relay"]');
+    await expect(line).toHaveAttribute('data-state', 'fail');
+    await expect(line).toContainText(
+      'This computer cannot reach http://10.0.0.9:8889.',
+    );
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    const offered = page.getByTestId('relay-offered');
+    await expect(offered.getByRole('button')).toHaveText([
+      'Use http://10.0.0.5:8889',
+      'Use http://192.168.8.20:8889',
+    ]);
+    await offered
+      .getByRole('button', { name: 'Use http://10.0.0.5:8889' })
+      .click();
+    await expect(
+      page.getByRole('textbox', { name: 'Media relay address' }),
+    ).toHaveValue('http://10.0.0.5:8889');
+    expect(saved).toEqual([{ relay_url: 'http://10.0.0.5:8889' }]);
+    // The saved address is no longer offered, and the preflight passes.
+    await expect(offered.getByRole('button')).toHaveText([
+      'Use http://192.168.8.20:8889',
+    ]);
+    await expect(line).toHaveAttribute('data-state', 'ok');
+  });
+
+  test('makes a relay key with the command that installs the relay as a service', async ({
     page,
   }) => {
     await open(page, {
@@ -431,12 +483,16 @@ test.describe('broadcast setup', () => {
     });
     const dialog = page.getByRole('dialog');
     await expect(
-      dialog.getByRole('textbox', { name: 'Save the key' }),
-    ).toHaveValue("(umask 077; printf '%s\\n' 'bk_relay_e2e' > relay-c1.key)");
-    const run = dialog.getByRole('textbox', { name: 'Start the relay' });
-    await expect(run).toHaveValue(
-      /^\.\/broccoli-feeds relay --server http:\/\/\S+ --contest 1 --key-file relay-c1\.key$/,
+      dialog.getByRole('textbox', { name: 'Install the relay' }),
+    ).toHaveValue(
+      /^sudo \.\/broccoli-feeds relay install --server http:\/\/\S+ --contest 1$/,
     );
+    await expect(
+      dialog.getByRole('textbox', { name: 'Relay key' }),
+    ).toHaveValue('bk_relay_e2e');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Remove the relay later' }),
+    ).toHaveValue('sudo ./broccoli-feeds relay uninstall --contest 1');
     await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
   });
 

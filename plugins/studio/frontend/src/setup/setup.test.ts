@@ -7,8 +7,8 @@ import {
   consoleAddress,
   isLoopback,
   overlayAddress,
-  relayCommand,
-  relayKeyCommand,
+  relayInstallCommand,
+  relayUninstallCommand,
 } from './addresses.ts';
 import { collectionFileName, sceneCollection } from './obs.ts';
 import { overall, preflight } from './preflight.ts';
@@ -98,6 +98,14 @@ const show = (scene: string): Show => ({
   held: false,
 });
 
+/** A contest with no relay set and none reporting: no relay line. */
+const noFeeds = {
+  saved: null,
+  heardSecsAgo: null,
+  addresses: [],
+  reachable: null,
+};
+
 test('the preflight fails on what keeps the broadcast off air and warns on the rest', () => {
   const ready = preflight({
     overlayKeys: 1,
@@ -106,6 +114,7 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     board: { data: { teams: 200, full: true } },
     runs: { data: {} },
     show: { data: show('board') },
+    relay: noFeeds,
   });
   assert.equal(overall(ready), 'ok');
 
@@ -116,6 +125,7 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     board: { failed: 404 },
     runs: { failed: 404 },
     show: { data: show('blank') },
+    relay: noFeeds,
   });
   const states = Object.fromEntries(nothing.map((c) => [c.id, c.state]));
   assert.deepEqual(states, {
@@ -139,6 +149,7 @@ test('the preflight fails on what keeps the broadcast off air and warns on the r
     board: { data: { teams: 1, full: false } },
     runs: { data: {} },
     show: { data: show('board') },
+    relay: noFeeds,
   });
   const byId = Object.fromEntries(hidden.map((c) => [c.id, c]));
   assert.equal(byId.boardTeams!.state, 'fail');
@@ -160,6 +171,7 @@ test('a read that fails is a failure with its status, never "checking" forever',
     board: { failed: 503 },
     runs: { failed: 0 },
     show: { failed: 403 },
+    relay: noFeeds,
   });
   const byId = Object.fromEntries(failed.map((c) => [c.id, c]));
   assert.deepEqual(byId.boardFeed, {
@@ -188,15 +200,58 @@ test('a loopback origin is told from a venue address', () => {
   assert.equal(isLoopback('https://oj.example'), false);
 });
 
-test('the relay key goes to a file only its owner reads, never on the command line', () => {
+test('the relay installs as a service and its key never goes on the command line', () => {
   assert.equal(
-    relayKeyCommand(7, 'bk_abc-123'),
-    "(umask 077; printf '%s\\n' 'bk_abc-123' > relay-c7.key)",
+    relayInstallCommand('http://10.0.0.2:3000', 7),
+    'sudo ./broccoli-feeds relay install --server http://10.0.0.2:3000 --contest 7',
   );
-  const run = relayCommand('http://10.0.0.2:3000', 7);
   assert.equal(
-    run,
-    './broccoli-feeds relay --server http://10.0.0.2:3000 --contest 7 --key-file relay-c7.key',
+    relayUninstallCommand(7),
+    'sudo ./broccoli-feeds relay uninstall --contest 7',
   );
-  assert.ok(!run.includes('bk_'));
+});
+
+test('the relay line is left out without team feeds and says what to fix with them', () => {
+  const line = (relay: Parameters<typeof preflight>[0]['relay']) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 200, full: true } },
+      runs: { data: {} },
+      show: { data: show('board') },
+      relay,
+    }).find((check) => check.id === 'relay');
+  const relay = {
+    saved: 'http://10.0.0.5:8889',
+    heardSecsAgo: 1,
+    addresses: ['http://10.0.0.5:8889'],
+    reachable: true,
+  };
+  assert.equal(line(noFeeds), undefined);
+  assert.equal(line(null)?.state, 'unknown');
+  assert.equal(line(relay)?.state, 'ok');
+  assert.equal(line({ ...noFeeds, heardSecsAgo: 1 })?.reason, 'unset');
+  assert.equal(line({ ...relay, heardSecsAgo: null })?.reason, 'silent');
+  assert.equal(line({ ...relay, heardSecsAgo: 12 })?.reason, 'silent');
+  assert.equal(line({ ...relay, reachable: null })?.state, 'unknown');
+  assert.deepEqual(line({ ...relay, reachable: false }), {
+    id: 'relay',
+    state: 'fail',
+    reason: 'unreachable',
+    values: { address: 'http://10.0.0.5:8889' },
+  });
+  assert.equal(
+    line({ ...relay, addresses: ['http://10.0.0.6:8889'] })?.reason,
+    'elsewhere',
+  );
+  // A name the relay cannot report for itself is taken as given.
+  assert.equal(
+    line({
+      ...relay,
+      saved: 'http://relay.lab:8889',
+      addresses: ['http://10.0.0.6:8889'],
+    })?.state,
+    'ok',
+  );
 });
