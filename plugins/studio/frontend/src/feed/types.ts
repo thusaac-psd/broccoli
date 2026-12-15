@@ -250,6 +250,8 @@ export interface Capture {
   code_expires_in_secs: number | null;
   /** Every machine stops capturing. */
   paused: boolean;
+  /** Machines also send the small copies the console's feed wall plays. */
+  thumbs: boolean;
   /** The contest has started, so a live code should be revoked. */
   started: boolean;
   /** Many wrong enrolment codes came in the last minute. */

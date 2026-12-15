@@ -55,6 +55,7 @@ import {
 } from './api.ts';
 import { Composer, CONSOLE_SCENES, WITH_NOTICE } from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
+import { Choice, FeedWall } from './FeedWall.tsx';
 import { consoleKeyLabel } from './key-label.ts';
 import {
   bySeverity,
@@ -579,6 +580,26 @@ function Desk({
     [pick],
   );
   const onAirTeam = teamOf(show?.program ?? null);
+  const hasFeeds = Boolean(feed.feeds.data?.relay_url);
+  const [lower, setLower] = useLower(contestId);
+  const wallShown = hasFeeds && lower === 'wall';
+  const suggestedTeams = useMemo(
+    () =>
+      suggested.flatMap((moment) => (moment.team ? [moment.team.userId] : [])),
+    [suggested],
+  );
+  const lowerSwitch = hasFeeds ? (
+    <Choice
+      label={t('studio.console.wall.switch')}
+      value={lower}
+      options={[
+        { value: 'standings', label: t('studio.console.standings.title') },
+        { value: 'wall', label: t('studio.console.wall.title') },
+      ]}
+      onChange={setLower}
+      testId="lower-switch"
+    />
+  ) : undefined;
 
   return (
     <div
@@ -780,7 +801,7 @@ function Desk({
               board={feed.board.data}
               presets={presets}
               onSavePresets={savePresets}
-              hasFeeds={Boolean(feed.feeds.data?.relay_url)}
+              hasFeeds={hasFeeds}
               slates={slateList}
               slatesHref={`/contests/${contestId}/studio/slates`}
               slateSource={feed.slates}
@@ -789,15 +810,34 @@ function Desk({
           </section>
         ) : null}
 
-        <div className="grid min-h-0 flex-1 gap-3 max-lg:min-h-[32rem] lg:grid-cols-[minmax(0,1fr)_24rem]">
-          <Standings
-            board={feed.board.data}
-            inPreview={inPreview}
-            onAir={onAirTeam}
-            filterRef={searchRef}
-            boardView={boardView}
-            {...standingsPicks}
-          />
+        <div className="grid min-h-0 flex-1 gap-3 max-lg:grid-rows-[28rem_auto] lg:grid-cols-[minmax(0,1fr)_24rem]">
+          {wallShown ? (
+            <FeedWall
+              contestId={contestId}
+              board={feed.board.data}
+              relayUrl={feed.feeds.data?.relay_url ?? null}
+              feedToken={feed.feedToken}
+              pictures={feed.pictures}
+              inPreview={inPreview}
+              onAir={onAirTeam}
+              suggested={suggestedTeams}
+              heldBack={feed.board.data?.held_back ?? false}
+              onTeam={standingsPicks.onTeam}
+              onTake={take}
+              filterRef={searchRef}
+              heading={lowerSwitch}
+            />
+          ) : (
+            <Standings
+              board={feed.board.data}
+              inPreview={inPreview}
+              onAir={onAirTeam}
+              filterRef={searchRef}
+              boardView={boardView}
+              heading={lowerSwitch}
+              {...standingsPicks}
+            />
+          )}
           <Tabs defaultValue="moments" className="flex min-h-0 flex-col">
             <TabsList className="self-start">
               <TabsTrigger value="moments">
@@ -850,6 +890,25 @@ function Desk({
       </div>
     </div>
   );
+}
+
+/** Which the console shows below the composer: the standings or the feed
+    wall, kept per contest on this computer. */
+type Lower = 'standings' | 'wall';
+
+function useLower(contestId: number): [Lower, (next: Lower) => void] {
+  const key = `broccoli-studio-lower-${contestId}`;
+  const [lower, setLowerState] = useState<Lower>(() =>
+    localStorage.getItem(key) === 'wall' ? 'wall' : 'standings',
+  );
+  const setLower = useCallback(
+    (next: Lower) => {
+      localStorage.setItem(key, next);
+      setLowerState(next);
+    },
+    [key],
+  );
+  return [lower, setLower];
 }
 
 /** The team a shot is about: a team card's, or the team a board centres on. */

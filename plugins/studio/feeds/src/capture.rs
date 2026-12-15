@@ -82,8 +82,18 @@ pub struct Orders {
     pub publish_token: Option<String>,
     pub cam_path: Option<String>,
     pub screen_path: Option<String>,
+    /// Where each feed's small copy for the console's feed wall goes: the
+    /// same ffmpeg sends it, so the machine captures each source once.
+    #[serde(default)]
+    pub cam_thumb_path: Option<String>,
+    #[serde(default)]
+    pub screen_thumb_path: Option<String>,
     pub webcam: Encode,
     pub screen: Encode,
+    /// How the small copies are encoded; none from a studio that asks for
+    /// none.
+    #[serde(default)]
+    pub thumb: Option<Encode>,
     pub beat_secs: u32,
 }
 
@@ -214,7 +224,8 @@ pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<E
 }
 
 /// What `ffmpeg` lacks of what the agent needs, from its `-encoders` and
-/// `-muxers` listings: the H.264 encoder and RTSP output.
+/// `-muxers` listings: the H.264 encoder, RTSP output, and the tee muxer
+/// that sends a feed and its small copy from one capture.
 pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
     let listed = |listing: &str, name: &str| {
         listing
@@ -227,6 +238,9 @@ pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
     }
     if !listed(muxers, "rtsp") {
         lacks.push("RTSP output");
+    }
+    if !listed(muxers, "tee") {
+        lacks.push("the tee muxer");
     }
     lacks
 }
@@ -266,23 +280,11 @@ pub fn ffmpeg_problem(path: &Path) -> Option<String> {
 
 /// The output arguments that encode a feed for the relay and publish it to
 /// `url`: H.264 with no B-frames at a steady rate, so WebRTC plays it with
-/// little delay, on one thread.
-pub fn output_args(encode: &Encode, url: &str) -> Vec<String> {
-    let Encode {
-        width,
-        height,
-        fps,
-        kbps,
-        keyframe_secs,
-    } = *encode;
-    let gop = (fps * keyframe_secs).max(1).to_string();
-    let rate = format!("{kbps}k");
-    [
-        "-vf",
-        &format!(
-            "scale={width}:{height}:force_original_aspect_ratio=decrease,\
-             pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,fps={fps},format=yuv420p"
-        ),
+/// little delay, on one thread. With a `thumb`, the same capture is also
+/// encoded small and sent to its own address; that copy failing never stops
+/// the feed itself.
+pub fn output_args(encode: &Encode, url: &str, thumb: Option<(&Encode, &str)>) -> Vec<String> {
+    let common = [
         "-an",
         "-c:v",
         "libx264",
@@ -294,29 +296,79 @@ pub fn output_args(encode: &Encode, url: &str) -> Vec<String> {
         "baseline",
         "-bf",
         "0",
-        "-g",
-        &gop,
-        "-keyint_min",
-        &gop,
         "-sc_threshold",
         "0",
-        "-b:v",
-        &rate,
-        "-maxrate",
-        &rate,
-        "-bufsize",
-        &rate,
         "-threads",
         "1",
-        "-f",
-        "rtsp",
-        "-rtsp_transport",
-        "tcp",
-        url,
     ]
-    .iter()
-    .map(|a| a.to_string())
-    .collect()
+    .map(String::from);
+    let Some((small, thumb_url)) = thumb else {
+        let mut args = vec!["-vf".to_string(), filter(encode)];
+        args.extend(common);
+        args.extend(rate_args(encode, None));
+        args.extend(["-f", "rtsp", "-rtsp_transport", "tcp", url].map(String::from));
+        return args;
+    };
+    let mut args = vec![
+        "-filter_complex".to_string(),
+        format!(
+            "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{}[small]",
+            filter(encode),
+            filter(small)
+        ),
+        "-map".to_string(),
+        "[main]".to_string(),
+        "-map".to_string(),
+        "[small]".to_string(),
+    ];
+    args.extend(common);
+    args.extend(rate_args(encode, Some(0)));
+    args.extend(rate_args(small, Some(1)));
+    args.extend([
+        "-f".to_string(),
+        "tee".to_string(),
+        format!(
+            "[select=\\'v:0\\':f=rtsp:rtsp_transport=tcp]{url}|\
+             [select=\\'v:1\\':f=rtsp:rtsp_transport=tcp:onfail=ignore]{thumb_url}"
+        ),
+    ]);
+    args
+}
+
+/// The filter that fits a capture to `encode`'s size and rate. Frames are
+/// dropped to the rate before scaling, so a small copy at 2 frames a second
+/// of a 30 frame webcam scales only the frames it sends.
+fn filter(encode: &Encode) -> String {
+    let Encode {
+        width, height, fps, ..
+    } = *encode;
+    format!(
+        "fps={fps},scale={width}:{height}:force_original_aspect_ratio=decrease,\
+         pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=yuv420p"
+    )
+}
+
+/// The keyframe and rate arguments for `encode`, for output video stream
+/// `stream`, or for the only one.
+fn rate_args(encode: &Encode, stream: Option<u8>) -> Vec<String> {
+    let gop = (encode.fps * encode.keyframe_secs).max(1).to_string();
+    let rate = format!("{}k", encode.kbps);
+    let flag = |name: &str| match stream {
+        None => name.to_string(),
+        Some(n) => format!("{}:v:{n}", name.trim_end_matches(":v")),
+    };
+    vec![
+        flag("-g"),
+        gop.clone(),
+        flag("-keyint_min"),
+        gop,
+        flag("-b:v"),
+        rate.clone(),
+        flag("-maxrate"),
+        rate.clone(),
+        flag("-bufsize"),
+        rate,
+    ]
 }
 
 /// Where a feed publishes: `path` under `base`, signed in with `token`.
@@ -358,6 +410,8 @@ struct Want {
     encode: Encode,
     base: String,
     path: String,
+    /// The small copy for the feed wall: how it is encoded and its path.
+    thumb: Option<(Encode, String)>,
 }
 
 /// One feed and the ffmpeg that sends it.
@@ -422,11 +476,19 @@ fn spawn(
     error: Arc<Mutex<Option<String>>>,
 ) -> anyhow::Result<Child> {
     let url = publish_url(&want.base, &want.path, token);
+    let thumb = want
+        .thumb
+        .as_ref()
+        .map(|(encode, path)| (encode, publish_url(&want.base, path, token)));
     let mut command = Command::new(ffmpeg);
     command
         .args(["-hide_banner", "-nostdin", "-loglevel", "error"])
         .args(&want.input.args)
-        .args(output_args(&want.encode, &url))
+        .args(output_args(
+            &want.encode,
+            &url,
+            thumb.as_ref().map(|(encode, url)| (*encode, url.as_str())),
+        ))
         .envs(want.input.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -632,6 +694,7 @@ pub async fn run(
                             encode: orders.webcam,
                             base: base.clone(),
                             path,
+                            thumb: orders.thumb.zip(orders.cam_thumb_path.clone()),
                         });
                     let screen_want = publish
                         .as_ref()
@@ -642,6 +705,7 @@ pub async fn run(
                             encode: orders.screen,
                             base: base.clone(),
                             path,
+                            thumb: orders.thumb.zip(orders.screen_thumb_path.clone()),
                         });
                     for (feed, want) in feeds.iter_mut().zip([cam_want, screen_want]) {
                         if feed.want != want {
@@ -743,7 +807,7 @@ mod tests {
 
     #[test]
     fn a_feed_is_low_delay_h264_on_one_thread_over_rtsp() {
-        let args = output_args(&WEBCAM, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam").join(" ");
+        let args = output_args(&WEBCAM, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam", None).join(" ");
         for part in [
             "scale=1280:720:force_original_aspect_ratio=decrease",
             "fps=30",
@@ -761,13 +825,52 @@ mod tests {
     }
 
     #[test]
+    fn a_feed_and_its_small_copy_come_from_one_capture_and_the_copy_may_fail_alone() {
+        let small = Encode {
+            width: 320,
+            height: 180,
+            fps: 2,
+            kbps: 60,
+            keyframe_secs: 1,
+        };
+        let args = output_args(
+            &WEBCAM,
+            "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam",
+            Some((&small, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam-thumb")),
+        );
+        let joined = args.join(" ");
+        for part in [
+            "[0:v]split=2[feed][thumb];[feed]fps=30,scale=1280:720",
+            "[thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180",
+            "format=yuv420p[small]",
+            "-map [main] -map [small]",
+            "-g:v:0 60 -keyint_min:v:0 60 -b:v:0 1000k -maxrate:v:0 1000k -bufsize:v:0 1000k",
+            "-g:v:1 2 -keyint_min:v:1 2 -b:v:1 60k -maxrate:v:1 60k -bufsize:v:1 60k",
+            "-threads 1",
+        ] {
+            assert!(joined.contains(part), "{part} in {joined}");
+        }
+        assert_eq!(
+            args[args.len() - 3..],
+            [
+                "-f".to_string(),
+                "tee".to_string(),
+                "[select=\\'v:0\\':f=rtsp:rtsp_transport=tcp]rtsp://agent:t@10.0.0.5:8554/c1/u2/cam|\
+                 [select=\\'v:1\\':f=rtsp:rtsp_transport=tcp:onfail=ignore]\
+                 rtsp://agent:t@10.0.0.5:8554/c1/u2/cam-thumb"
+                    .to_string(),
+            ]
+        );
+    }
+
+    #[test]
     fn ffmpeg_needs_libx264_and_rtsp_output() {
         let encoders = " V....D libx264              libx264 H.264\n V..... h264_qsv  QSV\n";
-        let muxers = " E rtp             RTP output\n E rtsp            RTSP output\n";
+        let muxers = " E rtp             RTP output\n E rtsp            RTSP output\n E tee             Multiple muxer tee\n";
         assert!(ffmpeg_lacks(encoders, muxers).is_empty());
         assert_eq!(
             ffmpeg_lacks(" V..... h264_qsv  QSV\n", " E rtp  RTP output\n"),
-            vec!["the libx264 encoder", "RTSP output"]
+            vec!["the libx264 encoder", "RTSP output", "the tee muxer"]
         );
     }
 
@@ -832,5 +935,8 @@ mod tests {
         assert_eq!(orders.webcam, WEBCAM);
         assert_eq!(orders.screen.fps, 5);
         assert_eq!(orders.publish_token.as_deref(), Some("tok"));
+        // A studio that asks for no small copies sends none.
+        assert_eq!(orders.thumb, None);
+        assert_eq!(orders.cam_thumb_path, None);
     }
 }

@@ -113,6 +113,8 @@ export function useStudioApi(contestId: number) {
       /** Stops or resumes capture on every machine. */
       setCapturePaused: (paused: boolean) =>
         send<Capture>('PUT', `${base}/capture`, { paused }),
+      setCaptureThumbs: (thumbs: boolean) =>
+        send<Capture>('PUT', `${base}/capture`, { thumbs }),
       /** Gives a machine a team, or none, and stops or starts it alone. */
       assignMachine: (
         machineId: number,

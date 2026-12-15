@@ -74,6 +74,16 @@ async fn feeds_of(app: &E2eTestApp, admin: &str, contest: i32, user: i64) -> (St
     (state("cam"), state("screen"))
 }
 
+/// Whether the relay has `path` published, from MediaMTX's own API, which
+/// listens on loopback.
+async fn on_relay(path: &str) -> bool {
+    let Ok(res) = reqwest::get(format!("http://127.0.0.1:9997/v3/paths/get/{path}")).await else {
+        return false;
+    };
+    let body: serde_json::Value = res.json().await.unwrap_or_default();
+    body["ready"] == true
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     let _ports = RELAY_PORTS.lock().await;
@@ -193,6 +203,11 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
             && report["cameras"] == json!(["Test Camera"])
     })
     .await;
+    // Each feed's small copy for the feed wall comes from the same capture.
+    for kind in ["cam-thumb", "screen-thumb"] {
+        let path = format!("c{contest}/u{user}/{kind}");
+        until(&format!("{path} is up on the relay"), || on_relay(&path)).await;
+    }
 
     // A token read off the machine cannot replace its running feed.
     let token = publish_token().await;
@@ -247,6 +262,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
                 keyframe_secs: 1,
             },
             &capture::publish_url("rtsp://127.0.0.1:8554", &path, &token),
+            None,
         ))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

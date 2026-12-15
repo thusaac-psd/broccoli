@@ -135,6 +135,17 @@ pub const SCREEN: Encode = Encode {
     keyframe_secs: 1,
 };
 
+/// The small copy of each feed that the console's feed wall plays: 180p at
+/// 2 frames a second, about 60 kbps, so a page of 48 teams stays near
+/// 6 Mbps and the relay sends every team's for under 25 Mbps.
+pub const THUMB: Encode = Encode {
+    width: 320,
+    height: 180,
+    fps: 2,
+    kbps: 60,
+    keyframe_secs: 1,
+};
+
 /// What an agent says of itself in each beat, kept as it was last said.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -233,8 +244,12 @@ pub struct AgentOrders {
     /// Where it publishes, under the relay's address.
     pub cam_path: Option<String>,
     pub screen_path: Option<String>,
+    /// Where the small copies for the feed wall go.
+    pub cam_thumb_path: Option<String>,
+    pub screen_thumb_path: Option<String>,
     pub webcam: Encode,
     pub screen: Encode,
+    pub thumb: Encode,
     /// Seconds to the next beat.
     pub beat_secs: u32,
 }
@@ -249,6 +264,7 @@ struct AgentRow {
     stopped: bool,
     unconfirmed: bool,
     paused: Option<bool>,
+    thumbs: Option<bool>,
     relay_url: Option<String>,
 }
 
@@ -291,11 +307,14 @@ fn orders(row: AgentRow) -> AgentOrders {
             .filter(|_| idle.is_none())
             .map(|team| format!("c{}/u{}/{kind}", row.contest_id, team.user_id))
     };
+    let thumb_path = |kind: &str| path(kind).filter(|_| row.thumbs.unwrap_or(true));
     AgentOrders {
         contest_id: row.contest_id,
         hostname: row.hostname,
         cam_path: path("cam"),
         screen_path: path("screen"),
+        cam_thumb_path: thumb_path("cam-thumb"),
+        screen_thumb_path: thumb_path("screen-thumb"),
         publish_base: row
             .relay_url
             .filter(|_| idle.is_none())
@@ -305,6 +324,7 @@ fn orders(row: AgentRow) -> AgentOrders {
         idle,
         webcam: WEBCAM,
         screen: SCREEN,
+        thumb: THUMB,
         beat_secs: BEAT_SECS,
     }
 }
@@ -422,7 +442,7 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, {} AS unconfirmed, c.paused, f.relay_url \
+                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, f.relay_url \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
              LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
@@ -573,6 +593,19 @@ pub fn set_paused(host: &Host, contest_id: i32, paused: bool, by: &str) -> Resul
          ON CONFLICT (contest_id) DO UPDATE \
            SET paused = EXCLUDED.paused, changed_at = now(), changed_by = EXCLUDED.changed_by",
         &[Value::from(contest_id), Value::from(paused), Value::from(by)],
+    )?;
+    Ok(())
+}
+
+/// Turns the small copies for the feed wall on or off on every machine of
+/// contest `contest_id`.
+pub fn set_thumbs(host: &Host, contest_id: i32, thumbs: bool, by: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "INSERT INTO studio_capture (contest_id, code, code_expires_at, paused, thumbs, changed_at, changed_by) \
+         VALUES ($1, NULL, NULL, false, $2, now(), $3) \
+         ON CONFLICT (contest_id) DO UPDATE \
+           SET thumbs = EXCLUDED.thumbs, changed_at = now(), changed_by = EXCLUDED.changed_by",
+        &[Value::from(contest_id), Value::from(thumbs), Value::from(by)],
     )?;
     Ok(())
 }
@@ -782,6 +815,8 @@ pub struct CaptureView {
     pub code: Option<String>,
     pub code_expires_in_secs: Option<f64>,
     pub paused: bool,
+    /// Machines send the small copies the feed wall plays.
+    pub thumbs: bool,
     /// The contest has started: a code still live lets anyone holding it
     /// enrol, so the page says to revoke it.
     pub started: bool,
@@ -799,6 +834,7 @@ struct CaptureRow {
     code: Option<String>,
     expires_in_secs: Option<f64>,
     paused: bool,
+    thumbs: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -812,7 +848,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         "SELECT CASE WHEN code_expires_at > now() THEN code END AS code, \
                 CASE WHEN code_expires_at > now() \
                   THEN extract(epoch FROM code_expires_at - now())::float8 END AS expires_in_secs, \
-                paused \
+                paused, thumbs \
          FROM studio_capture WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
@@ -841,14 +877,15 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
         ),
         &[Value::from(contest_id)],
     )?;
-    let (code, code_expires_in_secs, paused) = match row {
-        Some(row) => (row.code, row.expires_in_secs, row.paused),
-        None => (None, None, false),
+    let (code, code_expires_in_secs, paused, thumbs) = match row {
+        Some(row) => (row.code, row.expires_in_secs, row.paused, row.thumbs),
+        None => (None, None, false, true),
     };
     Ok(CaptureView {
         code,
         code_expires_in_secs,
         paused,
+        thumbs,
         started: started.is_some_and(|s| s.started),
         guessing: guessing(host)?,
         agents,
@@ -919,6 +956,7 @@ mod tests {
             stopped,
             unconfirmed: false,
             paused,
+            thumbs: None,
             relay_url: relay.map(String::from),
         }
     }
@@ -930,12 +968,28 @@ mod tests {
         assert_eq!(capturing.idle, None);
         assert_eq!(capturing.cam_path.as_deref(), Some("c7/u3/cam"));
         assert_eq!(capturing.screen_path.as_deref(), Some("c7/u3/screen"));
+        assert_eq!(capturing.cam_thumb_path.as_deref(), Some("c7/u3/cam-thumb"));
+        assert_eq!(
+            capturing.screen_thumb_path.as_deref(),
+            Some("c7/u3/screen-thumb")
+        );
         assert_eq!(
             capturing.publish_base.as_deref(),
             Some("rtsp://10.0.0.5:8554")
         );
         assert_eq!(capturing.webcam, WEBCAM);
         assert_eq!(capturing.screen, SCREEN);
+
+        // With the small copies off, the feeds themselves still go.
+        let plain = orders(AgentRow {
+            thumbs: Some(false),
+            ..row(Some(3), false, None, relay)
+        });
+        assert_eq!(plain.cam_path.as_deref(), Some("c7/u3/cam"));
+        assert_eq!(
+            (plain.cam_thumb_path, plain.screen_thumb_path),
+            (None, None)
+        );
 
         for (row, idle) in [
             (row(None, false, None, relay), Idle::Unassigned),

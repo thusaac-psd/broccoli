@@ -8,6 +8,9 @@
 /** Which of a team's feeds. */
 export type FeedKind = 'cam' | 'screen';
 
+/** The small copy of a feed that the console's feed wall plays. */
+export type ThumbKind = 'cam-thumb' | 'screen-thumb';
+
 /** What a slot shows: still asking, playing, or between tries. */
 export type FeedState = 'connecting' | 'playing' | 'down';
 
@@ -32,7 +35,7 @@ export function feedUrl(
   relay: string,
   contestId: number,
   userId: number,
-  kind: FeedKind,
+  kind: FeedKind | ThumbKind,
 ): string {
   return `${relay}/c${contestId}/u${userId}/${kind}/whep`;
 }

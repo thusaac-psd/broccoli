@@ -436,6 +436,7 @@ export function capture({
     code,
     code_expires_in_secs: code ? 86_000 : null,
     paused,
+    thumbs: true,
     started: true,
     guessing,
     agents,
