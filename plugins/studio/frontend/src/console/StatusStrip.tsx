@@ -12,6 +12,8 @@ interface Props {
   live: LiveState;
   counts: Record<Standing, number>;
   held: boolean;
+  /** Staff let team screens on air while results are hidden. */
+  screensWhileHeld?: boolean;
   /** Controls at the line's end, such as the way to setup. */
   actions?: ReactNode;
 }
@@ -29,6 +31,7 @@ export function StatusStrip({
   live,
   counts,
   held,
+  screensWhileHeld = false,
   actions,
 }: Props) {
   const { t } = useTranslation();
@@ -68,14 +71,22 @@ export function StatusStrip({
             ? formatClock(clock.toHoldMs)
             : t('studio.console.status.noFreeze')}
       </Cell>
-      <Cell
-        label={t('studio.console.status.updates')}
-        tone={live === 'live' ? 'ok' : 'warn'}
-      >
-        {live === 'live'
-          ? t('studio.screen.check.live')
-          : t('studio.screen.check.polling')}
-      </Cell>
+      {screensWhileHeld ? (
+        <span
+          className="font-semibold text-amber-700 dark:text-amber-400"
+          data-testid="screens-while-held-on"
+        >
+          {t('studio.console.status.screensWhileHeld')}
+        </span>
+      ) : null}
+      {live === 'live' ? null : (
+        <span
+          className="text-amber-700 dark:text-amber-400"
+          data-testid="updates-delayed"
+        >
+          {t('studio.console.status.updatesDelayed')}
+        </span>
+      )}
       <Cell
         label={t('studio.console.status.sources')}
         tone={counts.silent > 0 ? 'alarm' : trouble > 0 ? 'warn' : 'ok'}

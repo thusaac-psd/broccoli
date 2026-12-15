@@ -77,6 +77,9 @@ const STATEMENTS: &[&str] = &[
     // config fetch or its report: feed tokens are checked from its first.
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_secret_hash TEXT",
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_seen_at TIMESTAMPTZ",
+    // Staff let team screens on air while results are hidden: a screen can
+    // show its team's own verdicts, so this is off unless someone chose it.
+    "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS screens_while_held BOOLEAN NOT NULL DEFAULT false",
     // The feeds the relay last reported (`relay::FeedReport`).
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_feeds JSONB",
     // The WHEP addresses the relay last reported for itself.

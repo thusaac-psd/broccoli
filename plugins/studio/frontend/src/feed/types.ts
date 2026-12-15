@@ -108,6 +108,8 @@ export interface FeedSettings {
   /** The relay has fetched its config, so it lets a feed through only
       with a feed token. Until then anyone on the network can watch. */
   tokens_enforced: boolean;
+  /** Staff let team screens on air while results are hidden. */
+  screens_while_held: boolean;
 }
 
 /** How one team feed stands on the relay. */

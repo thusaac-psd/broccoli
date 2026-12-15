@@ -387,6 +387,32 @@ pub fn handle_save_feeds(
     ok(serde_json::to_value(&saved).map_err(|e| ApiError::internal(e.to_string()))?)
 }
 
+#[derive(Deserialize)]
+struct ScreensWhileHeld {
+    on: bool,
+}
+
+/// Lets team screens on air while results are hidden, or stops it; logged
+/// with who did it, and announced as `studio.feeds` so open overlays and
+/// consoles follow at once.
+pub fn handle_screens_while_held(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let body: ScreensWhileHeld = parse_body(req)?;
+    feeds::set_screens_while_held(host, contest_id, body.on, req.user_id(), by(req))?;
+    if let Err(error) = host
+        .live
+        .publish(contest_id, FEEDS_TOPIC, LiveAudience::Contest)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the feed settings: {error}"));
+    }
+    json(&feeds::read(host, contest_id)?)
+}
+
 /// A feed token for watching the contest's team feeds on the relay, for an
 /// overlay or desk key or the contest's staff; never a relay key, a
 /// contestant or a spectator.

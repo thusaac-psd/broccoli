@@ -192,6 +192,14 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_save_feeds"
 
+# Lets team screens on air while results are hidden, or stops it; logged.
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/feeds/screens-while-held"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_screens_while_held"
+
 # A feed token for watching team feeds on the relay. Declared `spectator`
 # so a broadcast key reaches it; the handler answers only an overlay or
 # desk key or the contest's staff.
