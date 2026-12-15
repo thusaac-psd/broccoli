@@ -82,6 +82,8 @@ pub struct AgentReport {
     pub cameras: Vec<String>,
     /// Whether it can capture the screen.
     pub screen: bool,
+    /// The screen is not captured because the desktop runs on Wayland.
+    pub wayland: bool,
     /// Whether each encoder runs now.
     pub cam_running: bool,
     pub screen_running: bool,
@@ -115,6 +117,7 @@ impl AgentReport {
                 .map(|name| cut(name, NAME_MAX))
                 .collect(),
             screen: self.screen,
+            wayland: self.wayland,
             cam_running: self.cam_running,
             screen_running: self.screen_running,
             restarts: self.restarts,

@@ -238,6 +238,37 @@ test('a code machines still enrol with warns once the contest runs', () => {
   assert.equal(overall(lines(true)), 'warn');
 });
 
+test('the machines line names Wayland desktops before other trouble', () => {
+  const lines = (machines?: { attention: number; wayland: number }) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 200, full: true } },
+      runs: { data: {} },
+      show: { data: show('board') },
+      relay: noFeeds,
+      machines,
+    }).find((c) => c.id === 'machines');
+  assert.equal(lines(), undefined);
+  assert.deepEqual(lines({ attention: 0, wayland: 0 }), {
+    id: 'machines',
+    state: 'ok',
+  });
+  assert.deepEqual(lines({ attention: 3, wayland: 0 }), {
+    id: 'machines',
+    state: 'warn',
+    reason: 'attention',
+    values: { count: 3 },
+  });
+  assert.deepEqual(lines({ attention: 3, wayland: 2 }), {
+    id: 'machines',
+    state: 'warn',
+    reason: 'wayland',
+    values: { count: 2 },
+  });
+});
+
 test('the relay line is left out without team feeds and says what to fix with them', () => {
   type Input = Parameters<typeof preflight>[0];
   const line = (relay: Input['relay'], sources: Input['sources'] = []) =>

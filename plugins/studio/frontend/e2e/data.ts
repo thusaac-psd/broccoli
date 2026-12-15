@@ -381,6 +381,7 @@ export function capture({
   const report = (cam: boolean, screen: boolean, error: string | null) => ({
     cameras: ['Logitech HD Pro Webcam C920 (046d:082d) on the front USB port'],
     screen: true,
+    wayland: false,
     cam_running: cam,
     screen_running: screen,
     restarts: error ? 4 : 0,
@@ -415,7 +416,15 @@ export function capture({
                 'v4l2: /dev/video0: Device or resource busy; another program holds the webcam',
               )
             : i === 7
-              ? report(false, false, 'x11grab: cannot open display :0')
+              ? {
+                  ...report(
+                    false,
+                    false,
+                    'the desktop runs on Wayland, which hides the screen: sign in to an Xorg session',
+                  ),
+                  screen: false,
+                  wayland: true,
+                }
               : report(true, true, null),
     };
   });

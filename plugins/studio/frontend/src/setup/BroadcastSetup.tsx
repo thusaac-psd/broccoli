@@ -58,6 +58,7 @@ import {
   relayUninstallCommand,
 } from './addresses.ts';
 import { DeskNotes } from './DeskNotes.tsx';
+import { machineNeedsAttention, troubleFirst } from './machines.ts';
 import { collectionFileName, sceneCollection } from './obs.ts';
 import {
   type Check as PreflightCheck,
@@ -725,6 +726,16 @@ function Preflight({
       capture.status === 'data' &&
       capture.data.started &&
       capture.data.code !== null,
+    machines:
+      capture.status === 'data' && capture.data.agents.length > 0
+        ? {
+            attention: troubleFirst(capture.data.agents, capture.data).filter(
+              ({ machine, state }) => machineNeedsAttention(machine, state),
+            ).length,
+            wayland: capture.data.agents.filter((a) => a.report?.wayland)
+              .length,
+          }
+        : undefined,
   }).map((check) =>
     check.id === 'key' && overlayKeys === null
       ? { ...check, state: 'unknown' as const }

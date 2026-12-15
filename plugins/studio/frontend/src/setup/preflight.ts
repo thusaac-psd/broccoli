@@ -18,6 +18,7 @@ export interface Check {
     | 'runFeed'
     | 'relay'
     | 'enrolCode'
+    | 'machines'
     | 'onAir';
   state: CheckState;
   /** Which of the line's fixes applies, when it has more than one. */
@@ -49,6 +50,9 @@ export interface PreflightInput {
   /** The contest has started and the capture machines' enrolment code
       still works, so anyone holding it can enrol a machine. */
   codeLiveWhileRunning?: boolean;
+  /** The capture machines, when any enrolled: how many need someone, and
+      how many cannot capture their screen because it runs on Wayland. */
+  machines?: { attention: number; wayland: number };
 }
 
 export interface RelayInput {
@@ -205,6 +209,26 @@ export function preflight(input: PreflightInput): Check[] {
   if (relay) checks.push(relay);
   if (input.codeLiveWhileRunning) {
     checks.push({ id: 'enrolCode', state: 'warn' });
+  }
+  const { machines } = input;
+  if (machines) {
+    checks.push(
+      machines.wayland > 0
+        ? {
+            id: 'machines',
+            state: 'warn',
+            reason: 'wayland',
+            values: { count: machines.wayland },
+          }
+        : machines.attention > 0
+          ? {
+              id: 'machines',
+              state: 'warn',
+              reason: 'attention',
+              values: { count: machines.attention },
+            }
+          : { id: 'machines', state: 'ok' },
+    );
   }
 
   const { show } = input;
