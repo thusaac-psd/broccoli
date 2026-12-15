@@ -15,7 +15,25 @@ use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use broccoli_server_sdk::types::host_io::LiveAudience;
+
 use crate::capture::{SCREEN, WEBCAM};
+
+/// The live topic a change of what is recorded announces, to the contest's
+/// staff: `studio.recording`. The relay's own progress (what it records now,
+/// its disk) arrives in its report every few seconds and is not announced.
+pub const TOPIC: &str = "recording";
+
+/// Tells the contest's staff that its recording setting changed, or that a
+/// delete was asked. The change stands whether or not the hint goes out:
+/// the setup page also polls.
+fn announce(host: &Host, contest_id: i32) {
+    if let Err(error) = host.live.publish(contest_id, TOPIC, LiveAudience::Staff) {
+        let _ = host.log.info(&format!(
+            "Could not announce the recording's change: {error}"
+        ));
+    }
+}
 
 /// Which feeds are recorded.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +262,7 @@ pub fn save(
             Value::from(by),
         ],
     )?;
+    announce(host, contest_id);
     Ok(Some(()))
 }
 
@@ -265,6 +284,7 @@ pub fn request_delete(host: &Host, contest_id: i32, by: &str) -> Result<(), SdkE
             Value::from(by),
         ],
     )?;
+    announce(host, contest_id);
     Ok(())
 }
 
@@ -530,6 +550,30 @@ mod tests {
         assert_eq!(estimate_bytes(Mode::Screens, 1, 8), 1_500_000);
         assert_eq!(estimate_bytes(Mode::Off, 200, 3600), 0);
         assert_eq!(estimate_bytes(Mode::Both, -1, 3600), 0);
+    }
+
+    #[test]
+    fn a_saved_setting_and_a_delete_are_told_to_the_contests_staff_alone() {
+        let host = Host::mock();
+        let setting = Setting {
+            mode: Mode::Both,
+            retention_days: 7,
+        };
+        save(&host, 4, setting, "admin").unwrap();
+        request_delete(&host, 4, "admin").unwrap();
+        // A retention out of range saves nothing and tells nobody.
+        let refused = Setting {
+            mode: Mode::Both,
+            retention_days: 0,
+        };
+        assert_eq!(save(&host, 4, refused, "admin").unwrap(), None);
+        let published = host.live.published();
+        assert_eq!(published.len(), 2);
+        for sent in published {
+            assert_eq!(sent.contest_id, Some(4));
+            assert_eq!(sent.name, TOPIC);
+            assert_eq!(sent.audience, LiveAudience::Staff);
+        }
     }
 
     #[test]

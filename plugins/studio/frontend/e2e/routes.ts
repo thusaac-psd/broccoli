@@ -10,6 +10,7 @@ import {
   FEED_TOKEN,
   FEEDS,
   KIT,
+  LOG,
   NOTICE,
   RECORDING,
   recording,
@@ -26,6 +27,7 @@ export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
   ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
   ['GET', at(SLATES), () => ({ slates: [], max: 100 })],
+  ['GET', at(LOG), () => ({ entries: [] })],
   ['GET', at(KIT), () => ({ version: 0, kit: { sponsors: [], tone: 'dark' } })],
   [
     'GET',

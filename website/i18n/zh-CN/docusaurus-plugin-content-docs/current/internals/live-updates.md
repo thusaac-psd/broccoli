@@ -35,7 +35,7 @@ sidebar_position: 8
 | `ops.issues` | 选手报告问题，或某个问题被处理，在站点上发布 | 持有 `system:view` 权限的查看者 |
 | `plugins` | 插件被启用、停用、上传、移除或重新加载，或某台服务器报告的加载情况发生变化，在站点上发布 | 持有 `plugin:manage` 权限的查看者 |
 | `registries` | 某台服务器报告的加载情况发生变化，它能评测的内容可能随之变化，在站点上发布 | 所有已登录的查看者 |
-| `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时；气球面板在每次出结果和跑腿员操作后，发给持有 `contest:assist` 的人；打印任务提交或状态变化时，发给提交者，并在站点上发给持有 `contest:assist` 的人） | 由插件指定 |
+| `<plugin_id>.<name>` | 插件调用 `live.publish`（ICPC 和 IOI 榜单在每次出结果后，以及 ICPC 揭榜时；气球面板在每次出结果和跑腿员操作后，发给持有 `contest:assist` 的人；打印任务提交或状态变化时，发给提交者，并在站点上发给持有 `contest:assist` 的人；演播室的节目、预览、备注、画面源、幻灯片和品牌包发给比赛，录像设置发给工作人员） | 由插件指定 |
 
 受众可以是范围内的所有人（`Contest`：比赛的查看者；站点事件则为所有已登录的查看者）、比赛工作人员、单个用户，或令牌持有某项权限的查看者（`Permission`）。广播密钥不是用户，也不持有任何权限。
 
@@ -73,6 +73,6 @@ sidebar_position: 8
 
 ## 客户端
 
-`@broccoli/web-sdk/live` 持有标签页唯一的 `LiveConnection`。视图通过 `useLiveQuery` 读取数据，它把 TanStack 查询与改变它的主题配对；守卫测试（`eslint-rules/no-direct-poll.test.ts`）禁止视图自己设置 `refetchInterval` 或调用 `pollInterval`。同时挂载的视图会合并为一次重连。每个频道会报告自己的状态（`useLiveStatus`）：实时，或因连接中、重新连接中、服务器不可用、被缓冲、已关闭、被拒绝或标签页隐藏而轮询。`LiveIndicator` 用于显示该状态。
+`@broccoli/web-sdk/live` 持有标签页唯一的 `LiveConnection`。视图通过 `useLiveQuery` 读取数据，它把 TanStack 查询与改变它的主题配对；守卫测试（`eslint-rules/no-direct-poll.test.ts`）禁止任何视图自己设置 `refetchInterval` 或调用 `pollInterval`，没有例外。同时挂载的视图会合并为一次重连。每个频道会报告自己的状态（`useLiveStatus`）：实时，或因连接中、重新连接中、服务器不可用、被缓冲、已关闭、被拒绝或标签页隐藏而轮询。`LiveIndicator` 用于显示该状态。
 
-服务端分页表格（`DataTable`、`useServerTable`）同样通过 `useLiveQuery` 读取，使用其 `poll` 属性。数据随时间而非随事件变化的视图用 `pollOnly` 写明原因：运维页面的概览与告警、队列、工作节点、日志尾部和直播信号源，以及队列表和正在进行的导出。
+服务端分页表格（`DataTable`、`useServerTable`）同样通过 `useLiveQuery` 读取，使用其 `poll` 属性。数据随时间而非随事件变化的视图用 `pollOnly` 写明原因：运维页面的概览与告警、队列、工作节点、日志尾部和直播信号源，以及队列表和正在进行的导出；演播室中的叠加层信号源、采集机器、中继报告和广播密钥的最近使用时间。

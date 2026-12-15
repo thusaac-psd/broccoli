@@ -1,6 +1,7 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Button,
   Input,
@@ -27,10 +28,13 @@ export const QUIET_AFTER_SECS = 10;
 /** The relay as it last reported, read as often as it reports. */
 export function useRelayStatus(contestId: number) {
   const studio = useStudioApi(contestId);
-  return useQuery({
+  return useLiveQuery({
     queryKey: ['studio', String(contestId), 'relay'],
     queryFn: studio.relayFeeds,
-    refetchInterval: pollInterval(RELAY_POLL_MS),
+    pace: RELAY_POLL_MS,
+    live: {
+      pollOnly: 'the relay reports its feeds every 2 seconds, with no event',
+    },
   });
 }
 
