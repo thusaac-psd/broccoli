@@ -12,12 +12,15 @@ use tokio_util::sync::CancellationToken;
 use crate::common::E2eTestApp;
 
 /// Where MediaMTX serves WHEP and WHIP, as studio's config sets it.
-const WEBRTC: &str = "http://127.0.0.1:8889";
+pub(crate) const WEBRTC: &str = "http://127.0.0.1:8889";
 
 /// How long the relay may take to start, report and come up.
-const READY_WITHIN: Duration = Duration::from_secs(30);
+pub(crate) const READY_WITHIN: Duration = Duration::from_secs(30);
 
-fn mediamtx() -> PathBuf {
+/// MediaMTX listens on fixed ports, so one relay test runs at a time.
+pub(crate) static RELAY_PORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn mediamtx() -> PathBuf {
     let path = std::env::var_os("MEDIAMTX").expect(
         "MEDIAMTX names the MediaMTX executable: \
          MEDIAMTX=\"$(scripts/fetch-mediamtx.sh)\" cargo test -p studio-e2e",
@@ -25,7 +28,7 @@ fn mediamtx() -> PathBuf {
     PathBuf::from(path)
 }
 
-async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> String {
+pub(crate) async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> String {
     let res = app
         .post_with_token(
             &format!("/api/v1/contests/{contest}/broadcast-keys"),
@@ -37,7 +40,7 @@ async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> S
     res.body["key"].as_str().unwrap().to_string()
 }
 
-async fn with_key(app: &E2eTestApp, path: &str, key: &str) -> (u16, Value) {
+pub(crate) async fn with_key(app: &E2eTestApp, path: &str, key: &str) -> (u16, Value) {
     let res = app
         .client
         .get(format!("{}{path}", app.base_url))
@@ -53,7 +56,7 @@ async fn with_key(app: &E2eTestApp, path: &str, key: &str) -> (u16, Value) {
 /// publish) with `token`, answering its status. The offer is never played:
 /// the sign-in check comes first, and with no team publishing a read that
 /// passes it finds no stream.
-async fn ask_relay(path: &str, how: &str, token: &str) -> u16 {
+pub(crate) async fn ask_relay(path: &str, how: &str, token: &str) -> u16 {
     let mut ask = reqwest::Client::new()
         .post(format!("{WEBRTC}/{path}/{how}"))
         .header("Content-Type", "application/sdp")
@@ -66,7 +69,7 @@ async fn ask_relay(path: &str, how: &str, token: &str) -> u16 {
 
 /// Polls `check` until it holds, failing past [`READY_WITHIN`]: the relay is
 /// another process, which starts in its own time.
-async fn until<F, Fut>(what: &str, mut check: F)
+pub(crate) async fn until<F, Fut>(what: &str, mut check: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = bool>,
@@ -80,6 +83,7 @@ where
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_relay_lets_only_a_current_feed_token_read_and_stops_once_taken_over() {
+    let _ports = RELAY_PORTS.lock().await;
     let mediamtx = mediamtx();
     let app = E2eTestApp::start(crate::common::stack()).await;
     let admin = app

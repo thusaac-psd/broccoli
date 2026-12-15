@@ -3,8 +3,12 @@
 //! [`relay`] runs the media relay for one contest. It fetches its MediaMTX
 //! config from studio, runs MediaMTX and restarts it when it exits. Every
 //! 2 seconds it reports the feeds to studio and its own health to
-//! Broccoli. [`install`] makes it a systemd service, so it starts at boot.
+//! Broccoli. [`capture`] runs on each contestant machine and sends its
+//! team's screen and webcam to the relay, from the inputs [`devices`]
+//! finds. [`install`] makes either a systemd service, so it starts at boot.
 
+pub mod capture;
+pub mod devices;
 #[cfg(target_os = "linux")]
 pub mod install;
 pub mod relay;

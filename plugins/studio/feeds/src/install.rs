@@ -1,6 +1,6 @@
-//! The relay as a systemd service: started at boot, restarted when it
-//! exits, with its key in a file only root reads. The setup page prints the
-//! one command that installs it.
+//! The relay and the capture agent as systemd services: started at boot,
+//! restarted when they exit, with their secrets in files only root reads.
+//! The setup page prints the one command that installs each.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -116,6 +116,64 @@ pub fn uninstall(contest: i32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The capture agent's service; a machine runs one.
+pub const CAPTURE_SERVICE: &str = "broccoli-capture";
+/// Where the installed capture agent keeps its enrolment.
+pub const CAPTURE_DIR: &str = "/var/lib/broccoli-capture";
+
+/// The systemd unit that runs `exe capture run`, sending feeds with
+/// `ffmpeg`. A machine staff forgot stops for good ([`REFUSED_EXIT`]).
+pub fn capture_unit(exe: &Path, ffmpeg: &Path) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Broccoli capture agent: this machine's screen and webcam for the broadcast\n\
+         Wants=network-online.target\n\
+         After=network-online.target\n\
+         \n\
+         [Service]\n\
+         ExecStart={exe} capture run --dir {CAPTURE_DIR} --ffmpeg {ffmpeg}\n\
+         Restart=always\n\
+         RestartSec=5\n\
+         RestartPreventExitStatus={REFUSED_EXIT}\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        exe = exe.display(),
+        ffmpeg = ffmpeg.display(),
+    )
+}
+
+/// Installs and starts the capture agent as a service. The machine has
+/// enrolled into [`CAPTURE_DIR`] first.
+pub fn install_capture(exe: &Path, ffmpeg: &Path) -> anyhow::Result<()> {
+    let unit_file = Path::new(UNIT_DIR).join(format!("{CAPTURE_SERVICE}.service"));
+    fs::write(&unit_file, capture_unit(exe, ffmpeg))
+        .with_context(|| format!("writing {}; run the install with sudo", unit_file.display()))?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", CAPTURE_SERVICE])?;
+    // A reinstall enrols again: the running agent restarts on the new one.
+    systemctl(&["restart", CAPTURE_SERVICE])?;
+    Ok(())
+}
+
+/// Stops the capture agent and removes its service and enrolment.
+pub fn uninstall_capture() -> anyhow::Result<()> {
+    let _ = systemctl(&["disable", "--now", CAPTURE_SERVICE]);
+    let unit_file = Path::new(UNIT_DIR).join(format!("{CAPTURE_SERVICE}.service"));
+    match fs::remove_file(&unit_file) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing {}", unit_file.display())),
+    }
+    match fs::remove_dir_all(CAPTURE_DIR) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("removing {CAPTURE_DIR}")),
+    }
+    systemctl(&["daemon-reload"])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,6 +198,20 @@ mod tests {
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("bk_"), "the key stays in its file");
         assert_eq!(service(7), "broccoli-feeds-c7");
+    }
+
+    #[test]
+    fn the_capture_unit_restarts_the_agent_unless_staff_forgot_the_machine() {
+        let unit = capture_unit(
+            Path::new("/opt/broccoli/broccoli-feeds"),
+            Path::new("/usr/bin/ffmpeg"),
+        );
+        assert!(unit.contains(
+            "ExecStart=/opt/broccoli/broccoli-feeds capture run \
+             --dir /var/lib/broccoli-capture --ffmpeg /usr/bin/ffmpeg\n"
+        ));
+        assert!(unit.contains("Restart=always\n"));
+        assert!(unit.contains("RestartPreventExitStatus=4\n"));
     }
 
     #[test]

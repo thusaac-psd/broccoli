@@ -368,6 +368,7 @@
 'studio.setup.machines.states.silent' = '失联'
 'studio.setup.machines.states.unassigned' = '未分配'
 'studio.setup.machines.states.stopped' = '已停止'
+'studio.setup.machines.states.unconfirmed' = '待确认'
 'studio.setup.machines.states.paused' = '已暂停'
 'studio.setup.machines.states.failing' = '未在采集'
 'studio.setup.machines.states.screenOnly' = '仅屏幕'

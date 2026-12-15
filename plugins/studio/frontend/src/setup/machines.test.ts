@@ -36,38 +36,97 @@ const machine = (over: Partial<CaptureMachine> = {}): CaptureMachine => ({
 });
 
 test('a machine that has not beaten lately is silent, whatever else holds', () => {
-  assert.equal(machineState(machine({ seen_secs_ago: null }), false), 'silent');
-  assert.equal(machineState(machine({ seen_secs_ago: 30 }), false), 'silent');
   assert.equal(
-    machineState(machine({ seen_secs_ago: 45, user_id: null }), true),
+    machineState(machine({ seen_secs_ago: null }), {
+      paused: false,
+      started: false,
+    }),
     'silent',
   );
-  assert.equal(machineState(machine({ report: null }), false), 'silent');
+  assert.equal(
+    machineState(machine({ seen_secs_ago: 30 }), {
+      paused: false,
+      started: false,
+    }),
+    'silent',
+  );
+  assert.equal(
+    machineState(machine({ seen_secs_ago: 45, user_id: null }), {
+      paused: true,
+      started: false,
+    }),
+    'silent',
+  );
+  assert.equal(
+    machineState(machine({ report: null }), { paused: false, started: false }),
+    'silent',
+  );
 });
 
 test('a heard machine without a team is unassigned before stopped or paused', () => {
   assert.equal(
-    machineState(machine({ user_id: null, stopped: true }), true),
+    machineState(machine({ user_id: null, stopped: true }), {
+      paused: true,
+      started: false,
+    }),
     'unassigned',
   );
-  assert.equal(machineState(machine({ stopped: true }), true), 'stopped');
-  assert.equal(machineState(machine(), true), 'paused');
+  assert.equal(
+    machineState(machine({ stopped: true }), { paused: true, started: false }),
+    'stopped',
+  );
+  assert.equal(
+    machineState(machine(), { paused: true, started: false }),
+    'paused',
+  );
 });
 
 test('an assigned machine reads its feeds', () => {
-  assert.equal(machineState(machine(), false), 'capturing');
   assert.equal(
-    machineState(machine({ report: report(false, true) }), false),
+    machineState(machine(), { paused: false, started: false }),
+    'capturing',
+  );
+  assert.equal(
+    machineState(machine({ report: report(false, true) }), {
+      paused: false,
+      started: false,
+    }),
     'screenOnly',
   );
   assert.equal(
-    machineState(machine({ report: report(true, false) }), false),
+    machineState(machine({ report: report(true, false) }), {
+      paused: false,
+      started: false,
+    }),
     'camOnly',
   );
   assert.equal(
-    machineState(machine({ report: report(false, false) }), false),
+    machineState(machine({ report: report(false, false) }), {
+      paused: false,
+      started: false,
+    }),
     'failing',
   );
+});
+
+test('a machine enrolled again is held once the contest starts', () => {
+  const again = machine({ reenrolled: true });
+  assert.equal(
+    machineState(again, { paused: false, started: false }),
+    'capturing',
+  );
+  assert.equal(
+    machineState(again, { paused: false, started: true }),
+    'unconfirmed',
+  );
+  assert.equal(
+    machineState(machine({ reenrolled: true, stopped: true }), {
+      paused: false,
+      started: true,
+    }),
+    'stopped',
+  );
+  assert.equal(needsAttention('unconfirmed'), true);
 });
 
 test('only states someone must act on need attention', () => {
@@ -89,7 +148,7 @@ test('trouble comes first, then by hostname', () => {
       machine({ id: 6, hostname: 'e-stopped', stopped: true }),
       machine({ id: 7, hostname: 'f-screen', report: report(false, true) }),
     ],
-    false,
+    { paused: false, started: false },
   );
   assert.deepEqual(
     sorted.map(({ machine }) => machine.hostname),

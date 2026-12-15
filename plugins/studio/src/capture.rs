@@ -14,7 +14,7 @@ use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::relay::{FeedPath, hash_of, new_secret};
+use crate::relay::{FeedPath, hash_of, new_secret, rtsp_base};
 
 /// How long an enrolment code lasts.
 pub const CODE_HOURS: i32 = 24;
@@ -135,6 +135,10 @@ pub enum Idle {
     Unassigned,
     /// Staff stopped this machine.
     Stopped,
+    /// The machine enrolled again under a name already taken, and the
+    /// contest has started: it sends nothing until staff confirm it is
+    /// theirs, since anyone holding the code could have sent it.
+    Unconfirmed,
     /// Staff paused capture for the whole contest.
     Paused,
     /// No relay address is set, so there is nowhere to publish.
@@ -157,8 +161,11 @@ pub struct AgentOrders {
     pub team: Option<AgentTeam>,
     /// Why it captures nothing, or none when it captures.
     pub idle: Option<Idle>,
-    /// The relay's WHIP address, such as `http://10.0.0.5:8889`.
-    pub relay_url: Option<String>,
+    /// Where it publishes over RTSP, such as `rtsp://10.0.0.5:8554`.
+    pub publish_base: Option<String>,
+    /// The password it publishes with: new at every beat, so one read off
+    /// the machine's process list is soon spent.
+    pub publish_token: Option<String>,
     /// Where it publishes, under the relay's address.
     pub cam_path: Option<String>,
     pub screen_path: Option<String>,
@@ -176,8 +183,20 @@ struct AgentRow {
     username: Option<String>,
     display_name: Option<String>,
     stopped: bool,
+    unconfirmed: bool,
     paused: Option<bool>,
     relay_url: Option<String>,
+}
+
+/// Whether the agent `a` enrolled again and staff have not confirmed it
+/// while its contest is under way: such a machine publishes nothing.
+/// Before the start the table's flag is enough.
+fn held_sql() -> String {
+    format!(
+        "(a.reenrolled_at IS NOT NULL AND EXISTS (SELECT 1 FROM contest hc \
+           WHERE hc.id = a.contest_id AND {} >= 0))",
+        broccoli_server_sdk::contest::elapsed_ms_sql("hc", "now()")
+    )
 }
 
 /// What an agent is told, from its row.
@@ -194,6 +213,8 @@ fn orders(row: AgentRow) -> AgentOrders {
         Some(Idle::Unassigned)
     } else if row.stopped {
         Some(Idle::Stopped)
+    } else if row.unconfirmed {
+        Some(Idle::Unconfirmed)
     } else if row.paused.unwrap_or(false) {
         Some(Idle::Paused)
     } else if row.relay_url.is_none() {
@@ -211,7 +232,11 @@ fn orders(row: AgentRow) -> AgentOrders {
         hostname: row.hostname,
         cam_path: path("cam"),
         screen_path: path("screen"),
-        relay_url: row.relay_url.filter(|_| idle.is_none()),
+        publish_base: row
+            .relay_url
+            .filter(|_| idle.is_none())
+            .and_then(|url| rtsp_base(&url)),
+        publish_token: None,
         team,
         idle,
         webcam: WEBCAM,
@@ -239,8 +264,9 @@ pub enum EnrolRefused {
     Hostname,
     /// The contest has [`AGENTS_MAX`] machines.
     Full,
-    /// A machine of this hostname beat within [`SILENT_SECS`]: it is
-    /// running, and only staff forgetting it frees its name.
+    /// A machine of this hostname beat or enrolled within
+    /// [`SILENT_SECS`]: it is running, and only staff forgetting it frees
+    /// its name.
     Active,
 }
 
@@ -288,9 +314,9 @@ pub fn enrol(
              VALUES ($2, $3, {}, now()) \
              ON CONFLICT (contest_id, hostname) DO UPDATE \
                SET secret_hash = EXCLUDED.secret_hash, enrolled_at = now(), \
-                   seen_at = NULL, report = NULL, reenrolled_at = now() \
-               WHERE studio_capture_agent.seen_at IS NULL \
-                  OR studio_capture_agent.seen_at < now() - make_interval(secs => $4::float8)",
+                   seen_at = NULL, report = NULL, publish_hash = NULL, reenrolled_at = now() \
+               WHERE COALESCE(studio_capture_agent.seen_at, studio_capture_agent.enrolled_at) \
+                     < now() - make_interval(secs => $4::float8)",
             hash_of(1)
         ),
         &[
@@ -316,38 +342,58 @@ pub fn beat(
     if secret.is_empty() {
         return Ok(None);
     }
-    let report = serde_json::to_value(report.trimmed())
-        .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
-    let recorded = host.db.execute_with_args(
-        &format!(
-            "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb \
-             WHERE secret_hash = {}",
-            hash_of(1)
-        ),
-        &[Value::from(secret), Value::from(report.to_string())],
-    )?;
-    if recorded == 0 {
-        return Ok(None);
-    }
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, c.paused, f.relay_url \
+                    a.stopped, {} AS unconfirmed, c.paused, f.relay_url \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
              LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              LEFT JOIN studio_feed f ON f.contest_id = a.contest_id \
              WHERE a.secret_hash = {}",
+            held_sql(),
             hash_of(1)
         ),
         &[Value::from(secret)],
     )?;
-    Ok(row.map(orders))
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let mut orders = orders(row);
+    // A capturing agent gets a new publish token; an idle one has none.
+    let token = if orders.publish_base.is_some() {
+        new_secret(host)?
+    } else {
+        String::new()
+    };
+    let report = serde_json::to_value(report.trimmed())
+        .map_err(|e| SdkError::Other(format!("the agent report: {e}")))?;
+    let recorded = host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent SET seen_at = now(), report = $2::jsonb, \
+                    publish_hash = CASE WHEN $3 = '' THEN NULL ELSE {} END \
+             WHERE secret_hash = {}",
+            hash_of(3),
+            hash_of(1)
+        ),
+        &[
+            Value::from(secret),
+            Value::from(report.to_string()),
+            Value::from(token.clone()),
+        ],
+    )?;
+    if recorded == 0 {
+        // Forgotten between the read and the write.
+        return Ok(None);
+    }
+    orders.publish_token = (!token.is_empty()).then_some(token);
+    Ok(Some(orders))
 }
 
-/// Whether the agent holding `token` may publish `path` on the relay of
-/// contest `relay_contest`: its own team's path, while it captures.
+/// Whether the agent whose latest publish token is `token` may publish
+/// `path` on the relay of contest `relay_contest`: its own team's path,
+/// while it captures. Its enrolment secret never publishes.
 pub fn may_publish(
     host: &Host,
     relay_contest: i32,
@@ -361,9 +407,10 @@ pub fn may_publish(
         &format!(
             "SELECT true AS ok FROM studio_capture_agent a \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
-             WHERE a.secret_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
-               AND NOT a.stopped AND NOT COALESCE(c.paused, false)",
-            hash_of(1)
+             WHERE a.publish_hash = {} AND a.contest_id = $2 AND a.user_id = $3 \
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
+            hash_of(1),
+            held_sql()
         ),
         &[
             Value::from(token),
@@ -372,6 +419,28 @@ pub fn may_publish(
         ],
     )?;
     Ok(found.is_some())
+}
+
+#[derive(Debug, Deserialize)]
+struct Publisher {
+    user_id: i32,
+}
+
+/// The teams of contest `contest_id` a machine may currently publish for:
+/// each assigned to a machine that is not stopped or held unconfirmed,
+/// while capture is not paused.
+pub fn publishing(host: &Host, contest_id: i32) -> Result<Vec<i32>, SdkError> {
+    let rows: Vec<Publisher> = host.db.query_with_args(
+        &format!(
+            "SELECT a.user_id FROM studio_capture_agent a \
+             LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
+             WHERE a.contest_id = $1 AND a.user_id IS NOT NULL \
+               AND NOT a.stopped AND NOT COALESCE(c.paused, false) AND NOT {}",
+            held_sql()
+        ),
+        &[Value::from(contest_id)],
+    )?;
+    Ok(rows.into_iter().map(|row| row.user_id).collect())
 }
 
 /// A new enrolment code for contest `contest_id`, valid for
@@ -720,6 +789,7 @@ mod tests {
             username: user.map(|id| format!("team{id}")),
             display_name: user.map(|_| "Team".into()),
             stopped,
+            unconfirmed: false,
             paused,
             relay_url: relay.map(String::from),
         }
@@ -732,13 +802,23 @@ mod tests {
         assert_eq!(capturing.idle, None);
         assert_eq!(capturing.cam_path.as_deref(), Some("c7/u3/cam"));
         assert_eq!(capturing.screen_path.as_deref(), Some("c7/u3/screen"));
-        assert_eq!(capturing.relay_url.as_deref(), relay);
+        assert_eq!(
+            capturing.publish_base.as_deref(),
+            Some("rtsp://10.0.0.5:8554")
+        );
         assert_eq!(capturing.webcam, WEBCAM);
         assert_eq!(capturing.screen, SCREEN);
 
         for (row, idle) in [
             (row(None, false, None, relay), Idle::Unassigned),
             (row(Some(3), true, None, relay), Idle::Stopped),
+            (
+                AgentRow {
+                    unconfirmed: true,
+                    ..row(Some(3), false, None, relay)
+                },
+                Idle::Unconfirmed,
+            ),
             (row(Some(3), false, Some(true), relay), Idle::Paused),
             (row(Some(3), false, Some(false), None), Idle::NoRelay),
         ] {
@@ -746,7 +826,7 @@ mod tests {
             assert_eq!(orders.idle, Some(idle));
             // An idle agent is told no path and no relay, so it stops.
             assert_eq!((orders.cam_path, orders.screen_path), (None, None));
-            assert_eq!(orders.relay_url, None);
+            assert_eq!(orders.publish_base, None);
         }
     }
 

@@ -396,6 +396,9 @@ test.describe('broadcast setup', () => {
       ]);
       expect(tableBox!.width).toBeLessThanOrEqual(scrollerBox!.width + 1);
       expect(scrollerBox!.height).toBeLessThanOrEqual(28 * 16 + 2);
+      // 200 teams get the page's whole width, not a column beside the QR.
+      const pageBox = await page.getByTestId('studio-setup').boundingBox();
+      expect(scrollerBox!.width).toBeGreaterThan(pageBox!.width - 4);
     }
   });
 
@@ -849,8 +852,8 @@ test.describe('team machines', () => {
       const section = page.getByTestId('machines');
       await expect(section.getByTestId('machines-summary')).toHaveText(
         locale === 'en'
-          ? '200 machines · 193 capturing · 7 need attention'
-          : '200 台机器 · 193 台采集中 · 7 台需处理',
+          ? '200 machines · 192 capturing · 7 need attention'
+          : '200 台机器 · 192 台采集中 · 7 台需处理',
       );
       const rows = section.getByTestId('machine');
       await expect(rows).toHaveCount(200);
@@ -871,7 +874,7 @@ test.describe('team machines', () => {
         'screenOnly',
         'unassigned',
         'unassigned',
-        'capturing+again',
+        'unconfirmed+again',
         'stopped',
         'capturing',
       ]);
@@ -882,9 +885,19 @@ test.describe('team machines', () => {
         locale === 'en' ? 'Silent for 75 s' : '已失联 75 秒',
       );
       await expect(rows.nth(3)).toContainText('Device or resource busy');
+      // The contest is under way, so the machine enrolled again is held.
+      await expect(rows.nth(6)).toContainText(
+        locale === 'en' ? 'Held, confirm it' : '待确认',
+      );
       await expect(rows.nth(6)).toContainText(
         locale === 'en' ? 'Enrolled again' : '重新登记过',
       );
+      // 200 rows get the page's whole width, not a column beside the QR.
+      const pageWidth = (await page.getByTestId('studio-setup').boundingBox())!
+        .width;
+      expect(
+        (await section.getByTestId('machines-table').boundingBox())!.width,
+      ).toBeGreaterThan(pageWidth - 4);
       // The table stays inside its scroll area; an error stays on its row
       // and a long hostname wraps whole.
       const scroller = section.locator('.overflow-auto').first();

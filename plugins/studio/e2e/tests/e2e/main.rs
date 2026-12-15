@@ -13,6 +13,7 @@ mod common {
 }
 
 mod capture;
+mod capture_media;
 mod crib;
 mod feeds;
 mod presets;

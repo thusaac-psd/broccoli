@@ -167,53 +167,6 @@ function Setup({ contestId }: { contestId: number }) {
               />
             </section>
           ) : null}
-          <Tabs defaultValue="keys" className="flex flex-col gap-3">
-            <TabsList className="self-start">
-              <TabsTrigger value="keys">
-                {t('studio.setup.keys.title')}
-              </TabsTrigger>
-              <TabsTrigger value="notes">
-                {t('studio.setup.notes.title')}
-              </TabsTrigger>
-              <TabsTrigger value="feeds">
-                {t('studio.setup.feeds.title')}
-              </TabsTrigger>
-              <TabsTrigger value="machines">
-                {t('studio.setup.machines.title')}
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="keys">
-              <section
-                className="flex flex-col gap-2"
-                aria-labelledby="studio-keys"
-              >
-                <h2 id="studio-keys" className="sr-only">
-                  {t('studio.setup.keys.title')}
-                </h2>
-                <QueryView query={keysQuery}>
-                  {(list) => <KeyList contestId={contestId} keys={list} />}
-                </QueryView>
-              </section>
-            </TabsContent>
-            <TabsContent value="notes">
-              <DeskNotes contestId={contestId} />
-            </TabsContent>
-            <TabsContent value="feeds">
-              <TeamFeeds
-                contestId={contestId}
-                relayKey={
-                  <NewKeyButton
-                    contestId={contestId}
-                    scope="relay"
-                    onMade={setMade}
-                  />
-                }
-              />
-            </TabsContent>
-            <TabsContent value="machines">
-              <TeamMachines contestId={contestId} />
-            </TabsContent>
-          </Tabs>
         </div>
         <section
           className="flex flex-col items-start gap-2"
@@ -231,6 +184,56 @@ function Setup({ contestId }: { contestId: number }) {
           </p>
           <LoopbackWarning origin={origin} />
         </section>
+        <Tabs
+          defaultValue="keys"
+          className="flex min-w-0 flex-col gap-3 lg:col-span-2"
+        >
+          <TabsList className="self-start">
+            <TabsTrigger value="keys">
+              {t('studio.setup.keys.title')}
+            </TabsTrigger>
+            <TabsTrigger value="notes">
+              {t('studio.setup.notes.title')}
+            </TabsTrigger>
+            <TabsTrigger value="feeds">
+              {t('studio.setup.feeds.title')}
+            </TabsTrigger>
+            <TabsTrigger value="machines">
+              {t('studio.setup.machines.title')}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="keys">
+            <section
+              className="flex flex-col gap-2"
+              aria-labelledby="studio-keys"
+            >
+              <h2 id="studio-keys" className="sr-only">
+                {t('studio.setup.keys.title')}
+              </h2>
+              <QueryView query={keysQuery}>
+                {(list) => <KeyList contestId={contestId} keys={list} />}
+              </QueryView>
+            </section>
+          </TabsContent>
+          <TabsContent value="notes">
+            <DeskNotes contestId={contestId} />
+          </TabsContent>
+          <TabsContent value="feeds">
+            <TeamFeeds
+              contestId={contestId}
+              relayKey={
+                <NewKeyButton
+                  contestId={contestId}
+                  scope="relay"
+                  onMade={setMade}
+                />
+              }
+            />
+          </TabsContent>
+          <TabsContent value="machines">
+            <TeamMachines contestId={contestId} />
+          </TabsContent>
+        </Tabs>
       </div>
       {made ? (
         <MadeKeyDialog

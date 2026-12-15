@@ -131,6 +131,7 @@ const STATEMENTS: &[&str] = &[
         enrolled_at TIMESTAMPTZ NOT NULL,
         seen_at     TIMESTAMPTZ,
         report      JSONB,
+        publish_hash TEXT,
         reenrolled_at TIMESTAMPTZ,
         UNIQUE (contest_id, hostname)
     )
@@ -138,6 +139,10 @@ const STATEMENTS: &[&str] = &[
     r#"
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_agent_secret
         ON studio_capture_agent (secret_hash)
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_capture_agent_publish
+        ON studio_capture_agent (publish_hash) WHERE publish_hash IS NOT NULL
     "#,
 ];
 

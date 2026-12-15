@@ -986,6 +986,7 @@ dependencies = [
  "anyhow",
  "clap",
  "dialoguer",
+ "libc",
  "local-ip-address",
  "reqwest",
  "serde",

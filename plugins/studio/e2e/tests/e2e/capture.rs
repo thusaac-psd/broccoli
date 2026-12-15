@@ -1,5 +1,6 @@
 //! Capture agents: a machine enrols with the contest's code, staff assign it
-//! a team, and its secret then publishes that team's feeds and nothing else.
+//! a team, and the publish token each beat gives it then publishes that
+//! team's feeds and nothing else.
 
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -153,7 +154,22 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
                 .status
         }
     };
-    // Enrolled but unassigned: it publishes nothing.
+    // A beat answers the machine's orders; a capturing machine gets a new
+    // publish token with each.
+    let beat = |secret: String| {
+        let app = &app;
+        async move {
+            let res = app
+                .post_without_token(&beat_route(&secret), &report())
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body
+        }
+    };
+    let token = |orders: &Value| orders["publish_token"].as_str().unwrap_or("").to_string();
+    // Enrolled but unassigned: it gets no token, and its secret publishes
+    // nothing.
+    assert_eq!(token(&beat(one.clone()).await), "");
     assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
 
     // Staff assign machines from a seat map; unknown names are listed.
@@ -186,29 +202,44 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let res = app.post_without_token(&beat_route(one), &report()).await;
-    assert_eq!(res.body["idle"], Value::Null, "{}", res.text);
-    assert_eq!(res.body["team"]["username"], "cap_alpha");
-    assert_eq!(res.body["relay_url"], "http://10.0.0.5:8889");
-    assert_eq!(res.body["cam_path"], alpha_cam);
-    assert_eq!(res.body["webcam"]["kbps"], 1000);
-    assert_eq!(res.body["screen"]["fps"], 5);
+    let orders = beat(one.clone()).await;
+    assert_eq!(orders["idle"], Value::Null, "{orders}");
+    assert_eq!(orders["team"]["username"], "cap_alpha");
+    assert_eq!(orders["publish_base"], "rtsp://10.0.0.5:8554");
+    assert_eq!(orders["cam_path"], alpha_cam);
+    assert_eq!(orders["webcam"]["kbps"], 1000);
+    assert_eq!(orders["screen"]["fps"], 5);
+    let t1 = token(&orders);
+    let t2 = token(&beat(two.clone()).await);
+    assert!(!t1.is_empty() && !t2.is_empty());
 
-    // The machine publishes its own team's two feeds, and nothing else: not
-    // another team's, not another contest's, and it never reads.
-    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 200);
+    // The machine publishes its own team's two feeds with its token, and
+    // nothing else: not another team's, not another contest's, and it never
+    // reads. Its enrolment secret publishes nothing.
+    assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 200);
     assert_eq!(
-        check("publish", alpha_screen.clone(), one.clone()).await,
+        check("publish", alpha_screen.clone(), t1.clone()).await,
         200
     );
-    assert_eq!(check("publish", beta_cam.clone(), one.clone()).await, 403);
-    assert_eq!(check("publish", beta_cam.clone(), two.clone()).await, 200);
+    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
+    assert_eq!(check("publish", beta_cam.clone(), t1.clone()).await, 403);
+    assert_eq!(check("publish", beta_cam.clone(), t2.clone()).await, 200);
     assert_eq!(
-        check("publish", format!("c{other}/u{alpha}/cam"), one.clone()).await,
+        check("publish", format!("c{other}/u{alpha}/cam"), t1.clone()).await,
         403
     );
-    assert_eq!(check("read", alpha_cam.clone(), one.clone()).await, 403);
-    assert_eq!(check("playback", alpha_cam.clone(), one.clone()).await, 403);
+    assert_eq!(check("read", alpha_cam.clone(), t1.clone()).await, 403);
+    assert_eq!(check("playback", alpha_cam.clone(), t1.clone()).await, 403);
+    // The next beat spends the token before it: one read off the machine's
+    // process list stops working within a beat.
+    let t1_next = token(&beat(one.clone()).await);
+    assert_ne!(t1_next, t1);
+    assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 403);
+    assert_eq!(
+        check("publish", alpha_cam.clone(), t1_next.clone()).await,
+        200
+    );
+    let t1 = t1_next;
     // A contestant's own session is no capture token.
     assert_eq!(
         check("publish", alpha_cam.clone(), contestant.clone()).await,
@@ -245,18 +276,20 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     };
     let res = assign(lab1, json!(alpha), true).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
-    let res = app.post_without_token(&beat_route(one), &report()).await;
-    assert_eq!(res.body["idle"], "stopped");
+    assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 403);
+    let orders = beat(one.clone()).await;
+    assert_eq!(orders["idle"], "stopped");
+    assert_eq!(token(&orders), "");
     let res = assign(lab1, json!(alpha), false).await;
     assert_eq!(res.status, 200, "{}", res.text);
+    let t1 = token(&beat(one.clone()).await);
 
     // A team has one machine: giving lab-02 team alpha takes it from lab-01.
     let res = assign(lab2, json!(alpha), false).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
-    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
-    assert_eq!(check("publish", beta_cam.clone(), two.clone()).await, 403);
+    assert_eq!(check("publish", alpha_cam.clone(), t1.clone()).await, 403);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    assert_eq!(check("publish", beta_cam.clone(), t2.clone()).await, 403);
     let res = assign(lab2, json!(999_999), false).await;
     assert_eq!(res.status, 400, "{}", res.text);
     assert_eq!(res.body["code"], "studio.NO_SUCH_TEAM");
@@ -270,32 +303,43 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 403);
-    let res = app.post_without_token(&beat_route(two), &report()).await;
-    assert_eq!(res.body["idle"], "paused");
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 403);
+    let orders = beat(two.clone()).await;
+    assert_eq!(orders["idle"], "paused");
+    assert_eq!(token(&orders), "");
     app.put_with_token(
         &studio(contest, "capture"),
         &json!({ "paused": false }),
         &admin,
     )
     .await;
-    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
+    let t2 = token(&beat(two.clone()).await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
 
     // The code passes through every machine, so it cannot take over a
     // running one: enrolling under the name of a machine that just beat is
     // refused, and that machine keeps its feeds.
-    let res = app.post_without_token(&beat_route(two), &report()).await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    let t2 = token(&beat(two.clone()).await);
     let res = app
         .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-02" }))
         .await;
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
-    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 200);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
+    // A machine that enrolled but has not beaten yet is running too.
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_without_token(ENROL, &json!({ "code": code, "hostname": "lab-03" }))
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.MACHINE_ACTIVE");
 
     // Once it has gone silent, a machine of that name (reinstalled, say)
-    // enrols again with a new secret, keeps the team, and is marked
-    // re-enrolled until staff confirm it.
+    // enrols again with a new secret and keeps the team. The contest is
+    // under way, so it sends nothing until staff confirm it is theirs.
     app.db
         .execute_unprepared(
             "DO $$ BEGIN EXECUTE format(\
@@ -311,11 +355,12 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let renewed = res.body["secret"].as_str().unwrap().to_string();
-    assert_eq!(check("publish", alpha_cam.clone(), two.clone()).await, 403);
-    assert_eq!(
-        check("publish", alpha_cam.clone(), renewed.clone()).await,
-        200
-    );
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 403);
+    let res = app.post_without_token(&beat_route(two), &report()).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    let orders = beat(renewed.clone()).await;
+    assert_eq!(orders["idle"], "unconfirmed");
+    assert_eq!(token(&orders), "");
     let listed = |view: &Value, hostname: &str| {
         view["agents"]
             .as_array()
@@ -346,6 +391,8 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(listed(&res.body, "lab-02")["reenrolled"], false);
+    let t2 = token(&beat(renewed.clone()).await);
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 200);
 
     // Forgetting a machine ends its secret at once.
     let res = app
@@ -356,10 +403,7 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
-    assert_eq!(
-        check("publish", alpha_cam.clone(), renewed.clone()).await,
-        403
-    );
+    assert_eq!(check("publish", alpha_cam.clone(), t2.clone()).await, 403);
     let res = app
         .post_without_token(&beat_route(&renewed), &report())
         .await;
@@ -395,7 +439,6 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
         .await;
     assert_eq!(res.status, 403, "{}", res.text);
     // Machines already enrolled keep working.
-    assert_eq!(check("publish", beta_cam.clone(), two.clone()).await, 403);
     let res = app.post_without_token(&beat_route(one), &report()).await;
     assert_eq!(res.status, 200, "{}", res.text);
 }

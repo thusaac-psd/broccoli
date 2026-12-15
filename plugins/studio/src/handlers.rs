@@ -446,7 +446,12 @@ pub fn handle_relay_report(
         .into());
     }
     if let Some(contest_id) = relay::record_report(host, relay_secret(req), &report)? {
-        let answer = relay::read_relay_status(host, contest_id)?.answer();
+        let mut answer = relay::read_relay_status(host, contest_id)?.answer();
+        answer.drop = relay::to_drop(
+            &report.feeds,
+            contest_id,
+            &capture::publishing(host, contest_id)?,
+        );
         ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
