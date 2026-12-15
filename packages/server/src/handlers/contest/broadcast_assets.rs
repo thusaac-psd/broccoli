@@ -14,6 +14,7 @@ use axum::extract::{Multipart, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use broccoli_server_sdk::permissions as perm;
+use broccoli_server_sdk::types::BroadcastScope;
 use common::storage::ContentHash;
 use sea_orm::sea_query::OnConflict;
 use sea_orm::{
@@ -300,7 +301,7 @@ pub async fn delete_broadcast_asset(
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("hash" = String, Path, description = "The asset's content hash"),
-        ("X-Broadcast-Key" = Option<String>, Header, description = "A broadcast key for this contest"),
+        ("X-Broadcast-Key" = Option<String>, Header, description = "An overlay or desk broadcast key for this contest"),
     ),
     responses(
         (status = 200, description = "The picture", content_type = "image/*"),
@@ -319,8 +320,16 @@ pub async fn get_broadcast_asset(
     let not_found = || AppError::NotFound("Broadcast picture not found".into());
     let pass = broadcast_key::authenticate(&state.db, &headers, state.clock.now()).await?;
     // A request with a key is the key's, as on every route that reads one.
+    // Only the scopes that draw read artwork: the relay serves media and
+    // never shows a picture.
     let readable = match (pass, &auth_user) {
-        (Some(pass), _) => pass.contest_id == contest_id,
+        (Some(pass), _) => {
+            pass.contest_id == contest_id
+                && match pass.scope {
+                    BroadcastScope::Overlay | BroadcastScope::Desk => true,
+                    BroadcastScope::Relay => false,
+                }
+        }
         (None, Some(user)) => user.has_permission(perm::CONTEST_MANAGE),
         (None, None) => false,
     };
