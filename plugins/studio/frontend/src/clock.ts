@@ -71,3 +71,15 @@ export function contestTime(seconds: number): string {
   const minutes = Math.max(0, Math.floor(seconds / 60));
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
 }
+
+/**
+ * A length in whole hours and minutes, rounded to the nearest minute: what a
+ * stats figure says instead of a clock face.
+ */
+export function lengthParts(seconds: number): {
+  hours: number;
+  minutes: number;
+} {
+  const total = Math.max(0, Math.round(seconds / 60));
+  return { hours: Math.floor(total / 60), minutes: total % 60 };
+}
