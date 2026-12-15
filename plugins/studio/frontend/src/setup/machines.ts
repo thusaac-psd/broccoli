@@ -18,6 +18,8 @@ export const SILENT_AFTER_SECS = 30;
 export interface Switches {
   /** Capture is paused for every machine. */
   paused: boolean;
+  /** Machines also send the small copies the console's feed wall plays. */
+  thumbs: boolean;
   /** The contest has started, so a re-enrolled machine is held. */
   started: boolean;
 }

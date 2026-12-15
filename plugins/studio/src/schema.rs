@@ -116,6 +116,9 @@ const STATEMENTS: &[&str] = &[
         changed_by      TEXT        NOT NULL
     )
     "#,
+    // Whether machines also send the small copies the console's feed wall
+    // plays.
+    "ALTER TABLE studio_capture ADD COLUMN IF NOT EXISTS thumbs BOOLEAN NOT NULL DEFAULT true",
     r#"
     CREATE UNIQUE INDEX IF NOT EXISTS studio_capture_code
         ON studio_capture (code) WHERE code IS NOT NULL

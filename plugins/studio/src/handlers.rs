@@ -550,18 +550,25 @@ pub fn handle_capture_revoke(
 
 #[derive(Deserialize)]
 struct Switch {
-    paused: bool,
+    paused: Option<bool>,
+    thumbs: Option<bool>,
 }
 
-/// Pauses capture on every machine, or resumes it: each stops or starts
-/// within one beat.
+/// Pauses capture on every machine, or resumes it, and turns the small
+/// copies for the feed wall on or off: each machine follows within one
+/// beat.
 pub fn handle_capture_switch(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
     let switch: Switch = parse_body(req)?;
-    capture::set_paused(host, contest_id, switch.paused, by(req))?;
+    if let Some(paused) = switch.paused {
+        capture::set_paused(host, contest_id, paused, by(req))?;
+    }
+    if let Some(thumbs) = switch.thumbs {
+        capture::set_thumbs(host, contest_id, thumbs, by(req))?;
+    }
     json(&capture::read(host, contest_id)?)
 }
 

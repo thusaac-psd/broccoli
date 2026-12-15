@@ -541,6 +541,9 @@
 'studio.setup.machines.code.revokeHint' = 'No new machine can enrol with it. Machines already enrolled keep capturing.'
 'studio.setup.machines.on' = 'Capture on every machine'
 'studio.setup.machines.running' = 'Assigned machines capture unless stopped one by one below.'
+'studio.setup.machines.thumbs' = 'Small copies for the feed wall'
+'studio.setup.machines.thumbsOn' = 'Each machine also sends a 320×180 copy at 2 frames a second, about 60 kbps, so the console can show every team at once.'
+'studio.setup.machines.thumbsOff' = "The console's feed wall shows team photos only. Turn it on to see every team live; machines follow within 10 s."
 'studio.setup.machines.paused' = 'Every machine has stopped capturing. Turn it back on to resume within 10 s.'
 'studio.setup.machines.seats.open' = 'Import seat map'
 'studio.setup.machines.seats.title' = 'Import seat map'

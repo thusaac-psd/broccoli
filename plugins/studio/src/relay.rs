@@ -600,13 +600,18 @@ fn id_of(digits: &str) -> Option<i32> {
     digits.parse().ok().filter(|id: &i32| *id > 0)
 }
 
+/// The feeds a team sends: its webcam and screen, and the small copy of
+/// each that the console's feed wall plays. Only the first two are counted
+/// for health or recorded.
+pub const FEED_KINDS: [&str; 4] = ["cam", "screen", "cam-thumb", "screen-thumb"];
+
 /// The feed `path` names, if it is a team feed's path.
 pub fn feed_path(path: &str) -> Option<FeedPath<'_>> {
     let mut parts = path.split('/');
     let contest_id = id_of(parts.next()?.strip_prefix('c')?)?;
     let user_id = id_of(parts.next()?.strip_prefix('u')?)?;
     let kind = parts.next()?;
-    if parts.next().is_some() || !matches!(kind, "cam" | "screen") {
+    if parts.next().is_some() || !FEED_KINDS.contains(&kind) {
         return None;
     }
     Some(FeedPath {
@@ -704,6 +709,8 @@ pub fn report_path(secret: &str) -> String {
 ///
 /// The webcams and the screens are separate paths, so the relay turns
 /// recording on for either through MediaMTX's API without touching a feed.
+/// Their small copies for the feed wall have paths of their own, which
+/// recording never names.
 /// Recording starts off; the relay sets where segments go
 /// (`MTX_PATHDEFAULTS_RECORDPATH`, under its own directory) and turns it on
 /// as studio's report answer says. Staff play recordings back from the
@@ -741,15 +748,20 @@ pub fn mediamtx_config(contest_id: i32, retention_days: i32) -> String {
          \x20 recordDeleteAfter: {hours}h\n\
          paths:\n\
          \x20 '{cam}': {{}}\n\
-         \x20 '{screen}': {{}}\n",
+         \x20 '{screen}': {{}}\n\
+         \x20 '{cam_thumb}': {{}}\n\
+         \x20 '{screen_thumb}': {{}}\n",
         hours = i64::from(retention_days) * 24,
         cam = record_path_name(contest_id, "cam"),
         screen = record_path_name(contest_id, "screen"),
+        cam_thumb = record_path_name(contest_id, "cam-thumb"),
+        screen_thumb = record_path_name(contest_id, "screen-thumb"),
     )
 }
 
 /// The name of the MediaMTX path entry that holds contest `contest_id`'s
-/// feeds of `kind` (`cam` or `screen`): the relay patches it by this name.
+/// feeds of `kind` (one of [`FEED_KINDS`]): the relay patches the `cam` and
+/// `screen` entries by this name to record.
 pub fn record_path_name(contest_id: i32, kind: &str) -> String {
     format!("~^c{contest_id}/u[1-9][0-9]*/{kind}$")
 }
@@ -830,7 +842,7 @@ mod tests {
     }
 
     #[test]
-    fn a_feed_path_names_a_contest_a_team_and_cam_or_screen() {
+    fn a_feed_path_names_a_contest_a_team_and_a_feed_kind() {
         assert_eq!(
             feed_path("c12/u345/cam"),
             Some(FeedPath {
@@ -839,9 +851,13 @@ mod tests {
                 kind: "cam"
             })
         );
-        assert!(feed_path("c12/u345/screen").is_some());
+        for kind in ["screen", "cam-thumb", "screen-thumb"] {
+            assert_eq!(feed_path(&format!("c12/u345/{kind}")).unwrap().kind, kind);
+        }
         for path in [
             "c12/u345/audio",
+            "c12/u345/thumb",
+            "c12/u345/cam-thumb-x",
             "c12/u345",
             "c12//cam",
             "c12/u/cam",
@@ -895,6 +911,9 @@ mod tests {
             feed("c7/u3/screen", false, Some(5)),
             // Another contest's feed counts for nothing here.
             feed("c8/u2/cam", true, Some(1)),
+            // Nor does a small copy for the feed wall, up or down.
+            feed("c7/u2/cam-thumb", true, Some(60)),
+            feed("c7/u1/screen-thumb", false, None),
         ];
         let status = relay_status(7, teams, &feeds, Some(1.5), Vec::new());
         let order: Vec<_> = status.teams.iter().map(|t| t.user_id).collect();
@@ -916,6 +935,8 @@ mod tests {
         assert!(config.contains("  overridePublisher: no\n"));
         assert!(config.contains("  '~^c7/u[1-9][0-9]*/cam$': {}\n"));
         assert!(config.contains("  '~^c7/u[1-9][0-9]*/screen$': {}\n"));
+        assert!(config.contains("  '~^c7/u[1-9][0-9]*/cam-thumb$': {}\n"));
+        assert!(config.contains("  '~^c7/u[1-9][0-9]*/screen-thumb$': {}\n"));
         // Recording starts off and keeps the retention; playback asks the
         // sign-in check like every read.
         assert!(config.contains("  record: no\n"));

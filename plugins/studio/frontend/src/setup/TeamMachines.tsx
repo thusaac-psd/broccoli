@@ -84,6 +84,7 @@ export function TeamMachines({ contestId }: { contestId: number }) {
               <EnrolCode contestId={contestId} capture={capture} />
               <div className="flex min-w-0 flex-col gap-3">
                 <PauseAll contestId={contestId} paused={capture.paused} />
+                <WallCopies contestId={contestId} thumbs={capture.thumbs} />
                 <InstallAgent />
               </div>
             </div>
@@ -352,6 +353,48 @@ function PauseAll({
         {paused
           ? t('studio.setup.machines.paused')
           : t('studio.setup.machines.running')}
+      </p>
+    </div>
+  );
+}
+
+/** Whether machines send the small copies the console's feed wall plays. */
+function WallCopies({
+  contestId,
+  thumbs,
+}: {
+  contestId: number;
+  thumbs: boolean;
+}) {
+  const { t } = useTranslation();
+  const errorMessage = useErrorMessage();
+  const studio = useStudioApi(contestId);
+  const setCapture = useSetCapture(contestId);
+  const id = useId();
+  const change = useMutation({
+    mutationFn: studio.setCaptureThumbs,
+    onSuccess: setCapture,
+    onError: (error) =>
+      toast.error(errorMessage(error, t('studio.setup.machines.failed'))),
+  });
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <div className="flex items-center gap-2">
+        <Switch
+          id={id}
+          checked={thumbs}
+          disabled={change.isPending}
+          onCheckedChange={(on) => change.mutate(on)}
+          data-testid="capture-thumbs"
+        />
+        <Label htmlFor={id} className="text-sm font-semibold">
+          {t('studio.setup.machines.thumbs')}
+        </Label>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {thumbs
+          ? t('studio.setup.machines.thumbsOn')
+          : t('studio.setup.machines.thumbsOff')}
       </p>
     </div>
   );
