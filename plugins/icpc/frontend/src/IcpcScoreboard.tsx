@@ -15,7 +15,7 @@ import {
   readsAsNow,
   useTranslation,
 } from '@broccoli/web-sdk/i18n';
-import { useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveTopic } from '@broccoli/web-sdk/live';
 import { useContestSlotContext } from '@broccoli/web-sdk/slot';
 import { Button, Label, QueryView, Switch } from '@broccoli/web-sdk/ui';
 import { cn, getUserDisplayName } from '@broccoli/web-sdk/utils';
@@ -279,7 +279,7 @@ export function IcpcScoreboard({ contestId }: IcpcScoreboardProps) {
   // their polls would, never all at once. While it hears, the poll is only a safety
   // net (`liveBoardPace`).
   const heard = useLiveTopic(
-    autoRefresh ? contestId : null,
+    autoRefresh ? contestChannel(contestId) : null,
     'icpc.board',
     () => {
       void queryClient.invalidateQueries({

@@ -82,54 +82,66 @@ board's pending cells or a run feed, announces itself from an
 
 ## Listen in the frontend
 
-`useLiveTopic` from `@broccoli/web-sdk/live` runs a callback for every event
-of a topic, and returns whether the page hears events now. Add
-`@broccoli/web-sdk/live` to your frontend's `neverBundle` list, so your
-plugin shares the host's one connection instead of opening its own.
+Read data that changes with `useLiveQuery` from `@broccoli/web-sdk/live`. It
+takes the options of TanStack's `useQuery`, except `refetchInterval`, plus a
+pace and where its changes are heard. Add `@broccoli/web-sdk/live` to your
+frontend's `neverBundle` list, so your plugin shares the tab's one connection
+instead of opening its own.
 
 ```tsx
 import { liveBoardPace, SEAT_PACE } from '@broccoli/web-sdk/contest';
-import { useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, LiveIndicator, useLiveQuery } from '@broccoli/web-sdk/live';
 
-const queryClient = useQueryClient();
-const heard = useLiveTopic(
-  contestId,
-  'icpc.board',
-  () => {
-    void queryClient.invalidateQueries({ queryKey: ['icpc-standings', contestId] });
-  },
-  {
+const standings = useLiveQuery({
+  queryKey: ['icpc-standings', contestId, page],
+  queryFn: () => api.getStandings(contestId, page),
+  // How often to read while the tab is not live.
+  pace: (board) => liveBoardPace(contest, board?.live ?? true, serverNow(), SEAT_PACE),
+  live: {
+    channel: contestChannel(contestId),
+    topics: 'icpc.board',
+    // Every page of the board, not only this one.
+    invalidates: ['icpc-standings', contestId],
     spreadMs: SEAT_PACE.liveBoardPollMs,
     minIntervalMs: SEAT_PACE.liveBoardPollMs,
     minDelayMs: 2_500,
   },
-);
-// Poll only as a safety net while events arrive.
-const pace = liveBoardPace(contest, live, serverNow(), SEAT_PACE, heard);
+});
+
+<LiveIndicator channel={contestChannel(contestId)} pollMs={5_000} />
 ```
 
-The callback runs only while the page is visible, spread over up to
-`spreadMs` (2 seconds by default) so a hall of contestants does not read the
-same change in the same instant. A view every contestant reads after every
-result, such as a board, spreads over its whole poll pace: in a busy contest
-the reads then arrive as evenly as polls would, where a short spread sends
-every seat at once after each result and slows the server for everyone.
-`minIntervalMs` caps how often it runs:
-events in between are taken together by the next run. `minDelayMs` waits
-before every run, which a route declared `shared` needs: wait longer than its
-`max_age_ms`, or the read may return the copy cached before the change. A
-broadcast key's reads are the exception: when a server hears one of a
-plugin's events, it drops the plugin's shared answers about that contest to
-broadcast keys before any page hears the event, so an overlay reads the change
-at once (at most one computation every 250 ms).
+The query reads again on every event of its topics, and polls only ten times
+as seldom while the tab hears events, as a safety net (`livePace` sets
+another slow pace). While the stream is connecting, down, held back by a
+proxy, refused or off, it polls at its pace. `subject` filters events by the
+id they name, such as one submission.
 
-For a view that does not follow a board, slow its poll with `livePace`:
+A page outside any contest listens on `SITE_CHANNEL`, for topics your server
+publishes with `publish_site`. Data that moves with time rather than with
+events your server can name, such as a queue's depth or a log tail, polls
+always: pass `live: { pollOnly: 'why it only polls' }`.
 
-```ts
-import { livePace } from '@broccoli/web-sdk/live';
+Reads of one change are spread over up to `spreadMs` (2 seconds by default)
+and run only while the page is visible, so a hall of contestants does not read
+the same change in the same instant. A `reset` after a server restart is
+spread the same way. A view every contestant reads after every result, such
+as a board, spreads over its whole poll pace: in a busy contest the reads then
+arrive as evenly as polls would, where a short spread sends every seat at once
+after each result and slows the server for everyone. `minIntervalMs` caps how
+often it reads: events in between are taken together by the next read.
+`minDelayMs` waits before every read, which a route declared `shared` needs:
+wait longer than its `max_age_ms`, or the read may return the copy cached
+before the change. A broadcast key's reads are the exception: when a server
+hears one of a plugin's events, it drops the plugin's shared answers about
+that contest to broadcast keys before any page hears the event, so an overlay
+reads the change at once (at most one computation every 250 ms).
 
-const pace = livePace(heard, 30_000); // 300 seconds while heard, 30 otherwise
-```
+`LiveIndicator` shows the channel's state: "Live", "Connecting",
+"Reconnecting", or how often the page reads, with the reason on hover. Use it
+wherever a page shows how it updates. `useLiveStatus(channel)` gives the same
+state to a view that draws its own.
 
-`useLiveRefresh(contestId, topic, queryKey, options)` is the short form that
-invalidates `queryKey` on every event.
+For a side effect that is not a query, `useLiveTopic(channel, topics,
+onChange, options)` runs `onChange` for every event, spread and throttled the
+same way, and returns whether the channel is live.

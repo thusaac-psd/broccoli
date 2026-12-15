@@ -19,22 +19,27 @@ sidebar_position: 3
 permissions = ["live"]
 ```
 
-然后为某场比赛发布一个主题名：
+然后为某场比赛发布一个主题名，或用 `publish_site` 向不属于任何比赛的站点页面（管理页或打印站页面）发布：
 
 ```rust
 use broccoli_server_sdk::prelude::*;
 
 let host = Host::new();
 host.live.publish(contest_id, "board", LiveAudience::Contest)?;
+host.live.publish_site(
+    "stations",
+    LiveAudience::Permission { permission: "print:manage".into() },
+)?;
 ```
 
 页面收到的主题为 `<plugin_id>.<name>`，对 ICPC 插件而言即 `icpc.board`。名称为 1 到 40 个字符，只能使用 `a-z`、`0-9`、`_` 和 `-`。受众（audience）决定谁能收到：
 
 | 受众 | 收到者 |
 | --- | --- |
-| `LiveAudience::Contest` | 该比赛的所有页面 |
+| `LiveAudience::Contest` | 该比赛的所有页面；站点事件则为所有已登录的页面 |
 | `LiveAudience::Staff` | 仅比赛工作人员 |
 | `LiveAudience::User { user_id }` | 仅该用户的页面 |
+| `LiveAudience::Permission { permission }` | 持有 `permission` 的查看者的页面 |
 
 实时更新关闭时不会发送任何事件。同一台服务器每 250 毫秒最多发送一次相同的事件，而一连串发布中的最后一次总会发出，因此每次评测后连续发布只会产生少量事件，而不是每次一个。
 
@@ -62,37 +67,37 @@ pub fn announce_board(input: String) -> FnResult<String> {
 
 ## 在前端监听
 
-`@broccoli/web-sdk/live` 中的 `useLiveTopic` 会在某个主题的每个事件到达时运行回调，并返回页面当前是否在接收事件。请把 `@broccoli/web-sdk/live` 加入前端的 `neverBundle` 列表，让插件与宿主共用同一条连接，而不是另开一条。
+会变化的数据用 `@broccoli/web-sdk/live` 中的 `useLiveQuery` 读取。它接受 TanStack `useQuery` 的选项（`refetchInterval` 除外），另加刷新频率和监听位置。请把 `@broccoli/web-sdk/live` 加入前端的 `neverBundle` 列表，让插件与标签页共用同一条连接，而不是另开一条。
 
 ```tsx
 import { liveBoardPace, SEAT_PACE } from '@broccoli/web-sdk/contest';
-import { useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, LiveIndicator, useLiveQuery } from '@broccoli/web-sdk/live';
 
-const queryClient = useQueryClient();
-const heard = useLiveTopic(
-  contestId,
-  'icpc.board',
-  () => {
-    void queryClient.invalidateQueries({ queryKey: ['icpc-standings', contestId] });
-  },
-  {
+const standings = useLiveQuery({
+  queryKey: ['icpc-standings', contestId, page],
+  queryFn: () => api.getStandings(contestId, page),
+  // 标签页不在实时状态时的读取频率。
+  pace: (board) => liveBoardPace(contest, board?.live ?? true, serverNow(), SEAT_PACE),
+  live: {
+    channel: contestChannel(contestId),
+    topics: 'icpc.board',
+    // 榜单的每一页，而不只是当前页。
+    invalidates: ['icpc-standings', contestId],
     spreadMs: SEAT_PACE.liveBoardPollMs,
     minIntervalMs: SEAT_PACE.liveBoardPollMs,
     minDelayMs: 2_500,
   },
-);
-// Poll only as a safety net while events arrive.
-const pace = liveBoardPace(contest, live, serverNow(), SEAT_PACE, heard);
+});
+
+<LiveIndicator channel={contestChannel(contestId)} pollMs={5_000} />
 ```
 
-回调只在页面可见时运行，并分散在最多 `spreadMs`（默认 2 秒）内执行，避免满场选手在同一时刻读取同一变化。榜单这类每个选手在每次评测结果后都会读取的视图，应把读取分散到整个轮询周期内：比赛繁忙时，读取会像轮询一样均匀到达；分散时间太短，则每次出结果后所有座位会同时请求，拖慢所有人的服务器响应。`minIntervalMs` 限制回调的最高频率：期间到达的事件会合并到下一次运行。`minDelayMs` 是每次运行前的等待时间，声明了 `shared` 的路由需要它：等待时间应长于该路由的 `max_age_ms`，否则可能读到变化之前缓存的副本。转播密钥的读取是例外：服务器收到某个插件的事件时，会在任何页面收到该事件之前，丢弃该插件关于这场比赛、给转播密钥的共享应答，因此转播画面能立即读到变化（每 250 毫秒最多计算一次）。
+查询会在其主题的每个事件到达时重新读取；标签页能收到事件时，只以十分之一的频率轮询作为保底（`livePace` 可设定其他慢速频率）。事件流在连接中、不可用、被代理缓冲、被拒绝或已关闭时，按设定频率轮询。`subject` 按事件携带的 ID 过滤事件，例如只关心某一个提交。
 
-对于不跟随榜单的视图，用 `livePace` 放慢轮询：
+不属于任何比赛的页面在 `SITE_CHANNEL` 上监听服务端用 `publish_site` 发布的主题。随时间而非随服务端可描述的事件变化的数据（例如队列长度、日志尾部）始终轮询：传入 `live: { pollOnly: '只轮询的原因' }`。
 
-```ts
-import { livePace } from '@broccoli/web-sdk/live';
+同一次变化的读取会分散在最多 `spreadMs`（默认 2 秒）内，并且只在页面可见时执行，避免全场选手在同一时刻读取同一变化。服务器重启后的 `reset` 也以同样方式分散。每个选手在每次出结果后都会读取的视图（例如榜单）应分散在整个轮询周期内：比赛繁忙时，读取会像轮询一样均匀到达；分散时间过短则会让所有座位在每次出结果后同时请求，拖慢所有人的服务器。`minIntervalMs` 限制读取频率：期间的事件会合并到下一次读取。`minDelayMs` 在每次读取前等待，声明为 `shared` 的路由需要它：等待时间应长于其 `max_age_ms`，否则可能读到变化之前缓存的副本。广播密钥的读取例外：服务器收到插件的事件时，会在任何页面收到事件之前，丢弃该插件针对该比赛缓存给广播密钥的共享应答，因此叠加层能立即读到变化（每 250 毫秒最多计算一次）。
 
-const pace = livePace(heard, 30_000); // 300 seconds while heard, 30 otherwise
-```
+`LiveIndicator` 显示频道状态：“实时”“连接中”“重新连接中”，或页面的刷新频率，悬停可查看原因。页面凡是显示更新状态的地方都应使用它。需要自行绘制的视图可用 `useLiveStatus(channel)` 获取同样的状态。
 
-`useLiveRefresh(contestId, topic, queryKey, options)` 是简写形式，每个事件到达时都会使 `queryKey` 失效。
+不属于查询的副作用可使用 `useLiveTopic(channel, topics, onChange, options)`：它在每个事件到达时运行 `onChange`，以同样方式分散和节流，并返回该频道当前是否实时。
