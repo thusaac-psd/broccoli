@@ -27,7 +27,7 @@ async function open(
   // The live stream refused while live updates are off is a designed
   // answer: the page polls instead.
   const liveOff = (url: string) =>
-    /\/api\/v1\/contests\/\d+\/events$/.test(url);
+    /\/api\/v1\/(contests\/\d+\/)?events(\?|$)/.test(url);
   page.on('response', (response) => {
     if (
       response.status() >= 400 &&

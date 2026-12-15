@@ -1,6 +1,6 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { useLiveTopic } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveTopic } from '@broccoli/web-sdk/live';
 import {
   JUDGING_POLL_MS,
   type Submission,
@@ -32,7 +32,7 @@ export function useSubmissionDetail(submissionId: number) {
   // A contest submission's author hears when its result is in, and reads it
   // then: sooner than the poll for one a plugin outage holds.
   useLiveTopic(
-    query.data?.contest_id,
+    contestChannel(query.data?.contest_id),
     'submission',
     (subject) => {
       if (subject !== undefined && subject !== submissionId) return;

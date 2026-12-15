@@ -747,8 +747,11 @@ pub fn forget_on_live_signal(reads: &SharedReads, signal: &crate::services::live
     use crate::services::live_events::Signal;
     match signal {
         Signal::Event(delivered) => {
-            if let Some((plugin, _)) = delivered.event.topic.split_once('.') {
-                reads.forget(&live_owner(plugin, delivered.event.contest_id));
+            if let (Some((plugin, _)), Some(contest_id)) = (
+                delivered.event.topic.split_once('.'),
+                delivered.event.contest_id,
+            ) {
+                reads.forget(&live_owner(plugin, contest_id));
             }
         }
         Signal::Reset => reads.clear(),
@@ -1028,7 +1031,7 @@ mod tests {
                 id: crate::services::live_events::EntryId::parse("1-0").unwrap(),
                 event: crate::services::live_events::LiveEvent {
                     topic: "plugin-a.board".into(),
-                    contest_id,
+                    contest_id: Some(contest_id),
                     audience: crate::services::live_events::Audience::Contest,
                     subject: None,
                 },

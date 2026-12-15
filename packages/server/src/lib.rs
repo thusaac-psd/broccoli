@@ -104,6 +104,7 @@ pub(crate) fn metrics_test_lock() -> std::sync::MutexGuard<'static, ()> {
         (name = "Code Runs", description = "Custom test runs (test-your-code feature)"),
         (name = "Config", description = "Server-side configuration"),
         (name = "I18n", description = "Localization resource bundles"),
+        (name = "Live", description = "The live stream that tells a page when what it shows changed"),
         (name = "Meta", description = "Server metadata (version, build info)"),
         (name = "Plugin Config", description = "Per-plugin configuration values keyed by scope"),
         (name = "Problem Attachments", description = "Contestant-visible files attached to a problem"),

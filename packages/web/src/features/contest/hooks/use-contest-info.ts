@@ -2,7 +2,7 @@ import { parseApiError, serverNow, useApiClient } from '@broccoli/web-sdk/api';
 import { useAuthReady } from '@broccoli/web-sdk/auth';
 import { type Contest, contestPollPace } from '@broccoli/web-sdk/contest';
 import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { useLiveState } from '@broccoli/web-sdk/live';
+import { contestChannel, useLiveStatus } from '@broccoli/web-sdk/live';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
@@ -26,7 +26,7 @@ export function useContestInfo(contestId: number) {
   const apiClient = useApiClient();
   const authReady = useAuthReady();
   // The contest layout refreshes the contest on every change it hears of.
-  const heard = useLiveState(Number.isFinite(contestId) ? contestId : null);
+  const heard = useLiveStatus(contestChannel(contestId)).state === 'live';
   const query = useQuery({
     queryKey: contestQueryKey(contestId),
     enabled: authReady && Number.isFinite(contestId),
