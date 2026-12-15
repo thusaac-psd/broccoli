@@ -1,11 +1,8 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { SYSTEM_ADMIN } from '@broccoli/web-sdk/permissions';
 import {
   Button,
@@ -17,7 +14,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, Lock, Pause, Play, ScrollText } from 'lucide-react';
 import {
   memo,
@@ -211,11 +207,12 @@ function NodeLog({
   const { t } = useTranslation();
   const apiClient = useApiClient();
   const [limit, setLimit] = useState(LIMIT);
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: ['ops', 'logs', { node, level, q, limit }],
     // Only while someone reads along: the node answers from memory, and
     // nothing is asked of it once the reader pauses.
-    refetchInterval: pollInterval(() => (following ? 5_000 : false)),
+    pace: following ? 5_000 : false,
+    live: { pollOnly: 'a log tail grows with every line a node writes' },
     placeholderData: (previous) => previous,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/logs', {

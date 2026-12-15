@@ -1,5 +1,9 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
+import {
+  contestChannel,
+  SITE_CHANNEL,
+  useLiveQuery,
+} from '@broccoli/web-sdk/live';
 import { QueryLoading, QueryView } from '@broccoli/web-sdk/ui';
 import { Printer } from 'lucide-react';
 
@@ -22,9 +26,10 @@ export function MyPrintsPanel({ contestId }: Props) {
     queryFn: () => api.myJobs(contestId),
     enabled: !!contestId,
     pace: 10_000,
-    // Each move of the viewer's own jobs is told to them alone, at once.
+    // Each move of the viewer's own jobs is told to them alone, at once:
+    // in the job's contest, or on the site for a job outside any.
     live: {
-      channel: contestChannel(contestId),
+      channel: contestId ? contestChannel(contestId) : SITE_CHANNEL,
       topics: 'print.jobs',
       spreadMs: 0,
     },

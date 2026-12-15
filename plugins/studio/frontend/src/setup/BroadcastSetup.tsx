@@ -1,7 +1,8 @@
 import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Badge,
   Button,
@@ -106,10 +107,13 @@ function Setup({ contestId }: { contestId: number }) {
   } = useConsoleKey(contestId, consoleLabel, broadcast.makeKey);
   const origin = window.location.origin;
 
-  const keysQuery = useQuery({
+  const keysQuery = useLiveQuery({
     queryKey: ['studio', String(contestId), 'keys'],
     queryFn: broadcast.keys,
-    refetchInterval: pollInterval(KEYS_POLL_MS),
+    pace: KEYS_POLL_MS,
+    live: {
+      pollOnly: "a key's last use moves with every read an overlay makes",
+    },
   });
   const keysState = useQueryState(keysQuery);
   const keys = keysState.status === 'data' ? keysState.data : null;
@@ -642,10 +646,14 @@ function Preflight({
     if (feed.contest.failed === 401) renewKey();
   }, [feed.contest.failed, renewKey]);
   const now = useServerNow(1_000);
-  const sourcesQuery = useQuery({
+  const sourcesQuery = useLiveQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
-    refetchInterval: pollInterval(SOURCES_POLL_MS),
+    pace: SOURCES_POLL_MS,
+    live: {
+      pollOnly:
+        "a source's state follows its overlay's heartbeats, which no event names",
+    },
   });
   const sourcesState = useQueryState(sourcesQuery);
   const show = feed.show.data;
@@ -677,10 +685,14 @@ function Preflight({
   const relayStatus = useRelayStatus(contestId).data;
   const relayUrl = feedsQuery.data?.relay_url ?? null;
   const reachable = useRelayReach(relayUrl);
-  const captureQuery = useQuery({
+  const captureQuery = useLiveQuery({
     queryKey: ['studio', String(contestId), 'capture'],
     queryFn: studio.capture,
-    refetchInterval: pollInterval(CAPTURE_POLL_MS),
+    pace: CAPTURE_POLL_MS,
+    live: {
+      pollOnly:
+        'machines report by beating, with no event: their state moves with time',
+    },
   });
   const capture = useQueryState(captureQuery);
   const board = feed.board.data;

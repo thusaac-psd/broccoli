@@ -16,33 +16,6 @@ const OWNERS = [
   'packages/web-sdk/src/hooks/poll.ts',
 ];
 
-/**
- * Files that still poll directly, each moving to `useLiveQuery`. The list
- * only shrinks: a file here that no longer polls directly fails too.
- */
-const NOT_MOVED_YET = new Set([
-  'packages/web-sdk/src/hooks/use-server-table.ts',
-  'packages/web/src/features/dlq/hooks/useDlqList.ts',
-  'packages/web/src/features/dlq/hooks/useDlqStats.ts',
-  'packages/web/src/features/ops/components/BroadcastPanel.tsx',
-  'packages/web/src/features/ops/components/ContestantIssuesPanel.tsx',
-  'packages/web/src/features/ops/components/LogsPanel.tsx',
-  'packages/web/src/features/ops/components/OpsWatch.tsx',
-  'packages/web/src/features/ops/components/QueuePanel.tsx',
-  'packages/web/src/features/ops/components/SystemErrorsPanel.tsx',
-  'packages/web/src/features/ops/components/WorkersPanel.tsx',
-  'packages/web/src/features/problem/hooks/use-supported-languages.ts',
-  'packages/web/src/features/submission/components/AllSubmissions.tsx',
-  'packages/web/src/features/system/hooks/useSystemOverview.ts',
-  'packages/web/src/routes/admin_.plugins.tsx',
-  'plugins/studio/frontend/src/console/ShowLog.tsx',
-  'plugins/studio/frontend/src/console/StudioConsole.tsx',
-  'plugins/studio/frontend/src/setup/BroadcastSetup.tsx',
-  'plugins/studio/frontend/src/setup/Recording.tsx',
-  'plugins/studio/frontend/src/setup/TeamFeeds.tsx',
-  'plugins/studio/frontend/src/setup/TeamMachines.tsx',
-]);
-
 function sources(dir: string, out: string[] = []): string[] {
   let entries: string[];
   try {
@@ -84,16 +57,9 @@ test('views poll only through useLiveQuery', () => {
       if (DIRECT_POLL.test(code(readFileSync(file, 'utf8')))) polling.add(path);
     }
   }
-  const unlisted = [...polling].filter((path) => !NOT_MOVED_YET.has(path));
   assert.deepEqual(
-    unlisted,
+    [...polling],
     [],
     'Read changing data with useLiveQuery from @broccoli/web-sdk/live (live: { channel, topics } or { pollOnly: "<why>" }), not refetchInterval or pollInterval.',
-  );
-  const moved = [...NOT_MOVED_YET].filter((path) => !polling.has(path));
-  assert.deepEqual(
-    moved,
-    [],
-    'These files no longer poll directly: remove them from NOT_MOVED_YET.',
   );
 });

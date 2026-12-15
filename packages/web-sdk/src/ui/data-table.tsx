@@ -12,6 +12,7 @@ import { type ApiClient, useApiClient } from '@/api';
 import type {
   ControlledServerTableState,
   PaginationMeta,
+  ServerTablePoll,
   ServerTableResponse,
 } from '@/hooks/use-server-table';
 import { useServerTable } from '@/hooks/use-server-table';
@@ -100,8 +101,8 @@ export interface DataTableProps<TData> {
   onClearFilters?: () => void;
   /** Actions on the list that are not filters, such as Create, at the end. */
   actions?: React.ReactNode;
-  /** Fetch the page again this often (backing off while it fails). */
-  pollEveryMs?: number;
+  /** Keep the page current (`useServerTable`); read once otherwise. */
+  poll?: ServerTablePoll;
   state?: ControlledServerTableState;
   onPageChange?: (page: number) => void;
   onSearchChange?: (search: string) => void;
@@ -198,7 +199,7 @@ export function DataTable<TData>({
   filtersActive = false,
   onClearFilters,
   actions,
-  pollEveryMs,
+  poll,
   state,
   onPageChange,
   onSearchChange,
@@ -230,7 +231,7 @@ export function DataTable<TData>({
     defaultPerPage,
     defaultSortBy,
     defaultSortOrder,
-    pollEveryMs,
+    poll,
     state,
     onPageChange,
     onSearchChange,

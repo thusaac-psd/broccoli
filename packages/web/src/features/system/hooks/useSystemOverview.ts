@@ -1,6 +1,5 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
-import { useQuery } from '@tanstack/react-query';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 
 /** The operations page's pace. */
 export const OPS_PAGE_POLL_MS = 5000;
@@ -22,7 +21,7 @@ export function useSystemOverview({
 } = {}) {
   const apiClient = useApiClient();
 
-  return useQuery({
+  return useLiveQuery({
     queryKey: systemOverviewKey,
     // `/admin/system/overview` is admin-only, so callers without the relevant
     // permission must pass `enabled: false`. Otherwise the query (which polls)
@@ -30,7 +29,11 @@ export function useSystemOverview({
     // component's permission-gated early return, so gating the render is not
     // enough; the fetch itself has to be gated here.
     enabled,
-    refetchInterval: pollInterval(every),
+    pace: every,
+    live: {
+      pollOnly:
+        "the overview's figures (queue depth, waits, latency, heartbeats) move with time",
+    },
     refetchIntervalInBackground: inBackground,
     queryFn: async () => {
       const { data, error } = await apiClient.GET('/admin/system/overview');

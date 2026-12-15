@@ -1,9 +1,10 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { SITE_CHANNEL, useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   getStatusLabel,
   getVerdictFilterLabel,
+  LIST_POLL_MS,
   listPollPace,
   parseVerdictFilter,
   SUBMISSION_STATUS_FILTER_OPTIONS,
@@ -20,7 +21,6 @@ import {
   QueryView,
   SearchInput,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { CircleCheck, Code2, ListFilter } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
@@ -172,7 +172,7 @@ export function AllSubmissions() {
           ...page,
           contestId: appliedContest,
         });
-  const submissionsQuery = useQuery({
+  const submissionsQuery = useLiveQuery({
     queryKey: submissionViewKeys.list(
       'admin',
       appliedQ,
@@ -192,10 +192,17 @@ export function AllSubmissions() {
         sort_order: 'desc',
       }),
     // Rows still being judged move on their own: re-read the page until
-    // every row it shows is settled.
-    refetchInterval: pollInterval<SubmissionListPage>((page) =>
-      listPollPace(page?.data),
-    ),
+    // every row it shows is settled. Every submission made or judged
+    // anywhere is told to whoever may read them all (as this list needs),
+    // so every page reads again then, no more often than it polled.
+    pace: (page: SubmissionListPage | undefined) => listPollPace(page?.data),
+    live: {
+      channel: SITE_CHANNEL,
+      topics: 'submissions',
+      invalidates: submissionViewKeys.list('admin'),
+      spreadMs: 0,
+      minIntervalMs: LIST_POLL_MS,
+    },
   });
 
   const selection = useSubmissionSelection({

@@ -240,6 +240,8 @@ pub async fn create_submission(
         Ok(model)
     };
     let model = attempt.settle(inserted.await)?;
+    // The list of every submission shows the new row now.
+    state.live.submissions_changed(None);
 
     fire_after_submission_hooks(
         &state,
@@ -862,7 +864,7 @@ pub async fn create_contest_submission(
     };
     let model = attempt.settle(inserted.await)?;
     // The contest's full submission list shows the new row now.
-    state.live.submissions_changed(contest_id);
+    state.live.submissions_changed(Some(contest_id));
 
     fire_after_submission_hooks(
         &state,

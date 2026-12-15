@@ -828,6 +828,10 @@ impl TestApp {
             server::services::live_events::stream_key(&mq_namespace),
         );
         tokio::spawn(server::services::live_events::run(live.clone(), db.clone()));
+        tokio::spawn(server::services::live_events::hear_database(
+            live.clone(),
+            db_url.clone(),
+        ));
 
         let plugin_cache = crate::plugin_cache_dir();
         let mut app_config = AppConfig {

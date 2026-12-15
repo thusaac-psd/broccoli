@@ -10,7 +10,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
-import { PER_PAGE } from '../lib/api';
+import { balloonsLive, PER_PAGE } from '../lib/api';
 import type { Page } from '../types';
 
 /** How often a list asks for news: balloons wait seconds, not minutes. */
@@ -18,10 +18,12 @@ export const LIST_POLL_MS = 4_000;
 
 /**
  * One server-paged list of the board, on the SDK's `useServerTable`: the
- * search box, the page and a poll. Changing `scope` (the room) goes back to
- * the first page.
+ * search box, the page, and reads when the balloons move (`balloonsLive`),
+ * polling slowly meanwhile. Changing `scope` (the room) goes back to the
+ * first page.
  */
 export function useBalloonList<T>(
+  contestId: number,
   queryKey: string[],
   fetch: (params: { q: string; page: number }) => Promise<Page<T>>,
   scope = '',
@@ -32,7 +34,7 @@ export function useBalloonList<T>(
       fetch({ q: params.search?.trim() ?? '', page: params.page }),
     defaultPerPage: PER_PAGE,
     debounceMs: 250,
-    pollEveryMs: LIST_POLL_MS,
+    poll: { everyMs: LIST_POLL_MS, live: balloonsLive(contestId) },
   });
   const [lastScope, setLastScope] = useState(scope);
   if (lastScope !== scope) {

@@ -1,9 +1,9 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { type ApiClient, useApiClient } from '@/api';
-import { pollInterval } from '@/hooks/poll';
 import { useQueryState } from '@/hooks/query-state';
+import { type LiveSource, type PollOnly, useLiveQuery } from '@/live/use-live';
 
 export interface ServerTableParams {
   page: number;
@@ -32,6 +32,16 @@ export interface ControlledServerTableState {
   sortOrder: 'asc' | 'desc';
 }
 
+/**
+ * How a table keeps its page current: read again at `everyMs` (backing off
+ * while it fails), and when `live` says it changed, which slows the reads
+ * while its channel is live (see `useLiveQuery`).
+ */
+export interface ServerTablePoll {
+  everyMs: number | false;
+  live: LiveSource | PollOnly;
+}
+
 export interface UseServerTableOptions<T> {
   queryKey: readonly (string | number)[];
   fetchFn: (
@@ -42,8 +52,8 @@ export interface UseServerTableOptions<T> {
   defaultSortBy?: string;
   defaultSortOrder?: 'asc' | 'desc';
   debounceMs?: number;
-  /** Fetch the page again this often (backing off while it fails). */
-  pollEveryMs?: number;
+  /** Keep the page current; read once otherwise. */
+  poll?: ServerTablePoll;
   state?: ControlledServerTableState;
   onPageChange?: (page: number) => void;
   /** Told every search change, whether or not `state` controls the table. */
@@ -54,6 +64,8 @@ export interface UseServerTableOptions<T> {
   ) => void;
 }
 
+const STILL: PollOnly = { pollOnly: 'the table reads its page once' };
+
 export function useServerTable<T>({
   queryKey,
   fetchFn,
@@ -61,7 +73,7 @@ export function useServerTable<T>({
   defaultSortBy,
   defaultSortOrder = 'desc',
   debounceMs = 300,
-  pollEveryMs,
+  poll,
   state,
   onPageChange,
   onSearchChange,
@@ -114,11 +126,12 @@ export function useServerTable<T>({
     ...(sortBy && { sort_order: sortOrder }),
   };
 
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: [...queryKey, params],
     queryFn: () => fetchFn(apiClient, params),
     placeholderData: keepPreviousData,
-    refetchInterval: pollInterval(() => pollEveryMs ?? false),
+    pace: poll?.everyMs ?? false,
+    live: poll?.live ?? STILL,
   });
   const { data, isLoading, isFetching } = query;
 

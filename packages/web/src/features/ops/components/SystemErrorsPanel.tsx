@@ -1,11 +1,8 @@
 import { useApiClient } from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
-import {
-  loadedData,
-  pollInterval,
-  useQueryState,
-} from '@broccoli/web-sdk/hooks';
+import { loadedData, useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { SITE_CHANNEL, useLiveQuery } from '@broccoli/web-sdk/live';
 import { SUBMISSION_VIEW_ALL } from '@broccoli/web-sdk/permissions';
 import {
   EmptyState,
@@ -14,7 +11,6 @@ import {
   QueryView,
   Timestamp,
 } from '@broccoli/web-sdk/ui';
-import { useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, CheckCircle2, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -35,6 +31,8 @@ import {
   type Window,
   WindowSelect,
 } from './OpsFilters';
+
+const ERRORS_POLL_MS = 10_000;
 
 /** The code an error that recorded none is listed under (as the server
  * filters it). */
@@ -150,9 +148,18 @@ function useSystemErrors(filter: {
 }) {
   const apiClient = useApiClient();
   const { q, since, code, page } = filter;
-  return useQuery({
+  return useLiveQuery({
     queryKey: ['ops', 'system-errors', { q, since, code, page }],
-    refetchInterval: pollInterval(10_000),
+    pace: ERRORS_POLL_MS,
+    // A system error is a submission's result: whoever may read every
+    // submission (as this list needs) hears each one made or judged, and
+    // every page reads again, no more often than it polled.
+    live: {
+      channel: SITE_CHANNEL,
+      topics: 'submissions',
+      invalidates: ['ops', 'system-errors'],
+      minIntervalMs: ERRORS_POLL_MS,
+    },
     ...LIVE_LIST,
     queryFn: async () => {
       const { data, error } = await apiClient.GET(

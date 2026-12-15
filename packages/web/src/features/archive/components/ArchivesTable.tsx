@@ -321,7 +321,12 @@ export function ArchivesTable() {
         }
         defaultPerPage={20}
         emptyMessage={t('archives.empty')}
-        pollEveryMs={active ? 3000 : undefined}
+        poll={{
+          everyMs: active ? 3000 : false,
+          live: {
+            pollOnly: 'an export moves through its steps in a background job',
+          },
+        }}
       />
       {confirmDialog}
     </>

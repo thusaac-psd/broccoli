@@ -1063,6 +1063,9 @@ pub async fn resolve_client_issue(
     if !crate::services::client_issues::resolve(&state.db, id, auth_user.user_id).await? {
         return Err(AppError::NotFound(format!("client issue {id} not found")));
     }
+    state
+        .live
+        .site_changed(crate::services::live_events::topics::OPS_ISSUES);
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 

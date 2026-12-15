@@ -1,6 +1,7 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
-import { pollInterval, useQueryState } from '@broccoli/web-sdk/hooks';
+import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
+import { useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Button,
   Dialog,
@@ -60,10 +61,14 @@ const captureKey = (contestId: number) =>
 export function TeamMachines({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
-  const captureQuery = useQuery({
+  const captureQuery = useLiveQuery({
     queryKey: captureKey(contestId),
     queryFn: studio.capture,
-    refetchInterval: pollInterval(CAPTURE_POLL_MS),
+    pace: CAPTURE_POLL_MS,
+    live: {
+      pollOnly:
+        'machines report by beating, with no event: their state moves with time',
+    },
   });
   return (
     <section

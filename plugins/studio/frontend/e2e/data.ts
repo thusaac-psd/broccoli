@@ -9,6 +9,8 @@ export const FEED = `/p/${CONTEST_TYPE}/api/plugins/${CONTEST_TYPE}/contests/1`;
 export const SHOW = '/p/studio/api/plugins/studio/contests/1/show';
 /** The contest's slates, as the console lists them. */
 export const SLATES = SHOW.replace(/\/show$/, '/slates');
+/** The show's log of moves, as the console lists it. */
+export const LOG = SHOW.replace(/\/show$/, '/log');
 /** The contest's brand kit: empty unless a check sets one. */
 export const KIT = SHOW.replace(/\/show$/, '/kit');
 /** Where team feeds play from: no relay unless a check sets one. */

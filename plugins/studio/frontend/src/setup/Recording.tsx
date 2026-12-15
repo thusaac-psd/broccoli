@@ -1,6 +1,6 @@
 import { useErrorMessage } from '@broccoli/web-sdk/api';
-import { pollInterval } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { contestChannel, useLiveQuery } from '@broccoli/web-sdk/live';
 import {
   Button,
   ChoiceCards,
@@ -19,7 +19,7 @@ import {
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
 
@@ -50,10 +50,19 @@ const MODES: readonly RecordingMode[] = ['off', 'webcams', 'screens', 'both'];
 export function RecordingPanel({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const studio = useStudioApi(contestId);
-  const query = useQuery({
+  const query = useLiveQuery({
     queryKey: recordingKey(contestId),
     queryFn: studio.recording,
-    refetchInterval: pollInterval(RECORDING_POLL_MS),
+    pace: RECORDING_POLL_MS,
+    // A change of the setting, or a delete asked, is told to the staff at
+    // once. What the relay records now and its disk arrive in its report
+    // every few seconds, which no event tells: the pace stays while live.
+    live: {
+      channel: contestChannel(contestId),
+      topics: 'studio.recording',
+      spreadMs: 0,
+      livePace: null,
+    },
   });
   return (
     <section

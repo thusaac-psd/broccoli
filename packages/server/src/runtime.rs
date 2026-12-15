@@ -266,6 +266,10 @@ impl ServerRuntime {
             crate::services::live_events::stream_key(&app_config.mq.operation_queue_name),
         );
         tokio::spawn(crate::services::live_events::run(live.clone(), db.clone()));
+        tokio::spawn(crate::services::live_events::hear_database(
+            live.clone(),
+            app_config.database.url.clone(),
+        ));
         if let Some(client) = &redis_client {
             worker_slots.spawn_refresh(client.clone(), app_config.mq.operation_queue_name.clone());
         }
