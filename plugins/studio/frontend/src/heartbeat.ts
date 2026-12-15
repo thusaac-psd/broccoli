@@ -31,6 +31,9 @@ interface Beat {
   /** For the dock: whether OBS is sending the stream, or null when it
       cannot tell. Operations is alerted when it stays off in a contest. */
   streaming?: boolean | null;
+  /** Whether it does part of its work only: for an overlay, that it
+      cannot reach the team feeds. Operations is alerted once it lasts. */
+  degraded?: boolean;
 }
 
 /**
@@ -59,6 +62,7 @@ export function useHeartbeat(beat: Beat) {
           data_age_ms: now.dataAgeMs() ?? undefined,
           release: RELEASE,
           streaming: now.streaming ?? undefined,
+          degraded: now.degraded ?? false,
         };
         try {
           await apiFetch(`${base}/contests/${contestId}/broadcast/heartbeat`, {

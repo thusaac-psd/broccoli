@@ -74,6 +74,8 @@ fn valid_kind(kind: &str) -> bool {
 pub fn health(source: &broadcast_source::Model, now: DateTime<Utc>) -> BroadcastSourceHealth {
     if now - source.last_seen_at >= SILENT_AFTER {
         BroadcastSourceHealth::Silent
+    } else if source.degraded_since.is_some() {
+        BroadcastSourceHealth::Degraded
     } else if source.data_age_ms.is_some_and(|age| age > BEHIND_AFTER_MS) {
         BroadcastSourceHealth::Behind
     } else {
@@ -87,7 +89,7 @@ pub fn health(source: &broadcast_source::Model, now: DateTime<Utc>) -> Broadcast
     tag = "Broadcast",
     operation_id = "reportBroadcastHeartbeat",
     summary = "Report a broadcast source's state",
-    description = "An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). Only a key of this contest is taken; a user's token is not.",
+    description = "An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). A source that runs but does part of its work only says `degraded`; one that sets `watched` is watched by Operations as an overlay is. Only a key of this contest is taken; a user's token is not.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = BroadcastHeartbeatRequest,
     responses(
@@ -167,6 +169,8 @@ pub async fn report_broadcast_heartbeat(
         first_seen_at: Set(now),
         last_seen_at: Set(now),
         last_streamed_at: Set((payload.streaming == Some(true)).then_some(now)),
+        watched: Set(payload.watched),
+        degraded_since: Set(payload.degraded.then_some(now)),
         ..Default::default()
     };
     broadcast_source::Entity::insert(row)
@@ -184,12 +188,21 @@ pub async fn report_broadcast_heartbeat(
                 broadcast_source::Column::Release,
                 broadcast_source::Column::Address,
                 broadcast_source::Column::LastSeenAt,
+                broadcast_source::Column::Watched,
             ])
             // Only a report that it is sending moves when it last streamed.
             .value(
                 broadcast_source::Column::LastStreamedAt,
                 sea_query::Expr::cust(
                     "COALESCE(excluded.last_streamed_at, broadcast_source.last_streamed_at)",
+                ),
+            )
+            // A source still degraded keeps when it became so.
+            .value(
+                broadcast_source::Column::DegradedSince,
+                sea_query::Expr::cust(
+                    "CASE WHEN excluded.degraded_since IS NULL THEN NULL \
+                     ELSE COALESCE(broadcast_source.degraded_since, excluded.degraded_since) END",
                 ),
             )
             .to_owned(),
@@ -331,7 +344,7 @@ pub async fn report_broadcast_issue(
     tag = "Broadcast",
     operation_id = "readBroadcastHealth",
     summary = "Read how a contest's broadcast sources stand, with a broadcast key",
-    description = "Every source that has reported for the contest, by name, with its kind, how it stands (`live`, `behind` or `silent`, as `listBroadcastSources` says), its release and when it last reported: what the OBS dock reads to refresh a source that went silent. Read with a broadcast key of the contest (`X-Broadcast-Key`); it carries no address and no key label.",
+    description = "Every source that has reported for the contest, by name, with its kind, how it stands (`live`, `behind`, `degraded` or `silent`, as `listBroadcastSources` says), its release and when it last reported: what the OBS dock reads to refresh a source that went silent. Read with a broadcast key of the contest (`X-Broadcast-Key`); it carries no address and no key label.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "The contest's sources", body = BroadcastHealthResponse),
@@ -378,7 +391,7 @@ pub async fn read_broadcast_health(
     tag = "Broadcast",
     operation_id = "listBroadcastSources",
     summary = "List a contest's broadcast sources",
-    description = "Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.",
+    description = "Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old), `degraded` (it reports doing part of its work only) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "The contest's sources", body = BroadcastSourceListResponse),
@@ -482,8 +495,9 @@ async fn reported(
 fn urgency(health: BroadcastSourceHealth) -> u8 {
     match health {
         BroadcastSourceHealth::Silent => 0,
-        BroadcastSourceHealth::Behind => 1,
-        BroadcastSourceHealth::Live => 2,
+        BroadcastSourceHealth::Degraded => 1,
+        BroadcastSourceHealth::Behind => 2,
+        BroadcastSourceHealth::Live => 3,
     }
 }
 
@@ -493,7 +507,7 @@ fn urgency(health: BroadcastSourceHealth) -> u8 {
     tag = "Broadcast",
     operation_id = "listWatchedBroadcastSources",
     summary = "List the broadcast sources of every running contest",
-    description = "The sources of every contest not yet ended (`listBroadcastSources` for each), silent first, then behind, then live, with a count of each per contest, for the operations view. Requires `contest:manage`.",
+    description = "The sources of every contest not yet ended (`listBroadcastSources` for each), silent first, then degraded, then behind, then live, with a count of each per contest, for the operations view. Requires `contest:manage`.",
     params(WatchedSourcesQuery),
     responses(
         (status = 200, description = "The sources", body = WatchedSourcesResponse),
@@ -546,18 +560,21 @@ pub async fn list_watched_broadcast_sources(
                 id: row.contest_id,
                 title: contests[&row.contest_id].clone(),
                 silent: 0,
+                degraded: 0,
                 behind: 0,
                 live: 0,
             });
         match row.source.health {
             BroadcastSourceHealth::Silent => summary.silent += 1,
+            BroadcastSourceHealth::Degraded => summary.degraded += 1,
             BroadcastSourceHealth::Behind => summary.behind += 1,
             BroadcastSourceHealth::Live => summary.live += 1,
         }
     }
     let mut summaries: Vec<WatchedContest> = summaries.into_values().collect();
     summaries.sort_by(|a, b| {
-        (b.silent, b.behind, &a.title, a.id).cmp(&(a.silent, a.behind, &b.title, b.id))
+        (b.silent, b.degraded, b.behind, &a.title, a.id)
+            .cmp(&(a.silent, a.degraded, a.behind, &b.title, b.id))
     });
 
     if let Some(contest_id) = query.contest_id {

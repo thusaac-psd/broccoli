@@ -1,9 +1,12 @@
 //! The on-air broadcast sources that need an operator, for the operations
 //! alerts (`services::ops_alerts`).
 //!
-//! Only sources of kind [`ON_AIR_KIND`] count as on air: what a stream
-//! shows. A check page, a tablet or a console going quiet is its own
-//! person's to notice.
+//! Sources of kind [`ON_AIR_KIND`] are watched: what a stream shows. So is
+//! any source that asks to be in its heartbeat, such as the media relay
+//! the overlays play team feeds from. A check page, a tablet or a console
+//! going quiet is its own person's to notice. A watched source that reports
+//! itself degraded for [`DEGRADED_ALERT_AFTER`] alerts too: the source
+//! decides what degraded means for it.
 //!
 //! The stream is watched per contest, not per source: a backup encoder
 //! standing by, or the main one before anyone starts streaming, is normal.
@@ -32,6 +35,9 @@ pub const SILENT_ALERT_AFTER: Duration = Duration::seconds(30);
 /// A source whose data is this old alerts: it has been behind the feed
 /// (more than `BEHIND_AFTER_MS`) for most of this time.
 pub const BEHIND_ALERT_MS: i32 = 15_000;
+/// A watched source degraded this long alerts, so a brief dip pages no
+/// one.
+pub const DEGRADED_ALERT_AFTER: Duration = Duration::seconds(30);
 /// A contest's stream off this long alerts, so a reconnect that recovers
 /// pages no one.
 pub const STREAM_OFF_ALERT_AFTER: Duration = Duration::seconds(30);
@@ -45,6 +51,10 @@ pub struct OnAir {
     pub silent: u64,
     /// The contest, when every silent source is in one.
     pub silent_contest: Option<i32>,
+    /// Watched sources reporting, degraded for [`DEGRADED_ALERT_AFTER`].
+    pub degraded: u64,
+    /// The contest, when every degraded source is in one.
+    pub degraded_contest: Option<i32>,
     /// Sources reporting, with data at least [`BEHIND_ALERT_MS`] old.
     pub behind: u64,
     /// The contest, when every source behind is in one.
@@ -71,6 +81,7 @@ pub fn assess(
     now: DateTime<Utc>,
 ) -> OnAir {
     let mut silent = Vec::new();
+    let mut degraded = Vec::new();
     let mut behind = Vec::new();
     // Each contest's latest stream report in its watch window.
     let mut streamed: BTreeMap<i32, DateTime<Utc>> = BTreeMap::new();
@@ -82,12 +93,19 @@ pub fn assess(
             let latest = streamed.entry(source.contest_id).or_insert(at);
             *latest = (*latest).max(at);
         }
-        if source.kind != ON_AIR_KIND {
+        if source.kind != ON_AIR_KIND && !source.watched {
             continue;
         }
         if now - source.last_seen_at >= SILENT_ALERT_AFTER {
             silent.push(source.contest_id);
-        } else if source.data_age_ms.is_some_and(|age| age >= BEHIND_ALERT_MS) {
+        } else if source
+            .degraded_since
+            .is_some_and(|since| now - since >= DEGRADED_ALERT_AFTER)
+        {
+            degraded.push(source.contest_id);
+        } else if source.kind == ON_AIR_KIND
+            && source.data_age_ms.is_some_and(|age| age >= BEHIND_ALERT_MS)
+        {
             behind.push(source.contest_id);
         }
     }
@@ -99,6 +117,8 @@ pub fn assess(
     OnAir {
         silent: silent.len() as u64,
         silent_contest: one_contest(&silent),
+        degraded: degraded.len() as u64,
+        degraded_contest: one_contest(&degraded),
         behind: behind.len() as u64,
         behind_contest: one_contest(&behind),
         not_streaming: not_streaming.len() as u64,
@@ -118,6 +138,7 @@ pub async fn read<C: ConnectionTrait>(db: &C, now: DateTime<Utc>) -> Result<OnAi
         .filter(
             Condition::any()
                 .add(broadcast_source::Column::Kind.eq(ON_AIR_KIND))
+                .add(broadcast_source::Column::Watched.eq(true))
                 .add(broadcast_source::Column::LastStreamedAt.is_not_null()),
         )
         .all(db)
@@ -160,6 +181,8 @@ mod tests {
             first_seen_at: at(0),
             last_seen_at: at(seen),
             last_streamed_at: None,
+            watched: false,
+            degraded_since: None,
         }
     }
 
@@ -224,6 +247,52 @@ mod tests {
 
     /// An encoder of contest 1 that reports at `seen`, last streaming at
     /// `streamed`.
+    #[test]
+    fn a_source_that_asks_is_watched_for_silence_and_lasting_degradation() {
+        let now = at(1_000);
+        let relay = |seen: i64, degraded: Option<i64>, watched: bool| broadcast_source::Model {
+            watched,
+            degraded_since: degraded.map(at),
+            ..source(1, "relay", seen, Some(0))
+        };
+        // Unwatched, it never alerts.
+        let quiet = assess(&[relay(0, Some(0), false)], &watching(&[1]), now);
+        assert_eq!(quiet, OnAir::default());
+        // Watched, its silence alerts as an overlay's does.
+        let silent = assess(&[relay(0, None, true)], &watching(&[1]), now);
+        assert_eq!((silent.silent, silent.silent_contest), (1, Some(1)));
+        // A dip shorter than the threshold pages no one; one that lasts does.
+        let dip = assess(
+            &[relay(1_000, Some(1_000 - 29), true)],
+            &watching(&[1]),
+            now,
+        );
+        assert_eq!(dip, OnAir::default());
+        let lasting = assess(
+            &[relay(1_000, Some(1_000 - 30), true)],
+            &watching(&[1]),
+            now,
+        );
+        assert_eq!((lasting.degraded, lasting.degraded_contest), (1, Some(1)));
+        // Old data is an overlay's measure only.
+        let aged = broadcast_source::Model {
+            data_age_ms: Some(BEHIND_ALERT_MS),
+            ..relay(1_000, None, true)
+        };
+        assert_eq!(assess(&[aged], &watching(&[1]), now), OnAir::default());
+    }
+
+    #[test]
+    fn a_degraded_overlay_alerts_as_degraded_not_behind() {
+        let now = at(1_000);
+        let overlay = broadcast_source::Model {
+            degraded_since: Some(at(0)),
+            ..source(1, ON_AIR_KIND, 1_000, Some(BEHIND_ALERT_MS))
+        };
+        let on_air = assess(&[overlay], &watching(&[1]), now);
+        assert_eq!((on_air.degraded, on_air.behind), (1, 0));
+    }
+
     fn encoder(seen: i64, streamed: Option<i64>) -> broadcast_source::Model {
         broadcast_source::Model {
             last_streamed_at: streamed.map(at),

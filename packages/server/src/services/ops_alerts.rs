@@ -226,6 +226,12 @@ pub fn assess(inputs: &Inputs<'_>) -> Vec<OpsAlert> {
             on_air.silent_contest,
         ),
         (
+            K::BroadcastDegraded,
+            Warning,
+            on_air.degraded,
+            on_air.degraded_contest,
+        ),
+        (
             K::BroadcastBehind,
             Warning,
             on_air.behind,
@@ -623,6 +629,8 @@ mod tests {
             on_air: OnAir {
                 silent: 2,
                 silent_contest: Some(7),
+                degraded: 3,
+                degraded_contest: Some(8),
                 behind: 1,
                 behind_contest: None,
                 not_streaming: 1,
@@ -642,6 +650,12 @@ mod tests {
                     AlertSeverity::Critical,
                     Some(2),
                     Some(7)
+                ),
+                (
+                    AlertKind::BroadcastDegraded,
+                    AlertSeverity::Warning,
+                    Some(3),
+                    Some(8)
                 ),
                 (
                     AlertKind::BroadcastBehind,

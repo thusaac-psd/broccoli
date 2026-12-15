@@ -42,6 +42,14 @@ pub struct Model {
     /// When a source that sends the stream itself last reported it was
     /// sending (migration m0061); none if it never has.
     pub last_streamed_at: Option<DateTimeUtc>,
+
+    /// Whether Operations watches it as it watches an overlay, by its own
+    /// report (migration m0063).
+    pub watched: bool,
+
+    /// Since when it has reported itself degraded, without a report since
+    /// that says it is not (migration m0063).
+    pub degraded_since: Option<DateTimeUtc>,
 }
 
 impl ActiveModelBehavior for ActiveModel {}

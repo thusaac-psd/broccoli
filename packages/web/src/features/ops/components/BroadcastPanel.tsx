@@ -48,15 +48,20 @@ const CONDITION_LABEL: Record<string, MessageKey> = {
   stream: 'ops.broadcast.issue.stream',
   frames: 'ops.broadcast.issue.frames',
   reloaded: 'ops.broadcast.issue.reloaded',
+  media: 'ops.broadcast.issue.media',
+  'media-restart': 'ops.broadcast.issue.media-restart',
+  relay: 'ops.broadcast.issue.relay',
 };
 
 const HEALTH_DOT: Record<Health, string> = {
   silent: 'bg-destructive',
+  degraded: 'bg-amber-500',
   behind: 'bg-amber-500',
   live: 'bg-emerald-600',
 };
 const HEALTH_LABEL = {
   silent: 'ops.broadcast.health.silent',
+  degraded: 'ops.broadcast.health.degraded',
   behind: 'ops.broadcast.health.behind',
   live: 'ops.broadcast.health.live',
 } as const;
@@ -94,8 +99,10 @@ export function BroadcastPanel() {
               onClick={() => setContest(contest === c.id ? null : c.id)}
               label={c.title}
               figure={
-                c.silent + c.behind > 0
-                  ? t('ops.broadcast.inTrouble', { count: c.silent + c.behind })
+                c.silent + c.degraded + c.behind > 0
+                  ? t('ops.broadcast.inTrouble', {
+                      count: c.silent + c.degraded + c.behind,
+                    })
                   : String(c.live)
               }
             />

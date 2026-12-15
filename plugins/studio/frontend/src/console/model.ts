@@ -7,7 +7,7 @@ import type { BoardRow, Shot, Show } from '../feed/types.ts';
 export interface Source {
   source: string;
   kind: string;
-  health: 'live' | 'behind' | 'silent';
+  health: 'live' | 'behind' | 'degraded' | 'silent';
   key_label: string;
   showing: string;
   show_version: number | null;
@@ -18,11 +18,12 @@ export interface Source {
 }
 
 /**
- * How a source stands for the director: the host's own health, and
+ * How a source stands for the director: the host's own health (an overlay
+ * reports itself `degraded` while it cannot reach the team feeds), and
  * `lagging` for a live overlay that still shows something other than what
  * is on air once a take has had `GRACE_MS` to reach it.
  */
-export type Standing = 'live' | 'lagging' | 'behind' | 'silent';
+export type Standing = 'live' | 'lagging' | 'behind' | 'degraded' | 'silent';
 
 /** How long a take may take to reach an overlay before it counts. */
 export const GRACE_MS = 5_000;
@@ -54,9 +55,10 @@ export function standing(
 /** The worse first, so the list opens on what needs the director. */
 const ORDER: Record<Standing, number> = {
   silent: 0,
-  behind: 1,
-  lagging: 2,
-  live: 3,
+  degraded: 1,
+  behind: 2,
+  lagging: 3,
+  live: 4,
 };
 
 export function bySeverity(
@@ -81,6 +83,7 @@ export function tally(
     live: 0,
     lagging: 0,
     behind: 0,
+    degraded: 0,
     silent: 0,
   };
   for (const { standing } of sources) counts[standing] += 1;

@@ -54,7 +54,8 @@ export interface RelayInput {
   heardSecsAgo: number | null;
   /** The addresses the relay machine reported for itself. */
   addresses: string[];
-  /** Whether this browser reaches `saved`; null while checking. */
+  /** Whether this browser reaches `saved`; null while checking. Only
+      asked while no overlay reports, as the overlays say for themselves. */
   reachable: boolean | null;
 }
 
@@ -65,7 +66,10 @@ const RELAY_QUIET_SECS = 10;
 const BY_IP = /^https?:\/\/\d{1,3}(\.\d{1,3}){3}(:\d+)?$/;
 
 /** The relay line, or none for a contest that uses no team feeds. */
-function relayLine(relay: RelayInput | null): Check | null {
+function relayLine(
+  relay: RelayInput | null,
+  sources: PreflightInput['sources'],
+): Check | null {
   if (relay === null) return { id: 'relay', state: 'unknown' };
   const { saved, heardSecsAgo, addresses, reachable } = relay;
   if (saved === null) {
@@ -76,8 +80,21 @@ function relayLine(relay: RelayInput | null): Check | null {
   if (heardSecsAgo === null || heardSecsAgo >= RELAY_QUIET_SECS) {
     return { id: 'relay', state: 'fail', reason: 'silent' };
   }
-  if (reachable === null) return { id: 'relay', state: 'unknown' };
-  if (!reachable) {
+  // The overlays play the feeds, so what they report wins over this page.
+  const reporting = (sources ?? []).filter((s) => s.standing !== 'silent');
+  const cut = reporting.filter((s) => s.standing === 'degraded').length;
+  if (cut > 0) {
+    return {
+      id: 'relay',
+      state: 'fail',
+      reason: 'overlays',
+      values: { count: cut },
+    };
+  }
+  if (reporting.length === 0 && reachable === null) {
+    return { id: 'relay', state: 'unknown' };
+  }
+  if (reporting.length === 0 && !reachable) {
     return {
       id: 'relay',
       state: 'fail',
@@ -130,7 +147,11 @@ export function preflight(input: PreflightInput): Check[] {
       state: reporting.length > 0 ? 'ok' : 'fail',
       values: { count: reporting.length },
     });
-    const troubled = input.sources.filter((s) => s.standing !== 'live');
+    // An overlay without team feeds is still on Program: the relay line
+    // says so.
+    const troubled = input.sources.filter(
+      (s) => s.standing !== 'live' && s.standing !== 'degraded',
+    );
     checks.push({
       id: 'healthy',
       state:
@@ -176,7 +197,7 @@ export function preflight(input: PreflightInput): Check[] {
   // Without runs the board still shows; only the first-solve and ticker
   // scenes go without.
   checks.push(feedLine('runFeed', input.runs, 'warn'));
-  const relay = relayLine(input.relay);
+  const relay = relayLine(input.relay, input.sources);
   if (relay) checks.push(relay);
 
   const { show } = input;

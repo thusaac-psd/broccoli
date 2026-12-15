@@ -94,6 +94,7 @@ mod m0059_clarification_pin;
 mod m0060_broadcast_issue;
 mod m0061_broadcast_source_streaming;
 mod m0062_broadcast_key_relay_scope;
+mod m0063_broadcast_source_degraded;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -329,6 +330,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0060_broadcast_issue::Migration),
             Box::new(m0061_broadcast_source_streaming::Migration),
             Box::new(m0062_broadcast_key_relay_scope::Migration),
+            Box::new(m0063_broadcast_source_degraded::Migration),
         ]
     }
 }

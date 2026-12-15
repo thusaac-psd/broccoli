@@ -406,7 +406,7 @@ export interface paths {
     };
     /**
      * List the broadcast sources of every running contest
-     * @description The sources of every contest not yet ended (`listBroadcastSources` for each), silent first, then behind, then live, with a count of each per contest, for the operations view. Requires `contest:manage`.
+     * @description The sources of every contest not yet ended (`listBroadcastSources` for each), silent first, then degraded, then behind, then live, with a count of each per contest, for the operations view. Requires `contest:manage`.
      */
     get: operations['listWatchedBroadcastSources'];
     put?: never;
@@ -1374,7 +1374,7 @@ export interface paths {
     };
     /**
      * Read how a contest's broadcast sources stand, with a broadcast key
-     * @description Every source that has reported for the contest, by name, with its kind, how it stands (`live`, `behind` or `silent`, as `listBroadcastSources` says), its release and when it last reported: what the OBS dock reads to refresh a source that went silent. Read with a broadcast key of the contest (`X-Broadcast-Key`); it carries no address and no key label.
+     * @description Every source that has reported for the contest, by name, with its kind, how it stands (`live`, `behind`, `degraded` or `silent`, as `listBroadcastSources` says), its release and when it last reported: what the OBS dock reads to refresh a source that went silent. Read with a broadcast key of the contest (`X-Broadcast-Key`); it carries no address and no key label.
      */
     get: operations['readBroadcastHealth'];
     put?: never;
@@ -1396,7 +1396,7 @@ export interface paths {
     put?: never;
     /**
      * Report a broadcast source's state
-     * @description An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). Only a key of this contest is taken; a user's token is not.
+     * @description An overlay page, or another broadcast source, reports with its broadcast key (`X-Broadcast-Key`) what it shows, the show version it follows and how old its data is. Send it every few seconds: a source silent for 10 seconds is listed `silent` (`listBroadcastSources`). A source that runs but does part of its work only says `degraded`; one that sets `watched` is watched by Operations as an overlay is. Only a key of this contest is taken; a user's token is not.
      */
     post: operations['reportBroadcastHeartbeat'];
     delete?: never;
@@ -1434,7 +1434,7 @@ export interface paths {
     };
     /**
      * List a contest's broadcast sources
-     * @description Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.
+     * @description Every source that has reported for the contest (`reportBroadcastHeartbeat`), by name, with how it stands: `live`, `behind` (its data is more than 2 seconds old), `degraded` (it reports doing part of its work only) or `silent` (no report for 10 seconds: it shows its last frame). Requires `contest:manage`.
      */
     get: operations['listBroadcastSources'];
     put?: never;
@@ -4180,6 +4180,7 @@ export interface components {
       | 'technical_reports'
       | 'questions_waiting'
       | 'broadcast_silent'
+      | 'broadcast_degraded'
       | 'broadcast_behind'
       | 'broadcast_not_streaming';
     /** @enum {string} */
@@ -4362,6 +4363,12 @@ export interface components {
        */
       data_age_ms?: number | null;
       /**
+       * @description Whether it runs but does part of its work only, by its own measure,
+       *     such as a media relay missing many of its feeds. Listed `degraded`
+       *     at once; a watched source degraded for 30 seconds alerts.
+       */
+      degraded?: boolean;
+      /**
        * @description What it is: 1 to 20 of `a-z`, `0-9`, `_` and `-`.
        * @example overlay
        */
@@ -4393,6 +4400,12 @@ export interface components {
        *     window, 30 seconds with no source streaming alerts Operations.
        */
       streaming?: boolean | null;
+      /**
+       * @description Have Operations watch this source as it watches an overlay: 30
+       *     seconds silent, or degraded, alerts once the contest is near. An
+       *     overlay is always watched.
+       */
+      watched?: boolean;
     };
     /**
      * @description What a broadcast source reports going wrong on its own page, with its
@@ -4492,7 +4505,7 @@ export interface components {
      *     own version, which the host does not hold.
      * @enum {string}
      */
-    BroadcastSourceHealth: 'live' | 'behind' | 'silent';
+    BroadcastSourceHealth: 'live' | 'degraded' | 'behind' | 'silent';
     /** @description How one source stands, as a broadcast key reads it: no address, no key. */
     BroadcastSourceHealthEntry: {
       health: components['schemas']['BroadcastSourceHealth'];
@@ -9882,6 +9895,8 @@ export interface components {
     WatchedContest: {
       /** Format: int64 */
       behind: number;
+      /** Format: int64 */
+      degraded: number;
       /** Format: int32 */
       id: number;
       /** Format: int64 */
@@ -9904,7 +9919,7 @@ export interface components {
       pagination: components['schemas']['Pagination'];
       /**
        * @description A page of their sources (of `contest_id` only, when given): silent
-       *     first, then behind, then live, each by contest and name.
+       *     first, then degraded, then behind, then live, each by contest and name.
        */
       sources: components['schemas']['WatchedSource'][];
     };

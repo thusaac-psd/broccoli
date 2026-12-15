@@ -6,6 +6,7 @@ const DOT: Record<Standing, string> = {
   live: 'bg-emerald-500',
   lagging: 'bg-amber-500',
   behind: 'bg-amber-500',
+  degraded: 'bg-amber-500',
   silent: 'bg-red-600',
 };
 
@@ -13,6 +14,7 @@ const ROW: Record<Standing, string> = {
   live: '',
   lagging: 'bg-amber-500/10',
   behind: 'bg-amber-500/10',
+  degraded: 'bg-amber-500/10',
   silent: 'bg-red-600/10',
 };
 

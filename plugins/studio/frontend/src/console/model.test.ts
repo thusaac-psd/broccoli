@@ -49,18 +49,20 @@ test('the troubled sources come first, and are counted', () => {
       source({ source: 'a' }),
       source({ source: 'b', health: 'behind' }),
       source({ source: 'c', health: 'silent' }),
+      source({ source: 'd', health: 'degraded' }),
     ],
     null,
     0,
   );
   assert.deepEqual(
     ranked.map((r) => r.source.source),
-    ['c', 'b', 'a'],
+    ['c', 'd', 'b', 'a'],
   );
   assert.deepEqual(tally(ranked), {
     live: 1,
     lagging: 0,
     behind: 1,
+    degraded: 1,
     silent: 1,
   });
 });

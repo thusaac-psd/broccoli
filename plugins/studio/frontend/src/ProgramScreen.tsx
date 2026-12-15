@@ -11,6 +11,7 @@ import {
 } from './feed/use-screen-feed.ts';
 import { useFontsReady } from './fonts.ts';
 import { useHeartbeat } from './heartbeat.ts';
+import { useRelayReach } from './relay-reach.ts';
 import { Check } from './scenes/Check.tsx';
 import { resolveShot, type SceneShot } from './shot.ts';
 import { ShotFrame, shotName } from './ShotFrame.tsx';
@@ -63,6 +64,19 @@ export function ProgramScreen() {
   const showing = checking ? 'check' : fontsReady ? shotName(shot) : 'loading';
   const source =
     params.get('source')?.trim() || (checking ? 'check' : 'program');
+  // An overlay that cannot reach the team feeds relay says so: it is this
+  // machine that plays them, so the setup page and Operations hear it here.
+  const relayReached = useRelayReach(
+    checking ? null : (feed.feeds.data?.relay_url ?? null),
+  );
+  const noRelay = relayReached === false;
+  const standing = useMemo(
+    () =>
+      noRelay
+        ? [{ condition: 'relay', summary: 'Team feeds relay unreachable' }]
+        : [],
+    [noRelay],
+  );
   useHeartbeat({
     contestId,
     key,
@@ -71,8 +85,9 @@ export function ProgramScreen() {
     showing,
     showVersion: feed.show.data?.version ?? null,
     dataAgeMs: () => dataAgeMs(feed, performance.now()),
+    degraded: noRelay,
   });
-  useIssueReports({ contestId, key, source, feed });
+  useIssueReports({ contestId, key, source, feed, standing });
 
   if (checking) {
     return (

@@ -81,6 +81,9 @@ const STATEMENTS: &[&str] = &[
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_feeds JSONB",
     // The WHEP addresses the relay last reported for itself.
     "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_addresses JSONB",
+    // The running relay's instance id (`relay::instance_of`), which lets it
+    // back in at once after a restart.
+    "ALTER TABLE studio_feed ADD COLUMN IF NOT EXISTS relay_instance TEXT",
     r#"
     CREATE UNIQUE INDEX IF NOT EXISTS studio_feed_relay_secret
         ON studio_feed (relay_secret_hash)

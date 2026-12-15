@@ -362,6 +362,90 @@ async fn a_contests_stream_alerts_only_when_it_drops_with_nothing_in_its_place()
     assert_eq!(off().await, None);
 }
 
+/// A source of any kind can ask to be watched: its silence alerts as an
+/// overlay's does, and so does a degraded state that lasts 30 seconds,
+/// counted from when it began, not from the last report.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watched_source_alerts_when_silent_or_degraded_for_a_while() {
+    let app = TestApp::spawn().await;
+    let admin = app
+        .create_user_with_role("bd_admin", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", false, false).await;
+    let key = make_key(&app, &admin, contest).await;
+    let send = |watched: bool, degraded: bool| {
+        let body = json!({
+            "source": "relay",
+            "kind": "relay",
+            "showing": "350 of 400 feeds up",
+            "watched": watched,
+            "degraded": degraded,
+        });
+        let app = &app;
+        let key = &key;
+        async move {
+            let res = report(app, contest, Some(key), &body).await;
+            assert_eq!(res.status, 204, "{}", res.text);
+        }
+    };
+    let age_degraded = |secs: u32| {
+        let app = &app;
+        async move {
+            app.db
+                .execute_unprepared(&format!(
+                    "UPDATE broadcast_source SET degraded_since = \
+                     degraded_since - interval '{secs} seconds' WHERE contest_id = {contest}"
+                ))
+                .await
+                .unwrap();
+        }
+    };
+    let degraded = || alert(&app, &admin, "broadcast_degraded");
+    let health = || {
+        let app = &app;
+        let admin = &admin;
+        async move {
+            let res = app.get_with_token(&sources(contest), admin).await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            res.body["sources"][0]["health"].clone()
+        }
+    };
+
+    // Degraded but not watched: listed so, never alerted.
+    send(false, true).await;
+    assert_eq!(health().await, "degraded");
+    age_degraded(60).await;
+    assert_eq!(degraded().await, None);
+
+    // Watched: a dip under 30 seconds stays quiet, even reported again.
+    send(true, false).await;
+    assert_eq!(health().await, "live");
+    send(true, true).await;
+    age_degraded(20).await;
+    send(true, true).await;
+    assert_eq!(degraded().await, None);
+    // Past 30 seconds since it began, an alert naming the contest.
+    age_degraded(11).await;
+    send(true, true).await;
+    let alert_now = degraded().await.expect("degraded");
+    assert_eq!(alert_now["severity"], "warning");
+    assert_eq!(alert_now["count"], 1);
+    assert_eq!(alert_now["contest_id"], contest);
+
+    // Recovered: cleared, and a new dip starts its count again.
+    send(true, false).await;
+    assert_eq!(degraded().await, None);
+    send(true, true).await;
+    assert_eq!(degraded().await, None);
+
+    // Silent, a watched source alerts as an overlay does.
+    silence(&app, contest, 31).await;
+    let silent = alert(&app, &admin, "broadcast_silent")
+        .await
+        .expect("silent");
+    assert_eq!(silent["count"], 1);
+}
+
 /// A contest's sources are watched only from half an hour before its start
 /// until its end.
 #[tokio::test(flavor = "multi_thread")]

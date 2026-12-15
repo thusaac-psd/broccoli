@@ -150,7 +150,11 @@ async fn run(
         Ok(Ended::Replaced) => ExitCode::from(relay::REPLACED_EXIT),
         Err(e) => {
             error!("{e:#}");
-            ExitCode::FAILURE
+            if e.downcast_ref::<relay::Refused>().is_some() {
+                ExitCode::from(relay::REFUSED_EXIT)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }

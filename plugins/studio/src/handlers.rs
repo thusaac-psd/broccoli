@@ -392,7 +392,8 @@ pub fn handle_relay_config(
         .into());
     }
     let take_over = req.query.get("take_over").is_some_and(|v| v == "1");
-    let Some(secret) = relay::rotate_relay_secret(host, info.id, take_over)? else {
+    let instance = relay::instance_of(req.query.get("instance").map(String::as_str));
+    let Some(secret) = relay::rotate_relay_secret(host, info.id, take_over, instance)? else {
         return Err(PluginHttpResponse::refuse(
             409,
             Refusal::RelayBusy,
@@ -443,8 +444,9 @@ pub fn handle_relay_report(
         )
         .into());
     }
-    if relay::record_report(host, relay_secret(req), &report)? {
-        ok(serde_json::json!({}))
+    if let Some(contest_id) = relay::record_report(host, relay_secret(req), &report)? {
+        let answer = relay::read_relay_status(host, contest_id)?.answer();
+        ok(serde_json::to_value(answer).map_err(|e| ApiError::internal(e.to_string()))?)
     } else {
         Err(PluginHttpResponse::refuse(
             403,

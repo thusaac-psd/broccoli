@@ -73,19 +73,23 @@ pub fn rotate_relay_secret(
     host: &Host,
     contest_id: i32,
     take_over: bool,
+    instance: Option<&str>,
 ) -> Result<Option<String>, SdkError> {
     let secret = new_secret(host)?;
+    // The running relay's own instance, restarted, comes back at once.
     let rotated = host.db.execute_with_args(
         &format!(
             "INSERT INTO studio_feed (contest_id, relay_url, changed_at, changed_by, \
-                                      relay_secret_hash, relay_seen_at) \
-             VALUES ($2, NULL, now(), 'relay', {}, now()) \
+                                      relay_secret_hash, relay_seen_at, relay_instance) \
+             VALUES ($2, NULL, now(), 'relay', {}, now(), $5) \
              ON CONFLICT (contest_id) DO UPDATE \
                SET relay_secret_hash = EXCLUDED.relay_secret_hash, \
-                   relay_seen_at = EXCLUDED.relay_seen_at \
+                   relay_seen_at = EXCLUDED.relay_seen_at, \
+                   relay_instance = EXCLUDED.relay_instance \
              WHERE $3 OR studio_feed.relay_secret_hash IS NULL \
                 OR studio_feed.relay_seen_at IS NULL \
-                OR studio_feed.relay_seen_at < now() - make_interval(secs => $4::double precision)",
+                OR studio_feed.relay_seen_at < now() - make_interval(secs => $4::double precision) \
+                OR studio_feed.relay_instance = $5",
             hash_of(1)
         ),
         &[
@@ -93,9 +97,23 @@ pub fn rotate_relay_secret(
             Value::from(contest_id),
             Value::from(take_over),
             Value::from(RELAY_QUIET_SECS),
+            instance.map_or(Value::Null, Value::from),
         ],
     )?;
     Ok((rotated > 0).then_some(secret))
+}
+
+/// The longest relay instance id kept.
+pub const INSTANCE_MAX: usize = 64;
+
+/// A relay's instance id, the same across its restarts on one machine:
+/// 16 to [`INSTANCE_MAX`] lowercase letters and digits, else none.
+pub fn instance_of(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| {
+        (16..=INSTANCE_MAX).contains(&v.len())
+            && v.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    })
 }
 
 /// One feed as the relay last saw it.
@@ -150,11 +168,21 @@ pub fn relay_urls(addresses: &[String]) -> Vec<String> {
 /// a large final, with a margin.
 pub const REPORT_FEEDS_MAX: usize = 1_000;
 
-/// Records `report` from the relay holding `secret`. False when `secret` is
-/// not the current one: another relay took over, and this one stops.
-pub fn record_report(host: &Host, secret: &str, report: &RelayReport) -> Result<bool, SdkError> {
+#[derive(Deserialize)]
+struct ContestRow {
+    contest_id: i32,
+}
+
+/// Records `report` from the relay holding `secret`, answering its
+/// contest. None when `secret` is not the current one: another relay took
+/// over, and this one stops.
+pub fn record_report(
+    host: &Host,
+    secret: &str,
+    report: &RelayReport,
+) -> Result<Option<i32>, SdkError> {
     if secret.is_empty() {
-        return Ok(false);
+        return Ok(None);
     }
     let feeds = serde_json::to_value(&report.feeds)
         .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
@@ -182,7 +210,17 @@ pub fn record_report(host: &Host, secret: &str, report: &RelayReport) -> Result<
             Value::from(addresses),
         ],
     )?;
-    Ok(recorded > 0)
+    if recorded == 0 {
+        return Ok(None);
+    }
+    let row: Option<ContestRow> = host.db.query_one_with_args(
+        &format!(
+            "SELECT contest_id FROM studio_feed WHERE relay_secret_hash = {}",
+            hash_of(1)
+        ),
+        &[Value::from(secret)],
+    )?;
+    Ok(row.map(|row| row.contest_id))
 }
 
 /// How one team feed stands.
@@ -246,6 +284,34 @@ pub struct RelayStatus {
     /// Every team, the ones with a feed down first, then those never seen,
     /// then by room, seat and username.
     pub teams: Vec<TeamFeedStatus>,
+}
+
+/// What studio answers a relay's report: how its feeds stand against the
+/// teams registered, so its heartbeat says so.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportAnswer {
+    pub up: usize,
+    pub expected: usize,
+    /// More than a tenth of the expected feeds dropped: published once and
+    /// not now. Feeds never published do not count, so a relay waiting for
+    /// teams to start is not degraded.
+    pub degraded: bool,
+}
+
+impl RelayStatus {
+    pub fn answer(&self) -> ReportAnswer {
+        let down = self
+            .teams
+            .iter()
+            .flat_map(|team| [team.cam.state, team.screen.state])
+            .filter(|state| *state == FeedState::Down)
+            .count();
+        ReportAnswer {
+            up: self.up,
+            expected: self.expected,
+            degraded: down * 10 > self.expected,
+        }
+    }
 }
 
 /// A team as the contest registers it.
@@ -603,5 +669,56 @@ mod tests {
         );
         let many: Vec<String> = (1..=20).map(|n| format!("10.0.0.{n}")).collect();
         assert_eq!(relay_urls(&many).len(), REPORT_ADDRESSES_MAX);
+    }
+
+    #[test]
+    fn a_relay_is_degraded_once_a_tenth_of_its_feeds_dropped() {
+        let team = |user_id: i32, cam: FeedState, screen: FeedState| TeamFeedStatus {
+            user_id,
+            username: format!("team{user_id}"),
+            display_name: String::new(),
+            room: None,
+            seat: None,
+            cam: FeedStatus {
+                state: cam,
+                ..FeedStatus::NEVER
+            },
+            screen: FeedStatus {
+                state: screen,
+                ..FeedStatus::NEVER
+            },
+        };
+        let status = |teams: Vec<TeamFeedStatus>| RelayStatus {
+            heard_secs_ago: Some(1.0),
+            addresses: Vec::new(),
+            up: 0,
+            expected: teams.len() * 2,
+            teams,
+        };
+        use FeedState::{Down, Never, Up};
+        // 10 teams, 20 feeds: two down is a tenth, not more.
+        let mut teams: Vec<_> = (1..=10).map(|id| team(id, Up, Up)).collect();
+        teams[0].cam.state = Down;
+        teams[1].screen.state = Down;
+        assert!(!status(teams.clone()).answer().degraded);
+        teams[2].cam.state = Down;
+        assert!(status(teams).answer().degraded);
+        // Teams not yet publishing are not a degraded relay.
+        let waiting: Vec<_> = (1..=10).map(|id| team(id, Never, Never)).collect();
+        assert!(!status(waiting).answer().degraded);
+        assert!(!status(Vec::new()).answer().degraded);
+    }
+
+    #[test]
+    fn an_instance_id_is_lowercase_letters_and_digits() {
+        assert_eq!(
+            instance_of(Some("0123456789abcdef")),
+            Some("0123456789abcdef")
+        );
+        assert_eq!(instance_of(Some("0123456789abcde")), None);
+        assert_eq!(instance_of(Some("0123456789ABCDEF")), None);
+        assert_eq!(instance_of(Some("0123456789abcde'")), None);
+        assert_eq!(instance_of(Some(&"a".repeat(65))), None);
+        assert_eq!(instance_of(None), None);
     }
 }

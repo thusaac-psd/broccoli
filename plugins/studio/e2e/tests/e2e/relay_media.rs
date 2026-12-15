@@ -186,19 +186,36 @@ async fn the_relay_lets_only_a_current_feed_token_read_and_stops_once_taken_over
         assert_eq!(ask_relay(path, "whep", &token).await, 400, "{path}");
     }
 
-    // A second relay is refused while this one reports; one that takes over
-    // replaces it, and this one stops.
+    // While this relay reports, another is refused. The same relay
+    // restarted on its machine, which sends the instance id it keeps in its
+    // directory, gets back in at once; this run, now stale, stops.
     let config = format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/relay/config");
+    let own = std::fs::read_to_string(dir.join("instance")).unwrap();
+    let other = "0123456789abcdef0123456789abcdef";
+    assert_ne!(own, other);
     let (status, body) = with_key(&app, &config, &relay_key).await;
     assert_eq!(status, 409, "{body}");
-    let (status, body) = with_key(&app, &format!("{config}?take_over=1"), &relay_key).await;
+    let (status, body) = with_key(&app, &format!("{config}?instance={other}"), &relay_key).await;
+    assert_eq!(status, 409, "{body}");
+    let (status, body) = with_key(&app, &format!("{config}?instance={own}"), &relay_key).await;
     assert_eq!(status, 200, "{body}");
     let ended = tokio::time::timeout(READY_WITHIN, running)
         .await
-        .expect("the replaced relay stops")
+        .expect("the stale relay stops")
         .unwrap()
         .unwrap();
     assert_eq!(ended, Ended::Replaced);
+
+    // Another machine still waits, unless it takes over.
+    let (status, body) = with_key(&app, &format!("{config}?instance={other}"), &relay_key).await;
+    assert_eq!(status, 409, "{body}");
+    let (status, body) = with_key(
+        &app,
+        &format!("{config}?instance={other}&take_over=1"),
+        &relay_key,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
     stop.cancel();
     let _ = std::fs::remove_dir_all(dir);
 }

@@ -10,7 +10,7 @@ use std::process::Command;
 
 use anyhow::{Context, bail};
 
-use crate::relay::REPLACED_EXIT;
+use crate::relay::{REFUSED_EXIT, REPLACED_EXIT};
 
 /// Where the installed relays keep their keys.
 pub const KEY_DIR: &str = "/etc/broccoli-feeds";
@@ -43,7 +43,7 @@ pub fn unit(exe: &Path, mediamtx: &Path, server: &str, contest: i32) -> String {
          --key-file {key} --mediamtx {mediamtx} --dir {state}/c{contest}\n\
          Restart=always\n\
          RestartSec=2\n\
-         RestartPreventExitStatus={REPLACED_EXIT}\n\
+         RestartPreventExitStatus={REPLACED_EXIT} {REFUSED_EXIT}\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
@@ -136,7 +136,7 @@ mod tests {
              --dir /var/lib/broccoli-feeds/c7\n"
         ));
         assert!(unit.contains("Restart=always\n"));
-        assert!(unit.contains("RestartPreventExitStatus=3\n"));
+        assert!(unit.contains("RestartPreventExitStatus=3 4\n"));
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("bk_"), "the key stays in its file");
         assert_eq!(service(7), "broccoli-feeds-c7");
