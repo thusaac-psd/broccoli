@@ -15,12 +15,20 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+broccoli-cli-core = { path = "../../../packages/cli-core" }
+broccoli-server-sdk.workspace = true
+chrono.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
+futures.workspace = true
 dialoguer = { version = "0.11", default-features = false, features = ["password"] }
 local-ip-address = "0.6"
+rand.workspace = true
 reqwest.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

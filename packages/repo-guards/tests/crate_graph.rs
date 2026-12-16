@@ -89,8 +89,12 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("stress-test", &["broccoli-api-types", "common"]),
     ("repo-guards", &[]),
     // Plugins' native tools: standalone programs that reach the server over
-    // HTTP only.
-    ("broccoli-feeds", &[]),
+    // HTTP only. The feeds tool reads the board and run feeds in their SDK
+    // shapes, and signs staff in through the CLI's device flow.
+    (
+        "broccoli-feeds",
+        &["broccoli-server-sdk", "broccoli-cli-core"],
+    ),
 ];
 
 /// What a plugin's host-side test crate (`plugins/<plugin>/e2e`) may depend

@@ -1,9 +1,9 @@
 //! `broccoli-feeds`: runs the media relay for Broccoli studio's team feeds,
-//! and the capture agent that sends each contestant machine's screen and
-//! webcam to it. The setup page prints the whole command. The relay key
-//! and the enrolment code come from a file, the environment or a prompt
-//! that does not echo them, never an argument, which the process list and
-//! the shell's history keep.
+//! the capture agent that sends each contestant machine's screen and webcam
+//! to it, and the CLICS bridge that serves a contest to ICPC tools. The
+//! setup page prints the whole command. Keys and the enrolment code come
+//! from a file, the environment or a prompt that does not echo them, never
+//! an argument, which the process list and the shell's history keep.
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use broccoli_feeds::capture;
+use broccoli_feeds::clics;
 use broccoli_feeds::devices::MachineDevices;
 use broccoli_feeds::relay::{self, Ended, RelayOptions};
 use clap::{Args, Parser, Subcommand};
@@ -35,6 +36,101 @@ enum Command {
     /// The capture agent: this contestant machine's screen and webcam.
     #[command(subcommand)]
     Capture(CaptureCommand),
+    /// The CLICS bridge: a contest served as the CLICS Contest API to ICPC
+    /// tools, from the board and run feeds the overlays read.
+    #[command(subcommand)]
+    Clics(ClicsCommand),
+}
+
+#[derive(Subcommand)]
+enum ClicsCommand {
+    /// Run the bridge here until stopped. The broadcast key is read from
+    /// --key-file, else BROCCOLI_BROADCAST_KEY, else asked for.
+    Run {
+        #[command(flatten)]
+        target: Target,
+        /// A file holding a broadcast key of the contest.
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        #[command(flatten)]
+        place: ClicsPlace,
+    },
+    /// Install the bridge as a service that starts at boot and restarts
+    /// when it exits. Run with sudo; the key is asked for, or read from
+    /// BROCCOLI_BROADCAST_KEY.
+    #[cfg(target_os = "linux")]
+    Install {
+        #[command(flatten)]
+        target: Target,
+        /// Where the API listens. Basic auth over plain HTTP belongs on the
+        /// closed contest network only.
+        #[arg(long, default_value = clics::DEFAULT_BIND)]
+        bind: String,
+    },
+    /// Stop the contest's bridge service and remove it and its key. Its
+    /// accounts and event log stay.
+    #[cfg(target_os = "linux")]
+    Uninstall {
+        /// The contest's id.
+        #[arg(long)]
+        contest: i32,
+    },
+    /// Sign a staff member in to the bridge, for the full view: enter the
+    /// code shown in the browser. The bridge keeps the session and
+    /// refreshes it itself; a running bridge takes it at its next read.
+    Login {
+        #[command(flatten)]
+        target: Target,
+        /// Where the bridge keeps its state. Defaults to the installed
+        /// service's directory for the contest.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// A file holding an access token to keep (a staff member's, for
+        /// example one copied from the web UI) instead of signing in through
+        /// the browser. `BROCCOLI_TOKEN` does the same.
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+    },
+    /// Sign the bridge's staff member out: the full view stops serving.
+    Logout {
+        #[command(flatten)]
+        target: Target,
+        /// Where the bridge keeps its state.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+    /// Print the two accounts ICPC tools sign in with.
+    Accounts {
+        /// Where the bridge keeps its accounts. Defaults to the installed
+        /// service's directory for --contest.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The contest's id.
+        #[arg(long)]
+        contest: i32,
+    },
+    /// Give both accounts new passwords. A running bridge takes them when
+    /// it next starts; every tool must be given the new ones.
+    Rotate {
+        /// Where the bridge keeps its accounts.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The contest's id.
+        #[arg(long)]
+        contest: i32,
+    },
+}
+
+#[derive(Args)]
+struct ClicsPlace {
+    /// Where the accounts and event logs are kept. Defaults to the
+    /// installed service's directory for the contest.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// Where the API listens. Basic auth over plain HTTP belongs on the
+    /// closed contest network only.
+    #[arg(long, default_value = clics::DEFAULT_BIND)]
+    bind: std::net::SocketAddr,
 }
 
 #[derive(Subcommand)]
@@ -188,24 +284,182 @@ fn beside_or_path(program: &str) -> PathBuf {
 /// The relay key, from `file`, else `BROCCOLI_RELAY_KEY`, else a prompt
 /// that does not echo it.
 fn relay_key(file: Option<PathBuf>) -> anyhow::Result<String> {
+    secret(file, "BROCCOLI_RELAY_KEY", "relay key")
+}
+
+/// A broadcast key for the CLICS bridge, from `file`, else
+/// `BROCCOLI_BROADCAST_KEY`, else a prompt that does not echo it.
+fn broadcast_key(file: Option<PathBuf>) -> anyhow::Result<String> {
+    secret(file, "BROCCOLI_BROADCAST_KEY", "broadcast key")
+}
+
+/// A staff access token for the CLICS bridge, from `file`, else
+/// `BROCCOLI_TOKEN`; none means signing in through the browser.
+fn staff_token(file: Option<PathBuf>) -> anyhow::Result<Option<String>> {
+    let token = match file {
+        Some(file) => std::fs::read_to_string(&file)
+            .with_context(|| format!("reading the access token from {}", file.display()))?,
+        None => match std::env::var("BROCCOLI_TOKEN") {
+            Ok(token) => token,
+            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(e) => return Err(e).context("reading BROCCOLI_TOKEN"),
+        },
+    };
+    let token = token.trim();
+    if token.is_empty() {
+        anyhow::bail!("the access token is empty");
+    }
+    Ok(Some(token.to_string()))
+}
+
+fn secret(file: Option<PathBuf>, env: &str, what: &str) -> anyhow::Result<String> {
     let key = if let Some(file) = file {
         std::fs::read_to_string(&file)
-            .with_context(|| format!("reading the relay key from {}", file.display()))?
-    } else if let Ok(key) = std::env::var("BROCCOLI_RELAY_KEY") {
+            .with_context(|| format!("reading the {what} from {}", file.display()))?
+    } else if let Ok(key) = std::env::var(env) {
         key
     } else if std::io::stdin().is_terminal() {
+        let mut prompt = what.to_string();
+        prompt[..1].make_ascii_uppercase();
         dialoguer::Password::new()
-            .with_prompt("Relay key (from the broadcast setup page)")
+            .with_prompt(format!("{prompt} (from the broadcast setup page)"))
             .interact()
-            .context("reading the relay key")?
+            .with_context(|| format!("reading the {what}"))?
     } else {
-        anyhow::bail!("no relay key: pass --key-file or set BROCCOLI_RELAY_KEY");
+        anyhow::bail!("no {what}: pass --key-file or set {env}");
     };
     let key = key.trim();
     if key.is_empty() {
-        anyhow::bail!("the relay key is empty");
+        anyhow::bail!("the {what} is empty");
     }
     Ok(key.to_string())
+}
+
+/// Where contest `contest`'s bridge keeps its accounts and logs unless told.
+fn clics_dir(dir: Option<PathBuf>, contest: i32) -> PathBuf {
+    dir.unwrap_or_else(|| {
+        #[cfg(target_os = "linux")]
+        let dir = broccoli_feeds::install::clics_dir(contest);
+        #[cfg(not(target_os = "linux"))]
+        let dir = std::env::temp_dir().join(format!("broccoli-clics-c{contest}"));
+        dir
+    })
+}
+
+fn print_accounts(accounts: &clics::accounts::Accounts) {
+    for view in clics::accounts::View::ALL {
+        println!("{}: {}", view.name(), accounts.password(view));
+    }
+}
+
+async fn clics_command(command: ClicsCommand) -> anyhow::Result<()> {
+    match command {
+        ClicsCommand::Run {
+            target,
+            key_file,
+            place,
+        } => {
+            let key = broadcast_key(key_file)?;
+            let stop = CancellationToken::new();
+            let on_signal = stop.clone();
+            tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    on_signal.cancel();
+                }
+            });
+            clics::run::run(
+                clics::run::ClicsOptions {
+                    server: target.server,
+                    contest_id: target.contest,
+                    key,
+                    dir: clics_dir(place.dir, target.contest),
+                    bind: place.bind,
+                },
+                stop,
+            )
+            .await
+        }
+        #[cfg(target_os = "linux")]
+        ClicsCommand::Install { target, bind } => {
+            use broccoli_feeds::install;
+            let key = broadcast_key(None)?;
+            let exe = std::env::current_exe()
+                .and_then(std::fs::canonicalize)
+                .context("finding this program")?;
+            install::install_clics(&exe, &target.server, target.contest, &key, &bind)?;
+            let (accounts, _) =
+                clics::accounts::Accounts::load_or_make(&install::clics_dir(target.contest))?;
+            println!(
+                "The CLICS bridge for contest {contest} runs as the service {service} and \
+                 starts at boot, serving http://{bind}/api.\nIts log: journalctl -u {service} -f\n\
+                 Sign ICPC tools in with one of these (Basic auth):",
+                contest = target.contest,
+                service = install::clics_service(target.contest),
+            );
+            print_accounts(&accounts);
+            Ok(())
+        }
+        #[cfg(target_os = "linux")]
+        ClicsCommand::Uninstall { contest } => {
+            broccoli_feeds::install::uninstall_clics(contest)?;
+            println!(
+                "The CLICS bridge for contest {contest} is stopped and removed. Its accounts \
+                 and event log stay in {}.",
+                broccoli_feeds::install::clics_dir(contest).display()
+            );
+            Ok(())
+        }
+        ClicsCommand::Accounts { dir, contest } => {
+            let (accounts, _) = clics::accounts::Accounts::load_or_make(&clics_dir(dir, contest))?;
+            print_accounts(&accounts);
+            Ok(())
+        }
+        ClicsCommand::Login {
+            target,
+            dir,
+            token_file,
+        } => {
+            let dir = clics_dir(dir, target.contest);
+            let token = staff_token(token_file)?;
+            let name = tokio::task::spawn_blocking(move || match token {
+                Some(token) => clics::login::login_with_token(&target.server, &dir, &token),
+                None => clics::login::login(&target.server, &dir, |code| {
+                    println!(
+                        "Open {} and enter the code {}, signed in as a staff member of the contest.",
+                        code.verification_url, code.user_code
+                    );
+                }),
+            })
+            .await
+            .context("signing in")??;
+            println!(
+                "Signed in as {name}. The bridge reads the full view as {name} from its next read,                  and keeps the sign-in fresh itself."
+            );
+            Ok(())
+        }
+        ClicsCommand::Logout { target, dir } => {
+            let dir = clics_dir(dir, target.contest);
+            let removed =
+                tokio::task::spawn_blocking(move || clics::login::logout(&target.server, &dir))
+                    .await
+                    .context("signing out")??;
+            println!(
+                "{}",
+                if removed {
+                    "Signed out. The full view stops serving at the bridge's next read."
+                } else {
+                    "No staff member was signed in to the bridge."
+                }
+            );
+            Ok(())
+        }
+        ClicsCommand::Rotate { dir, contest } => {
+            let accounts = clics::accounts::Accounts::rotate(&clics_dir(dir, contest))?;
+            println!("New passwords; restart the bridge and give every tool the new one:");
+            print_accounts(&accounts);
+            Ok(())
+        }
+    }
 }
 
 async fn run(
@@ -428,6 +682,12 @@ async fn main() -> ExitCode {
         .init();
     let command = match Cli::parse().command {
         Command::Relay(command) => command,
+        Command::Clics(command) => {
+            return match clics_command(command).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => failed(&e),
+            };
+        }
         Command::Capture(command) => {
             let done = match command {
                 CaptureCommand::Run { agent, server } => return capture_run(agent, server).await,
