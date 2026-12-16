@@ -13,6 +13,9 @@ pub mod open;
 pub mod run;
 pub mod wire;
 
+#[cfg(test)]
+mod mock_platform_tests;
+
 use std::path::Path;
 
 use anyhow::{Context, bail};
