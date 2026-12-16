@@ -267,6 +267,8 @@ export interface MachineReport {
   version: string;
   /** Its ffmpeg has no tee muxer, so it sends no small copies. */
   no_tee: boolean;
+  /** The feeds whose lost small copy it gave up bringing back. */
+  copy_lost: ('cam' | 'screen')[];
 }
 
 /** A contestant machine enrolled to capture its team. */

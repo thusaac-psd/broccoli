@@ -402,6 +402,7 @@ export function capture({
     last_error: error,
     version: '0.1.0',
     no_tee: false,
+    copy_lost: [],
   });
   const agents = teams.map((team, i) => {
     const hostname =
