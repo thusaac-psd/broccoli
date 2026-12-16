@@ -115,6 +115,9 @@ pub struct FeedRun {
     pub problem_id: i32,
     /// The problem's label in the contest.
     pub label: String,
+    /// The language the run is written in, as the contest names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     /// When the run was made, in whole seconds on the contestant's own
     /// contest clock (a late start or a pause of their own moves it).
     pub contest_seconds: i64,
@@ -175,6 +178,7 @@ mod tests {
             display_name: "Ana".into(),
             problem_id: 10,
             label: "A".into(),
+            language: None,
             contest_seconds: 125,
             submitted_at_ms: 1_700_000_125_000,
             judged_at_ms: None,
@@ -239,6 +243,7 @@ mod tests {
             display_name: "Ana".into(),
             problem_id: 10,
             label: "A".into(),
+            language: None,
             contest_seconds: 125,
             submitted_at_ms: 1_700_000_125_000,
             judged_at_ms: None,
@@ -272,6 +277,7 @@ mod tests {
             verdict: Some(Verdict::Accepted),
             first_solve: true,
             disqualified: true,
+            language: Some("cpp".into()),
             ..run
         };
         let value = serde_json::to_value(&judged).unwrap();
@@ -281,6 +287,7 @@ mod tests {
         assert_eq!(value["first_solve"], true);
         assert_eq!(value["disqualified"], true);
         assert_eq!(value["judged_at_ms"], 1_700_000_131_000_i64);
+        assert_eq!(value["language"], "cpp");
         assert!(value.get("score").is_none());
         let back: FeedRun = serde_json::from_value(value).unwrap();
         assert_eq!(back, judged);

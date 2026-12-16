@@ -82,6 +82,8 @@ pub struct ContestProblem {
     /// The contest's label for the problem, which the host requires and
     /// every view of the contest shows.
     pub label: String,
+    /// The problem's own title.
+    pub title: String,
 }
 
 /// The contest's problems in the contest's order, each with the label the
@@ -91,7 +93,9 @@ pub struct ContestProblem {
 pub fn problems(host: &crate::sdk::Host, contest_id: i32) -> Result<Vec<ContestProblem>, SdkError> {
     let mut p = crate::db::Params::new();
     let sql = format!(
-        "SELECT problem_id, label FROM contest_problem WHERE contest_id = {} ORDER BY position",
+        "SELECT cp.problem_id, cp.label, p.title FROM contest_problem cp \
+         JOIN problem p ON p.id = cp.problem_id \
+         WHERE cp.contest_id = {} ORDER BY cp.position",
         p.bind(contest_id)
     );
     host.db.query_with_args(&sql, &p.into_args())

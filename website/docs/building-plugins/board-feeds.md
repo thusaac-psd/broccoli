@@ -51,8 +51,9 @@ route.
 | `held_back`          | bool              | The board holds results back from this viewer now, as a frozen board does.                                                              |
 | `holds_from_seconds` | integer, optional | Where the board holds results back from, in seconds of contest time, while a hold is on or still to come. An overlay counts down to it. |
 | `full`               | bool              | `rows` holds every team. When `false` it holds at most the viewer's own row.                                                            |
-| `problems`           | array             | The problems in board order: `id`, `label`, and `max_score` (the most a cell can score) in a contest that scores problems.              |
+| `problems`           | array             | The problems in board order: `id`, `label`, `name` (the problem's title, once the contest has started), and `max_score` (the most a cell can score) in a contest that scores problems. |
 | `rows`               | array             | Every team in board order: ranked teams by rank, then the unranked.                                                                     |
+| `penalty`            | object, optional  | What a rejected try costs, in a contest that ranks by time and penalty: `minutes_per_try`, and `compile_error_counts` (a try that did not compile counts as rejected). A reader that ranks the runs itself needs it to reach the board's order. |
 | `rank`               | integer, optional | The team's place. Left out for a team the board does not rank, such as a disqualified one.                                              |
 | `members`            | array, optional   | The people the team stands for, in roster order. Left out when empty.                                                                   |
 | `organization`       | string, optional  | The school or organisation the team comes from (`contest_user.organization`).                                                           |

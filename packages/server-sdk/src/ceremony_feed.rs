@@ -90,6 +90,7 @@ mod tests {
             problems: vec![BoardProblem {
                 id: 10,
                 label: "A".into(),
+                name: None,
                 max_score: None,
             }],
             rows: vec![CeremonyRow {
