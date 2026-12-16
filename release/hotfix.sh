@@ -78,7 +78,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -f "$config" ] || { echo "no deployment file $config (see release/examples/hotfix.env.example)" >&2; exit 2; }
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$config" ] || { echo "no deployment file $config: copy $here/examples/hotfix.env.example there and fill it in, or pass -c FILE" >&2; exit 2; }
 # shellcheck disable=SC1090
 . "$config"
 : "${HOTFIX_HOSTS:?set HOTFIX_HOSTS in $config}"
@@ -92,6 +93,28 @@ HOTFIX_HEALTH_TIMEOUT="${HOTFIX_HEALTH_TIMEOUT:-180}"
 HOTFIX_ADMIN_TOKEN="${HOTFIX_ADMIN_TOKEN:-}"
 read -r -a hosts <<<"$HOTFIX_HOSTS"
 if ! $rollback && [ -z "$image" ]; then usage; fi
+case "$HOTFIX_DELIVERY" in
+  pull|copy) ;;
+  *) echo "HOTFIX_DELIVERY must be pull or copy, not '$HOTFIX_DELIVERY'" >&2; exit 2 ;;
+esac
+
+# The tools this machine runs the roll with, checked before any node is
+# touched: ssh to reach the nodes; docker to read (and, with copy, send) the
+# image; jq and docker buildx to read a registry's manifest.
+need() { command -v "$1" >/dev/null 2>&1 || { echo "this machine needs $1: $2" >&2; exit 2; }; }
+need ssh "install an OpenSSH client"
+if ! $rollback; then
+  need docker "install Docker Engine"
+  if [ "$HOTFIX_DELIVERY" = pull ]; then
+    need jq "install jq with your OS package manager"
+    docker buildx version >/dev/null 2>&1 \
+      || { echo "this machine needs docker buildx to read the image's digest from its registry: install the Docker buildx plugin" >&2; exit 2; }
+  fi
+  if [ "$HOTFIX_DELIVERY" = copy ] && ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "HOTFIX_DELIVERY=copy sends $image from this machine, which does not have it: docker load or pull it here first" >&2
+    exit 2
+  fi
+fi
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
@@ -182,8 +205,10 @@ remote_stage_plugins() {
   rm -rf plugins.image
 }
 
+# The image the env file names, unquoted: install.sh writes
+# BROCCOLI_SERVER_IMAGE='...', a roll writes it bare.
 remote_current_image() {
-  sed -n 's/^BROCCOLI_SERVER_IMAGE=//p' "$ENV_FILE" | tail -1
+  sed -n 's/^BROCCOLI_SERVER_IMAGE=//p' "$ENV_FILE" | tail -1 | sed "s/^'\\(.*\\)'\$/\\1/"
 }
 
 remote_wait_healthy() {
