@@ -81,6 +81,10 @@ Run it with the teams at their machines, before the contest starts.
 - [ ] **Preflight** in Broadcast setup shows no red checks.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
+- [ ] Put the audio check slate on air and hear its tone through OBS, stepping
+      left, right and both, on OBS's meters at −18 dBFS. The program browser
+      source has **Control audio via OBS** on; the scene collection from
+      Broadcast setup sets it.
 
 ## On the day
 
