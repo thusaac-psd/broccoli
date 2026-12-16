@@ -1,0 +1,53 @@
+{
+  "id": "audio-check",
+  "name": "audioCheck",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "theme",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 96,
+        "y": 72,
+        "w": 1400,
+        "h": 60,
+        "props": {
+          "role": "body",
+          "align": "start",
+          "weight": "regular",
+          "colour": "muted"
+        }
+      },
+      {
+        "id": "headline",
+        "kind": "text",
+        "x": 96,
+        "y": 140,
+        "w": 1400,
+        "h": 120,
+        "props": {
+          "role": "title",
+          "align": "start",
+          "weight": "bold",
+          "colour": "paper",
+          "textKey": "audioCheck"
+        }
+      },
+      {
+        "id": "tone",
+        "kind": "pattern",
+        "x": 96,
+        "y": 320,
+        "w": 1728,
+        "h": 688,
+        "props": {
+          "pattern": "tone"
+        }
+      }
+    ]
+  }
+}

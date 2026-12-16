@@ -22,6 +22,7 @@ import {
   type Block,
   type Colour,
   type Fit,
+  PATTERNS,
   type Role,
   type Slate,
   SPONSOR_LAYOUTS,
@@ -299,6 +300,17 @@ export function Inspector({
             label: t(`studio.slates.editor.sponsors.${value}`),
           }))}
           onChange={(layout) => onProps({ layout })}
+        />
+      ) : null}
+      {block.kind === 'pattern' ? (
+        <SelectField
+          label={t('studio.slates.editor.pattern')}
+          value={block.props.pattern}
+          options={PATTERNS.map((value) => ({
+            value,
+            label: t(`studio.slates.editor.patterns.${value}`),
+          }))}
+          onChange={(pattern) => onProps({ pattern })}
         />
       ) : null}
       {typed ? (
