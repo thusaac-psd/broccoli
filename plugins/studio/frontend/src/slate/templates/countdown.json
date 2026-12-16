@@ -1,0 +1,81 @@
+{
+  "id": "countdown",
+  "name": "countdown",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "kit",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "kicker",
+        "kind": "text",
+        "x": 160,
+        "y": 160,
+        "w": 1600,
+        "h": 80,
+        "props": {
+          "role": "kicker",
+          "align": "center",
+          "weight": "bold",
+          "colour": "accent",
+          "textKey": "startsIn"
+        }
+      },
+      {
+        "id": "clock",
+        "kind": "clock",
+        "x": 160,
+        "y": 250,
+        "w": 1600,
+        "h": 400,
+        "props": {
+          "role": "display",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper",
+          "step": 2,
+          "mode": "to_start"
+        }
+      },
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 160,
+        "y": 690,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "role": "title",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper"
+        }
+      },
+      {
+        "id": "sponsors",
+        "kind": "sponsors",
+        "x": 160,
+        "y": 930,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "layout": "strip"
+        }
+      },
+      {
+        "id": "logo",
+        "kind": "image",
+        "x": 1736,
+        "y": 48,
+        "w": 136,
+        "h": 136,
+        "props": {
+          "asset": "kit:logo",
+          "fit": "contain"
+        }
+      }
+    ]
+  }
+}

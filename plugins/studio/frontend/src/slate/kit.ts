@@ -105,10 +105,12 @@ export function contrast(a: string, b: string): number {
   return (hi! + 0.05) / (lo! + 0.05);
 }
 
-/** The frame and text colours a tone draws slates in. */
+/** The frame and text colours a tone draws slates in (`screen.css`). The
+    ground is the point of the theme's ground text is hardest to read on:
+    the brightest glow on the dark tone, the deepest on the light. */
 export const TONE: Record<Tone, { ground: string; paper: string }> = {
-  dark: { ground: '#0f1218', paper: '#f3f1ec' },
-  light: { ground: '#f3f1ec', paper: '#14171d' },
+  dark: { ground: '#55299f', paper: '#f4f1fb' },
+  light: { ground: '#d5c8fd', paper: '#1b1530' },
 };
 
 /**

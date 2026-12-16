@@ -5,9 +5,10 @@
 
 import type { Role } from './model.ts';
 
-/** The slate's five sizes, smallest first, in pixels of a 1080p frame: the
-    overlay's own type sizes (`tokens.css`). */
-export const SCALE = [28, 36, 48, 72, 144] as const;
+/** The slate's sizes, smallest first, in pixels of a 1080p frame: the
+    overlay's own type sizes (`tokens.css`), then two larger steps a display
+    reaches when stepped up, for a full-frame clock or headline. */
+export const SCALE = [28, 36, 48, 72, 144, 216, 288] as const;
 
 /** Each role's place on [`SCALE`]. */
 const ROLE_STEP: Record<Role, number> = {
