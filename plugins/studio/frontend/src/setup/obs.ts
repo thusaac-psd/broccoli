@@ -114,7 +114,17 @@ function source(
   };
 }
 
-function browserSource(name: string, uuid: string, url: string) {
+/**
+ * A browser source drawing `url`. With `audio`, OBS takes the page's sound
+ * into its own mix (Control audio via OBS), so a tone or clip the page plays
+ * is heard on the stream and on OBS's meters.
+ */
+function browserSource(
+  name: string,
+  uuid: string,
+  url: string,
+  audio: boolean,
+) {
   return source('browser_source', 'browser_source', name, uuid, {
     url,
     width: WIDTH,
@@ -123,7 +133,7 @@ function browserSource(name: string, uuid: string, url: string) {
     fps: 30,
     // The page draws its own transparent background.
     css: '',
-    reroute_audio: false,
+    reroute_audio: audio,
     // Kept running while another scene is on, so a cut back is instant
     // and the overlay keeps reporting.
     shutdown: false,
@@ -259,8 +269,8 @@ export function sceneCollection(input: SceneCollectionInput) {
     current_program_scene: SCENE_NAMES.program,
     scene_order: scenes.map(({ name }) => ({ name })),
     sources: [
-      browserSource(overlay.name, overlay.uuid, input.programUrl),
-      browserSource(check.name, check.uuid, input.checkUrl),
+      browserSource(overlay.name, overlay.uuid, input.programUrl, true),
+      browserSource(check.name, check.uuid, input.checkUrl, false),
       // No device chosen: the crew picks it once in the source's properties.
       // A third camera is in no scene, for the crew to place.
       ...cams.map((cam) => source(cam.id, cam.id, cam.name, cam.uuid, {})),
