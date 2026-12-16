@@ -9,6 +9,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import { problemBars } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
   board,
@@ -40,6 +41,14 @@ const PAGE = `/screen/contests/1/program#key=${KEY}`;
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 const RELAY = 'http://relay.test:8889';
+
+/** Waits for the shot's way in to finish, so a screenshot shows it whole. */
+const settled = (page: Page) =>
+  page
+    .locator('.bc-screen .scene')
+    .evaluate((el) =>
+      Promise.all(el.getAnimations().map((a) => a.finished)).then(() => {}),
+    );
 
 const serveRelay = (page: Page, refuse?: number) =>
   serveFakeRelay(page, RELAY, KEY, refuse);
@@ -927,6 +936,81 @@ test.describe('program overlay', () => {
       }
     }
   }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`the contest so far charts only what the frozen board shows (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true);
+      const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+      const slate = instantiate(template, words(locale));
+      await open(page, [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(`${FEED}/board`), () => frozen],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'so-far', version: 2, slate }),
+        ],
+      ]);
+      const bars = page.locator('[data-chart="problems"]');
+      const want = problemBars(frozen)!;
+      await expect(bars.locator('[data-problem]')).toHaveCount(want.length);
+      for (const line of want.slice(0, 3)) {
+        await expect(
+          bars.locator(`[data-problem="${line.label}"] .count`),
+        ).toHaveText(`${line.solved} / ${line.tried}`);
+      }
+      // A try the board holds back, with no shown result, counts nowhere.
+      const cells = frozen.rows.flatMap((row) => row.cells);
+      const held = cells.filter(
+        (cell) => cell.status === 'pending' && !cell.rejected,
+      ).length;
+      expect(held).toBeGreaterThan(0);
+      const everyTry = cells.filter((cell) => cell.status !== 'untried').length;
+      expect(want.reduce((sum, line) => sum + line.tried, 0)).toBe(
+        everyTry - held,
+      );
+      const solves = page.locator('[data-chart="solves"]');
+      await expect(solves.locator('.held')).toHaveCount(1);
+      await expect(solves.locator('.note')).toBeVisible();
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`so-far-${locale}.png`) });
+    });
+  }
+
+  test('a scored contest draws its score shares and no solve line it cannot know', async ({
+    page,
+  }, info) => {
+    const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+    const slate = instantiate(template, words('en'));
+    const scoredBoard = board(false, { scored: true });
+    scoredBoard.problems = scoredBoard.problems.map((p) => ({
+      ...p,
+      max_score: 100,
+    }));
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      ['GET', at(`${FEED}/board`), () => scoredBoard],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({ id: 7, name: 'so-far', version: 2, slate }),
+      ],
+    ]);
+    await expect(page.locator('[data-chart="problems"]')).toBeVisible();
+    await expect(page.locator('.bc-chart-legend span')).toHaveText([
+      'Solved',
+      'Partly scored',
+      'Tried, not solved',
+    ]);
+    await expect(page.locator('[data-chart="solves"]')).toHaveCount(0);
+    await settled(page);
+    await page.screenshot({ path: info.outputPath('so-far-scored.png') });
+  });
 
   test('the audio check plays on air in step with its meter, and stops when the slate leaves', async ({
     page,

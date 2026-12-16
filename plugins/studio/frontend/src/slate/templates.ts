@@ -13,6 +13,7 @@ import awardTitle from './templates/award-title.json' with { type: 'json' };
 import breakSlate from './templates/break.json' with { type: 'json' };
 import countdown from './templates/countdown.json' with { type: 'json' };
 import safeArea from './templates/safe-area.json' with { type: 'json' };
+import soFar from './templates/so-far.json' with { type: 'json' };
 import sponsors from './templates/sponsors.json' with { type: 'json' };
 import startingSoon from './templates/starting-soon.json' with { type: 'json' };
 import technicalPause from './templates/technical-pause.json' with { type: 'json' };
@@ -34,6 +35,7 @@ export const TEMPLATES: readonly Template[] = [
   breakSlate,
   technicalPause,
   sponsors,
+  soFar,
   awardTitle,
   thankYou,
   testBars,
