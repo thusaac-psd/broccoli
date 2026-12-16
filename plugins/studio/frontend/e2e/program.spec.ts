@@ -50,11 +50,13 @@ async function open(
   address = PAGE,
   failPictures = new Set<string>(),
   art: Record<string, Buffer> = {},
+  dateFollowsClock = false,
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const unanswered = await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: routes,
+    dateFollowsClock,
   });
   const pictures = await servePictures(page, KEY, failPictures);
   // Broadcast pictures for slates, answered only with the key.
@@ -901,19 +903,20 @@ test.describe('program overlay', () => {
             ],
           ]);
           const frame = page.locator('.bc-screen .bc-slate');
-          await expect(frame.locator('.bc-slate-text').first()).toBeVisible();
+          await expect(frame.locator('.bc-slate-block').first()).toBeVisible();
           await page.evaluate(() => document.fonts.ready);
           // Every text the template sets fits its block whole.
           await expect(frame.locator('.bc-slate-text.clamped')).toHaveCount(0);
           // An empty kit draws no picture, and no broken one.
           const sponsors = slate!.blocks.some((b) => b.kind === 'sponsors');
+          const logos = slate!.blocks.filter((b) => b.kind === 'image').length;
           await expect(frame.locator('img')).toHaveCount(
-            withKit ? 1 + (sponsors ? 6 : 0) : 0,
+            withKit ? logos + (sponsors ? 6 : 0) : 0,
           );
           // The kit logo, on its white ground, sits on a card, as each
           // sponsor's does.
           await expect(frame.locator('[data-plate="card"]')).toHaveCount(
-            withKit ? 1 + (sponsors ? 6 : 0) : 0,
+            withKit ? logos + (sponsors ? 6 : 0) : 0,
           );
           await page.screenshot({
             path: info.outputPath(
@@ -924,6 +927,75 @@ test.describe('program overlay', () => {
       }
     }
   }
+
+  test('the audio check plays on air in step with its meter, and stops when the slate leaves', async ({
+    page,
+  }) => {
+    // Every audio context the page makes, to see it play and close.
+    await page.addInitScript(() => {
+      const made: AudioContext[] = [];
+      const Real = window.AudioContext;
+      window.AudioContext = class extends Real {
+        constructor(options?: AudioContextOptions) {
+          super(options);
+          made.push(this);
+        }
+      };
+      (window as unknown as { contexts: AudioContext[] }).contexts = made;
+    });
+    const template = TEMPLATES.find((t) => t.id === 'audio-check')!;
+    const slate = instantiate(template, words('en'));
+    let shot = show('slate', { slate: 7, version: 2 });
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => shot],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'audio-check', version: 2, slate }),
+        ],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      true,
+    );
+    const tone = page.locator('.bc-pattern-tone');
+    await expect(tone).toBeVisible();
+    await expect(tone.locator('.note')).toHaveText(
+      'The level holds only with this browser source at 0 dB in OBS.',
+    );
+    // Each step of the cycle lights only its channels, and every step
+    // comes up in turn.
+    const seen = new Set<string>();
+    for (let i = 0; i < 3; i += 1) {
+      const step = await tone.evaluate((el) => ({
+        channel: el.getAttribute('data-channel')!,
+        lit: [...el.querySelectorAll('.meter')].map(
+          (m) => m.querySelectorAll('i[data-lit="true"]').length,
+        ),
+      }));
+      const want = { left: [28, 0], right: [0, 28], both: [28, 28] };
+      expect(step.lit).toEqual(want[step.channel as keyof typeof want]);
+      seen.add(step.channel);
+      await page.clock.setFixedTime(NOW + (i + 1) * 2_000);
+      await page.clock.runFor(300);
+    }
+    expect(seen.size).toBe(3);
+    const states = () =>
+      page.evaluate(() =>
+        (window as unknown as { contexts: AudioContext[] }).contexts.map(
+          (c) => c.state,
+        ),
+      );
+    expect((await states()).length).toBe(1);
+    expect(await states()).not.toContain('closed');
+    shot = show('board');
+    await page.clock.runFor(1_500);
+    await expect(tone).toHaveCount(0);
+    await expect.poll(states).toEqual(['closed']);
+  });
 
   test('a logo on a ground of its own sits on a card of that colour, one cut out shows bare', async ({
     page,

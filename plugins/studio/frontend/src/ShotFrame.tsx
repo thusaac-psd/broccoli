@@ -66,6 +66,9 @@ interface Props {
       `CHAT_ON_AIR_MS` from then. Left out, as in preview, it shows while
       the shot has one; `false` never shows one. */
   chatSince?: number | null | false;
+  /** This frame plays sound: the program overlay's alone, so a slate's
+      test tone is heard on air and stops when the slate leaves it. */
+  audible?: boolean;
 }
 
 /** How long a danmaku stays on air once taken. Pinned to the server's
@@ -97,6 +100,7 @@ export function ShotFrame({
   feedToken,
   slates,
   chatSince,
+  audible = false,
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
@@ -260,7 +264,7 @@ export function ShotFrame({
           id={shot.slate ?? null}
           version={shot.version ?? null}
           source={slates}
-          data={{ contest, board, runs, now }}
+          data={{ contest, board, runs, now, audible }}
           fallback={<HoldFrame text={null} clock={clock} />}
         />
       );

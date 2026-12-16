@@ -32,6 +32,10 @@ export interface TypeSet {
 export const SPONSOR_LAYOUTS = ['strip', 'grid', 'rotate'] as const;
 export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
 
+/** The test patterns: colour bars, the safe areas, and the audio check. */
+export const PATTERNS = ['bars', 'safe', 'tone'] as const;
+export type Pattern = (typeof PATTERNS)[number];
+
 export type BlockContent =
   | { kind: 'text'; props: TypeSet & { text: string } }
   | {
@@ -49,7 +53,8 @@ export type BlockContent =
     }
   | { kind: 'sponsors'; props: { layout: SponsorLayout } }
   | { kind: 'qr'; props: { url: string } }
-  | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } };
+  | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
+  | { kind: 'pattern'; props: { pattern: Pattern } };
 
 export type Block = BlockContent & {
   id: string;
@@ -98,6 +103,7 @@ const KINDS = new Set([
   'sponsors',
   'qr',
   'live',
+  'pattern',
 ]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

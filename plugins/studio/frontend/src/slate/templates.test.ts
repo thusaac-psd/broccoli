@@ -20,7 +20,7 @@ const packKeys = (locale: string): Set<string> => {
 };
 
 test('every template makes a whole slate in the words it is given', () => {
-  assert.equal(TEMPLATES.length, 7);
+  assert.equal(TEMPLATES.length, 10);
   const ids = new Set(TEMPLATES.map((t) => t.id));
   assert.equal(ids.size, TEMPLATES.length);
   for (const template of TEMPLATES) {

@@ -1,0 +1,24 @@
+{
+  "id": "safe-area",
+  "name": "safeArea",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "theme",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "pattern",
+        "kind": "pattern",
+        "x": 0,
+        "y": 0,
+        "w": 1920,
+        "h": 1080,
+        "props": {
+          "pattern": "safe"
+        }
+      }
+    ]
+  }
+}

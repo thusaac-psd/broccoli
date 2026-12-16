@@ -313,7 +313,7 @@ test.describe('slate editor', () => {
     await page.getByTestId('slate-menu').click();
     await page.getByRole('menuitem', { name: 'New from a template' }).click();
     const picker = page.getByTestId('slate-templates');
-    await expect(picker.locator('[data-template]')).toHaveCount(7);
+    await expect(picker.locator('[data-template]')).toHaveCount(10);
     // Each is drawn with the contest's own data.
     await expect(
       picker.locator('[data-template="starting-soon"] .bc-slate'),
@@ -784,6 +784,49 @@ test.describe('slate editor layout', () => {
     await expect(rows.nth(0)).toHaveAttribute('data-layer', 'a');
     await page.keyboard.press('Control+z');
     await expect(rows.nth(0)).toHaveAttribute('data-layer', 'b');
+  });
+
+  test('the audio check is silent in the editor and says where it plays', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const made: AudioContext[] = [];
+      const Real = window.AudioContext;
+      window.AudioContext = class extends Real {
+        constructor(options?: AudioContextOptions) {
+          super(options);
+          made.push(this);
+        }
+      };
+      (window as unknown as { contexts: AudioContext[] }).contexts = made;
+    });
+    const state = new FakeSlates();
+    state.slate.slate = {
+      theme: 'default',
+      background: { source: 'theme', fit: 'cover' },
+      blocks: [
+        {
+          id: 'a',
+          x: 96,
+          y: 320,
+          w: 1728,
+          h: 688,
+          kind: 'pattern',
+          props: { pattern: 'tone' },
+        },
+      ],
+    };
+    await open(page, state);
+    const canvas = page.getByTestId('slate-canvas');
+    await expect(canvas.locator('.bc-pattern-tone .note')).toHaveText(
+      'Silent here. The tone plays on the program overlay only.',
+    );
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as { contexts: AudioContext[] }).contexts.length,
+      ),
+    ).toBe(0);
   });
 
   test('resize handles sit outside the block', async ({ page }) => {

@@ -8,12 +8,15 @@
 // with nothing behind it draws nothing and leaves no hole.
 
 import { type Block, readSlate, type Slate } from './model.ts';
+import audioCheck from './templates/audio-check.json' with { type: 'json' };
 import awardTitle from './templates/award-title.json' with { type: 'json' };
 import breakSlate from './templates/break.json' with { type: 'json' };
 import countdown from './templates/countdown.json' with { type: 'json' };
+import safeArea from './templates/safe-area.json' with { type: 'json' };
 import sponsors from './templates/sponsors.json' with { type: 'json' };
 import startingSoon from './templates/starting-soon.json' with { type: 'json' };
 import technicalPause from './templates/technical-pause.json' with { type: 'json' };
+import testBars from './templates/test-bars.json' with { type: 'json' };
 import thankYou from './templates/thank-you.json' with { type: 'json' };
 
 /** A template as shipped: a slate whose text names its words by key. */
@@ -33,6 +36,9 @@ export const TEMPLATES: readonly Template[] = [
   sponsors,
   awardTitle,
   thankYou,
+  testBars,
+  safeArea,
+  audioCheck,
 ];
 
 /** The translation key of a template's name. */
