@@ -424,6 +424,7 @@
 'studio.slates.editor.charts.problems' = 'By problem'
 'studio.slates.editor.floor.room' = 'Room'
 'studio.slates.editor.floor.everyRoom' = 'Every room'
+'studio.slates.editor.floor.oneRoom' = 'With many teams, one room to a slate keeps every name readable.'
 'studio.slates.editor.floor.rows' = 'Rows'
 'studio.slates.editor.floor.cols' = 'Columns'
 'studio.slates.editor.floor.aisles' = 'Aisles after columns'
@@ -431,7 +432,7 @@
 'studio.slates.editor.floor.order' = 'Teams fill the rows in seat order, from the seat plan, else by machine name. 0 rows or columns fits the block.'
 'studio.slates.editor.floor.grid' = 'Or paste the room from a spreadsheet'
 'studio.slates.editor.floor.gridExample' = "A01\tA02\t\tA03\nB01\tB02\t\tB03"
-'studio.slates.editor.floor.gridHelp' = 'One row a line. Each cell is a seat, a hostname or a username; an empty cell is a gap.'
+'studio.slates.editor.floor.gridHelp' = 'One row a line. Each cell is a seat, a hostname or a username; an empty cell is a gap. With a room chosen, only its seats are placed.'
 'studio.slates.editor.role' = 'Style'
 'studio.slates.editor.roles.display' = 'Display'
 'studio.slates.editor.roles.title' = 'Heading'

@@ -57,7 +57,8 @@ export interface FloorProps {
   /** The columns an aisle follows, counted from 1. */
   aisles: number[];
   /** Pasted from a spreadsheet: a row a line, a cell a seat label, hostname
-      or username; an empty cell is no seat. Set, it places every seat. */
+      or username; an empty cell is no seat. Set, it places every seat of
+      `room`, or of every room for "". */
   grid: string;
 }
 
@@ -113,6 +114,7 @@ export function layoutRooms(
   if (props.grid.trim() !== '') {
     const byName = new Map<string, Place>();
     for (const place of places) {
+      if (props.room !== '' && place.room !== props.room) continue;
       const team = teamOf(place);
       for (const name of [place.seat, place.hostname, team?.username]) {
         if (name) byName.set(name.toLowerCase(), place);
@@ -269,3 +271,34 @@ export const seatName = (cell: Cell): string =>
   cell.place.seat ??
   cell.place.hostname ??
   '';
+
+/** About how wide `text` sets, in ems: a Han, kana or Hangul character or
+    a full-width form one em, anything else six tenths of one. */
+export function textEms(text: string): number {
+  let ems = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    const wide =
+      (code >= 0x1100 && code <= 0x115f) ||
+      (code >= 0x2e80 && code <= 0xa4cf) ||
+      (code >= 0xac00 && code <= 0xd7a3) ||
+      (code >= 0xf900 && code <= 0xfaff) ||
+      (code >= 0xfe30 && code <= 0xfe4f) ||
+      (code >= 0xff00 && code <= 0xff60) ||
+      (code >= 0xffe0 && code <= 0xffe6) ||
+      code >= 0x20000;
+    ems += wide ? 1 : 0.6;
+  }
+  return ems;
+}
+
+/** The name a seat `room` ems wide shows: [`seatName`] when it fits, else
+    the seat's own label, else nothing, so a seat never shows a name cut
+    to its first characters. */
+export function fittedName(cell: Cell, room: number): string {
+  const label = cell.place.seat ?? cell.place.hostname;
+  for (const name of [seatName(cell), label]) {
+    if (name && textEms(name) <= room) return name;
+  }
+  return '';
+}
