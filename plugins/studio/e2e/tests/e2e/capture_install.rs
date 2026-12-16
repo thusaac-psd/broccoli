@@ -1,8 +1,9 @@
 //! The one-command install on a contestant machine: the script the server
-//! serves downloads the agent from the server's own `/downloads`, checks
-//! its digest, enrols the machine and installs the service, and the agent's
-//! uninstall leaves nothing. It installs under a scratch root, which starts
-//! no service. Needs ffmpeg on the PATH, as the script checks for it.
+//! serves downloads the agent and ffmpeg from the server's own
+//! `/downloads`, checks their digests, enrols the machine and installs the
+//! service, and the agent's uninstall leaves nothing. It installs under a
+//! scratch root, which starts no service. The server hands out the system's
+//! ffmpeg (`FFMPEG`, else `ffmpeg` on the PATH) as its static one.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -33,21 +34,49 @@ fn feeds_binary() -> PathBuf {
         .clone()
 }
 
-/// A downloads directory serving `binary` as the agent for Linux.
-fn downloads(dir: &Path, binary: &Path) -> PathBuf {
-    let feeds = dir.join("downloads/feeds");
-    std::fs::create_dir_all(&feeds).unwrap();
-    for platform in ["linux-x86_64", "linux-aarch64"] {
-        std::fs::copy(binary, feeds.join(platform)).unwrap();
+/// The licence the test's server hands out with its ffmpeg.
+const FFMPEG_LICENSE: &str = "GNU GENERAL PUBLIC LICENSE\nVersion 3\n";
+
+/// The ffmpeg the test's server hands out.
+fn ffmpeg() -> PathBuf {
+    let path = std::env::var_os("FFMPEG").map_or_else(
+        || {
+            let found = Command::new("sh")
+                .args(["-c", "command -v ffmpeg"])
+                .output()
+                .expect("look for ffmpeg");
+            PathBuf::from(String::from_utf8(found.stdout).unwrap().trim())
+        },
+        PathBuf::from,
+    );
+    assert!(
+        path.is_file(),
+        "no ffmpeg: set FFMPEG or put it on the PATH"
+    );
+    path
+}
+
+/// A downloads directory serving `binary` as the agent for Linux, and
+/// `ffmpeg` as the ffmpeg it sends feeds with, with its licence.
+fn downloads(dir: &Path, binary: &Path, ffmpeg: &Path) -> PathBuf {
+    for (tool, file) in [("feeds", binary), ("ffmpeg", ffmpeg)] {
+        let tool_dir = dir.join("downloads").join(tool);
+        std::fs::create_dir_all(&tool_dir).unwrap();
+        for platform in ["linux-x86_64", "linux-aarch64"] {
+            std::fs::copy(file, tool_dir.join(platform)).unwrap();
+        }
+        if tool == "ffmpeg" {
+            std::fs::write(tool_dir.join("LICENSE.txt"), FFMPEG_LICENSE).unwrap();
+        }
+        std::fs::write(
+            tool_dir.join("manifest.json"),
+            json!({ "version": "test", "platforms": {
+                "linux-x86_64": {}, "linux-aarch64": {}
+            } })
+            .to_string(),
+        )
+        .unwrap();
     }
-    std::fs::write(
-        feeds.join("manifest.json"),
-        json!({ "version": "test", "platforms": {
-            "linux-x86_64": {}, "linux-aarch64": {}
-        } })
-        .to_string(),
-    )
-    .unwrap();
     dir.join("downloads")
 }
 
@@ -100,9 +129,13 @@ fn studio(contest: i32, name: &str) -> String {
 async fn one_command_installs_the_agent_and_its_uninstall_leaves_nothing() {
     let scratch = tempfile::tempdir().unwrap();
     let binary = feeds_binary();
-    let app =
-        E2eTestApp::start(crate::common::stack().downloads(downloads(scratch.path(), &binary)))
-            .await;
+    let ffmpeg = ffmpeg();
+    let app = E2eTestApp::start(crate::common::stack().downloads(downloads(
+        scratch.path(),
+        &binary,
+        &ffmpeg,
+    )))
+    .await;
     let admin = app
         .create_user_with_role("install_admin", "pass1234", "admin")
         .await;
@@ -181,6 +214,23 @@ async fn one_command_installs_the_agent_and_its_uninstall_leaves_nothing() {
     let unit =
         std::fs::read_to_string(root.join("etc/systemd/system/broccoli-capture.service")).unwrap();
     assert!(unit.contains(&format!("ExecStart={} capture run", installed.display())));
+    // The ffmpeg the server handed out sends the feeds, with its licence and
+    // notice.
+    let own_ffmpeg = root.join("usr/local/lib/broccoli-capture/ffmpeg");
+    assert_eq!(
+        std::fs::read(&own_ffmpeg).unwrap(),
+        std::fs::read(&ffmpeg).unwrap()
+    );
+    assert!(unit.contains(&format!("--ffmpeg {}\n", own_ffmpeg.display())));
+    assert!(
+        root.join("usr/local/lib/broccoli-capture/FFMPEG-NOTICE.txt")
+            .is_file()
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("usr/local/lib/broccoli-capture/FFMPEG-LICENSE.txt"))
+            .unwrap(),
+        FFMPEG_LICENSE
+    );
     let res = app
         .get_with_token(&studio(contest, "capture"), &admin)
         .await;

@@ -683,7 +683,7 @@
 'studio.setup.machines.noRelay' = '选手画面里还没设置媒体中继：机器可以先注册等待，设置中继后自动开始采集。'
 'studio.setup.machines.install.title' = '在每台机器上安装'
 'studio.setup.machines.install.command' = '在每台 Linux 机器上运行'
-'studio.setup.machines.install.hint' = '它从本服务器下载采集程序，询问注册码（不会保存到机器上），并设为开机自启。批量脚本部署时可改用 BROCCOLI_CAPTURE_CODE 传入注册码。机器需装有 ffmpeg，桌面须为 Xorg。'
+'studio.setup.machines.install.hint' = '它从本服务器下载采集程序和 ffmpeg，询问注册码（不会保存到机器上），并设为开机自启。批量脚本部署时可改用 BROCCOLI_CAPTURE_CODE 传入注册码。桌面须为 Xorg。'
 'studio.setup.machines.install.digests' = '采集程序的 SHA-256'
 'studio.setup.machines.install.digestsHint' = '安装时会用这些校验下载的文件。它们来自本服务器，只能发现下载损坏，无法发现服务器被篡改；如需确认来源，请与发布页上的校验值比对。'
 'studio.setup.machines.install.uninstall' = '从机器上移除'

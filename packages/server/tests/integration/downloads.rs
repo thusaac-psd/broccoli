@@ -285,3 +285,36 @@ async fn help_page_documents_macos_workaround() {
     );
     assert!(resp.text.contains("chmod +x"));
 }
+
+#[tokio::test]
+async fn a_tool_s_licence_is_served_beside_it_and_named_in_its_manifest() {
+    let app = spawn_with_downloads().await;
+    let resp = app.get_without_token("/downloads/agent/LICENSE.txt").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(
+        resp.headers.get("content-type").unwrap(),
+        "text/plain; charset=utf-8"
+    );
+    assert_eq!(resp.text, "FIXTURE AGENT LICENCE\n");
+    let sum = app
+        .get_without_token("/downloads/agent/LICENSE.txt.sha256")
+        .await;
+    let digest = sum.text.split_whitespace().next().unwrap().to_string();
+    let manifest = app
+        .get_without_token("/downloads/agent/manifest.json")
+        .await;
+    assert_eq!(
+        manifest.body["license"]["url"],
+        "/downloads/agent/LICENSE.txt"
+    );
+    assert_eq!(manifest.body["license"]["sha256"], digest.as_str());
+    // The licence is no platform, and a tool with none serves none.
+    assert!(manifest.body["platforms"].get("LICENSE.txt").is_none());
+    let none = app
+        .get_without_token("/downloads/stress-test/LICENSE.txt")
+        .await;
+    assert_eq!(none.status, 404);
+    let page = app.get_without_token("/downloads").await;
+    assert!(page.text.contains(r#"href="/downloads/agent/LICENSE.txt""#));
+    assert!(!page.text.contains("/downloads/stress-test/LICENSE.txt"));
+}

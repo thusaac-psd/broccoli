@@ -16,6 +16,7 @@
 !third_party/**
 !release/lib/plugins.sh
 !release/image/cn-mirrors.sh
+!release/THIRD-PARTY-NOTICES.md
 !docker-entrypoint-worker.sh
 
 .env

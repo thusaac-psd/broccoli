@@ -5,7 +5,9 @@
 //! `server.downloads_dir` holds one directory per tool, named after it
 //! (`stress-test`, say). Each holds `manifest.json`, listing the tool's
 //! platforms, and one binary per platform, named after the platform (with
-//! `.exe` on Windows). They are read at startup, so the server binary builds
+//! `.exe` on Windows). A tool that comes under its own licence may also hold
+//! that licence's text as `LICENSE.txt`, served beside it and named in its
+//! manifest. They are read at startup, so the server binary builds
 //! without them and an image adds them as files.
 
 use std::collections::BTreeMap;
@@ -25,6 +27,8 @@ use axum::{
 use sha2::{Digest, Sha256};
 
 const MANIFEST: &str = "manifest.json";
+/// A tool's own licence text, served beside its binaries.
+const LICENSE: &str = "LICENSE.txt";
 
 struct Binary {
     platform: String,
@@ -38,6 +42,8 @@ struct Tool {
     name: String,
     version: String,
     binaries: Vec<Binary>,
+    /// The tool's licence text, when it ships with one.
+    license: Option<Binary>,
     /// The manifest as served: each platform's address on this server and
     /// the digest and size of the binary this server holds.
     manifest: Bytes,
@@ -149,11 +155,36 @@ impl Tool {
                 sha256,
             });
         }
+        let license_path = dir.join(LICENSE);
+        let license = if license_path.is_file() {
+            let bytes = std::fs::read(&license_path)
+                .with_context(|| format!("reading {}", license_path.display()))?;
+            let sha256 = hex::encode(Sha256::digest(&bytes));
+            if let Some(manifest) = manifest.as_object_mut() {
+                manifest.insert(
+                    "license".into(),
+                    serde_json::json!({
+                        "url": format!("/downloads/{name}/{LICENSE}"),
+                        "sha256": sha256,
+                        "size_bytes": bytes.len(),
+                    }),
+                );
+            }
+            Some(Binary {
+                filename: format!("broccoli-{name}-{LICENSE}"),
+                platform: LICENSE.to_string(),
+                bytes: Bytes::from(bytes),
+                sha256,
+            })
+        } else {
+            None
+        };
         let manifest = serde_json::to_vec_pretty(&manifest)?;
         Ok(Self {
             name,
             version,
             binaries,
+            license,
             manifest: Bytes::from(manifest),
         })
     }
@@ -239,7 +270,7 @@ fn render_discovery_html(
         sections.push_str(&format!(
             r#"<h2>broccoli-{name}</h2>
   <p>Version <code>{tool_version}</code> ·
-     <a href="/downloads/{name}/manifest.json">manifest.json</a></p>
+     <a href="/downloads/{name}/manifest.json">manifest.json</a>{license}</p>
   <table>
     <thead><tr><th>Platform</th><th>Binary</th><th>SHA-256</th></tr></thead>
     <tbody>{rows}</tbody>
@@ -247,6 +278,14 @@ fn render_discovery_html(
 "#,
             name = tool.name,
             tool_version = tool.version,
+            license = if tool.license.is_some() {
+                format!(
+                    r#" · <a href="/downloads/{}/{LICENSE}">licence</a>"#,
+                    tool.name
+                )
+            } else {
+                String::new()
+            },
         ));
     }
     format!(
@@ -327,6 +366,16 @@ async fn serve(
         Some(platform) => (platform, true),
         None => (file.as_str(), false),
     };
+    if platform == LICENSE {
+        let Some(license) = &tool.license else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        return if checksum {
+            serve_sha256(license)
+        } else {
+            serve_license(license)
+        };
+    }
     let Some(binary) = tool.binary(platform) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -335,6 +384,15 @@ async fn serve(
     } else {
         serve_binary(binary)
     }
+}
+
+fn serve_license(license: &Binary) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(Body::from(license.bytes.clone()))
+        .unwrap()
 }
 
 fn serve_binary(binary: &Binary) -> Response {
