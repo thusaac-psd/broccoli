@@ -94,3 +94,9 @@ started), organizations, teams, submissions, judgements, the scoreboard and the
 event feed, which resumes after a `since_token`. It leaves out what Broccoli's
 feeds do not carry: submission files, the start of judging, test data counts
 and limits, clarifications and per-test runs.
+
+CLICS has no pause, so the bridge shows one by moving the contest's start.
+Paused for ten minutes, the contest starts ten minutes later as the tools see
+it, and its start plus its duration is still when it ends. While a pause goes
+on, the start moves with it, so a tool's countdown stands still as the
+contest's clock does.

@@ -37,7 +37,7 @@ const EXEMPT: &str = "raw-contest-time:";
 
 /// How many [`EXEMPT`] comments the plugins carry. A new one changes this
 /// number, so it shows up in review as a change to this guard.
-const EXEMPT_SITES: usize = 5;
+const EXEMPT_SITES: usize = 4;
 
 fn is_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'

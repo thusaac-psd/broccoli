@@ -34,9 +34,6 @@ pub struct HostContest {
     pub id: i32,
     pub title: String,
     pub contest_type: String,
-    /// When it was set to start, in epoch milliseconds: what CLICS reports
-    /// as its start.
-    pub start_ms: i64,
     /// Its length in contest time, which a pause does not change.
     pub length_ms: i64,
     /// Where its end is now, in epoch milliseconds, every pause so far
@@ -54,11 +51,19 @@ impl HostContest {
             id: contest.id,
             title: contest.title.clone(),
             contest_type,
-            // raw-contest-time: the scheduled start CLICS reports as the contest's start; contest time comes from the timeline.
-            start_ms: contest.start_time.timestamp_millis(),
             length_ms: (contest.end_time - contest.start_time).num_milliseconds(),
             ends_at_ms: contest.timeline.ends_at.timestamp_millis(),
         })
+    }
+
+    /// Where its contest time counts from now, in epoch milliseconds: its
+    /// start moved later by every pause so far, so that it plus its length
+    /// is its end. CLICS has no pause, and a tool reads the time left as
+    /// this start plus the duration less the present, so this is the start
+    /// it reports: while a pause goes on it moves with the end and the
+    /// tool's clock stands still, as the contest's does.
+    pub fn start_ms(&self) -> i64 {
+        self.ends_at_ms - self.length_ms
     }
 
     /// The contest time of the moment `at_ms`, from its start (negative
@@ -106,7 +111,7 @@ impl Milestones {
     /// The milestones after `reading`: each set once, when first passed.
     pub fn after(&self, reading: &Reading) -> Self {
         let contest = &reading.contest;
-        let start = contest.start_ms;
+        let start = contest.start_ms();
         let end = contest.ends_at_ms;
         let now = reading.at_ms;
         let elapsed = contest.contest_ms(now);
@@ -114,6 +119,8 @@ impl Milestones {
         if let Some(from) = reading.board.holds_from_seconds {
             next.freeze_from_seconds = Some(from);
         }
+        // Seen as it starts, the start shown is the scheduled one: no pause
+        // has moved it yet.
         if elapsed >= 0 && next.started_ms.is_none() {
             next.started_ms = Some(start);
         }
@@ -383,7 +390,7 @@ fn object(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 /// The export of `reading`, with the state `milestones` give.
 pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
     let contest = &reading.contest;
-    let start = contest.start_ms;
+    let start = contest.start_ms();
     let duration = contest.length_ms;
     let scored = scores(&reading.board);
     let penalty = reading.board.penalty.as_ref();
@@ -675,7 +682,6 @@ mod tests {
             id: 4,
             title: "Spring Finals".into(),
             contest_type: "icpc".into(),
-            start_ms: START,
             length_ms: 5 * 3_600_000,
             ends_at_ms: START + 5 * 3_600_000,
         }
@@ -805,6 +811,22 @@ mod tests {
         assert_eq!(m.frozen_ms, Some(START + 4 * 3_600_000 + 600_000));
         let out = export(&r, &m);
         assert_eq!(out.contest["duration"], "5:00:00.000");
+        assert_eq!(out.scoreboard["contest_time"], "4:01:40.000");
+        // A tool reads the time left as the start plus the duration: the
+        // start CLICS shows moved with the pause, so that is the end.
+        assert_eq!(out.contest[START_TIME], time(START + 600_000));
+        // While a pause goes on, the end moves with it and so does the start
+        // shown: the tool's clock stands still, as the contest's does.
+        let later = Reading {
+            contest: HostContest {
+                ends_at_ms: START + 5 * 3_600_000 + 660_000,
+                ..r.contest.clone()
+            },
+            at_ms: r.at_ms + 60_000,
+            ..r.clone()
+        };
+        let out = export(&later, &m);
+        assert_eq!(out.contest[START_TIME], time(START + 660_000));
         assert_eq!(out.scoreboard["contest_time"], "4:01:40.000");
     }
 
