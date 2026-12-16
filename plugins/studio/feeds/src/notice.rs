@@ -71,32 +71,55 @@ pub fn next(
     }
 }
 
-/// Shows `told` on `desktop`, as its user. It does not wait for the notice.
+/// Where `notify-send` is, by an absolute path: the agent runs as root and
+/// never looks a program up on a path.
+#[cfg(target_os = "linux")]
+const NOTIFY_SEND: &str = "/usr/bin/notify-send";
+
+/// How long `notify-send` may run before the agent stops it.
+#[cfg(target_os = "linux")]
+const NOTIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Shows `told` on `desktop`, as its user, and does not wait for it.
+///
+/// The agent is a root service, so the program runs with the user's uid and
+/// group and no other groups (the standard library drops root's when it
+/// sets the uid), in `/`, with an environment of only what it needs: the
+/// display and authority logind and the user's own processes name, and the
+/// user's session bus. Its arguments are the agent's own fixed text; nothing
+/// from studio reaches the command. It is stopped after [`NOTIFY_TIMEOUT`].
 #[cfg(target_os = "linux")]
 pub fn show(desktop: &Desktop, told: Told) {
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::time::Instant;
 
     use tracing::warn;
 
-    // The user's runtime directory holds their session bus, and its group
-    // is the user's own.
-    let run = format!("/run/user/{}", desktop.uid);
-    let Ok(meta) = std::fs::metadata(&run) else {
-        warn!(
-            uid = desktop.uid,
-            "the desktop's user has no session bus to show the capture notice on"
-        );
+    if desktop.uid == 0 {
         return;
+    }
+    // The user's runtime directory holds their session bus; it is theirs,
+    // and its group is the user's own.
+    let run = format!("/run/user/{}", desktop.uid);
+    let meta = match std::fs::metadata(&run) {
+        Ok(meta) if meta.uid() == desktop.uid => meta,
+        _ => {
+            warn!(
+                uid = desktop.uid,
+                "the desktop's user has no session bus to show the capture notice on"
+            );
+            return;
+        }
     };
-    let mut command = Command::new("notify-send");
+    let mut command = Command::new(NOTIFY_SEND);
     command
         .args(notify_args(told))
         .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("DISPLAY", &desktop.display)
         .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"))
+        .current_dir("/")
         .uid(desktop.uid)
         .gid(meta.gid())
         .stdin(Stdio::null())
@@ -108,7 +131,16 @@ pub fn show(desktop: &Desktop, told: Told) {
     match command.spawn() {
         Ok(mut child) => {
             std::thread::spawn(move || {
-                let _ = child.wait();
+                let started = Instant::now();
+                while let Ok(None) = child.try_wait() {
+                    if started.elapsed() >= NOTIFY_TIMEOUT {
+                        warn!("notify-send did not finish; stopping it");
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
             });
         }
         Err(e) => warn!("could not show the capture notice (install libnotify-bin): {e}"),
