@@ -1133,13 +1133,48 @@
 }
 
 /* Slates: a frame laid out by staff. Blocks sit where the slate puts them;
-   the theme draws the background and each text role. */
+   the theme draws the background and each text role.
+
+   The default theme, Aurora: a deep violet ground lit by two soft glows,
+   violet upper left and teal lower right, under a faint dot grid; display
+   text glows, and figures sit in pills. A kit background covers the glows.
+   Each text colour passes 4.5:1 on the darkest and the lightest point of
+   the ground. */
 .bc-screen .bc-slate {
+  --bc-ink: #120b26;
+  --bc-paper: #f4f1fb;
+  --bc-paper-2: #bdb6d3;
+  --bc-slate-accent: #c4b5ff;
+  --bc-slate-secondary: #8ae6d8;
+  --bc-slate-glow: rgb(167 139 250 / 0.55);
+  --bc-slate-pill: rgb(255 255 255 / 0.07);
+  --bc-slate-pill-rule: rgb(255 255 255 / 0.2);
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--bc-ink);
+  background:
+    radial-gradient(circle, rgb(255 255 255 / 0.05) 1.5px, transparent 2px) 0
+      0 / 48px 48px,
+    radial-gradient(
+      ellipse 50% 60% at 22% 36%,
+      rgb(124 58 237 / 0.6),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 42% 50% at 86% 80%,
+      rgb(20 184 166 / 0.5),
+      transparent 70%
+    ),
+    linear-gradient(160deg, #1c1038 0%, #0e0b20 55%, #08151a 100%);
   color: var(--bc-paper);
+}
+.bc-screen .bc-slate .bc-slate-text[data-role='display'] {
+  text-shadow:
+    0 0 48px var(--bc-slate-glow),
+    0 0 12px var(--bc-slate-glow);
+}
+.bc-screen .bc-slate .bc-slate-text[data-role='title'] {
+  text-shadow: 0 0 32px var(--bc-slate-glow);
 }
 .bc-screen .bc-slate-bg {
   position: absolute;
@@ -1173,20 +1208,25 @@
   display: flex;
   width: 100%;
   align-items: center;
-  gap: var(--bc-8);
+  gap: var(--bc-3);
 }
+/* A figure is a pill: the number, then what it counts. */
 .bc-screen .bc-slate-figure {
   display: flex;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 0.3em;
+  padding: 0.3em 0.9em;
+  border: var(--bc-hairline) solid var(--bc-slate-pill-rule);
+  border-radius: 999px;
+  background: var(--bc-slate-pill);
   font-size: var(--bc-size-s);
+  line-height: var(--bc-leading);
   color: inherit;
+  white-space: nowrap;
 }
 .bc-screen .bc-slate-figure b {
   font-weight: var(--bc-weight-strong);
-  line-height: 1;
-}
-.bc-screen .bc-slate-figure span {
-  opacity: 0.8;
+  font-feature-settings: var(--bc-figures);
 }
 .bc-screen .bc-slate-qr {
   display: flex;
@@ -1293,15 +1333,32 @@
   object-fit: contain;
 }
 
-/* A light-toned slate: dark text on a light frame. Its live panels stay
-   dark, as they are on the board. Each text colour passes 4.5:1 on the
-   light frame. */
+/* A light-toned slate: Aurora by day, dark text on a pale ground with the
+   same two glows, softer. Its live panels stay dark, as they are on the
+   board. Each text colour passes 4.5:1 on the light ground. */
 .bc-screen .bc-slate[data-tone='light'] {
-  --bc-ink: #f3f1ec;
-  --bc-paper: #14171d;
-  --bc-paper-2: #4a5260;
-  --bc-slate-accent: #7a5c00;
-  --bc-slate-secondary: #2f5d93;
+  --bc-ink: #f6f3ff;
+  --bc-paper: #1b1530;
+  --bc-paper-2: #4d4766;
+  --bc-slate-accent: #5536c8;
+  --bc-slate-secondary: #0b5d56;
+  --bc-slate-glow: rgb(124 58 237 / 0.22);
+  --bc-slate-pill: rgb(27 21 48 / 0.05);
+  --bc-slate-pill-rule: rgb(27 21 48 / 0.18);
+  background:
+    radial-gradient(circle, rgb(27 21 48 / 0.06) 1.5px, transparent 2px) 0 0 /
+      48px 48px,
+    radial-gradient(
+      ellipse 50% 60% at 22% 36%,
+      rgb(167 139 250 / 0.4),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 42% 50% at 86% 80%,
+      rgb(45 212 191 / 0.32),
+      transparent 70%
+    ),
+    linear-gradient(160deg, #f4f0ff 0%, #f7f5fb 55%, #eef8f6 100%);
 }
 .bc-screen .bc-slate[data-tone='light'] .bc-slate-live,
 .bc-screen .bc-slate[data-tone='light'] .bc-slate-bar {

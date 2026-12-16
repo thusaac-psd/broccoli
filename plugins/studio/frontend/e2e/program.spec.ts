@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import {
   ErrorReply,
   expect,
@@ -6,6 +8,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
   board,
   ceremony,
@@ -794,6 +797,75 @@ test.describe('program overlay', () => {
     expect(kitReads.every((key) => key === KEY)).toBe(true);
     expect(leaked).toEqual([]);
   });
+
+  /** The studio pack's text for `key` in `locale`. */
+  const words = (locale: string) => {
+    const pack = readFileSync(
+      new URL(`../../i18n/${locale}.toml`, import.meta.url),
+      'utf8',
+    );
+    const table = new Map(
+      [...pack.matchAll(/^'([^']+)' = '(.*)'$/gm)].map((m) => [m[1], m[2]]),
+    );
+    return (key: string) => table.get(key) ?? key;
+  };
+
+  for (const template of TEMPLATES) {
+    for (const locale of ['en', 'zh-CN']) {
+      for (const withKit of [false, true]) {
+        test(`the ${template.id} template draws whole on air (${locale}, ${withKit ? 'with' : 'without'} a kit)`, async ({
+          page,
+        }, info) => {
+          const hash = 'a'.repeat(64);
+          await page.addInitScript((lang) => {
+            if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+          }, locale);
+          const slate = instantiate(template, words(locale));
+          expect(slate).not.toBeNull();
+          await open(page, [
+            ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+            [
+              'GET',
+              at(KIT),
+              () => ({
+                version: 1,
+                kit: withKit
+                  ? {
+                      logo: hash,
+                      sponsors: Array.from({ length: 6 }, () => ({
+                        asset: hash,
+                        luma: 0.8,
+                      })),
+                      tone: 'dark',
+                    }
+                  : { sponsors: [], tone: 'dark' },
+              }),
+            ],
+            [
+              'GET',
+              at(SHOW.replace(/\/show$/, '/slates/7')),
+              () => ({ id: 7, name: template.id, version: 2, slate }),
+            ],
+          ]);
+          const frame = page.locator('.bc-screen .bc-slate');
+          await expect(frame.locator('.bc-slate-text').first()).toBeVisible();
+          await page.evaluate(() => document.fonts.ready);
+          // Every text the template sets fits its block whole.
+          await expect(frame.locator('.bc-slate-text.clamped')).toHaveCount(0);
+          // An empty kit draws no picture, and no broken one.
+          const sponsors = slate!.blocks.some((b) => b.kind === 'sponsors');
+          await expect(frame.locator('img')).toHaveCount(
+            withKit ? 1 + (sponsors ? 6 : 0) : 0,
+          );
+          await page.screenshot({
+            path: info.outputPath(
+              `${template.id}-${locale}-${withKit ? 'kit' : 'nokit'}.png`,
+            ),
+          });
+        });
+      }
+    }
+  }
 
   test('a slate that is gone holds the frame with the text hold', async ({
     page,

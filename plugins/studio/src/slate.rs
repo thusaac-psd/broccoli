@@ -456,6 +456,39 @@ mod tests {
         assert_eq!(slate.pictures(), vec!["a".repeat(64)]);
     }
 
+    /// The templates the console ships (`frontend/src/slate/templates`),
+    /// once "Use" has put words in place of each text key, are slates this
+    /// server stores.
+    #[test]
+    fn every_shipped_template_is_a_slate_the_server_stores() {
+        let templates = [
+            include_str!("../frontend/src/slate/templates/starting-soon.json"),
+            include_str!("../frontend/src/slate/templates/countdown.json"),
+            include_str!("../frontend/src/slate/templates/break.json"),
+            include_str!("../frontend/src/slate/templates/technical-pause.json"),
+            include_str!("../frontend/src/slate/templates/sponsors.json"),
+            include_str!("../frontend/src/slate/templates/award-title.json"),
+            include_str!("../frontend/src/slate/templates/thank-you.json"),
+        ];
+        for raw in templates {
+            let mut template: Value = serde_json::from_str(raw).unwrap();
+            let id = template["id"].clone();
+            for block in template["slate"]["blocks"].as_array_mut().unwrap() {
+                let props = block["props"].as_object_mut().unwrap();
+                if let Some(key) = props.remove("textKey") {
+                    props.insert(
+                        "text".into(),
+                        json!(format!("{}的文字", key.as_str().unwrap())),
+                    );
+                }
+            }
+            let slate: Slate = serde_json::from_value(template["slate"].clone()).unwrap();
+            slate
+                .check()
+                .unwrap_or_else(|e| panic!("template {id}: {e}"));
+        }
+    }
+
     #[test]
     fn unknown_kinds_props_and_values_are_refused() {
         let unknown_kind = json!([{ "id": "a", "kind": "video", "x": 0, "y": 0,

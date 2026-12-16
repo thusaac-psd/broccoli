@@ -76,6 +76,7 @@ import { KitPanel } from './KitPanel.tsx';
 import { Layers } from './Layers.tsx';
 import * as ops from './ops.ts';
 import { PicturesPanel } from './PicturesPanel.tsx';
+import { TemplatePicker } from './TemplatePicker.tsx';
 
 /**
  * The slate editor: the contest's slates, one open at a time, laid out on
@@ -189,6 +190,7 @@ function Workbench({
   const [open, setOpen] = useState<Open | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [conflict, setConflict] = useState(false);
+  const [picking, setPicking] = useState(false);
   const [saving, setSaving] = useState(false);
   const clipboard = useRef<Block[]>([]);
   const slate = open?.history.present ?? null;
@@ -671,6 +673,11 @@ function Workbench({
                   {t('studio.slates.editor.new')}
                 </DropdownMenuItem>
                 <DropdownMenuItem
+                  onSelect={() => leaving(() => setPicking(true))}
+                >
+                  {t('studio.slates.editor.fromTemplate')}
+                </DropdownMenuItem>
+                <DropdownMenuItem
                   disabled={!open}
                   onSelect={() =>
                     open &&
@@ -783,15 +790,25 @@ function Workbench({
             <EmptyState>
               <div className="flex flex-col items-center gap-3">
                 <span>{t('studio.slates.editor.none')}</span>
-                <Button
-                  type="button"
-                  onClick={() =>
-                    void create(t('studio.slates.editor.untitled'))
-                  }
-                  data-testid="slate-first"
-                >
-                  {t('studio.slates.editor.new')}
-                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    onClick={() => setPicking(true)}
+                    data-testid="slate-first-template"
+                  >
+                    {t('studio.slates.editor.fromTemplate')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      void create(t('studio.slates.editor.untitled'))
+                    }
+                    data-testid="slate-first"
+                  >
+                    {t('studio.slates.editor.new')}
+                  </Button>
+                </div>
               </div>
             </EmptyState>
           ) : (
@@ -1026,6 +1043,17 @@ function Workbench({
         </div>
       )}
 
+      {picking ? (
+        <TemplatePicker
+          data={data}
+          source={feed.slates}
+          onClose={() => setPicking(false)}
+          onUse={(name, slate) => {
+            setPicking(false);
+            void create(name, slate);
+          }}
+        />
+      ) : null}
       <Dialog open={conflict} onOpenChange={setConflict}>
         <DialogContent data-testid="slate-conflict">
           <DialogHeader>
