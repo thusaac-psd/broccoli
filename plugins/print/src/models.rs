@@ -63,11 +63,39 @@ pub struct ArbitraryJobRequest {
     pub source: String,
 }
 
+/// What a station's printer is doing, as the operating system reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrinterState {
+    /// Idle, ready for a job.
+    Ready,
+    /// Printing.
+    Busy,
+    /// Jammed, out of paper, offline, stopped, or stuck on a job: out of
+    /// rotation until it reports ready again.
+    Error,
+    /// A printer the station cannot ask, such as a folder or a command.
+    Unknown,
+}
+
+/// One printer of a station's check-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrinterHealth {
+    pub name: String,
+    pub state: PrinterState,
+    /// Why, in the operating system's words (`media-jam`, `offline`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Jobs waiting in the operating system's queue for this printer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os_queue: Option<i32>,
+}
+
 /// A station's check-in. The station's name comes from its credential.
 #[derive(Debug, Clone, Deserialize)]
 pub struct HeartbeatRequest {
     #[serde(default)]
-    pub printers: Vec<String>,
+    pub printers: Vec<PrinterHealth>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
@@ -153,15 +181,117 @@ pub struct StationJob {
     pub created_at: Option<f64>,
 }
 
+/// A station as its last check-in left it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StationRow {
     pub name: String,
     #[serde(default)]
-    pub printers: serde_json::Value,
+    pub printers: Vec<PrinterHealth>,
     pub version: Option<String>,
     pub queue_seen: Option<i32>,
     pub last_seen: Option<f64>,
     pub online: bool,
+}
+
+/// What one printer has done, from the jobs it took.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrinterWork {
+    pub station: String,
+    pub printer: String,
+    /// Pages of the jobs it printed.
+    pub pages_printed: i64,
+    pub jobs_done: i64,
+    /// Jobs claimed onto it or printing on it now.
+    pub jobs_in_printer: i64,
+    /// Of those, jobs printing for longer than [`STALL_SECS`].
+    pub jobs_stuck: i64,
+    pub last_printed_at: Option<f64>,
+}
+
+/// A job printing this long on one printer means the printer is stuck.
+pub const STALL_SECS: i64 = 300;
+
+/// One printer for the staff queue: its health and its work.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PrinterView {
+    pub name: String,
+    pub state: PrinterState,
+    pub reason: Option<String>,
+    pub os_queue: Option<i32>,
+    pub pages_printed: i64,
+    pub jobs_done: i64,
+    pub jobs_in_printer: i64,
+    pub last_printed_at: Option<f64>,
+    /// In error, on a station gone offline while holding jobs, or holding a
+    /// job printing for longer than [`STALL_SECS`]: staff should look.
+    pub stalled: bool,
+}
+
+/// One station for the staff queue.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StationView {
+    pub name: String,
+    pub online: bool,
+    pub version: Option<String>,
+    pub last_seen: Option<f64>,
+    /// The rooms it prints, as configured; empty for every room no other
+    /// station names.
+    pub rooms: Vec<String>,
+    pub printers: Vec<PrinterView>,
+}
+
+/// The staff view of `station` given every printer's work: each printer it
+/// reported, plus any it no longer reports that still holds jobs.
+pub fn station_view(station: StationRow, rooms: Vec<String>, work: &[PrinterWork]) -> StationView {
+    let mine: Vec<&PrinterWork> = work.iter().filter(|w| w.station == station.name).collect();
+    let mut printers: Vec<PrinterView> = station
+        .printers
+        .iter()
+        .map(|health| {
+            let w = mine
+                .iter()
+                .find(|w| w.printer == health.name)
+                .copied()
+                .cloned()
+                .unwrap_or_default();
+            PrinterView {
+                name: health.name.clone(),
+                state: health.state,
+                reason: health.reason.clone(),
+                os_queue: health.os_queue,
+                stalled: health.state == PrinterState::Error
+                    || (!station.online && w.jobs_in_printer > 0)
+                    || w.jobs_stuck > 0,
+                pages_printed: w.pages_printed,
+                jobs_done: w.jobs_done,
+                jobs_in_printer: w.jobs_in_printer,
+                last_printed_at: w.last_printed_at,
+            }
+        })
+        .collect();
+    for w in mine {
+        if !printers.iter().any(|p| p.name == w.printer) {
+            printers.push(PrinterView {
+                name: w.printer.clone(),
+                state: PrinterState::Unknown,
+                reason: None,
+                os_queue: None,
+                stalled: w.jobs_in_printer > 0,
+                pages_printed: w.pages_printed,
+                jobs_done: w.jobs_done,
+                jobs_in_printer: w.jobs_in_printer,
+                last_printed_at: w.last_printed_at,
+            });
+        }
+    }
+    StationView {
+        name: station.name,
+        online: station.online,
+        version: station.version,
+        last_seen: station.last_seen,
+        rooms,
+        printers,
+    }
 }
 
 #[cfg(test)]
@@ -220,5 +350,78 @@ mod tests {
     fn pagination_rounds_up() {
         let src = vec!["line"; 55].join("\n");
         assert_eq!(estimate_pages_with(&src, 90, 54), 2);
+    }
+
+    fn station(online: bool, printers: Vec<PrinterHealth>) -> StationRow {
+        StationRow {
+            name: "global/hall".into(),
+            printers,
+            version: None,
+            queue_seen: None,
+            last_seen: None,
+            online,
+        }
+    }
+
+    fn health(name: &str, state: PrinterState) -> PrinterHealth {
+        PrinterHealth {
+            name: name.into(),
+            state,
+            reason: None,
+            os_queue: None,
+        }
+    }
+
+    fn work(printer: &str, in_printer: i64, stuck: i64) -> PrinterWork {
+        PrinterWork {
+            station: "global/hall".into(),
+            printer: printer.into(),
+            pages_printed: 40,
+            jobs_done: 4,
+            jobs_in_printer: in_printer,
+            jobs_stuck: stuck,
+            last_printed_at: Some(1.0),
+        }
+    }
+
+    #[test]
+    fn a_printer_is_stalled_in_error_holding_a_stuck_job_or_on_a_lost_station() {
+        let view = station_view(
+            station(
+                true,
+                vec![
+                    health("a", PrinterState::Ready),
+                    health("b", PrinterState::Error),
+                    health("c", PrinterState::Busy),
+                ],
+            ),
+            vec!["Hall A".into()],
+            &[work("a", 1, 0), work("c", 1, 1)],
+        );
+        let stalled: Vec<_> = view
+            .printers
+            .iter()
+            .map(|p| (p.name.as_str(), p.stalled))
+            .collect();
+        assert_eq!(stalled, [("a", false), ("b", true), ("c", true)]);
+        assert_eq!(view.printers[0].pages_printed, 40);
+        assert_eq!(view.printers[1].pages_printed, 0);
+        assert_eq!(view.rooms, ["Hall A"]);
+
+        let offline = station_view(
+            station(false, vec![health("a", PrinterState::Ready)]),
+            Vec::new(),
+            &[work("a", 2, 0), work("gone", 1, 0)],
+        );
+        let stalled: Vec<_> = offline
+            .printers
+            .iter()
+            .map(|p| (p.name.as_str(), p.stalled))
+            .collect();
+        assert_eq!(
+            stalled,
+            [("a", true), ("gone", true)],
+            "a printer no longer reported still shows its jobs"
+        );
     }
 }

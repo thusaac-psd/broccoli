@@ -26,12 +26,24 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
     if cfg.servers.is_empty() {
         println!("    ! none configured");
     }
-    let printer_names = cfg.printer_names();
+    let health: Vec<_> = cfg
+        .printers
+        .iter()
+        .map(|printer| {
+            let probe = crate::health::probe(printer);
+            crate::health::PrinterHealth {
+                name: printer.name.clone(),
+                state: probe.state,
+                reason: probe.reason,
+                os_queue: probe.queued,
+            }
+        })
+        .collect();
     for server in &cfg.servers {
         print!("    Checking {} ... ", server.url);
         io::stdout().flush().ok();
         let client = ServerClient::new(server);
-        let result = client.heartbeat(&printer_names, 0);
+        let result = client.heartbeat(&health, 0);
         // Wipe the loading line before printing the result.
         print!("\r\x1b[K");
         match result {
@@ -98,7 +110,7 @@ pub fn run_doctor(cfg: &Config) -> Result<()> {
         std::fs::write(&path, &rendered.bytes)?;
         for printer in &cfg.printers {
             match print::print_pdf(printer, &path) {
-                Ok(()) => println!("    ✓ test page sent to '{}'", printer.name),
+                Ok(_) => println!("    ✓ test page sent to '{}'", printer.name),
                 Err(e) => println!("    ✗ '{}' — {e}", printer.name),
             }
         }

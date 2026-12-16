@@ -9,6 +9,8 @@ mod config;
 #[cfg(test)]
 mod contract_tests;
 mod doctor;
+mod health;
+mod pacing;
 mod print;
 mod render;
 mod run;

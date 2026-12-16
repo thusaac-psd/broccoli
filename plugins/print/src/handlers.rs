@@ -566,12 +566,52 @@ pub fn handle_admin_get_job(
     }
 }
 
+/// Every station with its printers' health and work, for the staff queue.
+/// With `contest_id`, the work counts that contest's jobs alone, the
+/// contest's own stations join the deployment-wide ones, and
+/// `unserved_rooms` names the contest's rooms no station prints.
 pub fn handle_admin_stations(
     host: &Host,
-    _req: &PluginHttpRequest,
+    req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    let stations = stations::list_stations(host)?;
-    ok(serde_json::json!({ "data": stations }))
+    let contest_id = query_i32(req, "contest_id");
+    let global = crate::config::load_global_config(host)?;
+    let contest = contest_id
+        .map(|id| crate::config::load_contest_config(host, id))
+        .transpose()?;
+    let mut credentials: Vec<(String, &crate::config::StationCredential)> = global
+        .stations
+        .iter()
+        .map(|s| (format!("global/{}", s.name), s))
+        .collect();
+    if let (Some(id), Some(contest)) = (contest_id, contest.as_ref()) {
+        credentials.extend(
+            contest
+                .stations
+                .iter()
+                .map(|s| (format!("contest-{id}/{}", s.name), s)),
+        );
+    }
+    let work = stations::printer_work(host, contest_id)?;
+    let views: Vec<_> = stations::list_stations(host)?
+        .into_iter()
+        .map(|row| {
+            let rooms = credentials
+                .iter()
+                .find(|(name, _)| *name == row.name)
+                .map(|(_, s)| s.rooms.clone())
+                .unwrap_or_default();
+            crate::models::station_view(row, rooms, &work)
+        })
+        .collect();
+    let mut body = serde_json::json!({ "data": views });
+    if let Some(id) = contest_id {
+        let configured: Vec<&crate::config::StationCredential> =
+            credentials.iter().map(|(_, s)| *s).collect();
+        body["unserved_rooms"] =
+            serde_json::json!(stations::unserved_rooms(host, id, &configured)?);
+    }
+    ok(body)
 }
 
 pub fn handle_station_heartbeat(
@@ -594,7 +634,7 @@ pub fn handle_station_jobs(
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(20);
-    let mut jobs = jobs::list_station_jobs(host, &auth.name, auth.contest_filter, limit)?;
+    let mut jobs = jobs::list_station_jobs(host, &auth.name, &auth.route, auth.contest_filter, limit)?;
     fill_banners(host, &mut jobs)?;
     ok(serde_json::json!({ "data": jobs }))
 }
@@ -629,6 +669,7 @@ pub fn handle_station_claim(
     let change = Change::Claim {
         station: &station.name,
         printer: &body.printer,
+        route: &station.route,
     };
     move_job(host, id, change, station.contest_filter)
 }

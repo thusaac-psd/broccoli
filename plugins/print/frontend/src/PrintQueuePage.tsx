@@ -108,7 +108,9 @@ export function PrintQueuePage() {
   const stationNames = stations.map((s) => s.name);
   const printerNames = [
     ...new Set(
-      stations.flatMap((s) => (Array.isArray(s.printers) ? s.printers : [])),
+      stations.flatMap((s) =>
+        (Array.isArray(s.printers) ? s.printers : []).map((p) => p.name),
+      ),
     ),
   ];
 
