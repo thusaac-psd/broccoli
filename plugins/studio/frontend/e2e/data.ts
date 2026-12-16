@@ -83,7 +83,12 @@ export function board(
 ) {
   const labels = extreme ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') : LABELS;
   const rows = Array.from({ length: teams }, (_, i) => {
-    const solvedCount = Math.max(0, 11 - Math.floor(i / 20) - pick(i, 2));
+    // Fewer solves down the board, never more, so the fixture reads in
+    // rank order: 11 for the first ten teams, then 10 for twenty, and so on.
+    const solvedCount = Math.max(
+      0,
+      11 - Math.floor(i / 20) - (i % 20 >= 10 ? 1 : 0),
+    );
     const cells: Cell[] = labels.map((_, j) => {
       const seed = i * 31 + j * 7 + 1;
       // The easier problems first: a team solves its first `solvedCount`
@@ -136,7 +141,7 @@ export function board(
       penalty_minutes: scored
         ? undefined
         : solved
-          ? 600 + i * 37 + pick(i, 90)
+          ? 600 + i * 37 + pick(i, 30)
           : 0,
       cells,
     };
