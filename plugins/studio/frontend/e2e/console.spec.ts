@@ -1430,6 +1430,46 @@ test.describe('auto-cut', () => {
   });
 });
 
+test.describe('director console on a small screen', () => {
+  for (const [name, width, height] of [
+    ['a tablet', 820, 1180],
+    ['a phone', 390, 844],
+  ] as const) {
+    test(`on ${name} the page scrolls as one column: monitors, the next shot, the standings, then the tabs`, async ({
+      page,
+    }) => {
+      await open(page);
+      await page.setViewportSize({ width, height });
+      const box = async (testId: string) =>
+        (await page.getByTestId(testId).boundingBox())!;
+      const tabs = (await page.getByRole('tablist').boundingBox())!;
+      const monitor = (await pane(page, 'program').boundingBox())!;
+      const take = await box('take');
+      const standings = (await page
+        .getByTestId('standings')
+        .locator('xpath=ancestor::section')
+        .boundingBox())!;
+      expect(monitor.y + monitor.height).toBeLessThanOrEqual(take.y);
+      expect(take.y + take.height).toBeLessThan(standings.y);
+      expect(standings.y + standings.height).toBeLessThanOrEqual(tabs.y);
+      // Nothing is wider than the screen, and the strip above the monitors
+      // ends before they start.
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      const strip = (await page
+        .getByTestId('studio-console')
+        .locator('> *')
+        .first()
+        .boundingBox())!;
+      const preview = (await pane(page, 'preview').boundingBox())!;
+      expect(strip.y + strip.height).toBeLessThanOrEqual(preview.y);
+    });
+  }
+});
+
 test.describe('feed wall', () => {
   const RELAY_URL = 'http://relay.test:8889';
 

@@ -700,7 +700,7 @@ function Desk({
 
   return (
     <div
-      className="flex h-svh min-h-0 flex-col max-lg:h-auto"
+      className="flex min-h-0 flex-col lg:h-svh"
       data-testid="studio-console"
     >
       <StatusStrip
@@ -742,7 +742,7 @@ function Desk({
         }
       />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      <div className="flex flex-col gap-3 p-3 lg:min-h-0 lg:flex-1">
         <AutoBanner
           auto={show?.auto}
           nowMs={now}
@@ -752,7 +752,7 @@ function Desk({
           onUndo={undo}
           onKeep={(paused) => void send({ kind: 'auto-pause', paused })}
         />
-        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_26rem] lg:grid-rows-[auto_minmax(0,1fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_minmax(0,1fr)] xl:grid-cols-[minmax(0,1fr)_26rem]">
           <div className="flex min-w-0 gap-3 max-sm:flex-col">
             <Pane
               className={MONITOR}
@@ -855,7 +855,9 @@ function Desk({
               }
             />
           </div>
-          <div className="flex min-h-0 min-w-0 flex-col gap-2 lg:row-span-2 lg:overflow-y-auto">
+          {/* On a narrow screen the column dissolves into the page: the next
+              shot under the monitors, then the picker, then the tabs. */}
+          <div className="min-w-0 gap-2 max-lg:contents lg:row-span-2 lg:flex lg:min-h-0 lg:flex-col lg:overflow-y-auto">
             <Button
               type="button"
               className={
@@ -937,7 +939,7 @@ function Desk({
             <Tabs
               value={tab}
               onValueChange={setTab}
-              className="flex min-h-64 flex-1 flex-col"
+              className="flex min-h-48 flex-col max-lg:order-2 max-lg:h-[24rem] lg:flex-1"
             >
               <TabsList className="self-start">
                 <TabsTrigger value="moments">
@@ -1031,9 +1033,11 @@ function Desk({
           </div>
           <div
             className={cn(
-              'grid min-h-0 gap-3 max-lg:h-[28rem]',
+              'grid min-h-0 grid-rows-[minmax(0,1fr)] gap-3 max-lg:order-1 max-lg:h-[28rem]',
+              beside &&
+                'max-md:h-[52rem] max-md:grid-rows-[minmax(0,1fr)_minmax(0,1fr)]',
               // Beside the standings the wall is a column or two of tiles.
-              beside && 'grid-cols-[minmax(0,1fr)_minmax(15rem,34%)]',
+              beside && 'md:grid-cols-[minmax(0,1fr)_minmax(15rem,34%)]',
             )}
             data-lower={hasFeeds ? lower : 'standings'}
           >

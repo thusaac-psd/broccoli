@@ -900,7 +900,11 @@ function NoticeField({
         {label}
         {field}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{picks}</div>
+      {/* One line that scrolls sideways, so the saved lines never push the
+          tabs below them down. */}
+      <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto [&>*]:shrink-0">
+        {picks}
+      </div>
     </div>
   );
 }
