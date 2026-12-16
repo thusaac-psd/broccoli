@@ -29,17 +29,11 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
   FilterDropdown,
   Input,
   Label,
-  PaginatedList,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -51,7 +45,6 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
-  Textarea,
   Timestamp,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
@@ -65,11 +58,8 @@ import {
   Armchair,
   ArrowLeft,
   Ban,
-  ChevronDown,
   Clock,
-  Download,
   Eraser,
-  FileSpreadsheet,
   History,
   ImagePlus,
   ListChecks,
@@ -88,6 +78,7 @@ import {
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 
+import { ImportTeams } from '@/features/admin/components/ImportTeams';
 import {
   BatchHistoryTab,
   BulkActionDialog,
@@ -101,38 +92,22 @@ import {
   ParticipantTimeCell,
   TimeLogTab,
 } from '@/features/admin/components/ParticipantTime';
+import { SeatingTab } from '@/features/admin/components/SeatingTab';
 import {
   PicturesTab,
   TeamPicturesCell,
 } from '@/features/admin/components/TeamPictures';
 import type { BatchTargets } from '@/features/admin/participant-batch';
 import {
-  BulkUsersError,
-  bulkUsersProblem,
-  type EnrollmentRoster,
   joinMembers,
-  normalizeBulkUsers,
-  notFoundRows,
-  type ParsedBulkUser,
-  parseEnrollmentRoster,
-  parseSeatPlan,
   PROFILE_FIELDS,
   PROFILE_MAX_CHARS,
   type ProfileField,
-  type RosterEntry,
-  type RosterRename,
-  rosterRenames,
-  seatsToAssign,
   splitMembers,
 } from '@/features/user-management/lib/bulk-users';
-import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
-import type { ManagedUserRow } from '@/features/user-management/types';
-import { toastUnsettled, unsettledMessage } from '@/lib/idempotency-feedback';
-import { readUtf8File } from '@/lib/utf8';
+import { toastUnsettled } from '@/lib/idempotency-feedback';
 
 // -- Types --
-
-type UserPreviewItem = ManagedUserRow;
 
 type ParticipantItem = {
   user_id: number;
@@ -142,6 +117,8 @@ type ParticipantItem = {
   registered_at: string;
   room?: string | null;
   seat?: string | null;
+  /** The hostname of the team's machine. */
+  machine?: string | null;
   /** The team's members, in order; empty when none are listed. */
   members?: string[];
   /** The team's profile: where it comes from, its short name, how to say it. */
@@ -154,11 +131,6 @@ type ParticipantItem = {
   /** Set while organizers have them disqualified. */
   disqualification?: ParticipantDisqualification | null;
 };
-
-type ParticipantIdentity = Pick<
-  ParticipantItem,
-  'user_id' | 'username' | 'display_name'
->;
 
 // -- Helpers --
 
@@ -192,22 +164,6 @@ async function fetchAddableUsers(
   });
   if (error) throw error;
   return data;
-}
-
-/** The users named in `usernames`, asked for a page's worth at a time. */
-async function fetchUsersNamed(apiClient: ApiClient, usernames: string[]) {
-  const pages = [];
-  for (let at = 0; at < usernames.length; at += ADDABLE_PAGE) {
-    const names = usernames.slice(at, at + ADDABLE_PAGE);
-    const { data, error } = await apiClient.GET('/users', {
-      params: {
-        query: { usernames: names.join(','), per_page: names.length },
-      },
-    });
-    if (error) throw error;
-    pages.push(...data.data);
-  }
-  return pages;
 }
 
 // -- Enrolled Participants Tab --
@@ -1193,1315 +1149,29 @@ function AddParticipantsTab({ contest }: { contest: ContestSummary }) {
   );
 }
 
-// -- Bulk Import Tab --
-
-function PreviewUserTable({
-  title,
-  users,
-}: {
-  title: string;
-  users: UserPreviewItem[];
-}) {
-  const { t, locale } = useTranslation();
-  const label = useIdentifierLabel();
-  if (users.length === 0) return null;
-  return (
-    <div className="rounded-md border overflow-hidden">
-      <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
-        {title}
-      </div>
-      <div className="max-h-60 overflow-y-auto">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className={TABLE_HEAD_ROW}>
-              <th className={TABLE_HEAD_CELL}>#</th>
-              <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
-              <th className={TABLE_HEAD_CELL}>{t('auth.displayName')}</th>
-              <th className={TABLE_HEAD_CELL}>{t('admin.field.role')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {users.map((user) => (
-              <tr
-                key={`${title}-${user.id}-${user.username}`}
-                className="border-b last:border-0"
-              >
-                <td className="px-3 py-2">{user.id}</td>
-                <td className="px-3 py-2">{user.username}</td>
-                <td className="px-3 py-2">{user.display_name}</td>
-                <td className="px-3 py-2">
-                  {formatList(
-                    user.roles.map((r) => label('role', r)),
-                    locale,
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-function BulkImportTab({
-  contest,
-  participants,
-  onUnsavedCredentials,
-}: {
-  contest: ContestSummary;
-  participants: ParticipantItem[];
-  /** Told whether created accounts' passwords are shown but not downloaded. */
-  onUnsavedCredentials: (unsaved: boolean) => void;
-}) {
-  const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
-  const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const sendIdempotent = useIdempotentRequest();
-  const [jsonText, setJsonText] = useState('');
-  const [loadingPreview, setLoadingPreview] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  // `already-done`: an earlier attempt went through, but its response (with
-  // the created users' passwords) was lost and cannot be replayed.
-  const [result, setResult] = useState<
-    | {
-        added: ParticipantIdentity[];
-        created: (ParticipantIdentity & { password: string })[];
-        already_enrolled: ParticipantIdentity[];
-        not_found: string[];
-      }
-    | 'already-done'
-    | null
-  >(null);
-  // Passwords are shown only here: until they are downloaded, closing the
-  // dialog asks first.
-  const [downloadedFor, setDownloadedFor] = useState<typeof result>(null);
-  const downloaded = downloadedFor !== null && downloadedFor === result;
-  const unsaved =
-    typeof result === 'object' &&
-    result !== null &&
-    result.created.length > 0 &&
-    !downloaded;
-  useEffect(() => {
-    onUnsavedCredentials(unsaved);
-  }, [unsaved, onUnsavedCredentials]);
-  const [preview, setPreview] = useState<{
-    willCreate: ParsedBulkUser[];
-    willAdd: UserPreviewItem[];
-    alreadyEnrolled: UserPreviewItem[];
-    existingWithPassword: UserPreviewItem[];
-  } | null>(null);
-
-  async function handleReadJsonFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-    const text = await readUtf8File(file);
-    setPreview(null);
-    setResult(null);
-    if (text === null) {
-      setErrorMsg(t('users.create.notUtf8'));
-      return;
-    }
-    setJsonText(text);
-    setErrorMsg('');
-  }
-
-  async function handlePreview() {
-    setLoadingPreview(true);
-    setErrorMsg('');
-    setResult(null);
-    try {
-      const parsed = normalizeBulkUsers(JSON.parse(jsonText));
-      const users = await fetchUsersNamed(
-        apiClient,
-        parsed.map((item) => item.username),
-      ).catch(() => {
-        throw new BulkUsersError('admin.bulkParticipantsError');
-      });
-
-      const allUsersMap = new Map<string, UserPreviewItem>();
-      for (const user of users) {
-        allUsersMap.set(user.username.toLowerCase(), user);
-      }
-
-      const enrolledMap = new Map<string, boolean>();
-      for (const participant of participants) {
-        enrolledMap.set(participant.username.toLowerCase(), true);
-      }
-
-      const willCreate: ParsedBulkUser[] = [];
-      const willAdd: UserPreviewItem[] = [];
-      const alreadyEnrolled: UserPreviewItem[] = [];
-      const existingWithPassword: UserPreviewItem[] = [];
-
-      for (const item of parsed) {
-        const key = item.username.toLowerCase();
-        const isEnrolled = enrolledMap.has(key);
-        const existing = allUsersMap.get(key);
-
-        if (isEnrolled && existing) {
-          if (item.password) {
-            existingWithPassword.push(existing);
-            continue;
-          }
-          alreadyEnrolled.push(existing);
-          continue;
-        }
-
-        if (existing) {
-          if (item.password) {
-            existingWithPassword.push(existing);
-            continue;
-          }
-          willAdd.push(existing);
-        } else {
-          willCreate.push(item);
-        }
-      }
-
-      setPreview({
-        willCreate,
-        willAdd,
-        alreadyEnrolled,
-        existingWithPassword,
-      });
-      if (existingWithPassword.length > 0) {
-        setErrorMsg(t('admin.bulkParticipantsExistingWithPassword'));
-      }
-    } catch (error) {
-      setErrorMsg(t(bulkUsersProblem(error)));
-      setPreview(null);
-    } finally {
-      setLoadingPreview(false);
-    }
-  }
-
-  async function handleConfirm() {
-    if (!preview || preview.willCreate.length + preview.willAdd.length === 0)
-      return;
-    if (preview.existingWithPassword.length > 0) {
-      setErrorMsg(t('admin.bulkParticipantsExistingWithPassword'));
-      return;
-    }
-
-    setSubmitting(true);
-    setErrorMsg('');
-    const body = {
-      usernames: preview.willAdd.map((user) => user.username),
-      create_users: preview.willCreate.map((entry) => ({
-        username: entry.username,
-        display_name: entry.display_name,
-        password: entry.password,
-      })),
-    };
-    const { data, error } = await sendIdempotent(
-      { contestId: contest.id, body },
-      (key) =>
-        apiClient.POST('/contests/{id}/participants/bulk', {
-          headers: { 'Idempotency-Key': key },
-          params: { path: { id: contest.id } },
-          body,
-        }),
-    );
-    setSubmitting(false);
-
-    const refetchAffected = () => {
-      queryClient.invalidateQueries({
-        queryKey: ['contest-participants', contest.id],
-      });
-      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    };
-
-    const unsettled = unsettledMessage(error, t, {
-      refetch: () => {
-        refetchAffected();
-        // The preview may be stale now: previewing again sorts the users
-        // into created, added and enrolled against the refetched lists.
-        setPreview(null);
-      },
-      outcomeUnknownKey: 'admin.bulkParticipantsOutcomeUnknown',
-    });
-    if (unsettled) {
-      setErrorMsg(unsettled);
-      toast.warning(unsettled);
-      return;
-    }
-
-    if (isAlreadyDone(error)) {
-      // Nothing left to confirm: sending it again would be a new import.
-      setPreview(null);
-      setResult('already-done');
-      toast.success(t('toast.participant.bulkAlreadyDone'));
-    } else if (error || !data) {
-      const msg = errorMessage(error, t('admin.bulkParticipantsError'));
-      setErrorMsg(msg);
-      toast.error(msg);
-      return;
-    } else {
-      setResult(data);
-      toast.success(t('toast.participant.bulkSuccess'));
-    }
-    refetchAffected();
-  }
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-3">
-        <Label htmlFor="bulk-participants-json">
-          {t('admin.bulkParticipantsJsonLabel')}
-        </Label>
-        <Input
-          id="bulk-participants-json"
-          type="file"
-          accept="application/json"
-          onChange={handleReadJsonFile}
-        />
-        <Textarea
-          aria-label={t('admin.bulkParticipantsJsonLabel')}
-          value={jsonText}
-          onChange={(e) => {
-            setJsonText(e.target.value);
-            setPreview(null);
-            setResult(null);
-            setErrorMsg('');
-          }}
-          rows={6}
-          placeholder={t('admin.bulkParticipantsJsonPlaceholder')}
-        />
-        <Button
-          variant="outline"
-          onClick={handlePreview}
-          disabled={loadingPreview || !jsonText.trim()}
-        >
-          <Upload className="h-4 w-4 mr-1" />
-          {loadingPreview
-            ? t('admin.loading')
-            : t('admin.bulkParticipantsPreview')}
-        </Button>
-      </div>
-
-      {errorMsg && (
-        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {errorMsg}
-        </div>
-      )}
-
-      {preview && (
-        <div className="space-y-3 rounded-md border p-4">
-          <Label className="text-sm font-medium">
-            {t('admin.bulkParticipantsPreviewTitle')}
-          </Label>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsWillCreate')}
-              </p>
-              <p className="text-lg font-semibold">
-                {preview.willCreate.length}
-              </p>
-            </div>
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsWillAdd')}
-              </p>
-              <p className="text-lg font-semibold">{preview.willAdd.length}</p>
-            </div>
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsAlreadyEnrolled')}
-              </p>
-              <p className="text-lg font-semibold">
-                {preview.alreadyEnrolled.length}
-              </p>
-            </div>
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsExistingWithPasswordList')}
-              </p>
-              <p
-                className={`text-lg font-semibold ${preview.existingWithPassword.length > 0 ? 'text-destructive' : ''}`}
-              >
-                {preview.existingWithPassword.length}
-              </p>
-            </div>
-          </div>
-
-          {preview.willCreate.length > 0 && (
-            <div className="rounded-md border overflow-hidden">
-              <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
-                {t('admin.bulkParticipantsWillCreateList')}
-              </div>
-              <div className="max-h-60 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className={TABLE_HEAD_ROW}>
-                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
-                      <th className={TABLE_HEAD_CELL}>
-                        {t('auth.displayName')}
-                      </th>
-                      <th className={TABLE_HEAD_CELL}>
-                        {t('admin.field.password')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {preview.willCreate.map((entry) => (
-                      <tr
-                        key={`create-${entry.username}`}
-                        className="border-b last:border-0"
-                      >
-                        <td className="px-3 py-2">{entry.username}</td>
-                        <td className="px-3 py-2">{entry.display_name}</td>
-                        <td className="px-3 py-2 text-xs text-muted-foreground">
-                          {entry.password ??
-                            t('admin.bulkParticipantsAutoPassword')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          <PreviewUserTable
-            title={t('admin.bulkParticipantsWillAddList')}
-            users={preview.willAdd}
-          />
-          <PreviewUserTable
-            title={t('admin.bulkParticipantsAlreadyEnrolledList')}
-            users={preview.alreadyEnrolled}
-          />
-          <PreviewUserTable
-            title={t('admin.bulkParticipantsExistingWithPasswordList')}
-            users={preview.existingWithPassword}
-          />
-
-          <DialogFooter>
-            <Button
-              onClick={handleConfirm}
-              disabled={
-                submitting ||
-                preview.willCreate.length + preview.willAdd.length === 0 ||
-                preview.existingWithPassword.length > 0
-              }
-            >
-              {submitting
-                ? t('admin.saving')
-                : t('admin.bulkParticipantsConfirm')}
-            </Button>
-          </DialogFooter>
-        </div>
-      )}
-
-      {result === 'already-done' && (
-        <div role="status" className="space-y-1 rounded-md border p-4">
-          <p className="text-sm font-medium">
-            {t('toast.participant.bulkAlreadyDone')}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {t('admin.bulkParticipantsAlreadyDoneDesc')}
-          </p>
-        </div>
-      )}
-
-      {result && result !== 'already-done' && (
-        <div className="space-y-3 rounded-md border p-4">
-          <Label className="text-sm font-medium">
-            {t('admin.bulkParticipantsResultTitle')}
-          </Label>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsCreated')}
-              </p>
-              <p className="text-lg font-semibold">{result.created.length}</p>
-            </div>
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsAdded')}
-              </p>
-              <p className="text-lg font-semibold">{result.added.length}</p>
-            </div>
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsSkipped')}
-              </p>
-              <p className="text-lg font-semibold">
-                {result.already_enrolled.length}
-              </p>
-            </div>
-            <div className="rounded-md border p-3">
-              <p className="text-xs text-muted-foreground mb-1">
-                {t('admin.bulkParticipantsNotFound')}
-              </p>
-              <p className="text-lg font-semibold">{result.not_found.length}</p>
-            </div>
-          </div>
-
-          {result.created.length > 0 && (
-            <div className="rounded-md border overflow-hidden">
-              <div className="p-2">
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    downloadUserCredentials(
-                      result.created,
-                      `contest-${contest.id}-user-credentials.csv`,
-                    );
-                    setDownloadedFor(result);
-                  }}
-                >
-                  <Download className="mr-2 h-4 w-4" />
-                  {t('users.create.download')}
-                </Button>
-              </div>
-              <div className="max-h-60 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className={TABLE_HEAD_ROW}>
-                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
-                      <th className={TABLE_HEAD_CELL}>
-                        {t('auth.displayName')}
-                      </th>
-                      <th className={TABLE_HEAD_CELL}>
-                        {t('admin.field.password')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.created.map((entry) => (
-                      <tr
-                        key={entry.user_id}
-                        className="border-b last:border-0"
-                      >
-                        <td className="px-3 py-2">{entry.username}</td>
-                        <td className="px-3 py-2">{entry.display_name}</td>
-                        <td className="px-3 py-2 font-mono text-xs">
-                          {entry.password}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {result.added.length > 0 && (
-            <div className="rounded-md border overflow-hidden">
-              <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
-                {t('admin.bulkParticipantsAddedList')}
-              </div>
-              <div className="max-h-60 overflow-y-auto">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className={TABLE_HEAD_ROW}>
-                      <th className={TABLE_HEAD_CELL}>#</th>
-                      <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
-                      <th className={TABLE_HEAD_CELL}>
-                        {t('auth.displayName')}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {result.added.map((entry) => (
-                      <tr
-                        key={entry.user_id}
-                        className="border-b last:border-0"
-                      >
-                        <td className="px-3 py-2">{entry.user_id}</td>
-                        <td className="px-3 py-2">{entry.username}</td>
-                        <td className="px-3 py-2">{entry.display_name}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// -- CSV Roster Tab --
-
-/** Rows a roster table shows per page: a 10,000-row file stays fast. */
-const ROSTER_PAGE_SIZE = 50;
-
-/** Roster rows with a note each: a skipped row's reason, or none. */
-function RosterRowsTable({
-  title,
-  rows,
-  noteHeader,
-}: {
-  title: string;
-  rows: (RosterEntry & { note?: string })[];
-  /** The note column's header: by default, the reason a row was skipped. */
-  noteHeader?: string;
-}) {
-  const { t } = useTranslation();
-  if (rows.length === 0) return null;
-  return (
-    <div className="rounded-md border overflow-hidden">
-      <div className="px-3 py-2 border-b bg-muted/40 text-sm font-medium">
-        {title}
-      </div>
-      <div className="px-2 pb-1">
-        <PaginatedList items={rows} pageSize={ROSTER_PAGE_SIZE}>
-          {(page) => (
-            <div className="max-h-60 overflow-y-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className={TABLE_HEAD_ROW}>
-                    <th className={TABLE_HEAD_CELL}>
-                      {t('admin.csvEnroll.row')}
-                    </th>
-                    <th className={TABLE_HEAD_CELL}>{t('auth.username')}</th>
-                    <th className={TABLE_HEAD_CELL}>
-                      {noteHeader ?? t('admin.csvEnroll.note')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {page.map((entry) => (
-                    <tr key={entry.row} className="border-b last:border-0">
-                      <td className="px-3 py-2 tabular-nums">{entry.row}</td>
-                      <td className="px-3 py-2">{entry.username}</td>
-                      <td className="px-3 py-2 text-muted-foreground">
-                        {entry.note}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </PaginatedList>
-      </div>
-    </div>
-  );
-}
-
-function CountCard({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-md border p-3">
-      <p className="text-xs text-muted-foreground mb-1">{label}</p>
-      <p className="text-lg font-semibold tabular-nums">{value}</p>
-    </div>
-  );
-}
-
-/** A rename as a roster table row: the name it had, and the one it takes. */
-function renameRow(rename: RosterRename): RosterEntry & { note: string } {
-  return {
-    row: rename.row,
-    username: rename.username,
-    note: `${rename.from} → ${rename.to}`,
-  };
-}
-
-/** What confirming a CSV roster does, as its preview shows it. */
-type CsvEnrollPreview = {
-  roster: EnrollmentRoster;
-  toEnroll: RosterEntry[];
-  alreadyEnrolled: number;
-  /** The accounts whose display names the roster changes. */
-  renames: RosterRename[];
-};
-
-/** How many display names a roster import sets at once. */
-const RENAME_CONCURRENCY = 8;
-
-/**
- * Sets each account's display name as `renames` says, a few at a time, and
- * returns the renames that failed.
- */
-async function applyRenames(
-  apiClient: ApiClient,
-  renames: readonly RosterRename[],
-): Promise<RosterRename[]> {
-  const failed: RosterRename[] = [];
-  let next = 0;
-  const worker = async () => {
-    while (next < renames.length) {
-      const rename = renames[next++];
-      const { error } = await apiClient
-        .PATCH('/users/{id}', {
-          params: { path: { id: rename.user_id } },
-          body: { display_name: rename.to },
-        })
-        .catch((error: unknown) => ({ error }));
-      if (error) failed.push(rename);
-    }
-  };
-  await Promise.all(
-    Array.from(
-      { length: Math.min(RENAME_CONCURRENCY, renames.length) },
-      worker,
-    ),
-  );
-  return failed.sort((a, b) => a.row - b.row);
-}
-
-/**
- * Enrols the accounts a CSV roster names, the same roster the user import
- * reads, and gives each the display name its `display_name` column names:
- * accounts made before the roster, with no names or placeholder ones, take
- * the roster's (a team's name, which the scoreboards show). A row that
- * cannot be enrolled (an invalid or repeated username, or one no account
- * has) is named by its row, and the rest are enrolled in one request.
- */
-function CsvEnrollTab({
-  contest,
-  participants,
-}: {
-  contest: ContestSummary;
-  participants: ParticipantItem[];
-}) {
-  const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
-  const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const sendIdempotent = useIdempotentRequest();
-  const [csvText, setCsvText] = useState('');
-  const [loadingPreview, setLoadingPreview] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [preview, setPreview] = useState<CsvEnrollPreview | null>(null);
-  const [result, setResult] = useState<
-    | {
-        added: number;
-        alreadyEnrolled: number;
-        notFound: RosterEntry[];
-        renamed: number;
-        renameFailed: RosterRename[];
-      }
-    | 'already-done'
-    | null
-  >(null);
-
-  const reset = () => {
-    setPreview(null);
-    setResult(null);
-    setErrorMsg('');
-  };
-
-  async function handleReadFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-    const text = await readUtf8File(file);
-    reset();
-    if (text === null) {
-      setErrorMsg(t('users.create.notUtf8'));
-      return;
-    }
-    setCsvText(text);
-  }
-
-  async function handlePreview() {
-    reset();
-    setLoadingPreview(true);
-    try {
-      const roster = parseEnrollmentRoster(csvText);
-      const enrolled = new Set(
-        participants.map((p) => p.username.toLowerCase()),
-      );
-      const toEnroll = roster.entries.filter(
-        (entry) => !enrolled.has(entry.username.toLowerCase()),
-      );
-      // The accounts the roster names, read only when it gives names: their
-      // display names now, to show which ones the roster changes.
-      const named = roster.entries.filter(
-        (entry) => entry.display_name !== undefined,
-      );
-      const accounts =
-        named.length === 0
-          ? []
-          : await fetchUsersNamed(
-              apiClient,
-              named.map((entry) => entry.username),
-            ).catch(() => {
-              throw new BulkUsersError('admin.bulkParticipantsError');
-            });
-      setPreview({
-        roster,
-        toEnroll,
-        alreadyEnrolled: roster.entries.length - toEnroll.length,
-        renames: rosterRenames(named, accounts),
-      });
-    } catch (error) {
-      setErrorMsg(t(bulkUsersProblem(error)));
-    } finally {
-      setLoadingPreview(false);
-    }
-  }
-
-  const refetchAffected = () => {
-    queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contest.id],
-    });
-    queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-  };
-
-  async function handleConfirm() {
-    if (!preview) return;
-    if (preview.toEnroll.length === 0 && preview.renames.length === 0) return;
-    setSubmitting(true);
-    setErrorMsg('');
-    try {
-      await confirm(preview);
-    } finally {
-      setSubmitting(false);
-    }
-    refetchAffected();
-  }
-
-  async function confirm(preview: CsvEnrollPreview) {
-    let added = 0;
-    let alreadyEnrolled = preview.alreadyEnrolled;
-    let notFound: RosterEntry[] = [];
-    if (preview.toEnroll.length > 0) {
-      const body = {
-        usernames: preview.toEnroll.map((entry) => entry.username),
-      };
-      const { data, error } = await sendIdempotent(
-        { contestId: contest.id, body },
-        (key) =>
-          apiClient.POST('/contests/{id}/participants/bulk', {
-            headers: { 'Idempotency-Key': key },
-            params: { path: { id: contest.id } },
-            body,
-          }),
-      );
-      const unsettled = unsettledMessage(error, t, {
-        refetch: () => {
-          refetchAffected();
-          setPreview(null);
-        },
-        outcomeUnknownKey: 'admin.bulkParticipantsOutcomeUnknown',
-      });
-      if (unsettled) {
-        setErrorMsg(unsettled);
-        toast.warning(unsettled);
-        return;
-      }
-      if (isAlreadyDone(error)) {
-        setPreview(null);
-        setResult('already-done');
-        toast.success(t('toast.participant.bulkAlreadyDone'));
-        return;
-      }
-      if (error || !data) {
-        const msg = errorMessage(error, t('admin.bulkParticipantsError'));
-        setErrorMsg(msg);
-        toast.error(msg);
-        return;
-      }
-      added = data.added.length;
-      alreadyEnrolled += data.already_enrolled.length;
-      notFound = notFoundRows(preview.roster, data.not_found);
-    }
-
-    // Names go to every account the roster names, enrolled before or now.
-    const renameFailed = await applyRenames(apiClient, preview.renames);
-    setResult({
-      added,
-      alreadyEnrolled,
-      notFound,
-      renamed: preview.renames.length - renameFailed.length,
-      renameFailed,
-    });
-    if (renameFailed.length > 0) {
-      toast.error(t('admin.csvEnroll.renameFailed'));
-    } else {
-      toast.success(t('toast.participant.bulkSuccess'));
-    }
-
-    // The roster's seats go to every contestant it names who is enrolled
-    // now, the ones enrolled before included.
-    const missing = new Set(notFound.map((e) => e.username.toLowerCase()));
-    const toSeat = preview.roster.entries.filter(
-      (e) => !missing.has(e.username.toLowerCase()),
-    );
-    if (preview.roster.hasSeats && toSeat.length > 0) {
-      const seats = await assignSeats(
-        apiClient,
-        contest.id,
-        toSeat,
-        participants,
-      );
-      if (seats.error || !seats.data) {
-        toast.error(errorMessage(seats.error, t('admin.seats.error')));
-      } else {
-        toast.success(t('admin.seats.success', { count: seats.data.updated }));
-      }
-    }
-  }
-
-  const reasonNote = {
-    invalid: t('admin.csvEnroll.invalid'),
-    invalidName: t('admin.csvEnroll.invalidName'),
-    invalidMembers: t('admin.csvEnroll.invalidMembers'),
-    invalidProfile: t('admin.csvEnroll.invalidProfile'),
-    duplicate: t('admin.csvEnroll.duplicate'),
-  };
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-3">
-        <Label htmlFor="csv-enroll-file">{t('admin.csvEnroll.label')}</Label>
-        <p className="text-xs text-muted-foreground">
-          {t('admin.csvEnroll.description')}
-        </p>
-        <Input
-          id="csv-enroll-file"
-          type="file"
-          accept=".csv,text/csv"
-          onChange={handleReadFile}
-        />
-        <Textarea
-          aria-label={t('admin.csvEnroll.label')}
-          value={csvText}
-          onChange={(e) => {
-            setCsvText(e.target.value);
-            reset();
-          }}
-          rows={6}
-          placeholder={t('admin.csvEnroll.placeholder')}
-        />
-        <Button
-          variant="outline"
-          onClick={handlePreview}
-          disabled={loadingPreview || !csvText.trim()}
-        >
-          <Upload className="h-4 w-4 mr-1" />
-          {loadingPreview
-            ? t('admin.loading')
-            : t('admin.bulkParticipantsPreview')}
-        </Button>
-      </div>
-
-      {errorMsg && (
-        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {errorMsg}
-        </div>
-      )}
-
-      {preview && (
-        <div className="space-y-3 rounded-md border p-4">
-          <Label className="text-sm font-medium">
-            {t('admin.bulkParticipantsPreviewTitle')}
-          </Label>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <CountCard
-              label={t('admin.bulkParticipantsWillAdd')}
-              value={preview.toEnroll.length}
-            />
-            <CountCard
-              label={t('admin.bulkParticipantsAlreadyEnrolled')}
-              value={preview.alreadyEnrolled}
-            />
-            <CountCard
-              label={t('admin.csvEnroll.willRename')}
-              value={preview.renames.length}
-            />
-            <CountCard
-              label={t('admin.csvEnroll.skipped')}
-              value={preview.roster.skipped.length}
-            />
-          </div>
-          <RosterRowsTable
-            title={t('admin.csvEnroll.willRenameList')}
-            rows={preview.renames.map(renameRow)}
-            noteHeader={t('auth.displayName')}
-          />
-          <RosterRowsTable
-            title={t('admin.csvEnroll.skippedList')}
-            rows={preview.roster.skipped.map((entry) => ({
-              ...entry,
-              note: reasonNote[entry.reason],
-            }))}
-          />
-          <DialogFooter>
-            <Button
-              onClick={handleConfirm}
-              disabled={
-                submitting ||
-                preview.toEnroll.length + preview.renames.length === 0
-              }
-            >
-              {submitting
-                ? t('admin.saving')
-                : t('admin.bulkParticipantsConfirm')}
-            </Button>
-          </DialogFooter>
-        </div>
-      )}
-
-      {result === 'already-done' && (
-        <div role="status" className="rounded-md border p-4 text-sm">
-          {t('toast.participant.bulkAlreadyDone')}
-        </div>
-      )}
-
-      {result && result !== 'already-done' && (
-        <div className="space-y-3 rounded-md border p-4">
-          <Label className="text-sm font-medium">
-            {t('admin.bulkParticipantsResultTitle')}
-          </Label>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <CountCard
-              label={t('admin.bulkParticipantsAdded')}
-              value={result.added}
-            />
-            <CountCard
-              label={t('admin.bulkParticipantsSkipped')}
-              value={result.alreadyEnrolled}
-            />
-            <CountCard
-              label={t('admin.csvEnroll.renamed')}
-              value={result.renamed}
-            />
-            <CountCard
-              label={t('admin.bulkParticipantsNotFound')}
-              value={result.notFound.length}
-            />
-          </div>
-          <RosterRowsTable
-            title={t('admin.csvEnroll.renameFailedList')}
-            rows={result.renameFailed.map(renameRow)}
-            noteHeader={t('auth.displayName')}
-          />
-          <RosterRowsTable
-            title={t('admin.csvEnroll.notFoundList')}
-            rows={result.notFound.map((entry) => ({
-              ...entry,
-              note: t('admin.csvEnroll.noAccount'),
-            }))}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Seats the roster rows that say where a contestant sits, in one request. */
-async function assignSeats(
-  apiClient: ApiClient,
-  contestId: number,
-  entries: RosterEntry[],
-  participants: readonly ParticipantItem[],
-) {
-  return apiClient.PUT('/contests/{id}/participants/seats', {
-    params: { path: { id: contestId } },
-    body: { seats: seatsToAssign(entries, participants) },
-  });
-}
-
-/**
- * Seats a contest's participants from a seat plan: a CSV of username, room
- * and seat, the sheet a venue hands over. Rows for accounts not enrolled are
- * named, and the rest are seated in one request.
- */
-function SeatsTab({
-  contest,
-  participants,
-}: {
-  contest: ContestSummary;
-  participants: ParticipantItem[];
-}) {
-  const { t } = useTranslation();
-  const errorMessage = useErrorMessage();
-  const apiClient = useApiClient();
-  const queryClient = useQueryClient();
-  const [csvText, setCsvText] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [preview, setPreview] = useState<{
-    plan: EnrollmentRoster;
-    toSeat: RosterEntry[];
-    notEnrolled: RosterEntry[];
-  } | null>(null);
-  const [result, setResult] = useState<{
-    updated: number;
-    notEnrolled: RosterEntry[];
-  } | null>(null);
-
-  const seated = participants.filter((p) => p.seat).length;
-
-  const reset = () => {
-    setPreview(null);
-    setResult(null);
-    setErrorMsg('');
-  };
-
-  async function handleReadFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-    const text = await readUtf8File(file);
-    reset();
-    if (text === null) {
-      setErrorMsg(t('users.create.notUtf8'));
-      return;
-    }
-    setCsvText(text);
-  }
-
-  function handlePreview() {
-    reset();
-    try {
-      const plan = parseSeatPlan(csvText);
-      const enrolled = new Set(
-        participants.map((p) => p.username.toLowerCase()),
-      );
-      setPreview({
-        plan,
-        toSeat: plan.entries.filter((e) =>
-          enrolled.has(e.username.toLowerCase()),
-        ),
-        notEnrolled: plan.entries.filter(
-          (e) => !enrolled.has(e.username.toLowerCase()),
-        ),
-      });
-    } catch (error) {
-      setErrorMsg(t(bulkUsersProblem(error)));
-    }
-  }
-
-  async function handleConfirm() {
-    if (!preview || preview.toSeat.length === 0) return;
-    setSubmitting(true);
-    setErrorMsg('');
-    const { data, error } = await assignSeats(
-      apiClient,
-      contest.id,
-      preview.toSeat,
-      participants,
-    );
-    setSubmitting(false);
-    if (error || !data) {
-      const msg = errorMessage(error, t('admin.seats.error'));
-      setErrorMsg(msg);
-      toast.error(msg);
-      return;
-    }
-    const missing = new Set(data.not_enrolled.map((u) => u.toLowerCase()));
-    setResult({
-      updated: data.updated,
-      notEnrolled: [
-        ...preview.notEnrolled,
-        ...preview.toSeat.filter((e) => missing.has(e.username.toLowerCase())),
-      ],
-    });
-    setPreview(null);
-    toast.success(t('admin.seats.success', { count: data.updated }));
-    void queryClient.invalidateQueries({
-      queryKey: ['contest-participants', contest.id],
-    });
-  }
-
-  function downloadTemplate() {
-    downloadCsv(
-      {
-        columns: ['username', 'room', 'seat', 'members', ...PROFILE_FIELDS],
-        rows: participants
-          .filter((p) => !p.is_deleted)
-          .map((p) => [
-            p.username,
-            p.room ?? '',
-            p.seat ?? '',
-            joinMembers(p.members ?? []),
-            ...PROFILE_FIELDS.map((field) => p[field] ?? ''),
-          ]),
-      },
-      `seats-contest-${contest.id}.csv`,
-    );
-  }
-
-  const reasonNote = {
-    invalid: t('admin.csvEnroll.invalid'),
-    invalidName: t('admin.csvEnroll.invalidName'),
-    invalidMembers: t('admin.csvEnroll.invalidMembers'),
-    invalidProfile: t('admin.csvEnroll.invalidProfile'),
-    duplicate: t('admin.csvEnroll.duplicate'),
-  };
-
-  return (
-    <div className="space-y-3">
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Label htmlFor="seat-plan-file">{t('admin.seats.label')}</Label>
-          <Badge variant="secondary" className="text-xs">
-            {t('admin.seats.coverage', {
-              seated: String(seated),
-              total: String(participants.length),
-            })}
-          </Badge>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {t('admin.seats.description')}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Input
-            id="seat-plan-file"
-            type="file"
-            accept=".csv,text/csv"
-            onChange={handleReadFile}
-            className="flex-1"
-          />
-          <Button
-            variant="outline"
-            onClick={downloadTemplate}
-            disabled={participants.length === 0}
-          >
-            <Download className="h-4 w-4 mr-1" />
-            {t('admin.seats.template')}
-          </Button>
-        </div>
-        <Textarea
-          aria-label={t('admin.seats.label')}
-          value={csvText}
-          onChange={(e) => {
-            setCsvText(e.target.value);
-            reset();
-          }}
-          rows={6}
-          placeholder={t('admin.seats.placeholder')}
-        />
-        <Button
-          variant="outline"
-          onClick={handlePreview}
-          disabled={!csvText.trim()}
-        >
-          <Upload className="h-4 w-4 mr-1" />
-          {t('admin.bulkParticipantsPreview')}
-        </Button>
-      </div>
-
-      {errorMsg && (
-        <div className="rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-          {errorMsg}
-        </div>
-      )}
-
-      {preview && (
-        <div className="space-y-3 rounded-md border p-4">
-          <Label className="text-sm font-medium">
-            {t('admin.bulkParticipantsPreviewTitle')}
-          </Label>
-          <div className="grid grid-cols-3 gap-3">
-            <CountCard
-              label={t('admin.seats.willSeat')}
-              value={preview.toSeat.length}
-            />
-            <CountCard
-              label={t('admin.seats.notEnrolled')}
-              value={preview.notEnrolled.length}
-            />
-            <CountCard
-              label={t('admin.csvEnroll.skipped')}
-              value={preview.plan.skipped.length}
-            />
-          </div>
-          <RosterRowsTable
-            title={t('admin.seats.notEnrolledList')}
-            rows={preview.notEnrolled.map((entry) => ({
-              ...entry,
-              note: seatLabel(entry.room, entry.seat) ?? '',
-            }))}
-          />
-          <RosterRowsTable
-            title={t('admin.csvEnroll.skippedList')}
-            rows={preview.plan.skipped.map((entry) => ({
-              ...entry,
-              note: reasonNote[entry.reason],
-            }))}
-          />
-          <DialogFooter>
-            <Button
-              onClick={handleConfirm}
-              disabled={submitting || preview.toSeat.length === 0}
-            >
-              {submitting
-                ? t('admin.saving')
-                : t('admin.seats.confirm', { count: preview.toSeat.length })}
-            </Button>
-          </DialogFooter>
-        </div>
-      )}
-
-      {result && (
-        <div role="status" className="space-y-3 rounded-md border p-4">
-          <p className="text-sm font-medium">
-            {t('admin.seats.success', { count: result.updated })}
-          </p>
-          <RosterRowsTable
-            title={t('admin.seats.notEnrolledList')}
-            rows={result.notEnrolled.map((entry) => ({
-              ...entry,
-              note: seatLabel(entry.room, entry.seat) ?? '',
-            }))}
-          />
-        </div>
-      )}
-    </div>
-  );
-}
-
 // -- Main Dialog --
 
 /**
- * What the dialog opens on: the participant list, or one of the ways to
- * change it. The list is the only view; adding, importing and seating are
- * actions taken from it, each opened in place with a way back.
+ * What the dialog opens on: the participant list, the seating, or one of
+ * the ways to change them. The list and the seating are views; adding,
+ * importing and pictures are actions taken from them, each opened in place
+ * with a way back.
  */
 export type ParticipantsTab =
   | 'enrolled'
-  | 'add'
-  | 'bulk'
-  | 'csv'
   | 'seats'
+  | 'add'
+  | 'import'
   | 'pictures';
-type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled'>;
-type ParticipantsView = 'participants' | 'time' | 'batches';
+type ParticipantsAction = Exclude<ParticipantsTab, 'enrolled' | 'seats'>;
+type ParticipantsView = 'participants' | 'seating' | 'time' | 'batches';
 
 const actionOf = (tab: ParticipantsTab): ParticipantsAction | null =>
-  tab === 'enrolled' ? null : tab;
-
-const ADD_ACTIONS = [
-  {
-    action: 'add',
-    icon: Search,
-    label: 'admin.participants.action.add',
-    hint: 'admin.participants.action.addHint',
-  },
-  {
-    action: 'bulk',
-    icon: Upload,
-    label: 'admin.participants.action.bulk',
-    hint: 'admin.participants.action.bulkHint',
-  },
-  {
-    action: 'csv',
-    icon: FileSpreadsheet,
-    label: 'admin.participants.action.csv',
-    hint: 'admin.participants.action.csvHint',
-  },
-] as const;
+  tab === 'enrolled' || tab === 'seats' ? null : tab;
 
 const ACTION_TITLE = {
   add: 'admin.participants.action.add',
-  bulk: 'admin.participants.action.bulk',
-  csv: 'admin.participants.action.csv',
-  seats: 'admin.participants.action.seats',
+  import: 'admin.participants.action.importTeams',
   pictures: 'admin.participants.action.pictures',
 } as const satisfies Record<ParticipantsAction, string>;
 
@@ -2517,35 +1187,37 @@ function ParticipantActions({
         <ImagePlus className="mr-1.5 h-4 w-4" />
         {t('admin.participants.action.pictures')}
       </Button>
-      <Button variant="outline" size="sm" onClick={() => onPick('seats')}>
-        <Armchair className="mr-1.5 h-4 w-4" />
-        {t('admin.participants.action.seats')}
+      <Button variant="outline" size="sm" onClick={() => onPick('add')}>
+        <UserPlus className="mr-1.5 h-4 w-4" />
+        {t('admin.participants.action.add')}
       </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button size="sm">
-            <UserPlus className="mr-1.5 h-4 w-4" />
-            {t('admin.participants.action.addMenu')}
-            <ChevronDown className="ml-1 h-4 w-4" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-72">
-          {ADD_ACTIONS.map(({ action, icon: Icon, label, hint }) => (
-            <DropdownMenuItem
-              key={action}
-              className="items-start gap-3 py-2"
-              onSelect={() => onPick(action)}
-            >
-              <Icon className="mt-0.5 h-4 w-4 shrink-0" />
-              <span className="flex flex-col gap-0.5">
-                <span className="font-medium">{t(label)}</span>
-                <span className="text-xs text-muted-foreground">{t(hint)}</span>
-              </span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <Button size="sm" onClick={() => onPick('import')}>
+        <Upload className="mr-1.5 h-4 w-4" />
+        {t('admin.participants.action.importTeams')}
+      </Button>
     </div>
+  );
+}
+
+/** Saves the contest's seat plan as a sheet the team import reads back. */
+function downloadSeatPlan(
+  contestId: number,
+  participants: readonly ParticipantItem[],
+) {
+  downloadCsv(
+    {
+      columns: ['username', 'display_name', 'room', 'seat', 'hostname'],
+      rows: participants
+        .filter((p) => !p.is_deleted)
+        .map((p) => [
+          p.username,
+          p.display_name,
+          p.room ?? '',
+          p.seat ?? '',
+          p.machine ?? '',
+        ]),
+    },
+    `seats-contest-${contestId}.csv`,
   );
 }
 
@@ -2566,7 +1238,9 @@ export function ManageParticipantsDialog({
   const [action, setAction] = useState<ParticipantsAction | null>(() =>
     actionOf(initialTab),
   );
-  const [view, setView] = useState<ParticipantsView>('participants');
+  const [view, setView] = useState<ParticipantsView>(
+    initialTab === 'seats' ? 'seating' : 'participants',
+  );
   const [unsavedCredentials, setUnsavedCredentials] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   const requestOpenChange = (next: boolean) => {
@@ -2595,7 +1269,7 @@ export function ManageParticipantsDialog({
   useEffect(() => {
     if (open) {
       setAction(actionOf(initialTab));
-      setView('participants');
+      setView(initialTab === 'seats' ? 'seating' : 'participants');
     }
   }, [open, initialTab]);
 
@@ -2630,20 +1304,25 @@ export function ManageParticipantsDialog({
         >
           {(participants) => (
             <div className="-mr-2 min-h-0 flex-1 overflow-y-auto px-0.5 pr-2 [scrollbar-gutter:stable]">
-              {/* Two views of the contestants, left behind while an action
-                  is open: the list, and the log of changes to their time. */}
+              {/* The views of the contestants, left behind while an action
+                  is open: the list, where they sit, and the logs of changes
+                  to their time and to the list. */}
               {action === null && (
                 <Tabs
                   value={view}
                   onValueChange={(next) => setView(next as ParticipantsView)}
                 >
-                  <TabsList className="shrink-0">
+                  <TabsList className="h-auto shrink-0 flex-wrap justify-start">
                     <TabsTrigger
                       value="participants"
                       className="text-xs sm:text-sm"
                     >
                       <Users className="mr-1.5 h-3.5 w-3.5" />
                       {t('admin.participants.view.list')}
+                    </TabsTrigger>
+                    <TabsTrigger value="seating" className="text-xs sm:text-sm">
+                      <Armchair className="mr-1.5 h-3.5 w-3.5" />
+                      {t('admin.participants.view.seating')}
                     </TabsTrigger>
                     <TabsTrigger value="time" className="text-xs sm:text-sm">
                       <Clock className="mr-1.5 h-3.5 w-3.5" />
@@ -2661,6 +1340,16 @@ export function ManageParticipantsDialog({
                       toolbar={<ParticipantActions onPick={setAction} />}
                     />
                   </TabsContent>
+                  <TabsContent value="seating">
+                    <SeatingTab
+                      title={contest.title}
+                      teams={participants.filter((p) => !p.is_deleted)}
+                      onImport={() => setAction('import')}
+                      onDownload={() =>
+                        downloadSeatPlan(contest.id, participants)
+                      }
+                    />
+                  </TabsContent>
                   <TabsContent value="time">
                     <TimeLogTab contestId={contest.id} />
                   </TabsContent>
@@ -2670,22 +1359,20 @@ export function ManageParticipantsDialog({
                 </Tabs>
               )}
               {action === 'add' && <AddParticipantsTab contest={contest} />}
-              {/* The imports stay mounted while the list or another action
-                  shows, so an import's result (with created passwords) and
-                  its pasted input survive going back to the list. */}
-              <div hidden={action !== 'bulk'}>
-                <BulkImportTab
+              {/* The import stays mounted while a view or another action
+                  shows, so its result (with created passwords) survives
+                  going back to the list. */}
+              <div hidden={action !== 'import'} className="h-full">
+                <ImportTeams
                   contest={contest}
                   participants={participants}
                   onUnsavedCredentials={setUnsavedCredentials}
+                  onShowSeating={() => {
+                    setAction(null);
+                    setView('seating');
+                  }}
                 />
               </div>
-              <div hidden={action !== 'csv'}>
-                <CsvEnrollTab contest={contest} participants={participants} />
-              </div>
-              {action === 'seats' && (
-                <SeatsTab contest={contest} participants={participants} />
-              )}
               {action === 'pictures' && (
                 <PicturesTab contestId={contest.id} teams={participants} />
               )}

@@ -1,7 +1,7 @@
 import { useApiClient, useErrorMessage } from '@broccoli/web-sdk/api';
 import type { CreatedUser } from '@broccoli/web-sdk/auth';
 import { isAlreadyDone, useIdempotentRequest } from '@broccoli/web-sdk/hooks';
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useFormat, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
   Dialog,
@@ -40,7 +40,7 @@ import {
   bulkUsersProblem,
   normalizeBulkUsers,
   type ParsedBulkUser,
-  parseUserList,
+  readUserList,
 } from '@/features/user-management/lib/bulk-users';
 import { downloadUserCredentials } from '@/features/user-management/lib/user-credentials';
 import { unsettledMessage } from '@/lib/idempotency-feedback';
@@ -55,6 +55,7 @@ export function CreateUsersDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const format = useFormat();
   const errorMessage = useErrorMessage();
   const apiClient = useApiClient();
   const queryClient = useQueryClient();
@@ -70,6 +71,9 @@ export function CreateUsersDialog({
   const [password, setPassword] = useState('');
   const [jsonText, setJsonText] = useState('');
   const [preview, setPreview] = useState<ParsedBulkUser[] | null>(null);
+  // The roster's columns the import does not read: a contest's, such as a
+  // room or a seat, in the one sheet a venue keeps.
+  const [ignoredColumns, setIgnoredColumns] = useState<string[]>([]);
   // The user the single form created.
   const [created, setCreated] = useState<CreatedUser[] | null>(null);
   // The batches of a bulk import once any of them may have created users.
@@ -108,6 +112,7 @@ export function CreateUsersDialog({
   function clearRequest() {
     setErrorMsg('');
     setPreview(null);
+    setIgnoredColumns([]);
   }
 
   function showValidation(error: unknown) {
@@ -499,7 +504,9 @@ export function CreateUsersDialog({
                   onClick={() => {
                     clearRequest();
                     try {
-                      setPreview(parseUserList(jsonText));
+                      const roster = readUserList(jsonText);
+                      setPreview(roster.users);
+                      setIgnoredColumns(roster.ignoredColumns);
                     } catch (error) {
                       showValidation(error);
                     }
@@ -514,6 +521,13 @@ export function CreateUsersDialog({
                         count: String(preview.length),
                       })}
                     </p>
+                    {ignoredColumns.length > 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        {t('users.create.ignoredColumns', {
+                          columns: format.list(ignoredColumns),
+                        })}
+                      </p>
+                    )}
                     <div className="max-h-48 overflow-auto text-sm">
                       {preview.map((entry) => (
                         <div
