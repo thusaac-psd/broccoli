@@ -10,13 +10,13 @@ import {
   useId,
   useMemo,
   useRef,
-  useState,
 } from 'react';
 
 import { boardCell, type CellLook, scoreText } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import { BOARD_ROWS, boardWindow } from '../scenes/Board.tsx';
 import { isScored } from '../standing.ts';
+import { scrollWithin } from './FeedWall.tsx';
 import { findTeams } from './model.ts';
 
 /** How a cell looks on the console: a tint, never the broadcast's fill. */
@@ -45,6 +45,12 @@ interface Props {
   boardView: { page: number; around?: number } | null;
   /** Another page of the board scene in preview. */
   onBoardPage: (page: number) => void;
+  /** The search the standings share with the feed wall. */
+  query: string;
+  onQuery: (query: string) => void;
+  /** The feed wall is beside the standings: a team picked there is
+      scrolled to here. */
+  beside?: boolean;
   /** Shown in place of the title: the switch to the feed wall. */
   heading?: ReactNode;
 }
@@ -64,10 +70,12 @@ export const Standings = memo(function Standings({
   onProblem,
   boardView,
   onBoardPage,
+  query,
+  onQuery: setQuery,
+  beside = false,
   heading,
 }: Props) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState('');
   const id = useId();
   const all = board?.rows;
   const rows = useMemo(() => {
@@ -93,6 +101,13 @@ export const Standings = memo(function Standings({
       ?.querySelector(`[data-team="${middleShown}"]`)
       ?.scrollIntoView({ block: 'center' });
   }, [from]);
+  // Beside the wall, the team picked there comes into view here.
+  useEffect(() => {
+    if (!beside || inPreview === null) return;
+    const list = listRef.current;
+    const row = list?.querySelector<HTMLElement>(`[data-team="${inPreview}"]`);
+    if (list && row) scrollWithin(list, row);
+  }, [beside, inPreview]);
 
   return (
     <section

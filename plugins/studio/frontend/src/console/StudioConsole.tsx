@@ -14,6 +14,7 @@ import {
   TabsTrigger,
   toast,
 } from '@broccoli/web-sdk/ui';
+import { cn } from '@broccoli/web-sdk/utils';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   LayoutTemplate,
@@ -72,7 +73,7 @@ import {
   WITH_NOTICE,
 } from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
-import { Choice, FeedWall } from './FeedWall.tsx';
+import { Choice, FeedWall, useWallLook } from './FeedWall.tsx';
 import { consoleKeyLabel } from './key-label.ts';
 import {
   bySeverity,
@@ -662,7 +663,11 @@ function Desk({
   const hasFeeds = Boolean(feed.feeds.data?.relay_url);
   const [lower, setLower] = useLower(contestId);
   const [tab, setTab] = useState('moments');
-  const wallShown = hasFeeds && lower === 'wall';
+  const wallShown = hasFeeds && lower !== 'standings';
+  const standingsShown = !hasFeeds || lower !== 'wall';
+  const beside = wallShown && standingsShown;
+  const wallLook = useWallLook();
+  const [query, setQuery] = useState('');
   const suggestedTeams = useMemo(
     () =>
       suggested.flatMap((moment) => (moment.team ? [moment.team.userId] : [])),
@@ -685,6 +690,7 @@ function Desk({
       value={lower}
       options={[
         { value: 'standings', label: t('studio.console.standings.title') },
+        { value: 'both', label: t('studio.console.wall.sideBySide') },
         { value: 'wall', label: t('studio.console.wall.title') },
       ]}
       onChange={setLower}
@@ -1023,7 +1029,28 @@ function Desk({
               ) : null}
             </Tabs>
           </div>
-          <div className="grid min-h-0 max-lg:h-[28rem]">
+          <div
+            className={cn(
+              'grid min-h-0 gap-3 max-lg:h-[28rem]',
+              // Beside the standings the wall is a column or two of tiles.
+              beside && 'grid-cols-[minmax(0,1fr)_minmax(15rem,34%)]',
+            )}
+            data-lower={hasFeeds ? lower : 'standings'}
+          >
+            {standingsShown ? (
+              <Standings
+                board={feed.board.data}
+                inPreview={inPreview}
+                onAir={onAirTeam}
+                filterRef={searchRef}
+                boardView={boardView}
+                query={query}
+                onQuery={setQuery}
+                beside={beside}
+                heading={lowerSwitch}
+                {...standingsPicks}
+              />
+            ) : null}
             {wallShown ? (
               <FeedWall
                 contestId={contestId}
@@ -1039,20 +1066,14 @@ function Desk({
                 screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
                 onTeam={standingsPicks.onTeam}
                 onTake={take}
+                look={wallLook}
+                query={query}
+                onQuery={setQuery}
+                beside={beside}
                 filterRef={searchRef}
-                heading={lowerSwitch}
+                heading={beside ? undefined : lowerSwitch}
               />
-            ) : (
-              <Standings
-                board={feed.board.data}
-                inPreview={inPreview}
-                onAir={onAirTeam}
-                filterRef={searchRef}
-                boardView={boardView}
-                heading={lowerSwitch}
-                {...standingsPicks}
-              />
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -1067,15 +1088,20 @@ function withoutChat(shot: Shot): Shot {
   return { ...shot, params };
 }
 
-/** Which the console shows below the composer: the standings or the feed
-    wall, kept per contest on this computer. */
-type Lower = 'standings' | 'wall';
+/** Which the console shows below the monitors: the standings, the feed
+    wall, or both side by side, kept per contest on this computer. */
+type Lower = 'standings' | 'both' | 'wall';
+const LOWERS: readonly Lower[] = ['standings', 'both', 'wall'];
+/** From this window width the standings and the wall fit side by side with
+    every problem's column in view. */
+const BESIDE_FROM_PX = 1600;
 
 function useLower(contestId: number): [Lower, (next: Lower) => void] {
   const key = `broccoli-studio-lower-${contestId}`;
-  const [lower, setLowerState] = useState<Lower>(() =>
-    localStorage.getItem(key) === 'wall' ? 'wall' : 'standings',
-  );
+  const [lower, setLowerState] = useState<Lower>(() => {
+    const kept = LOWERS.find((value) => value === localStorage.getItem(key));
+    return kept ?? (window.innerWidth >= BESIDE_FROM_PX ? 'both' : 'standings');
+  });
   const setLower = useCallback(
     (next: Lower) => {
       localStorage.setItem(key, next);

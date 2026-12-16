@@ -1486,6 +1486,57 @@ test.describe('feed wall', () => {
     ).toBeVisible();
   });
 
+  test('side by side, one search narrows the standings and the wall, and a team picked in one comes into view in the other', async ({
+    page,
+  }) => {
+    const { state } = await openWall(page);
+    const lower = page.getByTestId('lower-switch');
+    await lower.getByRole('radio', { name: 'Side by side' }).click();
+    const standings = page.getByTestId('standings');
+    await expect(standings).toBeVisible();
+    await expect(wall(page)).toBeVisible();
+    // One search box, the standings', for both.
+    await expect(page.getByPlaceholder('Team, school or seat')).toBeHidden();
+    await page.getByPlaceholder('Team, school or member').fill('Team 150');
+    await expect(standings.locator('tbody tr')).toHaveCount(1);
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(1);
+    await page.getByPlaceholder('Team, school or member').fill('');
+    // A row far down the standings: its tile scrolls into view on the wall.
+    const team = board(false).rows[149]!;
+    await standings.locator(`tr[data-team="${team.user_id}"]`).click();
+    await expect.poll(() => state.preview.params.team).toBe(team.user_id);
+    await expect(tile(page, team.user_id)).toBeInViewport();
+    // And a tile picked on the wall brings its row into view.
+    await wall(page)
+      .locator('ul')
+      .evaluate((list) => (list.scrollTop = 0));
+    await tile(page, 1003).getByRole('button').first().click();
+    await expect(standings.locator('tr[data-team="1003"]')).toBeInViewport();
+  });
+
+  test('the wall keeps its filter and the search while the standings are shown instead', async ({
+    page,
+  }) => {
+    await openWall(page);
+    const lower = page.getByTestId('lower-switch');
+    await page
+      .getByTestId('wall-filter')
+      .getByRole('radio', { name: 'Top 12' })
+      .click();
+    await page.getByPlaceholder('Team, school or seat').fill('Zhejiang');
+    const shown = await wall(page).locator('li[data-team]').count();
+    expect(shown).toBeLessThan(12);
+    await lower.getByRole('radio', { name: 'Standings' }).click();
+    await expect(page.getByPlaceholder('Team, school or member')).toHaveValue(
+      'Zhejiang',
+    );
+    await lower.getByRole('radio', { name: 'Feed wall' }).click();
+    await expect(
+      page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 12' }),
+    ).toBeChecked();
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(shown);
+  });
+
   test('filters narrow the wall with no typing, and a seat finds its team', async ({
     page,
   }) => {

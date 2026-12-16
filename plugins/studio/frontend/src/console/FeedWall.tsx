@@ -81,6 +81,10 @@ export const FeedWall = memo(function FeedWall({
   screensWhileHeld,
   onTeam,
   onTake,
+  look,
+  query,
+  onQuery,
+  beside = false,
   filterRef,
   heading,
 }: {
@@ -100,6 +104,15 @@ export const FeedWall = memo(function FeedWall({
   screensWhileHeld: boolean;
   onTeam: (row: BoardRow) => void;
   onTake: () => void;
+  /** Which teams the wall shows and what each tile plays, kept by the
+      console so they outlast the wall. */
+  look: WallLook;
+  /** The search the wall shares with the standings. */
+  query: string;
+  onQuery: (query: string) => void;
+  /** The standings beside the wall hold the search box, and a team picked
+      there is scrolled to here. */
+  beside?: boolean;
   filterRef?: RefObject<HTMLInputElement | null>;
   /** Shown in place of the title: the switch back to the standings. */
   heading?: ReactNode;
@@ -107,10 +120,8 @@ export const FeedWall = memo(function FeedWall({
   const { t } = useTranslation();
   const id = useId();
   const studio = useStudioApi(contestId);
-  const [filter, setFilter] = useState<WallFilter>('all');
-  const [view, setView] = useState<WallView>('both');
-  const [school, setSchool] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
+  const { filter, setFilter, view, setView, school, setSchool } = look;
+  const setQuery = onQuery;
 
   const relayState = useQueryState(useRelayStatus(contestId));
   const relayTeams = useMemo(() => {
@@ -187,6 +198,14 @@ export const FeedWall = memo(function FeedWall({
     };
   }, [shown]);
 
+  // Beside the standings, the team picked there comes into view here.
+  useEffect(() => {
+    if (!beside || inPreview === null) return;
+    const list = listRef.current;
+    const tile = list?.querySelector<HTMLElement>(`[data-team="${inPreview}"]`);
+    if (list && tile) scrollWithin(list, tile);
+  }, [beside, inPreview, shown]);
+
   // Fewer tiles play while the console's own frames run long.
   const [cap, setCap] = useState(WALL_LIVE_MAX);
   useEffect(() => {
@@ -228,14 +247,78 @@ export const FeedWall = memo(function FeedWall({
       aria-labelledby={id}
       data-testid="feed-wall"
     >
+      {/* The first row is laid out as the standings' is: the switch, then
+          the search, so neither moves between the two. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1.5 text-xs text-muted-foreground">
+        <h2
+          id={id}
+          className={
+            heading ? 'sr-only' : 'text-sm font-semibold text-foreground'
+          }
+        >
+          {t('studio.console.wall.title')}
+        </h2>
+        {heading}
+        <span data-testid="wall-live">
+          {t('studio.console.wall.live', {
+            live: live.size,
+            total: shown.length,
+          })}
+        </span>
+        {cap < WALL_LIVE_MAX ? (
+          <span className="text-amber-700 dark:text-amber-400">
+            {t('studio.console.wall.easing', { tiles: cap })}
+          </span>
+        ) : null}
+        {screensWhileHeld ? (
+          <span
+            className="font-semibold text-amber-700 dark:text-amber-400"
+            data-testid="wall-held"
+          >
+            {t('studio.console.status.screensWhileHeld')}
+          </span>
+        ) : heldBack && view !== 'cam' ? (
+          <span
+            className="text-amber-700 dark:text-amber-400"
+            data-testid="wall-held"
+          >
+            {t('studio.console.wall.held')}
+          </span>
+        ) : null}
+        <div
+          className={cn(
+            'relative ml-auto w-56 max-w-full text-sm',
+            beside && 'hidden',
+          )}
+        >
+          <Input
+            ref={beside ? undefined : filterRef}
+            value={query}
+            aria-label={t('studio.console.wall.find')}
+            placeholder={t('studio.console.wall.findHint')}
+            className="h-7 pr-7 text-sm"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && shown[0]) {
+                onTeam(shown[0]);
+                setQuery('');
+                event.currentTarget.blur();
+              }
+              if (event.key === 'Escape') {
+                setQuery('');
+                event.currentTarget.blur();
+              }
+            }}
+          />
+          <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border px-1 font-mono text-xs text-muted-foreground">
+            /
+          </kbd>
+        </div>
+      </div>
       <div
         className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5"
         data-testid="wall-toolbar"
       >
-        <h2 id={id} className={heading ? 'sr-only' : 'text-sm font-semibold'}>
-          {t('studio.console.wall.title')}
-        </h2>
-        {heading}
         <Choice
           label={t('studio.console.wall.filter')}
           value={filter}
@@ -282,58 +365,6 @@ export const FeedWall = memo(function FeedWall({
             </SelectContent>
           </Select>
         ) : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1 text-xs text-muted-foreground">
-        <span data-testid="wall-live">
-          {t('studio.console.wall.live', {
-            live: live.size,
-            total: shown.length,
-          })}
-        </span>
-        {cap < WALL_LIVE_MAX ? (
-          <span className="text-amber-700 dark:text-amber-400">
-            {t('studio.console.wall.easing', { tiles: cap })}
-          </span>
-        ) : null}
-        {screensWhileHeld ? (
-          <span
-            className="font-semibold text-amber-700 dark:text-amber-400"
-            data-testid="wall-held"
-          >
-            {t('studio.console.status.screensWhileHeld')}
-          </span>
-        ) : heldBack && view !== 'cam' ? (
-          <span
-            className="text-amber-700 dark:text-amber-400"
-            data-testid="wall-held"
-          >
-            {t('studio.console.wall.held')}
-          </span>
-        ) : null}
-        <div className="relative ml-auto w-56 max-w-full text-sm">
-          <Input
-            ref={filterRef}
-            value={query}
-            aria-label={t('studio.console.wall.find')}
-            placeholder={t('studio.console.wall.findHint')}
-            className="h-7 pr-7 text-sm"
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && shown[0]) {
-                onTeam(shown[0]);
-                setQuery('');
-                event.currentTarget.blur();
-              }
-              if (event.key === 'Escape') {
-                setQuery('');
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border px-1 font-mono text-xs text-muted-foreground">
-            /
-          </kbd>
-        </div>
       </div>
       {!relayUrl ? (
         <p className="p-3 text-sm text-muted-foreground">
@@ -384,6 +415,38 @@ export const FeedWall = memo(function FeedWall({
     </section>
   );
 });
+
+/** Which teams the wall shows and what each tile plays. */
+export interface WallLook {
+  filter: WallFilter;
+  setFilter: (filter: WallFilter) => void;
+  view: WallView;
+  setView: (view: WallView) => void;
+  school: string | null;
+  setSchool: (school: string | null) => void;
+}
+
+/** The wall's look, held where it outlasts the wall. */
+export function useWallLook(): WallLook {
+  const [filter, setFilter] = useState<WallFilter>('all');
+  const [view, setView] = useState<WallView>('both');
+  const [school, setSchool] = useState<string | null>(null);
+  return useMemo(
+    () => ({ filter, setFilter, view, setView, school, setSchool }),
+    [filter, school, view],
+  );
+}
+
+/**
+ * Scrolls `list`, and nothing outside it, until `item` is in view: to the
+ * middle when it was out of view, not at all when it was in.
+ */
+export function scrollWithin(list: HTMLElement, item: HTMLElement) {
+  const frame = list.getBoundingClientRect();
+  const box = item.getBoundingClientRect();
+  if (box.top >= frame.top && box.bottom <= frame.bottom) return;
+  list.scrollTop += box.top - frame.top - (frame.height - box.height) / 2;
+}
 
 /** A row of radio buttons, each sized to its label. */
 export function Choice<T extends string>({
