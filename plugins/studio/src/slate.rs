@@ -214,6 +214,22 @@ enum Chart {
     Problems,
 }
 
+/// The longest a floor map's pasted grid is, in bytes: room for a few
+/// hundred seats named by hostname.
+const FLOOR_GRID_BYTES: usize = 16_000;
+
+/// A floor map's layout: a room (or every room) in rows and columns, with
+/// aisles after the columns named, or a grid pasted from a spreadsheet.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Floor {
+    room: String,
+    rows: u16,
+    cols: u16,
+    aisles: Vec<u16>,
+    grid: String,
+}
+
 /// What a block's props are checked as, by kind.
 fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
     let value = Value::Object(props.clone());
@@ -298,6 +314,24 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             only(&["feed"])?;
             let feed = props.get("feed").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<LiveFeed>(feed).map_err(|e| format!("feed: {e}"))?;
+            Ok(())
+        }
+        "floor" => {
+            let floor: Floor = serde_json::from_value(value).map_err(|e| format!("floor: {e}"))?;
+            if floor.room.chars().count() > 100 {
+                return Err("floor: a room name is at most 100 characters".into());
+            }
+            if floor.rows > 60 || floor.cols > 60 {
+                return Err("floor: at most 60 rows and 60 columns".into());
+            }
+            if floor.aisles.len() > 20 || floor.aisles.iter().any(|&a| a == 0 || a >= 60) {
+                return Err("floor: aisles follow columns 1 to 59, at most 20".into());
+            }
+            if floor.grid.len() > FLOOR_GRID_BYTES {
+                return Err(format!(
+                    "floor: a pasted grid is at most {FLOOR_GRID_BYTES} bytes"
+                ));
+            }
             Ok(())
         }
         "chart" => {
@@ -482,6 +516,8 @@ mod tests {
               "props": { "feed": "ticker" } },
             { "id": "bars", "kind": "chart", "x": 0, "y": 0, "w": 960, "h": 540,
               "props": { "chart": "problems" } },
+            { "id": "floor", "kind": "floor", "x": 0, "y": 0, "w": 1920, "h": 1080,
+              "props": { "room": "Hall A", "rows": 8, "cols": 12, "aisles": [4, 8], "grid": "" } },
             { "id": "tone", "kind": "pattern", "x": 0, "y": 0, "w": 1920, "h": 1080,
               "props": { "pattern": "tone" } },
         ]);
@@ -506,6 +542,7 @@ mod tests {
             include_str!("../frontend/src/slate/templates/safe-area.json"),
             include_str!("../frontend/src/slate/templates/audio-check.json"),
             include_str!("../frontend/src/slate/templates/so-far.json"),
+            include_str!("../frontend/src/slate/templates/floor.json"),
         ];
         for raw in templates {
             let mut template: Value = serde_json::from_str(raw).unwrap();
@@ -553,6 +590,14 @@ mod tests {
         let pie = json!([{ "id": "a", "kind": "chart", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "chart": "pie" } }]);
         assert!(slate(pie).unwrap_err().contains("chart"));
+        let floor = |props: Value| json!([{ "id": "a", "kind": "floor", "x": 0, "y": 0, "w": 10, "h": 10, "props": props }]);
+        let wide = floor(json!({ "room": "", "rows": 0, "cols": 61, "aisles": [], "grid": "" }));
+        assert!(slate(wide).unwrap_err().contains("60 columns"));
+        let aisle = floor(json!({ "room": "", "rows": 0, "cols": 0, "aisles": [0], "grid": "" }));
+        assert!(slate(aisle).unwrap_err().contains("aisles"));
+        let big = floor(json!({ "room": "", "rows": 0, "cols": 0, "aisles": [],
+                                "grid": "x".repeat(FLOOR_GRID_BYTES + 1) }));
+        assert!(slate(big).unwrap_err().contains("bytes"));
         let mut stray = text_block("a", "Hi");
         stray["colour"] = json!("red");
         assert!(slate(json!([stray])).is_err());

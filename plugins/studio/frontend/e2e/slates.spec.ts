@@ -4,7 +4,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, png, SHOW, show } from './data';
+import { board, FEED, FLOOR, floor, png, SHOW, show } from './data';
 
 // The slate editor: blocks dragged on the real renderer, snapping to each
 // other with guides, undone and redone, and a refused save that keeps the
@@ -81,6 +81,8 @@ class FakeSlates {
     kit: { sponsors: [], tone: 'dark' },
   };
   kitSaves: Record<string, unknown>[] = [];
+  /** Where the teams sit. */
+  floor: unknown = { places: [] };
   /** The scene on program. */
   program = 'board';
   /** Uploads are refused as too large. */
@@ -127,6 +129,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
     pluginRoutes: [
       ['GET', at(SHOW), () => show(state.program, { slate: 3 })],
       ['GET', at(`${FEED}/board`), () => board(false)],
+      ['GET', at(FLOOR), () => state.floor],
       [
         'POST',
         /^\/contests\/1\/broadcast-keys$/,
@@ -313,7 +316,7 @@ test.describe('slate editor', () => {
     await page.getByTestId('slate-menu').click();
     await page.getByRole('menuitem', { name: 'New from a template' }).click();
     const picker = page.getByTestId('slate-templates');
-    await expect(picker.locator('[data-template]')).toHaveCount(11);
+    await expect(picker.locator('[data-template]')).toHaveCount(12);
     // Each is drawn with the contest's own data.
     await expect(
       picker.locator('[data-template="starting-soon"] .bc-slate'),
@@ -827,6 +830,49 @@ test.describe('slate editor layout', () => {
           (window as unknown as { contexts: AudioContext[] }).contexts.length,
       ),
     ).toBe(0);
+  });
+
+  test('a floor map is laid out by room, rows, columns and aisles, or by a pasted grid', async ({
+    page,
+  }, info) => {
+    const state = new FakeSlates();
+    state.floor = floor(200);
+    state.slate.slate = {
+      theme: 'default',
+      background: { source: 'theme', fit: 'cover' },
+      blocks: [
+        {
+          id: 'a',
+          x: 96,
+          y: 96,
+          w: 1728,
+          h: 888,
+          kind: 'floor',
+          props: { room: '', rows: 0, cols: 0, aisles: [], grid: '' },
+        },
+      ],
+    };
+    await open(page, state);
+    const canvas = page.getByTestId('slate-canvas');
+    await expect(canvas.locator('.bc-floor .room')).toHaveCount(3);
+    await page.locator('[data-edit-block="a"]').click();
+    const inspector = page.getByTestId('inspector-block');
+    await inspector.getByRole('combobox', { name: 'Room' }).click();
+    await page.getByRole('option', { name: 'Hall B' }).click();
+    await expect(canvas.locator('.bc-floor .room')).toHaveCount(1);
+    await inspector.getByLabel('Columns', { exact: true }).fill('12');
+    await inspector.getByLabel('Aisles after columns').fill('4, 8');
+    await inspector.getByLabel('Aisles after columns').blur();
+    await expect(canvas.locator('.bc-floor .seat')).toHaveCount(96);
+    await page.screenshot({ path: info.outputPath('floor-inspector.png') });
+    await inspector
+      .getByLabel('Or paste the room from a spreadsheet')
+      .fill('lab-b01\tlab-b02\t\tlab-b03\nlab-b04\t\t\tlab-b05');
+    await expect(canvas.locator('.bc-floor .seat')).toHaveCount(5);
+    // A pasted grid places every seat: rows and columns step aside.
+    await expect(inspector.getByLabel('Columns', { exact: true })).toHaveCount(
+      0,
+    );
   });
 
   test('resize handles sit outside the block', async ({ page }) => {

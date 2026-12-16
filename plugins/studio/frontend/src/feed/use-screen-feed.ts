@@ -9,6 +9,7 @@ import { sleep } from '@broccoli/web-sdk/utils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { contestClock } from '../clock.ts';
+import { readFloor } from '../slate/floor.ts';
 import { kitPictures, readKit } from '../slate/kit.ts';
 import type { SlateSource } from '../slate/SlateScene.tsx';
 import { Coalescer } from './coalesce.ts';
@@ -39,6 +40,7 @@ export const POLL_MS = {
   ceremony: 2_000,
   feeds: 15_000,
   kit: 15_000,
+  floor: 60_000,
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
@@ -80,6 +82,8 @@ export interface ScreenFeed {
   feeds: Source<FeedSettings>;
   /** The brand kit slates bind to, as the `kit` route answers it. */
   kit: Source<unknown>;
+  /** Where each team sits, as the `floor` route answers it. */
+  floor: Source<unknown>;
   live: LiveState;
   /** Why the feed reads on its own pace while not live. */
   liveReason: LiveReason | undefined;
@@ -118,7 +122,8 @@ type Name =
   | 'crib'
   | 'ceremony'
   | 'feeds'
-  | 'kit';
+  | 'kit'
+  | 'floor';
 
 class ReadFailed {
   readonly status: number;
@@ -168,6 +173,7 @@ export function useScreenFeed(
     ceremony: empty(),
     feeds: empty(),
     kit: empty(),
+    floor: empty(),
     live: 'polling',
     liveReason: 'connecting',
   }));
@@ -267,6 +273,8 @@ export function useScreenFeed(
   useEffect(() => {
     artworkCache?.want(kitPictures(kit));
   }, [artworkCache, kit]);
+  const floorBody = feed.floor.data;
+  const floor = useMemo(() => readFloor(floorBody), [floorBody]);
   const slates = useMemo<SlateSource>(() => {
     // One version of a slate never changes: each is read once.
     const versions = new Map<string, Promise<unknown>>();
@@ -290,8 +298,9 @@ export function useScreenFeed(
       artwork,
       want: (hashes) => artworkCache?.want(hashes),
       kit,
+      floor,
     };
-  }, [keyedFetch, base, contestId, artwork, artworkCache, kit]);
+  }, [keyedFetch, base, contestId, artwork, artworkCache, kit, floor]);
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {
@@ -317,6 +326,7 @@ export function useScreenFeed(
         : null,
       feeds: `${base}/p/studio/api/plugins/studio/contests/${contestId}/feeds`,
       kit: `${base}/p/studio/api/plugins/studio/contests/${contestId}/kit`,
+      floor: `${base}/p/studio/api/plugins/studio/contests/${contestId}/floor`,
     };
     const update = (name: Name, change: (source: Source<never>) => object) =>
       setFeed((current) => ({

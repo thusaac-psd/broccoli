@@ -253,6 +253,15 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_save_kit"
 
+# Where each team sits (room, seat, machine), for a slate's floor map. Read
+# as a slate is: a broadcast key or the contest's staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/floor"
+contest = "{contest_id}"
+handler = "api_floor"
+access = "spectator"
+
 # The MC's crib: each team's pronunciation, each problem's title (staff, or
 # once the contest starts) and the desk's notes. Declared `spectator` so a
 # broadcast key reaches it; the handler answers only a key or the contest's
