@@ -484,6 +484,21 @@ export function capture({
   };
 }
 
+/** Bilibili danmaku: off unless a check turns it on. */
+export const DANMAKU = SHOW.replace(/\/show$/, '/danmaku');
+
+export function danmaku(over: Record<string, unknown> = {}) {
+  return {
+    enabled: false,
+    has_token: false,
+    agent: null,
+    lost: false,
+    seen_at_ms: null,
+    messages: [],
+    ...over,
+  };
+}
+
 export const RECORDING = SHOW.replace(/\/show$/, '/recording');
 export const NOTICE = SHOW.replace(/\/show$/, '/recording/notice');
 

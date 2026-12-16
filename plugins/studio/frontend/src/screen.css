@@ -901,6 +901,44 @@
   text-overflow: ellipsis;
 }
 
+/* A viewer's danmaku: a solid block in the ticker's column, over the bar,
+   its source and sender on a small line over the words, ruled on the left
+   so it never reads as the lower third. The words wrap to three lines. */
+.bc-screen .chat {
+  left: 1376px;
+  bottom: calc(var(--bc-safe-y) + var(--bc-bar) + var(--bc-3));
+  width: 480px;
+  box-sizing: border-box;
+  padding: var(--bc-2) var(--bc-3);
+  border-left: 8px solid var(--bc-paper-3);
+  animation: bc-enter var(--bc-fast) var(--bc-ease) both;
+}
+.bc-screen .chat .from {
+  display: flex;
+  gap: 0.6em;
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+}
+.bc-screen .chat .src {
+  flex: none;
+  color: var(--bc-paper-3);
+}
+.bc-screen .chat .name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bc-screen .chat .said {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1.25;
+}
+
 /* Full-screen cards */
 .bc-screen .scrim {
   position: absolute;

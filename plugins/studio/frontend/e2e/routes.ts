@@ -6,6 +6,8 @@ import {
   board,
   CAPTURE,
   ceremony,
+  DANMAKU,
+  danmaku,
   FEED,
   FEED_TOKEN,
   FEEDS,
@@ -44,6 +46,7 @@ export const ROUTES: MockRoute[] = [
     }),
   ],
   ['GET', at(RECORDING), () => recording()],
+  ['GET', at(DANMAKU), () => danmaku()],
   [
     'GET',
     at(NOTICE),

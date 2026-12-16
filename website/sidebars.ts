@@ -48,6 +48,7 @@ const sidebars: SidebarsConfig = {
             'running-contests/broadcast/director-console',
             'running-contests/broadcast/mc-tablet',
             'running-contests/broadcast/icpc-tools',
+            'running-contests/broadcast/danmaku',
           ],
         },
         'running-contests/archives',

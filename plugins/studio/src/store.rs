@@ -168,7 +168,7 @@ pub fn make_move<R>(
         Move::Take | Move::Undo | Move::AutoCut { .. } | Move::AutoReturn { .. } => {
             Some(json(&next.program))
         }
-        Move::UpdateSlate { .. } => Some(json(&next.program)),
+        Move::UpdateSlate { .. } | Move::ChatOff => Some(json(&next.program)),
         Move::Hold(_) | Move::Pin(_) | Move::AutoOn { .. } | Move::AutoOff | Move::AutoPause(_) => {
             None
         }

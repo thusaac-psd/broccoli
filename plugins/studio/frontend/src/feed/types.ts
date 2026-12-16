@@ -336,6 +336,36 @@ export interface RelayDisk {
   recorded_bytes: number;
 }
 
+/** How the danmaku agent stands, as it last told the inbox. */
+export interface DanmakuAgent {
+  connected: boolean;
+  room_id?: number | null;
+  /** The streamer's name, as Bilibili gives it. */
+  anchor?: string | null;
+  /** Why it is not connected, in words for the director. */
+  error?: string | null;
+}
+
+/** One viewer's danmaku the inbox took. */
+export interface DanmakuMessage {
+  msg_id: string;
+  uname: string;
+  text: string;
+  received_at_ms: number;
+}
+
+/** Bilibili danmaku for the contest (`studio`'s `danmaku` route). */
+export interface Danmaku {
+  enabled: boolean;
+  has_token: boolean;
+  agent: DanmakuAgent | null;
+  /** On, and the agent has not posted for 30 seconds. */
+  lost: boolean;
+  seen_at_ms: number | null;
+  /** Newest first. */
+  messages: DanmakuMessage[];
+}
+
 /** Recording, for the setup page (`studio`'s `recording` route). */
 export interface Recording {
   mode: RecordingMode;

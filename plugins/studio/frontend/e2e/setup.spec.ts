@@ -13,6 +13,8 @@ import {
   CAPTURE,
   capture,
   CODE,
+  DANMAKU,
+  danmaku,
   FEED,
   FEEDS,
   NOTICE,
@@ -1598,5 +1600,63 @@ test.describe('playback', () => {
     await expect(page.getByRole('dialog')).toContainText(
       'Cannot reach the relay at http://10.0.0.5:9996 from this computer.',
     );
+  });
+});
+
+test.describe('danmaku', () => {
+  test('is off until turned on; on, it issues an inbox token once with the commands that use it', async ({
+    page,
+  }) => {
+    const writes: { path: string; body: unknown }[] = [];
+    let current = danmaku();
+    await open(page, {
+      routes: [['GET', at(DANMAKU), () => current]],
+      before: (p) =>
+        p.route(
+          /\/studio\/contests\/1\/danmaku(\/token)?$/,
+          (route, request) => {
+            if (request.method() === 'GET') return route.fallback();
+            const path = new URL(request.url()).pathname.replace(
+              /^.*\/danmaku/,
+              '',
+            );
+            const body = request.postDataJSON() as Record<string, unknown>;
+            writes.push({ path, body });
+            if (path === '/token') {
+              current = { ...current, has_token: true };
+              return route.fulfill({ json: { token: 'inbox_e2e_token' } });
+            }
+            current = danmaku({ enabled: body.enabled as boolean });
+            return route.fulfill({ json: current });
+          },
+        ),
+    });
+    await page.getByRole('tab', { name: 'Danmaku' }).click();
+    const setup = page.getByTestId('danmaku-setup');
+    await expect(setup.getByTestId('danmaku-switch')).not.toBeChecked();
+    // Off, nothing but the switch.
+    await expect(setup.getByTestId('danmaku-token')).toHaveCount(0);
+    await expect(setup.getByTestId('danmaku-agent')).toHaveCount(0);
+    await setup.getByTestId('danmaku-switch').click();
+    await expect(setup.getByTestId('danmaku-agent')).toContainText(
+      'Waiting for the agent',
+    );
+    await setup.getByTestId('danmaku-token').click();
+    const made = page.getByTestId('danmaku-made');
+    await expect(made.getByLabel('Inbox token', { exact: true })).toHaveValue(
+      'inbox_e2e_token',
+    );
+    await expect(
+      made.getByLabel('Set up its secrets', { exact: true }),
+    ).toHaveValue('sudo ./broccoli-feeds danmaku init --contest 1');
+    await expect(
+      made.getByLabel('Install the service', { exact: true }),
+    ).toHaveValue(
+      /^sudo \.\/broccoli-feeds danmaku install --server http:\/\/\S+ --contest 1$/,
+    );
+    expect(writes).toEqual([
+      { path: '', body: { enabled: true } },
+      { path: '/token', body: {} },
+    ]);
   });
 });

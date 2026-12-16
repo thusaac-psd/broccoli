@@ -9,6 +9,7 @@ use serde::de::DeserializeOwned;
 
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused};
 use crate::crib;
+use crate::danmaku;
 use crate::feeds::{self, Feeds};
 use crate::kit::Kit;
 use crate::kits;
@@ -321,6 +322,14 @@ pub fn handle_preview(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let mut body: PreviewRequest = parse_body(req)?;
+    if body.shot.params.contains_key(danmaku::CHAT) {
+        return Err(PluginHttpResponse::refuse(
+            400,
+            Refusal::InvalidParams,
+            "A danmaku is readied from the danmaku list only",
+        )
+        .into());
+    }
     if body.shot.scene == show::SLATE {
         let id = body
             .shot
@@ -1489,4 +1498,156 @@ fn stamped(host: &Host, contest_id: i32, item: Item) -> Result<Item, ApiError> {
         }
         None => Item::Program,
     })
+}
+
+/// The live topic a change of the contest's danmaku announces, to staff
+/// only: `studio.danmaku`.
+pub const DANMAKU_TOPIC: &str = "danmaku";
+
+#[derive(Deserialize)]
+struct DanmakuSwitch {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct DanmakuPick {
+    version: i64,
+    msg_id: String,
+}
+
+/// Danmaku for the contest: on or off, how the agent stands, and while on
+/// its newest messages.
+pub fn handle_danmaku(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    json(&danmaku::status(host, contest_id(req)?)?)
+}
+
+/// Turns danmaku on or off. Off takes a danmaku on air or in preview off
+/// at once.
+pub fn handle_save_danmaku(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let switch: DanmakuSwitch = parse_body(req)?;
+    danmaku::set_enabled(host, contest_id, switch.enabled, by(req))?;
+    if !switch.enabled {
+        let (stored, _) = store::read(host, contest_id)?;
+        let shows_chat = [&stored.show.program, &stored.show.preview]
+            .iter()
+            .any(|shot| shot.params.contains_key(danmaku::CHAT));
+        if shows_chat {
+            moved(host, req, stored.show.version, Move::ChatOff)?;
+        }
+    }
+    announce_to_staff(host, contest_id, DANMAKU_TOPIC);
+    json(&danmaku::status(host, contest_id)?)
+}
+
+/// A new inbox token, shown once; the one before stops posting at once.
+pub fn handle_danmaku_token(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    if !danmaku::enabled(host, contest_id)? {
+        return Err(danmaku_off());
+    }
+    let token = danmaku::issue_token(host, contest_id, by(req))?;
+    announce_to_staff(host, contest_id, DANMAKU_TOPIC);
+    ok(serde_json::json!({ "token": token }))
+}
+
+/// Readies a stored danmaku in preview, over the shot on air: the director
+/// sees it there, then takes it.
+pub fn handle_danmaku_preview(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let pick: DanmakuPick = parse_body(req)?;
+    let Some(message) = danmaku::message(host, contest_id, &pick.msg_id)? else {
+        return Err(PluginHttpResponse::refuse(
+            404,
+            Refusal::NoSuchDanmaku,
+            "No such danmaku: danmaku is off, or it is no longer kept",
+        )
+        .into());
+    };
+    let (stored, _) = store::read(host, contest_id)?;
+    let mut shot = show::without_chat(&stored.show.program);
+    shot.params.insert(danmaku::CHAT.into(), message.on_air());
+    moved(host, req, pick.version, Move::Preview(shot))
+}
+
+/// Takes a danmaku off air, and out of preview.
+pub fn handle_danmaku_off(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let body: Versioned = parse_body(req)?;
+    moved(host, req, body.version, Move::ChatOff)
+}
+
+/// The agent's post: its state and what arrived, with its inbox token in
+/// `Authorization: Inbox <token>`, never in the address. It answers
+/// nothing but whether it took the post.
+pub fn handle_danmaku_inbox(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let size = req.body.as_ref().map_or(0, |body| body.to_string().len());
+    if size > danmaku::POST_MAX_BYTES {
+        return Err(PluginHttpResponse::refuse(
+            413,
+            Refusal::InvalidRequestBody,
+            format!("A post is at most {} bytes", danmaku::POST_MAX_BYTES),
+        )
+        .into());
+    }
+    let post: danmaku::Post = parse_body(req)?;
+    danmaku::check_post(&post)
+        .map_err(|message| PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, message))?;
+    let token = req
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, value)| value.strip_prefix("Inbox "))
+        .map_or("", str::trim);
+    match danmaku::take(host, token, &post)? {
+        danmaku::Taken::Taken => {
+            if !post.messages.is_empty() {
+                announce_to_staff(host, post.contest_id, DANMAKU_TOPIC);
+            }
+            ok(serde_json::json!({}))
+        }
+        danmaku::Taken::Unknown => Err(PluginHttpResponse::refuse(
+            401,
+            Refusal::InboxRefused,
+            "Refused: not this contest's inbox token",
+        )
+        .into()),
+        danmaku::Taken::Off => Err(danmaku_off()),
+        danmaku::Taken::TooMany => Err(PluginHttpResponse::refuse(
+            429,
+            Refusal::InboxBusy,
+            "Too many posts: wait a few seconds",
+        )
+        .into()),
+    }
+}
+
+fn danmaku_off() -> ApiError {
+    PluginHttpResponse::refuse(409, Refusal::DanmakuOff, "Danmaku is off for this contest").into()
+}
+
+/// Tells the contest's staff pages `topic` changed.
+fn announce_to_staff(host: &Host, contest_id: i32, topic: &str) {
+    if let Err(error) = host.live.publish(contest_id, topic, LiveAudience::Staff) {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the change: {error}"));
+    }
 }

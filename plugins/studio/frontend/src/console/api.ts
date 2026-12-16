@@ -9,6 +9,7 @@ import type {
   AutoNote,
   Capture,
   Crib,
+  Danmaku,
   FeedSettings,
   PlaybackGrant,
   Recording,
@@ -42,7 +43,9 @@ export type Move =
       why: Why;
       screens: boolean;
     }
-  | { kind: 'auto-return'; console: string };
+  | { kind: 'auto-return'; console: string }
+  | { kind: 'chat-preview'; msgId: string }
+  | { kind: 'chat-off' };
 
 /** The route a move posts to, and its body. */
 function movePath(version: number, mv: Move): [string, object] {
@@ -77,6 +80,10 @@ function movePath(version: number, mv: Move): [string, object] {
       ];
     case 'auto-return':
       return ['auto/return', { version, console: mv.console }];
+    case 'chat-preview':
+      return ['danmaku/preview', { version, msg_id: mv.msgId }];
+    case 'chat-off':
+      return ['danmaku/off', { version }];
     default:
       return mv satisfies never;
   }
@@ -181,6 +188,13 @@ export function useStudioApi(contestId: number) {
           `${base}/capture/seats`,
           { text },
         ),
+      /** Bilibili danmaku: on or off, the agent, what arrived. */
+      danmaku: () => api.get<Danmaku>(`${base}/danmaku`),
+      setDanmaku: (enabled: boolean) =>
+        send<Danmaku>('PUT', `${base}/danmaku`, { enabled }),
+      /** A new inbox token for the agent, shown once. */
+      danmakuToken: () =>
+        send<{ token: string }>('POST', `${base}/danmaku/token`),
       /** What the relay records, and the disk it records to. */
       recording: () => api.get<Recording>(`${base}/recording`),
       saveRecording: (setting: {
