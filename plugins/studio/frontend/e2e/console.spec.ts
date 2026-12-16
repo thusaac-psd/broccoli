@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import {
   ErrorReply,
   expect,
@@ -1179,6 +1181,55 @@ test.describe('danmaku', () => {
       'No danmaku yet.',
     );
   });
+});
+
+test('the log downloads as one CSV of moves and openings of recordings, oldest first', async ({
+  page,
+}) => {
+  await open(page, {
+    routes: [
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log\/export$/,
+        () => ({
+          moves: [
+            {
+              action: 'take',
+              shot: { scene: 'board', params: {} },
+              held: false,
+              at: '2026-06-01T09:00:00.000Z',
+              by: 'admin',
+              note: null,
+            },
+          ],
+          playbacks: [
+            {
+              user_id: 1001,
+              username: 'team1',
+              display_name: '=炸鸡块, 不加辣',
+              viewer: 'dana',
+              at: '2026-06-01T09:02:00.000Z',
+            },
+          ],
+          truncated: false,
+        }),
+      ],
+    ],
+  });
+  await page.getByRole('tab', { name: 'Log' }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('log-export').click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('studio-log-contest-1.csv');
+  const text = readFileSync(await download.path(), 'utf8');
+  expect(text.charCodeAt(0)).toBe(0xfeff);
+  expect(text.slice(1).trimEnd().split('\r\n')).toEqual([
+    'Time (UTC),Kind,Action,What,Team,By',
+    '2026-06-01T09:00:00.000Z,Show,Take,Board,,admin',
+    `2026-06-01T09:02:00.000Z,Recordings,Opened recordings,,"'=炸鸡块, 不加辣",dana`,
+  ]);
+  await expect(page.getByTestId('log-export-said')).toHaveCount(0);
 });
 
 test.describe('auto-cut', () => {
