@@ -61,6 +61,9 @@ pub struct Health {
     pub frozen_read: Option<Instant>,
     /// Who the full view reads as, while it does.
     pub staff: Option<String>,
+    /// Whether the account signed in sees less than the whole contest, so
+    /// the full view does not serve.
+    pub not_staff: bool,
     /// The latest read that failed, cleared by the next that works.
     pub last_error: Option<String>,
 }
@@ -92,6 +95,7 @@ pub async fn run_on(
     listener: tokio::net::TcpListener,
     stop: CancellationToken,
 ) -> anyhow::Result<()> {
+    super::accounts::private_dir(&options.dir)?;
     let (accounts, made) = Accounts::load_or_make(&options.dir)?;
     if made {
         info!(
@@ -323,7 +327,10 @@ async fn follow_full(
             None => {
                 info!("the staff member signed out; the full view stops");
                 state.set_unavailable(Some(NO_STAFF));
-                health.lock().unwrap_or_else(|e| e.into_inner()).staff = None;
+                let mut health = health.lock().unwrap_or_else(|e| e.into_inner());
+                health.staff = None;
+                health.not_staff = false;
+                drop(health);
                 reading = None;
                 continue;
             }
@@ -338,11 +345,13 @@ async fn follow_full(
                 failures = 0;
                 record(&state, View::Full, &read);
                 state.set_unavailable(None);
+                health.lock().unwrap_or_else(|e| e.into_inner()).not_staff = false;
                 READ_EVERY
             }
             // What a spectator sees must not pass for the whole truth.
             Err(e) if e.is::<NotStaff>() => {
                 state.set_unavailable(Some(NOT_STAFF));
+                health.lock().unwrap_or_else(|e| e.into_inner()).not_staff = true;
                 READ_EVERY
             }
             Err(e) if e.is::<SignedOut>() => {
@@ -350,7 +359,10 @@ async fn follow_full(
                 state.set_unavailable(Some(SIGNED_OUT));
                 ended = store.read(&server);
                 reading = None;
-                health.lock().unwrap_or_else(|e| e.into_inner()).staff = None;
+                let mut held = health.lock().unwrap_or_else(|e| e.into_inner());
+                held.staff = None;
+                held.not_staff = false;
+                drop(held);
                 note_error(&health, Some(SIGNED_OUT.to_owned()));
                 READ_EVERY
             }
@@ -392,18 +404,22 @@ async fn beat(
     );
     let mut raised = Conditions::default();
     loop {
-        let (showing, degraded, age, error) = {
+        let (showing, degraded, age, error, not_staff) = {
             let health = health.lock().unwrap_or_else(|e| e.into_inner());
             let clients: usize = bridge.views.values().map(|v| v.open_feeds()).sum();
             let views = match &health.staff {
+                Some(name) if health.not_staff => {
+                    format!("frozen only ({name} does not see the whole contest)")
+                }
                 Some(name) => format!("frozen and full (as {name})"),
                 None => "frozen only".to_owned(),
             };
             (
                 format!("{views}, {clients} feed(s) open"),
-                health.last_error.is_some(),
+                health.last_error.is_some() || health.not_staff,
                 health.frozen_read.map(|at| at.elapsed()),
                 health.last_error.clone(),
+                health.not_staff,
             )
         };
         ops.heartbeat("clics", &showing, degraded, age).await;
@@ -416,6 +432,9 @@ async fn beat(
             if raised.due(condition, Instant::now()) {
                 ops.issue(condition, error).await;
             }
+        }
+        if not_staff && raised.due("not-staff", Instant::now()) {
+            ops.issue("not-staff", NOT_STAFF).await;
         }
         if !pause(&stop, BEAT_EVERY).await {
             return;

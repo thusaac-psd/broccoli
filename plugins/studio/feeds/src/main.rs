@@ -85,10 +85,11 @@ enum ClicsCommand {
         /// service's directory for the contest.
         #[arg(long)]
         dir: Option<PathBuf>,
-        /// Keep this access token (a staff member's, for example one copied
-        /// from the web UI) instead of signing in through the browser.
-        #[arg(long, env = "BROCCOLI_TOKEN", hide_env_values = true)]
-        token: Option<String>,
+        /// A file holding an access token to keep (a staff member's, for
+        /// example one copied from the web UI) instead of signing in through
+        /// the browser. `BROCCOLI_TOKEN` does the same.
+        #[arg(long)]
+        token_file: Option<PathBuf>,
     },
     /// Sign the bridge's staff member out: the full view stops serving.
     Logout {
@@ -292,6 +293,25 @@ fn broadcast_key(file: Option<PathBuf>) -> anyhow::Result<String> {
     secret(file, "BROCCOLI_BROADCAST_KEY", "broadcast key")
 }
 
+/// A staff access token for the CLICS bridge, from `file`, else
+/// `BROCCOLI_TOKEN`; none means signing in through the browser.
+fn staff_token(file: Option<PathBuf>) -> anyhow::Result<Option<String>> {
+    let token = match file {
+        Some(file) => std::fs::read_to_string(&file)
+            .with_context(|| format!("reading the access token from {}", file.display()))?,
+        None => match std::env::var("BROCCOLI_TOKEN") {
+            Ok(token) => token,
+            Err(std::env::VarError::NotPresent) => return Ok(None),
+            Err(e) => return Err(e).context("reading BROCCOLI_TOKEN"),
+        },
+    };
+    let token = token.trim();
+    if token.is_empty() {
+        anyhow::bail!("the access token is empty");
+    }
+    Ok(Some(token.to_string()))
+}
+
 fn secret(file: Option<PathBuf>, env: &str, what: &str) -> anyhow::Result<String> {
     let key = if let Some(file) = file {
         std::fs::read_to_string(&file)
@@ -394,8 +414,13 @@ async fn clics_command(command: ClicsCommand) -> anyhow::Result<()> {
             print_accounts(&accounts);
             Ok(())
         }
-        ClicsCommand::Login { target, dir, token } => {
+        ClicsCommand::Login {
+            target,
+            dir,
+            token_file,
+        } => {
             let dir = clics_dir(dir, target.contest);
+            let token = staff_token(token_file)?;
             let name = tokio::task::spawn_blocking(move || match token {
                 Some(token) => clics::login::login_with_token(&target.server, &dir, &token),
                 None => clics::login::login(&target.server, &dir, |code| {

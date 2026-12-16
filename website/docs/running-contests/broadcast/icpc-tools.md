@@ -65,6 +65,14 @@ sign-in in its own file, readable by root only, and keeps it fresh by itself
 for the whole contest day. A running bridge picks the sign-in up at its next
 read, with no restart.
 
+On a machine with no browser at hand, save a staff member's access token, for
+example one copied from the web UI, in a file and pass `--token-file <file>`,
+or set `BROCCOLI_TOKEN`. The bridge takes no token on its command line, where
+the process list and the shell's history would keep it.
+
+The bridge's directory and every file in it are readable by root only: the
+full view's log holds every result the freeze hides.
+
 The full view answers 503 with the reason, while the frozen view goes on
 working, when:
 

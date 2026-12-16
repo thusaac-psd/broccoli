@@ -20,7 +20,7 @@ fn place(server: &str, dir: &Path) -> anyhow::Result<(ServerUrl, CredentialsFile
     let server = server
         .parse()
         .with_context(|| format!("the server address {server}"))?;
-    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    super::accounts::private_dir(dir)?;
     Ok((
         server,
         CredentialsFile::at(dir.join(super::run::STAFF_FILE)),

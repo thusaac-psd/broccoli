@@ -287,6 +287,27 @@ async fn the_bridge_serves_the_frozen_contest_to_icpc_tools() {
         }
     };
     until("the full view refuses a contestant", || refusal(NOT_STAFF)).await;
+    // Operations hears that the full view is not served, and why.
+    until("the bridge reports the contestant is not staff", || async {
+        let sources = app
+            .get_with_token(
+                &format!("/api/v1/contests/{contest}/broadcast/sources"),
+                &admin,
+            )
+            .await;
+        sources.body["sources"].as_array().is_some_and(|all| {
+            all.iter().any(|s| {
+                s["kind"] == "clics"
+                    && s["health"] == "degraded"
+                    && s["issues"][0]["condition"] == "not-staff"
+                    && s["showing"].as_str().is_some_and(|showing| {
+                        showing
+                            .starts_with("frozen only (clics_ana does not see the whole contest)")
+                    })
+            })
+        })
+    })
+    .await;
     // An organizer sees through the freeze: every judgement, while the
     // frozen view still holds the frozen ones back.
     assert_eq!(staff(admin.clone()).await, "clics_admin");

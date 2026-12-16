@@ -50,14 +50,11 @@ const MILESTONES: &str = "milestones.json";
 impl Journal {
     /// The log kept in `dir`, read back from what is there.
     pub fn open(dir: &Path) -> anyhow::Result<Self> {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        super::accounts::private_dir(dir)?;
         let path = dir.join(EVENTS);
         let events = read_events(&path)?;
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("opening {}", path.display()))?;
+        let file =
+            super::accounts::open_private(&path, OpenOptions::new().create(true).append(true))?;
         let mut objects = BTreeMap::new();
         for event in &events {
             let key = (event.kind.clone(), event.id.clone());
@@ -96,8 +93,7 @@ impl Journal {
         }
         let path = self.dir.join(MILESTONES);
         let staged = self.dir.join(format!("{MILESTONES}.new"));
-        std::fs::write(&staged, serde_json::to_vec(&milestones)?)
-            .with_context(|| format!("writing {}", staged.display()))?;
+        super::accounts::write_private(&staged, &serde_json::to_vec(&milestones)?)?;
         std::fs::rename(&staged, &path).with_context(|| format!("writing {}", path.display()))?;
         self.milestones = milestones;
         Ok(())
@@ -288,6 +284,38 @@ mod tests {
         assert_eq!(tail[1].data, Value::Null);
         assert_eq!(log.last_token(), Some("6"));
         assert!(log.since("99").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The full view's log holds every result the freeze hides: only the
+    /// bridge's own user may read it, also when an earlier run left its
+    /// directory and files open to others.
+    #[cfg(unix)]
+    #[test]
+    fn the_log_is_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = dir("private");
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.join(EVENTS), "").unwrap();
+        std::fs::set_permissions(dir.join(EVENTS), std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(dir.join(format!("{MILESTONES}.new")), "").unwrap();
+        std::fs::set_permissions(
+            dir.join(format!("{MILESTONES}.new")),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        let mut log = Journal::open(&dir).unwrap();
+        log.record(&export(&[("7", "0:01:00.000")])).unwrap();
+        log.keep_milestones(Milestones {
+            started_ms: Some(5),
+            ..Milestones::default()
+        })
+        .unwrap();
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join(EVENTS)), 0o600);
+        assert_eq!(mode(&dir.join(MILESTONES)), 0o600);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
