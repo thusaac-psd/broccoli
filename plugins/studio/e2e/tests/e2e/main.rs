@@ -15,6 +15,7 @@ mod common {
 mod capture;
 mod capture_install;
 mod capture_media;
+mod clics;
 mod crib;
 mod feeds;
 mod presets;

@@ -52,7 +52,13 @@ export interface PreflightInput {
   codeLiveWhileRunning?: boolean;
   /** The capture machines, when any enrolled: how many need someone, and
       how many cannot capture their screen because it runs on Wayland. */
-  machines?: { attention: number; wayland: number; noTee: number };
+  machines?: {
+    attention: number;
+    wayland: number;
+    noTee: number;
+    /** Machines that gave up bringing back a lost small copy. */
+    copyLost: number;
+  };
 }
 
 export interface RelayInput {
@@ -240,14 +246,21 @@ export function preflight(input: PreflightInput): Check[] {
               reason: 'attention',
               values: { count: machines.attention },
             }
-          : machines.noTee > 0
+          : machines.copyLost > 0
             ? {
                 id: 'machines',
                 state: 'warn',
-                reason: 'noTee',
-                values: { count: machines.noTee },
+                reason: 'copyLost',
+                values: { count: machines.copyLost },
               }
-            : { id: 'machines', state: 'ok' },
+            : machines.noTee > 0
+              ? {
+                  id: 'machines',
+                  state: 'warn',
+                  reason: 'noTee',
+                  values: { count: machines.noTee },
+                }
+              : { id: 'machines', state: 'ok' },
     );
   }
 

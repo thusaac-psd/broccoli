@@ -53,6 +53,39 @@ const REFUSED_WITHIN: Duration = Duration::from_secs(5);
 /// back a lost small copy, so a copy that keeps failing restarts its feed
 /// at most this often.
 const RESPAWN_AFTER: Duration = Duration::from_secs(60);
+/// How many times a feed is started again for its lost small copy before
+/// the agent gives up on the copy and says so: a copy that never comes back
+/// costs the feed a blip a minute for nothing.
+const RESPAWN_TRIES: u32 = 3;
+
+/// Bringing back one feed's lost small copy: how many restarts it took so
+/// far, and whether the agent gave up.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct CopyRetry {
+    tries: u32,
+    gave_up: bool,
+}
+
+impl CopyRetry {
+    /// Whether to start the feed again now: studio asks (`asked`) for its
+    /// running feed that has run `ran` long. A feed studio stops asking
+    /// for got its copy back, or went on air: its tries start over.
+    fn restart(&mut self, asked: bool, running: bool, ran: Duration) -> bool {
+        if !asked {
+            *self = Self::default();
+            return false;
+        }
+        if self.gave_up || !running || ran < RESPAWN_AFTER {
+            return false;
+        }
+        if self.tries >= RESPAWN_TRIES {
+            self.gave_up = true;
+            return false;
+        }
+        self.tries += 1;
+        true
+    }
+}
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -121,6 +154,9 @@ pub struct Report {
     pub version: String,
     /// Its ffmpeg has no tee muxer, so it sends no small copies.
     pub no_tee: bool,
+    /// The feeds, `cam` or `screen`, whose lost small copy it gave up
+    /// bringing back.
+    pub copy_lost: Vec<String>,
 }
 
 /// The two feeds a machine sends.
@@ -464,6 +500,7 @@ struct Feed {
     plain: bool,
     retry_at: Instant,
     error: Arc<Mutex<Option<String>>>,
+    copy: CopyRetry,
 }
 
 impl Feed {
@@ -480,6 +517,7 @@ impl Feed {
             plain: false,
             retry_at: now,
             error: Arc::new(Mutex::new(None)),
+            copy: CopyRetry::default(),
         }
     }
 
@@ -697,6 +735,11 @@ pub async fn run(
                     .or_else(|| feeds.iter().find_map(Feed::last_error)),
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 no_tee: !options.tee,
+                copy_lost: feeds
+                    .iter()
+                    .filter(|feed| feed.copy.gave_up)
+                    .map(|feed| feed.kind.key().to_owned())
+                    .collect(),
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -757,22 +800,33 @@ pub async fn run(
                             feed.stops = 0;
                             feed.set_error(None);
                             feed.retry_at = now;
+                            feed.copy = CopyRetry::default();
                         }
                     }
                     // A lost small copy comes back with its feed's ffmpeg,
                     // started again at once; studio asks only while the
-                    // team is off air.
+                    // team is off air. After RESPAWN_TRIES the agent stops
+                    // and reports the copy lost.
                     for feed in &mut feeds {
-                        if orders.respawn.iter().any(|kind| kind == feed.kind.key())
-                            && feed.running()
-                            && now.duration_since(feed.started) >= RESPAWN_AFTER
-                        {
+                        let asked = orders.respawn.iter().any(|kind| kind == feed.kind.key());
+                        let gave_up = feed.copy.gave_up;
+                        if feed.copy.restart(
+                            asked,
+                            feed.running(),
+                            now.duration_since(feed.started),
+                        ) {
                             info!(
                                 feed = feed.kind.name(),
                                 "its small copy was lost; starting the feed again"
                             );
                             feed.stop().await;
                             feed.retry_at = now;
+                        } else if feed.copy.gave_up && !gave_up {
+                            warn!(
+                                feed = feed.kind.name(),
+                                "its small copy is still lost after {RESPAWN_TRIES} restarts; \
+                                 the feed carries on without it"
+                            );
                         }
                     }
                     if let Some(idle) = &orders.idle {
@@ -855,6 +909,29 @@ async fn beat(client: &reqwest::Client, url: &str, report: &Report) -> Beat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_copy_is_tried_three_times_then_given_up() {
+        let long = RESPAWN_AFTER;
+        let mut copy = CopyRetry::default();
+        // Not before the feed has run a minute, and only while it runs.
+        assert!(!copy.restart(true, true, Duration::from_secs(10)));
+        assert!(!copy.restart(true, false, long));
+        for _ in 0..RESPAWN_TRIES {
+            assert!(copy.restart(true, true, long));
+        }
+        assert!(!copy.restart(true, true, long));
+        assert!(copy.gave_up);
+        assert!(
+            !copy.restart(true, true, long * 5),
+            "given up stays given up"
+        );
+        // Studio stops asking (the copy came back, or the team went on
+        // air): the tries start over.
+        assert!(!copy.restart(false, true, long));
+        assert_eq!(copy, CopyRetry::default());
+        assert!(copy.restart(true, true, long));
+    }
 
     const WEBCAM: Encode = Encode {
         width: 1280,
