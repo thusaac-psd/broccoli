@@ -9,7 +9,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { problemBars } from '../src/slate/charts';
+import { problemBars, scoreSpread } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
   board,
@@ -982,35 +982,59 @@ test.describe('program overlay', () => {
     });
   }
 
-  test('a scored contest draws its score shares and no solve line it cannot know', async ({
-    page,
-  }, info) => {
-    const template = TEMPLATES.find((t) => t.id === 'so-far')!;
-    const slate = instantiate(template, words('en'));
-    const scoredBoard = board(false, { scored: true });
-    scoredBoard.problems = scoredBoard.problems.map((p) => ({
-      ...p,
-      max_score: 100,
-    }));
-    await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
-      ['GET', at(`${FEED}/board`), () => scoredBoard],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
-        () => ({ id: 7, name: 'so-far', version: 2, slate }),
-      ],
-    ]);
-    await expect(page.locator('[data-chart="problems"]')).toBeVisible();
-    await expect(page.locator('.bc-chart-legend span')).toHaveText([
-      'Solved',
-      'Partly scored',
-      'Tried, not solved',
-    ]);
-    await expect(page.locator('[data-chart="solves"]')).toHaveCount(0);
-    await settled(page);
-    await page.screenshot({ path: info.outputPath('so-far-scored.png') });
-  });
+  for (const locale of ['en', 'zh-CN']) {
+    test(`a scored contest spreads its teams over the scores, with a legend of only what its bars show (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+      const slate = instantiate(template, words(locale));
+      const scoredBoard = board(false, { scored: true });
+      scoredBoard.problems = scoredBoard.problems.map((p) => ({
+        ...p,
+        max_score: 100,
+      }));
+      await open(page, [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(`${FEED}/board`), () => scoredBoard],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'so-far', version: 2, slate }),
+        ],
+      ]);
+      await expect(page.locator('[data-chart="problems"]')).toBeVisible();
+      // No solve line it cannot know: the teams by score stand in its place.
+      await expect(page.locator('[data-chart="solves"]')).toHaveCount(0);
+      const spread = scoreSpread(scoredBoard)!;
+      const chart = page.locator('[data-chart="spread"]');
+      await expect(chart.locator('[data-band]')).toHaveCount(
+        spread.teams.length,
+      );
+      await expect(chart.locator('[data-band] .value')).toHaveText(
+        spread.teams.filter((n) => n > 0).map(String),
+      );
+      const bars = problemBars(scoredBoard)!;
+      const shown = [
+        bars.some((b) => b.solved > 0),
+        bars.some((b) => b.partial > 0),
+        bars.some((b) => b.tried > b.solved + b.partial),
+      ];
+      const names =
+        locale === 'en'
+          ? ['Solved', 'Partly scored', 'Tried, not solved']
+          : ['通过', '部分得分', '尝试未通过'];
+      await expect(page.locator('.bc-chart-legend span')).toHaveText(
+        names.filter((_, i) => shown[i]),
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`so-far-scored-${locale}.png`),
+      });
+    });
+  }
 
   test('the audio check plays on air in step with its meter, and stops when the slate leaves', async ({
     page,

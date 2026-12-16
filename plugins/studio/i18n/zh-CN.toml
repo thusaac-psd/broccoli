@@ -280,6 +280,7 @@
 'studio.slate.pattern.silent' = '此处静音，测试音只在节目输出中播放。'
 'studio.slate.chart.solves' = '累计通过题数'
 'studio.slate.chart.problems' = '各题情况'
+'studio.slate.chart.spread' = '队伍得分分布'
 'studio.slate.chart.solvedTried' = '通过 / 尝试'
 'studio.slate.chart.count' = '{solved} / {tried}'
 'studio.slate.chart.frozenFrom' = '{time}起封榜'

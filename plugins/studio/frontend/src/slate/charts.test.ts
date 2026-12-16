@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
-import { niceScale, problemBars, solveLine } from './charts.ts';
+import { niceScale, problemBars, scoreSpread, solveLine } from './charts.ts';
 
 const row = (id: number, cells: BoardCell[]): BoardRow => ({
   user_id: id,
@@ -96,4 +96,37 @@ test('an axis tops out at a round count', () => {
   assert.deepEqual(niceScale(0), { top: 4, step: 1 });
   assert.deepEqual(niceScale(7), { top: 8, step: 2 });
   assert.deepEqual(niceScale(187), { top: 200, step: 50 });
+});
+
+test('a scored board spreads its teams over the scores a team can reach', () => {
+  const scoredRow = (id: number, score?: number): BoardRow => ({
+    ...row(id, [untried, untried]),
+    ...(score === undefined ? {} : { score }),
+  });
+  const problems = [
+    { id: 1, label: 'A', max_score: 100 },
+    { id: 2, label: 'B', max_score: 100 },
+  ];
+  const spread = scoreSpread(
+    board(
+      [
+        scoredRow(1, 200),
+        scoredRow(2, 140),
+        scoredRow(3, 19),
+        scoredRow(4, 0),
+        scoredRow(5),
+      ],
+      { problems },
+    ),
+  )!;
+  // 0 to 200 in bands of 20; a full score sits in the last band.
+  assert.equal(spread.step, 20);
+  assert.equal(spread.top, 200);
+  assert.deepEqual(spread.teams, [3, 0, 0, 0, 0, 0, 0, 1, 0, 1]);
+  // A board that solves problems, or keeps its rows to itself, has none.
+  assert.equal(scoreSpread(board([scoredRow(1, 3)])), null);
+  assert.equal(
+    scoreSpread(board([scoredRow(1, 50)], { problems, full: false })),
+    null,
+  );
 });
