@@ -157,6 +157,15 @@ cp "$ROOT/docker-entrypoint-worker.sh" "$WORK/docker-entrypoint-worker.sh"
 copy_tree "$ROOT/release/examples" "$WORK/examples"
 copy_tree "$ROOT/release/docs" "$WORK/docs"
 cp "$ROOT/release/README.md" "$WORK/README.md"
+cp "$ROOT/release/THIRD-PARTY-NOTICES.md" "$WORK/THIRD-PARTY-NOTICES.md"
+# The licence of the ffmpeg the server image hands out, beside the notices
+# that name it.
+licence_box="$(docker create ${IMAGE_PLATFORM:+--platform "$IMAGE_PLATFORM"} "$SERVER_IMAGE")"
+if ! docker cp "$licence_box:/srv/downloads/ffmpeg/LICENSE.txt" \
+  "$WORK/FFMPEG-LICENSE.txt" >/dev/null 2>&1; then
+  echo "$SERVER_IMAGE serves no ffmpeg, so the bundle holds no licence for one"
+fi
+docker rm "$licence_box" >/dev/null
 # The plugin SDKs with their crates.io closure, for plugin authors offline.
 "$ROOT/scripts/stage-sdk.sh" "$WORK"
 

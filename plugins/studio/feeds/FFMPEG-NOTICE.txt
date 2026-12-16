@@ -1,0 +1,33 @@
+The ffmpeg in this directory
+============================
+
+Broccoli's capture agent sends this machine's screen and webcam with ffmpeg,
+a free program from the FFmpeg project (https://ffmpeg.org). The copy here is
+a static build from BtbN/FFmpeg-Builds, release autobuild-2026-11-30-12-45,
+file ffmpeg-n8.1.3-1018-g945159fc5b-<platform>-gpl-8.1.tar.xz, handed out
+unchanged by the contest's Broccoli server.
+
+Licence
+-------
+
+This build includes libraries licensed under the GNU General Public License,
+such as libx264, so ffmpeg as built here is under the GNU GPL. The full text
+of that licence, as the build ships it, is in FFMPEG-LICENSE.txt beside this
+file. Broccoli itself is not under the GPL: it runs ffmpeg as a separate
+program.
+
+Source code
+-----------
+
+The complete corresponding source is:
+
+- FFmpeg at commit 945159fc5b, from https://git.ffmpeg.org/ffmpeg.git or
+  https://github.com/FFmpeg/FFmpeg;
+- the build scripts at tag autobuild-2026-11-30-12-45 of
+  https://github.com/BtbN/FFmpeg-Builds, which name the source and version of
+  every library the build includes and build them all.
+
+For three years after the Broccoli release that ships this file, anyone may
+ask the Broccoli project for a copy of that source, for no more than the cost
+of providing it, by opening an issue at
+https://github.com/thusaac-psd/broccoli/issues.

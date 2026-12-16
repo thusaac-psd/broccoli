@@ -224,6 +224,7 @@ COPY --from=rust-builder --chown=root:root /out/broccoli-compare /opt/broccoli/t
 # the pragmas a contest does not allow, mounted the same way.
 COPY --from=rust-builder --chown=root:root /out/broccoli-source-guard /opt/broccoli/tools/broccoli-source-guard
 COPY --from=isolate-builder --chown=root:root /out/isolate/ /
+COPY --chown=root:root release/THIRD-PARTY-NOTICES.md /usr/share/doc/broccoli/THIRD-PARTY-NOTICES.md
 COPY --chown=root:root docker-entrypoint-worker.sh /usr/local/bin/docker-entrypoint-worker.sh
 
 RUN chmod 0755 /usr/local/bin/broccoli-worker /usr/local/bin/docker-entrypoint-worker.sh /opt/broccoli/tools/broccoli-compare /opt/broccoli/tools/broccoli-source-guard

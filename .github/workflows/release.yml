@@ -18,6 +18,7 @@ on:
       - ".github/actions/plugin-assets/**"
       - "scripts/build-bundle.sh"
       - "scripts/build-client-binaries.sh"
+      - "scripts/fetch-ffmpeg.sh"
       - "scripts/plugin-assets.sh"
       - "scripts/stage-downloads.sh"
       - "scripts/wait-for-master-ci.sh"
