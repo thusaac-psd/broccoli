@@ -1045,7 +1045,7 @@ test.describe('director console', () => {
       view.getByRole('radio', { name: 'Screen', exact: true }),
     ).toHaveAttribute('aria-checked', 'true');
     await page.getByRole('button', { name: 'Top 4' }).click();
-    await view.getByRole('radio', { name: 'Both' }).click();
+    await view.getByRole('radio', { name: 'Screen + webcam' }).click();
     await expect.poll(() => state.preview.params.view).toBe('both');
   });
 
