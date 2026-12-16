@@ -242,6 +242,14 @@ impl Client {
             .map_err(|e| self.transport(url, e))
     }
 
+    /// Refresh the session after the server answered 401 to a request that
+    /// carried `used`, for a caller that sends its own requests with
+    /// [`Session::bearer`]. Returns once a request may be retried; a refused
+    /// refresh ends the session ([`SessionError::Rejected`]).
+    pub fn renew(&self, used: &str) -> Result<(), SessionError> {
+        self.session.refresh(used, |refresh| self.exchange(refresh))
+    }
+
     /// Present a refresh token to `POST /auth/cli-refresh`.
     fn exchange(&self, refresh_token: &str) -> Exchange {
         let sent = self.timed(|| {
@@ -818,11 +826,22 @@ impl Client {
 /// password login) for a new access token plus a refresh token, and save the
 /// pair to `credentials.json`. Nothing is saved unless both tokens were issued.
 pub fn persist_session(server: &ServerUrl, access_token: &str) -> anyhow::Result<()> {
+    persist_session_in(&CredentialsFile::default_location(), server, access_token)
+}
+
+/// [`persist_session`] into `store`: a tool that keeps its own sign-in apart
+/// from the person's (a service signed in for a contest day) saves it in a
+/// file of its own.
+pub fn persist_session_in(
+    store: &CredentialsFile,
+    server: &ServerUrl,
+    access_token: &str,
+) -> anyhow::Result<()> {
     let client = Client::new(Session::explicit(server.clone(), access_token.to_string()));
     let issued = client
         .issue_cli_token()
         .context("Failed to obtain a refresh token")?;
-    CredentialsFile::default_location()
+    store
         .lock()?
         .save_login(
             server,
@@ -1155,6 +1174,42 @@ mod tests {
                 .any(|h| h.eq_ignore_ascii_case("cookie: broccoli_refresh=refresh-abc")),
             "{head:?}"
         );
+    }
+
+    #[test]
+    fn a_session_renewed_after_a_refusal_saves_and_sends_the_new_pair() {
+        let (url, server) = answer_once_with("200 OK", r#"{"token":"t1","refresh_token":"r1"}"#);
+        let dir = tempfile::tempdir().unwrap();
+        let store = CredentialsFile::at(dir.path().join("staff.json"));
+        let first = StoredTokens {
+            token: "t0".into(),
+            refresh_token: "r0".into(),
+        };
+        store.lock().unwrap().save_login(&url, &first).unwrap();
+        let client = Client::new(Session::stored(url.clone(), first, store.clone()));
+        client.renew("t0").unwrap();
+        assert_eq!(client.session().bearer().unwrap(), "t1");
+        assert_eq!(store.read(&url).unwrap().refresh_token, "r1");
+        let head = server.join().unwrap();
+        assert_eq!(head[0], "POST /api/v1/auth/cli-refresh HTTP/1.1");
+    }
+
+    #[test]
+    fn a_refused_renewal_ends_the_session() {
+        let (url, server) = answer_once_with(
+            "401 Unauthorized",
+            r#"{"code":"TOKEN_INVALID","message":"Invalid or expired token"}"#,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let store = CredentialsFile::at(dir.path().join("staff.json"));
+        let first = StoredTokens {
+            token: "t0".into(),
+            refresh_token: "r0".into(),
+        };
+        store.lock().unwrap().save_login(&url, &first).unwrap();
+        let client = Client::new(Session::stored(url, first, store));
+        assert!(matches!(client.renew("t0"), Err(SessionError::Rejected)));
+        server.join().unwrap();
     }
 
     #[test]
