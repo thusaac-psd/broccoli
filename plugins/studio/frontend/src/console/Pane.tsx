@@ -1,3 +1,4 @@
+import { cn } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import type {
@@ -14,6 +15,8 @@ import { ShotFrame } from '../ShotFrame.tsx';
 import type { SlateSource } from '../slate/SlateScene.tsx';
 
 interface Props {
+  /** How the pane sits in its row. */
+  className?: string;
   label: ReactNode;
   /** `program` draws the on-air frame. */
   tone: 'preview' | 'program';
@@ -48,6 +51,7 @@ interface Props {
  * pane's width, over a checkerboard where the overlay is see-through.
  */
 export function Pane({
+  className,
   label,
   tone,
   shot,
@@ -84,7 +88,7 @@ export function Pane({
 
   return (
     <section
-      className="flex min-w-0 flex-col gap-1.5"
+      className={cn('flex min-w-0 flex-col gap-1.5', className)}
       aria-label={typeof label === 'string' ? label : undefined}
       data-pane={tone}
     >

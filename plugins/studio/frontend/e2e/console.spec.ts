@@ -700,10 +700,12 @@ test.describe('director console', () => {
       { id: 5, name: 'Lunch break', version: 1 },
     ];
     await open(page, { state });
-    // No separate slate scene: the cards are the slates, each drawn.
+    // No separate slate scene: the cards are the slates, each drawn, in
+    // their own tab beside the composer.
     await expect(
       page.locator('[role="radio"][data-scene="slate"]'),
     ).toHaveCount(0);
+    await page.getByTestId('open-slates').click();
     const cards = page.getByTestId('slate-cards');
     await expect(cards.locator('[data-slate="5"] .bc-slate')).toContainText(
       'Lunch break v1',
@@ -721,6 +723,10 @@ test.describe('director console', () => {
         scene: 'slate',
         params: { slate: 4, version: 3 },
       });
+    await expect(page.getByTestId('open-slates')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.getByTestId('take').click();
     await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
       'Opening v3',
@@ -748,7 +754,7 @@ test.describe('director console', () => {
     expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
   });
 
-  test('slate cards fill two rows, the one in preview among them, and the rest open behind a count', async ({
+  test('slate cards show a few rows, the one in preview among them, and the rest open behind a count', async ({
     page,
   }, info) => {
     const state = new FakeShow();
@@ -757,26 +763,53 @@ test.describe('director console', () => {
       name: `Slate ${i + 1}`,
       version: 1,
     }));
-    // The slate in preview sits past the first two rows.
+    // The slate in preview sits past the first rows.
     state.preview = { scene: 'slate', params: { slate: 18, version: 1 } };
     await open(page, { state });
+    await page.getByRole('tab', { name: 'Slates' }).click();
     const cards = page.getByTestId('slate-cards');
-    // Eight across: fourteen slates, the count, the editor's card.
-    await expect(cards.getByRole('radio')).toHaveCount(14);
+    // Two across, four rows: six slates, the count, the editor's card.
+    await expect(cards.getByRole('radio')).toHaveCount(6);
     await expect(cards.getByRole('radio', { name: 'Slate 18' })).toBeVisible();
-    await expect(cards.getByRole('radio', { name: 'Slate 14' })).toHaveCount(0);
+    await expect(cards.getByRole('radio', { name: 'Slate 6' })).toHaveCount(0);
     const more = cards.getByTestId('slate-cards-more');
-    await expect(more).toHaveText('6 more');
+    await expect(more).toHaveText('14 more');
     const rows = await cards.evaluate(
       (el) => getComputedStyle(el).gridTemplateRows.split(' ').length,
     );
-    expect(rows).toBe(2);
+    expect(rows).toBe(4);
     await page.screenshot({ path: info.outputPath('slate-cards.png') });
     await more.click();
     await expect(cards.getByRole('radio')).toHaveCount(20);
     await expect(more).toHaveText('Show fewer');
     await more.click();
-    await expect(cards.getByRole('radio')).toHaveCount(14);
+    await expect(cards.getByRole('radio')).toHaveCount(6);
+  });
+
+  test('on a laptop screen the standings keep their rows, and stay put as the scene changes', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const table = page.getByTestId('standings');
+    const visibleRows = () =>
+      table.locator('tbody tr').evaluateAll((rows) => {
+        const list = rows[0]!
+          .closest('.overflow-auto')!
+          .getBoundingClientRect();
+        return rows.filter((row) => {
+          const box = row.getBoundingClientRect();
+          return box.top >= list.top && box.bottom <= list.bottom;
+        }).length;
+      });
+    await expect.poll(visibleRows).toBeGreaterThanOrEqual(12);
+    const top = async () => (await table.boundingBox())!.y;
+    const before = await top();
+    // Each scene has its own fields; none of them moves the standings.
+    for (const scene of ['split', 'lower-third', 'first-solve', 'team']) {
+      await page.locator(`[role="radio"][data-scene="${scene}"]`).click();
+      expect(await top()).toBe(before);
+    }
   });
 
   test('a lower third and a notice saved once are picked with a click', async ({

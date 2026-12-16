@@ -65,7 +65,12 @@ import {
   useStudioApi,
 } from './api.ts';
 import { AutoBanner, AutoSwitch } from './AutoCut.tsx';
-import { Composer, CONSOLE_SCENES, WITH_NOTICE } from './Composer.tsx';
+import {
+  Composer,
+  CONSOLE_SCENES,
+  SlateCards,
+  WITH_NOTICE,
+} from './Composer.tsx';
 import { useConsoleKey } from './console-key.ts';
 import { Choice, FeedWall } from './FeedWall.tsx';
 import { consoleKeyLabel } from './key-label.ts';
@@ -96,6 +101,9 @@ const complete = (shot: Shot): boolean =>
 const SLATES_POLL_MS = 5_000;
 /** How long typing waits before the shot goes to preview. */
 const PREVIEW_DEBOUNCE_MS = 250;
+/** A monitor's share of the row, never taller than a third of the window,
+    so the picker below keeps its height. */
+const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
 
 /**
  * The director console: preview and program side by side, the next shot
@@ -653,6 +661,7 @@ function Desk({
   const onAirTeam = teamOf(show?.program ?? null);
   const hasFeeds = Boolean(feed.feeds.data?.relay_url);
   const [lower, setLower] = useLower(contestId);
+  const [tab, setTab] = useState('moments');
   const wallShown = hasFeeds && lower === 'wall';
   const suggestedTeams = useMemo(
     () =>
@@ -737,103 +746,110 @@ function Desk({
           onUndo={undo}
           onKeep={(paused) => void send({ kind: 'auto-pause', paused })}
         />
-        <div className="grid shrink-0 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_18rem]">
-          <Pane
-            label={t('studio.console.preview')}
-            tone="preview"
-            shot={previewShown}
-            contest={contest}
-            board={feed.board.data}
-            runs={feed.runs.data}
-            ceremony={feed.ceremony.data}
-            pictures={feed.pictures}
-            teamRuns={feed.teamRuns}
-            feeds={feed.feeds.data}
-            screens={screens}
-            feedToken={feed.feedToken}
-            slates={feed.slates}
-            now={now}
-            pinnedRun={show?.pinned_run ?? null}
-            flags={
-              overridden ? (
-                <span
-                  className="text-xs text-amber-700 dark:text-amber-400"
-                  data-testid="preview-overridden"
-                >
-                  {t('studio.console.overridden')}
-                </span>
-              ) : previewPending ? (
-                <span className="text-xs text-muted-foreground">
-                  {t('studio.console.sending')}
-                </span>
-              ) : previewLatest ? (
-                <span
-                  className="text-xs text-amber-700 dark:text-amber-400"
-                  data-testid="preview-latest-save"
-                >
-                  {t('studio.console.slateLatest')}
-                </span>
-              ) : onProgram ? (
-                <span
-                  className="text-xs text-muted-foreground"
-                  data-testid="preview-on-program"
-                >
-                  {t('studio.console.onProgram')}
-                </span>
-              ) : null
-            }
-          />
-          <Pane
-            label={t('studio.console.program')}
-            tone="program"
-            chatSince={show?.on_air_at_ms ?? null}
-            shot={program}
-            contest={contest}
-            board={onAir.board}
-            runs={onAir.runs}
-            ceremony={onAir.ceremony}
-            pictures={feed.pictures}
-            teamRuns={feed.teamRuns}
-            feeds={feed.feeds.data}
-            screens={screens}
-            feedToken={feed.feedToken}
-            slates={feed.slates}
-            now={now}
-            held={held}
-            pinnedRun={show?.pinned_run ?? null}
-            flags={
-              <>
-                {laterSave ? (
-                  <>
-                    <span
-                      className="text-xs text-amber-700 dark:text-amber-400"
-                      data-testid="slate-not-on-air"
-                    >
-                      {t('studio.console.slateChanged')}
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="h-6 px-2 text-xs"
-                      onClick={() =>
-                        void send({ kind: 'update-slate', slate: laterSave.id })
-                      }
-                      data-testid="slate-update-on-air"
-                    >
-                      {t('studio.console.slateUpdate')}
-                    </Button>
-                  </>
-                ) : null}
-                {held ? (
-                  <span className="text-xs text-amber-700 dark:text-amber-400">
-                    {t('studio.console.held')}
+        <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[minmax(0,1fr)_26rem] lg:grid-rows-[auto_minmax(0,1fr)]">
+          <div className="flex min-w-0 gap-3 max-sm:flex-col">
+            <Pane
+              className={MONITOR}
+              label={t('studio.console.preview')}
+              tone="preview"
+              shot={previewShown}
+              contest={contest}
+              board={feed.board.data}
+              runs={feed.runs.data}
+              ceremony={feed.ceremony.data}
+              pictures={feed.pictures}
+              teamRuns={feed.teamRuns}
+              feeds={feed.feeds.data}
+              screens={screens}
+              feedToken={feed.feedToken}
+              slates={feed.slates}
+              now={now}
+              pinnedRun={show?.pinned_run ?? null}
+              flags={
+                overridden ? (
+                  <span
+                    className="text-xs text-amber-700 dark:text-amber-400"
+                    data-testid="preview-overridden"
+                  >
+                    {t('studio.console.overridden')}
                   </span>
-                ) : null}
-              </>
-            }
-          />
-          <div className="flex min-w-0 flex-col gap-2 lg:pt-[26px]">
+                ) : previewPending ? (
+                  <span className="text-xs text-muted-foreground">
+                    {t('studio.console.sending')}
+                  </span>
+                ) : previewLatest ? (
+                  <span
+                    className="text-xs text-amber-700 dark:text-amber-400"
+                    data-testid="preview-latest-save"
+                  >
+                    {t('studio.console.slateLatest')}
+                  </span>
+                ) : onProgram ? (
+                  <span
+                    className="text-xs text-muted-foreground"
+                    data-testid="preview-on-program"
+                  >
+                    {t('studio.console.onProgram')}
+                  </span>
+                ) : null
+              }
+            />
+            <Pane
+              className={MONITOR}
+              label={t('studio.console.program')}
+              tone="program"
+              chatSince={show?.on_air_at_ms ?? null}
+              shot={program}
+              contest={contest}
+              board={onAir.board}
+              runs={onAir.runs}
+              ceremony={onAir.ceremony}
+              pictures={feed.pictures}
+              teamRuns={feed.teamRuns}
+              feeds={feed.feeds.data}
+              screens={screens}
+              feedToken={feed.feedToken}
+              slates={feed.slates}
+              now={now}
+              held={held}
+              pinnedRun={show?.pinned_run ?? null}
+              flags={
+                <>
+                  {laterSave ? (
+                    <>
+                      <span
+                        className="text-xs text-amber-700 dark:text-amber-400"
+                        data-testid="slate-not-on-air"
+                      >
+                        {t('studio.console.slateChanged')}
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-6 px-2 text-xs"
+                        onClick={() =>
+                          void send({
+                            kind: 'update-slate',
+                            slate: laterSave.id,
+                          })
+                        }
+                        data-testid="slate-update-on-air"
+                      >
+                        {t('studio.console.slateUpdate')}
+                      </Button>
+                    </>
+                  ) : null}
+                  {held ? (
+                    <span className="text-xs text-amber-700 dark:text-amber-400">
+                      {t('studio.console.held')}
+                    </span>
+                  ) : null}
+                </>
+              }
+            />
+          </div>
+          <div className="flex min-h-0 min-w-0 flex-col gap-2 lg:row-span-2 lg:overflow-y-auto">
             <Button
               type="button"
               className={
@@ -895,121 +911,149 @@ function Desk({
                 team={inPreview}
               />
             ) : null}
-          </div>
-        </div>
-
-        {draft ? (
-          <section className="shrink-0" aria-label={t('studio.console.next')}>
-            <Composer
-              scenes={scenes}
-              draft={draft}
-              onChange={setDraft}
-              board={feed.board.data}
-              presets={presets}
-              onSavePresets={savePresets}
-              hasFeeds={hasFeeds}
-              slates={slateList}
-              slatesHref={`/contests/${contestId}/studio/slates`}
-              slateSource={feed.slates}
-              slateData={slateData}
-            />
-          </section>
-        ) : null}
-
-        <div className="grid min-h-0 flex-1 gap-3 max-lg:grid-rows-[28rem_auto] lg:grid-cols-[minmax(0,1fr)_24rem]">
-          {wallShown ? (
-            <FeedWall
-              contestId={contestId}
-              board={feed.board.data}
-              relayUrl={feed.feeds.data?.relay_url ?? null}
-              feedToken={feed.feedToken}
-              pictures={feed.pictures}
-              inPreview={inPreview}
-              onAir={onAirTeam}
-              suggested={suggestedTeams}
-              reasons={reasons}
-              heldBack={feed.board.data?.held_back ?? false}
-              screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
-              onTeam={standingsPicks.onTeam}
-              onTake={take}
-              filterRef={searchRef}
-              heading={lowerSwitch}
-            />
-          ) : (
-            <Standings
-              board={feed.board.data}
-              inPreview={inPreview}
-              onAir={onAirTeam}
-              filterRef={searchRef}
-              boardView={boardView}
-              heading={lowerSwitch}
-              {...standingsPicks}
-            />
-          )}
-          <Tabs defaultValue="moments" className="flex min-h-0 flex-col">
-            <TabsList className="self-start">
-              <TabsTrigger value="moments">
-                {t('studio.moments.title')}
-              </TabsTrigger>
-              <TabsTrigger value="runs">
-                {t('studio.console.runs.title')}
-              </TabsTrigger>
-              <TabsTrigger value="sources">
-                {t('studio.console.sources.title')}
-              </TabsTrigger>
-              <TabsTrigger value="log">
-                {t('studio.console.log.title')}
-              </TabsTrigger>
-              {danmaku ? (
-                <TabsTrigger value="danmaku">
-                  {t('studio.danmaku.title')}
+            {draft ? (
+              <section
+                className="shrink-0"
+                aria-label={t('studio.console.next')}
+              >
+                <Composer
+                  scenes={scenes}
+                  draft={draft}
+                  onChange={setDraft}
+                  board={feed.board.data}
+                  presets={presets}
+                  onSavePresets={savePresets}
+                  hasFeeds={hasFeeds}
+                  onOpenSlates={() => setTab('slates')}
+                />
+              </section>
+            ) : null}
+            <Tabs
+              value={tab}
+              onValueChange={setTab}
+              className="flex min-h-64 flex-1 flex-col"
+            >
+              <TabsList className="self-start">
+                <TabsTrigger value="moments">
+                  {t('studio.moments.title')}
                 </TabsTrigger>
-              ) : null}
-            </TabsList>
-            <TabsContent value="moments" className="min-h-0 overflow-y-auto">
-              <MomentList
-                moments={suggested}
-                label={t('studio.moments.title')}
-                pickLabel={(what) => t('studio.moments.toPreview', { what })}
-                onPick={(moment) => setDraft(moment.shot)}
-                stale={boardStale}
-                topKey={t('studio.console.keys.moment')}
-                shotName={(moment) =>
-                  t(`studio.console.scenes.${moment.shot.scene}`)
-                }
-              />
-            </TabsContent>
-            <TabsContent value="runs" className="flex min-h-0 flex-col">
-              <RunsFeed
-                runs={feed.runs.data}
-                pinned={show?.pinned_run ?? null}
-                onPin={(run) => void send({ kind: 'pin', run })}
-                onTeam={(run) => pick('team', { team: run.user_id })}
-                onFirstSolve={(run) =>
-                  pick('first-solve', { problem: run.label })
-                }
-              />
-            </TabsContent>
-            <TabsContent value="sources" className="min-h-0 overflow-y-auto">
-              <QueryView query={sourcesQuery}>
-                {() => <Sources sources={ranked} />}
-              </QueryView>
-            </TabsContent>
-            <TabsContent value="log" className="min-h-0 overflow-y-auto">
-              <ShowLog contestId={contestId} version={show?.version ?? 0} />
-            </TabsContent>
-            {danmaku ? (
-              <TabsContent value="danmaku" className="flex min-h-0 flex-col">
-                <DanmakuPanel
-                  danmaku={danmaku}
-                  onAir={chatOf(show?.program.params)}
-                  inPreview={chatOf(show?.preview.params)?.msgId ?? null}
-                  onPick={(msgId) => void send({ kind: 'chat-preview', msgId })}
-                  onOff={() => void send({ kind: 'chat-off' })}
+                <TabsTrigger value="runs">
+                  {t('studio.console.runs.title')}
+                </TabsTrigger>
+                {scenes.includes('slate') ? (
+                  <TabsTrigger value="slates">
+                    {t('studio.slates.title')}
+                  </TabsTrigger>
+                ) : null}
+                <TabsTrigger value="sources">
+                  {t('studio.console.sources.title')}
+                </TabsTrigger>
+                <TabsTrigger value="log">
+                  {t('studio.console.log.title')}
+                </TabsTrigger>
+                {danmaku ? (
+                  <TabsTrigger value="danmaku">
+                    {t('studio.danmaku.title')}
+                  </TabsTrigger>
+                ) : null}
+              </TabsList>
+              <TabsContent value="moments" className="min-h-0 overflow-y-auto">
+                <MomentList
+                  moments={suggested}
+                  label={t('studio.moments.title')}
+                  pickLabel={(what) => t('studio.moments.toPreview', { what })}
+                  onPick={(moment) => setDraft(moment.shot)}
+                  stale={boardStale}
+                  topKey={t('studio.console.keys.moment')}
+                  shotName={(moment) =>
+                    t(`studio.console.scenes.${moment.shot.scene}`)
+                  }
                 />
               </TabsContent>
-            ) : null}
-          </Tabs>
+              <TabsContent value="runs" className="flex min-h-0 flex-col">
+                <RunsFeed
+                  runs={feed.runs.data}
+                  pinned={show?.pinned_run ?? null}
+                  onPin={(run) => void send({ kind: 'pin', run })}
+                  onTeam={(run) => pick('team', { team: run.user_id })}
+                  onFirstSolve={(run) =>
+                    pick('first-solve', { problem: run.label })
+                  }
+                />
+              </TabsContent>
+              {scenes.includes('slate') ? (
+                <TabsContent value="slates" className="min-h-0 overflow-y-auto">
+                  <SlateCards
+                    chosen={
+                      draft?.scene === 'slate' &&
+                      typeof draft.params.slate === 'number'
+                        ? draft.params.slate
+                        : null
+                    }
+                    onChoose={(slate) =>
+                      setDraft({ scene: 'slate', params: { slate } })
+                    }
+                    slates={slateList}
+                    href={`/contests/${contestId}/studio/slates`}
+                    source={feed.slates}
+                    data={slateData}
+                  />
+                </TabsContent>
+              ) : null}
+              <TabsContent value="sources" className="min-h-0 overflow-y-auto">
+                <QueryView query={sourcesQuery}>
+                  {() => <Sources sources={ranked} />}
+                </QueryView>
+              </TabsContent>
+              <TabsContent value="log" className="min-h-0 overflow-y-auto">
+                <ShowLog contestId={contestId} version={show?.version ?? 0} />
+              </TabsContent>
+              {danmaku ? (
+                <TabsContent value="danmaku" className="flex min-h-0 flex-col">
+                  <DanmakuPanel
+                    danmaku={danmaku}
+                    onAir={chatOf(show?.program.params)}
+                    inPreview={chatOf(show?.preview.params)?.msgId ?? null}
+                    onPick={(msgId) =>
+                      void send({ kind: 'chat-preview', msgId })
+                    }
+                    onOff={() => void send({ kind: 'chat-off' })}
+                  />
+                </TabsContent>
+              ) : null}
+            </Tabs>
+          </div>
+          <div className="grid min-h-0 max-lg:h-[28rem]">
+            {wallShown ? (
+              <FeedWall
+                contestId={contestId}
+                board={feed.board.data}
+                relayUrl={feed.feeds.data?.relay_url ?? null}
+                feedToken={feed.feedToken}
+                pictures={feed.pictures}
+                inPreview={inPreview}
+                onAir={onAirTeam}
+                suggested={suggestedTeams}
+                reasons={reasons}
+                heldBack={feed.board.data?.held_back ?? false}
+                screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
+                onTeam={standingsPicks.onTeam}
+                onTake={take}
+                filterRef={searchRef}
+                heading={lowerSwitch}
+              />
+            ) : (
+              <Standings
+                board={feed.board.data}
+                inPreview={inPreview}
+                onAir={onAirTeam}
+                filterRef={searchRef}
+                boardView={boardView}
+                heading={lowerSwitch}
+                {...standingsPicks}
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>
