@@ -778,8 +778,9 @@ pub(crate) fn handle_board(
         return Ok(PluginHttpResponse::per_viewer());
     };
     let columns = board.problems.len();
-    // A problem is titled once the contest has started.
-    let started = req.contest()?.phase.stage() != "before";
+    // Titled for a reader who may read the problem list
+    // (`board_feed::names_problems`).
+    let named = broccoli_server_sdk::board_feed::names_problems(req.contest()?, req.is_staff());
     let rows = if board.full {
         let mut teams = load_team_profiles(host, req.contest()?.id)?;
         board
@@ -825,7 +826,7 @@ pub(crate) fn handle_board(
             .map(|p| BoardProblem {
                 id: p.problem_id,
                 label: p.label.clone(),
-                name: started.then(|| p.title.clone()),
+                name: named.then(|| p.title.clone()),
                 // A problem with no scored tests has no ceiling to draw.
                 max_score: board
                     .max_scores

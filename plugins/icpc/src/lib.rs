@@ -1557,11 +1557,11 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
             held_back: false,
             holds_from_seconds: None,
             full: false,
-            problems: board_columns(&hidden.problems, hidden.phase),
+            problems: board_columns(&hidden.problems, named(req)?),
             rows: Vec::new(),
             penalty: None,
         },
-        Standings::Board(board) => board_feed_of(&board),
+        Standings::Board(board) => board_feed_of(&board, named(req)?),
     };
     Ok(PluginHttpResponse {
         status: 200,
@@ -1570,19 +1570,29 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
     })
 }
 
+/// Whether this reader's board names its problems
+/// (`board_feed::names_problems`).
+#[cfg(target_arch = "wasm32")]
+fn named(req: &PluginHttpRequest) -> Result<bool, ApiError> {
+    Ok(broccoli_server_sdk::board_feed::names_problems(
+        req.contest()?,
+        req.is_staff(),
+    ))
+}
+
 /// A contest's problems as the contest-neutral feeds name their columns,
-/// titled once the contest has started (`phase`).
+/// titled when `named`.
 #[cfg(target_arch = "wasm32")]
 fn board_columns(
     problems: &[contest::ContestProblem],
-    phase: &str,
+    named: bool,
 ) -> Vec<broccoli_server_sdk::board_feed::BoardProblem> {
     problems
         .iter()
         .map(|p| broccoli_server_sdk::board_feed::BoardProblem {
             id: p.problem_id,
             label: p.label.clone(),
-            name: (phase != "before").then(|| p.title.clone()),
+            name: named.then(|| p.title.clone()),
             max_score: None,
         })
         .collect()
@@ -1590,13 +1600,13 @@ fn board_columns(
 
 /// A board one viewer reads, in the contest-neutral shape.
 #[cfg(target_arch = "wasm32")]
-fn board_feed_of(board: &Board) -> broccoli_server_sdk::board_feed::BoardFeed {
+fn board_feed_of(board: &Board, named: bool) -> broccoli_server_sdk::board_feed::BoardFeed {
     use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow};
     BoardFeed {
         held_back: board.frozen,
         holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
         full: board.full_board,
-        problems: board_columns(&board.problems, board.phase),
+        problems: board_columns(&board.problems, named),
         rows: board
             .entries
             .iter()
@@ -2016,12 +2026,12 @@ fn handle_ceremony(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             return feed_response(&CeremonyFeed {
                 started: false,
                 ended: false,
-                problems: board_columns(&hidden.problems, hidden.phase),
+                problems: board_columns(&hidden.problems, named(req)?),
                 rows: Vec::new(),
                 focus: None,
             });
         }
-        Standings::Board(board) => board_feed_of(&board),
+        Standings::Board(board) => board_feed_of(&board, named(req)?),
     };
     if !board.full {
         return feed_response(&CeremonyFeed {
