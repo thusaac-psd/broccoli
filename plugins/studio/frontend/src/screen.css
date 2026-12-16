@@ -1625,6 +1625,116 @@
   color: var(--bc-paper-2);
 }
 
+/* The alignment grid: a flat ground, a line every 60 px, brighter every
+   240 px, a one pixel edge, and squares of one pixel stripes. */
+.bc-screen .bc-pattern-grid {
+  position: absolute;
+  font-size: 28px;
+  fill: #bdb6d3;
+}
+.bc-screen .bc-pattern-grid .lines line {
+  stroke: #2a2342;
+  stroke-width: 1;
+}
+.bc-screen .bc-pattern-grid .lines line[data-major='true'] {
+  stroke: #4d4766;
+}
+.bc-screen .bc-pattern-grid .edge {
+  stroke: #ffffff;
+  stroke-width: 1;
+}
+.bc-screen .bc-pattern-grid .note {
+  font-size: var(--bc-size-s);
+}
+/* The clock sync and the motion check: large figures, a row of flat
+   cells lighting one at a time, and a note. */
+.bc-screen .bc-pattern-sync,
+.bc-screen .bc-pattern-motion {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--bc-6);
+  width: 100%;
+  height: 100%;
+}
+.bc-screen .bc-pattern-sync .time {
+  display: flex;
+  align-items: center;
+  gap: var(--bc-6);
+}
+.bc-screen .bc-pattern-sync .time b,
+.bc-screen .bc-pattern-motion .figures b {
+  font-size: 160px;
+  line-height: 1;
+  font-weight: var(--bc-weight-strong);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-pattern-sync .beat {
+  width: 120px;
+  height: 120px;
+  border-radius: 8px;
+  background: #2a2342;
+}
+.bc-screen .bc-pattern-sync .beat[data-on='true'] {
+  background: #ffffff;
+}
+.bc-screen .bc-pattern-sync .cells,
+.bc-screen .bc-pattern-motion .cells {
+  display: flex;
+  gap: 8px;
+}
+.bc-screen .bc-pattern-sync .cells i {
+  display: flex;
+  flex: 1;
+  height: 96px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: #2a2342;
+  font-size: 36px;
+  font-style: normal;
+  color: #bdb6d3;
+}
+.bc-screen .bc-pattern-motion .cells i {
+  flex: 1;
+  height: 64px;
+  border-radius: 4px;
+  background: #2a2342;
+}
+.bc-screen .bc-pattern-sync .cells i[data-lit='true'],
+.bc-screen .bc-pattern-motion .cells i[data-lit='true'] {
+  background: #25a893;
+  color: #120b26;
+}
+.bc-screen .bc-pattern-sync .note {
+  margin: 0;
+  font-size: var(--bc-size-s);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-pattern-motion .figures {
+  display: flex;
+  align-items: baseline;
+  gap: var(--bc-6);
+}
+.bc-screen .bc-pattern-motion .figures span {
+  font-size: var(--bc-size-s);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-pattern-motion .track {
+  position: relative;
+  height: 160px;
+  border-radius: 8px;
+  background: #2a2342;
+}
+.bc-screen .bc-pattern-motion .track i {
+  position: absolute;
+  top: 0;
+  width: 48px;
+  height: 100%;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
 /* The brand kit's sponsor logos: each fitted whole in an equal cell. A
    logo that would vanish on the frame sits on a plate of the other tone. */
 .bc-screen .bc-slate-sponsors {

@@ -36,8 +36,16 @@ export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
 /** How long a rotating sponsors block shows each logo, in seconds. */
 export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
-/** The test patterns: colour bars, the safe areas, and the audio check. */
-export const PATTERNS = ['bars', 'safe', 'tone'] as const;
+/** The test patterns: colour bars, the safe areas, the audio check, the
+    alignment grid, the clock sync and the motion check. */
+export const PATTERNS = [
+  'bars',
+  'safe',
+  'tone',
+  'grid',
+  'sync',
+  'motion',
+] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
 /** The charts: solves over contest time, and each problem's teams. */
