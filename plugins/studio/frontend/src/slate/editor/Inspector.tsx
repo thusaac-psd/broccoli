@@ -22,9 +22,12 @@ import {
   type Align,
   type Block,
   CHARTS,
+  CLOCK_MODES,
+  CLOCK_STYLES,
   type Colour,
   type Fit,
   PATTERNS,
+  RING_MINUTES,
   type Role,
   type Slate,
   SPONSOR_LAYOUTS,
@@ -199,17 +202,50 @@ export function Inspector({
         </Field>
       ) : null}
       {block.kind === 'clock' ? (
-        <SelectField
-          label={t('studio.slates.editor.clockMode')}
-          value={block.props.mode}
-          options={(['to_start', 'to_end', 'contest', 'local'] as const).map(
-            (value) => ({
+        <>
+          <SelectField
+            label={t('studio.slates.editor.clockMode')}
+            value={block.props.mode}
+            options={CLOCK_MODES.map((value) => ({
               value,
               label: t(`studio.slates.editor.clock.${value}`),
-            }),
-          )}
-          onChange={(mode) => onProps({ mode })}
-        />
+            }))}
+            onChange={(mode) => onProps({ mode })}
+          />
+          <SelectField
+            label={t('studio.slates.editor.clockStyle')}
+            value={block.props.style ?? 'digits'}
+            options={CLOCK_STYLES.filter(
+              // The time of day runs to no end, so it has no ring.
+              (value) => value !== 'ring' || block.props.mode !== 'local',
+            ).map((value) => ({
+              value,
+              label: t(`studio.slates.editor.clockStyles.${value}`),
+            }))}
+            onChange={(style) => onProps({ style })}
+          />
+          {block.props.style === 'ring' && block.props.mode === 'to_start' ? (
+            <Field label={t('studio.slates.editor.ringSpan')}>
+              {(id) => (
+                <NumberInput
+                  id={id}
+                  value={block.props.span ?? RING_MINUTES.start}
+                  integer
+                  min={RING_MINUTES.min}
+                  max={RING_MINUTES.max}
+                  unit={t('studio.slates.editor.minutesUnit')}
+                  onChange={(span) => span !== undefined && onProps({ span })}
+                />
+              )}
+            </Field>
+          ) : null}
+          {block.props.style === 'ring' &&
+          (block.props.mode === 'to_end' || block.props.mode === 'contest') ? (
+            <p className="text-muted-foreground text-xs">
+              {t('studio.slates.editor.ringNote')}
+            </p>
+          ) : null}
+        </>
       ) : null}
       {block.kind === 'stats' ? (
         <Field label={t('studio.slates.editor.statsItems')}>

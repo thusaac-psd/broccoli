@@ -173,6 +173,21 @@ enum ClockMode {
     Local,
 }
 
+/// How a clock block draws its time.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClockStyle {
+    /// One line of digits.
+    Digits,
+    /// Hours, minutes and seconds apart, each named beneath.
+    Units,
+    /// Digits inside a ring that empties as the time runs out.
+    Ring,
+}
+
+/// The minutes a ring counting down to the start empties over.
+const RING_MINUTES: std::ops::RangeInclusive<u64> = 1..=240;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Stat {
@@ -275,9 +290,25 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             Ok(())
         }
         "clock" => {
-            only(&with_type(&["mode"]))?;
+            only(&with_type(&["mode", "style", "span"]))?;
             let mode = props.get("mode").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<ClockMode>(mode).map_err(|e| format!("mode: {e}"))?;
+            if let Some(style) = props.get("style") {
+                serde_json::from_value::<ClockStyle>(style.clone())
+                    .map_err(|e| format!("style: {e}"))?;
+            }
+            if let Some(span) = props.get("span") {
+                match span.as_u64() {
+                    Some(m) if RING_MINUTES.contains(&m) => {}
+                    _ => {
+                        return Err(format!(
+                            "span: a whole number of minutes from {} to {}",
+                            RING_MINUTES.start(),
+                            RING_MINUTES.end()
+                        ));
+                    }
+                }
+            }
             typed(&value)
         }
         "title" => {
@@ -609,6 +640,32 @@ mod tests {
         assert!(slate(turn(json!(5))).is_ok());
         assert!(slate(turn(json!(1))).unwrap_err().contains("seconds"));
         assert!(slate(turn(json!(2.5))).unwrap_err().contains("seconds"));
+        let clock = |extra: Value| {
+            let mut props = json!({ "mode": "to_start", "role": "display", "align": "center",
+                                    "weight": "bold", "colour": "paper" });
+            props
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!([{ "id": "a", "kind": "clock", "x": 0, "y": 0, "w": 10, "h": 10, "props": props }])
+        };
+        assert!(slate(clock(json!({ "style": "ring", "span": 15 }))).is_ok());
+        assert!(slate(clock(json!({ "style": "units" }))).is_ok());
+        assert!(
+            slate(clock(json!({ "style": "flip" })))
+                .unwrap_err()
+                .contains("style")
+        );
+        assert!(
+            slate(clock(json!({ "span": 0 })))
+                .unwrap_err()
+                .contains("span")
+        );
+        assert!(
+            slate(clock(json!({ "span": 241 })))
+                .unwrap_err()
+                .contains("span")
+        );
         let pie = json!([{ "id": "a", "kind": "chart", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "chart": "pie" } }]);
         assert!(slate(pie).unwrap_err().contains("chart"));

@@ -36,6 +36,17 @@ export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
 /** How long a rotating sponsors block shows each logo, in seconds. */
 export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
+/** What a clock block counts. */
+export const CLOCK_MODES = ['to_start', 'to_end', 'contest', 'local'] as const;
+export type ClockMode = (typeof CLOCK_MODES)[number];
+
+/** How a clock block draws its time: one line of digits, hours, minutes
+    and seconds apart with their names beneath, or digits in a ring that
+    empties as the time runs out. */
+export const CLOCK_STYLES = ['digits', 'units', 'ring'] as const;
+export type ClockStyle = (typeof CLOCK_STYLES)[number];
+export const RING_MINUTES = { min: 1, max: 240, start: 15 } as const;
+
 /** The test patterns: colour bars, the safe areas, and the audio check. */
 export const PATTERNS = ['bars', 'safe', 'tone'] as const;
 export type Pattern = (typeof PATTERNS)[number];
@@ -52,7 +63,12 @@ export type BlockContent =
     }
   | {
       kind: 'clock';
-      props: TypeSet & { mode: 'contest' | 'to_start' | 'to_end' | 'local' };
+      props: TypeSet & {
+        mode: ClockMode;
+        style?: ClockStyle;
+        /** The minutes a ring counting down to the start empties over. */
+        span?: number;
+      };
     }
   | { kind: 'title'; props: TypeSet }
   | {
