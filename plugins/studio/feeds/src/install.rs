@@ -78,6 +78,81 @@ fn systemctl(args: &[&str]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The service of contest `contest`'s CLICS bridge.
+pub fn clics_service(contest: i32) -> String {
+    format!("broccoli-clics-c{contest}")
+}
+
+/// Contest `contest`'s CLICS bridge's broadcast key file.
+pub fn clics_key_file(contest: i32) -> PathBuf {
+    Path::new(KEY_DIR).join(format!("clics-c{contest}.key"))
+}
+
+/// Where contest `contest`'s CLICS bridge keeps its accounts and logs.
+pub fn clics_dir(contest: i32) -> PathBuf {
+    Path::new(STATE_DIR).join(format!("clics-c{contest}"))
+}
+
+/// The systemd unit that runs `exe clics run` for `contest` against
+/// `server`, listening on `bind`.
+pub fn clics_unit(exe: &Path, server: &str, contest: i32, bind: &str) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Broccoli CLICS bridge for contest {contest}\n\
+         Wants=network-online.target\n\
+         After=network-online.target\n\
+         \n\
+         [Service]\n\
+         ExecStart={exe} clics run --server {server} --contest {contest} \
+         --key-file {key} --dir {dir} --bind {bind}\n\
+         Restart=always\n\
+         RestartSec=2\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        exe = exe.display(),
+        key = clics_key_file(contest).display(),
+        dir = clics_dir(contest).display(),
+    )
+}
+
+/// Installs and starts contest `contest`'s CLICS bridge as a service,
+/// reading with `key`.
+pub fn install_clics(
+    exe: &Path,
+    server: &str,
+    contest: i32,
+    key: &str,
+    bind: &str,
+) -> anyhow::Result<()> {
+    fs::create_dir_all(KEY_DIR)
+        .with_context(|| format!("creating {KEY_DIR}; run the install with sudo"))?;
+    write_key(&clics_key_file(contest), key)?;
+    let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", clics_service(contest)));
+    fs::write(&unit_file, clics_unit(exe, server, contest, bind))
+        .with_context(|| format!("writing {}", unit_file.display()))?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", &clics_service(contest)])?;
+    Ok(())
+}
+
+/// Stops contest `contest`'s CLICS bridge and removes its service and key.
+/// Its accounts and logs stay in [`clics_dir`], so installing it again
+/// keeps the tools' passwords and event tokens.
+pub fn uninstall_clics(contest: i32) -> anyhow::Result<()> {
+    let name = clics_service(contest);
+    // A service already gone is no error: the files go either way.
+    let _ = systemctl(&["disable", "--now", &name]);
+    for path in [
+        Path::new(UNIT_DIR).join(format!("{name}.service")),
+        clics_key_file(contest),
+    ] {
+        remove(&path)?;
+    }
+    systemctl(&["daemon-reload"])?;
+    Ok(())
+}
+
 /// Installs and starts contest `contest`'s relay as a service, with `key`.
 pub fn install(
     exe: &Path,
@@ -313,6 +388,24 @@ mod tests {
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("bk_"), "the key stays in its file");
         assert_eq!(service(7), "broccoli-feeds-c7");
+    }
+
+    #[test]
+    fn the_clics_unit_restarts_the_bridge_and_keeps_its_key_in_a_file() {
+        let unit = clics_unit(
+            Path::new("/opt/broccoli/tools/studio/broccoli-feeds"),
+            "http://10.0.0.2:3000",
+            7,
+            "127.0.0.1:8090",
+        );
+        assert!(unit.contains(
+            "ExecStart=/opt/broccoli/tools/studio/broccoli-feeds clics run \
+             --server http://10.0.0.2:3000 --contest 7 \
+             --key-file /etc/broccoli-feeds/clics-c7.key \
+             --dir /var/lib/broccoli-feeds/clics-c7 --bind 127.0.0.1:8090\n"
+        ));
+        assert!(unit.contains("Restart=always\n"));
+        assert_eq!(clics_service(7), "broccoli-clics-c7");
     }
 
     #[test]

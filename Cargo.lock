@@ -984,13 +984,21 @@ name = "broccoli-feeds"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "broccoli-cli-core",
+ "broccoli-server-sdk",
+ "chrono",
  "clap",
  "dialoguer",
+ "futures",
  "libc",
  "local-ip-address",
+ "rand 0.9.5",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tokio-util",
  "tracing",
@@ -6846,6 +6854,8 @@ name = "studio-e2e"
 version = "0.0.0"
 dependencies = [
  "broccoli-feeds",
+ "chrono",
+ "common",
  "plugin-e2e-support",
  "reqwest",
  "sea-orm",
