@@ -126,6 +126,9 @@ pub struct ArchiveResponse {
     /// The contests, in the order they were picked.
     pub contests: Vec<ArchiveContest>,
     pub requested_by: Option<ArchiveRequester>,
+    /// Whether the archive holds sign-in activity; downloading it then also
+    /// needs `contest:review_activity`.
+    pub includes_activity: bool,
     pub status: ArchiveStatus,
     pub progress: ArchiveProgress,
     /// The download's file name, once done.
@@ -154,6 +157,11 @@ pub struct CreateArchiveRequest {
     /// [`crate::handlers::archive::MAX_CONTESTS`].
     #[schema(example = json!([12, 13]))]
     pub contest_ids: Vec<i32>,
+    /// Also hold the contests' sign-in activity: every participant's account
+    /// events around the contest and each submission's address and session.
+    /// Needs `contest:review_activity`, as does downloading the archive.
+    #[serde(default)]
+    pub include_activity: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
