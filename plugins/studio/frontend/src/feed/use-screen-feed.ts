@@ -2,6 +2,7 @@ import { useApiBasePath, useApiFetch } from '@broccoli/web-sdk/api';
 import {
   contestChannel,
   LiveConnection,
+  type LiveReason,
   type LiveState,
 } from '@broccoli/web-sdk/live';
 import { sleep } from '@broccoli/web-sdk/utils';
@@ -29,7 +30,7 @@ import type {
 const KEY_HEADER = 'X-Broadcast-Key';
 
 /** How often each read runs while the live stream is down. */
-const POLL_MS = {
+export const POLL_MS = {
   show: 1_000,
   board: 2_000,
   runs: 2_000,
@@ -80,6 +81,8 @@ export interface ScreenFeed {
   /** The brand kit slates bind to, as the `kit` route answers it. */
   kit: Source<unknown>;
   live: LiveState;
+  /** Why the feed reads on its own pace while not live. */
+  liveReason: LiveReason | undefined;
   /** The board's team pictures, fetched with the key. */
   pictures: Pictures;
   /** One team's runs, read on demand (the team timeline). */
@@ -166,6 +169,7 @@ export function useScreenFeed(
     feeds: empty(),
     kit: empty(),
     live: 'polling',
+    liveReason: 'connecting',
   }));
   const contestType = feed.contest.data?.contest_type ?? null;
   const latest = useRef(feed);
@@ -390,7 +394,11 @@ export function useScreenFeed(
         : []),
       connection.subscribe(channel, 'contest', () => heard('contest')),
       connection.onState(() =>
-        setFeed((current) => ({ ...current, live: connection.getState() })),
+        setFeed((current) => ({
+          ...current,
+          live: connection.getState(),
+          liveReason: connection.getStatus(channel).reason,
+        })),
       ),
     ];
 
