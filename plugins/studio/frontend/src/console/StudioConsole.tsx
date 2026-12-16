@@ -47,6 +47,7 @@ import type {
 } from '../feed/types.ts';
 import {
   ceremonyOffered,
+  POLL_MS,
   screensOnAir,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
@@ -692,6 +693,8 @@ function Desk({
         clock={clock}
         heldBack={feed.board.data?.held_back ?? false}
         live={feed.live}
+        liveReason={feed.liveReason}
+        pollMs={POLL_MS.show}
         counts={counts}
         held={held}
         screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}

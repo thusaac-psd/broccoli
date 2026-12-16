@@ -1,0 +1,121 @@
+---
+title: Broadcast day checklist
+sidebar_label: Day checklist
+sidebar_position: 6
+---
+
+# Broadcast day checklist
+
+This page puts the broadcast pages in the order a contest needs them: what to do
+the day before, what to do on the day, and what to do when something fails. Each
+step links to the page that explains it. Leave out the parts your broadcast does
+not use, such as team feeds or danmaku.
+
+## The day before
+
+### Lab image
+
+- [ ] Contestant machines sign in to an **Xorg** session, not Wayland. The
+      capture agent cannot read a Wayland screen and reports
+      `sign in to an Xorg session` for each such machine.
+- [ ] The webcam on each machine is plugged in and not used by another program.
+
+### Team machines
+
+1. In **Broadcast setup**, open **Team machines** and choose **Make code**. The
+   code works for a limited time, shown beside it, and machines that enrolled
+   stay enrolled after it ends.
+2. Run the command from **Install on each machine** on every contestant machine.
+   It downloads the agent and ffmpeg from your server, so the machines need no
+   internet. For a scripted rollout, pass the code in `BROCCOLI_CAPTURE_CODE`
+   instead of typing it:
+
+   ```bash
+   curl -fsSL http://10.0.0.2:3000/assets/studio/capture-install.sh \
+     | sudo BROCCOLI_CAPTURE_CODE=<code> sh -s -- http://10.0.0.2:3000
+   ```
+
+3. Choose **Import seat map** and paste one `hostname,username` line per
+   machine, so each machine captures its own team.
+4. Once every machine shows up in the list, choose **Revoke** on the code. A
+   code left working during the contest lets anyone holding it enrol a machine.
+
+### Media relay
+
+1. Under **Broadcast keys**, choose **New relay key**, then run the install
+   command it shows on the relay machine. The relay starts at boot and restarts
+   by itself.
+2. Under **Team feeds**, set the **Media relay address**, or choose the address
+   the relay reports.
+3. Under **Recording**, turn recording on if you want it. The relay records from
+   half an hour before the start to half an hour after the end.
+
+### Broadcast machine
+
+- [ ] Make a key for OBS and import the scene collection. See
+      [Make a key for OBS](./setup.md#make-a-key-for-obs).
+- [ ] Look at the **Check card** scene on each OBS machine.
+- [ ] Make the MC tablet's key and scan it on the tablet. See
+      [Make a key for the MC tablet](./setup.md#make-a-key-for-the-mc-tablet).
+- [ ] Write desk notes for each problem.
+- [ ] If the stream goes to Bilibili with danmaku, set up the agent and its
+      token. See [Bilibili danmaku](./danmaku.md).
+- [ ] If the awards use the ICPC tools, install the CLICS bridge. See
+      [Serving ICPC tools](./icpc-tools.md).
+
+### Venue screens
+
+Open the screen address from **Venue screens** on each projector or TV, full
+screen. Each screen shows a code. Enter it under **Pair a screen**, give the
+screen a name and a group, and check that the name appears on that screen.
+
+## The tech check
+
+Run it with the teams at their machines, before the contest starts.
+
+- [ ] **Team machines** shows every machine as **Capturing**. Choose **Only
+      those needing attention** to list the rest, with what each one lacks.
+- [ ] The console's feed wall shows each team's screen and webcam.
+- [ ] **Team feeds** shows no warning that the relay checks no feed tokens. That
+      warning means the relay has not connected with its key yet.
+- [ ] **Preflight** in Broadcast setup shows no red checks.
+- [ ] Every venue screen shows **Live**.
+- [ ] A test take in the console reaches OBS and the venue screens.
+
+## On the day
+
+1. Thirty minutes before the start, check **Preflight** again and put the
+   starting-soon slate on air.
+2. Open the director console on the director's machine and the MC crib on the
+   tablet.
+3. Start the stream from OBS.
+4. During the contest, keep **Operations** open. The overlays and the broadcast
+   agents report there, and one that goes silent raises an issue.
+5. From the freeze, the overlays and team feeds hold back what the public board
+   holds back. Leave **Screens on air while results are hidden** off unless you
+   accept that a team's screen can show its own verdicts.
+6. For the awards, put the **Ceremony** scene on air and present the results the
+   way the contest's format offers, such as **Present results** for an ICPC
+   contest. The stream shows each result as it is revealed on stage.
+
+## When something fails
+
+| What you see                                        | What to do                                                                                                                                                                                                                  |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A team's machine is **Silent** or **Not capturing** | Open its details under **Team machines** for the reason. A Wayland desktop needs an Xorg sign-in; a machine without a webcam shows **Screen only** and **No webcam found**. The feed shows the team photo until it is back. |
+| Every feed shows team photos                        | Check the relay machine is up and that **Team feeds** has its address. The relay restarts by itself.                                                                                                                        |
+| **Recording stopped: disk full**                    | Free space on the relay or delete recordings. Live feeds keep running.                                                                                                                                                      |
+| The console header says "No live connection"        | The live stream failed, so the console reads the show every second instead. The overlays keep what they last read. Check the director machine's network.                                                                    |
+| The console header says "Live updates off"          | The server has live updates turned off, and the console reads the show every second. Nothing is wrong.                                                                                                                      |
+| An overlay in OBS is silent                         | See [Overlay health](./director-console.md#overlay-health). Refresh its browser source.                                                                                                                                     |
+| A venue screen shows **Server unreachable**         | It holds its last frame and reconnects by itself. Check that screen's network.                                                                                                                                              |
+| A venue screen shows **Lost its key**               | Forget it under **Venue screens** and pair it again.                                                                                                                                                                        |
+| The danmaku tab says the agent is silent            | Check the danmaku service on the streaming machine. The broadcast runs on without danmaku.                                                                                                                                  |
+| Bilibili refuses the 身份码                         | Ask the streamer for the current 身份码 and run `danmaku init` again.                                                                                                                                                       |
+| A key may have leaked                               | Revoke it in Broadcast setup and make a new one. Its overlays go blank within seconds.                                                                                                                                      |
+
+## After the contest
+
+- Revoke the broadcast keys you no longer need.
+- Turn danmaku off, which deletes the danmaku kept.
+- Recordings are deleted on the date shown under **Recording**.

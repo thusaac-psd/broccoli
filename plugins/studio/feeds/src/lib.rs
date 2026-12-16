@@ -17,6 +17,7 @@ pub mod devices;
 #[cfg(target_os = "linux")]
 pub mod install;
 pub mod operations;
+pub mod paths;
 pub mod recording;
 pub mod relay;
 pub mod shutdown;

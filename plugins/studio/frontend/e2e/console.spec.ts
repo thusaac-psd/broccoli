@@ -1517,10 +1517,14 @@ test.describe('feed wall', () => {
     await expect(page.getByTestId('screens-while-held-on')).toHaveText(
       'Screens allowed on air while results are hidden',
     );
-    // The mocked server offers no live stream: the console says its
-    // updates come late, not how it gets them.
-    await expect(page.getByTestId('updates-delayed')).toHaveText(
-      'Updates delayed, reconnecting',
+    // The mocked server has live updates off: the console says how often
+    // it reads, as a setting, not as a fault.
+    const line = page.getByTestId('live-line');
+    await expect(line).toHaveText('Live updates off, reading every 1 s');
+    await expect(line).toHaveAttribute('data-live-reason', 'off');
+    await expect(line).toHaveAttribute(
+      'title',
+      'An admin turned live updates off. The page reads on its own.',
     );
     await page
       .getByTestId('lower-switch')
@@ -1529,6 +1533,24 @@ test.describe('feed wall', () => {
     await expect(page.getByTestId('wall-held')).toHaveText(
       'Screens allowed on air while results are hidden',
     );
+  });
+
+  test('a live stream the server cannot keep reads as a fault, in amber', async ({
+    page,
+  }) => {
+    await open(page, {
+      before: (p) =>
+        p.route(/\/api\/v1\/contests\/1\/events$/, (route) =>
+          route.fulfill({
+            status: 500,
+            json: { code: 'INTERNAL', message: 'down' },
+          }),
+        ),
+    });
+    const line = page.getByTestId('live-line');
+    await expect(line).toHaveAttribute('data-live-reason', 'down');
+    await expect(line).toHaveText('No live connection, reading every 1 s');
+    await expect(line).toHaveClass(/text-amber-700/);
   });
 
   test('without a relay, the console shows only the standings', async ({
