@@ -76,6 +76,11 @@ class FakeSlates {
   /** Uploads are refused as too large. */
   refuseUploads = false;
   saves: { version: number; slate: unknown }[] = [];
+  /** Slates made, as the console sent them. */
+  created: {
+    name: string;
+    slate: { blocks: { kind: string; props: Record<string, unknown> }[] };
+  }[] = [];
   /** Someone else saves first: the next save is refused. */
   theirs = false;
   slate: {
@@ -191,9 +196,15 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
       ),
     ],
   });
-  await page.route(new RegExp(`${BASE}$`), (route) =>
-    route.fulfill({ json: { slates: [summary()], max: 100 } }),
-  );
+  await page.route(new RegExp(`${BASE}$`), (route, request) => {
+    if (request.method() === 'POST') {
+      state.created.push(
+        request.postDataJSON() as FakeSlates['created'][number],
+      );
+      return route.fulfill({ status: 201, json: state.slate });
+    }
+    return route.fulfill({ json: { slates: [summary()], max: 100 } });
+  });
   await page.route(new RegExp(`${BASE}/3(\\?.*)?$`), (route, request) => {
     if (request.method() === 'PUT') {
       const body = request.postDataJSON() as {
@@ -283,6 +294,30 @@ test.describe('slate editor', () => {
     await expect(page.getByTestId('slate-dirty')).toHaveCount(0);
     await page.keyboard.press('Control+y');
     await expect(field(page, 'X')).toHaveValue('1000');
+  });
+
+  test('a template becomes the contest’s own slate, in the user’s words', async ({
+    page,
+  }) => {
+    const state = await open(page);
+    await page.getByTestId('slate-menu').click();
+    await page.getByRole('menuitem', { name: 'New from a template' }).click();
+    const picker = page.getByTestId('slate-templates');
+    await expect(picker.locator('[data-template]')).toHaveCount(7);
+    // Each is drawn with the contest's own data.
+    await expect(
+      picker.locator('[data-template="starting-soon"] .bc-slate'),
+    ).toBeVisible();
+    await picker.getByRole('button', { name: 'Use Starting soon' }).click();
+    await expect(picker).toHaveCount(0);
+    await expect.poll(() => state.created.length).toBe(1);
+    const made = state.created[0];
+    expect(made.name).toBe('Starting soon');
+    const texts = made.slate.blocks
+      .filter((b) => b.kind === 'text')
+      .map((b) => b.props);
+    expect(texts.map((p) => p.text)).toEqual(['Starting soon']);
+    expect(texts.every((p) => !('textKey' in p))).toBe(true);
   });
 
   test('arrow keys nudge the selection and Escape cancels a drag', async ({

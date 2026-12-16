@@ -1,0 +1,81 @@
+{
+  "id": "thank-you",
+  "name": "thankYou",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "kit",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "headline",
+        "kind": "text",
+        "x": 160,
+        "y": 250,
+        "w": 1600,
+        "h": 260,
+        "props": {
+          "role": "display",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper",
+          "step": 1,
+          "textKey": "thankYou"
+        }
+      },
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 160,
+        "y": 540,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "role": "title",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper"
+        }
+      },
+      {
+        "id": "note",
+        "kind": "text",
+        "x": 160,
+        "y": 660,
+        "w": 1600,
+        "h": 60,
+        "props": {
+          "role": "body",
+          "align": "center",
+          "weight": "regular",
+          "colour": "muted",
+          "textKey": "seeYou"
+        }
+      },
+      {
+        "id": "sponsors",
+        "kind": "sponsors",
+        "x": 160,
+        "y": 930,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "layout": "strip"
+        }
+      },
+      {
+        "id": "logo",
+        "kind": "image",
+        "x": 1736,
+        "y": 48,
+        "w": 136,
+        "h": 136,
+        "props": {
+          "asset": "kit:logo",
+          "fit": "contain"
+        }
+      }
+    ]
+  }
+}

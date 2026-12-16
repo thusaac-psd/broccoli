@@ -44,6 +44,7 @@ test('a role steps up to two sizes up or down, within the scale', () => {
   assert.equal(roleSize('title'), 72);
   assert.equal(roleSize('title', 1), 144);
   assert.equal(roleSize('title', -1), 48);
-  assert.equal(roleSize('display', 1), SCALE[SCALE.length - 1]);
+  assert.equal(roleSize('display', 1), 216);
+  assert.equal(roleSize('display', 2), SCALE[SCALE.length - 1]);
   assert.equal(roleSize('small', -1), SCALE[0]);
 });
