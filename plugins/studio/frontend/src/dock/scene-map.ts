@@ -1,6 +1,7 @@
 // Which OBS scene goes with each scene the console takes: what the dock
 // switches OBS to, so OBS needs no hands during the show.
 
+import { SCENE_NAMES } from '../setup/obs.ts';
 import { type Scene, SCENES } from '../shot.ts';
 
 /**
@@ -24,6 +25,13 @@ export const SCENE_ROLE: Record<Scene, Role> = {
   hold: 'graphics',
   ceremony: 'graphics',
   slate: 'graphics',
+};
+
+/** The names the downloaded collection gives the scenes of each role,
+    with those of collections made before it named them in English. */
+export const COLLECTION_NAMES: Record<Role, readonly string[]> = {
+  graphics: [SCENE_NAMES.program, '节目'],
+  studio: [SCENE_NAMES.desk, 'Studio', '演播室'],
 };
 
 /** Each scene's OBS scene, or null to leave OBS as it is. */

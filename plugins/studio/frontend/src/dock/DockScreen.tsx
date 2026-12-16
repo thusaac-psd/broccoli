@@ -20,26 +20,20 @@ import { CONSOLE_SCENES } from '../console/Composer.tsx';
 import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import type { Issue } from '../issue-reports.ts';
+import { CANVAS } from '../setup/obs.ts';
 import type { Scene } from '../shot.ts';
 import { useIssueReports } from '../use-issue-reports.ts';
 import type { ObsLink } from './obs-socket.ts';
 import {
+  COLLECTION_NAMES,
   cutTo,
   defaultMap,
-  type Role,
   type SceneMap,
   usableMap,
 } from './scene-map.ts';
 import { DROPPING, streamShowing } from './stream-health.ts';
 import { useObs } from './use-obs.ts';
 import { useReloads } from './use-reloads.ts';
-
-/** The names the downloaded collection gives its scenes, in every
-    language it is made in, so the dock finds them wherever it runs. */
-const COLLECTION_NAMES: Record<Role, readonly string[]> = {
-  graphics: ['Program', '节目'],
-  studio: ['Studio', '演播室'],
-};
 
 /** What leaves a scene to the director in OBS. */
 const LEAVE = '__leave__';
@@ -160,6 +154,18 @@ export function DockScreen() {
   } else if (stream?.state === 'off' && seenLive) {
     standing.push({ condition: 'stream', summary: 'Stream stopped' });
   }
+  // The collection is laid out on a 1920x1080 canvas: on another, every
+  // scene comes out misplaced.
+  const canvas = obs.link === 'connected' ? obs.canvas : null;
+  const wrongCanvas =
+    canvas !== null &&
+    (canvas.width !== CANVAS.width || canvas.height !== CANVAS.height);
+  if (wrongCanvas) {
+    standing.push({
+      condition: 'canvas',
+      summary: `OBS canvas ${canvas.width}x${canvas.height}, not ${CANVAS.width}x${CANVAS.height}`,
+    });
+  }
   if (stream && stream.dropped >= DROPPING) {
     standing.push({
       condition: 'frames',
@@ -261,6 +267,18 @@ export function DockScreen() {
 
       {obs.link === 'connected' && (
         <>
+          {wrongCanvas && (
+            <p
+              className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-300"
+              role="alert"
+              data-testid="dock-canvas"
+            >
+              {t('studio.dock.canvas', {
+                width: canvas.width,
+                height: canvas.height,
+              })}
+            </p>
+          )}
           <section
             className="flex flex-col gap-1 rounded-md border p-2"
             aria-label={t('studio.dock.stream')}

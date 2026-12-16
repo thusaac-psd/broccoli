@@ -38,6 +38,7 @@ interface Stream {
 class FakeObs {
   program = 'Program';
   scenes = ['Program', 'Studio', 'Check card'];
+  canvas = { baseWidth: 1920, baseHeight: 1080 };
   stream: Stream = {
     outputActive: false,
     outputReconnecting: false,
@@ -133,6 +134,15 @@ class FakeObs {
           };
         }
         answer({ ...this.stream });
+        return;
+      case 'GetVideoSettings':
+        answer({
+          ...this.canvas,
+          outputWidth: this.canvas.baseWidth,
+          outputHeight: this.canvas.baseHeight,
+          fpsNumerator: 30,
+          fpsDenominator: 1,
+        });
         return;
       case 'GetInputList':
         answer({
@@ -370,6 +380,32 @@ test.describe('OBS dock', () => {
       await expect.poll(() => state.reads).toBeGreaterThan(before);
     }
   }
+
+  test('warns when the OBS canvas is not the 1920x1080 the collection is laid out on, and tells Operations', async ({
+    page,
+  }) => {
+    const { obs, posted } = await open(page, [
+      ['GET', at(SHOW), () => show('board')],
+    ]);
+    obs.canvas = { baseWidth: 2560, baseHeight: 1440 };
+    await signIn(page);
+    const warning = page.getByTestId('dock-canvas');
+    await expect(warning).toContainText("OBS's base canvas is 2560×1440");
+    await expect
+      .poll(
+        () =>
+          posted.find(
+            (p) =>
+              p.url.endsWith('/broadcast/issues') &&
+              p.body.condition === 'canvas',
+          )?.body,
+      )
+      .toMatchObject({ summary: 'OBS canvas 2560x1440, not 1920x1080' });
+    // Set right in OBS: the next read clears the warning.
+    obs.canvas = { baseWidth: 1920, baseHeight: 1080 };
+    await page.clock.runFor(11_000);
+    await expect(warning).toHaveCount(0);
+  });
 
   test('reloads an overlay silent in OBS, once and then with a growing wait, and says so', async ({
     page,
