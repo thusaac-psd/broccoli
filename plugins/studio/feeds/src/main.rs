@@ -17,7 +17,6 @@ use broccoli_feeds::clics;
 use broccoli_feeds::devices::MachineDevices;
 use broccoli_feeds::relay::{self, Ended, RelayOptions};
 use clap::{Args, Parser, Subcommand};
-use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
 #[derive(Parser)]
@@ -366,13 +365,7 @@ async fn clics_command(command: ClicsCommand) -> anyhow::Result<()> {
             place,
         } => {
             let key = broadcast_key(key_file)?;
-            let stop = CancellationToken::new();
-            let on_signal = stop.clone();
-            tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    on_signal.cancel();
-                }
-            });
+            let stop = broccoli_feeds::shutdown::on_stop();
             clics::run::run(
                 clics::run::ClicsOptions {
                     server: target.server,
@@ -486,13 +479,7 @@ async fn run(
         take_over,
         source: name,
     };
-    let stop = CancellationToken::new();
-    let on_signal = stop.clone();
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            on_signal.cancel();
-        }
-    });
+    let stop = broccoli_feeds::shutdown::on_stop();
     match relay::run(options, stop).await {
         Ok(Ended::Stopped) => ExitCode::SUCCESS,
         Ok(Ended::Replaced) => ExitCode::from(relay::REPLACED_EXIT),
@@ -595,13 +582,7 @@ async fn capture_run(agent: Agent, server: Option<String>) -> ExitCode {
         }
         Err(e) => return failed(&e),
     };
-    let stop = CancellationToken::new();
-    let on_signal = stop.clone();
-    tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            on_signal.cancel();
-        }
-    });
+    let stop = broccoli_feeds::shutdown::on_stop();
     let tee = capture::ffmpeg_tee(&ffmpeg);
     if !tee {
         warn!("this ffmpeg has no tee muxer: the feeds go out without their small copies");
