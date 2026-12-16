@@ -5,17 +5,22 @@ import { scored } from './charts.ts';
 import {
   bestCols,
   colAt,
+  fittedName,
   type FloorProps,
   layoutRooms,
   plan,
   ROOM,
-  seatName,
   SHAPE,
+  textEms,
 } from './floor.ts';
 import type { SlateData } from './SlateCanvas.tsx';
 
 /** The narrowest seat that still shows its figure beside the name. */
 const FIGURE_MIN = 96;
+
+/** A seat's padding, and the gap beside its rank and figure, in ems, as
+    `screen.css` sets them. */
+const SEAT = { padding: 1, gap: 0.35 };
 
 /** The line under the rooms that says what a seat shows. */
 const LEGEND = 56;
@@ -80,6 +85,13 @@ export function FloorBlock({
               const figure = showsScore
                 ? seat.team?.score
                 : (seat.team?.solved ?? undefined);
+              const shown = figure !== undefined && figures;
+              // The ems the name has once the rank and figure are set.
+              const ems =
+                cell / size -
+                SEAT.padding -
+                (top !== undefined ? textEms(String(top)) + SEAT.gap : 0) -
+                (shown ? textEms(String(figure)) + SEAT.gap : 0);
               return (
                 <div
                   key={seat.place.user_id}
@@ -95,10 +107,8 @@ export function FloorBlock({
                   }}
                 >
                   {top !== undefined ? <b className="rank">{top}</b> : null}
-                  <span className="name">{seatName(seat)}</span>
-                  {figure !== undefined && figures ? (
-                    <span className="figure">{figure}</span>
-                  ) : null}
+                  <span className="name">{fittedName(seat, ems)}</span>
+                  {shown ? <span className="figure">{figure}</span> : null}
                 </div>
               );
             })}

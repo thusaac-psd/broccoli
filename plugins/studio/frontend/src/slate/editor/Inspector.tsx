@@ -612,6 +612,11 @@ function FloorFields({
         ]}
         onChange={(room) => onProps({ room: room === every ? '' : room })}
       />
+      {props.room === '' && rooms.length > 1 ? (
+        <p className="text-muted-foreground text-xs">
+          {t('studio.slates.editor.floor.oneRoom')}
+        </p>
+      ) : null}
       {pasted ? null : (
         <div className="grid grid-cols-2 gap-2">
           <Field label={t('studio.slates.editor.floor.rows')}>
