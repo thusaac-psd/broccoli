@@ -18,6 +18,7 @@ mod capture_media;
 mod clics;
 mod crib;
 mod feeds;
+mod floor;
 mod presets;
 mod recording;
 mod recording_media;
