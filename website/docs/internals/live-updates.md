@@ -95,11 +95,15 @@ which Postgres sends once per transaction as it commits and never on a
 rollback. Every server listens on `broccoli_live` (`live_events::hear_database`)
 and publishes what it hears, so a page may hear one change once per server;
 its pace reads it once. Any database role may notify, a plugin's included,
-so a server takes only `dlq` from that channel.
+so a server takes only `dlq` from that channel. The listener holds one
+database connection of its own on each server, outside its pools, which the
+pool sizing counts (Database connections in the operator runbook).
 
 Identical events from one server within 250 ms are coalesced, and the last of
 a burst is always sent, so a board announced after every judgement costs a
-few events per burst.
+few events per burst. A queue failing at once is the same: however many dead
+letters it writes, the admin pages hear at most one `dlq` event per 250 ms per
+server, plus the last, and letters written in one transaction are one event.
 
 ## The stream
 

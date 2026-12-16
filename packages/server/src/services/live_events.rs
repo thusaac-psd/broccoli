@@ -356,6 +356,9 @@ struct Inner {
     /// What is told of each signal before any stream hears it
     /// ([`LiveEvents::observe`]).
     observers: std::sync::RwLock<Vec<Observer>>,
+    /// When this server appended each event to the stream, for tests.
+    #[cfg(test)]
+    appended: std::sync::Mutex<Vec<tokio::time::Instant>>,
 }
 
 type Observer = Box<dyn Fn(&Signal) + Send + Sync>;
@@ -382,6 +385,8 @@ impl LiveEvents {
             wake: tokio::sync::Notify::new(),
             recent: Default::default(),
             observers: Default::default(),
+            #[cfg(test)]
+            appended: Default::default(),
         }))
     }
 
@@ -668,6 +673,12 @@ impl LiveEvents {
     }
 
     async fn append(&self, event: &LiveEvent) -> Result<(), redis::RedisError> {
+        #[cfg(test)]
+        self.0
+            .appended
+            .lock()
+            .unwrap()
+            .push(tokio::time::Instant::now());
         let Some(publisher) = &self.0.publisher else {
             return Ok(());
         };
@@ -1154,5 +1165,45 @@ mod tests {
         tokio::time::advance(Duration::from_millis(150)).await;
         live.sent_later(&first);
         assert_eq!(live.admit(&first), Admit::After(COALESCE));
+    }
+
+    /// The events a burst of `changes` dead letters, spread evenly over
+    /// `span`, sends to the pages, and whether the last was sent after the
+    /// last letter, so the page reads what the burst left.
+    async fn burst_of_dead_letters(changes: u32, span: Duration) -> (usize, bool) {
+        let live = LiveEvents::disabled();
+        live.set_on(true);
+        let gap = span / changes;
+        let mut last_change = tokio::time::Instant::now();
+        for _ in 0..changes {
+            last_change = tokio::time::Instant::now();
+            live.site_changed(topics::DLQ);
+            tokio::time::advance(gap).await;
+        }
+        // Long enough for the repeat held for the window to go out.
+        tokio::time::sleep(COALESCE * 2).await;
+        let appended = live.0.appended.lock().unwrap();
+        let told_last = appended.last().is_some_and(|at| *at >= last_change);
+        (appended.len(), told_last)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_of_dead_letters_reaches_the_pages_as_a_bounded_number_of_events() {
+        let span = Duration::from_secs(10);
+        // One event per coalescing window, and the one the last window held.
+        let bound = (span.as_millis() / COALESCE.as_millis()) as usize + 1;
+        for changes in [100, 1_000, 10_000] {
+            let (sent, told_last) = burst_of_dead_letters(changes, span).await;
+            assert!(
+                sent <= bound,
+                "{changes} dead letters over {span:?} sent {sent} events, more than {bound}"
+            );
+            assert!(
+                told_last,
+                "the last of {changes} dead letters was never told"
+            );
+        }
+        // A burst inside one window is one event now and one at its end.
+        assert_eq!(burst_of_dead_letters(1_000, COALESCE / 2).await, (2, true));
     }
 }

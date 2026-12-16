@@ -109,9 +109,10 @@ pub struct PoolSizes {
     pub host_fn: u32,
 }
 
-/// Connections a server holds outside its pools: the claim listener and the
-/// clock's sampling connection.
-pub const SERVER_UNPOOLED_CONNECTIONS: u32 = 2;
+/// Connections a server holds outside its pools: the claim listener, the
+/// clock's sampling connection and the live updates' database listener
+/// (`services::live_events::hear_database`).
+pub const SERVER_UNPOOLED_CONNECTIONS: u32 = 3;
 
 /// The smallest pools a server still works with: below these, handlers queue
 /// behind the dispatcher.
@@ -446,7 +447,7 @@ mod pool_size_tests {
         assert_eq!((small.main, small.plugin, small.host_fn), (16, 2, 4));
         let large = PoolSizes::derive(128, 256);
         assert_eq!((large.main, large.plugin, large.host_fn), (40, 12, 16));
-        assert_eq!(large.connections(), 78);
+        assert_eq!(large.connections(), 79);
     }
 
     /// A lab worker with its blobs in object storage holds no database
@@ -511,7 +512,7 @@ mod pool_size_tests {
     #[test]
     fn pools_shrink_to_the_share_and_keep_the_floor() {
         let wanted = PoolSizes::derive(4, 64);
-        assert_eq!(wanted.connections(), 16 + 16 + 8 + 12 + 2);
+        assert_eq!(wanted.connections(), 16 + 16 + 8 + 12 + 3);
         let fitted = wanted.fit(30).expect("above the floor");
         assert!(fitted.connections() <= 30, "{fitted:?}");
         assert!(

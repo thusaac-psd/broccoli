@@ -595,6 +595,23 @@ fn print_summary(summary: &Summary) {
             live.client_lag_ms_p99,
             live.client_lag_ms_max,
         );
+        println!(
+            "  live: {} page reads ({} failed, at most {} in a second); send to the page's read \
+             p50 {:.1} ms, p95 {:.1} ms, p99 {:.1} ms, max {:.1} ms; {} reopens, end to ready \
+             min {:.1} ms, p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms",
+            c.reads,
+            c.read_errors,
+            live.reads_peak_per_s,
+            live.send_to_read_ms_p50,
+            live.send_to_read_ms_p95,
+            live.send_to_read_ms_p99,
+            live.send_to_read_ms_max,
+            c.reopens,
+            live.reopen_ms_min,
+            live.reopen_ms_p50,
+            live.reopen_ms_p95,
+            live.reopen_ms_max,
+        );
     }
     for (solution, (submitted, passed)) in &summary.by_solution {
         println!("  {solution}: {passed}/{submitted}");
