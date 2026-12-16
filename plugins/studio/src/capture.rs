@@ -167,6 +167,9 @@ pub struct AgentReport {
     pub version: String,
     /// Its ffmpeg has no tee muxer, so it sends no small copies.
     pub no_tee: bool,
+    /// The feeds, `cam` or `screen`, whose lost small copy it gave up
+    /// bringing back: restarting the feed did not.
+    pub copy_lost: Vec<String>,
 }
 
 /// The most cameras, and the longest names and error, a report keeps.
@@ -201,6 +204,12 @@ impl AgentReport {
                 .map(|error| cut(error.trim(), ERROR_MAX)),
             version: cut(&self.version, VERSION_MAX),
             no_tee: self.no_tee,
+            copy_lost: self
+                .copy_lost
+                .into_iter()
+                .filter(|kind| kind == "cam" || kind == "screen")
+                .take(2)
+                .collect(),
         }
     }
 }
