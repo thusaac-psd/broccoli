@@ -15,6 +15,7 @@ export const KINDS: readonly Kind[] = [
   'qr',
   'live',
   'sponsors',
+  'pattern',
 ];
 
 const TYPE = {
@@ -53,6 +54,7 @@ const SIZE: Record<Kind, [number, number]> = {
   qr: [240, 240],
   live: [960, 320],
   sponsors: [1728, 160],
+  pattern: [1920, 1080],
 };
 
 function contentOf(kind: Kind, { text, url }: Starts): BlockContent {
@@ -80,6 +82,8 @@ function contentOf(kind: Kind, { text, url }: Starts): BlockContent {
       return { kind, props: { feed: 'top' } };
     case 'sponsors':
       return { kind, props: { layout: 'strip' } };
+    case 'pattern':
+      return { kind, props: { pattern: 'bars' } };
     default:
       return kind satisfies never;
   }

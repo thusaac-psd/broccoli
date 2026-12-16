@@ -113,6 +113,7 @@ export function ProgramScreen() {
       teamRuns={feed.teamRuns}
       feeds={feed.feeds.data}
       screens={screensOnAir(feed, now, performance.now())}
+      audible
       feedToken={feed.feedToken}
       slates={feed.slates}
       chatSince={feed.show.data?.on_air_at_ms ?? null}

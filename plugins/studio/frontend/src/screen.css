@@ -1340,6 +1340,131 @@
   color: var(--bc-paper-2);
 }
 
+/* Test patterns. Bars fill their block; the safe areas are drawn on the
+   frame, wherever the block sits. */
+.bc-screen .bc-pattern-bars {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+.bc-screen .bc-pattern-bars > div {
+  display: flex;
+}
+.bc-screen .bc-pattern-bars i {
+  display: block;
+}
+.bc-screen .bc-pattern-note {
+  position: absolute;
+  right: 48px;
+  bottom: 40px;
+  font-size: var(--bc-size-s);
+  color: #bdb6d3;
+}
+.bc-screen .bc-pattern-safe {
+  position: absolute;
+  font-size: 30px;
+}
+.bc-screen .bc-pattern-safe .grid line {
+  stroke: #2a2342;
+  stroke-width: 2;
+}
+/* The audio check: the tone's figures, a flat segment meter per channel,
+   and the channel playing now. Only a playing channel's segments light. */
+.bc-screen .bc-pattern-tone {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto 1fr;
+  column-gap: 64px;
+  row-gap: var(--bc-4);
+  width: 100%;
+  height: 100%;
+}
+.bc-screen .bc-pattern-tone .figures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-2);
+}
+.bc-screen .bc-pattern-tone .figures b {
+  font-size: 200px;
+  line-height: 1;
+  font-weight: var(--bc-weight-strong);
+  font-feature-settings: var(--bc-figures);
+  text-shadow: 0 0 48px var(--bc-slate-glow);
+}
+.bc-screen .bc-pattern-tone .figures span {
+  font-size: 48px;
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-pattern-tone .meters {
+  position: relative;
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bc-3);
+  padding-bottom: 48px;
+}
+.bc-screen .bc-pattern-tone .meter {
+  display: flex;
+  align-items: center;
+  gap: var(--bc-3);
+}
+.bc-screen .bc-pattern-tone .side {
+  width: 56px;
+  font-size: 44px;
+  font-weight: var(--bc-weight-strong);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-pattern-tone .meter[data-on='true'] .side {
+  color: var(--bc-paper);
+}
+.bc-screen .bc-pattern-tone .cells {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+.bc-screen .bc-pattern-tone .cells i {
+  flex: 1;
+  height: 44px;
+  border-radius: 4px;
+  background: #2a2342;
+}
+.bc-screen .bc-pattern-tone .cells i[data-lit='true'][data-zone='ok'] {
+  background: #25a893;
+}
+/* Where -18 dBFS sits on the scale, between the last segment it lights
+   and the first it leaves dark. */
+.bc-screen .bc-pattern-tone .mark {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  font-size: 30px;
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+}
+.bc-screen .bc-pattern-tone .now {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: flex;
+  width: 260px;
+  height: 260px;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  border: 6px solid #25a893;
+  border-radius: 50%;
+  font-size: 88px;
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .bc-pattern-tone .note {
+  grid-column: 1 / 3;
+  align-self: end;
+  margin: 0;
+  font-size: var(--bc-size-s);
+  color: var(--bc-paper-2);
+}
+
 /* The brand kit's sponsor logos: each fitted whole in an equal cell. A
    logo that would vanish on the frame sits on a plate of the other tone. */
 .bc-screen .bc-slate-sponsors {

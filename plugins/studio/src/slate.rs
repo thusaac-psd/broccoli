@@ -197,6 +197,15 @@ enum LiveFeed {
     Top,
 }
 
+/// A test pattern for checking the picture and the sound before going live.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Pattern {
+    Bars,
+    Safe,
+    Tone,
+}
+
 /// What a block's props are checked as, by kind.
 fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
     let value = Value::Object(props.clone());
@@ -281,6 +290,12 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             only(&["feed"])?;
             let feed = props.get("feed").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<LiveFeed>(feed).map_err(|e| format!("feed: {e}"))?;
+            Ok(())
+        }
+        "pattern" => {
+            only(&["pattern"])?;
+            let pattern = props.get("pattern").cloned().unwrap_or(Value::Null);
+            serde_json::from_value::<Pattern>(pattern).map_err(|e| format!("pattern: {e}"))?;
             Ok(())
         }
         other => Err(format!("unknown kind `{other}`")),
@@ -451,6 +466,8 @@ mod tests {
               "props": { "url": "https://contest.example/board" } },
             { "id": "bar", "kind": "live", "x": 0, "y": 0, "w": 1920, "h": 100,
               "props": { "feed": "ticker" } },
+            { "id": "tone", "kind": "pattern", "x": 0, "y": 0, "w": 1920, "h": 1080,
+              "props": { "pattern": "tone" } },
         ]);
         let slate = slate(blocks).unwrap();
         assert_eq!(slate.pictures(), vec!["a".repeat(64)]);
@@ -469,6 +486,9 @@ mod tests {
             include_str!("../frontend/src/slate/templates/sponsors.json"),
             include_str!("../frontend/src/slate/templates/award-title.json"),
             include_str!("../frontend/src/slate/templates/thank-you.json"),
+            include_str!("../frontend/src/slate/templates/test-bars.json"),
+            include_str!("../frontend/src/slate/templates/safe-area.json"),
+            include_str!("../frontend/src/slate/templates/audio-check.json"),
         ];
         for raw in templates {
             let mut template: Value = serde_json::from_str(raw).unwrap();
@@ -510,6 +530,9 @@ mod tests {
         let svg = json!([{ "id": "a", "kind": "image", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "asset": "https://cdn.example/a.svg", "fit": "cover" } }]);
         assert!(slate(svg).unwrap_err().contains("picture"));
+        let noise = json!([{ "id": "a", "kind": "pattern", "x": 0, "y": 0, "w": 10, "h": 10,
+                             "props": { "pattern": "noise" } }]);
+        assert!(slate(noise).unwrap_err().contains("pattern"));
         let mut stray = text_block("a", "Hi");
         stray["colour"] = json!("red");
         assert!(slate(json!([stray])).is_err());

@@ -37,6 +37,7 @@ import {
   type SponsorLayout,
   type TypeSet,
 } from './model.ts';
+import { PatternBlock } from './Pattern.tsx';
 
 /** What a slate's live blocks draw from: the public feeds the overlays
     already read, under the same freeze. */
@@ -48,6 +49,9 @@ export interface SlateData {
   now: number;
   /** The contest's brand kit; the empty kit while it loads. */
   kit?: Kit;
+  /** This screen plays sound: only the program overlay does, so a test
+      tone is heard on air and nowhere else. */
+  audible?: boolean;
 }
 
 interface Props extends SlateData {
@@ -256,6 +260,16 @@ function BlockBody({
           block={block}
           artwork={artwork}
           now={data.now}
+        />
+      );
+    case 'pattern':
+      return (
+        <PatternBlock
+          pattern={block.props.pattern}
+          x={block.x}
+          y={block.y}
+          now={data.now}
+          audible={data.audible ?? false}
         />
       );
     default:
