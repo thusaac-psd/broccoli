@@ -8,6 +8,7 @@ pub mod client;
 pub mod clock;
 pub mod config;
 pub mod credentials;
+pub mod device;
 pub mod fmt;
 pub mod ids;
 pub mod model;
