@@ -1228,6 +1228,61 @@ test.describe('feed wall', () => {
     await expect(page.getByTestId('wall-live')).toContainText('of 200');
   });
 
+  test('a fast scroll past tiles opens none of their feeds; the tiles it stops on play', async ({
+    page,
+  }) => {
+    const { offers } = await openWall(page);
+    await expect(
+      wall(page).locator('li[data-state="live"]').first(),
+    ).toBeVisible();
+    // Down to the middle and on to the end within a few frames.
+    const passed = await wall(page)
+      .locator('ul')
+      .evaluate(async (list) => {
+        const frames = () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          );
+        list.scrollTop = list.scrollHeight / 2;
+        await frames();
+        const box = list.getBoundingClientRect();
+        const teams = Array.from(
+          list.querySelectorAll<HTMLElement>('[data-team]'),
+        )
+          .filter((tile) => {
+            const at = tile.getBoundingClientRect();
+            return at.bottom > box.top && at.top < box.bottom;
+          })
+          .map((tile) => tile.dataset.team);
+        list.scrollTop = list.scrollHeight;
+        return teams;
+      });
+    expect(passed.length).toBeGreaterThan(0);
+    await expect(tile(page, 1199)).toHaveAttribute('data-state', 'live');
+    await expect
+      .poll(() => offers().some((offer) => offer.path.includes('/u1199/')))
+      .toBe(true);
+    const paths = offers().map((offer) => offer.path);
+    for (const team of passed)
+      expect(paths.some((path) => path.includes(`/u${team}/`))).toBe(false);
+  });
+
+  test('the wall’s controls fit one row on a 1280 screen', async ({
+    page,
+  }, info) => {
+    test.skip(info.project.name !== 'desktop');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openWall(page);
+    const toolbar = page.getByTestId('wall-toolbar');
+    const filter = page.getByTestId('wall-filter');
+    const [bar, control] = await Promise.all([
+      toolbar.boundingBox(),
+      filter.boundingBox(),
+    ]);
+    // One row: the bar is no taller than one control and its padding.
+    expect(bar!.height).toBeLessThan(control!.height * 1.8);
+  });
+
   test('a tile puts its team in preview, then takes it on air', async ({
     page,
   }) => {
@@ -1288,6 +1343,10 @@ test.describe('feed wall', () => {
     await expect(tile(page, 1005)).toHaveAttribute('data-state', 'never');
     await expect(tile(page, 1005)).toContainText(
       'No machine has sent this team’s feed',
+    ); // Team 9's screen copy dropped while its full feed runs.
+    await expect(tile(page, 1008)).toHaveAttribute('data-state', 'copyLost');
+    await expect(tile(page, 1008)).toContainText(
+      'Small copy dropped. It restarts once the team is off air.',
     );
   });
 

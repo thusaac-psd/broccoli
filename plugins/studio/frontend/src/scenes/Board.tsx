@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useEffect, useRef } from 'react';
 
-import { boardCell } from '../cells.ts';
+import { boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
 import { isScored } from '../standing.ts';
 
@@ -58,9 +58,7 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
       Math.floor((SHARED_PX - 56 - TEAM_MIN_PX) / Math.max(1, count)),
     ),
   );
-  const columns = scored
-    ? `88px minmax(0, 1fr) 144px repeat(${count}, ${cellPx}px)`
-    : `88px minmax(0, 1fr) 56px 88px repeat(${count}, ${cellPx}px)`;
+  const columns = boardColumns(scored, count, cellPx);
   const shown = boardWindow(board.rows, { page, around });
 
   // A cell that turned solved since the last board lights once.

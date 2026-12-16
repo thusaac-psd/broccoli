@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { boardCell, runLook } from './cells.ts';
+import { boardCell, boardColumns, runLook } from './cells.ts';
 import type { FeedRun } from './feed/types.ts';
 
 test('a board cell reads by its sign as well as its fill', () => {
@@ -59,4 +59,13 @@ test('the ticker never names a held result', () => {
     says: 'scored',
     score: '70',
   });
+});
+
+test('a board with no problems yet keeps its rank, team and count columns', () => {
+  assert.equal(boardColumns(false, 0, 48), '88px minmax(0, 1fr) 56px 88px');
+  assert.equal(boardColumns(true, 0, 48), '88px minmax(0, 1fr) 144px');
+  assert.equal(
+    boardColumns(false, 3, 48),
+    '88px minmax(0, 1fr) 56px 88px repeat(3, 48px)',
+  );
 });

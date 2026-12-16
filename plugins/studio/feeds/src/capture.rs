@@ -49,6 +49,10 @@ const HEALTHY_AFTER: Duration = Duration::from_secs(30);
 /// A webcam that stops within this long of starting refused what it was
 /// asked for; after two such stops it is taken as it comes.
 const REFUSED_WITHIN: Duration = Duration::from_secs(5);
+/// The least a feed runs before studio may have it started again to bring
+/// back a lost small copy, so a copy that keeps failing restarts its feed
+/// at most this often.
+const RESPAWN_AFTER: Duration = Duration::from_secs(60);
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -94,6 +98,11 @@ pub struct Orders {
     /// none.
     #[serde(default)]
     pub thumb: Option<Encode>,
+    /// The feeds, `cam` or `screen`, whose small copy the relay lost: the
+    /// agent starts that feed's ffmpeg again. Studio asks only while the
+    /// team is off air, since the feed blips.
+    #[serde(default)]
+    pub respawn: Vec<String>,
     pub beat_secs: u32,
 }
 
@@ -110,6 +119,8 @@ pub struct Report {
     pub restarts: u32,
     pub last_error: Option<String>,
     pub version: String,
+    /// Its ffmpeg has no tee muxer, so it sends no small copies.
+    pub no_tee: bool,
 }
 
 /// The two feeds a machine sends.
@@ -120,6 +131,14 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// How studio's orders name the feed.
+    fn key(self) -> &'static str {
+        match self {
+            Kind::Cam => "cam",
+            Kind::Screen => "screen",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Kind::Cam => "webcam",
@@ -133,6 +152,9 @@ pub struct CaptureOptions {
     /// The directory that holds the enrolment.
     pub dir: PathBuf,
     pub ffmpeg: PathBuf,
+    /// Whether `ffmpeg` has the tee muxer the small copies need; without
+    /// it the feeds go alone.
+    pub tee: bool,
     pub devices: Box<dyn Devices>,
 }
 
@@ -223,15 +245,16 @@ pub async fn enrol(server: &str, code: &str, hostname: &str) -> anyhow::Result<E
     })
 }
 
+/// Whether an ffmpeg `-encoders` or `-muxers` listing has `name`.
+fn listed(listing: &str, name: &str) -> bool {
+    listing
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some(name))
+}
+
 /// What `ffmpeg` lacks of what the agent needs, from its `-encoders` and
-/// `-muxers` listings: the H.264 encoder, RTSP output, and the tee muxer
-/// that sends a feed and its small copy from one capture.
+/// `-muxers` listings: the H.264 encoder and RTSP output.
 pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
-    let listed = |listing: &str, name: &str| {
-        listing
-            .lines()
-            .any(|line| line.split_whitespace().nth(1) == Some(name))
-    };
     let mut lacks = Vec::new();
     if !listed(encoders, "libx264") {
         lacks.push("the libx264 encoder");
@@ -239,10 +262,23 @@ pub fn ffmpeg_lacks(encoders: &str, muxers: &str) -> Vec<&'static str> {
     if !listed(muxers, "rtsp") {
         lacks.push("RTSP output");
     }
-    if !listed(muxers, "tee") {
-        lacks.push("the tee muxer");
-    }
     lacks
+}
+
+/// Whether a `-muxers` listing has the tee muxer, which sends a feed and its
+/// small copy from one capture.
+pub fn has_tee(muxers: &str) -> bool {
+    listed(muxers, "tee")
+}
+
+/// Whether the ffmpeg at `path` has the tee muxer. One that cannot be asked
+/// counts as without it; [`ffmpeg_problem`] says why it cannot run.
+pub fn ffmpeg_tee(path: &Path) -> bool {
+    std::process::Command::new(path)
+        .args(["-hide_banner", "-muxers"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|out| has_tee(&String::from_utf8_lossy(&out.stdout)))
 }
 
 /// The ffmpeg package with libx264 and RTSP output on each common lab
@@ -660,6 +696,7 @@ pub async fn run(
                     })
                     .or_else(|| feeds.iter().find_map(Feed::last_error)),
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                no_tee: !options.tee,
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -694,7 +731,10 @@ pub async fn run(
                             encode: orders.webcam,
                             base: base.clone(),
                             path,
-                            thumb: orders.thumb.zip(orders.cam_thumb_path.clone()),
+                            thumb: orders
+                                .thumb
+                                .zip(orders.cam_thumb_path.clone())
+                                .filter(|_| options.tee),
                         });
                     let screen_want = publish
                         .as_ref()
@@ -705,7 +745,10 @@ pub async fn run(
                             encode: orders.screen,
                             base: base.clone(),
                             path,
-                            thumb: orders.thumb.zip(orders.screen_thumb_path.clone()),
+                            thumb: orders
+                                .thumb
+                                .zip(orders.screen_thumb_path.clone())
+                                .filter(|_| options.tee),
                         });
                     for (feed, want) in feeds.iter_mut().zip([cam_want, screen_want]) {
                         if feed.want != want {
@@ -713,6 +756,22 @@ pub async fn run(
                             feed.want = want;
                             feed.stops = 0;
                             feed.set_error(None);
+                            feed.retry_at = now;
+                        }
+                    }
+                    // A lost small copy comes back with its feed's ffmpeg,
+                    // started again at once; studio asks only while the
+                    // team is off air.
+                    for feed in &mut feeds {
+                        if orders.respawn.iter().any(|kind| kind == feed.kind.key())
+                            && feed.running()
+                            && now.duration_since(feed.started) >= RESPAWN_AFTER
+                        {
+                            info!(
+                                feed = feed.kind.name(),
+                                "its small copy was lost; starting the feed again"
+                            );
+                            feed.stop().await;
                             feed.retry_at = now;
                         }
                     }
@@ -870,8 +929,10 @@ mod tests {
         assert!(ffmpeg_lacks(encoders, muxers).is_empty());
         assert_eq!(
             ffmpeg_lacks(" V..... h264_qsv  QSV\n", " E rtp  RTP output\n"),
-            vec!["the libx264 encoder", "RTSP output", "the tee muxer"]
+            vec!["the libx264 encoder", "RTSP output"]
         );
+        assert!(has_tee(muxers));
+        assert!(!has_tee(" E rtp  RTP output\n E rtsp  RTSP output\n"));
     }
 
     #[test]

@@ -330,25 +330,33 @@ export const RELAY = SHOW.replace(/\/show$/, '/relay/feeds');
 export function relayStatus(heard: number | null = 1.2) {
   const rows = board(false, { extreme: true }).rows;
   const up = (kbps: number) => ({ state: 'up', readers: 2, kbps });
-  const teams = rows.map((row, i) => ({
-    user_id: row.user_id,
-    username: row.username,
-    display_name: row.display_name,
-    room: `Hall ${String.fromCharCode(65 + Math.floor(i / 50))}`,
-    seat: String((i % 50) + 1).padStart(2, '0'),
-    cam:
-      i < 3
-        ? { state: 'down', readers: 0, kbps: null }
-        : i < 8
-          ? { state: 'never', readers: 0, kbps: null }
-          : up(1800 + (i % 7) * 40),
-    screen:
-      i === 1
-        ? { state: 'down', readers: 0, kbps: null }
-        : i < 8
-          ? { state: 'never', readers: 0, kbps: null }
-          : up(900 + (i % 5) * 30),
-  }));
+  const teams = rows
+    .map((row, i) => ({
+      user_id: row.user_id,
+      username: row.username,
+      display_name: row.display_name,
+      room: `Hall ${String.fromCharCode(65 + Math.floor(i / 50))}`,
+      seat: String((i % 50) + 1).padStart(2, '0'),
+      cam:
+        i < 3
+          ? { state: 'down', readers: 0, kbps: null }
+          : i < 8
+            ? { state: 'never', readers: 0, kbps: null }
+            : up(1800 + (i % 7) * 40),
+      screen:
+        i === 1
+          ? { state: 'down', readers: 0, kbps: null }
+          : i < 8
+            ? { state: 'never', readers: 0, kbps: null }
+            : up(900 + (i % 5) * 30),
+    }))
+    .map((team, i) => ({
+      ...team,
+      cam_thumb: team.cam,
+      // Team 9's screen copy dropped while its full screen feed runs.
+      screen_thumb:
+        i === 8 ? { state: 'down', readers: 0, kbps: null } : team.screen,
+    }));
   const feedsUp = teams
     .flatMap((team) => [team.cam, team.screen])
     .filter((feed) => feed.state === 'up').length;
@@ -393,6 +401,7 @@ export function capture({
     restarts: error ? 4 : 0,
     last_error: error,
     version: '0.1.0',
+    no_tee: false,
   });
   const agents = teams.map((team, i) => {
     const hostname =

@@ -371,6 +371,9 @@ pub struct TeamFeedStatus {
     pub seat: Option<String>,
     pub cam: FeedStatus,
     pub screen: FeedStatus,
+    /// The small copies the console's feed wall plays.
+    pub cam_thumb: FeedStatus,
+    pub screen_thumb: FeedStatus,
 }
 
 impl TeamFeedStatus {
@@ -501,6 +504,8 @@ pub fn relay_status(
         .map(|team| TeamFeedStatus {
             cam: status(team.user_id, "cam"),
             screen: status(team.user_id, "screen"),
+            cam_thumb: status(team.user_id, "cam-thumb"),
+            screen_thumb: status(team.user_id, "screen-thumb"),
             user_id: team.user_id,
             username: team.username,
             display_name: team.display_name,
@@ -940,6 +945,10 @@ mod tests {
         assert_eq!(charlie.screen.kbps, None, "a feed that is down has no rate");
         assert_eq!(charlie.cam.kbps, Some(1700));
         assert_eq!(status.teams[1].cam, FeedStatus::NEVER);
+        // The small copies are listed on their own, for the feed wall.
+        assert_eq!(status.teams[1].cam_thumb.state, FeedState::Up);
+        assert_eq!(status.teams[2].screen_thumb.state, FeedState::Down);
+        assert_eq!(status.teams[2].cam_thumb, FeedStatus::NEVER);
     }
 
     #[test]
@@ -1000,6 +1009,8 @@ mod tests {
                 state: screen,
                 ..FeedStatus::NEVER
             },
+            cam_thumb: FeedStatus::NEVER,
+            screen_thumb: FeedStatus::NEVER,
         };
         let status = |teams: Vec<TeamFeedStatus>| RelayStatus {
             heard_secs_ago: Some(1.0),

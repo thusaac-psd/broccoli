@@ -731,6 +731,7 @@ function Preflight({
             ).length,
             wayland: capture.data.agents.filter((a) => a.report?.wayland)
               .length,
+            noTee: capture.data.agents.filter((a) => a.report?.no_tee).length,
           }
         : undefined,
   }).map((check) =>

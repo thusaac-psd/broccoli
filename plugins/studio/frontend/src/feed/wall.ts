@@ -166,12 +166,14 @@ export type TileWhy =
   | 'copiesOff'
   | 'never'
   | 'down'
+  | 'copyLost'
   | 'resting'
   | null;
 
 /**
  * What a tile says instead of a picture: no relay set, the small copies
- * turned off, the team's machine never sending or stopped, or the tile is
+ * turned off, the team's machine never sending or stopped, its small copy
+ * lost while the full feed runs (the server restarts it off air), or the tile is
  * past the cap or off screen and rests on its last frame.
  */
 export function tileWhy({
@@ -198,6 +200,11 @@ export function tileWhy({
           : [team.screen, team.cam];
     if (feeds.every((feed) => feed.state === 'never')) return 'never';
     if (feeds.every((feed) => feed.state !== 'up')) return 'down';
+    const [full, copy] =
+      view === 'cam'
+        ? [team.cam, team.cam_thumb]
+        : [team.screen, team.screen_thumb];
+    if (full.state === 'up' && copy.state === 'down') return 'copyLost';
   }
   return live ? null : 'resting';
 }

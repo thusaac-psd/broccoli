@@ -349,7 +349,11 @@ test('a code machines still enrol with warns once the contest runs', () => {
 });
 
 test('the machines line names Wayland desktops before other trouble', () => {
-  const lines = (machines?: { attention: number; wayland: number }) =>
+  const lines = (machines?: {
+    attention: number;
+    wayland: number;
+    noTee: number;
+  }) =>
     preflight({
       overlayKeys: 1,
       sources: [{ standing: 'live', release: 'studio@1' }],
@@ -361,21 +365,27 @@ test('the machines line names Wayland desktops before other trouble', () => {
       machines,
     }).find((c) => c.id === 'machines');
   assert.equal(lines(), undefined);
-  assert.deepEqual(lines({ attention: 0, wayland: 0 }), {
+  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0 }), {
     id: 'machines',
     state: 'ok',
   });
-  assert.deepEqual(lines({ attention: 3, wayland: 0 }), {
+  assert.deepEqual(lines({ attention: 3, wayland: 0, noTee: 1 }), {
     id: 'machines',
     state: 'warn',
     reason: 'attention',
     values: { count: 3 },
   });
-  assert.deepEqual(lines({ attention: 3, wayland: 2 }), {
+  assert.deepEqual(lines({ attention: 3, wayland: 2, noTee: 1 }), {
     id: 'machines',
     state: 'warn',
     reason: 'wayland',
     values: { count: 2 },
+  });
+  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 4 }), {
+    id: 'machines',
+    state: 'warn',
+    reason: 'noTee',
+    values: { count: 4 },
   });
 });
 

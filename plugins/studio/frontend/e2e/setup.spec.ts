@@ -339,7 +339,7 @@ test.describe('broadcast setup', () => {
     await toggle.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText(
-      'Contestants’ screens can show their own verdicts during the freeze',
+      'Contestants’ screens can show their own verdicts while results are hidden',
     );
     // Cancelled, nothing is written.
     await dialog.getByRole('button', { name: 'Cancel' }).click();
@@ -352,7 +352,7 @@ test.describe('broadcast setup', () => {
       .click();
     await expect(toggle).toBeChecked();
     await expect(
-      page.getByText('On: screens can go on air during the freeze.'),
+      page.getByText('On: screens can go on air while results are hidden.'),
     ).toBeVisible();
     // Off needs no confirm.
     await toggle.click();

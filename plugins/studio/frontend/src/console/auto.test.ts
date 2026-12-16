@@ -174,6 +174,8 @@ const relayOf = (screen: RelayFeed, cam: RelayFeed): RelayStatus => ({
       seat: null,
       screen,
       cam,
+      screen_thumb: screen,
+      cam_thumb: cam,
     },
   ],
 });
