@@ -883,6 +883,7 @@
 'studio.console.wall.live' = '{total} 队中 {live} 队实时播放'
 'studio.console.wall.easing' = '为保持导播台流畅，最多同时播放 {tiles} 队'
 'studio.console.wall.held' = '已封榜：屏幕仅你可见，不可上直播'
+'studio.console.wall.unread' = '榜单没有及时更新：屏幕仅你可见，不可上直播'
 'studio.console.wall.noRelay' = '尚未设置中继，没有队伍画面。请在设置页配置。'
 'studio.console.wall.none' = '没有匹配的队伍。'
 'studio.console.wall.noneAround' = '先把一支队伍放到预览，即可查看其附近的队伍。'
