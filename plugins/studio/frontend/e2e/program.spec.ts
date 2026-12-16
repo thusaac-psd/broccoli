@@ -5,6 +5,7 @@ import {
   expect,
   mockApi,
   type MockRoute,
+  NOW,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -159,6 +160,42 @@ test.describe('program overlay', () => {
       board(false).rows.find((row) => row.cells[5]?.first_solve)!.display_name,
     );
   });
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`a danmaku the director took sits over the bar as plain text, and leaves after twelve seconds (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const chat = {
+        msg_id: 'm1',
+        name: '今天也要AC的粉丝',
+        text: '<i>C 题</i> 这个做法太妙了，学到了！',
+      };
+      let onAirAt = NOW;
+      await open(page, [
+        [
+          'GET',
+          at(SHOW),
+          () => ({
+            ...show('board', { chat }),
+            on_air_at_ms: onAirAt,
+          }),
+        ],
+      ]);
+      const strap = page.locator('.bc-screen .chat');
+      await expect(strap.locator('.said')).toHaveText(chat.text);
+      await expect(strap.locator('.name')).toHaveText(chat.name);
+      await expect(strap.locator('i')).toHaveCount(0);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath(`danmaku-${locale}.png`) });
+      // Taken longer ago than it stays: the next read of the show drops it.
+      onAirAt = NOW - 13_000;
+      await expect(strap).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.locator('.bc-screen .board')).toBeVisible();
+    });
+  }
 
   test('a team card draws the team from the board, its pictures read with the key', async ({
     page,

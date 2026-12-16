@@ -13,6 +13,7 @@ import { feedUrl } from './feed/whep.ts';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
 import {
+  ChatLine,
   FirstSolveCard,
   firstSolveOf,
   HoldFrame,
@@ -61,7 +62,15 @@ interface Props {
   feedToken?: FeedToken;
   /** Where the slate scene reads slates and their pictures. */
   slates?: SlateSource;
+  /** When the shot went on air, epoch milliseconds: its danmaku shows for
+      `CHAT_ON_AIR_MS` from then. Left out, as in preview, it shows while
+      the shot has one; `false` never shows one. */
+  chatSince?: number | null | false;
 }
+
+/** How long a danmaku stays on air once taken. Pinned to the server's
+    `danmaku::ON_AIR_MS`. */
+export const CHAT_ON_AIR_MS = 12_000;
 
 /** The big slot of the team focus scene, and its name bar. */
 const FOCUS = { x: 64, y: 48, w: 1280, h: 720 };
@@ -87,6 +96,7 @@ export function ShotFrame({
   screens = false,
   feedToken,
   slates,
+  chatSince,
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
@@ -273,12 +283,19 @@ export function ShotFrame({
     default:
       scene = shot.scene satisfies never;
   }
+  const chat =
+    shot.chat &&
+    chatSince !== false &&
+    (chatSince == null || now - chatSince < CHAT_ON_AIR_MS)
+      ? shot.chat
+      : null;
   return (
     <div className="bc-screen" data-scene={shot.scene}>
       {/* A new shot enters; the same shot with new data does not. */}
       <div className="scene" key={shotName(shot)}>
         {scene}
       </div>
+      {chat ? <ChatLine name={chat.name} text={chat.text} /> : null}
     </div>
   );
 }

@@ -49,6 +49,8 @@ export interface SceneShot {
   /** slate: the slate's id, and the version taken (the server stamps it). */
   slate?: number;
   version?: number;
+  /** A viewer's danmaku over any scene: who sent it, and what. */
+  chat?: { name: string; text: string };
 }
 
 const text = (value: unknown, max = 200): string | undefined =>
@@ -94,5 +96,14 @@ export function resolveShot(
     text: text(p.text),
     slate: whole(p.slate),
     version: whole(p.version),
+    chat: readChat(p.chat),
   };
+}
+
+/** A shot's danmaku, when it has one with text. */
+function readChat(value: unknown): SceneShot['chat'] {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const chat = value as Record<string, unknown>;
+  const said = text(chat.text, 80);
+  return said ? { name: text(chat.name, 40) ?? '', text: said } : undefined;
 }

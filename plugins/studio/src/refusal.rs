@@ -96,6 +96,18 @@ broccoli_server_sdk::refusal_codes! {
         ScreensFull = "SCREENS_FULL",
         /// No screen of the contest has that id: it was forgotten.
         NoSuchScreen = "NO_SUCH_SCREEN",
+        /// Danmaku is off for the contest: the inbox takes nothing, and no
+        /// token is issued.
+        DanmakuOff = "DANMAKU_OFF",
+        /// A post to the danmaku inbox with no token, or one that is not
+        /// the contest's current one.
+        InboxRefused = "INBOX_REFUSED",
+        /// The danmaku inbox took as many posts as it takes in a few
+        /// seconds.
+        InboxBusy = "INBOX_BUSY",
+        /// No such danmaku is kept: danmaku is off, or it is older than the
+        /// ones kept.
+        NoSuchDanmaku = "NO_SUCH_DANMAKU",
     }
 }
 

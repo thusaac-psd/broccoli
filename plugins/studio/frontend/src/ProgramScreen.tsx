@@ -115,6 +115,7 @@ export function ProgramScreen() {
       screens={screensOnAir(feed, now, performance.now())}
       feedToken={feed.feedToken}
       slates={feed.slates}
+      chatSince={feed.show.data?.on_air_at_ms ?? null}
     />
   );
 }

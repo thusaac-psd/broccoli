@@ -463,6 +463,53 @@ path = "/api/plugins/studio/capture/beat"
 handler = "api_capture_beat"
 access = "public"
 
+# Bilibili danmaku (`danmaku`): off until staff turn it on. The setup page
+# switches it and issues the agent's inbox token; the console lists what
+# arrived and readies one in preview over the shot on air, for the
+# director to take. Each change announces `studio.danmaku` to staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/danmaku"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_danmaku"
+
+[[server.routes]]
+method = "PUT"
+path = "/api/plugins/studio/contests/{contest_id}/danmaku"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_save_danmaku"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/danmaku/token"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_danmaku_token"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/danmaku/preview"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_danmaku_preview"
+
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/danmaku/off"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_danmaku_off"
+
+# The agent's post, with its inbox token in `Authorization: Inbox <token>`:
+# the body names the contest, which the token must be of.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/danmaku/inbox"
+handler = "api_danmaku_inbox"
+access = "public"
+
 [web]
 root = "frontend/dist"
 entry = "index.js"

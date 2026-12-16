@@ -98,6 +98,21 @@ export function LowerThird({
   );
 }
 
+/** A viewer's danmaku the director took, over any scene: where it comes
+    from and who sent it, small, over what they said. Text only. */
+export function ChatLine({ name, text }: { name: string; text: string }) {
+  const { t } = useTranslation();
+  return (
+    <div className="panel chat" key={`${name}\n${text}`}>
+      <div className="from">
+        <span className="src">{t('studio.screen.chat.source')}</span>
+        {name ? <span className="name">{name}</span> : null}
+      </div>
+      <div className="said">{text}</div>
+    </div>
+  );
+}
+
 /** The whole frame, the clock running: while the show is away. */
 export function HoldFrame({
   text,
