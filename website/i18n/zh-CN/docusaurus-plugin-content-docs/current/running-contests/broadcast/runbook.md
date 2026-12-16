@@ -16,6 +16,8 @@ sidebar_position: 6
       会话，而不是 Wayland。采集程序读不到 Wayland 的屏幕，会对这样的机器报告
       `sign in to an Xorg session`。
 - [ ] 每台机器的摄像头已插好，且没有被其他程序占用。
+- [ ] 选手机器装有 `notify-send`（Ubuntu 和 Debian 上是 `libnotify-bin`
+      软件包）。采集期间，采集程序会在桌面上提示屏幕和摄像头画面正在发送，提示会一直显示，直到选手关闭。
 
 ### 选手机器
 
