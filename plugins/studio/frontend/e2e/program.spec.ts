@@ -9,7 +9,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { problemBars, scoreSpread } from '../src/slate/charts';
+import { leaderLines, problemBars, scoreSpread } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
   board,
@@ -1186,6 +1186,105 @@ test.describe('program overlay', () => {
         path: info.outputPath(`so-far-scored-${locale}.png`),
       });
     });
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    for (const withScores of [false, true]) {
+      test(`the leaders chart follows the board's first four${withScores ? ', by score in a scored contest' : ' up to the freeze'} (${locale})`, async ({
+        page,
+      }, info) => {
+        await page.addInitScript((lang) => {
+          if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+        }, locale);
+        const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+        const made = instantiate(template, words(locale))!;
+        const slate = {
+          ...made,
+          blocks: made.blocks.map((b) =>
+            b.id === 'solves'
+              ? { ...b, props: { chart: 'leaders' as const } }
+              : b,
+          ),
+        };
+        const feed = withScores ? board(false, { scored: true }) : board(true);
+        if (withScores) {
+          feed.problems = feed.problems.map((p) => ({ ...p, max_score: 100 }));
+        }
+        // One leader's name is longer than its label has room for.
+        feed.rows[1]!.display_name =
+          locale === 'en'
+            ? 'The Exceptionally Long Named University Team'
+            : '一支名字特别特别特别长的大学代表队伍';
+        await open(page, [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => feed],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'so-far', version: 2, slate }),
+          ],
+        ]);
+        const want = leaderLines(feed, 4)!;
+        if (withScores) {
+          const chart = page.locator('[data-chart="leader-scores"]');
+          await expect(chart.locator('[data-leader] .value')).toHaveText(
+            want.map((line) => String(line.total)),
+          );
+          await expect(page.locator('[data-chart="leaders"]')).toHaveCount(0);
+        } else {
+          const chart = page.locator('[data-chart="leaders"]');
+          await expect(chart.locator('path[data-leader]')).toHaveCount(4);
+          // Each line ends at what the board shows, a held try nowhere.
+          const labels = chart.locator('[data-leader-label] text');
+          await expect(labels).toHaveText(
+            want.map((line) => String(line.total)),
+          );
+          await expect(chart.locator('.held')).toHaveCount(1);
+          // No two counts overlap.
+          const boxes = await labels.evaluateAll((all) =>
+            all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+          );
+          for (const [i, a] of boxes.entries()) {
+            for (const b of boxes.slice(i + 1)) {
+              expect(a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5).toBe(
+                true,
+              );
+            }
+          }
+          // The key names the four in board order; a long name is cut
+          // short with an ellipsis.
+          const key = page.locator('[data-leader-key] b');
+          await expect(key).toHaveText(want.map((line) => line.name));
+          const cut = await key.evaluateAll((all) =>
+            all.flatMap((el, i) =>
+              el.scrollWidth > el.clientWidth + 0.5 ? [i] : [],
+            ),
+          );
+          expect(cut).toEqual([1]);
+        }
+        if (withScores) {
+          // A long name is cut short with an ellipsis, inside the block.
+          await expect(
+            page.locator('[data-chart="leader-scores"]').getByText(/…$/),
+          ).toHaveCount(1);
+        }
+        const block = await page
+          .locator('[data-chart^="leader"]')
+          .evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+        const right = await page
+          .locator('[data-chart^="leader"] text')
+          .evaluateAll((all) =>
+            Math.max(...all.map((el) => el.getBoundingClientRect().right)),
+          );
+        expect(right).toBeLessThanOrEqual(block.right + 1);
+        await settled(page);
+        await page.screenshot({
+          path: info.outputPath(
+            `leaders-${withScores ? 'scored' : 'frozen'}-${locale}.png`,
+          ),
+        });
+      });
+    }
   }
 
   test('the audio check plays on air in step with its meter, and stops when the slate leaves', async ({
