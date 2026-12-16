@@ -433,7 +433,6 @@ fn worker_tools_dir() -> Option<PathBuf> {
     derived_tools_dir(&common::test_util::platform_tools_build_dir().join("worker"))
 }
 
-#[allow(dead_code)]
 /// A submission [`E2eTestApp::seed_judged_submission`] inserts.
 #[derive(Debug, Clone)]
 pub struct JudgedSeed {
@@ -449,6 +448,7 @@ pub struct JudgedSeed {
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
+#[allow(dead_code)]
 pub struct E2eTestApp {
     pub base_url: String,
     pub client: Client,
