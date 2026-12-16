@@ -87,7 +87,7 @@ const NOTIFY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// sets the uid), in `/`, with an environment of only what it needs: the
 /// display and authority logind and the user's own processes name, and the
 /// user's session bus. Its arguments are the agent's own fixed text; nothing
-/// from studio reaches the command. It is stopped after [`NOTIFY_TIMEOUT`].
+/// from studio reaches the command. It is stopped after ten seconds.
 #[cfg(target_os = "linux")]
 pub fn show(desktop: &Desktop, told: Told) {
     use std::os::unix::fs::MetadataExt;
