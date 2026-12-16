@@ -30,6 +30,31 @@ pub struct BoardFeed {
     pub problems: Vec<BoardProblem>,
     /// Every team, in board order: ranked teams by rank, then the unranked.
     pub rows: Vec<BoardRow>,
+    /// What a rejected try costs, in a contest that ranks by time and
+    /// penalty. A reader that ranks the runs itself needs it to reach the
+    /// board's own order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub penalty: Option<TryPenalty>,
+}
+
+/// The time a rejected try adds to a solved problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TryPenalty {
+    /// Minutes added for each rejected try before the solve.
+    pub minutes_per_try: i64,
+    /// A try that did not compile counts as a rejected try.
+    pub compile_error_counts: bool,
+}
+
+/// Whether a board read by this reader names its problems
+/// ([`BoardProblem::name`]): once the contest has started, and only for a
+/// reader who may read its problem list anyway: staff (`staff`), a
+/// participant, or a broadcast key. A board can be public while the problem
+/// list is not, so an anonymous spectator or a signed-in non-participant
+/// reads labels only.
+pub fn names_problems(contest: &crate::types::RouteContest, staff: bool) -> bool {
+    contest.phase.stage() != "before"
+        && (staff || contest.participant || contest.broadcast.is_some())
 }
 
 /// One problem column of a [`BoardFeed`].
@@ -38,6 +63,11 @@ pub struct BoardProblem {
     pub id: i32,
     /// The problem's label in the contest.
     pub label: String,
+    /// The problem's title, for a reader who may read the contest's problem
+    /// list once it has started ([`names_problems`]); any other reader gets
+    /// the label alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The most a cell of this problem can score, in a contest that scores
     /// problems.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,11 +193,13 @@ mod tests {
                 BoardProblem {
                     id: 10,
                     label: "A".into(),
+                    name: None,
                     max_score: None,
                 },
                 BoardProblem {
                     id: 11,
                     label: "B".into(),
+                    name: None,
                     max_score: Some(100.0),
                 },
             ],
@@ -193,6 +225,7 @@ mod tests {
                     ..BoardCell::untried()
                 }],
             }],
+            penalty: None,
         };
         assert_eq!(
             serde_json::to_value(&feed).unwrap(),
@@ -220,6 +253,69 @@ mod tests {
             serde_json::json!({ "status": "untried" })
         );
         let back: BoardFeed = serde_json::from_value(serde_json::to_value(&feed).unwrap()).unwrap();
+        assert_eq!(back, feed);
+    }
+
+    /// A board names its problems only once the contest has started, and
+    /// only to a reader who may read the problem list anyway.
+    #[test]
+    fn a_problem_is_named_only_to_who_may_read_the_problem_list() {
+        use crate::types::{BroadcastScope, ContestPhase, RouteContest};
+        let contest = |phase, participant, broadcast| RouteContest {
+            id: 1,
+            contest_type: None,
+            is_public: true,
+            phase,
+            participant,
+            broadcast,
+        };
+        let running = ContestPhase::Running;
+        // An anonymous spectator, or a signed-in non-participant.
+        assert!(!names_problems(&contest(running, false, None), false));
+        assert!(names_problems(&contest(running, true, None), false));
+        assert!(names_problems(&contest(running, false, None), true));
+        assert!(names_problems(
+            &contest(running, false, Some(BroadcastScope::Overlay)),
+            false
+        ));
+        assert!(names_problems(
+            &contest(ContestPhase::Ended, true, None),
+            false
+        ));
+        // Before the start, no one.
+        assert!(!names_problems(
+            &contest(ContestPhase::Upcoming, true, None),
+            true
+        ));
+    }
+
+    /// A started contest names its problems, and a contest that ranks by
+    /// time says what a rejected try costs.
+    #[test]
+    fn a_board_names_its_problems_and_the_cost_of_a_try() {
+        let feed = BoardFeed {
+            held_back: false,
+            holds_from_seconds: None,
+            full: true,
+            problems: vec![BoardProblem {
+                id: 10,
+                label: "A".into(),
+                name: Some("Apples".into()),
+                max_score: None,
+            }],
+            rows: vec![],
+            penalty: Some(TryPenalty {
+                minutes_per_try: 20,
+                compile_error_counts: false,
+            }),
+        };
+        let value = serde_json::to_value(&feed).unwrap();
+        assert_eq!(value["problems"][0]["name"], "Apples");
+        assert_eq!(
+            value["penalty"],
+            serde_json::json!({ "minutes_per_try": 20, "compile_error_counts": false })
+        );
+        let back: BoardFeed = serde_json::from_value(value).unwrap();
         assert_eq!(back, feed);
     }
 }

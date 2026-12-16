@@ -48,6 +48,7 @@ not see, is left out of the JSON, never sent as `null`.
 | `id` | number | The submission's id, a key that tells one run from another as its result arrives. |
 | `user_id`, `username`, `display_name` | number, string, string | The contestant. `display_name` falls back to `username`. |
 | `problem_id`, `label` | number, string | The problem and its label in the contest. |
+| `language` | string, optional | The language the run is written in, as the contest names it. |
 | `contest_seconds` | number | When the run was made, in whole seconds on the contestant's own contest clock, so a late start or a pause of their own moves it. |
 | `status` | `"pending"` or `"judged"` | `pending` while the run is judged, and also while its result is held back from this viewer. |
 | `accepted` | bool, optional | The run solved the problem. Only on a judged run. |

@@ -564,6 +564,8 @@ pub fn run_feed(
                     .unwrap_or_default(),
                 problem_id: row.problem_id,
                 label: labels.get(&row.problem_id).cloned().unwrap_or_default(),
+                // The route reads the languages of the runs it serves.
+                language: None,
                 contest_seconds: row.elapsed_ms.max(0).div_euclid(1_000),
                 status: if shown {
                     RunStatus::Judged

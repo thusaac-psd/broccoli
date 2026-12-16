@@ -34,6 +34,8 @@ pub(crate) struct LatestRun {
     pub(crate) created_ms: i64,
     /// When its result landed, in epoch ms; `None` while it waits.
     pub(crate) judged_ms: Option<i64>,
+    /// The language it is written in.
+    pub(crate) language: String,
     /// It holds its standing result (`contest::standing_result`).
     pub(crate) standing: bool,
     #[serde(flatten)]
@@ -208,6 +210,7 @@ pub(crate) fn run_feed(
                     .get(&row.problem_id)
                     .cloned()
                     .unwrap_or_default(),
+                language: Some(row.language.clone()),
                 contest_seconds: contest_seconds(row),
                 status: if judged {
                     RunStatus::Judged
@@ -271,7 +274,7 @@ fn load_latest_runs(
         (None, None) => RUN_FEED_LENGTH,
     });
     let sql = format!(
-        "SELECT s.id, s.user_id, s.problem_id, \
+        "SELECT s.id, s.user_id, s.problem_id, s.language, \
                 {created} AS created_ms, {judged} AS judged_ms, \
                 ({standing}) AS standing, \
                 u.username, u.display_name, \
@@ -511,6 +514,7 @@ mod tests {
             problem_id,
             created_ms: i64::from(id) * 1_000,
             judged_ms: Some(i64::from(id) * 1_000 + 500),
+            language: "cpp".into(),
             standing: true,
             who: UserIdentity {
                 user_id,
