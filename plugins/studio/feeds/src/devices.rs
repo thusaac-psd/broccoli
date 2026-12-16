@@ -77,10 +77,32 @@ impl Devices for MachineDevices {
         seat().ok()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(windows)]
+    fn desktop(&self) -> Option<Desktop> {
+        windows_session().map(|session| Desktop {
+            display: format!("session {session}"),
+            xauthority: None,
+            uid: session,
+        })
+    }
+
+    #[cfg(any(target_os = "linux", windows))]
     fn tell(&self, desktop: &Desktop, told: Told) {
         crate::notice::show(desktop, told);
     }
+}
+
+/// The Windows session the agent runs in, whose desktop it captures: the
+/// signed-in user's, or 0 for a service's, which has none.
+#[cfg(windows)]
+fn windows_session() -> Option<u32> {
+    unsafe extern "system" {
+        fn ProcessIdToSessionId(process: u32, session: *mut u32) -> i32;
+    }
+    let mut session = 0u32;
+    // SAFETY: `session` is a valid place for the call to write one u32.
+    let found = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) };
+    (found != 0).then_some(session)
 }
 
 /// The desktop on this machine's seat, or why there is none to capture.
@@ -258,7 +280,8 @@ pub struct Session {
 }
 
 /// The X display to capture, with the authority that opens it and the user
-/// whose desktop it is.
+/// whose desktop it is. On Windows, the agent's own session: `uid` is the
+/// session's number and `display` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Desktop {
     pub display: String,
