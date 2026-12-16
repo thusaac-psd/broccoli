@@ -1187,6 +1187,7 @@
   --bc-slate-glow: rgb(167 139 250 / 0.55);
   --bc-slate-pill: rgb(255 255 255 / 0.07);
   --bc-slate-pill-rule: rgb(255 255 255 / 0.2);
+  --bc-slate-row: #241c3d;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -1274,24 +1275,35 @@
   justify-content: center;
 }
 .bc-screen .bc-slate-live {
+  display: flex;
   width: 100%;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
   font-size: var(--bc-size-m);
 }
+/* A row is a flat solid strip on the slate's ground, the board's top three
+   ranked in the accent. */
 .bc-screen .bc-slate-live li {
   display: flex;
   height: 64px;
+  flex: none;
   align-items: center;
   gap: var(--bc-3);
   padding: 0 var(--bc-3);
-  background: var(--bc-ink);
-  border-bottom: var(--bc-hairline) solid var(--bc-rule);
+  border-radius: 4px;
+  background: var(--bc-slate-row);
 }
 .bc-screen .bc-slate-live .rank {
-  width: 2.5em;
+  width: 1.6em;
+  font-weight: var(--bc-weight-strong);
   color: var(--bc-paper-2);
   font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-slate-live li[data-top] .rank {
+  color: var(--bc-slate-accent);
 }
 .bc-screen .bc-slate-live .name {
   flex: 1;
@@ -1308,6 +1320,12 @@
   color: var(--bc-first);
 }
 .bc-screen .bc-slate-live b.no {
+  color: #ef8a80;
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-slate-live b.ok {
+  color: var(--bc-first-ink);
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-slate-live b.no {
   color: var(--bc-rejected);
 }
 .bc-screen .bc-slate-bar {
@@ -1690,6 +1708,7 @@
   --bc-slate-glow: rgb(124 58 237 / 0.22);
   --bc-slate-pill: rgb(27 21 48 / 0.05);
   --bc-slate-pill-rule: rgb(27 21 48 / 0.18);
+  --bc-slate-row: #e6e0f4;
   background:
     radial-gradient(circle, rgb(27 21 48 / 0.06) 1.5px, transparent 2px) 0 0 /
       48px 48px,
@@ -1705,7 +1724,6 @@
     ),
     linear-gradient(160deg, #f4f0ff 0%, #f7f5fb 55%, #eef8f6 100%);
 }
-.bc-screen .bc-slate[data-tone='light'] .bc-slate-live,
 .bc-screen .bc-slate[data-tone='light'] .bc-slate-bar {
   --bc-ink: #0f1218;
   --bc-paper: #f3f1ec;
