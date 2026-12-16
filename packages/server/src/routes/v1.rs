@@ -535,6 +535,7 @@ fn contest_participant_routes() -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::contest::assign_seats))
         .routes(routes!(handlers::contest::remove_participant))
         .routes(routes!(handlers::contest::list_roster))
+        .routes(routes!(handlers::contest::get_contest_seating))
         .routes(routes!(handlers::contest::adjust_participant_time))
         .routes(routes!(handlers::contest::list_time_adjustments))
         .routes(routes!(handlers::contest::disqualify_participants))

@@ -111,6 +111,10 @@ pub struct ContestParticipantResponse {
     /// The contestant's seat. Shown only to contest managers.
     #[schema(example = "B12")]
     pub seat: Option<String>,
+    /// The hostname of the machine the contestant uses. Shown only to
+    /// contest managers.
+    #[schema(example = "lab-b-12")]
+    pub machine: Option<String>,
     /// The people this account stands for, a team's members, in roster
     /// order. Shown only to contest managers here; a contest's type may name
     /// them on its board.
@@ -149,6 +153,183 @@ pub struct ContestRosterResponse {
     pub pagination: broccoli_api_types::shared::Pagination,
 }
 
+/// Where every participant of a contest sits, for the seat plan's preview
+/// and the printed seat chart: counts per room, seats or machines two
+/// participants share, and every participant in walking order.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ContestSeatingResponse {
+    /// Participants in the contest.
+    #[schema(example = 120)]
+    pub total: usize,
+    /// Participants with a seat.
+    #[schema(example = 117)]
+    pub seated: usize,
+    /// Each room as stored, in natural order (`Hall 2` before `Hall 10`),
+    /// participants with no room last as `room: null`.
+    pub rooms: Vec<SeatingRoom>,
+    /// Seats two or more participants share: the same room and seat once
+    /// trimmed and case-folded.
+    pub conflicts: Vec<SeatConflict>,
+    /// Machines two or more participants share, case-folded.
+    pub machine_conflicts: Vec<MachineConflict>,
+    /// Every participant, by room then seat in natural order (`A2` before
+    /// `A10`), those with no seat after the seated ones of their room.
+    pub seats: Vec<SeatingEntry>,
+}
+
+/// One room of a contest's seating.
+#[derive(Debug, Serialize, utoipa::ToSchema, PartialEq, Eq)]
+pub struct SeatingRoom {
+    /// The room as stored; `null` for participants with no room.
+    #[schema(example = "Hall A")]
+    pub room: Option<String>,
+    /// Participants in the room.
+    #[schema(example = 60)]
+    pub teams: usize,
+    /// Those of them with a seat.
+    #[schema(example = 58)]
+    pub seated: usize,
+}
+
+/// A seat two or more participants are given.
+#[derive(Debug, Serialize, utoipa::ToSchema, PartialEq, Eq)]
+pub struct SeatConflict {
+    /// The room as the first of them has it stored.
+    #[schema(example = "Hall A")]
+    pub room: Option<String>,
+    /// The seat as the first of them has it stored.
+    #[schema(example = "A12")]
+    pub seat: String,
+    /// Who shares it, by username, in walking order.
+    #[schema(example = json!(["team003", "team041"]))]
+    pub usernames: Vec<String>,
+}
+
+/// A machine two or more participants are given.
+#[derive(Debug, Serialize, utoipa::ToSchema, PartialEq, Eq)]
+pub struct MachineConflict {
+    /// The machine as the first of them has it stored.
+    #[schema(example = "lab-a-01")]
+    pub machine: String,
+    #[schema(example = json!(["team003", "team041"]))]
+    pub usernames: Vec<String>,
+}
+
+/// One participant of a contest's seating.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema, PartialEq, Eq)]
+pub struct SeatingEntry {
+    #[schema(example = 7)]
+    pub user_id: i32,
+    #[schema(example = "team007")]
+    pub username: String,
+    pub display_name: String,
+    #[schema(example = "THU-1")]
+    pub short_name: Option<String>,
+    #[schema(example = "Tsinghua University")]
+    pub organization: Option<String>,
+    #[schema(example = json!(["Alice Wang", "Bob Li"]))]
+    pub members: Vec<String>,
+    #[schema(example = "Hall A")]
+    pub room: Option<String>,
+    #[schema(example = "A7")]
+    pub seat: Option<String>,
+    #[schema(example = "lab-a-07")]
+    pub machine: Option<String>,
+}
+
+/// The seating of a contest whose participants are `entries`, in any order.
+pub fn seating_of(mut entries: Vec<SeatingEntry>) -> ContestSeatingResponse {
+    use crate::utils::text::natural_cmp;
+    use std::cmp::Ordering;
+    use std::collections::HashMap;
+
+    // Case apart, as a person reads a seat label (`a2` beside `A2`), then
+    // `None` (no room, no seat) after every value.
+    fn last_none(a: Option<&str>, b: Option<&str>) -> Ordering {
+        match (a, b) {
+            (Some(a), Some(b)) => {
+                natural_cmp(&a.to_lowercase(), &b.to_lowercase()).then_with(|| natural_cmp(a, b))
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }
+    }
+    entries.sort_by(|a, b| {
+        last_none(a.room.as_deref(), b.room.as_deref())
+            .then_with(|| last_none(a.seat.as_deref(), b.seat.as_deref()))
+            .then_with(|| natural_cmp(&a.username, &b.username))
+            .then_with(|| a.user_id.cmp(&b.user_id))
+    });
+
+    let mut rooms: Vec<SeatingRoom> = Vec::new();
+    for entry in &entries {
+        match rooms.last_mut() {
+            Some(last) if last.room == entry.room => {
+                last.teams += 1;
+                last.seated += usize::from(entry.seat.is_some());
+            }
+            _ => rooms.push(SeatingRoom {
+                room: entry.room.clone(),
+                teams: 1,
+                seated: usize::from(entry.seat.is_some()),
+            }),
+        }
+    }
+
+    let fold = |text: &str| text.trim().to_lowercase();
+    let mut by_seat: HashMap<(Option<String>, String), Vec<usize>> = HashMap::new();
+    let mut by_machine: HashMap<String, Vec<usize>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if let Some(seat) = &entry.seat {
+            by_seat
+                .entry((entry.room.as_deref().map(fold), fold(seat)))
+                .or_default()
+                .push(index);
+        }
+        if let Some(machine) = &entry.machine {
+            by_machine.entry(fold(machine)).or_default().push(index);
+        }
+    }
+    let mut seat_groups: Vec<Vec<usize>> = by_seat
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect();
+    seat_groups.sort();
+    let conflicts = seat_groups
+        .into_iter()
+        .map(|group| {
+            let first = &entries[group[0]];
+            SeatConflict {
+                room: first.room.clone(),
+                seat: first.seat.clone().unwrap_or_default(),
+                usernames: group.iter().map(|&i| entries[i].username.clone()).collect(),
+            }
+        })
+        .collect();
+    let mut machine_groups: Vec<Vec<usize>> = by_machine
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect();
+    machine_groups.sort();
+    let machine_conflicts = machine_groups
+        .into_iter()
+        .map(|group| MachineConflict {
+            machine: entries[group[0]].machine.clone().unwrap_or_default(),
+            usernames: group.iter().map(|&i| entries[i].username.clone()).collect(),
+        })
+        .collect();
+
+    ContestSeatingResponse {
+        total: entries.len(),
+        seated: entries.iter().filter(|e| e.seat.is_some()).count(),
+        rooms,
+        conflicts,
+        machine_conflicts,
+        seats: entries,
+    }
+}
+
 #[derive(Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ContestRosterQuery {
@@ -179,6 +360,9 @@ pub struct ContestRosterQuery {
     /// The account names its team's members.
     #[param(example = true)]
     pub has_members: Option<bool>,
+    /// Sits in this room, as stored; empty for those with no room.
+    #[param(example = "Hall A")]
+    pub room: Option<String>,
 }
 
 impl ContestRosterQuery {
@@ -188,6 +372,7 @@ impl ContestRosterQuery {
             time_adjusted: self.time_adjusted,
             disqualified: self.disqualified,
             has_members: self.has_members,
+            room: self.room.clone(),
         }
     }
 }
@@ -213,11 +398,16 @@ pub struct RosterFilters {
     #[schema(example = true)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_members: Option<bool>,
+    /// Sits in this room, as stored; empty for those with no room.
+    #[schema(example = "Hall A")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<String>,
 }
 
 impl RosterFilters {
-    /// The filters as SQL conditions on `contest_user` aliased `alias`, each
-    /// a fixed expression; empty when none is set.
+    /// The yes-or-no filters as SQL conditions on `contest_user` aliased
+    /// `alias`, each a fixed expression; empty when none is set. The room
+    /// filter is a value and comes from [`Self::room`].
     pub fn sql_conditions(&self, alias: &str) -> Vec<String> {
         let checks = [
             (
@@ -252,6 +442,16 @@ impl RosterFilters {
                 })
             })
             .collect()
+    }
+
+    /// The room filter: `None` narrows nothing, `Some(None)` keeps those
+    /// with no room, `Some(Some(room))` those in `room` exactly as stored.
+    /// It is a value, so callers bind it rather than splice it into SQL.
+    pub fn room(&self) -> Option<Option<String>> {
+        self.room.as_ref().map(|room| {
+            let room = room.trim();
+            (!room.is_empty()).then(|| room.to_string())
+        })
     }
 }
 
@@ -552,7 +752,7 @@ pub struct DisqualificationLogQuery {
     pub user_id: Option<i32>,
 }
 
-/// The longest room or seat name a participant may be given.
+/// The longest room, seat or machine name a participant may be given.
 pub const SEAT_FIELD_MAX_CHARS: usize = 64;
 
 /// The most participants one seat plan names: a whole roster.
@@ -565,6 +765,10 @@ pub struct SetParticipantSeatRequest {
     pub room: Option<String>,
     #[schema(example = "B12")]
     pub seat: Option<String>,
+    /// The hostname of the machine the contestant uses.
+    #[serde(default)]
+    #[schema(example = "lab-b-12")]
+    pub machine: Option<String>,
 }
 
 /// Which of a team's pictures.
@@ -709,18 +913,19 @@ pub fn normalize_members(members: &[String]) -> Result<Vec<String>, AppError> {
     Ok(names)
 }
 
-/// A room or seat as stored: trimmed, and `None` when blank.
+/// A room, seat or machine as stored: trimmed, and `None` when blank.
 pub fn normalize_seat_field(value: Option<&str>, field: &str) -> Result<Option<String>, AppError> {
     normalize_text_field(value, field, SEAT_FIELD_MAX_CHARS)
 }
 
-/// One seat plan row as stored: the username trimmed, room and seat
+/// One seat plan row as stored: the username trimmed, room, seat and machine
 /// normalized by [`normalize_seat_field`], members by [`normalize_members`],
 /// the profile by [`normalize_profile`].
 pub struct SeatRow {
     pub username: String,
     pub room: Option<String>,
     pub seat: Option<String>,
+    pub machine: Option<String>,
     pub members: Vec<String>,
     pub profile: ParticipantProfile,
 }
@@ -752,6 +957,7 @@ pub fn validate_assign_seats(req: &AssignSeatsRequest) -> Result<Vec<SeatRow>, A
             username: entry.username.trim().to_string(),
             room: normalize_seat_field(entry.room.as_deref(), "room")?,
             seat: normalize_seat_field(entry.seat.as_deref(), "seat")?,
+            machine: normalize_seat_field(entry.machine.as_deref(), "machine")?,
             members: normalize_members(&entry.members)?,
             profile: normalize_profile(
                 entry.organization.as_deref(),
