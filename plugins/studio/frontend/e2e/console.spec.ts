@@ -1246,7 +1246,9 @@ test.describe('feed wall', () => {
         list.scrollTop = list.scrollHeight / 2;
         await frames();
         const box = list.getBoundingClientRect();
-        const teams = [...list.querySelectorAll<HTMLElement>('[data-team]')]
+        const teams = Array.from(
+          list.querySelectorAll<HTMLElement>('[data-team]'),
+        )
           .filter((tile) => {
             const at = tile.getBoundingClientRect();
             return at.bottom > box.top && at.top < box.bottom;
