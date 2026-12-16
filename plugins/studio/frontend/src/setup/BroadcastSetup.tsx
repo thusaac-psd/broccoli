@@ -732,6 +732,9 @@ function Preflight({
             wayland: capture.data.agents.filter((a) => a.report?.wayland)
               .length,
             noTee: capture.data.agents.filter((a) => a.report?.no_tee).length,
+            copyLost: capture.data.agents.filter(
+              (a) => (a.report?.copy_lost.length ?? 0) > 0,
+            ).length,
           }
         : undefined,
   }).map((check) =>

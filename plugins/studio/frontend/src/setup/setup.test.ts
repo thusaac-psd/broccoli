@@ -353,6 +353,7 @@ test('the machines line names Wayland desktops before other trouble', () => {
     attention: number;
     wayland: number;
     noTee: number;
+    copyLost: number;
   }) =>
     preflight({
       overlayKeys: 1,
@@ -365,27 +366,34 @@ test('the machines line names Wayland desktops before other trouble', () => {
       machines,
     }).find((c) => c.id === 'machines');
   assert.equal(lines(), undefined);
-  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0 }), {
+  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 0, copyLost: 0 }), {
     id: 'machines',
     state: 'ok',
   });
-  assert.deepEqual(lines({ attention: 3, wayland: 0, noTee: 1 }), {
+  assert.deepEqual(lines({ attention: 3, wayland: 0, noTee: 1, copyLost: 0 }), {
     id: 'machines',
     state: 'warn',
     reason: 'attention',
     values: { count: 3 },
   });
-  assert.deepEqual(lines({ attention: 3, wayland: 2, noTee: 1 }), {
+  assert.deepEqual(lines({ attention: 3, wayland: 2, noTee: 1, copyLost: 0 }), {
     id: 'machines',
     state: 'warn',
     reason: 'wayland',
     values: { count: 2 },
   });
-  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 4 }), {
+  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 4, copyLost: 0 }), {
     id: 'machines',
     state: 'warn',
     reason: 'noTee',
     values: { count: 4 },
+  });
+  // A copy given up on is named before a missing tee muxer.
+  assert.deepEqual(lines({ attention: 0, wayland: 0, noTee: 4, copyLost: 1 }), {
+    id: 'machines',
+    state: 'warn',
+    reason: 'copyLost',
+    values: { count: 1 },
   });
 });
 
