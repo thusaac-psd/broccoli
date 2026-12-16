@@ -594,7 +594,7 @@ test.describe('brand kit', () => {
           )
           .evaluate((el) => getComputedStyle(el).color),
       )
-      .toBe('rgb(243, 241, 236)');
+      .toBe('rgb(244, 241, 251)');
     await page.getByTestId('kit-save').click();
     await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
     expect(state.kitSaves.at(-1)).toMatchObject({ accent: '#1a1f2b' });
