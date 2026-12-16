@@ -74,6 +74,7 @@
 'icpc.apiError.TRIES_HIDDEN' = '队伍的提交记录仅对组织者和公开榜单开放。'
 'icpc.apiError.RUNS_HIDDEN' = '提交动态仅对组织者和公开榜单开放。'
 'icpc.apiError.BAD_TEAM' = '提交动态的队伍须用用户 ID 指定。'
+'icpc.apiError.BAD_CURSOR' = '提交动态的分页游标须为 0 或以上的提交 ID。'
 'icpc.apiError.NOT_ON_BOARD' = '该队伍或题目不在此榜单上。'
 'icpc.apiError.INVALID_CEREMONY_WRITE' = '发布端发送了颁奖流程中不存在的步骤。'
 'icpc.apiError.CEREMONY_TAKEN' = '另一个发布端正在主持颁奖。'

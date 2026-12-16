@@ -31,7 +31,7 @@ sidebar_position: 3
 }
 ```
 
-当排行榜此刻正在对该查看者隐藏结果时，`held_back` 为 `true`：排行榜已封榜且有封榜期间的提交，或者反馈等级不向该查看者显示任何题目的分数。`runs` 是最新的提交，最新的在前。
+当排行榜此刻正在对该查看者隐藏结果时，`held_back` 为 `true`：排行榜已封榜且有封榜期间的提交，或者反馈等级不向该查看者显示任何题目的分数。`runs` 是最新的提交，最新的在前，或者其中一页（见[分页](#分页)）。
 
 每条提交包含以下字段。插件不知道或查看者无权看到的字段会从 JSON 中省略，而不是返回 `null`。
 
@@ -75,6 +75,7 @@ let feed = RunFeed {
         first_solve: true,
         disqualified: false,
     }],
+    more: false,
 };
 Ok(PluginHttpResponse {
     status: 200,
@@ -93,10 +94,20 @@ contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_runs"
 access = "spectator"
-shared = { max_age_ms = 2000 }
+shared = { max_age_ms = 2000, query = ["user_id", "after"] }
 ```
 
 每条提交的显示方式要与排行榜向同一查看者显示的完全一致；对无法查看完整排行榜的查看者拒绝提供提交动态，因为它会列出每个提交过的选手。除了 `after_judging`，还要在 `after_submission` 钩子中发布排行榜的变化（见[实时更新](./live-updates.md)），这样新提交一到，叠加层就会把它显示为 `pending`。提交动态的开销应只取决于它的长度，而不是比赛的规模：先读出最新的提交，再只读取这些提交需要的数据。直播密钥每秒可能读取四次。
+
+## 分页
+
+需要读取每一条提交的程序（比如导出工具）用 `?after=<提交 ID>` 分页读取提交动态：返回 ID 大于它的提交，ID 小的在前，最多 `PAGE_RUNS`（500）条。从 `after=0` 开始，只要这一页带有 `"more": true`，就用拿到的最后一个 ID 继续读。每条提交在分页里的显示与最新提交列表中完全一致，所以分页不会向查看者泄露提交动态隐藏的结果。
+
+用 `run_feed::after_of(&req.query)` 读取游标，对它拒绝的值返回 `400`。先在游标之后的全部提交上（至少比一页多一条）构建提交动态，再用 `RunFeed::page_after(after)` 截出这一页，它负责排序、限制条数并设置 `more`。在共享读取的 `query` 里声明 `after`，否则主机会在处理函数看到之前丢掉它：
+
+```toml
+shared = { max_age_ms = 2000, query = ["user_id", "after"] }
+```
 
 直播画面在 `/api/v1/p/T/api/plugins/T/contests/{contest_id}/runs` 读取比赛的提交动态，其中 `T` 既是比赛类型也是插件 id，并在收到 `T.board` 主题时重新读取；详见[直播画面从哪里读取](./board-feeds.md#直播画面从哪里读取)。
 
@@ -107,5 +118,7 @@ ICPC 插件提供
 
 IOI 插件提供
 `GET /api/v1/p/ioi/api/plugins/ioi/contests/{contest_id}/runs`。已评测的提交带有 `score`，即这次提交计入后该题在排行榜上的分数，而不是这次提交本身的分数；当该分数达到题目满分时带有 `accepted`。提交不带 `verdict` 或 `first_solve`。在不显示题目分数的反馈等级下，所有提交都是 `pending`，`held_back` 为 `true`。
+
+两者都支持用 `after` 分页。
 
 IOI 的提交动态只向能查看完整 IOI 排行榜的人开放。当 `scoreboard_visibility = admins_only` 时，比赛结束前只有工作人员能查看，所以直播密钥会得到 `403`，此类比赛进行期间 IOI 直播不显示任何内容。

@@ -74,6 +74,7 @@
 'icpc.apiError.TRIES_HIDDEN' = 'A team’s tries are shown to organizers and on the public ranklist only.'
 'icpc.apiError.RUNS_HIDDEN' = 'The run feed is shown to organizers and on the public ranklist only.'
 'icpc.apiError.BAD_TEAM' = 'The run feed names a team by its user id.'
+'icpc.apiError.BAD_CURSOR' = 'The run feed pages after a run id, 0 or above.'
 'icpc.apiError.NOT_ON_BOARD' = 'That team or problem is not on this board.'
 'icpc.apiError.INVALID_CEREMONY_WRITE' = 'The presenter sent a step the ceremony does not have.'
 'icpc.apiError.CEREMONY_TAKEN' = 'Another presenter is running the ceremony.'

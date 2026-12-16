@@ -224,7 +224,11 @@ pub(crate) fn run_feed(
             }
         })
         .collect();
-    RunFeed { held_back, runs }
+    RunFeed {
+        held_back,
+        runs,
+        more: false,
+    }
 }
 
 // -- API: GET /contests/{contest_id}/runs --------------------------------
@@ -234,7 +238,9 @@ pub(crate) fn run_feed(
 const RUN_FEED_LENGTH: i64 = 100;
 
 /// The contest's `RUN_FEED_LENGTH` latest runs on `problem_ids`, or
-/// `TEAM_RUNS` of `team`'s alone, latest first, each with its contestant's
+/// `TEAM_RUNS` of `team`'s alone, latest first; or, for a page (`after`),
+/// one more than `PAGE_RUNS` of those with ids above it, lowest first, so
+/// the page knows whether more follow. Each comes with its contestant's
 /// name and own time: one statement. A removed contestant's runs and
 /// staff's stay off, as off the board.
 #[cfg(target_arch = "wasm32")]
@@ -243,6 +249,7 @@ fn load_latest_runs(
     contest_id: i32,
     problem_ids: &[i32],
     team: Option<i32>,
+    after: Option<i32>,
 ) -> Result<Vec<LatestRun>, SdkError> {
     if problem_ids.is_empty() {
         return Ok(Vec::new());
@@ -254,9 +261,14 @@ fn load_latest_runs(
         Some(user_id) => format!(" AND s.user_id = {}", p.bind(user_id)),
         None => String::new(),
     };
-    let limit_placeholder = p.bind(match team {
-        Some(_) => broccoli_server_sdk::run_feed::TEAM_RUNS as i64,
-        None => RUN_FEED_LENGTH,
+    let (after_filter, order) = match after {
+        Some(id) => (format!(" AND s.id > {}", p.bind(id)), "s.id ASC"),
+        None => (String::new(), "s.created_at DESC, s.id DESC"),
+    };
+    let limit_placeholder = p.bind(match (after, team) {
+        (Some(_), _) => broccoli_server_sdk::run_feed::PAGE_RUNS as i64 + 1,
+        (None, Some(_)) => broccoli_server_sdk::run_feed::TEAM_RUNS as i64,
+        (None, None) => RUN_FEED_LENGTH,
     });
     let sql = format!(
         "SELECT s.id, s.user_id, s.problem_id, \
@@ -268,8 +280,8 @@ fn load_latest_runs(
          JOIN contest_user cu ON cu.contest_id = s.contest_id AND cu.user_id = s.user_id \
          JOIN \"user\" u ON u.id = s.user_id \
          WHERE s.contest_id = {contest_placeholder} \
-           AND s.problem_id IN ({problems}){team_filter} \
-         ORDER BY s.created_at DESC, s.id DESC \
+           AND s.problem_id IN ({problems}){team_filter}{after_filter} \
+         ORDER BY {order} \
          LIMIT {limit_placeholder}",
         created = broccoli_server_sdk::contest::instant_ms_sql("s.created_at"),
         judged = broccoli_server_sdk::contest::instant_ms_sql("s.judged_at"),
@@ -282,9 +294,8 @@ fn load_latest_runs(
 
 /// Every run the board's cells of `latest` read under `mode`
 /// (`scoreboard::counted_runs_sql`): one statement, over those cells only.
-/// The feed holds the contest's latest runs, so no run of a cell it shows is
-/// newer than the cell's latest run in it: each cell's whole history is the
-/// history up to its runs in the feed.
+/// A cell's runs newer than the feed's latest run of it may be read too (a
+/// page stops before them); [`run_feed`] counts only those up to each run.
 #[cfg(target_arch = "wasm32")]
 fn load_counted_runs(
     host: &Host,
@@ -356,6 +367,14 @@ pub(crate) fn handle_runs(
         )
         .into()
     })?;
+    let after = broccoli_server_sdk::run_feed::after_of(&req.query).map_err(|_| -> ApiError {
+        PluginHttpResponse::refuse(
+            400,
+            crate::refusal::Refusal::BadCursor,
+            "after names no run",
+        )
+        .into()
+    })?;
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -385,7 +404,7 @@ pub(crate) fn handle_runs(
         .into_iter()
         .map(|p| (p.problem_id, p.label))
         .collect();
-    let latest = load_latest_runs(host, contest_id, &problem_ids, team)?;
+    let latest = load_latest_runs(host, contest_id, &problem_ids, team, after)?;
 
     // What the board's cells read, only where the board shows them, and only
     // for the cells, contestants and problems of the latest runs.
@@ -469,6 +488,10 @@ pub(crate) fn handle_runs(
         },
         |row| elapsed_seconds(&clocks, row.who.user_id, row.created_ms),
     );
+    let feed = match after {
+        Some(after) => feed.page_after(after),
+        None => feed,
+    };
 
     Ok(PluginHttpResponse {
         status: 200,

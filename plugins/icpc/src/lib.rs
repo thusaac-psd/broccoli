@@ -1640,6 +1640,14 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         )
         .into()
     })?;
+    let after = broccoli_server_sdk::run_feed::after_of(&req.query).map_err(|_| -> ApiError {
+        PluginHttpResponse::refuse(
+            400,
+            crate::refusal::Refusal::BadCursor,
+            "after names no run",
+        )
+        .into()
+    })?;
     let info = req.contest()?;
     let contest_id = info.id;
     let phase = info.phase.stage();
@@ -1712,6 +1720,8 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         ),
         None => (submissions, RUN_FEED_LENGTH),
     };
+    // A page is cut from every run, so the feed is built over them all.
+    let length = if after.is_some() { usize::MAX } else { length };
     let mut feed = run_feed(
         &shown,
         fview.freeze_start_ms,
@@ -1720,6 +1730,9 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         &labels,
         length,
     );
+    if let Some(after) = after {
+        feed = feed.page_after(after);
+    }
     // A disqualified team's runs stay on the feed, marked, as its row stays
     // on the board.
     for run in &mut feed.runs {

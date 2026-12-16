@@ -71,6 +71,8 @@ shared = { max_age_ms = 2000 }
 # answer, as the board's. With `scoreboard_visibility = admins_only` a
 # broadcast key reads no full board until the contest ends, so it gets 403
 # here, and an IOI broadcast shows nothing during such a contest.
+# `after` pages it by run id, lowest first, for a reader that needs every
+# run; a page shows each run as the feed does.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/ioi/contests/{contest_id}/runs"
@@ -78,7 +80,7 @@ contest = "{contest_id}"
 contest_type = "ioi"
 handler = "api_runs"
 access = "spectator"
-shared = { max_age_ms = 2000, query = ["user_id"] }
+shared = { max_age_ms = 2000, query = ["user_id", "after"] }
 
 [[server.routes]]
 method = "GET"
