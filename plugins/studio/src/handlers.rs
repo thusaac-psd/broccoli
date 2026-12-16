@@ -1159,6 +1159,13 @@ pub fn handle_update_slate_on_air(
     )
 }
 
+/// Where each team sits, for a broadcast key or the contest's staff: what a
+/// slate's floor map draws.
+pub fn handle_floor(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
+    let (info, _) = broadcast_reader(req)?;
+    json(&crate::floor::read(host, info.id)?)
+}
+
 /// The contest's brand kit, for a broadcast key or the contest's staff.
 pub fn handle_kit(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, _) = broadcast_reader(req)?;

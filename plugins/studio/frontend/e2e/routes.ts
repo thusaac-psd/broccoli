@@ -11,6 +11,7 @@ import {
   FEED,
   FEED_TOKEN,
   FEEDS,
+  FLOOR,
   KIT,
   LOG,
   NOTICE,
@@ -31,6 +32,7 @@ export const ROUTES: MockRoute[] = [
   ['GET', at(SLATES), () => ({ slates: [], max: 100 })],
   ['GET', at(LOG), () => ({ entries: [] })],
   ['GET', at(KIT), () => ({ version: 0, kit: { sponsors: [], tone: 'dark' } })],
+  ['GET', at(FLOOR), () => ({ places: [] })],
   [
     'GET',
     at(CAPTURE),

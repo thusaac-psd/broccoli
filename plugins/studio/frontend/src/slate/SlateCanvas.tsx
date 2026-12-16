@@ -19,6 +19,8 @@ import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { ChartBlock } from './Chart.tsx';
 import { fitText, LEADING, roleSize } from './fit.ts';
+import type { Place } from './floor.ts';
+import { FloorBlock } from './FloorBlock.tsx';
 import {
   EMPTY_KIT,
   type Kit,
@@ -49,6 +51,8 @@ export interface SlateData {
   now: number;
   /** The contest's brand kit; the empty kit while it loads. */
   kit?: Kit;
+  /** Where each team sits, for a floor map; null until read. */
+  floor?: Place[] | null;
   /** This screen plays sound: only the program overlay does, so a test
       tone is heard on air and nowhere else. */
   audible?: boolean;
@@ -250,6 +254,10 @@ function BlockBody({
           artwork={artwork}
           now={data.now}
         />
+      );
+    case 'floor':
+      return (
+        <FloorBlock props={block.props} w={block.w} h={block.h} data={data} />
       );
     case 'chart':
       return (

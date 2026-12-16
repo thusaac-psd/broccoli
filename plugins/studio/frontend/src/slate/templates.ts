@@ -12,6 +12,7 @@ import audioCheck from './templates/audio-check.json' with { type: 'json' };
 import awardTitle from './templates/award-title.json' with { type: 'json' };
 import breakSlate from './templates/break.json' with { type: 'json' };
 import countdown from './templates/countdown.json' with { type: 'json' };
+import floor from './templates/floor.json' with { type: 'json' };
 import safeArea from './templates/safe-area.json' with { type: 'json' };
 import soFar from './templates/so-far.json' with { type: 'json' };
 import sponsors from './templates/sponsors.json' with { type: 'json' };
@@ -36,6 +37,7 @@ export const TEMPLATES: readonly Template[] = [
   technicalPause,
   sponsors,
   soFar,
+  floor,
   awardTitle,
   thankYou,
   testBars,

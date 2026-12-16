@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 
 import type { Pictures } from '../feed/use-screen-feed.ts';
+import type { Place } from './floor.ts';
 import type { Kit } from './kit.ts';
 import { readSlate, type Slate, slatePictures } from './model.ts';
 import { SlateCanvas, type SlateData } from './SlateCanvas.tsx';
@@ -17,6 +18,8 @@ export interface SlateSource {
   want: (hashes: string[]) => void;
   /** The contest's brand kit, read live. */
   kit: Kit;
+  /** Where each team sits, read live; null until read. */
+  floor: Place[] | null;
 }
 
 type Loaded =
@@ -76,6 +79,7 @@ export function SlateScene({
         artwork={source.artwork}
         {...data}
         kit={source.kit}
+        floor={source.floor}
       />
     ) : null;
   }
@@ -86,6 +90,7 @@ export function SlateScene({
       artwork={source.artwork}
       {...data}
       kit={source.kit}
+      floor={source.floor}
     />
   );
 }

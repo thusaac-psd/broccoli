@@ -1,3 +1,5 @@
+import type { FloorProps } from './floor.ts';
+
 // A slate as the server stores it (`slate.rs`): a 1920×1080 frame of blocks
 // that the overlays draw as the `slate` scene. The server checks every
 // slate before it stores one; a screen still reads each field it draws with
@@ -59,7 +61,8 @@ export type BlockContent =
   | { kind: 'qr'; props: { url: string } }
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
   | { kind: 'pattern'; props: { pattern: Pattern } }
-  | { kind: 'chart'; props: { chart: ChartKind } };
+  | { kind: 'chart'; props: { chart: ChartKind } }
+  | { kind: 'floor'; props: FloorProps };
 
 export type Block = BlockContent & {
   id: string;
@@ -110,6 +113,7 @@ const KINDS = new Set([
   'live',
   'pattern',
   'chart',
+  'floor',
 ]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

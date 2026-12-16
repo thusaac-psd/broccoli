@@ -19,6 +19,8 @@ import {
   FEED,
   FEED_TOKEN,
   FEEDS,
+  FLOOR,
+  floor,
   KIT,
   LOGO,
   logoHash,
@@ -981,6 +983,139 @@ test.describe('program overlay', () => {
       await page.screenshot({ path: info.outputPath(`so-far-${locale}.png`) });
     });
   }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`240 seats in three rooms fit the floor map, the board's top three marked (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true, { teams: 240 });
+      // Some teams have a short name, which the seat shows instead.
+      frozen.rows.forEach((row, i) => {
+        if (i % 3 === 0) {
+          (row as { short_name?: string }).short_name = `NEU-${i + 1}`;
+        }
+      });
+      const template = TEMPLATES.find((t) => t.id === 'floor')!;
+      const slate = instantiate(template, words(locale));
+      await open(page, [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(`${FEED}/board`), () => frozen],
+        ['GET', at(FLOOR), () => floor(240)],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'floor', version: 2, slate }),
+        ],
+      ]);
+      const map = page.locator('.bc-floor');
+      await expect(map.locator('.seat')).toHaveCount(240);
+      await expect(map.locator('.room')).toHaveCount(3);
+      await expect(map.locator('.seat[data-top]')).toHaveCount(3);
+      // The top three are the board's.
+      for (const row of frozen.rows.slice(0, 3)) {
+        await expect(
+          map.locator(`.seat[data-team="${row.user_id}"]`),
+        ).toHaveAttribute('data-top', String(row.rank));
+      }
+      await expect(
+        map.locator(`.seat[data-team="${frozen.rows[3]!.user_id}"] .name`),
+      ).toHaveText('NEU-4');
+      // Every seat sits inside the block, none over another.
+      const boxes = await map
+        .locator('.seat')
+        .evaluateAll((all) =>
+          all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+        );
+      const frame = (await map.boundingBox())!;
+      for (const box of boxes) {
+        expect(box.left).toBeGreaterThanOrEqual(frame.x - 0.5);
+        expect(box.right).toBeLessThanOrEqual(frame.x + frame.width + 0.5);
+        expect(box.bottom).toBeLessThanOrEqual(frame.y + frame.height + 0.5);
+      }
+      const overlaps = boxes.filter((a, i) =>
+        boxes.some(
+          (b, j) =>
+            j > i &&
+            a.left < b.right - 0.5 &&
+            b.left < a.right - 0.5 &&
+            a.top < b.bottom - 0.5 &&
+            b.top < a.bottom - 0.5,
+        ),
+      );
+      expect(overlaps).toEqual([]);
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`floor-${locale}.png`) });
+    });
+  }
+
+  test('a floor map of one room takes its rows, columns and aisles, or a pasted grid', async ({
+    page,
+  }, info) => {
+    const slateOf = (props: Record<string, unknown>) => ({
+      theme: 'default',
+      background: { source: 'theme', fit: 'cover' },
+      blocks: [
+        {
+          id: 'floor',
+          kind: 'floor',
+          x: 96,
+          y: 96,
+          w: 1728,
+          h: 888,
+          props: {
+            room: 'Hall C',
+            rows: 0,
+            cols: 0,
+            aisles: [],
+            grid: '',
+            ...props,
+          },
+        },
+      ],
+    });
+    let slate = slateOf({ cols: 12, aisles: [4, 8] });
+    let version = 2;
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+      ['GET', at(`${FEED}/board`), () => board(false, { teams: 240 })],
+      ['GET', at(FLOOR), () => floor(240)],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({ id: 7, name: 'floor', version, slate }),
+      ],
+    ]);
+    const map = page.locator('.bc-floor');
+    await expect(map.locator('.room')).toHaveCount(1);
+    await expect(map.locator('.seat')).toHaveCount(48);
+    // Seat C01 first, C13 opens the second row of twelve.
+    const left = (seat: string) =>
+      map
+        .locator(
+          `.seat[data-team="${1000 + floor(240).places.findIndex((p) => p.seat === seat)}"]`,
+        )
+        .evaluate((el) => (el as HTMLElement).offsetLeft);
+    expect(await left('C13')).toBe(await left('C01'));
+    // An aisle after the fourth seat: a wider step there than between seats.
+    const steps = [
+      (await left('C02')) - (await left('C01')),
+      (await left('C05')) - (await left('C04')),
+    ];
+    expect(steps[1]).toBeGreaterThan(steps[0]! * 1.3);
+    await settled(page);
+    await page.screenshot({ path: info.outputPath('floor-room.png') });
+
+    // A grid pasted from the lab's spreadsheet, by hostname.
+    slate = slateOf({
+      grid: 'lab-c01\tlab-c02\t\tlab-c03\nlab-c04\t\t\tlab-c05',
+    });
+    version = 3;
+    await page.clock.runFor(1_500);
+    await expect(map.locator('.seat')).toHaveCount(5);
+  });
 
   test('a scored contest draws its score shares and no solve line it cannot know', async ({
     page,
