@@ -23,6 +23,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use tracing::{Level, debug, error, info, warn};
 
+use crate::operations::{Conditions, Operations};
 use crate::recording::{self, DiskReport, RecordAnswer};
 
 /// How often the relay reports.
@@ -39,10 +40,6 @@ const RETRY: [Duration; 4] = [
     Duration::from_secs(5),
     Duration::from_secs(10),
 ];
-
-/// How long a condition sent to Operations stays raised after it was last
-/// seen: one seen again within it is not sent again.
-pub const CONDITION_QUIET: Duration = Duration::from_secs(60);
 
 /// The wait before MediaMTX is started again after it exits.
 const RESTART_AFTER: Duration = Duration::from_secs(1);
@@ -278,6 +275,13 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
     let mut last_read = Instant::now();
     let mut answer = None;
     let mut raised = Conditions::default();
+    let ops = Operations::new(
+        client.clone(),
+        &server,
+        options.contest,
+        &options.key,
+        &options.source,
+    );
     let mut seen = std::collections::BTreeSet::new();
     let mut recorder = Recorder::default();
     loop {
@@ -293,7 +297,8 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         Ok(status) => format!("MediaMTX exited ({status}); the relay started it again"),
                         Err(e) => format!("MediaMTX could not be waited on ({e}); the relay started it again"),
                     };
-                    tokio::spawn(issue(client.clone(), server.clone(), options.clone(), "media-restart", summary));
+                    let ops = ops.clone();
+                    tokio::spawn(async move { ops.issue("media-restart", &summary).await });
                 }
                 tokio::time::sleep(RESTART_AFTER).await;
                 child = start(&options, &config_file, &auth, &errors)?;
@@ -301,7 +306,8 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
             }
             Some(line) = error_lines.recv() => {
                 if raised.due("media", Instant::now()) {
-                    tokio::spawn(issue(client.clone(), server.clone(), options.clone(), "media", line));
+                    let ops = ops.clone();
+                    tokio::spawn(async move { ops.issue("media", &line).await });
                 }
             }
             _ = tick.tick() => {
@@ -327,7 +333,8 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         "The relay's disk has {:.1}% free; recording stops below 2%",
                         disk.free_percent()
                     );
-                    tokio::spawn(issue(client.clone(), server.clone(), options.clone(), "disk", summary));
+                    let ops = ops.clone();
+                    tokio::spawn(async move { ops.issue("disk", &summary).await });
                 }
                 if let Some(feeds) = &feeds {
                     let deleted = recorder.deleted.clone();
@@ -355,60 +362,9 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
                         }
                     }
                 }
-                heartbeat(&client, &server, &options, feeds.as_deref(), answer.as_ref(), last_read).await;
+                heartbeat(&ops, feeds.as_deref(), answer.as_ref(), last_read).await;
             }
         }
-    }
-}
-
-/// The conditions sent to Operations, each with when it was last seen, so
-/// a condition is sent once when it starts and again only after it has been
-/// quiet for [`CONDITION_QUIET`].
-#[derive(Debug, Default)]
-pub struct Conditions {
-    seen: std::collections::HashMap<&'static str, Instant>,
-}
-
-impl Conditions {
-    /// Notes `condition` seen at `now`; true when it is new or had gone
-    /// quiet, so it is due to be sent.
-    pub fn due(&mut self, condition: &'static str, now: Instant) -> bool {
-        match self.seen.insert(condition, now) {
-            Some(last) => now.duration_since(last) >= CONDITION_QUIET,
-            None => true,
-        }
-    }
-}
-
-/// Tells Operations of `condition` on this relay, with `summary`. Spawned,
-/// so a slow server never holds up a report.
-async fn issue(
-    client: reqwest::Client,
-    server: String,
-    options: RelayOptions,
-    condition: &'static str,
-    summary: String,
-) {
-    let url = format!(
-        "{server}/api/v1/contests/{}/broadcast/issues",
-        options.contest
-    );
-    let body = json!({
-        "source": options.source,
-        "condition": condition,
-        "summary": summary.chars().take(300).collect::<String>(),
-        "release": env!("CARGO_PKG_VERSION"),
-    });
-    match client
-        .post(url)
-        .header("X-Broadcast-Key", &options.key)
-        .json(&body)
-        .send()
-        .await
-    {
-        Ok(res) if res.status().is_success() => {}
-        Ok(res) => warn!("the server answered {} to an issue report", res.status()),
-        Err(e) => warn!("reporting an issue: {}", e.without_url()),
     }
 }
 
@@ -862,9 +818,7 @@ impl Recorder {
 /// Its data age is the time since MediaMTX last answered, so a MediaMTX
 /// that stopped answering shows as behind.
 async fn heartbeat(
-    client: &reqwest::Client,
-    server: &str,
-    options: &RelayOptions,
+    ops: &Operations,
     feeds: Option<&[FeedReport]>,
     answer: Option<&ReportAnswer>,
     last_read: Instant,
@@ -875,30 +829,13 @@ async fn heartbeat(
         (None, None) => String::new(),
     };
     // Watched by Operations: its silence, or too many feeds down, alerts.
-    let body = json!({
-        "source": options.source,
-        "kind": "relay",
-        "showing": showing,
-        "watched": true,
-        "degraded": answer.is_some_and(|answer| answer.degraded),
-        "data_age_ms": u64::try_from(last_read.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "release": env!("CARGO_PKG_VERSION"),
-    });
-    let url = format!(
-        "{server}/api/v1/contests/{}/broadcast/heartbeat",
-        options.contest
-    );
-    match client
-        .post(url)
-        .header("X-Broadcast-Key", &options.key)
-        .json(&body)
-        .send()
-        .await
-    {
-        Ok(res) if res.status().is_success() => {}
-        Ok(res) => warn!("the server answered {} to the heartbeat", res.status()),
-        Err(e) => warn!("sending the heartbeat: {}", e.without_url()),
-    }
+    ops.heartbeat(
+        "relay",
+        &showing,
+        answer.is_some_and(|answer| answer.degraded),
+        Some(last_read.elapsed()),
+    )
+    .await;
 }
 
 #[cfg(test)]
@@ -1101,18 +1038,6 @@ mod tests {
             ("eth0".to_string(), "fe80::1".parse().unwrap()),
         ];
         assert_eq!(lan_addresses(interfaces), ["10.0.0.5", "192.168.1.9"]);
-    }
-
-    #[test]
-    fn a_condition_is_sent_once_until_it_has_been_quiet_a_minute() {
-        let start = Instant::now();
-        let at = |secs: u64| start + Duration::from_secs(secs);
-        let mut raised = Conditions::default();
-        assert!(raised.due("media", at(0)));
-        assert!(!raised.due("media", at(30)));
-        assert!(!raised.due("media", at(80)), "seen 50 s ago");
-        assert!(raised.due("media-restart", at(80)), "each condition apart");
-        assert!(raised.due("media", at(140)));
     }
 
     #[test]

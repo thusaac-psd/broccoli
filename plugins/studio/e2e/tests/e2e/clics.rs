@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use broccoli_feeds::clics::accounts::{Accounts, View};
-use broccoli_feeds::clics::run::{ClicsOptions, run_on};
+use broccoli_feeds::clics::run::{ClicsOptions, NO_STAFF, NOT_STAFF, run_on};
 use chrono::Utc;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -170,6 +170,7 @@ async fn the_bridge_serves_the_frozen_contest_to_icpc_tools() {
     assert_eq!(bridge.get(None, "/api").await.0, 401);
     let (status, body) = bridge.get(Some(View::Full), &path("")).await;
     assert_eq!(status, 503, "{body}");
+    assert_eq!(body["message"], NO_STAFF);
 
     let (_, api) = bridge.get(Some(View::Frozen), "/api").await;
     assert_eq!(api["version"], "2026-01");
@@ -263,6 +264,79 @@ async fn the_bridge_serves_the_frozen_contest_to_icpc_tools() {
         .get(Some(View::Frozen), &format!("{feed_path}?since_id=1"))
         .await;
     assert_eq!(status, 400);
+
+    // The full view: a contestant signed in to the bridge sees the board
+    // frozen, so the view refuses rather than pass that off as everything.
+    let staff = |token: String| {
+        let (server, dir) = (app.base_url.clone(), dir.path().to_owned());
+        async move {
+            tokio::task::spawn_blocking(move || {
+                broccoli_feeds::clics::login::login_with_token(&server, &dir, &token)
+            })
+            .await
+            .unwrap()
+            .unwrap()
+        }
+    };
+    assert_eq!(staff(ana.clone()).await, "clics_ana");
+    let refusal = |message: &'static str| {
+        let (bridge, path) = (&bridge, &path);
+        async move {
+            let (status, body) = bridge.get(Some(View::Full), &path("")).await;
+            status == 503 && body["message"] == message
+        }
+    };
+    until("the full view refuses a contestant", || refusal(NOT_STAFF)).await;
+    // An organizer sees through the freeze: every judgement, while the
+    // frozen view still holds the frozen ones back.
+    assert_eq!(staff(admin.clone()).await, "clics_admin");
+    until("the full view reads as the organizer", || async {
+        bridge
+            .get(Some(View::Full), &path("/judgements"))
+            .await
+            .1
+            .as_array()
+            .is_some_and(|j| j.len() == 4)
+    })
+    .await;
+    let (_, frozen_judgements) = bridge.get(Some(View::Frozen), &path("/judgements")).await;
+    assert_eq!(frozen_judgements.as_array().unwrap().len(), 2);
+    let (_, full_board) = bridge.get(Some(View::Full), &path("/scoreboard")).await;
+    let ben_row = full_board["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["team_id"] == *ben_id.to_string())
+        .unwrap();
+    assert_eq!(ben_row["score"]["num_solved"], 1, "{full_board}");
+    // The bridge reports to Broccoli as a source Operations watches.
+    until("the bridge reports who it reads as", || async {
+        let sources = app
+            .get_with_token(
+                &format!("/api/v1/contests/{contest}/broadcast/sources"),
+                &admin,
+            )
+            .await;
+        sources.body["sources"].as_array().is_some_and(|all| {
+            all.iter().any(|s| {
+                s["kind"] == "clics"
+                    && s["showing"].as_str().is_some_and(|showing| {
+                        showing.starts_with("frozen and full (as clics_admin)")
+                    })
+            })
+        })
+    })
+    .await;
+    // Signed out, the full view stops; the frozen view goes on.
+    let (server, place) = (app.base_url.clone(), dir.path().to_owned());
+    let removed =
+        tokio::task::spawn_blocking(move || broccoli_feeds::clics::login::logout(&server, &place))
+            .await
+            .unwrap()
+            .unwrap();
+    assert!(removed);
+    until("the full view stops once signed out", || refusal(NO_STAFF)).await;
+    assert_eq!(bridge.get(Some(View::Frozen), &path("")).await.0, 200);
 
     bridge.stop.cancel();
     running.await.unwrap().unwrap();

@@ -7,12 +7,14 @@
 //! team's screen and webcam to the relay, from the inputs [`devices`]
 //! finds. [`clics`] serves a contest to ICPC tools as the CLICS Contest API,
 //! from the same board and run feeds the overlays read. [`install`] makes
-//! each a systemd service, so it starts at boot.
+//! each a systemd service, so it starts at boot. [`operations`] tells
+//! Broccoli how each stands.
 
 pub mod capture;
 pub mod clics;
 pub mod devices;
 #[cfg(target_os = "linux")]
 pub mod install;
+pub mod operations;
 pub mod recording;
 pub mod relay;

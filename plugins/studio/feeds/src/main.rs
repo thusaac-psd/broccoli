@@ -75,6 +75,29 @@ enum ClicsCommand {
         #[arg(long)]
         contest: i32,
     },
+    /// Sign a staff member in to the bridge, for the full view: enter the
+    /// code shown in the browser. The bridge keeps the session and
+    /// refreshes it itself; a running bridge takes it at its next read.
+    Login {
+        #[command(flatten)]
+        target: Target,
+        /// Where the bridge keeps its state. Defaults to the installed
+        /// service's directory for the contest.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Keep this access token (a staff member's, for example one copied
+        /// from the web UI) instead of signing in through the browser.
+        #[arg(long, env = "BROCCOLI_TOKEN", hide_env_values = true)]
+        token: Option<String>,
+    },
+    /// Sign the bridge's staff member out: the full view stops serving.
+    Logout {
+        #[command(flatten)]
+        target: Target,
+        /// Where the bridge keeps its state.
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
     /// Print the two accounts ICPC tools sign in with.
     Accounts {
         /// Where the bridge keeps its accounts. Defaults to the installed
@@ -369,6 +392,40 @@ async fn clics_command(command: ClicsCommand) -> anyhow::Result<()> {
         ClicsCommand::Accounts { dir, contest } => {
             let (accounts, _) = clics::accounts::Accounts::load_or_make(&clics_dir(dir, contest))?;
             print_accounts(&accounts);
+            Ok(())
+        }
+        ClicsCommand::Login { target, dir, token } => {
+            let dir = clics_dir(dir, target.contest);
+            let name = tokio::task::spawn_blocking(move || match token {
+                Some(token) => clics::login::login_with_token(&target.server, &dir, &token),
+                None => clics::login::login(&target.server, &dir, |code| {
+                    println!(
+                        "Open {} and enter the code {}, signed in as a staff member of the contest.",
+                        code.verification_url, code.user_code
+                    );
+                }),
+            })
+            .await
+            .context("signing in")??;
+            println!(
+                "Signed in as {name}. The bridge reads the full view as {name} from its next read,                  and keeps the sign-in fresh itself."
+            );
+            Ok(())
+        }
+        ClicsCommand::Logout { target, dir } => {
+            let dir = clics_dir(dir, target.contest);
+            let removed =
+                tokio::task::spawn_blocking(move || clics::login::logout(&target.server, &dir))
+                    .await
+                    .context("signing out")??;
+            println!(
+                "{}",
+                if removed {
+                    "Signed out. The full view stops serving at the bridge's next read."
+                } else {
+                    "No staff member was signed in to the bridge."
+                }
+            );
             Ok(())
         }
         ClicsCommand::Rotate { dir, contest } => {

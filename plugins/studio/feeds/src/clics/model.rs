@@ -13,52 +13,68 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use anyhow::Context;
+use broccoli_cli_core::api::contest::ContestResponse;
 use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow, CellStatus, TryPenalty};
 use broccoli_server_sdk::run_feed::{FeedRun, RunStatus};
 use broccoli_server_sdk::types::Verdict;
-use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{SecondsFormat, TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-/// The contest as the host answers it (`spectate`, or `getContest` for
-/// staff): the fields used. Its end is where its timeline ends now, so a
-/// pause that moved it moves the export's duration too.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(from = "HostContestWire")]
+/// The contest as the host answers it (`spectate`, or the contest itself
+/// for staff), placed on its clock: an organizer may pause it, which stops
+/// its clock and moves its end. The host's timeline gives where the end is
+/// now, so the contest time of a moment is its length less the contest time
+/// still to run from it: exact for the present moment, and for any moment no
+/// pause has followed since.
+#[derive(Debug, Clone, PartialEq)]
 pub struct HostContest {
     pub id: i32,
     pub title: String,
     pub contest_type: String,
-    pub start_time: DateTime<Utc>,
-    pub end_time: DateTime<Utc>,
+    /// When it was set to start, in epoch milliseconds: what CLICS reports
+    /// as its start.
+    pub start_ms: i64,
+    /// Its length in contest time, which a pause does not change.
+    pub length_ms: i64,
+    /// Where its end is now, in epoch milliseconds, every pause so far
+    /// counted.
+    pub ends_at_ms: i64,
 }
 
-#[derive(Deserialize)]
-struct HostContestWire {
-    id: i32,
-    title: String,
-    contest_type: String,
-    start_time: DateTime<Utc>,
-    timeline: Timeline,
-}
+impl HostContest {
+    pub fn from_response(contest: &ContestResponse) -> anyhow::Result<Self> {
+        let contest_type = contest
+            .contest_type
+            .clone()
+            .context("the contest has no contest type, so it has no board to serve")?;
+        Ok(Self {
+            id: contest.id,
+            title: contest.title.clone(),
+            contest_type,
+            // raw-contest-time: the scheduled start CLICS reports as the contest's start; contest time comes from the timeline.
+            start_ms: contest.start_time.timestamp_millis(),
+            length_ms: (contest.end_time - contest.start_time).num_milliseconds(),
+            ends_at_ms: contest.timeline.ends_at.timestamp_millis(),
+        })
+    }
 
-#[derive(Deserialize)]
-struct Timeline {
-    ends_at: DateTime<Utc>,
-}
-
-impl From<HostContestWire> for HostContest {
-    fn from(wire: HostContestWire) -> Self {
-        Self {
-            id: wire.id,
-            title: wire.title,
-            contest_type: wire.contest_type,
-            start_time: wire.start_time,
-            end_time: wire.timeline.ends_at,
-        }
+    /// The contest time of the moment `at_ms`, from its start (negative
+    /// before it) to its length (after its end).
+    pub fn contest_ms(&self, at_ms: i64) -> i64 {
+        (self.length_ms - (self.ends_at_ms - at_ms)).min(self.length_ms)
     }
 }
+
+/// CLICS's name for an absolute start: the contest's, a judgement's.
+// raw-contest-time: the CLICS property name, not a read of the contest's start.
+pub const START_TIME: &str = "start_time";
+
+/// CLICS's name for an absolute end: a judgement's.
+// raw-contest-time: the CLICS property name, not a read of the contest's end.
+pub const END_TIME: &str = "end_time";
 
 /// One read of a contest: what the export is built from.
 #[derive(Debug, Clone)]
@@ -89,21 +105,25 @@ pub struct Milestones {
 impl Milestones {
     /// The milestones after `reading`: each set once, when first passed.
     pub fn after(&self, reading: &Reading) -> Self {
-        let start = reading.contest.start_time.timestamp_millis();
-        let end = reading.contest.end_time.timestamp_millis();
+        let contest = &reading.contest;
+        let start = contest.start_ms;
+        let end = contest.ends_at_ms;
         let now = reading.at_ms;
+        let elapsed = contest.contest_ms(now);
         let mut next = self.clone();
         if let Some(from) = reading.board.holds_from_seconds {
             next.freeze_from_seconds = Some(from);
         }
-        if now >= start && next.started_ms.is_none() {
+        if elapsed >= 0 && next.started_ms.is_none() {
             next.started_ms = Some(start);
         }
+        // The freeze began where the contest time to run fell to what it
+        // leaves: told by the end as it stands, so a pause before it counts.
         if let Some(from) = next.freeze_from_seconds
             && next.frozen_ms.is_none()
-            && (reading.board.held_back || now >= start + from * 1000)
+            && (reading.board.held_back || elapsed >= from * 1000)
         {
-            next.frozen_ms = Some(start + from * 1000);
+            next.frozen_ms = Some(end - (contest.length_ms - from * 1000));
         }
         if now >= end && next.ended_ms.is_none() {
             next.ended_ms = Some(end);
@@ -166,7 +186,7 @@ pub fn access(scored: bool, penalty: bool) -> Value {
                 &[
                     "id",
                     "name",
-                    "start_time",
+                    START_TIME,
                     "duration",
                     "scoreboard_freeze_duration",
                     "scoreboard_type",
@@ -220,7 +240,7 @@ pub fn access(scored: bool, penalty: bool) -> Value {
                 "id",
                 "submission_id",
                 "judgement_type_id",
-                "end_time",
+                END_TIME,
                 "end_contest_time",
             ],
         ),
@@ -363,8 +383,8 @@ fn object(pairs: impl IntoIterator<Item = (&'static str, Value)>) -> Value {
 /// The export of `reading`, with the state `milestones` give.
 pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
     let contest = &reading.contest;
-    let start = contest.start_time.timestamp_millis();
-    let duration = contest.end_time.timestamp_millis() - start;
+    let start = contest.start_ms;
+    let duration = contest.length_ms;
     let scored = scores(&reading.board);
     let penalty = reading.board.penalty.as_ref();
     let freeze = milestones
@@ -373,7 +393,7 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
     let contest_obj = object([
         ("id", json!(contest.id.to_string())),
         ("name", json!(contest.title)),
-        ("start_time", json!(time(start))),
+        (START_TIME, json!(time(start))),
         ("duration", json!(reltime(duration))),
         ("scoreboard_freeze_duration", json!(freeze)),
         (
@@ -502,7 +522,7 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
     collections.insert(
         "judgements",
         runs.iter()
-            .filter_map(|run| judgement(run, start).map(|j| (run.id.to_string(), j)))
+            .filter_map(|run| judgement(run).map(|j| (run.id.to_string(), j)))
             .collect(),
     );
     let scoreboard = scoreboard(reading, &state, scored);
@@ -553,7 +573,7 @@ fn team(row: &BoardRow) -> Value {
 
 /// A judged run's judgement. A run the reader is not shown the result of
 /// has none, as CLICS shows a frozen run.
-fn judgement(run: &FeedRun, start_ms: i64) -> Option<Value> {
+fn judgement(run: &FeedRun) -> Option<Value> {
     if run.status != RunStatus::Judged {
         return None;
     }
@@ -568,16 +588,20 @@ fn judgement(run: &FeedRun, start_ms: i64) -> Option<Value> {
         ("id", json!(run.id.to_string())),
         ("submission_id", json!(run.id.to_string())),
         ("judgement_type_id", json!(kind.filter(|_| end.is_some()))),
-        ("end_time", json!(end.map(time))),
+        (END_TIME, json!(end.map(time))),
+        // On the run's own clock: its time, and the judging after it.
         (
             "end_contest_time",
-            json!(end.map(|ms| reltime(ms - start_ms))),
+            json!(
+                end.map(|ms| reltime(
+                    run.contest_seconds * 1000 + (ms - run.submitted_at_ms).max(0)
+                ))
+            ),
         ),
     ]))
 }
 
 fn scoreboard(reading: &Reading, state: &Value, scored: bool) -> Value {
-    let start = reading.contest.start_time.timestamp_millis();
     let rows: Vec<Value> = reading
         .board
         .rows
@@ -633,7 +657,7 @@ fn scoreboard(reading: &Reading, state: &Value, scored: bool) -> Value {
         .collect();
     json!({
         "time": time(reading.at_ms),
-        "contest_time": reltime(reading.at_ms - start),
+        "contest_time": reltime(reading.contest.contest_ms(reading.at_ms)),
         "state": state,
         "rows": rows,
     })
@@ -651,8 +675,9 @@ mod tests {
             id: 4,
             title: "Spring Finals".into(),
             contest_type: "icpc".into(),
-            start_time: Utc.timestamp_millis_opt(START).unwrap(),
-            end_time: Utc.timestamp_millis_opt(START + 5 * 3_600_000).unwrap(),
+            start_ms: START,
+            length_ms: 5 * 3_600_000,
+            ends_at_ms: START + 5 * 3_600_000,
         }
     }
 
@@ -753,17 +778,34 @@ mod tests {
     }
 
     #[test]
-    fn the_contest_ends_where_its_timeline_does() {
-        let read: HostContest = serde_json::from_value(json!({
-            "id": 4, "title": "Spring Finals", "contest_type": "icpc",
-            "start_time": "2026-12-16T01:00:00Z", "end_time": "2026-12-16T06:00:00Z",
-            "timeline": {"ends_at": "2026-12-16T06:10:00Z", "paused_since": null},
-        }))
-        .unwrap();
+    fn a_pause_moves_the_end_and_not_the_contest_time() {
+        // Paused ten minutes so far: the end moved, the length did not.
+        let paused = HostContest {
+            ends_at_ms: START + 5 * 3_600_000 + 600_000,
+            ..contest()
+        };
+        assert_eq!(contest().contest_ms(START - 1000), -1000);
         assert_eq!(
-            read.end_time.timestamp() - read.start_time.timestamp(),
-            5 * 3600 + 600
+            paused.contest_ms(START + 5 * 3_600_000 + 600_000),
+            5 * 3_600_000
         );
+        assert_eq!(
+            paused.contest_ms(START + 4 * 3_600_000 + 600_000),
+            4 * 3_600_000
+        );
+        assert_eq!(paused.contest_ms(START + 9 * 3_600_000), 5 * 3_600_000);
+        // The freeze began where an hour was left, after the pause.
+        let r = Reading {
+            contest: paused,
+            board: board(true),
+            runs: vec![],
+            at_ms: START + 4 * 3_600_000 + 700_000,
+        };
+        let m = Milestones::default().after(&r);
+        assert_eq!(m.frozen_ms, Some(START + 4 * 3_600_000 + 600_000));
+        let out = export(&r, &m);
+        assert_eq!(out.contest["duration"], "5:00:00.000");
+        assert_eq!(out.scoreboard["contest_time"], "4:01:40.000");
     }
 
     #[test]

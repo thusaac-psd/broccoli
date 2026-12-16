@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, Bytes};
@@ -15,6 +15,7 @@ use axum::http::{HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tracing::info;
 
 use super::accounts::{Accounts, View};
 use super::journal::{Event, Journal};
@@ -64,6 +65,17 @@ impl ViewState {
         MAX_FEEDS - self.feeds.available_permits()
     }
 
+    /// Makes the view answer `why` (503), or serve again with `None`; its
+    /// export and log stay, for when it serves again.
+    pub fn set_unavailable(&self, why: Option<&str>) {
+        let live = self.live.read().unwrap_or_else(|e| e.into_inner());
+        if live.unavailable.as_deref() == why {
+            return;
+        }
+        drop(live);
+        self.update(|live| live.unavailable = why.map(str::to_owned));
+    }
+
     /// Runs `change` on the view and tells its feeds.
     pub fn update<T>(&self, change: impl FnOnce(&mut Live) -> T) -> T {
         let out = {
@@ -80,6 +92,41 @@ pub struct Bridge {
     pub accounts: Accounts,
     pub contest_id: String,
     pub views: HashMap<View, Arc<ViewState>>,
+    /// Reads of the full view, which the log tells.
+    pub full_reads: UseLog,
+}
+
+/// How often the log tells that the full view is read, after its first
+/// read.
+pub const USE_LOG_EVERY: Duration = Duration::from_secs(60);
+
+/// The full view's reads, told in the log at its first read and then at
+/// most once every [`USE_LOG_EVERY`], with how many came since.
+#[derive(Default)]
+pub struct UseLog {
+    told: Mutex<(Option<Instant>, u64)>,
+}
+
+impl UseLog {
+    /// Counts one read at `now`; the log line due, if one is.
+    pub fn note(&self, now: Instant) -> Option<String> {
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let (last, since) = &mut *told;
+        *since += 1;
+        let line = match last {
+            None => {
+                "the full view was read for the first time, results hidden by the freeze included"
+                    .to_owned()
+            }
+            Some(at) if now.duration_since(*at) >= USE_LOG_EVERY => {
+                format!("the full view was read {since} time(s) in the last minute or more")
+            }
+            Some(_) => return None,
+        };
+        *last = Some(now);
+        *since = 0;
+        Some(line)
+    }
 }
 
 pub fn router(bridge: Arc<Bridge>) -> Router {
@@ -124,6 +171,11 @@ fn answer(bridge: &Bridge, request: Request<Body>) -> Response {
     let Some(view) = bridge.accounts.check(auth) else {
         return error(StatusCode::UNAUTHORIZED, "sign in as frozen or full");
     };
+    if view == View::Full
+        && let Some(line) = bridge.full_reads.note(Instant::now())
+    {
+        info!("{line}");
+    }
     let Some(state) = bridge.views.get(&view) else {
         return error(StatusCode::SERVICE_UNAVAILABLE, "this view is not served");
     };
@@ -250,6 +302,11 @@ impl FeedState {
             }
             let next: Vec<Event> = {
                 let live = self.state.live.read().unwrap_or_else(|e| e.into_inner());
+                // A view that stops serving (its staff signed out) ends
+                // its feeds; a client reconnects once it serves again.
+                if live.unavailable.is_some() {
+                    return None;
+                }
                 match &self.sent {
                     Some(token) => live.journal.since(token)?.to_vec(),
                     None => live.journal.events().to_vec(),
@@ -293,4 +350,22 @@ fn feed(state: Arc<ViewState>, first: Vec<Event>, permit: OwnedSemaphorePermit) 
         HeaderValue::from_static("application/x-ndjson"),
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_full_view_is_told_at_its_first_read_then_once_a_minute() {
+        let log = UseLog::default();
+        let start = Instant::now();
+        let at = |secs: u64| start + Duration::from_secs(secs);
+        assert!(log.note(at(0)).unwrap().contains("first time"));
+        assert_eq!(log.note(at(10)), None);
+        assert_eq!(log.note(at(59)), None);
+        let line = log.note(at(60)).unwrap();
+        assert!(line.contains("3 time(s)"), "{line}");
+        assert_eq!(log.note(at(61)), None);
+    }
 }

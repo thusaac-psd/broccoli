@@ -1,14 +1,19 @@
 //! Reading a contest from the server as the overlays do: the host's contest,
 //! and the contest plugin's board and run feeds, over HTTP with a broadcast
-//! key. Every run is read once by paging the run feed (`after`), then kept
+//! key, or as a signed-in staff member, who sees through the freeze. Every
+//! run is read once by paging the run feed (`after`), then kept
 //! up to date from the latest runs and new pages, with the whole feed read
 //! again now and then and whenever the board starts or stops holding
 //! results back, when many runs change at once.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
+use broccoli_cli_core::api::contest::ContestResponse;
+use broccoli_cli_core::client::Client;
+use broccoli_cli_core::session::SessionError;
 use broccoli_server_sdk::board_feed::BoardFeed;
 use broccoli_server_sdk::run_feed::{FeedRun, RunFeed};
 use chrono::DateTime;
@@ -26,13 +31,73 @@ pub const SWEEP_EVERY: Duration = Duration::from_secs(30);
 pub enum Reader {
     /// A broadcast key: what goes on air, the frozen view.
     Key(String),
+    /// A staff member's own session, kept by the bridge (`clics login`):
+    /// the board as staff see it, the full view. The session refreshes
+    /// itself as it is used, for as long as its refresh token lasts.
+    Staff(Arc<Client>),
+}
+
+/// The staff session ended: the server refused to refresh it, so only a new
+/// sign-in reads the full view again.
+#[derive(Debug)]
+pub struct SignedOut;
+
+impl std::fmt::Display for SignedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the staff sign-in has ended")
+    }
+}
+
+impl std::error::Error for SignedOut {}
+
+/// The account signed in sees the board as a spectator does: frozen, or
+/// not whole. It is not staff of the contest, so it reads no full view.
+#[derive(Debug)]
+pub struct NotStaff;
+
+impl std::fmt::Display for NotStaff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the account signed in does not see the whole board")
+    }
+}
+
+impl std::error::Error for NotStaff {}
+
+/// A session's answer as a read's error: [`SignedOut`] when it ended.
+fn session_error(e: SessionError) -> anyhow::Error {
+    match e {
+        SessionError::Rejected => anyhow!(SignedOut),
+        other => anyhow!("the staff session: {other}"),
+    }
 }
 
 impl Reader {
-    fn sign(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match self {
-            Self::Key(key) => request.header("X-Broadcast-Key", key),
-        }
+    /// `request` with this reader's credential, and the bearer token it
+    /// carries, if any.
+    fn sign(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> anyhow::Result<(reqwest::RequestBuilder, Option<String>)> {
+        Ok(match self {
+            Self::Key(key) => (request.header("X-Broadcast-Key", key), None),
+            Self::Staff(client) => {
+                let token = client.session().bearer().map_err(session_error)?;
+                (request.bearer_auth(&token), Some(token))
+            }
+        })
+    }
+
+    /// After the server refused `token`: refresh the staff session, off the
+    /// async threads (the session's client blocks).
+    async fn renew(&self, token: String) -> anyhow::Result<()> {
+        let Self::Staff(client) = self else {
+            return Ok(());
+        };
+        let client = client.clone();
+        tokio::task::spawn_blocking(move || client.renew(&token))
+            .await
+            .context("refreshing the staff session")?
+            .map_err(session_error)
     }
 }
 
@@ -62,13 +127,24 @@ impl Source {
     }
 
     /// GETs `url` as JSON, with the server's clock from its `Date` header.
+    /// A staff session the server refuses is refreshed and the read sent
+    /// again once.
     async fn get<T: DeserializeOwned>(&self, url: &str) -> anyhow::Result<(T, Option<i64>)> {
-        let response = self
-            .reader
-            .sign(self.client.get(url))
+        let (request, token) = self.reader.sign(self.client.get(url))?;
+        let mut response = request
             .send()
             .await
             .with_context(|| format!("reaching {url}"))?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED
+            && let Some(token) = token
+        {
+            self.reader.renew(token).await?;
+            let (request, _) = self.reader.sign(self.client.get(url))?;
+            response = request
+                .send()
+                .await
+                .with_context(|| format!("reaching {url}"))?;
+        }
         let status = response.status();
         let at = response
             .headers()
@@ -119,11 +195,21 @@ impl Source {
     /// Reads the contest once. The board is read first, so every run it
     /// counts is in the runs read after it.
     pub async fn read(&mut self, now: Instant) -> anyhow::Result<Reading> {
-        let url = format!("{}/contests/{}/spectate", self.api, self.contest_id);
-        let (contest, _): (HostContest, _) = self.get(&url).await?;
+        // Staff read the contest itself; a key reads what spectators see.
+        let url = match self.reader {
+            Reader::Key(_) => format!("{}/contests/{}/spectate", self.api, self.contest_id),
+            Reader::Staff(_) => format!("{}/contests/{}", self.api, self.contest_id),
+        };
+        let (contest, _): (ContestResponse, _) = self.get(&url).await?;
+        let contest = HostContest::from_response(&contest)?;
         let (board, at): (BoardFeed, _) = self
             .get(&self.plugin(&contest.contest_type, "board"))
             .await?;
+        // Staff see the whole board through the freeze; an account that
+        // does not is not staff, and its reads go no further.
+        if matches!(self.reader, Reader::Staff(_)) && (board.held_back || !board.full) {
+            bail!(NotStaff);
+        }
         let at_ms = at.context("the server sent no Date header to time the reading by")?;
         let sweep = self
             .swept_at
