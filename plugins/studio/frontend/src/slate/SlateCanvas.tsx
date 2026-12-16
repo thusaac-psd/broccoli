@@ -36,6 +36,7 @@ import {
   type Colour,
   isHash,
   type Slate,
+  SPONSOR_SECONDS,
   type SponsorLayout,
   type TypeSet,
 } from './model.ts';
@@ -250,6 +251,7 @@ function BlockBody({
         <Sponsors
           kit={data.kit ?? EMPTY_KIT}
           layout={block.props.layout}
+          turnMs={(block.props.seconds ?? SPONSOR_SECONDS.start) * 1000}
           block={block}
           artwork={artwork}
           now={data.now}
@@ -350,18 +352,18 @@ function Logo({
 /** The gap between sponsor logos, in slate pixels (`--bc-4`). */
 const SPONSOR_GAP = 32;
 
-/** How long a rotating sponsors block shows each logo. */
-const SPONSOR_TURN_MS = 8000;
-
 function Sponsors({
   kit,
   layout,
+  turnMs,
   block,
   artwork,
   now,
 }: {
   kit: Kit;
   layout: SponsorLayout;
+  /** How long a rotating block shows each logo. */
+  turnMs: number;
   block: Block;
   artwork: Pictures;
   now: number;
@@ -372,7 +374,7 @@ function Sponsors({
   // same logo at the same moment.
   const shown =
     layout === 'rotate'
-      ? [kit.sponsors[Math.floor(now / SPONSOR_TURN_MS) % count]!]
+      ? [kit.sponsors[Math.floor(now / turnMs) % count]!]
       : kit.sponsors;
   let columns = layout === 'rotate' ? 1 : count;
   let style: CSSProperties = {
@@ -409,7 +411,11 @@ function Sponsors({
       {shown.map((sponsor) => {
         const url = artwork(sponsor.asset);
         return (
-          <div key={sponsor.asset} className="bc-slate-sponsor">
+          <div
+            key={sponsor.asset}
+            className="bc-slate-sponsor"
+            data-sponsor={sponsor.asset}
+          >
             {url ? (
               <Logo
                 url={url}
@@ -522,8 +528,10 @@ function FitText({
   );
 }
 
-/** A row of a live block, as tall as the board's. */
+/** A row of a live block, as tall as the board's, and the gap between
+    rows (`screen.css`). */
 const LIVE_ROW = 64;
+const LIVE_GAP = 8;
 
 /** The board's top teams, the latest results, or the clock, in a block. */
 function LiveBlock({
@@ -536,7 +544,10 @@ function LiveBlock({
   data: SlateData;
 }) {
   const { t } = useTranslation();
-  const rows = Math.max(1, Math.floor(block.h / LIVE_ROW));
+  const rows = Math.max(
+    1,
+    Math.floor((block.h + LIVE_GAP) / (LIVE_ROW + LIVE_GAP)),
+  );
   switch (feed) {
     case 'top': {
       const board = data.board;
@@ -544,7 +555,12 @@ function LiveBlock({
       return (
         <ol className="bc-slate-live">
           {board.rows.slice(0, rows).map((row) => (
-            <li key={row.user_id}>
+            <li
+              key={row.user_id}
+              data-top={
+                row.rank !== undefined && row.rank <= 3 ? row.rank : undefined
+              }
+            >
               <span className="rank">{row.rank ?? ''}</span>
               <span className="name">{row.display_name}</span>
               <b>{row.score ?? row.solved ?? ''}</b>

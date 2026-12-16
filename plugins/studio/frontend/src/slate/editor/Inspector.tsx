@@ -28,6 +28,7 @@ import {
   type Role,
   type Slate,
   SPONSOR_LAYOUTS,
+  SPONSOR_SECONDS,
   type TypeSet,
 } from '../model.ts';
 import { readAisles } from './aisles.ts';
@@ -307,6 +308,23 @@ export function Inspector({
           }))}
           onChange={(layout) => onProps({ layout })}
         />
+      ) : null}
+      {block.kind === 'sponsors' && block.props.layout === 'rotate' ? (
+        <Field label={t('studio.slates.editor.sponsorSeconds')}>
+          {(id) => (
+            <NumberInput
+              id={id}
+              value={block.props.seconds ?? SPONSOR_SECONDS.start}
+              integer
+              min={SPONSOR_SECONDS.min}
+              max={SPONSOR_SECONDS.max}
+              unit={t('studio.slates.editor.secondsUnit')}
+              onChange={(seconds) =>
+                seconds !== undefined && onProps({ seconds })
+              }
+            />
+          )}
+        </Field>
       ) : null}
       {block.kind === 'floor' ? (
         <FloorFields props={block.props} rooms={rooms} onProps={onProps} />

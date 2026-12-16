@@ -412,6 +412,8 @@
 'studio.slates.editor.sponsors.strip' = '单行'
 'studio.slates.editor.sponsors.grid' = '网格'
 'studio.slates.editor.sponsors.rotate' = '逐个轮播'
+'studio.slates.editor.sponsorSeconds' = '每个标志显示'
+'studio.slates.editor.secondsUnit' = '秒'
 'studio.slates.editor.pattern' = '图案'
 'studio.slates.editor.patterns.bars' = '彩条'
 'studio.slates.editor.patterns.safe' = '安全区'
