@@ -831,10 +831,14 @@ test.describe('program overlay', () => {
                 version: 1,
                 kit: withKit
                   ? {
+                      // The fixture logo sits on a white square, as many
+                      // sponsors' files do.
                       logo: hash,
+                      logo_opaque: true,
                       sponsors: Array.from({ length: 6 }, () => ({
                         asset: hash,
                         luma: 0.8,
+                        opaque: true,
                       })),
                       tone: 'dark',
                     }

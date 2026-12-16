@@ -22,7 +22,7 @@ import {
   EMPTY_KIT,
   type Kit,
   kitSlot,
-  needsPlate,
+  plateOf,
   readableColour,
 } from './kit.ts';
 import {
@@ -161,7 +161,7 @@ function BlockBody({
       const picture = slot ? kit[slot] : block.props.asset;
       const url = picture && isHash(picture) ? artwork(picture) : null;
       if (!url) return null;
-      return (
+      const image = (
         <img
           src={url}
           alt=""
@@ -171,6 +171,13 @@ function BlockBody({
             opacity: (block.props.opacity ?? 100) / 100,
           }}
         />
+      );
+      // The kit's logo on a white background sits on a rounded card, as a
+      // sponsor's does, rather than as a hard rectangle.
+      return slot === 'logo' && kit.logo_opaque ? (
+        <span className="bc-slate-card">{image}</span>
+      ) : (
+        image
       );
     }
     case 'stats': {
@@ -245,8 +252,9 @@ function BlockBody({
 
 /**
  * The kit's sponsor logos in order: one row, or a grid as square as the
- * block allows. A logo that would vanish on the frame sits on a plate;
- * one not loaded yet keeps its place empty.
+ * block allows. A logo that fills its picture sits on a card, one that
+ * would vanish on the frame on a plate; one not loaded yet keeps its place
+ * empty.
  */
 /** How long a rotating sponsors block shows each logo. */
 const SPONSOR_TURN_MS = 8000;
@@ -299,9 +307,7 @@ function Sponsors({
             {url ? (
               <span
                 className="bc-slate-plate"
-                data-plate={
-                  needsPlate(sponsor, kit.tone) ? kit.tone : undefined
-                }
+                data-plate={plateOf(sponsor, kit.tone)}
               >
                 <img src={url} alt="" />
               </span>

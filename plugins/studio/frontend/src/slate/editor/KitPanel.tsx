@@ -38,7 +38,7 @@ import { SlateCanvas, type SlateData } from '../SlateCanvas.tsx';
 import type { Asset, useSlatesApi } from './api.ts';
 import { DropMark, Grip } from './Grip.tsx';
 import { Field, PicturePicker, Segmented } from './Inspector.tsx';
-import { measureLuma } from './luma.ts';
+import { measureLogo } from './luma.ts';
 import { useReorder } from './reorder.ts';
 import type { Upload } from './uploads.tsx';
 
@@ -173,14 +173,44 @@ export function KitPanel({
     }
     want([hash]);
     const url = await waitFor(() => artwork(hash));
-    const luma = url ? await measureLuma(url) : 0.5;
+    const { luma, opaque } = url
+      ? await measureLogo(url)
+      : { luma: 0.5, opaque: false };
     setLoaded((current) =>
       current
         ? {
             ...current,
             draft: {
               ...current.draft,
-              sponsors: [...current.draft.sponsors, { asset: hash, luma }],
+              sponsors: [
+                ...current.draft.sponsors,
+                { asset: hash, luma, ...(opaque ? { opaque } : {}) },
+              ],
+            },
+          }
+        : current,
+    );
+  };
+
+  // A logo that fills its picture is drawn on a card: whether it does is
+  // measured as it is set, as a sponsor's is.
+  const setPicture = async (slot: KitSlot, hash: string | undefined) => {
+    if (slot !== 'logo') {
+      set({ [slot]: hash });
+      return;
+    }
+    set({ logo: hash, logo_opaque: undefined });
+    if (!hash) return;
+    want([hash]);
+    const url = await waitFor(() => artwork(hash));
+    const opaque = url ? (await measureLogo(url)).opaque : false;
+    setLoaded((current) =>
+      current && current.draft.logo === hash
+        ? {
+            ...current,
+            draft: {
+              ...current.draft,
+              logo_opaque: opaque || undefined,
             },
           }
         : current,
@@ -305,8 +335,8 @@ export function KitPanel({
                 artwork={artwork}
                 kit={false}
                 compact
-                onChange={(hash) => set({ [slot]: hash })}
-                onClear={() => set({ [slot]: undefined })}
+                onChange={(hash) => void setPicture(slot, hash)}
+                onClear={() => void setPicture(slot, undefined)}
                 onUpload={onUpload}
                 testId={`kit-slot-${slot}`}
               />
