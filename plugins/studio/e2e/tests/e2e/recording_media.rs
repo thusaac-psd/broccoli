@@ -140,6 +140,7 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             dir: dir.join("agent"),
             ffmpeg: ffmpeg.clone(),
             devices: Box::new(Generated),
+            tee: true,
         },
         enrolment,
         halt.clone(),

@@ -129,6 +129,8 @@ const team = (
   seat: null,
   screen: feed(screen),
   cam: feed(cam),
+  screen_thumb: feed(screen),
+  cam_thumb: feed(cam),
 });
 
 test('a tile without a picture says why', () => {
@@ -150,4 +152,16 @@ test('a tile without a picture says why', () => {
     tileWhy({ ...base, live: false, team: team('up', 'up') }),
     'resting',
   );
+});
+
+test('a tile whose small copy dropped while its full feed runs says so', () => {
+  const base = { relay: true, thumbs: true, view: 'both' as const, live: true };
+  const lost = { ...team('up', 'up'), screen_thumb: feed('down') };
+  assert.equal(tileWhy({ ...base, team: lost }), 'copyLost');
+  assert.equal(tileWhy({ ...base, view: 'screen', team: lost }), 'copyLost');
+  // The webcam view plays the webcam copy, which still runs.
+  assert.equal(tileWhy({ ...base, view: 'cam', team: lost }), null);
+  // A copy not yet sent is the machine starting, not a loss.
+  const starting = { ...team('up', 'up'), screen_thumb: feed('never') };
+  assert.equal(tileWhy({ ...base, team: starting }), null);
 });

@@ -93,3 +93,18 @@ export function runLook(run: FeedRun, heldBack: boolean): RunLook {
     says: (run.verdict && VERDICTS[run.verdict]) ?? 'rejected',
   };
 }
+
+/**
+ * The board's grid columns. `repeat(0, …)` is invalid CSS and would drop
+ * the whole template, so a contest with no problems yet gets none.
+ */
+export function boardColumns(
+  scored: boolean,
+  problems: number,
+  cellPx: number,
+): string {
+  const fixed = scored
+    ? '88px minmax(0, 1fr) 144px'
+    : '88px minmax(0, 1fr) 56px 88px';
+  return problems > 0 ? `${fixed} repeat(${problems}, ${cellPx}px)` : fixed;
+}

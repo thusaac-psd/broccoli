@@ -179,6 +179,9 @@ export interface RelayTeam {
   seat: string | null;
   cam: RelayFeed;
   screen: RelayFeed;
+  /** The small copies the feed wall plays. */
+  cam_thumb: RelayFeed;
+  screen_thumb: RelayFeed;
 }
 
 /** The relay and every team's feeds, for the setup page. */
@@ -262,6 +265,8 @@ export interface MachineReport {
   restarts: number;
   last_error: string | null;
   version: string;
+  /** Its ffmpeg has no tee muxer, so it sends no small copies. */
+  no_tee: boolean;
 }
 
 /** A contestant machine enrolled to capture its team. */

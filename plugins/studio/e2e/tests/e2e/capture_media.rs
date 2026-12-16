@@ -180,6 +180,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
                 dir: dir.join("agent"),
                 ffmpeg: ffmpeg.clone(),
                 devices: Box::new(Generated),
+                tee: true,
             },
             enrolment.clone(),
             halt,

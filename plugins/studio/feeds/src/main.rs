@@ -15,7 +15,7 @@ use broccoli_feeds::devices::MachineDevices;
 use broccoli_feeds::relay::{self, Ended, RelayOptions};
 use clap::{Args, Parser, Subcommand};
 use tokio_util::sync::CancellationToken;
-use tracing::error;
+use tracing::{error, warn};
 
 #[derive(Parser)]
 #[command(
@@ -342,7 +342,12 @@ async fn capture_run(agent: Agent, server: Option<String>) -> ExitCode {
             on_signal.cancel();
         }
     });
+    let tee = capture::ffmpeg_tee(&ffmpeg);
+    if !tee {
+        warn!("this ffmpeg has no tee muxer: the feeds go out without their small copies");
+    }
     let options = capture::CaptureOptions {
+        tee,
         dir: agent.dir,
         devices: Box::new(MachineDevices {
             ffmpeg: ffmpeg.clone(),
@@ -374,6 +379,13 @@ async fn capture_install(
         })?;
     if let Some(problem) = capture::ffmpeg_problem(&ffmpeg) {
         anyhow::bail!(problem);
+    }
+    if !capture::ffmpeg_tee(&ffmpeg) {
+        println!(
+            "This ffmpeg has no tee muxer, so the feed wall gets no small copies from this machine. \
+             The full feeds still go out; an ffmpeg from {} has it.",
+            capture::FFMPEG_PACKAGES
+        );
     }
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)

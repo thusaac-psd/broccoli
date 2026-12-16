@@ -14,7 +14,7 @@ use broccoli_server_sdk::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::relay::{FeedPath, hash_of, new_secret, rtsp_base};
+use crate::relay::{FeedPath, StoredFeed, feed_path, hash_of, new_secret, rtsp_base};
 
 /// How long an enrolment code lasts.
 pub const CODE_HOURS: i32 = 24;
@@ -165,6 +165,8 @@ pub struct AgentReport {
     pub last_error: Option<String>,
     /// The agent's release.
     pub version: String,
+    /// Its ffmpeg has no tee muxer, so it sends no small copies.
+    pub no_tee: bool,
 }
 
 /// The most cameras, and the longest names and error, a report keeps.
@@ -198,6 +200,7 @@ impl AgentReport {
                 .filter(|error| !error.trim().is_empty())
                 .map(|error| cut(error.trim(), ERROR_MAX)),
             version: cut(&self.version, VERSION_MAX),
+            no_tee: self.no_tee,
         }
     }
 }
@@ -250,6 +253,10 @@ pub struct AgentOrders {
     pub webcam: Encode,
     pub screen: Encode,
     pub thumb: Encode,
+    /// The feeds, `cam` or `screen`, whose small copy the relay lost while
+    /// the feed itself carries on: the agent starts that feed's ffmpeg
+    /// again, which blips the feed, so only while the team is off air.
+    pub respawn: Vec<String>,
     /// Seconds to the next beat.
     pub beat_secs: u32,
 }
@@ -266,6 +273,9 @@ struct AgentRow {
     paused: Option<bool>,
     thumbs: Option<bool>,
     relay_url: Option<String>,
+    relay_feeds: Option<Value>,
+    program: Option<Value>,
+    preview: Option<Value>,
 }
 
 /// Whether the agent `a` enrolled again and staff have not confirmed it
@@ -279,8 +289,51 @@ fn held_sql() -> String {
     )
 }
 
-/// What an agent is told, from its row.
-fn orders(row: AgentRow) -> AgentOrders {
+/// Whether `value`, a shot or any part of one, names team `user_id` in its
+/// params. It reads every param, so a scene that shows several teams counts
+/// for each, and an id that only matches by chance makes the agent wait
+/// longer, never cut a feed on air.
+fn names_team(value: &Value, user_id: i32) -> bool {
+    match value {
+        Value::Number(n) => n.as_i64() == Some(i64::from(user_id)),
+        Value::String(s) => s.parse::<i64>().ok() == Some(i64::from(user_id)),
+        Value::Array(items) => items.iter().any(|item| names_team(item, user_id)),
+        Value::Object(map) => map.values().any(|item| names_team(item, user_id)),
+        _ => false,
+    }
+}
+
+/// The feeds of team `user_id` whose small copy the relay reports lost
+/// (published once, not now) while the feed itself is up, unless the team
+/// is on air or in preview, where starting its ffmpeg again would blip the
+/// feed people watch.
+pub fn respawn_for(
+    contest_id: i32,
+    user_id: i32,
+    feeds: &[StoredFeed],
+    shown: bool,
+) -> Vec<String> {
+    if shown {
+        return Vec::new();
+    }
+    let ready = |kind: &str| {
+        feeds.iter().find_map(|feed| {
+            feed_path(&feed.path)
+                .filter(|path| {
+                    path.contest_id == contest_id && path.user_id == user_id && path.kind == kind
+                })
+                .map(|_| feed.ready)
+        })
+    };
+    ["cam", "screen"]
+        .into_iter()
+        .filter(|kind| ready(kind) == Some(true) && ready(&format!("{kind}-thumb")) == Some(false))
+        .map(String::from)
+        .collect()
+}
+
+/// What an agent is told, from its row and the relay's last report.
+fn orders(row: AgentRow, feeds: &[StoredFeed]) -> AgentOrders {
     let team = match (row.user_id, row.username) {
         (Some(user_id), Some(username)) => Some(AgentTeam {
             user_id,
@@ -307,7 +360,23 @@ fn orders(row: AgentRow) -> AgentOrders {
             .filter(|_| idle.is_none())
             .map(|team| format!("c{}/u{}/{kind}", row.contest_id, team.user_id))
     };
-    let thumb_path = |kind: &str| path(kind).filter(|_| row.thumbs.unwrap_or(true));
+    let thumbs = row.thumbs.unwrap_or(true);
+    let thumb_path = |kind: &str| path(kind).filter(|_| thumbs);
+    let shown = team.as_ref().is_some_and(|team| {
+        [&row.program, &row.preview]
+            .into_iter()
+            .flatten()
+            .any(|shot| {
+                shot.get("params")
+                    .is_some_and(|p| names_team(p, team.user_id))
+            })
+    });
+    let respawn = match &team {
+        Some(team) if idle.is_none() && thumbs => {
+            respawn_for(row.contest_id, team.user_id, feeds, shown)
+        }
+        _ => Vec::new(),
+    };
     AgentOrders {
         contest_id: row.contest_id,
         hostname: row.hostname,
@@ -325,6 +394,7 @@ fn orders(row: AgentRow) -> AgentOrders {
         webcam: WEBCAM,
         screen: SCREEN,
         thumb: THUMB,
+        respawn,
         beat_secs: BEAT_SECS,
     }
 }
@@ -442,12 +512,14 @@ pub fn beat(
     let row: Option<AgentRow> = host.db.query_one_with_args(
         &format!(
             "SELECT a.contest_id, a.hostname, a.user_id, u.username, u.display_name, \
-                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, f.relay_url \
+                    a.stopped, {} AS unconfirmed, c.paused, c.thumbs, f.relay_url, \
+                    f.relay_feeds, s.program, s.preview \
              FROM studio_capture_agent a \
              LEFT JOIN contest_user cu ON cu.contest_id = a.contest_id AND cu.user_id = a.user_id \
              LEFT JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
              LEFT JOIN studio_capture c ON c.contest_id = a.contest_id \
              LEFT JOIN studio_feed f ON f.contest_id = a.contest_id \
+             LEFT JOIN studio_show s ON s.contest_id = a.contest_id \
              WHERE a.secret_hash = {}",
             held_sql(),
             hash_of(1)
@@ -457,7 +529,12 @@ pub fn beat(
     let Some(row) = row else {
         return Ok(None);
     };
-    let mut orders = orders(row);
+    let feeds: Vec<StoredFeed> = match &row.relay_feeds {
+        Some(feeds) => serde_json::from_value(feeds.clone())
+            .map_err(|e| SdkError::Other(format!("the stored relay report: {e}")))?,
+        None => Vec::new(),
+    };
+    let mut orders = orders(row, &feeds);
     // A capturing agent gets a new publish token; an idle one has none.
     let token = if orders.publish_base.is_some() {
         new_secret(host)?
@@ -896,6 +973,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<CaptureView, SdkError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_hostname_is_letters_digits_dots_dashes_and_underscores() {
@@ -958,13 +1036,25 @@ mod tests {
             paused,
             thumbs: None,
             relay_url: relay.map(String::from),
+            relay_feeds: None,
+            program: None,
+            preview: None,
+        }
+    }
+
+    fn stored(path: &str, ready: bool) -> StoredFeed {
+        StoredFeed {
+            path: path.into(),
+            ready,
+            readers: 0,
+            kbps: None,
         }
     }
 
     #[test]
     fn an_agent_captures_only_assigned_unstopped_unpaused_with_a_relay() {
         let relay = Some("http://10.0.0.5:8889");
-        let capturing = orders(row(Some(3), false, None, relay));
+        let capturing = orders(row(Some(3), false, None, relay), &[]);
         assert_eq!(capturing.idle, None);
         assert_eq!(capturing.cam_path.as_deref(), Some("c7/u3/cam"));
         assert_eq!(capturing.screen_path.as_deref(), Some("c7/u3/screen"));
@@ -981,10 +1071,13 @@ mod tests {
         assert_eq!(capturing.screen, SCREEN);
 
         // With the small copies off, the feeds themselves still go.
-        let plain = orders(AgentRow {
-            thumbs: Some(false),
-            ..row(Some(3), false, None, relay)
-        });
+        let plain = orders(
+            AgentRow {
+                thumbs: Some(false),
+                ..row(Some(3), false, None, relay)
+            },
+            &[],
+        );
         assert_eq!(plain.cam_path.as_deref(), Some("c7/u3/cam"));
         assert_eq!(
             (plain.cam_thumb_path, plain.screen_thumb_path),
@@ -1004,12 +1097,81 @@ mod tests {
             (row(Some(3), false, Some(true), relay), Idle::Paused),
             (row(Some(3), false, Some(false), None), Idle::NoRelay),
         ] {
-            let orders = orders(row);
+            let orders = orders(row, &[]);
             assert_eq!(orders.idle, Some(idle));
             // An idle agent is told no path and no relay, so it stops.
             assert_eq!((orders.cam_path, orders.screen_path), (None, None));
             assert_eq!(orders.publish_base, None);
         }
+    }
+
+    #[test]
+    fn a_lost_small_copy_comes_back_only_while_its_team_is_off_air() {
+        let relay = Some("http://10.0.0.5:8889");
+        let feeds = [
+            stored("c7/u3/cam", true),
+            stored("c7/u3/cam-thumb", false),
+            stored("c7/u3/screen", true),
+            stored("c7/u3/screen-thumb", true),
+            // Another team's, and a feed that is down with its copy.
+            stored("c7/u4/cam", true),
+            stored("c7/u4/cam-thumb", false),
+            stored("c7/u3/screen-thumb-x", false),
+        ];
+        assert_eq!(respawn_for(7, 3, &feeds, false), vec!["cam".to_string()]);
+        assert!(respawn_for(7, 3, &feeds, true).is_empty());
+        // A copy never published, or a feed itself down, is not "lost".
+        assert!(respawn_for(7, 3, &[stored("c7/u3/cam", true)], false).is_empty());
+        assert!(
+            respawn_for(
+                7,
+                3,
+                &[stored("c7/u3/cam", false), stored("c7/u3/cam-thumb", false)],
+                false
+            )
+            .is_empty()
+        );
+
+        let off_air = orders(
+            AgentRow {
+                program: Some(json!({ "scene": "board", "params": {} })),
+                preview: Some(json!({ "scene": "team", "params": { "team": 4 } })),
+                ..row(Some(3), false, None, relay)
+            },
+            &feeds,
+        );
+        assert_eq!(off_air.respawn, vec!["cam".to_string()]);
+        for shot in [
+            json!({ "scene": "team", "params": { "team": 3 } }),
+            json!({ "scene": "team", "params": { "team": "3" } }),
+            json!({ "scene": "split", "params": { "teams": [5, 3] } }),
+        ] {
+            let on_air = orders(
+                AgentRow {
+                    program: Some(shot.clone()),
+                    ..row(Some(3), false, None, relay)
+                },
+                &feeds,
+            );
+            assert!(on_air.respawn.is_empty(), "{shot}");
+            let in_preview = orders(
+                AgentRow {
+                    preview: Some(shot),
+                    ..row(Some(3), false, None, relay)
+                },
+                &feeds,
+            );
+            assert!(in_preview.respawn.is_empty());
+        }
+        // With the small copies off, nothing is brought back.
+        let plain = orders(
+            AgentRow {
+                thumbs: Some(false),
+                ..row(Some(3), false, None, relay)
+            },
+            &feeds,
+        );
+        assert!(plain.respawn.is_empty());
     }
 
     #[test]

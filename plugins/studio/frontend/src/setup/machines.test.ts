@@ -19,6 +19,7 @@ const report = (cam: boolean, screen: boolean): MachineReport => ({
   restarts: 0,
   last_error: null,
   version: '1.0.0',
+  no_tee: false,
 });
 
 const machine = (over: Partial<CaptureMachine> = {}): CaptureMachine => ({

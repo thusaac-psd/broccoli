@@ -48,6 +48,9 @@ import { useStudioApi } from './api.ts';
 const CAPTURE_POLL_MS = 10_000;
 /** How long the wall watches its own frames before it plays more or fewer. */
 const LAG_WINDOW_MS = 2_000;
+/** How long the wall waits for a scroll to settle before it plays the
+    tiles now on screen. */
+const SCROLL_SETTLE_MS = 300;
 /** The value of the school picker that picks every school. */
 const ANY_SCHOOL = '*';
 
@@ -154,6 +157,10 @@ export const FeedWall = memo(function FeedWall({
     const list = listRef.current;
     if (!list) return;
     const seen = new Set<number>();
+    // The first answer applies at once; later ones wait for the scroll to
+    // settle, so a fast scroll past dozens of tiles opens no feeds.
+    let first = true;
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -161,14 +168,23 @@ export const FeedWall = memo(function FeedWall({
           if (entry.isIntersecting) seen.add(team);
           else seen.delete(team);
         }
-        setVisible(new Set(seen));
+        clearTimeout(settle);
+        if (first) {
+          first = false;
+          setVisible(new Set(seen));
+          return;
+        }
+        settle = setTimeout(() => setVisible(new Set(seen)), SCROLL_SETTLE_MS);
       },
       { root: list, rootMargin: '0px' },
     );
     for (const tile of list.querySelectorAll('[data-team]')) {
       observer.observe(tile);
     }
-    return () => observer.disconnect();
+    return () => {
+      clearTimeout(settle);
+      observer.disconnect();
+    };
   }, [shown]);
 
   // Fewer tiles play while the console's own frames run long.
@@ -212,7 +228,10 @@ export const FeedWall = memo(function FeedWall({
       aria-labelledby={id}
       data-testid="feed-wall"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5">
+      <div
+        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-1.5"
+        data-testid="wall-toolbar"
+      >
         <h2 id={id} className={heading ? 'sr-only' : 'text-sm font-semibold'}>
           {t('studio.console.wall.title')}
         </h2>
@@ -263,30 +282,6 @@ export const FeedWall = memo(function FeedWall({
             </SelectContent>
           </Select>
         ) : null}
-        <div className="relative ml-auto w-56 max-w-full">
-          <Input
-            ref={filterRef}
-            value={query}
-            aria-label={t('studio.console.wall.find')}
-            placeholder={t('studio.console.wall.findHint')}
-            className="h-7 pr-7 text-sm"
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && shown[0]) {
-                onTeam(shown[0]);
-                setQuery('');
-                event.currentTarget.blur();
-              }
-              if (event.key === 'Escape') {
-                setQuery('');
-                event.currentTarget.blur();
-              }
-            }}
-          />
-          <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border px-1 font-mono text-xs text-muted-foreground">
-            /
-          </kbd>
-        </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-3 py-1 text-xs text-muted-foreground">
         <span data-testid="wall-live">
@@ -315,6 +310,30 @@ export const FeedWall = memo(function FeedWall({
             {t('studio.console.wall.held')}
           </span>
         ) : null}
+        <div className="relative ml-auto w-56 max-w-full text-sm">
+          <Input
+            ref={filterRef}
+            value={query}
+            aria-label={t('studio.console.wall.find')}
+            placeholder={t('studio.console.wall.findHint')}
+            className="h-7 pr-7 text-sm"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && shown[0]) {
+                onTeam(shown[0]);
+                setQuery('');
+                event.currentTarget.blur();
+              }
+              if (event.key === 'Escape') {
+                setQuery('');
+                event.currentTarget.blur();
+              }
+            }}
+          />
+          <kbd className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 rounded border px-1 font-mono text-xs text-muted-foreground">
+            /
+          </kbd>
+        </div>
       </div>
       {!relayUrl ? (
         <p className="p-3 text-sm text-muted-foreground">
