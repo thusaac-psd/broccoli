@@ -153,6 +153,79 @@ pub fn uninstall_clics(contest: i32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The service of contest `contest`'s danmaku agent.
+pub fn danmaku_service(contest: i32) -> String {
+    format!("broccoli-danmaku-c{contest}")
+}
+
+/// Contest `contest`'s danmaku secrets (`danmaku::Secrets`), written by
+/// `danmaku init`.
+pub fn danmaku_secrets_file(contest: i32) -> PathBuf {
+    Path::new(KEY_DIR).join(format!("danmaku-c{contest}.toml"))
+}
+
+/// Where contest `contest`'s danmaku agent keeps the session it runs.
+pub fn danmaku_dir(contest: i32) -> PathBuf {
+    Path::new(STATE_DIR).join(format!("danmaku-c{contest}"))
+}
+
+/// The systemd unit that runs `exe danmaku run` for `contest` against
+/// `server`.
+pub fn danmaku_unit(exe: &Path, server: &str, contest: i32) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Broccoli Bilibili danmaku for contest {contest}\n\
+         Wants=network-online.target\n\
+         After=network-online.target\n\
+         \n\
+         [Service]\n\
+         ExecStart={exe} danmaku run --server {server} --contest {contest} \
+         --secrets {secrets} --dir {dir}\n\
+         Restart=always\n\
+         RestartSec=5\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        exe = exe.display(),
+        secrets = danmaku_secrets_file(contest).display(),
+        dir = danmaku_dir(contest).display(),
+    )
+}
+
+/// Installs and starts contest `contest`'s danmaku agent as a service. Its
+/// secrets must be written first (`danmaku init`).
+pub fn install_danmaku(exe: &Path, server: &str, contest: i32) -> anyhow::Result<()> {
+    let secrets = danmaku_secrets_file(contest);
+    if !secrets.is_file() {
+        bail!(
+            "{} is missing: run `broccoli-feeds danmaku init --contest {contest}` with sudo first",
+            secrets.display()
+        );
+    }
+    let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", danmaku_service(contest)));
+    fs::write(&unit_file, danmaku_unit(exe, server, contest))
+        .with_context(|| format!("writing {}; run the install with sudo", unit_file.display()))?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", &danmaku_service(contest)])?;
+    Ok(())
+}
+
+/// Stops contest `contest`'s danmaku agent, which ends its Bilibili
+/// session, and removes its service and secrets.
+pub fn uninstall_danmaku(contest: i32) -> anyhow::Result<()> {
+    let name = danmaku_service(contest);
+    // A service already gone is no error: the files go either way.
+    let _ = systemctl(&["disable", "--now", &name]);
+    for path in [
+        Path::new(UNIT_DIR).join(format!("{name}.service")),
+        danmaku_secrets_file(contest),
+    ] {
+        remove(&path)?;
+    }
+    systemctl(&["daemon-reload"])?;
+    Ok(())
+}
+
 /// Installs and starts contest `contest`'s relay as a service, with `key`.
 pub fn install(
     exe: &Path,

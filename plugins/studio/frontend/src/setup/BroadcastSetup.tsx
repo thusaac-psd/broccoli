@@ -39,6 +39,7 @@ import { useConsoleKey } from '../console/console-key.ts';
 import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import { bySeverity, type Source } from '../console/model.ts';
 import { KeyFailed } from '../console/StudioConsole.tsx';
+import { DanmakuSetup } from '../danmaku/DanmakuSetup.tsx';
 import { useScreenFeed } from '../feed/use-screen-feed.ts';
 import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
@@ -209,6 +210,9 @@ function Setup({ contestId }: { contestId: number }) {
             <TabsTrigger value="recording">
               {t('studio.setup.recording.title')}
             </TabsTrigger>
+            <TabsTrigger value="danmaku">
+              {t('studio.setup.danmaku.title')}
+            </TabsTrigger>
           </TabsList>
           <TabsContent value="keys">
             <section
@@ -243,6 +247,9 @@ function Setup({ contestId }: { contestId: number }) {
           </TabsContent>
           <TabsContent value="recording">
             <RecordingPanel contestId={contestId} />
+          </TabsContent>
+          <TabsContent value="danmaku">
+            <DanmakuSetup contestId={contestId} />
           </TabsContent>
         </Tabs>
       </div>

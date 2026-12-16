@@ -39,6 +39,8 @@ interface Props {
   slates?: SlateSource;
   /** Shown over the frame's corner: held, behind. */
   flags?: ReactNode;
+  /** When program went on air, for how long its danmaku shows. */
+  chatSince?: number | null;
 }
 
 /**
@@ -63,6 +65,7 @@ export function Pane({
   feedToken,
   slates,
   flags,
+  chatSince,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const scale = useFrameScale(box);
@@ -126,6 +129,7 @@ export function Pane({
               screens={screens}
               feedToken={feedToken}
               slates={slates}
+              chatSince={tone === 'program' ? (chatSince ?? null) : undefined}
             />
           </div>
         ) : null}

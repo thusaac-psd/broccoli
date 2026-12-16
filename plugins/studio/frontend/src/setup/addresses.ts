@@ -78,6 +78,19 @@ export const CHECK_SOURCE = 'check@obs-main';
  * without echoing it, so the key stays off the command line and out of the
  * shell's history.
  */
+/** The commands that set up the danmaku agent on the streaming machine:
+    its secrets first, asked for on the terminal, then the service. */
+export function danmakuCommands(
+  origin: string,
+  contestId: number,
+): { init: string; install: string; uninstall: string } {
+  return {
+    init: `sudo ./broccoli-feeds danmaku init --contest ${contestId}`,
+    install: `sudo ./broccoli-feeds danmaku install --server ${origin} --contest ${contestId}`,
+    uninstall: `sudo ./broccoli-feeds danmaku uninstall --contest ${contestId}`,
+  };
+}
+
 export function relayInstallCommand(origin: string, contestId: number): string {
   return `sudo ./broccoli-feeds relay install --server ${origin} --contest ${contestId}`;
 }

@@ -12,6 +12,7 @@
 
 pub mod capture;
 pub mod clics;
+pub mod danmaku;
 pub mod devices;
 #[cfg(target_os = "linux")]
 pub mod install;
