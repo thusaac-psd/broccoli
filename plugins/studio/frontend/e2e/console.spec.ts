@@ -748,6 +748,37 @@ test.describe('director console', () => {
     expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
   });
 
+  test('slate cards fill two rows, the one in preview among them, and the rest open behind a count', async ({
+    page,
+  }, info) => {
+    const state = new FakeShow();
+    state.slates = Array.from({ length: 20 }, (_, i) => ({
+      id: i + 1,
+      name: `Slate ${i + 1}`,
+      version: 1,
+    }));
+    // The slate in preview sits past the first two rows.
+    state.preview = { scene: 'slate', params: { slate: 18, version: 1 } };
+    await open(page, { state });
+    const cards = page.getByTestId('slate-cards');
+    // Eight across: fourteen slates, the count, the editor's card.
+    await expect(cards.getByRole('radio')).toHaveCount(14);
+    await expect(cards.getByRole('radio', { name: 'Slate 18' })).toBeVisible();
+    await expect(cards.getByRole('radio', { name: 'Slate 14' })).toHaveCount(0);
+    const more = cards.getByTestId('slate-cards-more');
+    await expect(more).toHaveText('6 more');
+    const rows = await cards.evaluate(
+      (el) => getComputedStyle(el).gridTemplateRows.split(' ').length,
+    );
+    expect(rows).toBe(2);
+    await page.screenshot({ path: info.outputPath('slate-cards.png') });
+    await more.click();
+    await expect(cards.getByRole('radio')).toHaveCount(20);
+    await expect(more).toHaveText('Show fewer');
+    await more.click();
+    await expect(cards.getByRole('radio')).toHaveCount(14);
+  });
+
   test('a lower third and a notice saved once are picked with a click', async ({
     page,
   }) => {

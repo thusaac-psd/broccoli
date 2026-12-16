@@ -256,6 +256,8 @@
 'studio.console.slate.none' = '还没有图文页。'
 'studio.console.slate.edit' = '去排版'
 'studio.console.slate.manage' = '编辑图文页'
+'studio.console.slate.more' = '还有 {count} 个'
+'studio.console.slate.fewer' = '收起'
 'studio.slate.stats.teams' = '参赛队伍'
 'studio.slate.stats.problems' = '题目'
 'studio.slate.stats.length' = '比赛时长'
