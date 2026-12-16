@@ -280,6 +280,7 @@
 'studio.slate.pattern.silent' = 'Silent here. The tone plays on the program overlay only.'
 'studio.slate.chart.solves' = 'Problems solved over time'
 'studio.slate.chart.problems' = 'By problem'
+'studio.slate.chart.spread' = 'Teams by score'
 'studio.slate.chart.solvedTried' = 'solved / tried'
 'studio.slate.chart.count' = '{solved} / {tried}'
 'studio.slate.chart.frozenFrom' = 'Frozen from {time}'

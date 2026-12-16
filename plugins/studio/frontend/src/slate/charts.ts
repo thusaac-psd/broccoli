@@ -85,12 +85,54 @@ export function solveLine(board: BoardFeed): SolveLine | null {
   return { steps, total: minutes.length };
 }
 
-/** A round top for an axis from 0 to at least `value`, and its step. */
-export function niceScale(value: number): { top: number; step: number } {
-  if (value <= 0) return { top: 4, step: 1 };
-  const raw = value / 4;
+/** A round top for an axis from 0 to at least `value`, and its step, in
+    about `parts` steps. */
+export function niceScale(
+  value: number,
+  parts = 4,
+): { top: number; step: number } {
+  if (value <= 0) return { top: parts, step: 1 };
+  const raw = value / parts;
   const power = 10 ** Math.floor(Math.log10(raw));
   const step =
     [1, 2, 5, 10].map((m) => m * power).find((s) => s >= raw) ?? 10 * power;
   return { top: Math.ceil(value / step) * step, step };
+}
+
+/** Teams by their total score, in bands of equal width from 0. */
+export interface ScoreSpread {
+  /** Each band's teams, lowest band first. */
+  teams: number[];
+  /** The width of a band; band `i` holds scores from `i * step` up to, and
+      for the last band including, `(i + 1) * step`. */
+  step: number;
+  top: number;
+}
+
+/**
+ * How a scored contest's teams spread over the scores, from each row's
+ * total on the public board, over the most a team can score (or the best
+ * total where a problem gives no maximum). Null where the board lists only
+ * the reader's row, or solves problems rather than scoring them.
+ */
+export function scoreSpread(board: BoardFeed): ScoreSpread | null {
+  if (!board.full || !scored(board) || board.rows.length === 0) return null;
+  const maxima = board.problems.map((problem) => problem.max_score);
+  const best = Math.max(0, ...board.rows.map((row) => row.score ?? 0));
+  const most = maxima.every((m) => m !== undefined)
+    ? Math.max(
+        best,
+        maxima.reduce<number>((sum, m) => sum + (m ?? 0), 0),
+      )
+    : best;
+  const { top, step } = niceScale(most, 10);
+  const teams = Array.from({ length: Math.max(1, top / step) }, () => 0);
+  for (const row of board.rows) {
+    const band = Math.min(
+      teams.length - 1,
+      Math.floor(Math.max(0, row.score ?? 0) / step),
+    );
+    teams[band]! += 1;
+  }
+  return { teams, step, top };
 }
