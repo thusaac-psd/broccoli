@@ -141,6 +141,7 @@ fn team_details(run_id: &str, participants: &[Participant]) -> Vec<SeatAssignmen
             username: contestant_username(run_id, index as u32),
             room: None,
             seat: None,
+            machine: None,
             members: p.members.clone(),
             organization: p.organization.clone(),
             short_name: p.short_name.clone(),

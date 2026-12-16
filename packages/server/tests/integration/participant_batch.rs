@@ -161,7 +161,7 @@ async fn an_unenrolment_keeps_participants_with_their_own_time_and_undoes_with_s
     let seat = app
         .put_with_token(
             &format!("{}/{p1}/seat", routes::contest_participants(cid)),
-            &json!({"room": "Hall A", "seat": "A1"}),
+            &json!({"room": "Hall A", "seat": "A1", "machine": "lab-a-01"}),
             &admin,
         )
         .await;
@@ -425,5 +425,48 @@ async fn the_roster_filters_narrow_the_list_and_a_search_batch_alike() {
         .collect();
     for (user, room) in rooms {
         assert_eq!(room.is_some(), user != p1, "user {user}");
+    }
+}
+
+#[tokio::test]
+async fn a_batch_by_search_reaches_only_the_room_it_names() {
+    let app = TestApp::spawn().await;
+    let (admin, cid, users) = setup(&app, "pbr", 3).await;
+    app.post_with_token(
+        &routes::contest_participants_bulk(cid),
+        &json!({"usernames": users}),
+        &admin,
+    )
+    .await;
+    let seated = app
+        .put_with_token(
+            &format!("{}/seats", routes::contest_participants(cid)),
+            &json!({"seats": [
+                {"username": &users[0], "room": "Hall A", "seat": "1"},
+                {"username": &users[1], "room": "Hall B", "seat": "1"},
+            ]}),
+            &admin,
+        )
+        .await;
+    assert_eq!(seated.status, 200, "{}", seated.text);
+
+    for (room, expected) in [("Hall A", &users[0]), ("", &users[2])] {
+        let preview = app
+            .post_with_token(
+                &batch_path(cid),
+                &json!({
+                    "targets": {"by": "search", "search": "", "room": room},
+                    "action": {"kind": "move_room", "room": "Hall Z"},
+                    "dry_run": true,
+                }),
+                &admin,
+            )
+            .await;
+        assert_eq!(preview.status, 200, "{}", preview.text);
+        assert_eq!(
+            names(&preview.body["changes"]),
+            vec![expected.clone()],
+            "room {room:?}"
+        );
     }
 }
