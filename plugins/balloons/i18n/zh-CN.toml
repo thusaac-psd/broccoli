@@ -95,7 +95,7 @@
 'balloons.setup.enabled' = '启用气球'
 'balloons.setup.hold' = '比赛最后'
 'balloons.setup.minutes' = '分钟内的气球暂缓派送'
-'balloons.setup.holdHint' = '建议与封榜时长一致。设为 0 则不暂缓。'
+'balloons.setup.holdHint' = '请与比赛设置中“ICPC 规则”的“封榜（分钟）”保持一致，否则选手可从气球看出封榜结果。设为 0 则不暂缓。'
 'balloons.setup.save' = '保存'
 'balloons.setup.saved' = '设置已保存'
 'balloons.setup.saveFailed' = '保存失败，请重试。'
