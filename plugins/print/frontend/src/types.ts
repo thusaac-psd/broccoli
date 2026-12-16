@@ -52,6 +52,8 @@ export interface StationPrinter {
   jobs_in_printer: number;
   last_printed_at: number | null;
   stalled: boolean;
+  /** Since when it has been stalled (seconds since the epoch), while it is. */
+  stalled_since: number | null;
 }
 
 export interface PrintStation {

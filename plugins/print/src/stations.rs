@@ -11,19 +11,33 @@ use crate::models::{HeartbeatRequest, PrinterWork, STALL_SECS, StationRow};
 /// A station counts as online if it checked in within this window.
 const ONLINE_WINDOW_SECS: i64 = 45;
 
+/// Records a station's check-in. A printer in error keeps the time its
+/// error began from the station's previous check-in, or starts it now; one
+/// out of error drops it.
 pub fn heartbeat(host: &Host, station: &str, req: &HeartbeatRequest) -> Result<(), SdkError> {
     let printers_json = serde_json::to_string(&req.printers).unwrap_or_else(|_| "[]".to_string());
     let mut p = Params::new();
+    let name = p.bind(station.to_string());
+    let printers = format!(
+        "(SELECT COALESCE(jsonb_agg(CASE WHEN n->>'state' = 'error' THEN \
+            n || jsonb_build_object('error_since', COALESCE( \
+              (SELECT (o->>'error_since')::float8 FROM print_station s, \
+                 jsonb_array_elements(s.printers) o \
+               WHERE s.name = {name} AND o->>'name' = n->>'name' \
+                 AND o->>'state' = 'error' AND o ? 'error_since' LIMIT 1), \
+              EXTRACT(EPOCH FROM NOW())::float8)) \
+            ELSE n - 'error_since' END), '[]'::jsonb) \
+          FROM jsonb_array_elements({}::jsonb) n)",
+        p.bind(printers_json),
+    );
     let sql = format!(
         "INSERT INTO print_station (name, printers, version, queue_seen, last_seen) \
-         VALUES ({}, {}::jsonb, {}, {}, NOW()) \
+         VALUES ({name}, {printers}, {}, {}, NOW()) \
          ON CONFLICT (name) DO UPDATE SET \
             printers = EXCLUDED.printers, \
             version = EXCLUDED.version, \
             queue_seen = EXCLUDED.queue_seen, \
             last_seen = NOW()",
-        p.bind(station.to_string()),
-        p.bind(printers_json),
         bind_opt(&mut p, req.version.clone()),
         bind_opt(&mut p, req.queue_seen),
     );
@@ -45,13 +59,16 @@ pub fn printer_work(host: &Host, contest_id: Option<i32>) -> Result<Vec<PrinterW
             COUNT(*) FILTER (WHERE status = 'done') AS jobs_done, \
             COUNT(*) FILTER (WHERE status IN ('claimed', 'printing')) AS jobs_in_printer, \
             COUNT(*) FILTER (WHERE status = 'printing' \
-                AND claimed_at < NOW() - ({}::int * INTERVAL '1 second')) AS jobs_stuck, \
+                AND claimed_at < NOW() - ({stall}::int * INTERVAL '1 second')) AS jobs_stuck, \
+            EXTRACT(EPOCH FROM MIN(claimed_at) FILTER (WHERE status = 'printing' \
+                AND claimed_at < NOW() - ({stall}::int * INTERVAL '1 second')))::float8 \
+                AS stuck_since, \
             EXTRACT(EPOCH FROM MAX(printed_at) FILTER (WHERE status = 'done'))::float8 \
                 AS last_printed_at \
          FROM print_job \
          WHERE claimed_by IS NOT NULL AND claimed_printer IS NOT NULL{contest} \
          GROUP BY claimed_by, claimed_printer",
-        p.bind(STALL_SECS),
+        stall = p.bind(STALL_SECS),
     );
     host.db.query_with_args(&sql, &p.into_args())
 }
@@ -94,6 +111,22 @@ pub fn unserved_rooms(
     Ok(rooms.into_iter().map(|r| r.room).collect())
 }
 
+/// Jobs queued for a station, in contest `contest_id` or in every contest.
+pub fn pending_jobs(host: &Host, contest_id: Option<i32>) -> Result<i64, SdkError> {
+    #[derive(serde::Deserialize)]
+    struct Count {
+        n: i64,
+    }
+    let mut p = Params::new();
+    let contest = match contest_id {
+        Some(id) => format!(" AND contest_id = {}", p.bind(id)),
+        None => String::new(),
+    };
+    let sql = format!("SELECT COUNT(*) AS n FROM print_job WHERE status = 'pending'{contest}");
+    let rows: Vec<Count> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.first().map_or(0, |c| c.n))
+}
+
 pub fn list_stations(host: &Host) -> Result<Vec<StationRow>, SdkError> {
     let sql = format!(
         "SELECT name, printers, version, queue_seen, \
@@ -118,6 +151,7 @@ mod tests {
             state: crate::models::PrinterState::Ready,
             reason: None,
             os_queue: Some(0),
+            error_since: None,
         };
         let req = HeartbeatRequest {
             printers: vec![printer("main"), printer("overflow")],

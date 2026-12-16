@@ -81,6 +81,7 @@ poll_interval_secs = 3
 paper = "A4"
 font_size = 9.0
 banner = "Regionals 2026"           # used when the contest sets no banner
+cooldown_secs = 60                # rest after a printer recovers from trouble
 
 [[server]]
 url   = "http://judge.local:3000"
@@ -106,6 +107,38 @@ os_id = "HP_LaserJet_Room_A"      # CUPS / Windows queue name
 - **Configurable command template** (`{printer}`, `{file}`) for anything else.
 - **Folder sink** (`folder:/path`) writes the PDF to a directory, a universal
   fallback, great for testing.
+
+### Pacing and printer health
+
+Each tick the station asks the system about every printer: CUPS through `lpstat`
+(state, alerts such as `media-jam`, and the jobs in its queue), Windows through
+`Get-Printer` (status and job count). Folder and command printers cannot be
+asked and are always used. The heartbeat sends each printer's `state` (`ready`,
+`busy`, `error`, `unknown`), `reason` and `os_queue`.
+
+- **Even spread, no pause while healthy.** A printer takes a new job while fewer
+  than two of the station's jobs wait in its queue, and the least busy printer
+  picks first, so the work follows each printer's real speed and a slow or
+  jammed printer never swallows the queue.
+- **Done means printed.** On CUPS a job is reported `printing` once sent and
+  `done` once it leaves the printer's queue. Elsewhere it is `done` once sent.
+- **Back off only on trouble.** A printer the system reports jammed, out of
+  paper, offline or stopped, or whose oldest job makes no progress for two
+  minutes plus fifteen seconds a page, leaves rotation at once. After 30 seconds
+  of trouble its waiting jobs are cancelled in CUPS and reported `returned`, so
+  another printer takes them; a job that cannot be cancelled is reported
+  `failed` for staff to check. Once the printer is ready again it rests
+  `cooldown_secs` (60) before it takes work.
+- The server refuses a claim onto a printer whose last heartbeat says `error`,
+  and keeps when that error began (`error_since`).
+
+### Rooms
+
+A station in the plugin settings may list `rooms`, spelled as on the seat plan
+(compared trimmed and case-folded). It prints the unpinned jobs of contestants
+in those rooms. A station that lists none prints every room no other station in
+its list (and the deployment-wide list) names, and the jobs of contestants with
+no room: one or two stations with no rooms serve a whole venue.
 
 Render a local file to verify output without a server:
 
@@ -140,6 +173,7 @@ emoji) print as a missing-glyph box rather than vanishing.
 | printing | the station holding it | `claimed`                                             | `printing` |
 | done     | the station holding it | `claimed`, `printing`                                 | `done`     |
 | failed   | the station holding it | `claimed`, `printing`                                 | `failed`   |
+| returned | the station holding it | `claimed`, `printing`                                 | `pending`  |
 
 A job pinned to a printer prints only on that printer: a station's job listing
 offers only unpinned jobs and jobs pinned to a printer its last heartbeat
@@ -155,4 +189,13 @@ waits for staff to cancel it or, once the lease has passed, send it again. The
 staff queue offers each job only the moves it allows now. The client reports
 `printing` before it prints and does not print a job whose `printing` report is
 refused. Requeueing and claiming clear the previous run's claim, page count and
-error.
+error; a `returned` job keeps the station's reason in `error` until it is
+claimed again, and keeps its pin.
+
+`GET admin/stations` lists each station with its `rooms` and each printer's
+health and work: `pages_printed`, `jobs_done`, `jobs_in_printer`,
+`last_printed_at`, and `stalled` with `stalled_since` (in error, holding a job
+printing for over five minutes, or on a station gone offline with jobs).
+`pending_jobs` counts the jobs waiting for a printer. With `contest_id` the
+counts are that contest's, and `unserved_rooms` names its rooms no station
+prints.

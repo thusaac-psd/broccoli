@@ -79,7 +79,7 @@ pub enum PrinterState {
 }
 
 /// One printer of a station's check-in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrinterHealth {
     pub name: String,
     pub state: PrinterState,
@@ -89,6 +89,10 @@ pub struct PrinterHealth {
     /// Jobs waiting in the operating system's queue for this printer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_queue: Option<i32>,
+    /// While in error, since when (seconds since the epoch, the database's
+    /// clock): the server keeps it from check-in to check-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_since: Option<f64>,
 }
 
 /// A station's check-in. The station's name comes from its credential.
@@ -205,6 +209,8 @@ pub struct PrinterWork {
     pub jobs_in_printer: i64,
     /// Of those, jobs printing for longer than [`STALL_SECS`].
     pub jobs_stuck: i64,
+    /// When the oldest of those was claimed.
+    pub stuck_since: Option<f64>,
     pub last_printed_at: Option<f64>,
 }
 
@@ -225,6 +231,8 @@ pub struct PrinterView {
     /// In error, on a station gone offline while holding jobs, or holding a
     /// job printing for longer than [`STALL_SECS`]: staff should look.
     pub stalled: bool,
+    /// Since when it has been stalled, while it is.
+    pub stalled_since: Option<f64>,
 }
 
 /// One station for the staff queue.
@@ -254,14 +262,24 @@ pub fn station_view(station: StationRow, rooms: Vec<String>, work: &[PrinterWork
                 .copied()
                 .cloned()
                 .unwrap_or_default();
+            let lost = !station.online && w.jobs_in_printer > 0;
+            let in_error = health.state == PrinterState::Error;
+            let stalled_since = if in_error {
+                health.error_since.or(station.last_seen)
+            } else if w.jobs_stuck > 0 {
+                w.stuck_since
+            } else if lost {
+                station.last_seen
+            } else {
+                None
+            };
             PrinterView {
                 name: health.name.clone(),
                 state: health.state,
                 reason: health.reason.clone(),
                 os_queue: health.os_queue,
-                stalled: health.state == PrinterState::Error
-                    || (!station.online && w.jobs_in_printer > 0)
-                    || w.jobs_stuck > 0,
+                stalled: in_error || lost || w.jobs_stuck > 0,
+                stalled_since,
                 pages_printed: w.pages_printed,
                 jobs_done: w.jobs_done,
                 jobs_in_printer: w.jobs_in_printer,
@@ -277,6 +295,9 @@ pub fn station_view(station: StationRow, rooms: Vec<String>, work: &[PrinterWork
                 reason: None,
                 os_queue: None,
                 stalled: w.jobs_in_printer > 0,
+                stalled_since: (w.jobs_in_printer > 0)
+                    .then_some(w.stuck_since.or(station.last_seen))
+                    .flatten(),
                 pages_printed: w.pages_printed,
                 jobs_done: w.jobs_done,
                 jobs_in_printer: w.jobs_in_printer,
@@ -369,6 +390,7 @@ mod tests {
             state,
             reason: None,
             os_queue: None,
+            error_since: (state == PrinterState::Error).then_some(5.0),
         }
     }
 
@@ -380,6 +402,7 @@ mod tests {
             jobs_done: 4,
             jobs_in_printer: in_printer,
             jobs_stuck: stuck,
+            stuck_since: (stuck > 0).then_some(7.0),
             last_printed_at: Some(1.0),
         }
     }
@@ -404,6 +427,8 @@ mod tests {
             .map(|p| (p.name.as_str(), p.stalled))
             .collect();
         assert_eq!(stalled, [("a", false), ("b", true), ("c", true)]);
+        let since: Vec<_> = view.printers.iter().map(|p| p.stalled_since).collect();
+        assert_eq!(since, [None, Some(5.0), Some(7.0)]);
         assert_eq!(view.printers[0].pages_printed, 40);
         assert_eq!(view.printers[1].pages_printed, 0);
         assert_eq!(view.rooms, ["Hall A"]);

@@ -604,7 +604,10 @@ pub fn handle_admin_stations(
             crate::models::station_view(row, rooms, &work)
         })
         .collect();
-    let mut body = serde_json::json!({ "data": views });
+    let mut body = serde_json::json!({
+        "data": views,
+        "pending_jobs": stations::pending_jobs(host, contest_id)?,
+    });
     if let Some(id) = contest_id {
         let configured: Vec<&crate::config::StationCredential> =
             credentials.iter().map(|(_, s)| *s).collect();
@@ -634,7 +637,8 @@ pub fn handle_station_jobs(
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(20);
-    let mut jobs = jobs::list_station_jobs(host, &auth.name, &auth.route, auth.contest_filter, limit)?;
+    let mut jobs =
+        jobs::list_station_jobs(host, &auth.name, &auth.route, auth.contest_filter, limit)?;
     fill_banners(host, &mut jobs)?;
     ok(serde_json::json!({ "data": jobs }))
 }
