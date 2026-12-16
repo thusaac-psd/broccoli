@@ -889,6 +889,55 @@ async fn the_dead_letter_queue_is_heard_by_whoever_manages_it_whichever_path_wri
 }
 
 #[tokio::test]
+async fn a_burst_of_dead_letters_written_at_once_is_one_event_to_the_page() {
+    use common::{DlqEnvelope, DlqErrorCode, DlqMessageType};
+    use sea_orm::ConnectionTrait;
+    use server::dlq::DlqService;
+
+    let c = live_contest().await;
+    c.app.state.live.hearing_database().await;
+    let mut admin = Stream::tab(&c.app, &[], &c.admin, None).await;
+    admin.expect("ready").await;
+    DlqService::new(&c.app.db)
+        .send_to_dlq(&DlqEnvelope {
+            message_id: "burst-0".into(),
+            message_type: DlqMessageType::OperationTask,
+            submission_id: None,
+            payload: json!({}),
+            error_code: DlqErrorCode::DeserializationError,
+            error_message: "bad frame".into(),
+            retry_history: vec![],
+        })
+        .await
+        .expect("dead letter stored");
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+
+    // A queue failing at once writes many letters in one transaction, and
+    // an operator resolves them all with one statement: each is one event.
+    c.app
+        .db
+        .execute_unprepared(
+            "INSERT INTO dead_letter_message \
+               (message_id, direction, submission_id, payload, error_message, \
+                error_code, retry_count, retry_history) \
+             SELECT 'burst-' || g, direction, submission_id, payload, error_message, \
+                    error_code, retry_count, retry_history \
+             FROM dead_letter_message, generate_series(1, 500) AS g",
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+    c.app
+        .db
+        .execute_unprepared("UPDATE dead_letter_message SET resolved = TRUE")
+        .await
+        .unwrap();
+    assert_eq!(admin.expect("change").await.data, json!({ "topic": "dlq" }));
+    c.app.state.live.publish(site_marker());
+    assert_eq!(heard_until_marker(&mut admin).await, Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn only_the_dead_letter_queue_is_taken_from_the_database_channel() {
     use sea_orm::ConnectionTrait;
 

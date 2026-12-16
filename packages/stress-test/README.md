@@ -375,12 +375,12 @@ on it right now is polled on. The summary counts both, next to the throughput,
 the verdict latency and how late submissions went out, over the run and per
 phase of `[arrivals]`, and the `SystemError` verdicts among the mismatches.
 
-`--live-streams` has every viewer also hold its contest's live event stream
-(`GET /api/v1/contests/{id}/events`) open through the replay; an admin turns
-live updates on first. A stream opens and reopens as the web app's live
-connection does: after a failure it waits two seconds, doubling up to thirty,
-jittered, and at least a 503's `Retry-After` stretched by up to twice it; after
-`reauth` it renews its token and reopens within two seconds, with the
+`--live-streams` has every viewer also hold its tab's live event stream, joined
+to its contest (`GET /api/v1/events?contests={id}`), open through the replay; an
+admin turns live updates on first. A stream opens and reopens as the web app's
+live connection does: after a failure it waits two seconds, doubling up to
+thirty, jittered, and at least a 503's `Retry-After` stretched by up to twice
+it; after `reauth` it renews its token and reopens within two seconds, with the
 `Last-Event-ID` it last heard; a stream silent for 45 seconds counts as dropped;
 after `off` it asks again in ten minutes; a token refused again after its
 renewal backs off like any failure. `--announce-every <SECS>` posts an
@@ -391,8 +391,16 @@ descriptor or local port) apart from connections the server refused, reset or
 let time out, the `reauth`, `reset` and `off` events, the reopens that lost
 their place, the announcements whose POST failed, and, per stream, each
 announcement's send to `change` event next to the POST's own answer time and the
-client's own lag (how late a 100 ms tick fires). The questions are all posted
-before the replay, so during it a contest's clarification changes are its
+client's own lag (how late a 100 ms tick fires). Each page then reads its
+contest's clarifications as the web app's view does, 2.5 seconds after the
+change plus up to 2 more drawn at random, one read for every change heard before
+it goes out; a `reset` or a reopen that lost its place reads them again the same
+way. The summary times each announcement's send to the answer of the read that
+brought it (its max is the last seat's read), counts the reads, the failed ones
+and the most in any one second, and times each stream from its end (a drop, or
+`reauth`, which a server shutting down sends) to its next `ready`, which shows
+how a reconnect storm after a server restart spreads out. The questions are all
+posted before the replay, so during it a contest's clarification changes are its
 announcements. The page polls keep their pace while a stream is open.
 
 Each viewer holds a connection per poll and one for its stream: the workload

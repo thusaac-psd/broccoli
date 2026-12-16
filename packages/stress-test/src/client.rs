@@ -910,7 +910,8 @@ impl Client {
         .await
     }
 
-    /// Opens contest `contest_id`'s live event stream as the web app does:
+    /// Opens a tab's live event stream joined to contest `contest_id`, as
+    /// the web app does (`GET /events?contests=<id>`):
     /// with the current access token, and `Last-Event-ID` once the page
     /// has heard an event. Returns the answer and the token it was opened
     /// with, which [`Self::renew`] takes when the stream ends for a new one.
@@ -919,7 +920,7 @@ impl Client {
         contest_id: i32,
         last_event_id: Option<&str>,
     ) -> StressResult<(reqwest::Response, String)> {
-        let url = format!("{}/api/v1/contests/{contest_id}/events", self.0.base_url);
+        let url = format!("{}/api/v1/events?contests={contest_id}", self.0.base_url);
         let token = self.token_for_request().await?;
         let mut req = self
             .instrument_request(self.0.http.get(&url))

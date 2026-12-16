@@ -1,8 +1,15 @@
 //! Live streams held through a workload's replay (`--live-streams`): each
-//! viewer keeps its contest's event stream open, as the web app does while
-//! live updates are on, and announcements posted during the replay
-//! (`--announce-every`) measure how long a posted change takes from its send
-//! to the open pages' `change` event.
+//! viewer keeps its tab's event stream (`GET /events?contests=<id>`) open,
+//! as the web app does while live updates are on, and announcements posted
+//! during the replay (`--announce-every`) measure how long a posted change
+//! takes from its send to the open pages' `change` event, and to the page's
+//! read of it, which the page makes as the web app's clarifications view
+//! does: after a fixed delay and a random spread ([`Pacing::read_delay`],
+//! [`Pacing::read_spread`]), once for every change heard in between.
+//! A `reset`, or a reopen that lost its place, reads everything again the
+//! same way. The time from a stream's end (a drop, or `reauth`, which a
+//! server shutting down sends too) to its next `ready` shows how a reconnect
+//! storm spreads out.
 //!
 //! A stream is opened and reopened the way the web app's live connection
 //! (`packages/web-sdk/src/live/connection.ts`) does it ([`Pacing`]): after a
@@ -47,6 +54,10 @@ pub struct Pacing {
     pub idle: Duration,
     /// After `off`, the wait before it asks again.
     pub off_retry: Duration,
+    /// A heard change is read no sooner than this.
+    pub read_delay: Duration,
+    /// And up to this much later, drawn per read.
+    pub read_spread: Duration,
 }
 
 impl Default for Pacing {
@@ -57,6 +68,10 @@ impl Default for Pacing {
             reauth_spread: Duration::from_secs(2),
             idle: Duration::from_secs(45),
             off_retry: Duration::from_secs(600),
+            // The clarifications view's `minDelayMs` and the default
+            // `LIVE_SPREAD_MS` (`packages/web-sdk/src/live/use-live.ts`).
+            read_delay: Duration::from_millis(2_500),
+            read_spread: Duration::from_millis(2_000),
         }
     }
 }
@@ -75,6 +90,11 @@ impl Pacing {
             Some(after) => backoff.max(after.mul_f64(1.0 + rng.random::<f64>())),
             None => backoff,
         }
+    }
+
+    /// The wait before a page reads what it heard.
+    fn read_wait(&self) -> Duration {
+        self.read_delay + self.read_spread.mul_f64(rand::rng().random::<f64>())
     }
 
     /// The wait after `reauth`.
@@ -139,6 +159,13 @@ pub struct LiveStreams {
     /// How late a 100 ms tick of the client's runtime fires: the client's
     /// own lag, which every latency it measures includes.
     lag_us: Mutex<Histogram<u64>>,
+    /// Send to the answer of the page's read that brought it, per stream
+    /// that heard an announcement.
+    read_us: Mutex<Histogram<u64>>,
+    /// A stream's end, but `off`, to its next `ready`.
+    reopen_us: Mutex<Histogram<u64>>,
+    /// When each read a stream asked for went out.
+    read_at: Mutex<Vec<Instant>>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -175,6 +202,12 @@ pub struct LiveCounts {
     pub offs: u64,
     /// Announcements whose POST failed.
     pub announcements_failed: u64,
+    /// Reads the streams' pages made of what they heard.
+    pub reads: u64,
+    /// Of those, reads that failed.
+    pub read_errors: u64,
+    /// Streams opened again after they ended, but for `off`.
+    pub reopens: u64,
 }
 
 /// What the live streams met over a run.
@@ -199,6 +232,19 @@ pub struct LiveSummary {
     /// How late the client's 100 ms tick fired.
     pub client_lag_ms_p99: f64,
     pub client_lag_ms_max: f64,
+    /// Send to the answer of the page's read, per stream that heard an
+    /// announcement: the max is the last seat's read.
+    pub send_to_read_ms_p50: f64,
+    pub send_to_read_ms_p95: f64,
+    pub send_to_read_ms_p99: f64,
+    pub send_to_read_ms_max: f64,
+    /// The most reads the streams' pages sent in any one second.
+    pub reads_peak_per_s: u64,
+    /// A stream's end to its next `ready`, per reopen.
+    pub reopen_ms_min: f64,
+    pub reopen_ms_p50: f64,
+    pub reopen_ms_p95: f64,
+    pub reopen_ms_max: f64,
 }
 
 fn histogram() -> Mutex<Histogram<u64>> {
@@ -221,6 +267,9 @@ impl Default for LiveStreams {
             post_us: histogram(),
             sent: Mutex::default(),
             lag_us: histogram(),
+            read_us: histogram(),
+            reopen_us: histogram(),
+            read_at: Mutex::default(),
         }
     }
 }
@@ -281,19 +330,51 @@ impl LiveStreams {
 
     /// A stream of `contest_id` that had heard `heard` of its announcements
     /// learns, at `now`, of every one registered since: each still standing
-    /// is counted heard, send to now.
-    fn hear(&self, contest_id: i32, heard: &mut usize, now: Instant) {
+    /// is counted heard, send to now. Returns when each was sent.
+    fn hear(&self, contest_id: i32, heard: &mut usize, now: Instant) -> Vec<Instant> {
         let sent = self
             .sent
             .lock()
             .expect("the live posts' lock is not poisoned");
         let Some(times) = sent.get(&contest_id) else {
-            return;
+            return Vec::new();
         };
-        for at in times[(*heard).min(times.len())..].iter().flatten() {
+        let new: Vec<Instant> = times[(*heard).min(times.len())..]
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        for at in &new {
             record(&self.heard_us, now.saturating_duration_since(*at));
         }
         *heard = times.len();
+        new
+    }
+
+    /// A page read that went out at `at` and brought the announcements
+    /// sent at `sends`, answered `ok` at `answered`.
+    fn read(&self, at: Instant, sends: &[Instant], ok: bool, answered: Instant) {
+        self.read_at
+            .lock()
+            .expect("the live reads' lock is not poisoned")
+            .push(at);
+        if ok {
+            for sent in sends {
+                record(&self.read_us, answered.saturating_duration_since(*sent));
+            }
+            self.count(|c| c.reads += 1);
+        } else {
+            self.count(|c| {
+                c.reads += 1;
+                c.read_errors += 1;
+            });
+        }
+    }
+
+    /// A stream that ended at `dropped` and is served again at `now`.
+    fn reopened(&self, dropped: Instant, now: Instant) {
+        record(&self.reopen_us, now.saturating_duration_since(dropped));
+        self.count(|c| c.reopens += 1);
     }
 
     fn count(&self, count: impl FnOnce(&mut LiveCounts)) {
@@ -332,10 +413,18 @@ impl LiveStreams {
                 .expect("a live histogram's lock is not poisoned")
                 .clone()
         };
-        let (heard, post, lag) = (
+        let (heard, post, lag, read, reopen) = (
             copy(&self.heard_us),
             copy(&self.post_us),
             copy(&self.lag_us),
+            copy(&self.read_us),
+            copy(&self.reopen_us),
+        );
+        let reads_peak_per_s = peak_per_second(
+            &self
+                .read_at
+                .lock()
+                .expect("the live reads' lock is not poisoned"),
         );
         let ms = |h: &Histogram<u64>, q: f64| h.value_at_quantile(q) as f64 / 1000.0;
         let max = |h: &Histogram<u64>| h.max() as f64 / 1000.0;
@@ -360,8 +449,32 @@ impl LiveStreams {
             post_ms_max: max(&post),
             client_lag_ms_p99: ms(&lag, 0.99),
             client_lag_ms_max: max(&lag),
+            send_to_read_ms_p50: ms(&read, 0.50),
+            send_to_read_ms_p95: ms(&read, 0.95),
+            send_to_read_ms_p99: ms(&read, 0.99),
+            send_to_read_ms_max: max(&read),
+            reads_peak_per_s,
+            reopen_ms_min: reopen.min() as f64 / 1000.0,
+            reopen_ms_p50: ms(&reopen, 0.50),
+            reopen_ms_p95: ms(&reopen, 0.95),
+            reopen_ms_max: max(&reopen),
         }
     }
+}
+
+/// The most of `times` inside any one second.
+fn peak_per_second(times: &[Instant]) -> u64 {
+    let mut times = times.to_vec();
+    times.sort_unstable();
+    let mut start = 0;
+    let mut peak = 0;
+    for end in 0..times.len() {
+        while times[end].duration_since(times[start]) >= Duration::from_secs(1) {
+            start += 1;
+        }
+        peak = peak.max(end - start + 1);
+    }
+    peak as u64
 }
 
 /// Holds `client`'s stream of contest `contest_id` open, paced by `pacing`,
@@ -373,6 +486,13 @@ pub async fn keep_listening(
     pacing: Pacing,
 ) {
     let mut stream = Stream::new(contest_id);
+    let reader = Reader {
+        client: client.clone(),
+        path: format!("/api/v1/contests/{contest_id}/clarifications"),
+        pacing,
+        live: live.clone(),
+        pending: Arc::default(),
+    };
     let mut failures = Failures::default();
     loop {
         if let Some(wait) = failures.wait(&pacing) {
@@ -420,7 +540,7 @@ pub async fn keep_listening(
             }
         }
         live.count(|c| c.opened += 1);
-        let (end, served) = stream.listen(resp, &live, pacing.idle).await;
+        let (end, served) = stream.listen(resp, &live, &reader).await;
         // A connection that was serving counts no failure before it.
         if served {
             failures.reset();
@@ -428,6 +548,7 @@ pub async fn keep_listening(
         match end {
             End::Reauth => {
                 live.count(|c| c.reauths += 1);
+                stream.dropped_at.get_or_insert_with(Instant::now);
                 failures.reset();
                 tokio::time::sleep(pacing.after_reauth()).await;
                 if client.renew(&token).await.is_err() {
@@ -440,6 +561,7 @@ pub async fn keep_listening(
             }
             End::Dropped => {
                 live.count(|c| c.drops += 1);
+                stream.dropped_at.get_or_insert_with(Instant::now);
                 failures.failed(None);
             }
             End::Silent => {
@@ -447,6 +569,7 @@ pub async fn keep_listening(
                     c.drops += 1;
                     c.silent += 1;
                 });
+                stream.dropped_at.get_or_insert_with(Instant::now);
                 failures.failed(None);
             }
         }
@@ -470,6 +593,54 @@ struct Ready {
 #[derive(Deserialize)]
 struct Change {
     topic: String,
+    /// The contest of a contest's event; none for a site event.
+    #[serde(default)]
+    contest: Option<i32>,
+}
+
+/// The page behind one stream reading what it heard: one read at a time,
+/// after [`Pacing::read_wait`], bringing every change heard until it goes
+/// out.
+struct Reader {
+    client: Client,
+    path: String,
+    pacing: Pacing,
+    live: Arc<LiveStreams>,
+    pending: Arc<Mutex<Option<Vec<Instant>>>>,
+}
+
+impl Reader {
+    /// Reads, unless a read is already due, what brought the announcements
+    /// sent at `sends` (none for a read of everything).
+    fn ask(&self, sends: Vec<Instant>) {
+        let mut pending = self
+            .pending
+            .lock()
+            .expect("a stream's read lock is not poisoned");
+        if let Some(due) = pending.as_mut() {
+            due.extend(sends);
+            return;
+        }
+        *pending = Some(sends);
+        let (client, path, live, slot) = (
+            self.client.clone(),
+            self.path.clone(),
+            self.live.clone(),
+            self.pending.clone(),
+        );
+        let wait = self.pacing.read_wait();
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let sends = slot
+                .lock()
+                .expect("a stream's read lock is not poisoned")
+                .take()
+                .unwrap_or_default();
+            let at = Instant::now();
+            let ok = client.read_revalidating(&path, &mut None).await.is_ok();
+            live.read(at, &sends, ok, Instant::now());
+        });
+    }
 }
 
 /// One viewer's stream across its reopens.
@@ -480,6 +651,12 @@ struct Stream {
     /// `ready`, when every announcement registered so far is part of the
     /// page's first read rather than news.
     heard: Option<usize>,
+    /// When the announcements heard and not yet asked to be read were sent.
+    unread: Vec<Instant>,
+    /// The page must read everything again.
+    read_all: bool,
+    /// When it ended (dropped, or told `reauth`), until it is served again.
+    dropped_at: Option<Instant>,
 }
 
 impl Stream {
@@ -488,6 +665,9 @@ impl Stream {
             contest_id,
             last_id: None,
             heard: None,
+            unread: Vec::new(),
+            read_all: false,
+            dropped_at: None,
         }
     }
 
@@ -497,8 +677,9 @@ impl Stream {
         &mut self,
         mut resp: reqwest::Response,
         live: &LiveStreams,
-        idle: Duration,
+        reader: &Reader,
     ) -> (End, bool) {
+        let idle = reader.pacing.idle;
         let mut parser = SseParser::default();
         let reopened = self.last_id.is_some();
         let mut served = false;
@@ -510,7 +691,12 @@ impl Stream {
             };
             for event in parser.push(&chunk) {
                 served |= event.name == "ready";
-                if let Some(end) = self.handle(event, reopened, live, Instant::now()) {
+                let end = self.handle(event, reopened, live, Instant::now());
+                if !self.unread.is_empty() || self.read_all {
+                    self.read_all = false;
+                    reader.ask(std::mem::take(&mut self.unread));
+                }
+                if let Some(end) = end {
                     return (end, served);
                 }
             }
@@ -531,30 +717,35 @@ impl Stream {
         }
         match event.name.as_str() {
             "ready" => {
+                if let Some(dropped) = self.dropped_at.take() {
+                    live.reopened(dropped, now);
+                }
                 let reset = serde_json::from_str::<Ready>(&event.data).is_ok_and(|r| r.reset);
                 match &mut self.heard {
                     None => self.heard = Some(live.registered(self.contest_id)),
                     Some(heard) if reset && reopened => {
                         live.count(|c| c.lost_place += 1);
-                        live.hear(self.contest_id, heard, now);
+                        self.unread.extend(live.hear(self.contest_id, heard, now));
+                        self.read_all = true;
                     }
                     Some(_) => {}
                 }
             }
             "change" => {
                 live.count(|c| c.changes += 1);
-                if serde_json::from_str::<Change>(&event.data)
-                    .is_ok_and(|change| change.topic == CLARIFICATIONS)
-                    && let Some(heard) = &mut self.heard
+                if serde_json::from_str::<Change>(&event.data).is_ok_and(|change| {
+                    change.topic == CLARIFICATIONS && change.contest == Some(self.contest_id)
+                }) && let Some(heard) = &mut self.heard
                 {
-                    live.hear(self.contest_id, heard, now);
+                    self.unread.extend(live.hear(self.contest_id, heard, now));
                 }
             }
             "reset" => {
                 live.count(|c| c.resets += 1);
                 if let Some(heard) = &mut self.heard {
-                    live.hear(self.contest_id, heard, now);
+                    self.unread.extend(live.hear(self.contest_id, heard, now));
                 }
+                self.read_all = true;
             }
             "reauth" => return Some(End::Reauth),
             "off" => return Some(End::Off),
@@ -681,7 +872,7 @@ impl SseParser {
 mod tests {
     use super::*;
     use crate::test_support::client_with_login;
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{header, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn stream(body: &str) -> ResponseTemplate {
@@ -795,7 +986,8 @@ mod tests {
         let server = MockServer::start().await;
         let client = client_with_login(&server, "tok").await;
         Mock::given(method("GET"))
-            .and(path("/api/v1/contests/4/events"))
+            .and(path("/api/v1/events"))
+            .and(query_param("contests", "4"))
             .and(header("last-event-id", "2-0"))
             .and(header("authorization", "Bearer tok"))
             .respond_with(stream(
@@ -806,10 +998,11 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v1/contests/4/events"))
+            .and(path("/api/v1/events"))
+            .and(query_param("contests", "4"))
             .respond_with(stream(
                 "event: ready\ndata: {\"reset\":true}\nid: 1-0\n\n\
-                 event: change\ndata: {\"topic\":\"clarifications\"}\nid: 2-0\n\n\
+                 event: change\ndata: {\"topic\":\"clarifications\",\"contest\":4}\nid: 2-0\n\n\
                  event: change\ndata: {\"topic\":\"submission\",\"subject\":9}\nid: 2-0\n\n\
                  event: reauth\ndata: {}\n\n",
             ))
@@ -827,6 +1020,7 @@ mod tests {
                 changes: 2,
                 resets: 1,
                 offs: 1,
+                reopens: 1,
                 ..LiveCounts::default()
             }
         );
@@ -862,7 +1056,7 @@ mod tests {
         live.sent(failed, false);
         let late = live.sending(4);
         let at = late.at;
-        let change = || event("change", r#"{"topic":"clarifications"}"#);
+        let change = || event("change", r#"{"topic":"clarifications","contest":4}"#);
         // Its change arrives before its POST is answered.
         stream.handle(change(), false, &live, at + Duration::from_millis(40));
         live.sent(late, true);
@@ -891,7 +1085,8 @@ mod tests {
         let server = MockServer::start().await;
         let client = client_with_login(&server, "tok").await;
         Mock::given(method("GET"))
-            .and(path("/api/v1/contests/4/events"))
+            .and(path("/api/v1/events"))
+            .and(query_param("contests", "4"))
             .respond_with(
                 ResponseTemplate::new(503)
                     .insert_header("retry-after", "0")
@@ -902,7 +1097,8 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v1/contests/4/events"))
+            .and(path("/api/v1/events"))
+            .and(query_param("contests", "4"))
             .respond_with(stream(
                 "event: ready\ndata: {\"reset\":true}\n\nevent: off\ndata: {}\n\n",
             ))
@@ -1012,5 +1208,73 @@ mod tests {
         );
         assert_eq!(limit.rlim_cur, limit.rlim_max);
         assert_eq!(raised, limit.rlim_cur);
+    }
+
+    #[test]
+    fn the_peak_is_the_busiest_second() {
+        let t = Instant::now();
+        let ms = |n| t + Duration::from_millis(n);
+        assert_eq!(peak_per_second(&[]), 0);
+        assert_eq!(
+            peak_per_second(&[ms(2_500), ms(0), ms(900), ms(1_000), ms(1_400), ms(3_900)]),
+            3
+        );
+    }
+
+    /// The changes a page hears before its read goes out are brought by one
+    /// read, each timed from its own send.
+    #[tokio::test]
+    async fn a_page_reads_once_for_every_change_heard_before_its_read() {
+        let server = MockServer::start().await;
+        let client = client_with_login(&server, "tok").await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/contests/4/clarifications"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+            .mount(&server)
+            .await;
+        let live = Arc::new(LiveStreams::default());
+        let reader = Reader {
+            client,
+            path: "/api/v1/contests/4/clarifications".into(),
+            pacing: Pacing {
+                read_delay: Duration::from_millis(50),
+                read_spread: Duration::ZERO,
+                ..Pacing::default()
+            },
+            live: live.clone(),
+            pending: Arc::default(),
+        };
+        let first = Instant::now();
+        reader.ask(vec![first]);
+        reader.ask(vec![first + Duration::from_millis(1)]);
+        tokio::time::timeout(Duration::from_secs(30), live.until(|c| c.reads == 1))
+            .await
+            .expect("the read went out");
+        assert_eq!(live.counts().read_errors, 0);
+        assert_eq!(live.read_us.lock().unwrap().len(), 2);
+        assert!(live.summarize(1).send_to_read_ms_p50 >= 50.0);
+    }
+
+    /// A stream that dropped is timed from its drop to its next `ready`,
+    /// and a reopen that lost its place reads everything again.
+    #[test]
+    fn a_reopen_is_timed_from_the_drop_and_a_lost_place_reads_everything() {
+        let live = LiveStreams::default();
+        let mut stream = Stream::new(4);
+        let at = Instant::now();
+        stream.handle(event("ready", r#"{"reset":false}"#), false, &live, at);
+        assert!(!stream.read_all);
+        stream.dropped_at = Some(at);
+        stream.handle(
+            event("ready", r#"{"reset":true}"#),
+            true,
+            &live,
+            at + Duration::from_millis(1_500),
+        );
+        assert!(stream.read_all);
+        assert_eq!(stream.dropped_at, None);
+        let summary = live.summarize(1);
+        assert_eq!(summary.counts.reopens, 1);
+        assert!((1_499.0..=1_501.0).contains(&summary.reopen_ms_max));
     }
 }
