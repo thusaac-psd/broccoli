@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
+import { niceScale, problemBars, solveLine } from './charts.ts';
+
+const row = (id: number, cells: BoardCell[]): BoardRow => ({
+  user_id: id,
+  username: `t${id}`,
+  display_name: `Team ${id}`,
+  cells,
+});
+
+const board = (
+  rows: BoardRow[],
+  extra: Partial<BoardFeed> = {},
+): BoardFeed => ({
+  held_back: false,
+  full: true,
+  problems: [
+    { id: 1, label: 'A' },
+    { id: 2, label: 'B' },
+  ],
+  rows,
+  ...extra,
+});
+
+const untried: BoardCell = { status: 'untried' };
+
+test('a try the frozen board holds back counts nowhere; one with a shown rejection counts as tried', () => {
+  const frozen = board(
+    [
+      row(1, [{ status: 'solved', solved_minute: 10 }, untried]),
+      // Tried in the freeze only: the board shows no result.
+      row(2, [{ status: 'pending', pending: 1 }, untried]),
+      // Rejected before the freeze, tried again in it.
+      row(3, [{ status: 'pending', rejected: 1, pending: 1 }, untried]),
+      row(4, [{ status: 'rejected', rejected: 2 }, untried]),
+    ],
+    { held_back: true, holds_from_seconds: 3600 },
+  );
+  const [a, b] = problemBars(frozen)!;
+  assert.deepEqual(
+    { solved: a!.solved, partial: a!.partial, tried: a!.tried },
+    { solved: 1, partial: 0, tried: 3 },
+  );
+  assert.equal(b!.tried, 0);
+});
+
+test('a board of the reader’s own row draws no chart', () => {
+  const own = board([row(1, [untried, untried])], { full: false });
+  assert.equal(problemBars(own), null);
+  assert.equal(solveLine(own), null);
+});
+
+test('solves step up at the minute each landed', () => {
+  const line = solveLine(
+    board([
+      row(1, [
+        { status: 'solved', solved_minute: 30 },
+        { status: 'solved', solved_minute: 12 },
+      ]),
+      row(2, [{ status: 'solved', solved_minute: 30 }, untried]),
+    ]),
+  );
+  assert.deepEqual(line, {
+    steps: [
+      [0, 0],
+      [12, 1],
+      [30, 3],
+    ],
+    total: 3,
+  });
+});
+
+test('a board that cannot say when solves came, or scores problems, draws no line', () => {
+  assert.equal(
+    solveLine(board([row(1, [{ status: 'solved' }, untried])])),
+    null,
+  );
+  const scoredBoard = board(
+    [row(1, [{ status: 'partial', score: 40 }, untried])],
+    {
+      problems: [
+        { id: 1, label: 'A', max_score: 100 },
+        { id: 2, label: 'B', max_score: 100 },
+      ],
+    },
+  );
+  assert.equal(solveLine(scoredBoard), null);
+  // Its bars still draw, the partial score in its own share.
+  assert.equal(problemBars(scoredBoard)![0]!.partial, 1);
+});
+
+test('an axis tops out at a round count', () => {
+  assert.deepEqual(niceScale(0), { top: 4, step: 1 });
+  assert.deepEqual(niceScale(7), { top: 8, step: 2 });
+  assert.deepEqual(niceScale(187), { top: 200, step: 50 });
+});

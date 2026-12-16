@@ -206,6 +206,14 @@ enum Pattern {
     Tone,
 }
 
+/// A chart of the contest so far, drawn from the public board.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Chart {
+    Solves,
+    Problems,
+}
+
 /// What a block's props are checked as, by kind.
 fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
     let value = Value::Object(props.clone());
@@ -290,6 +298,12 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             only(&["feed"])?;
             let feed = props.get("feed").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<LiveFeed>(feed).map_err(|e| format!("feed: {e}"))?;
+            Ok(())
+        }
+        "chart" => {
+            only(&["chart"])?;
+            let chart = props.get("chart").cloned().unwrap_or(Value::Null);
+            serde_json::from_value::<Chart>(chart).map_err(|e| format!("chart: {e}"))?;
             Ok(())
         }
         "pattern" => {
@@ -466,6 +480,8 @@ mod tests {
               "props": { "url": "https://contest.example/board" } },
             { "id": "bar", "kind": "live", "x": 0, "y": 0, "w": 1920, "h": 100,
               "props": { "feed": "ticker" } },
+            { "id": "bars", "kind": "chart", "x": 0, "y": 0, "w": 960, "h": 540,
+              "props": { "chart": "problems" } },
             { "id": "tone", "kind": "pattern", "x": 0, "y": 0, "w": 1920, "h": 1080,
               "props": { "pattern": "tone" } },
         ]);
@@ -489,6 +505,7 @@ mod tests {
             include_str!("../frontend/src/slate/templates/test-bars.json"),
             include_str!("../frontend/src/slate/templates/safe-area.json"),
             include_str!("../frontend/src/slate/templates/audio-check.json"),
+            include_str!("../frontend/src/slate/templates/so-far.json"),
         ];
         for raw in templates {
             let mut template: Value = serde_json::from_str(raw).unwrap();
@@ -533,6 +550,9 @@ mod tests {
         let noise = json!([{ "id": "a", "kind": "pattern", "x": 0, "y": 0, "w": 10, "h": 10,
                              "props": { "pattern": "noise" } }]);
         assert!(slate(noise).unwrap_err().contains("pattern"));
+        let pie = json!([{ "id": "a", "kind": "chart", "x": 0, "y": 0, "w": 10, "h": 10,
+                           "props": { "chart": "pie" } }]);
+        assert!(slate(pie).unwrap_err().contains("chart"));
         let mut stray = text_block("a", "Hi");
         stray["colour"] = json!("red");
         assert!(slate(json!([stray])).is_err());

@@ -1340,6 +1340,82 @@
   color: var(--bc-paper-2);
 }
 
+/* A chart of the contest so far: flat marks on the slate's own ground, the
+   text in the slate's inks. */
+.bc-screen .bc-chart {
+  overflow: visible;
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-chart .head {
+  font-size: 40px;
+  font-weight: var(--bc-weight-strong);
+  fill: var(--bc-paper);
+}
+.bc-screen .bc-chart .note,
+.bc-screen .bc-chart .tick,
+.bc-screen .bc-chart .count {
+  font-size: var(--bc-size-s);
+  fill: var(--bc-paper-2);
+}
+.bc-screen .bc-chart .label,
+.bc-screen .bc-chart .value {
+  font-size: var(--bc-size-s);
+  font-weight: var(--bc-weight-strong);
+  fill: var(--bc-paper);
+}
+.bc-screen .bc-chart .value {
+  font-size: 40px;
+}
+.bc-screen .bc-chart .grid {
+  stroke: var(--bc-paper-2);
+  stroke-opacity: 0.18;
+  stroke-width: 2;
+}
+.bc-screen .bc-chart .track {
+  fill: var(--bc-paper-2);
+  fill-opacity: 0.1;
+}
+.bc-screen .bc-chart .line {
+  fill: none;
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+.bc-screen .bc-chart .freeze {
+  stroke: var(--bc-paper-2);
+  stroke-width: 2;
+  stroke-dasharray: 10 8;
+}
+.bc-screen .bc-chart-box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+.bc-screen .bc-chart-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--bc-4);
+  padding-left: 72px;
+  font-size: var(--bc-size-s);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-chart-legend span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bc-screen .bc-chart-legend i {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+/* After the freeze, while the board holds results back: nothing to draw,
+   and the chart says so rather than drawing a flat line. */
+.bc-screen .bc-chart .held {
+  fill: var(--bc-paper-2);
+  fill-opacity: 0.08;
+}
+
 /* Test patterns. Bars fill their block; the safe areas are drawn on the
    frame, wherever the block sits. */
 .bc-screen .bc-pattern-bars {

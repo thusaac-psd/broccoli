@@ -105,6 +105,10 @@ test('the scene collection lays out every scene over one locked, full-frame over
     [overlay.settings.url, overlay.settings.width, overlay.settings.height],
     ['https://oj.example/p', 1920, 1080],
   );
+  // The program page's sound, such as the audio check tone, reaches OBS's
+  // mix; the check card stays silent.
+  assert.equal(overlay.settings.reroute_audio, true);
+  assert.equal(byName.get(SOURCE_NAMES.check)!.settings.reroute_audio, false);
   for (const scene of ['Program', 'Program with desk', 'Desk', 'Break']) {
     const item = byName
       .get(scene)!
