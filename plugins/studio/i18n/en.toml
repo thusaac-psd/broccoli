@@ -432,6 +432,7 @@
 'studio.slates.kit.addSponsor' = 'Add a logo'
 'studio.slates.kit.removeSponsor' = 'Remove this sponsor logo'
 'studio.slates.kit.plate' = 'On a plate'
+'studio.slates.kit.card' = 'On a card'
 'studio.slates.kit.sponsorsFull' = 'There is room for at most {max} sponsor logos.'
 'studio.slates.kit.revert' = 'Revert'
 'studio.slates.kit.upTitle.program' = 'A slate is on air now'

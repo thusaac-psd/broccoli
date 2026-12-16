@@ -432,6 +432,7 @@
 'studio.slates.kit.addSponsor' = '添加标志'
 'studio.slates.kit.removeSponsor' = '移除这个赞助商标志'
 'studio.slates.kit.plate' = '加衬底'
+'studio.slates.kit.card' = '白底卡片'
 'studio.slates.kit.sponsorsFull' = '最多放 {max} 个赞助商标志。'
 'studio.slates.kit.revert' = '撤销改动'
 'studio.slates.kit.upTitle.program' = '有图文页正在播出'

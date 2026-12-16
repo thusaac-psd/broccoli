@@ -161,7 +161,18 @@ function BlockBody({
       const picture = slot ? kit[slot] : block.props.asset;
       const url = picture && isHash(picture) ? artwork(picture) : null;
       if (!url) return null;
-      const image = (
+      // The kit's logo on a white background sits on a rounded card, as a
+      // sponsor's does, rather than as a hard rectangle.
+      if (slot === 'logo' && kit.logo_opaque) {
+        return (
+          <Logo
+            url={url}
+            plate="card"
+            opacity={(block.props.opacity ?? 100) / 100}
+          />
+        );
+      }
+      return (
         <img
           src={url}
           alt=""
@@ -171,13 +182,6 @@ function BlockBody({
             opacity: (block.props.opacity ?? 100) / 100,
           }}
         />
-      );
-      // The kit's logo on a white background sits on a rounded card, as a
-      // sponsor's does, rather than as a hard rectangle.
-      return slot === 'logo' && kit.logo_opaque ? (
-        <span className="bc-slate-card">{image}</span>
-      ) : (
-        image
       );
     }
     case 'stats': {
@@ -256,6 +260,52 @@ function BlockBody({
  * would vanish on the frame on a plate; one not loaded yet keeps its place
  * empty.
  */
+/**
+ * A logo in the room it has, on its plate if it has one: the plate takes
+ * the logo's own shape, read as it loads, as large as the room allows, so
+ * it hugs the logo rather than filling the room.
+ */
+function Logo({
+  url,
+  plate,
+  opacity = 1,
+}: {
+  url: string;
+  plate: ReturnType<typeof plateOf>;
+  opacity?: number;
+}) {
+  const [aspect, setAspect] = useState<number | null>(null);
+  return (
+    <span className="bc-slate-logo">
+      <span
+        className="bc-slate-plate"
+        data-plate={plate}
+        style={
+          aspect
+            ? {
+                width: `min(100cqw, calc(100cqh * ${aspect}))`,
+                height: 'auto',
+                aspectRatio: String(aspect),
+              }
+            : undefined
+        }
+      >
+        <img
+          src={url}
+          alt=""
+          style={{ opacity }}
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setAspect(naturalWidth / naturalHeight);
+            }
+          }}
+        />
+      </span>
+    </span>
+  );
+}
+
 /** How long a rotating sponsors block shows each logo. */
 const SPONSOR_TURN_MS = 8000;
 
@@ -304,14 +354,7 @@ function Sponsors({
         const url = artwork(sponsor.asset);
         return (
           <div key={sponsor.asset} className="bc-slate-sponsor">
-            {url ? (
-              <span
-                className="bc-slate-plate"
-                data-plate={plateOf(sponsor, kit.tone)}
-              >
-                <img src={url} alt="" />
-              </span>
-            ) : null}
+            {url ? <Logo url={url} plate={plateOf(sponsor, kit.tone)} /> : null}
           </div>
         );
       })}

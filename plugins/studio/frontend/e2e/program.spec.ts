@@ -12,6 +12,7 @@ import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
   board,
   ceremony,
+  CUTOUT,
   FEED,
   FEED_TOKEN,
   FEEDS,
@@ -45,6 +46,7 @@ async function open(
   routes: MockRoute[] = [],
   address = PAGE,
   failPictures = new Set<string>(),
+  art: Record<string, Buffer> = {},
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const unanswered = await mockApi(page, 'guest', {
@@ -60,7 +62,11 @@ async function open(
       const keyed = route.request().headers()['x-broadcast-key'] === KEY;
       artwork.push(keyed);
       if (!keyed) return route.fulfill({ status: 404, json: {} });
-      return route.fulfill({ body: LOGO, contentType: 'image/png' });
+      const hash = route.request().url().split('/').pop()!;
+      return route.fulfill({
+        body: art[hash] ?? LOGO,
+        contentType: 'image/png',
+      });
     },
   );
   const keyed: string[] = [];
@@ -861,6 +867,11 @@ test.describe('program overlay', () => {
           await expect(frame.locator('img')).toHaveCount(
             withKit ? 1 + (sponsors ? 6 : 0) : 0,
           );
+          // The kit logo, on its white ground, sits on a card, as each
+          // sponsor's does.
+          await expect(frame.locator('[data-plate="card"]')).toHaveCount(
+            withKit ? 1 + (sponsors ? 6 : 0) : 0,
+          );
           await page.screenshot({
             path: info.outputPath(
               `${template.id}-${locale}-${withKit ? 'kit' : 'nokit'}.png`,
@@ -870,6 +881,55 @@ test.describe('program overlay', () => {
       }
     }
   }
+
+  test('a logo on a white ground sits on a card, one cut out shows bare', async ({
+    page,
+  }, info) => {
+    const onWhite = 'a'.repeat(64);
+    const cutOut = 'b'.repeat(64);
+    const template = TEMPLATES.find((t) => t.id === 'sponsors')!;
+    const slate = instantiate(template, words('en'));
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        [
+          'GET',
+          at(KIT),
+          () => ({
+            version: 1,
+            kit: {
+              logo: cutOut,
+              sponsors: [
+                { asset: onWhite, luma: 0.8, opaque: true },
+                { asset: cutOut, luma: 0.95 },
+                { asset: 'c'.repeat(64), luma: 0.8, opaque: true },
+                { asset: 'd'.repeat(64), luma: 0.95 },
+              ],
+              tone: 'dark',
+            },
+          }),
+        ],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'sponsors', version: 2, slate }),
+        ],
+      ],
+      PAGE,
+      new Set(),
+      { [cutOut]: CUTOUT, ['d'.repeat(64)]: CUTOUT },
+    );
+    const frame = page.locator('.bc-screen .bc-slate');
+    await expect(frame.locator('img')).toHaveCount(5);
+    await expect(frame.locator('[data-plate="card"]')).toHaveCount(2);
+    // The cut-out sponsors and the cut-out kit logo sit on nothing.
+    await expect(
+      frame.locator('.bc-slate-plate:not([data-plate])'),
+    ).toHaveCount(2);
+    await expect(frame.locator('.bc-slate-image')).toHaveCount(1);
+    await page.screenshot({ path: info.outputPath('cards-and-cutouts.png') });
+  });
 
   test('a slate that is gone holds the frame with the text hold', async ({
     page,

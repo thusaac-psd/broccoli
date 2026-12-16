@@ -26,7 +26,7 @@ import {
   type Kit,
   kitPictures,
   type KitSlot,
-  needsPlate,
+  plateOf,
   readKit,
   SPONSORS_MAX,
   TEXT_CONTRAST,
@@ -521,7 +521,7 @@ function Sponsors({
         >
           {kit.sponsors.map((sponsor, i) => {
             const url = artwork(sponsor.asset);
-            const plate = needsPlate(sponsor, kit.tone);
+            const plate = plateOf(sponsor, kit.tone);
             return (
               <li
                 key={sponsor.asset}
@@ -558,7 +558,11 @@ function Sponsors({
                 </span>
                 {plate ? (
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {t('studio.slates.kit.plate')}
+                    {t(
+                      plate === 'card'
+                        ? 'studio.slates.kit.card'
+                        : 'studio.slates.kit.plate',
+                    )}
                   </span>
                 ) : null}
                 <WithTooltip content={t('studio.slates.kit.removeSponsor')}>
