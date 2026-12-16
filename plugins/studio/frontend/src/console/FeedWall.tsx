@@ -264,7 +264,7 @@ export const FeedWall = memo(function FeedWall({
             }
           >
             <SelectTrigger
-              className="h-7 w-auto max-w-56 text-sm"
+              className="h-7 w-auto max-w-40 text-sm"
               aria-label={t('studio.console.wall.school')}
               data-testid="wall-school"
             >

@@ -804,7 +804,7 @@
 'studio.console.wall.filters.pending' = 'Judging'
 'studio.console.wall.filters.suggested' = 'Suggested'
 'studio.console.wall.view' = 'Show'
-'studio.console.wall.views.both' = 'Screen + webcam'
+'studio.console.wall.views.both' = 'Both'
 'studio.console.wall.views.screen' = 'Screens'
 'studio.console.wall.views.cam' = 'Webcams'
 'studio.console.wall.school' = 'School'

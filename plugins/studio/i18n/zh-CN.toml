@@ -804,7 +804,7 @@
 'studio.console.wall.filters.pending' = '评测中'
 'studio.console.wall.filters.suggested' = '推荐'
 'studio.console.wall.view' = '显示'
-'studio.console.wall.views.both' = '屏幕 + 摄像头'
+'studio.console.wall.views.both' = '双画面'
 'studio.console.wall.views.screen' = '屏幕'
 'studio.console.wall.views.cam' = '摄像头'
 'studio.console.wall.school' = '学校'
