@@ -71,6 +71,8 @@ case "${set_name}" in
         -p broccoli-feeds --release
       ffmpeg="$(scripts/fetch-ffmpeg.sh "${platform}")"
       stage "${ffmpeg}" "staging/broccoli-ffmpeg-${platform}"
+      # The build's licence, the full GNU GPL, goes wherever the binary does.
+      stage "$(dirname "${ffmpeg}")/LICENSE.txt" "staging/broccoli-ffmpeg-LICENSE.txt"
     fi
     ;;
   clients)

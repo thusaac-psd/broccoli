@@ -11,10 +11,10 @@ Licence
 -------
 
 This build includes libraries licensed under the GNU General Public License,
-such as libx264, so ffmpeg as built here is under the GNU GPL. `ffmpeg -L`
-prints its exact licence, and the full text of the GNU GPL is at
-https://www.gnu.org/licenses/. Broccoli itself is not under the GPL: it runs
-ffmpeg as a separate program.
+such as libx264, so ffmpeg as built here is under the GNU GPL. The full text
+of that licence, as the build ships it, is in FFMPEG-LICENSE.txt beside this
+file. Broccoli itself is not under the GPL: it runs ffmpeg as a separate
+program.
 
 Source code
 -----------

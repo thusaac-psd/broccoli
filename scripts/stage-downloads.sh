@@ -6,7 +6,8 @@
 #   scripts/stage-downloads.sh ARTIFACT_DIR TAG REPO OUT_DIR
 #
 # ARTIFACT_DIR holds the release-clients download artifacts
-# (broccoli-<tool>-<platform>[.exe]), TAG is the release tag and REPO the
+# (broccoli-<tool>-<platform>[.exe], and broccoli-<tool>-LICENSE.txt for a
+# tool under its own licence), TAG is the release tag and REPO the
 # owner/name the downloads are published under. A tool with no artifact in
 # ARTIFACT_DIR, as in a release older than the tool, is left out.
 set -euo pipefail
@@ -47,6 +48,9 @@ for tool, platforms in tools.items():
             "sha256": hashlib.sha256(data).hexdigest(),
             "size_bytes": len(data),
         }
+    license = artifacts / f"broccoli-{tool}-LICENSE.txt"
+    if license.exists():
+        shutil.copyfile(license, tool_dir / "LICENSE.txt")
     (tool_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     print(f"staged {tool}")
 PY

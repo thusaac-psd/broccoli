@@ -34,6 +34,9 @@ fn feeds_binary() -> PathBuf {
         .clone()
 }
 
+/// The licence the test's server hands out with its ffmpeg.
+const FFMPEG_LICENSE: &str = "GNU GENERAL PUBLIC LICENSE\nVersion 3\n";
+
 /// The ffmpeg the test's server hands out.
 fn ffmpeg() -> PathBuf {
     let path = std::env::var_os("FFMPEG").map_or_else(
@@ -54,13 +57,16 @@ fn ffmpeg() -> PathBuf {
 }
 
 /// A downloads directory serving `binary` as the agent for Linux, and
-/// `ffmpeg` as the ffmpeg it sends feeds with.
+/// `ffmpeg` as the ffmpeg it sends feeds with, with its licence.
 fn downloads(dir: &Path, binary: &Path, ffmpeg: &Path) -> PathBuf {
     for (tool, file) in [("feeds", binary), ("ffmpeg", ffmpeg)] {
         let tool_dir = dir.join("downloads").join(tool);
         std::fs::create_dir_all(&tool_dir).unwrap();
         for platform in ["linux-x86_64", "linux-aarch64"] {
             std::fs::copy(file, tool_dir.join(platform)).unwrap();
+        }
+        if tool == "ffmpeg" {
+            std::fs::write(tool_dir.join("LICENSE.txt"), FFMPEG_LICENSE).unwrap();
         }
         std::fs::write(
             tool_dir.join("manifest.json"),
@@ -208,7 +214,8 @@ async fn one_command_installs_the_agent_and_its_uninstall_leaves_nothing() {
     let unit =
         std::fs::read_to_string(root.join("etc/systemd/system/broccoli-capture.service")).unwrap();
     assert!(unit.contains(&format!("ExecStart={} capture run", installed.display())));
-    // The ffmpeg the server handed out sends the feeds, with its notice.
+    // The ffmpeg the server handed out sends the feeds, with its licence and
+    // notice.
     let own_ffmpeg = root.join("usr/local/lib/broccoli-capture/ffmpeg");
     assert_eq!(
         std::fs::read(&own_ffmpeg).unwrap(),
@@ -218,6 +225,11 @@ async fn one_command_installs_the_agent_and_its_uninstall_leaves_nothing() {
     assert!(
         root.join("usr/local/lib/broccoli-capture/FFMPEG-NOTICE.txt")
             .is_file()
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("usr/local/lib/broccoli-capture/FFMPEG-LICENSE.txt"))
+            .unwrap(),
+        FFMPEG_LICENSE
     );
     let res = app
         .get_with_token(&studio(contest, "capture"), &admin)

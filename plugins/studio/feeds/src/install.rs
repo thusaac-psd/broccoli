@@ -253,6 +253,11 @@ pub const FFMPEG_NOTICE: &str = include_str!("../FFMPEG-NOTICE.txt");
 /// The name of [`FFMPEG_NOTICE`] beside the agent's ffmpeg.
 pub const FFMPEG_NOTICE_FILE: &str = "FFMPEG-NOTICE.txt";
 
+/// The licence of the ffmpeg the server hands out, the full text of the GNU
+/// GPL from its build: it comes beside that ffmpeg and goes beside the
+/// agent's copy.
+pub const FFMPEG_LICENSE_FILE: &str = "FFMPEG-LICENSE.txt";
+
 /// The systemd unit that runs `exe capture run`, keeping the enrolment in
 /// `state`, sending feeds with `ffmpeg`. A machine staff forgot stops for
 /// good ([`REFUSED_EXIT`]).
@@ -298,8 +303,8 @@ fn place(from: &Path, to: &Path) -> anyhow::Result<()> {
 /// Installs the capture agent in `layout`: this program (`exe`) copied to
 /// the layout's own place, and its service, started when the layout is the
 /// system's. An ffmpeg that came beside `exe`, the one the server hands out
-/// with the agent, is copied beside the agent's own copy with its licence
-/// notice; the machine's own ffmpeg is used where it is. The machine has
+/// with the agent, is copied beside the agent's own copy with its licence,
+/// which came beside it, and its notice; the machine's own ffmpeg is used where it is. The machine has
 /// enrolled into the layout's state first.
 pub fn install_capture(layout: &CaptureLayout, exe: &Path, ffmpeg: &Path) -> anyhow::Result<()> {
     let lib = layout.lib_dir();
@@ -310,7 +315,16 @@ pub fn install_capture(layout: &CaptureLayout, exe: &Path, ffmpeg: &Path) -> any
         == exe.parent().and_then(|dir| fs::canonicalize(dir).ok());
     let ffmpeg = if bundled {
         let own_ffmpeg = layout.ffmpeg();
+        let license = ffmpeg.with_file_name(FFMPEG_LICENSE_FILE);
+        if !license.is_file() {
+            bail!(
+                "{} came without its licence ({}); run the install command again",
+                ffmpeg.display(),
+                license.display()
+            );
+        }
         place(ffmpeg, &own_ffmpeg)?;
+        place(&license, &lib.join(FFMPEG_LICENSE_FILE))?;
         let notice = lib.join(FFMPEG_NOTICE_FILE);
         fs::write(&notice, FFMPEG_NOTICE)
             .with_context(|| format!("writing {}", notice.display()))?;
@@ -459,12 +473,21 @@ mod tests {
         // Installing again from its own copy keeps it.
         install_capture(&layout, &layout.exe(), Path::new("/usr/bin/ffmpeg")).unwrap();
         assert_eq!(fs::read(layout.exe()).unwrap(), b"program");
-        // An ffmpeg handed out with the agent comes along, with its notice,
-        // and the service sends feeds with that copy.
+        // An ffmpeg handed out with the agent comes along, with its licence
+        // and notice, and the service sends feeds with that copy. One that
+        // came without its licence is refused.
         let handed_out = root.join("downloaded-ffmpeg");
         fs::write(&handed_out, b"ffmpeg").unwrap();
+        let error = install_capture(&layout, &downloaded, &handed_out).unwrap_err();
+        assert!(error.to_string().contains("without its licence"), "{error}");
+        let license = root.join(FFMPEG_LICENSE_FILE);
+        fs::write(&license, b"GNU GENERAL PUBLIC LICENSE").unwrap();
         install_capture(&layout, &downloaded, &handed_out).unwrap();
         assert_eq!(fs::read(layout.ffmpeg()).unwrap(), b"ffmpeg");
+        assert_eq!(
+            fs::read(layout.lib_dir().join(FFMPEG_LICENSE_FILE)).unwrap(),
+            b"GNU GENERAL PUBLIC LICENSE"
+        );
         assert_eq!(
             fs::read_to_string(layout.lib_dir().join(FFMPEG_NOTICE_FILE)).unwrap(),
             FFMPEG_NOTICE
@@ -475,6 +498,7 @@ mod tests {
         install_capture(&layout, &layout.exe(), &layout.ffmpeg()).unwrap();
         assert_eq!(fs::read(layout.ffmpeg()).unwrap(), b"ffmpeg");
         fs::remove_file(&handed_out).unwrap();
+        fs::remove_file(&license).unwrap();
 
         fs::remove_file(&downloaded).unwrap();
         uninstall_capture(&layout).unwrap();

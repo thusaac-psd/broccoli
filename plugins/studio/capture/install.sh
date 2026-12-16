@@ -44,17 +44,23 @@ digest() {
   fi
 }
 
-# download TOOL FILE WHAT: SERVER's TOOL for this platform into $work/FILE,
-# checked against the digest SERVER lists, and made executable.
-download() {
-  fetch "$server/downloads/$1/$platform" "$work/$2" ||
-    fail "could not download $3 from $server/downloads/$1/$platform"
-  fetch "$server/downloads/$1/$platform.sha256" "$work/sum" ||
+# verified PATH FILE WHAT: SERVER's /downloads/PATH into $work/FILE, checked
+# against the digest SERVER lists for it.
+verified() {
+  fetch "$server/downloads/$1" "$work/$2" ||
+    fail "could not download $3 from $server/downloads/$1"
+  fetch "$server/downloads/$1.sha256" "$work/sum" ||
     fail "could not download the digest of $3"
   expected="$(cut -d' ' -f1 "$work/sum")"
   actual="$(digest "$work/$2")"
   [ -n "$expected" ] && [ "$expected" = "$actual" ] ||
     fail "the download of $3 is damaged (SHA-256 $actual, the server lists $expected); run the command again"
+}
+
+# download TOOL FILE WHAT: SERVER's TOOL for this platform into $work/FILE,
+# checked and made executable.
+download() {
+  verified "$1/$platform" "$2" "$3"
   chmod 0755 "$work/$2"
 }
 
@@ -85,13 +91,15 @@ main() {
   # agent, which checks it can send feeds.
   if fetch "$server/downloads/ffmpeg/manifest.json" "$work/ffmpeg.json" 2>/dev/null; then
     download ffmpeg ffmpeg "ffmpeg"
+    # Its licence, the full GNU GPL, is installed beside it.
+    verified ffmpeg/LICENSE.txt FFMPEG-LICENSE.txt "the licence of ffmpeg"
   else
     command -v ffmpeg >/dev/null 2>&1 ||
       fail "$server hands out no ffmpeg and this machine has none. Debian or Ubuntu: apt install ffmpeg; Fedora: dnf install ffmpeg from RPM Fusion (not ffmpeg-free); Arch: pacman -S ffmpeg"
   fi
 
-  # The agent copies itself, and the ffmpeg beside it, to its own place and
-  # installs its service.
+  # The agent copies itself, and the ffmpeg and its licence beside it, to its
+  # own place and installs its service.
   "$work/broccoli-feeds" capture install --server "$server" --root "$root"
 }
 

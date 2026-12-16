@@ -104,7 +104,7 @@ jobs:
         shell: bash
         run: |
           for binary in staging/broccoli-*; do
-            case "$binary" in *.sha256) continue ;; esac
+            case "$binary" in *.sha256 | *.txt) continue ;; esac
             chmod +x "$binary"
             case "$binary" in
               staging/broccoli-ffmpeg-*) "./$binary" -hide_banner -version ;;

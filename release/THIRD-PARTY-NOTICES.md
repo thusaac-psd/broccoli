@@ -11,13 +11,16 @@ The server serves a static ffmpeg at `/downloads/ffmpeg`, which the studio
 capture agent installs on contestant machines to send their screen and webcam.
 It is FFmpeg built by BtbN/FFmpeg-Builds (release `autobuild-2026-11-30-12-45`,
 the `gpl` variant). It includes GNU GPL libraries such as libx264, so it is
-under the GNU GPL. `ffmpeg -L` prints its licence.
+under the GNU GPL. The full text of that licence, as the build ships it, is
+`FFMPEG-LICENSE.txt` beside this file in the release bundle, and the server
+serves it at `/downloads/ffmpeg/LICENSE.txt`.
 
 Its complete corresponding source is FFmpeg at commit `945159fc5b`
 (<https://git.ffmpeg.org/ffmpeg.git>) and the build scripts at tag
 `autobuild-2026-11-30-12-45` of <https://github.com/BtbN/FFmpeg-Builds>, which
-name and build every library it includes. Each copy the agent installs has the
-same notice beside it (`FFMPEG-NOTICE.txt`).
+name and build every library it includes. Each copy the agent installs has its
+licence (`FFMPEG-LICENSE.txt`) and the same notice (`FFMPEG-NOTICE.txt`) beside
+it.
 
 ## isolate
 
