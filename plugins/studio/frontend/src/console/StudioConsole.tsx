@@ -469,7 +469,7 @@ function Desk({
       openedAt,
     ) !== null;
 
-  const screens = screensOnAir(feed, now, performance.now());
+  const screens = screensOnAir(feed, now, performance.now(), 'stream');
 
   // Auto-cut: this console drives it once it turns it on.
   const showable = useShowable(
@@ -929,6 +929,7 @@ function Desk({
               suggested={suggestedTeams}
               reasons={reasons}
               heldBack={feed.board.data?.held_back ?? false}
+              screens={screens}
               screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
               onTeam={standingsPicks.onTeam}
               onTake={take}
