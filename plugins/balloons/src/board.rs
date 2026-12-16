@@ -168,8 +168,9 @@ firsts AS ( \
 /// a statement minds.
 pub const MAX_ITEMS: usize = 200;
 
-/// One balloon: a contestant and a problem.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// One balloon: a contestant and a problem. Ordered by contestant, then
+/// problem: the order every move locks its balloons in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Item {
     pub user_id: i32,
     pub problem_id: i32,
@@ -530,6 +531,13 @@ pub enum Move {
 ///
 /// Statements that read [`solves`] bind the contest as `$1` and the window as
 /// `$2`, as it expects; every statement binds exactly the arguments it reads.
+///
+/// Rows are written in [`Item`] order, as `items` come ([`checked_items`]
+/// sorts them) and as each insert selects them: two runners taking the same
+/// balloons at once, each having ticked them in their own order, then wait on
+/// each other one balloon at a time instead of deadlocking.
+///
+/// [`checked_items`]: crate::handlers::checked_items
 fn move_sql(
     mv: Move,
     contest_id: i32,
@@ -558,6 +566,7 @@ fn move_sql(
                  SELECT $1, e.user_id, e.problem_id, 'claimed', r.id, r.display_name, now() \
                  FROM eligible e JOIN want w USING (user_id, problem_id) CROSS JOIN runner r \
                  WHERE NOT e.held \
+                 ORDER BY e.user_id, e.problem_id \
                  ON CONFLICT (contest_id, user_id, problem_id) DO NOTHING",
                 want(3),
                 runner_cte(4)
@@ -582,6 +591,7 @@ fn move_sql(
                  SELECT $1, e.user_id, e.problem_id, 'delivered', r.id, r.display_name, now(), now() \
                  FROM eligible e JOIN want w USING (user_id, problem_id) CROSS JOIN runner r \
                  WHERE NOT e.held \
+                 ORDER BY e.user_id, e.problem_id \
                  ON CONFLICT (contest_id, user_id, problem_id) DO NOTHING",
                 want(3),
                 runner_cte(4)

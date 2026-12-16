@@ -643,3 +643,63 @@ async fn a_result_still_in_flight_earns_no_balloon_and_a_removed_team_is_still_n
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["counts"]["fetch"], 1, "{}", res.text);
 }
+
+/// Runners tap Take on the top of the same queue at once, each having
+/// ticked the teams in their own order: every request is answered and every
+/// balloon has exactly one runner.
+#[tokio::test(flavor = "multi_thread")]
+async fn runners_taking_the_same_balloons_at_once_in_any_order_each_get_an_answer() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "rush", 24 * 60, 0).await;
+    let mut items = Vec::new();
+    for n in 0..4 {
+        let (token, id) = team(&app, &c, &format!("rush_team{n}"), &format!("R{n}")).await;
+        for p in c.problems {
+            solve(&app, &c, &token, p).await;
+            items.push(json!({ "user_id": id, "problem_id": p }));
+        }
+    }
+    let mut runners = Vec::new();
+    for n in 0..4 {
+        runners.push(
+            app.create_user_with_permissions(
+                &format!("rush_runner{n}"),
+                "password",
+                &["contest:assist"],
+            )
+            .await,
+        );
+    }
+    let path = format!("{BALLOONS}/{}/claim", c.id);
+    for round in 0..40 {
+        // Each runner's own order: the list turned and, for half, reversed.
+        let order = |n: usize| {
+            let mut mine = items.clone();
+            mine.rotate_left((n * 3 + round) % items.len());
+            if n % 2 == 1 {
+                mine.reverse();
+            }
+            json!({ "items": mine })
+        };
+        let bodies: Vec<Value> = (0..4).map(order).collect();
+        let (r0, r1, r2, r3) = tokio::join!(
+            app.post_with_token(&path, &bodies[0], &runners[0]),
+            app.post_with_token(&path, &bodies[1], &runners[1]),
+            app.post_with_token(&path, &bodies[2], &runners[2]),
+            app.post_with_token(&path, &bodies[3], &runners[3]),
+        );
+        for res in [&r0, &r1, &r2, &r3] {
+            assert_eq!(res.status, 200, "round {round}: {}", res.text);
+        }
+        let claimed = board(&app, &c, &c.admin).await;
+        assert_eq!(
+            claimed["counts"]["out"],
+            items.len(),
+            "round {round}: {claimed}"
+        );
+        assert_eq!(claimed["counts"]["waiting"], 0, "round {round}: {claimed}");
+        let mut all = json!({ "items": items.clone() });
+        all["force"] = json!(true);
+        act(&app, &c, &c.admin, "release", all).await;
+    }
+}
