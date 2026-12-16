@@ -6,6 +6,12 @@
 //! On Linux the agent, a root service, runs `notify-send` as the desktop's
 //! user, on that user's session bus. A machine without `notify-send` (the
 //! `libnotify-bin` package) shows nothing, and the agent logs why.
+//!
+//! On Windows the agent runs in the signed-in user's own session, the only
+//! one whose screen it can capture, so it shows the notice itself: a
+//! message box on top of every window, which stays until the contestant
+//! closes it. Run in session 0, as a service is, it has no desktop to show
+//! one on, and logs that.
 
 use crate::devices::Desktop;
 
@@ -147,6 +153,78 @@ pub fn show(desktop: &Desktop, told: Told) {
     }
 }
 
+/// The message box's style: an OK button and the information icon, on top
+/// of every window and brought to the front, so a full-screen editor does
+/// not hide it.
+#[cfg(windows)]
+const MESSAGE_BOX_STYLE: u32 = {
+    const MB_OK: u32 = 0x0000_0000;
+    const MB_ICONINFORMATION: u32 = 0x0000_0040;
+    const MB_SYSTEMMODAL: u32 = 0x0000_1000;
+    const MB_SETFOREGROUND: u32 = 0x0001_0000;
+    const MB_TOPMOST: u32 = 0x0004_0000;
+    MB_OK | MB_ICONINFORMATION | MB_SYSTEMMODAL | MB_SETFOREGROUND | MB_TOPMOST
+};
+
+/// `text` as Windows' wide strings take it, ending in a nul.
+#[cfg(any(windows, test))]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Shows `told` on `desktop`, the agent's own session, and does not wait
+/// for the contestant to close it.
+///
+/// The box is the agent's own window, with its fixed text: no program is
+/// started and nothing from studio reaches it. It runs on a thread of its
+/// own, which ends when the box is closed.
+#[cfg(windows)]
+pub fn show(desktop: &Desktop, told: Told) {
+    use tracing::warn;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+
+    if desktop.uid == 0 {
+        warn!(
+            "the agent runs in session 0, as a service, which has no desktop to show the capture notice on; run it in the contestant's session"
+        );
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("capture notice".into())
+        .spawn(move || {
+            let body = wide(text(told));
+            let title = wide(TITLE);
+            // SAFETY: both strings are nul-terminated and outlive the call,
+            // and a null owner window is allowed.
+            let shown = unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    body.as_ptr(),
+                    title.as_ptr(),
+                    MESSAGE_BOX_STYLE,
+                )
+            };
+            if shown == 0 {
+                warn!(
+                    "could not show the capture notice: {}",
+                    std::io::Error::last_os_error()
+                );
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("could not show the capture notice: {e}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +275,15 @@ mod tests {
         assert!(args.contains(&"--urgency=critical".to_string()));
         assert_eq!(args.last().map(String::as_str), Some(text(Told::Capturing)));
         assert!(notify_args(Told::Stopped).contains(&"--urgency=normal".to_string()));
+    }
+
+    #[test]
+    fn the_windows_notice_text_ends_in_a_nul_and_keeps_its_chinese() {
+        let body = wide(text(Told::Capturing));
+        assert_eq!(body.last(), Some(&0));
+        assert_eq!(
+            String::from_utf16(&body[..body.len() - 1]).unwrap(),
+            text(Told::Capturing)
+        );
     }
 }

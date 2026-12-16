@@ -182,7 +182,8 @@ function Spread({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const y = (count: number) => HEAD + plotH - (count / top) * plotH;
   const counts: number[] = [];
   for (let c = 0; c <= top; c += step) counts.push(c);
-  // Every other band's lower bound, and the top, label the axis.
+  // The bands' edges label the axis, every other one when there are many,
+  // so the labels step evenly.
   const every = spread.teams.length > 6 ? 2 : 1;
 
   return (
@@ -234,27 +235,23 @@ function Spread({ w, h, data }: { w: number; h: number; data: SlateData }) {
                 </text>
               </>
             ) : null}
-            {band % every === 0 ? (
-              <text
-                className="tick"
-                x={left + band * slot}
-                y={HEAD + plotH + 40}
-                textAnchor="middle"
-              >
-                {band * spread.step}
-              </text>
-            ) : null}
           </g>
         );
       })}
-      <text
-        className="tick"
-        x={left + plotW}
-        y={HEAD + plotH + 40}
-        textAnchor="middle"
-      >
-        {spread.top}
-      </text>
+      {Array.from({ length: spread.teams.length + 1 }, (_, edge) => edge)
+        .filter((edge) => edge % every === 0)
+        .map((edge) => (
+          <text
+            key={edge}
+            className="tick"
+            data-edge={edge}
+            x={left + edge * slot}
+            y={HEAD + plotH + 40}
+            textAnchor="middle"
+          >
+            {edge * spread.step}
+          </text>
+        ))}
     </svg>
   );
 }

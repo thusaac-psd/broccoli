@@ -1357,6 +1357,13 @@ test.describe('program overlay', () => {
       await expect(chart.locator('[data-band] .value')).toHaveText(
         spread.teams.filter((n) => n > 0).map(String),
       );
+      // The axis steps evenly from 0, every label the same distance on.
+      const edges = (await chart.locator('[data-edge]').allTextContents()).map(
+        Number,
+      );
+      expect(edges[0]).toBe(0);
+      expect(edges.length).toBeGreaterThan(2);
+      expect(new Set(edges.slice(1).map((e, i) => e - edges[i]!)).size).toBe(1);
       const bars = problemBars(scoredBoard)!;
       const shown = [
         bars.some((b) => b.solved > 0),
