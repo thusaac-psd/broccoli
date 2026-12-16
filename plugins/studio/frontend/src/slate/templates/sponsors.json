@@ -12,7 +12,7 @@
         "id": "kicker",
         "kind": "text",
         "x": 160,
-        "y": 130,
+        "y": 110,
         "w": 1600,
         "h": 80,
         "props": {
@@ -27,7 +27,7 @@
         "id": "title",
         "kind": "title",
         "x": 160,
-        "y": 210,
+        "y": 190,
         "w": 1600,
         "h": 100,
         "props": {
@@ -41,9 +41,9 @@
         "id": "sponsors",
         "kind": "sponsors",
         "x": 160,
-        "y": 380,
+        "y": 350,
         "w": 1600,
-        "h": 520,
+        "h": 640,
         "props": {
           "layout": "grid"
         }

@@ -20,6 +20,11 @@ pub const SPONSORS_MAX: usize = 24;
 pub struct Kit {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
+    /// Whether the logo fills its picture edge to edge, as a logo on a
+    /// white background does, measured by the browser that set it: such a
+    /// logo is drawn on a rounded card rather than as a hard rectangle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logo_opaque: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wordmark: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -46,6 +51,10 @@ pub struct Sponsor {
     /// the browser that added it: a dark logo on a dark frame is drawn on a
     /// light plate.
     pub luma: f64,
+    /// Whether the logo fills its picture edge to edge, measured the same
+    /// way: such a logo is drawn on a rounded card.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opaque: bool,
 }
 
 /// Whether the slates draw light text on a dark frame or the reverse.
@@ -155,6 +164,22 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(full.pictures(), vec![hash('a'), hash('b'), hash('c')]);
+    }
+
+    #[test]
+    fn a_logo_filling_its_picture_is_kept_and_a_kit_without_one_saves_as_before() {
+        let opaque = kit(json!({
+            "logo": hash('a'),
+            "logo_opaque": true,
+            "sponsors": [{ "asset": hash('c'), "luma": 0.9, "opaque": true }],
+        }))
+        .unwrap();
+        assert!(opaque.logo_opaque && opaque.sponsors[0].opaque);
+        let plain = kit(json!({ "sponsors": [{ "asset": hash('c'), "luma": 0.9 }] })).unwrap();
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap(),
+            json!({ "sponsors": [{ "asset": hash('c'), "luma": 0.9 }], "tone": "dark" })
+        );
     }
 
     #[test]

@@ -1310,26 +1310,49 @@
 .bc-screen .bc-slate-sponsors[data-layout='rotate'] .bc-slate-sponsor {
   animation: bc-enter 600ms ease-out;
 }
-/* Hugs the logo, so a plate is the logo's size plus a margin, not the
-   cell's. */
+/* The room a logo has: its plate is sized from the logo's own shape
+   against this box, so it hugs the logo rather than filling the box. */
+.bc-screen .bc-slate-logo {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+}
 .bc-screen .bc-slate-plate {
   display: flex;
+  box-sizing: border-box;
   height: 100%;
   max-width: 100%;
+  max-height: 100%;
   align-items: center;
   justify-content: center;
   padding: var(--bc-2);
   border-radius: var(--bc-radius);
 }
 .bc-screen .bc-slate-plate[data-plate='dark'] {
-  background: #f3f1ec;
+  background: #f4f1fb;
 }
 .bc-screen .bc-slate-plate[data-plate='light'] {
-  background: #14171d;
+  background: #1b1530;
+}
+/* A logo that fills its picture, as one on a white background does: the
+   card is white too, so the logo's own background reads as the card's,
+   rounded and lifted off the ground rather than a hard rectangle. */
+.bc-screen .bc-slate-plate[data-plate='card'] {
+  background: #ffffff;
+  border-radius: 16px;
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.4),
+    0 12px 32px rgb(0 0 0 / 0.35);
 }
 .bc-screen .bc-slate-plate img {
+  width: 100%;
   height: 100%;
-  max-width: 100%;
+  min-width: 0;
   object-fit: contain;
 }
 

@@ -1,16 +1,21 @@
 // The brand kit slates bind to: read leniently, so a screen draws what it
 // can, and its colours checked for contrast before any text uses them.
 
-/** One sponsor's logo, with its average luminance (0 black, 1 white). */
+/** One sponsor's logo, with its average luminance (0 black, 1 white), and
+    whether it fills its picture edge to edge, as one on a white background
+    does. */
 export interface Sponsor {
   asset: string;
   luma: number;
+  opaque?: boolean;
 }
 
 export type Tone = 'dark' | 'light';
 
 export interface Kit {
   logo?: string;
+  /** Whether the logo fills its picture edge to edge. */
+  logo_opaque?: boolean;
   wordmark?: string;
   background?: string;
   sponsors: Sponsor[];
@@ -57,11 +62,18 @@ export function readKit(value: unknown): Kit {
       if (!isObject(raw)) continue;
       const asset = hash(raw.asset);
       const luma = typeof raw.luma === 'number' ? raw.luma : 0.5;
-      if (asset) sponsors.push({ asset, luma: Math.min(1, Math.max(0, luma)) });
+      if (asset) {
+        sponsors.push({
+          asset,
+          luma: Math.min(1, Math.max(0, luma)),
+          ...(raw.opaque === true ? { opaque: true } : {}),
+        });
+      }
     }
   }
   return {
     logo: hash(value.logo),
+    ...(value.logo_opaque === true ? { logo_opaque: true } : {}),
     wordmark: hash(value.wordmark),
     background: hash(value.background),
     sponsors: sponsors.slice(0, SPONSORS_MAX),
@@ -133,4 +145,18 @@ export function readableColour(
  */
 export function needsPlate(sponsor: Sponsor, tone: Tone): boolean {
   return tone === 'dark' ? sponsor.luma < 0.35 : sponsor.luma > 0.75;
+}
+
+/**
+ * What a sponsor's logo sits on: a rounded white card when it fills its
+ * picture edge to edge, so its own background reads as the card's rather
+ * than as a hard rectangle; the tone's plate when it would vanish on the
+ * frame; else nothing.
+ */
+export function plateOf(
+  sponsor: Sponsor,
+  tone: Tone,
+): 'card' | Tone | undefined {
+  if (sponsor.opaque) return 'card';
+  return needsPlate(sponsor, tone) ? tone : undefined;
 }

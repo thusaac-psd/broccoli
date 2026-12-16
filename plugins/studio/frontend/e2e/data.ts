@@ -206,12 +206,16 @@ export function show(
 
 /**
  * A PNG of `width`×`height` whose pixel at (x, y) is `paint(x, y)`, so a
- * check serves pictures without files in the repo.
+ * check serves pictures without files in the repo. A fourth value is the
+ * pixel's alpha: a picture that paints one anywhere has an alpha channel.
  */
 export function png(
   width: number,
   height: number,
-  paint: (x: number, y: number) => [number, number, number],
+  paint: (
+    x: number,
+    y: number,
+  ) => [number, number, number] | [number, number, number, number],
 ): Buffer {
   const chunk = (type: string, data: Buffer) => {
     const head = Buffer.alloc(8);
@@ -225,15 +229,22 @@ export function png(
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header[8] = 8; // bit depth
-  header[9] = 2; // truecolour
-  const raw = Buffer.alloc((width * 3 + 1) * height);
+  const pixels = Array.from({ length: height }, (_, y) =>
+    Array.from({ length: width }, (_, x) => paint(x, y)),
+  );
+  const alpha = pixels.some((row) => row.some((pixel) => pixel.length === 4));
+  const channels = alpha ? 4 : 3;
+  header[9] = alpha ? 6 : 2; // truecolour, with alpha or without
+  const raw = Buffer.alloc((width * channels + 1) * height);
   for (let y = 0; y < height; y++) {
-    const row = y * (width * 3 + 1);
+    const row = y * (width * channels + 1);
     for (let x = 0; x < width; x++) {
-      const [r, g, b] = paint(x, y);
-      raw[row + 1 + x * 3] = r;
-      raw[row + 2 + x * 3] = g;
-      raw[row + 3 + x * 3] = b;
+      const [r, g, b, a = 255] = pixels[y]![x]!;
+      const at = row + 1 + x * channels;
+      raw[at] = r;
+      raw[at + 1] = g;
+      raw[at + 2] = b;
+      if (alpha) raw[at + 3] = a;
     }
   }
   return Buffer.concat([
@@ -251,6 +262,12 @@ export const LOGO = png(128, 128, (x, y) => {
   if (d > 50) return [102, 8, 116];
   if (d > 44) return [255, 255, 255];
   return d > 20 ? [148, 70, 160] : [255, 255, 255];
+});
+
+/** A sponsor's logo cut out of its picture: a light ring on nothing. */
+export const CUTOUT = png(128, 128, (x, y) => {
+  const d = Math.hypot(x - 63.5, y - 63.5);
+  return d < 56 && d > 30 ? [236, 232, 250, 255] : [0, 0, 0, 0];
 });
 
 /** A team photo: a wall, three figures and a desk, in flat tones. */
