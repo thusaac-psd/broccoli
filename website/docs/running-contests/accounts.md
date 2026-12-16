@@ -13,7 +13,8 @@ by default; self-registration is opened only when a contest wants it.
 
 An admin with the user manage permission creates accounts on the **Users**
 page, one at a time or as a bulk import of up to 10,000 from a CSV or JSON
-roster. Each batch of a bulk import is all or nothing. When any username in it
+roster. For a contest's teams, [importing them in the contest](#importing-teams-into-a-contest)
+creates the accounts too. Each batch of a bulk import is all or nothing. When any username in it
 is already taken, none of the batch is created and the error lists every taken
 username.
 
@@ -39,20 +40,47 @@ those batches again. If a retry answers that a username is already taken, the
 batch was created after all, but its passwords were never shown. Reset those
 accounts' passwords in the user list before handing out credentials.
 
-## Enrolling contestants in a contest
+## Importing teams into a contest
 
-To enrol existing accounts in a contest, open the contest's **Manage
-Participants** dialog and use the **CSV Roster** tab with the same CSV the
-user import read. Its passwords are ignored. When it has a `display_name`
-column, each account it names takes that name, the one scoreboards show, so a
-roster of team names fixes accounts that were created with usernames only. The
-preview lists every name it will change, and a blank `display_name` keeps the
-account's name. A whole roster, up to 10,000 rows, is enrolled in one request.
-Rows that cannot be enrolled are listed by their row in the file, and the
-other rows are still enrolled. An invalid or repeated username is left out at
-preview, and a username no account has is reported once the rest are
-enrolled. The **Bulk Import** tab still takes a JSON list, which can also
-create the accounts it names.
+One sheet sets a contest's teams up. Open the contest's **Manage
+Participants** dialog, choose **Import teams**, and drop in a CSV with a row
+per team. Only `username` is required.
+
+```text
+username,display_name,password,room,seat,hostname
+team001,Team One,,Hall A,A01,hall-a-01
+team002,Team Two,,Hall A,A02,hall-a-02
+```
+
+| Column         | What the import does with it                                              |
+| -------------- | ------------------------------------------------------------------------- |
+| `username`     | Creates the account when none has this username, then enrols it.          |
+| `display_name` | Names the account, the name scoreboards show. Blank keeps the name it has. |
+| `password`     | The password of a new account. Blank generates one. An account that exists keeps its own. |
+| `room`, `seat` | Where the team sits. See [Seating contestants](#seating-contestants).     |
+| `hostname`     | The hostname of the team's machine.                                       |
+
+The [team details](#team-details) columns are read too. A blank cell clears
+what it names, and a column the sheet leaves out keeps what each team has.
+Columns the import does not know, such as a coach or an email, are skipped
+and named in the preview. A JSON array of usernames or of objects with the
+same keys works as well.
+
+Nothing changes until you confirm the preview. It counts the accounts it will
+create and enrol, lists every team with what happens to it and where it will
+sit, and has a **Seat chart** tab that draws each room as the sheet leaves it.
+Rows it cannot import, such as an invalid username or a repeated one, are
+listed under **Skipped** and the other rows still go in.
+
+After the import, **Download credentials** saves the sign-ins of the accounts
+it created, each with its room and seat, ready to print and put on desks.
+Passwords are shown only then, so the dialog asks before it closes without
+the download. Importing the same sheet again is safe. Teams already enrolled
+stay enrolled and only what the sheet changes is changed.
+
+The **Users** page reads the same sheet when you only want the accounts. It
+takes `username`, `display_name` and `password` and names the columns it
+leaves out.
 
 ## Seating contestants
 
@@ -60,24 +88,25 @@ At an onsite contest, give each contestant a room and a seat so balloon runners
 and printouts go straight to their desk. Only people who manage the contest see
 seats; contestants do not.
 
-The quickest way is the venue's seat plan. Open the contest's **Manage
-Participants** dialog, then the **Seats** tab, and upload or paste a CSV with
-`username`, `room` and `seat` columns.
+Seats come from the `room` and `seat` columns of the team sheet. A sheet of
+only `username`, `room` and `seat` moves teams without touching anything
+else. To fix a single seat, click it in the **Seat** column of the
+participant list.
 
-```text
-username,room,seat
-team001,Hall A,A1
-team002,Hall A,A2
-```
+The **Seating** view draws each room from its seat labels. A label is read as
+a row and a number, so `A12` is seat 12 of row A, `3-14` is seat 14 of row 3,
+and plain numbers make one row. Name seats that way and the chart matches the
+room. The view also warns about what would send a runner to the wrong desk.
 
-The preview shows how many contestants the plan will seat and lists rows for
-usernames that are not enrolled in the contest. A blank room or seat clears it,
-and contestants the plan does not name keep their seats. **Download current
-seats** gives you the contest's seats as a CSV to edit and upload again.
+- Two teams on one seat.
+- One hostname given to two teams.
+- A room spelled two ways, such as `Hall A` and `hall a`, which everything
+  else treats as two rooms.
 
-The **CSV Roster** tab also reads optional `room` and `seat` columns, so one
-file can enrol and seat a whole contest. To fix a single seat, click it in the
-**Seat** column of the participant list.
+Type in **Find a team or seat** to light up one team. **Print** makes a page
+for one room or for every room, with each seat's team and school, for the
+balloon desk and the room's volunteers. **Download seat plan** gives you the
+seats as a sheet to edit and import again.
 
 ## Changing many contestants at once
 
@@ -109,8 +138,8 @@ broadcast overlays show:
 | `short_name`    | The team's name where its full one does not fit, at most 32 characters. |
 | `pronunciation` | How to say the team's name, for whoever announces it.          |
 
-Add any of these columns to the seat plan or the CSV roster. A blank cell
-clears it, and a column the file leaves out keeps what each team has. To edit
+Add any of these columns to the team sheet. A blank cell
+clears it, and a column the sheet leaves out keeps what each team has. To edit
 one team, click its members, or the school under its display name, in the
 participant list.
 Members, school and short name are public wherever the contest's board is
