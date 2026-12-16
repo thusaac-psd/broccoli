@@ -1023,6 +1023,16 @@ test.describe('program overlay', () => {
       await expect(
         map.locator(`.seat[data-team="${frozen.rows[3]!.user_id}"] .name`),
       ).toHaveText('NEU-4');
+      // No name is cut: one too wide for its seat gives way to the seat's
+      // own label.
+      const cut = await map
+        .locator('.seat .name')
+        .evaluateAll((all) =>
+          all.flatMap((el) =>
+            el.scrollWidth > el.clientWidth + 0.5 ? [el.textContent] : [],
+          ),
+        );
+      expect(cut).toEqual([]);
       // Every seat sits inside the block, none over another.
       const boxes = await map
         .locator('.seat')
