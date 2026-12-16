@@ -415,6 +415,8 @@
 'studio.slates.editor.sponsors.strip' = 'One row'
 'studio.slates.editor.sponsors.grid' = 'Grid'
 'studio.slates.editor.sponsors.rotate' = 'One at a time'
+'studio.slates.editor.sponsorSeconds' = 'Each logo for'
+'studio.slates.editor.secondsUnit' = 's'
 'studio.slates.editor.pattern' = 'Pattern'
 'studio.slates.editor.patterns.bars' = 'Colour bars'
 'studio.slates.editor.patterns.safe' = 'Safe area'

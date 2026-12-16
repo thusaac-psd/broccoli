@@ -181,6 +181,9 @@ enum Stat {
     Length,
 }
 
+/// How long a rotating sponsors block shows each logo, in seconds.
+const SPONSOR_SECONDS: std::ops::RangeInclusive<u64> = 2..=60;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SponsorLayout {
@@ -292,9 +295,21 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             typed(&value)
         }
         "sponsors" => {
-            only(&["layout"])?;
+            only(&["layout", "seconds"])?;
             let layout = props.get("layout").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<SponsorLayout>(layout).map_err(|e| format!("layout: {e}"))?;
+            if let Some(seconds) = props.get("seconds") {
+                match seconds.as_u64() {
+                    Some(s) if SPONSOR_SECONDS.contains(&s) => {}
+                    _ => {
+                        return Err(format!(
+                            "seconds: a whole number from {} to {}",
+                            SPONSOR_SECONDS.start(),
+                            SPONSOR_SECONDS.end()
+                        ));
+                    }
+                }
+            }
             Ok(())
         }
         "qr" => {
@@ -587,6 +602,13 @@ mod tests {
         let noise = json!([{ "id": "a", "kind": "pattern", "x": 0, "y": 0, "w": 10, "h": 10,
                              "props": { "pattern": "noise" } }]);
         assert!(slate(noise).unwrap_err().contains("pattern"));
+        let turn = |seconds: Value| {
+            json!([{ "id": "a", "kind": "sponsors", "x": 0, "y": 0, "w": 10, "h": 10,
+                     "props": { "layout": "rotate", "seconds": seconds } }])
+        };
+        assert!(slate(turn(json!(5))).is_ok());
+        assert!(slate(turn(json!(1))).unwrap_err().contains("seconds"));
+        assert!(slate(turn(json!(2.5))).unwrap_err().contains("seconds"));
         let pie = json!([{ "id": "a", "kind": "chart", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "chart": "pie" } }]);
         assert!(slate(pie).unwrap_err().contains("chart"));

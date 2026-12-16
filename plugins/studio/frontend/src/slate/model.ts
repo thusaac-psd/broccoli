@@ -33,6 +33,8 @@ export interface TypeSet {
 /** How a sponsors block lays the logos out: all in a row, a grid, or one at a time. */
 export const SPONSOR_LAYOUTS = ['strip', 'grid', 'rotate'] as const;
 export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
+/** How long a rotating sponsors block shows each logo, in seconds. */
+export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
 /** The test patterns: colour bars, the safe areas, and the audio check. */
 export const PATTERNS = ['bars', 'safe', 'tone'] as const;
@@ -57,7 +59,14 @@ export type BlockContent =
       kind: 'stats';
       props: TypeSet & { items: ('teams' | 'problems' | 'length')[] };
     }
-  | { kind: 'sponsors'; props: { layout: SponsorLayout } }
+  | {
+      kind: 'sponsors';
+      props: {
+        layout: SponsorLayout;
+        /** How long a rotating block shows each logo; 8 when unset. */
+        seconds?: number;
+      };
+    }
   | { kind: 'qr'; props: { url: string } }
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
   | { kind: 'pattern'; props: { pattern: Pattern } }
