@@ -61,6 +61,7 @@ mod entry {
     http_entry!(api_auto_return => handlers::handle_auto_return);
     http_entry!(api_auto_beat => handlers::handle_auto_beat);
     http_entry!(api_log => handlers::handle_log);
+    http_entry!(api_log_export => handlers::handle_log_export);
     http_entry!(api_crib => handlers::handle_crib);
     http_entry!(api_note => handlers::handle_note);
     http_entry!(api_presets => handlers::handle_presets);

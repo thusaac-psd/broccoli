@@ -118,6 +118,15 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_log"
 
+# The whole log, oldest first, for its CSV export: every move and every
+# opening of a team's recordings.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/log/export"
+contest = "{contest_id}"
+permission = "contest:manage"
+handler = "api_log_export"
+
 # Slates: full frames laid out by staff, drawn by the overlays as the
 # `slate` scene. Creating, saving and deleting one announces
 # `studio.slates`.
