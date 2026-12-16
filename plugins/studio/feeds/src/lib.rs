@@ -19,3 +19,4 @@ pub mod install;
 pub mod operations;
 pub mod recording;
 pub mod relay;
+pub mod shutdown;
