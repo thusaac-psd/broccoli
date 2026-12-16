@@ -135,6 +135,8 @@ export function VenueScreen() {
           screens={screens}
           feedToken={feed.feedToken}
           slates={feed.slates}
+          // A viewer's danmaku is for the stream, never the hall's screens.
+          chatSince={false}
         />
       </Fitted>
     );

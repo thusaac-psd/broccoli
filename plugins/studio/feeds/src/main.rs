@@ -5,6 +5,8 @@
 //! from a file, the environment or a prompt that does not echo them, never
 //! an argument, which the process list and the shell's history keep.
 
+mod danmaku_cli;
+
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -40,6 +42,10 @@ enum Command {
     /// tools, from the board and run feeds the overlays read.
     #[command(subcommand)]
     Clics(ClicsCommand),
+    /// Bilibili danmaku: a live room's chat, sent to the contest's studio
+    /// inbox for the director to pick from.
+    #[command(subcommand)]
+    Danmaku(danmaku_cli::DanmakuCommand),
 }
 
 #[derive(Subcommand)]
@@ -684,6 +690,12 @@ async fn main() -> ExitCode {
         Command::Relay(command) => command,
         Command::Clics(command) => {
             return match clics_command(command).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => failed(&e),
+            };
+        }
+        Command::Danmaku(command) => {
+            return match danmaku_cli::command(command).await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => failed(&e),
             };

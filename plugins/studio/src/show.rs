@@ -291,6 +291,8 @@ pub enum Move {
     },
     /// The driving console goes back to the shot auto-cut cut away from.
     AutoReturn { console: String },
+    /// Take the danmaku off air, and out of preview.
+    ChatOff,
 }
 
 impl Move {
@@ -311,6 +313,7 @@ impl Move {
             Move::AutoPause(false) => "auto-resume",
             Move::AutoCut { .. } => "auto-cut",
             Move::AutoReturn { .. } => "auto-return",
+            Move::ChatOff => "chat-off",
         }
     }
 }
@@ -318,6 +321,15 @@ impl Move {
 /// The scene that draws a slate, named in its params by id (`slate`) and
 /// version (`version`).
 pub const SLATE: &str = "slate";
+
+/// `shot` without a danmaku (`danmaku::CHAT`): a danmaku airs once, when
+/// the director takes it, and never again by an undo, a return or a second
+/// take.
+pub fn without_chat(shot: &Shot) -> Shot {
+    let mut shot = shot.clone();
+    shot.params.remove(crate::danmaku::CHAT);
+    shot
+}
 
 /// Whether `shot` draws slate `id`.
 pub fn shows_slate(shot: &Shot, id: i64) -> bool {
@@ -423,6 +435,7 @@ pub fn apply(
         Move::Take => {
             next.previous = Some(show.program.clone());
             next.program = show.preview.clone();
+            next.preview = without_chat(&show.preview);
             by_hand(&mut next, OffReason::Take);
         }
         Move::Undo => {
@@ -433,7 +446,7 @@ pub fn apply(
                 ));
             };
             next.previous = Some(show.program.clone());
-            next.program = previous;
+            next.program = without_chat(&previous);
             by_hand(&mut next, OffReason::Undo);
         }
         Move::Hold(held) => {
@@ -514,7 +527,7 @@ pub fn apply(
             next.on_air_at_ms = Some(now_ms);
             let auto = &mut next.auto;
             if !own {
-                auto.returns_to = Some(show.program.clone());
+                auto.returns_to = Some(without_chat(&show.program));
             }
             auto.own = Some(shot);
             auto.recent = recent;
@@ -540,6 +553,10 @@ pub fn apply(
             next.auto.own = None;
             next.auto.returns_to = None;
             next.auto.last = Some(Note::Return { at_ms: now_ms });
+        }
+        Move::ChatOff => {
+            next.program = without_chat(&show.program);
+            next.preview = without_chat(&show.preview);
         }
     }
     Ok(next)
@@ -573,6 +590,28 @@ mod tests {
         let show = apply(&show, 3, Move::Undo, 0, "").unwrap();
         assert_eq!(show.program, shot("board"));
         assert_eq!(show.version, 4);
+    }
+
+    #[test]
+    fn a_danmaku_airs_once_when_taken_and_comes_off_by_hand() {
+        let mut with_chat = shot("board");
+        with_chat.params.insert(
+            crate::danmaku::CHAT.into(),
+            json!({"name": "Ada", "text": "AC!"}),
+        );
+        let show = apply(&Show::default(), 0, Move::Preview(with_chat.clone()), 0, "").unwrap();
+        let show = apply(&show, 1, Move::Take, 0, "").unwrap();
+        assert_eq!(show.program, with_chat);
+        assert_eq!(show.preview, shot("board"), "a second take airs no danmaku");
+        let off = apply(&show, 2, Move::ChatOff, 0, "").unwrap();
+        assert_eq!(off.program, shot("board"));
+        assert_eq!(Move::ChatOff.action(), "chat-off");
+        // Undo back to a shot that carried a danmaku brings the shot back,
+        // not the danmaku.
+        let show = apply(&show, 2, Move::Preview(shot("stats")), 0, "").unwrap();
+        let show = apply(&show, 3, Move::Take, 0, "").unwrap();
+        let show = apply(&show, 4, Move::Undo, 0, "").unwrap();
+        assert_eq!(show.program, shot("board"));
     }
 
     #[test]

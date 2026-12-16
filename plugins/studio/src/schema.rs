@@ -282,6 +282,41 @@ const STATEMENTS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS studio_venue_screen_contest
         ON studio_venue_screen (contest_id)
     "#,
+    // Bilibili danmaku (`danmaku`): whether it is on for the contest, the
+    // hash of the agent's inbox token, what the agent last said and when,
+    // and the inbox's rate window.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_danmaku (
+        contest_id    INTEGER PRIMARY KEY,
+        enabled       BOOLEAN     NOT NULL,
+        inbox_hash    TEXT UNIQUE,
+        agent         JSONB,
+        seen_at       TIMESTAMPTZ,
+        window_from   TIMESTAMPTZ,
+        window_posts  INTEGER     NOT NULL DEFAULT 0,
+        changed_at    TIMESTAMPTZ NOT NULL,
+        changed_by    TEXT        NOT NULL
+    )
+    "#,
+    // The danmaku the inbox took, once each by Bilibili's id, the newest
+    // `danmaku::KEPT` of each contest.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_danmaku_message (
+        id           BIGSERIAL   PRIMARY KEY,
+        contest_id   INTEGER     NOT NULL,
+        msg_id       TEXT        NOT NULL,
+        open_id      TEXT        NOT NULL,
+        uname        TEXT        NOT NULL,
+        text         TEXT        NOT NULL,
+        sent_at      BIGINT      NOT NULL,
+        received_at  TIMESTAMPTZ NOT NULL,
+        UNIQUE (contest_id, msg_id)
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_danmaku_message_contest
+        ON studio_danmaku_message (contest_id, id DESC)
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

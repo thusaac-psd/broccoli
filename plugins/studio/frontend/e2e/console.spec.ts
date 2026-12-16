@@ -3,6 +3,7 @@ import {
   expect,
   mockApi,
   type MockRoute,
+  NOW,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -10,6 +11,8 @@ import {
   board,
   CAPTURE,
   capture,
+  DANMAKU,
+  danmaku,
   FEED,
   FEEDS,
   RELAY,
@@ -1058,6 +1061,123 @@ test.describe('director console', () => {
     await expect(
       page.getByRole('radiogroup', { name: 'Big picture' }),
     ).toHaveCount(0);
+  });
+});
+
+test.describe('danmaku', () => {
+  const said = '<b>AC</b> 冲!';
+  const on = (messages = [{ msg_id: 'm1', uname: '小明', text: said }]) =>
+    danmaku({
+      enabled: true,
+      has_token: true,
+      agent: { connected: true, room_id: 7, anchor: 'THU 直播' },
+      seen_at_ms: NOW,
+      messages: messages.map((m) => ({ ...m, received_at_ms: NOW })),
+    });
+  const chat = { msg_id: 'm1', name: '小明', text: said };
+
+  test('off, the console shows nothing of it', async ({ page }) => {
+    await open(page);
+    await expect(page.getByRole('tab', { name: 'Danmaku' })).toHaveCount(0);
+  });
+
+  test('one click readies a danmaku in preview, Take airs it as text, and it comes off by hand', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [['GET', at(DANMAKU), () => on()]],
+      before: (page) =>
+        page.route(
+          /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/danmaku\/(preview|off)$/,
+          (route, request) => {
+            const action = new URL(request.url()).pathname.split('/').pop()!;
+            const body = request.postDataJSON() as { version: number };
+            state.moves.push({
+              action: `chat-${action}`,
+              version: body.version,
+            });
+            state.version += 1;
+            const strip = (shot: Shot) => {
+              const { chat: _chat, ...params } = shot.params;
+              return { ...shot, params };
+            };
+            if (action === 'preview') {
+              // The server copies the stored danmaku over the shot on air.
+              state.preview = {
+                ...state.program,
+                params: { ...strip(state.program).params, chat },
+              };
+            } else {
+              state.program = strip(state.program);
+              state.preview = strip(state.preview);
+            }
+            return route.fulfill({ json: state.body() });
+          },
+        ),
+    });
+    await page.getByRole('tab', { name: 'Danmaku' }).click();
+    const panel = page.getByTestId('danmaku-panel');
+    await expect(panel.getByTestId('danmaku-state')).toHaveText(
+      'Live in the room',
+    );
+    await panel.getByRole('button', { name: '小明' }).click();
+    // In preview first, as plain text: markup reads as written.
+    const previewChat = pane(page, 'preview').locator('.chat');
+    await expect(previewChat.locator('.said')).toHaveText(said);
+    await expect(previewChat.locator('.name')).toHaveText('小明');
+    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    await page.getByTestId('take').click();
+    await expect(pane(page, 'program').locator('.chat .said')).toHaveText(said);
+    expect(state.moves.map((m) => m.action).slice(-2)).toEqual([
+      'chat-preview',
+      'take',
+    ]);
+    await panel
+      .getByTestId('danmaku-on-air')
+      .getByRole('button', { name: 'Take off' })
+      .click();
+    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+    expect(state.moves.at(-1)?.action).toBe('chat-off');
+  });
+
+  test('a danmaku leaves the air by itself twelve seconds after it was taken', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.program = { scene: 'board', params: { chat } };
+    state.preview = { scene: 'board', params: { chat } };
+    state.onAirAt = NOW - 13_000;
+    await open(page, { state, routes: [['GET', at(DANMAKU), () => on()]] });
+    await expect(pane(page, 'preview').locator('.chat')).toBeVisible();
+    await expect(pane(page, 'program').locator('.board')).toBeVisible();
+    await expect(pane(page, 'program').locator('.chat')).toHaveCount(0);
+  });
+
+  test('an agent that went silent or failed says so in the console', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'GET',
+          at(DANMAKU),
+          () => ({
+            ...on([]),
+            agent: {
+              connected: false,
+              error: 'Bilibili does not take the 身份码 (7007)',
+            },
+          }),
+        ],
+      ],
+    });
+    await page.getByRole('tab', { name: 'Danmaku' }).click();
+    await expect(page.getByTestId('danmaku-state')).toHaveText(
+      'Not connected · Bilibili does not take the 身份码 (7007)',
+    );
+    await expect(page.getByTestId('danmaku-panel')).toContainText(
+      'No danmaku yet.',
+    );
   });
 });
 

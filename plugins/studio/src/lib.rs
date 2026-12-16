@@ -7,6 +7,7 @@
 
 pub mod capture;
 pub mod crib;
+pub mod danmaku;
 pub mod feeds;
 pub mod handlers;
 pub mod kit;
@@ -102,4 +103,10 @@ mod entry {
     http_entry!(api_update_slate_on_air => handlers::handle_update_slate_on_air);
     http_entry!(api_kit => handlers::handle_kit);
     http_entry!(api_save_kit => handlers::handle_save_kit);
+    http_entry!(api_danmaku => handlers::handle_danmaku);
+    http_entry!(api_save_danmaku => handlers::handle_save_danmaku);
+    http_entry!(api_danmaku_token => handlers::handle_danmaku_token);
+    http_entry!(api_danmaku_preview => handlers::handle_danmaku_preview);
+    http_entry!(api_danmaku_off => handlers::handle_danmaku_off);
+    http_entry!(api_danmaku_inbox => handlers::handle_danmaku_inbox);
 }

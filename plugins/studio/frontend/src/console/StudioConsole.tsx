@@ -34,6 +34,8 @@ import {
 import { Link, useLocation } from 'react-router';
 
 import { contestClock } from '../clock.ts';
+import { chatOf, DanmakuPanel } from '../danmaku/DanmakuPanel.tsx';
+import { useDanmaku } from '../danmaku/use-danmaku.ts';
 import { notUpdatingFor } from '../feed/stale.ts';
 import type {
   BoardFeed,
@@ -225,7 +227,12 @@ function Desk({
   const [edits, setEdits] = useState({ made: 0, acked: 0 });
   const dirty = edits.made > edits.acked;
   const setDraft = useCallback((next: SetStateAction<Shot | null>) => {
-    setDraftState(next);
+    // An edit by hand drops a danmaku: one goes to preview from the
+    // danmaku list only, as the server stored it.
+    setDraftState((current) => {
+      const value = typeof next === 'function' ? next(current) : next;
+      return value ? withoutChat(value) : value;
+    });
     setEdits((current) => ({ ...current, made: current.made + 1 }));
   }, []);
   const ack = useCallback(
@@ -555,6 +562,14 @@ function Desk({
     ? { ...preview, version: previewLatest.version }
     : preview;
 
+  // The danmaku tab shows only while danmaku is on; a failed read leaves
+  // it out, as it was before anyone turned danmaku on.
+  const danmakuState = useQueryState(useDanmaku(contestId));
+  const danmaku =
+    danmakuState.status === 'data' && danmakuState.data.enabled
+      ? danmakuState.data
+      : null;
+
   const sourcesQuery = useLiveQuery({
     queryKey: ['studio', String(contestId), 'sources'],
     queryFn: broadcast.sources,
@@ -768,6 +783,7 @@ function Desk({
           <Pane
             label={t('studio.console.program')}
             tone="program"
+            chatSince={show?.on_air_at_ms ?? null}
             shot={program}
             contest={contest}
             board={onAir.board}
@@ -941,6 +957,11 @@ function Desk({
               <TabsTrigger value="log">
                 {t('studio.console.log.title')}
               </TabsTrigger>
+              {danmaku ? (
+                <TabsTrigger value="danmaku">
+                  {t('studio.danmaku.title')}
+                </TabsTrigger>
+              ) : null}
             </TabsList>
             <TabsContent value="moments" className="min-h-0 overflow-y-auto">
               <MomentList
@@ -974,11 +995,29 @@ function Desk({
             <TabsContent value="log" className="min-h-0 overflow-y-auto">
               <ShowLog contestId={contestId} version={show?.version ?? 0} />
             </TabsContent>
+            {danmaku ? (
+              <TabsContent value="danmaku" className="flex min-h-0 flex-col">
+                <DanmakuPanel
+                  danmaku={danmaku}
+                  onAir={chatOf(show?.program.params)}
+                  inPreview={chatOf(show?.preview.params)?.msgId ?? null}
+                  onPick={(msgId) => void send({ kind: 'chat-preview', msgId })}
+                  onOff={() => void send({ kind: 'chat-off' })}
+                />
+              </TabsContent>
+            ) : null}
           </Tabs>
         </div>
       </div>
     </div>
   );
+}
+
+/** `shot` without a danmaku. */
+function withoutChat(shot: Shot): Shot {
+  if (!('chat' in shot.params)) return shot;
+  const { chat: _chat, ...params } = shot.params;
+  return { ...shot, params };
 }
 
 /** Which the console shows below the composer: the standings or the feed
