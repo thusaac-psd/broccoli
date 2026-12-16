@@ -1061,6 +1061,202 @@ test.describe('program overlay', () => {
     });
   }
 
+  /** Opens the standings template over `served`, in `locale`. */
+  async function standings(
+    page: Page,
+    locale: string,
+    served: ReturnType<typeof board>,
+  ) {
+    await page.addInitScript((lang) => {
+      if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+    }, locale);
+    const template = TEMPLATES.find((t) => t.id === 'standings')!;
+    const slate = instantiate(template, words(locale));
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(`${FEED}/board`), () => served],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'standings', version: 2, slate }),
+        ],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      // The pages turn on server time, which follows the page's clock.
+      true,
+    );
+    const tiles = page.locator('.bc-tiles');
+    await expect(tiles.locator('.tile').first()).toBeVisible();
+    return tiles;
+  }
+
+  /** Moves the page's fixed time on `ms`, the way the server's clock moves,
+      and lets the screen draw the new time. */
+  async function later(page: Page, ms: number) {
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.setFixedTime(now + ms);
+    await page.clock.runFor(500);
+  }
+
+  /** Lets the tiles turn until page `n` (from 0) is on screen. */
+  async function turnTo(page: Page, n: number) {
+    const tiles = page.locator('.bc-tiles');
+    for (let i = 0; i < 12; i++) {
+      if ((await tiles.getAttribute('data-page')) === String(n)) return;
+      await later(page, 8_000);
+    }
+    await expect(tiles).toHaveAttribute('data-page', String(n));
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`213 teams page through the tile scoreboard in rank order, the top page longest (${locale})`, async ({
+      page,
+    }, info) => {
+      const live = board(false, { teams: 213 });
+      const tiles = await standings(page, locale, live);
+      await expect(tiles).toHaveAttribute('data-pages', '9');
+      await turnTo(page, 0);
+      await expect(tiles.locator('.tile')).toHaveCount(24);
+      // Ranks fill down each column, the medal ranks in their boxes.
+      await expect(tiles.locator('.tile .rank').first()).toHaveText('1');
+      await expect(
+        tiles.locator('.col').nth(1).locator('.rank').first(),
+      ).toHaveText('9');
+      await expect(tiles.locator('.tile[data-medal]')).toHaveCount(3);
+      // Each column has the problem letters over its cells.
+      await expect(
+        tiles.locator('.col').first().locator('.letters span'),
+      ).toHaveText(live.problems.map((p) => p.label));
+      await expect(
+        tiles.locator('.tile').first().locator('.cells i'),
+      ).toHaveCount(live.problems.length);
+      const top = live.rows[0]!;
+      await expect(
+        tiles.locator('.tile').first().locator('.figure'),
+      ).toHaveText(`${top.solved}${top.penalty_minutes}`);
+      await expect(tiles.locator('.range')).toHaveText(
+        locale === 'en' ? '1–24 of 213' : '第 1–24 名，共 213 队',
+      );
+      // Live: no freeze line, and the legend names no held cell.
+      await expect(tiles.locator('.state span')).toHaveCount(0);
+      await expect(tiles.locator('.legend i[data-cell="pending"]')).toHaveCount(
+        0,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-live-${locale}.png`),
+      });
+      // The first page holds for two turns, then the next 24 come up.
+      await later(page, 8_000);
+      await expect(tiles).toHaveAttribute('data-page', '0');
+      await later(page, 8_000);
+      await expect(tiles).toHaveAttribute('data-page', '1');
+      await expect(tiles.locator('.tile .rank').first()).toHaveText('25');
+      // The last page holds the rest.
+      await turnTo(page, 8);
+      await expect(tiles.locator('.tile')).toHaveCount(213 - 8 * 24);
+      await expect(tiles.locator('.pages i[data-on]')).toHaveCount(9);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-last-${locale}.png`),
+      });
+    });
+
+    test(`while frozen the tiles show a try after the freeze with no result (${locale})`, async ({
+      page,
+    }, info) => {
+      const frozen = board(true, { teams: 213 });
+      const tiles = await standings(page, locale, frozen);
+      await turnTo(page, 2);
+      await expect(tiles.locator('.state span')).toHaveText(
+        locale === 'en' ? 'Frozen at 4:00' : '封榜于 4:00',
+      );
+      await expect(tiles.locator('.legend span').last()).toHaveText(
+        locale === 'en' ? 'Tried after the freeze' : '封榜后提交',
+      );
+      // A held try is a cell of its own, never a result.
+      const held = frozen.rows
+        .slice(48, 72)
+        .flatMap((row) => row.cells)
+        .filter((cell) => cell.status === 'pending').length;
+      expect(held).toBeGreaterThan(0);
+      await expect(tiles.locator('.cells i[data-cell="pending"]')).toHaveCount(
+        held,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-frozen-${locale}.png`),
+      });
+    });
+
+    test(`a scored contest's tiles show the score and partly scored cells (${locale})`, async ({
+      page,
+    }, info) => {
+      const scoredBoard = board(false, { scored: true, teams: 213 });
+      scoredBoard.problems = scoredBoard.problems.map((p) => ({
+        ...p,
+        max_score: 100,
+      }));
+      const tiles = await standings(page, locale, scoredBoard);
+      await turnTo(page, 0);
+      const top = scoredBoard.rows[0]!;
+      await expect(
+        tiles.locator('.tile').first().locator('.figure'),
+      ).toHaveText(String(top.score));
+      await expect(
+        tiles.locator('.cells i[data-cell="partial"]').first(),
+      ).toBeVisible();
+      // Only what appears: a scored board has no tried-and-failed cells.
+      await expect(
+        tiles.locator('.legend i[data-cell="rejected"]'),
+      ).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-scored-${locale}.png`),
+      });
+    });
+
+    test(`long team names end in an ellipsis inside their tile (${locale})`, async ({
+      page,
+    }, info) => {
+      const long = board(false, { teams: 213 });
+      const names = [
+        '北京理工大学计算机学院第一届程序设计竞赛冠军候选超长队名',
+        'The Quick Brown Fox Jumps Over The Lazy Dog Again Team',
+        '我们的队名非常非常非常非常非常长',
+        'Supercalifragilisticexpialidocious University',
+      ];
+      long.rows.forEach((row, i) => {
+        if (i % 2 === 0) row.display_name = names[(i / 2) % names.length]!;
+      });
+      const tiles = await standings(page, locale, long);
+      await turnTo(page, 0);
+      // The names run past the tile, cut at its edge, and the figure stays.
+      const overflowing = await tiles
+        .locator('.tile .name')
+        .evaluateAll(
+          (all) => all.filter((el) => el.scrollWidth > el.clientWidth).length,
+        );
+      expect(overflowing).toBeGreaterThan(0);
+      const boxes = await tiles.locator('.tile').evaluateAll((all) =>
+        all.map((el) => {
+          const tile = el.getBoundingClientRect();
+          const figure = el.querySelector('.figure')!.getBoundingClientRect();
+          return figure.right <= tile.right + 0.5;
+        }),
+      );
+      expect(boxes.every(Boolean)).toBe(true);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-long-${locale}.png`),
+      });
+    });
+  }
+
   test('a floor map of one room takes its rows, columns and aisles, or a pasted grid', async ({
     page,
   }, info) => {
