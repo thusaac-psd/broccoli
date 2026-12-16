@@ -16,6 +16,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useId } from 'react';
 
 import type { Pictures } from '../../feed/use-screen-feed.ts';
+import type { FloorProps } from '../floor.ts';
 import { type Kit, readableColour } from '../kit.ts';
 import {
   type Align,
@@ -29,6 +30,7 @@ import {
   SPONSOR_LAYOUTS,
   type TypeSet,
 } from '../model.ts';
+import { readAisles } from './aisles.ts';
 import type { Asset } from './api.ts';
 import type { Rect } from './snap.ts';
 import {
@@ -81,6 +83,8 @@ interface Props {
   /** The contest's kit, whose colours the accent and secondary swatches
       show. */
   kit: Kit;
+  /** The rooms teams sit in, for a floor map's room. */
+  rooms: string[];
   onProps: (patch: Record<string, unknown>) => void;
   onPlace: (rect: Rect) => void;
   onBackground: (background: Slate['background']) => void;
@@ -98,6 +102,7 @@ export function Inspector({
   assets,
   artwork,
   kit,
+  rooms,
   onProps,
   onPlace,
   onBackground,
@@ -302,6 +307,9 @@ export function Inspector({
           }))}
           onChange={(layout) => onProps({ layout })}
         />
+      ) : null}
+      {block.kind === 'floor' ? (
+        <FloorFields props={block.props} rooms={rooms} onProps={onProps} />
       ) : null}
       {block.kind === 'chart' ? (
         <SelectField
@@ -556,6 +564,99 @@ function FitField({
       }))}
       onChange={onChange}
     />
+  );
+}
+
+/** A floor map's layout: a room, its rows, columns and aisles by number,
+    or a grid pasted from the lab's spreadsheet. */
+function FloorFields({
+  props,
+  rooms,
+  onProps,
+}: {
+  props: FloorProps;
+  rooms: string[];
+  onProps: (patch: Record<string, unknown>) => void;
+}) {
+  const { t } = useTranslation();
+  const pasted = props.grid.trim() !== '';
+  const every = '\u0000every';
+  return (
+    <>
+      <SelectField
+        label={t('studio.slates.editor.floor.room')}
+        value={props.room === '' ? every : props.room}
+        options={[
+          { value: every, label: t('studio.slates.editor.floor.everyRoom') },
+          ...[...new Set([...rooms, props.room])]
+            .filter((room) => room !== '')
+            .map((room) => ({ value: room, label: room })),
+        ]}
+        onChange={(room) => onProps({ room: room === every ? '' : room })}
+      />
+      {pasted ? null : (
+        <div className="grid grid-cols-2 gap-2">
+          <Field label={t('studio.slates.editor.floor.rows')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={props.rows}
+                integer
+                min={0}
+                max={60}
+                onChange={(rows) => rows !== undefined && onProps({ rows })}
+              />
+            )}
+          </Field>
+          <Field label={t('studio.slates.editor.floor.cols')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={props.cols}
+                integer
+                min={0}
+                max={60}
+                onChange={(cols) => cols !== undefined && onProps({ cols })}
+              />
+            )}
+          </Field>
+        </div>
+      )}
+      {pasted ? null : (
+        <Field label={t('studio.slates.editor.floor.aisles')}>
+          {(id) => (
+            <Input
+              id={id}
+              key={String(props.aisles)}
+              defaultValue={String(props.aisles)}
+              placeholder={t('studio.slates.editor.floor.aislesExample')}
+              onBlur={(event) =>
+                onProps({ aisles: readAisles(event.target.value) })
+              }
+            />
+          )}
+        </Field>
+      )}
+      <p className="text-muted-foreground text-xs">
+        {t('studio.slates.editor.floor.order')}
+      </p>
+      <Field label={t('studio.slates.editor.floor.grid')}>
+        {(id) => (
+          <Textarea
+            id={id}
+            value={props.grid}
+            rows={4}
+            maxLength={16_000}
+            className="font-mono text-xs"
+            placeholder={t('studio.slates.editor.floor.gridExample')}
+            onChange={(event) => onProps({ grid: event.target.value })}
+          />
+        )}
+      </Field>
+      <p className="text-muted-foreground text-xs">
+        {t('studio.slates.editor.floor.gridHelp')}
+      </p>
+    </>
   );
 }
 

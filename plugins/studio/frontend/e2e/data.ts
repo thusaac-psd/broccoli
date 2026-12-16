@@ -13,6 +13,7 @@ export const SLATES = SHOW.replace(/\/show$/, '/slates');
 export const LOG = SHOW.replace(/\/show$/, '/log');
 /** The contest's brand kit: empty unless a check sets one. */
 export const KIT = SHOW.replace(/\/show$/, '/kit');
+export const FLOOR = SHOW.replace(/\/show$/, '/floor');
 /** Where team feeds play from: no relay unless a check sets one. */
 export const FEEDS = SHOW.replace(/\/show$/, '/feeds');
 /** The feed token the mocked studio hands a screen for the relay. */
@@ -77,10 +78,11 @@ export function board(
   {
     extreme = false,
     scored = false,
-  }: { extreme?: boolean; scored?: boolean } = {},
+    teams = 200,
+  }: { extreme?: boolean; scored?: boolean; teams?: number } = {},
 ) {
   const labels = extreme ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('') : LABELS;
-  const rows = Array.from({ length: 200 }, (_, i) => {
+  const rows = Array.from({ length: teams }, (_, i) => {
     const solvedCount = Math.max(0, 11 - Math.floor(i / 20) - pick(i, 2));
     const cells: Cell[] = labels.map((_, j) => {
       const seed = i * 31 + j * 7 + 1;
@@ -145,6 +147,29 @@ export function board(
     full: true,
     problems: labels.map((label, j) => ({ id: 100 + j, label })),
     rows,
+  };
+}
+
+/**
+ * Where `teams` teams sit, as the `floor` route answers: rooms of 96 seats,
+ * the last one short, each seat labelled by its room's letter and a number,
+ * and every machine named after its seat. Seat order is not team order.
+ */
+export function floor(teams: number) {
+  return {
+    places: Array.from({ length: teams }, (_, i) => {
+      // Teams sit in a shuffled order, so the map is not the board.
+      const at = (i * 97) % teams;
+      const room = Math.floor(at / 96);
+      const letter = 'ABCDEFGH'[room]!;
+      const seat = `${letter}${String((at % 96) + 1).padStart(2, '0')}`;
+      return {
+        user_id: 1000 + i,
+        room: `Hall ${letter}`,
+        seat,
+        hostname: `lab-${seat.toLowerCase()}`,
+      };
+    }),
   };
 }
 
