@@ -123,10 +123,9 @@ printers.
 
 ```toml
 poll_interval_secs = 3       # how often to check the server for new jobs
-max_pages = 10               # safety cap enforced at the station too
 paper = "A4"                 # or "Letter"
 font_size = 9.0
-banner = "Regionals 2026"    # printed at the top of every page
+banner = "Regionals 2026"    # printed at the top of every page, unless the contest sets its own
 
 [[server]]
 url     = "http://judge.local:3000"

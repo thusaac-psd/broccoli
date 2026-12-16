@@ -102,10 +102,9 @@ print-client setup
 
 ```toml
 poll_interval_secs = 3       # 向服务端轮询新任务的间隔
-max_pages = 10               # 打印站侧同样强制执行的安全上限
 paper = "A4"                 # 或 "Letter"
 font_size = 9.0
-banner = "Regionals 2026"    # 打印在每页顶部
+banner = "Regionals 2026"    # 打印在每页顶部；比赛设置了页眉横幅时以比赛的为准
 
 [[server]]
 url     = "http://judge.local:3000"
