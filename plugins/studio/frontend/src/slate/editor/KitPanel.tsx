@@ -33,12 +33,12 @@ import {
   TONE,
   type Tone,
 } from '../kit.ts';
+import { type LogoLook, lookOfImage, measureLogo } from '../look.ts';
 import { CANVAS, type Slate } from '../model.ts';
 import { SlateCanvas, type SlateData } from '../SlateCanvas.tsx';
 import type { Asset, useSlatesApi } from './api.ts';
 import { DropMark, Grip } from './Grip.tsx';
 import { Field, PicturePicker, Segmented } from './Inspector.tsx';
-import { measureLogo } from './luma.ts';
 import { useReorder } from './reorder.ts';
 import type { Upload } from './uploads.tsx';
 
@@ -173,44 +173,14 @@ export function KitPanel({
     }
     want([hash]);
     const url = await waitFor(() => artwork(hash));
-    const { luma, opaque } = url
-      ? await measureLogo(url)
-      : { luma: 0.5, opaque: false };
+    const { luma } = url ? await measureLogo(url) : { luma: 0.5 };
     setLoaded((current) =>
       current
         ? {
             ...current,
             draft: {
               ...current.draft,
-              sponsors: [
-                ...current.draft.sponsors,
-                { asset: hash, luma, ...(opaque ? { opaque } : {}) },
-              ],
-            },
-          }
-        : current,
-    );
-  };
-
-  // A logo that fills its picture is drawn on a card: whether it does is
-  // measured as it is set, as a sponsor's is.
-  const setPicture = async (slot: KitSlot, hash: string | undefined) => {
-    if (slot !== 'logo') {
-      set({ [slot]: hash });
-      return;
-    }
-    set({ logo: hash, logo_opaque: undefined });
-    if (!hash) return;
-    want([hash]);
-    const url = await waitFor(() => artwork(hash));
-    const opaque = url ? (await measureLogo(url)).opaque : false;
-    setLoaded((current) =>
-      current && current.draft.logo === hash
-        ? {
-            ...current,
-            draft: {
-              ...current.draft,
-              logo_opaque: opaque || undefined,
+              sponsors: [...current.draft.sponsors, { asset: hash, luma }],
             },
           }
         : current,
@@ -335,8 +305,8 @@ export function KitPanel({
                 artwork={artwork}
                 kit={false}
                 compact
-                onChange={(hash) => void setPicture(slot, hash)}
-                onClear={() => void setPicture(slot, undefined)}
+                onChange={(hash) => set({ [slot]: hash })}
+                onClear={() => set({ [slot]: undefined })}
                 onUpload={onUpload}
                 testId={`kit-slot-${slot}`}
               />
@@ -503,6 +473,9 @@ function Sponsors({
     onChange(rest);
   });
   const free = (assets ?? []).filter((a) => !ids.includes(a.hash));
+  // Each logo's look, read from its thumbnail as it loads: whether it sits
+  // on a card is the picture's, as on air.
+  const [looks, setLooks] = useState<Record<string, LogoLook>>({});
   return (
     <Section
       title={t('studio.slates.kit.sponsors', {
@@ -521,7 +494,11 @@ function Sponsors({
         >
           {kit.sponsors.map((sponsor, i) => {
             const url = artwork(sponsor.asset);
-            const plate = plateOf(sponsor, kit.tone);
+            const plate = plateOf(
+              sponsor,
+              kit.tone,
+              looks[sponsor.asset]?.ground,
+            );
             return (
               <li
                 key={sponsor.asset}
@@ -550,6 +527,13 @@ function Sponsors({
                       src={url}
                       alt=""
                       className="max-h-full max-w-full object-contain"
+                      onLoad={(event) => {
+                        const look = lookOfImage(event.currentTarget);
+                        setLooks((current) => ({
+                          ...current,
+                          [sponsor.asset]: look,
+                        }));
+                      }}
                     />
                   ) : null}
                 </span>
