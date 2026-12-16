@@ -28,6 +28,7 @@ out_dir = pathlib.Path(os.environ["OUT_DIR"])
 tools = {
     "stress-test": ["linux-x86_64", "linux-aarch64", "windows-x86_64", "macos-universal"],
     "feeds": ["linux-x86_64", "linux-aarch64"],
+    "ffmpeg": ["linux-x86_64", "linux-aarch64"],
 }
 for tool, platforms in tools.items():
     if not any((artifacts / f"broccoli-{tool}-{p}").exists() for p in platforms):

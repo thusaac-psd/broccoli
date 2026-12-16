@@ -106,7 +106,10 @@ jobs:
           for binary in staging/broccoli-*; do
             case "$binary" in *.sha256) continue ;; esac
             chmod +x "$binary"
-            "./$binary" --version
+            case "$binary" in
+              staging/broccoli-ffmpeg-*) "./$binary" -hide_banner -version ;;
+              *) "./$binary" --version ;;
+            esac
           done
 
       - uses: actions/upload-artifact@v4
@@ -120,7 +123,9 @@ jobs:
         if: matrix.set == 'downloads' && startsWith(matrix.platform.name, 'linux-')
         with:
           name: feeds-${{ matrix.platform.name }}
-          path: staging/broccoli-feeds-*
+          path: |
+            staging/broccoli-feeds-*
+            staging/broccoli-ffmpeg-*
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4

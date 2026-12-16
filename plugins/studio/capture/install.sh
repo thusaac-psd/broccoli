@@ -5,8 +5,9 @@
 #
 #   curl -fsSL SERVER/assets/studio/capture-install.sh | sudo sh -s -- SERVER
 #
-# It downloads the agent from SERVER (the contest's own server: nothing comes
-# from the internet), checks it against the digest SERVER lists, and runs
+# It downloads the agent and the static ffmpeg it sends feeds with from
+# SERVER (the contest's own server: nothing comes from the internet), checks
+# each against the digest SERVER lists, and runs
 # `broccoli-feeds capture install`, which asks for the enrolment code on the
 # terminal (or reads BROCCOLI_CAPTURE_CODE) and starts the service. The code
 # is never written to disk. The digest comes from the same server as this
@@ -43,6 +44,20 @@ digest() {
   fi
 }
 
+# download TOOL FILE WHAT: SERVER's TOOL for this platform into $work/FILE,
+# checked against the digest SERVER lists, and made executable.
+download() {
+  fetch "$server/downloads/$1/$platform" "$work/$2" ||
+    fail "could not download $3 from $server/downloads/$1/$platform"
+  fetch "$server/downloads/$1/$platform.sha256" "$work/sum" ||
+    fail "could not download the digest of $3"
+  expected="$(cut -d' ' -f1 "$work/sum")"
+  actual="$(digest "$work/$2")"
+  [ -n "$expected" ] && [ "$expected" = "$actual" ] ||
+    fail "the download of $3 is damaged (SHA-256 $actual, the server lists $expected); run the command again"
+  chmod 0755 "$work/$2"
+}
+
 main() {
   server="${1:-}"
   [ -n "$server" ] || fail "usage: sh install.sh SERVER, such as http://10.0.0.2:3000"
@@ -55,8 +70,6 @@ main() {
     aarch64 | arm64) platform=linux-aarch64 ;;
     *) fail "no capture agent is built for $(uname -m)" ;;
   esac
-  command -v ffmpeg >/dev/null 2>&1 ||
-    fail "ffmpeg is not installed. Debian or Ubuntu: apt install ffmpeg; Fedora: dnf install ffmpeg from RPM Fusion (not ffmpeg-free); Arch: pacman -S ffmpeg"
   if [ "$root" = / ] && [ "$(id -u)" != 0 ]; then
     fail "run it with sudo: ... | sudo sh -s -- $server"
   fi
@@ -67,17 +80,18 @@ main() {
   mkdir -p "$lib" || fail "cannot write $lib"
   work="$(mktemp -d "$lib/.broccoli-capture.XXXXXX")"
   trap 'rm -rf "$work"' EXIT INT TERM
-  fetch "$server/downloads/feeds/$platform" "$work/broccoli-feeds" ||
-    fail "could not download the agent from $server/downloads/feeds/$platform"
-  fetch "$server/downloads/feeds/$platform.sha256" "$work/sum" ||
-    fail "could not download the agent's digest"
-  expected="$(cut -d' ' -f1 "$work/sum")"
-  actual="$(digest "$work/broccoli-feeds")"
-  [ -n "$expected" ] && [ "$expected" = "$actual" ] ||
-    fail "the download is damaged (SHA-256 $actual, the server lists $expected); run the command again"
-  chmod 0755 "$work/broccoli-feeds"
+  download feeds broccoli-feeds "the agent"
+  # A server with no ffmpeg to hand out leaves the machine's own to the
+  # agent, which checks it can send feeds.
+  if fetch "$server/downloads/ffmpeg/manifest.json" "$work/ffmpeg.json" 2>/dev/null; then
+    download ffmpeg ffmpeg "ffmpeg"
+  else
+    command -v ffmpeg >/dev/null 2>&1 ||
+      fail "$server hands out no ffmpeg and this machine has none. Debian or Ubuntu: apt install ffmpeg; Fedora: dnf install ffmpeg from RPM Fusion (not ffmpeg-free); Arch: pacman -S ffmpeg"
+  fi
 
-  # The agent copies itself to its own place and installs its service.
+  # The agent copies itself, and the ffmpeg beside it, to its own place and
+  # installs its service.
   "$work/broccoli-feeds" capture install --server "$server" --root "$root"
 }
 

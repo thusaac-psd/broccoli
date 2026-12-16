@@ -164,7 +164,19 @@ impl CaptureLayout {
     pub fn exe(&self) -> PathBuf {
         self.lib_dir().join("broccoli-feeds")
     }
+
+    /// The agent's own copy of the ffmpeg the server handed out with it.
+    pub fn ffmpeg(&self) -> PathBuf {
+        self.lib_dir().join("ffmpeg")
+    }
 }
+
+/// The licence notice and source offer of the static ffmpeg the release
+/// serves, written beside every copy the agent installs.
+pub const FFMPEG_NOTICE: &str = include_str!("../FFMPEG-NOTICE.txt");
+
+/// The name of [`FFMPEG_NOTICE`] beside the agent's ffmpeg.
+pub const FFMPEG_NOTICE_FILE: &str = "FFMPEG-NOTICE.txt";
 
 /// The systemd unit that runs `exe capture run`, keeping the enrolment in
 /// `state`, sending feeds with `ffmpeg`. A machine staff forgot stops for
@@ -190,27 +202,53 @@ pub fn capture_unit(exe: &Path, state: &Path, ffmpeg: &Path) -> String {
     )
 }
 
+/// Copies `from` to `to`, beside it first and then renamed over, so a
+/// running program's file is never written in place. A file that is
+/// already `to` stays.
+fn place(from: &Path, to: &Path) -> anyhow::Result<()> {
+    if fs::canonicalize(from).ok() == fs::canonicalize(to).ok() {
+        return Ok(());
+    }
+    let dir = to.parent().unwrap_or(Path::new("."));
+    let name = to
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let staged = dir.join(format!(".{name}.new"));
+    fs::copy(from, &staged)
+        .with_context(|| format!("copying {} to {}", from.display(), dir.display()))?;
+    fs::rename(&staged, to).with_context(|| format!("installing {}", to.display()))
+}
+
 /// Installs the capture agent in `layout`: this program (`exe`) copied to
 /// the layout's own place, and its service, started when the layout is the
-/// system's. The machine has enrolled into the layout's state first.
+/// system's. An ffmpeg that came beside `exe`, the one the server hands out
+/// with the agent, is copied beside the agent's own copy with its licence
+/// notice; the machine's own ffmpeg is used where it is. The machine has
+/// enrolled into the layout's state first.
 pub fn install_capture(layout: &CaptureLayout, exe: &Path, ffmpeg: &Path) -> anyhow::Result<()> {
     let lib = layout.lib_dir();
     fs::create_dir_all(&lib)
         .with_context(|| format!("creating {}; run the install with sudo", lib.display()))?;
     let own = layout.exe();
-    if fs::canonicalize(exe).ok() != fs::canonicalize(&own).ok() {
-        // Copied beside, then renamed over, so a running agent's file is
-        // never written in place.
-        let staged = lib.join(".broccoli-feeds.new");
-        fs::copy(exe, &staged)
-            .with_context(|| format!("copying this program to {}", lib.display()))?;
-        fs::rename(&staged, &own).with_context(|| format!("installing {}", own.display()))?;
-    }
+    let bundled = ffmpeg.parent().and_then(|dir| fs::canonicalize(dir).ok())
+        == exe.parent().and_then(|dir| fs::canonicalize(dir).ok());
+    let ffmpeg = if bundled {
+        let own_ffmpeg = layout.ffmpeg();
+        place(ffmpeg, &own_ffmpeg)?;
+        let notice = lib.join(FFMPEG_NOTICE_FILE);
+        fs::write(&notice, FFMPEG_NOTICE)
+            .with_context(|| format!("writing {}", notice.display()))?;
+        own_ffmpeg
+    } else {
+        ffmpeg.to_path_buf()
+    };
+    place(exe, &own)?;
     let unit_file = layout.unit_file();
     if let Some(dir) = unit_file.parent() {
         fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    fs::write(&unit_file, capture_unit(&own, &layout.state_dir(), ffmpeg))
+    fs::write(&unit_file, capture_unit(&own, &layout.state_dir(), &ffmpeg))
         .with_context(|| format!("writing {}; run the install with sudo", unit_file.display()))?;
     if layout.is_system() {
         systemctl(&["daemon-reload"])?;
@@ -328,6 +366,22 @@ mod tests {
         // Installing again from its own copy keeps it.
         install_capture(&layout, &layout.exe(), Path::new("/usr/bin/ffmpeg")).unwrap();
         assert_eq!(fs::read(layout.exe()).unwrap(), b"program");
+        // An ffmpeg handed out with the agent comes along, with its notice,
+        // and the service sends feeds with that copy.
+        let handed_out = root.join("downloaded-ffmpeg");
+        fs::write(&handed_out, b"ffmpeg").unwrap();
+        install_capture(&layout, &downloaded, &handed_out).unwrap();
+        assert_eq!(fs::read(layout.ffmpeg()).unwrap(), b"ffmpeg");
+        assert_eq!(
+            fs::read_to_string(layout.lib_dir().join(FFMPEG_NOTICE_FILE)).unwrap(),
+            FFMPEG_NOTICE
+        );
+        let unit = fs::read_to_string(layout.unit_file()).unwrap();
+        assert!(unit.contains(&format!("--ffmpeg {}\n", layout.ffmpeg().display())));
+        // Installing again from its own copies keeps them.
+        install_capture(&layout, &layout.exe(), &layout.ffmpeg()).unwrap();
+        assert_eq!(fs::read(layout.ffmpeg()).unwrap(), b"ffmpeg");
+        fs::remove_file(&handed_out).unwrap();
 
         fs::remove_file(&downloaded).unwrap();
         uninstall_capture(&layout).unwrap();

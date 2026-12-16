@@ -6,7 +6,8 @@
 #
 #   SET       downloads  the tools the server image serves at /downloads: the
 #                        stress-test tool, and on Linux the studio capture
-#                        agent (broccoli-feeds)
+#                        agent (broccoli-feeds) and the pinned static ffmpeg
+#                        it sends feeds with
 #             clients    the contestant CLI and the print client
 #   PLATFORM  the release's platform name, such as linux-x86_64
 #   TARGET    a Rust target triple, or universal2-apple-darwin for one macOS
@@ -46,8 +47,13 @@ build() {
     built="${target_dir}/${target}/${profile}/${bin}${ext}"
   fi
 
-  local dest="staging/${name}-${platform}${ext}"
-  cp "${built}" "${dest}"
+  stage "${built}" "staging/${name}-${platform}${ext}"
+}
+
+# stage FILE DEST: FILE copied to DEST, with its checksum beside it.
+stage() {
+  local dest="$2"
+  cp "$1" "${dest}"
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "${dest}" > "${dest}.sha256"
   else
@@ -63,6 +69,8 @@ case "${set_name}" in
     if [[ "${platform}" == linux-* ]]; then
       build broccoli-feeds broccoli-feeds release target \
         -p broccoli-feeds --release
+      ffmpeg="$(scripts/fetch-ffmpeg.sh "${platform}")"
+      stage "${ffmpeg}" "staging/broccoli-ffmpeg-${platform}"
     fi
     ;;
   clients)

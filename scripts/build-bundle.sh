@@ -157,6 +157,7 @@ cp "$ROOT/docker-entrypoint-worker.sh" "$WORK/docker-entrypoint-worker.sh"
 copy_tree "$ROOT/release/examples" "$WORK/examples"
 copy_tree "$ROOT/release/docs" "$WORK/docs"
 cp "$ROOT/release/README.md" "$WORK/README.md"
+cp "$ROOT/release/THIRD-PARTY-NOTICES.md" "$WORK/THIRD-PARTY-NOTICES.md"
 # The plugin SDKs with their crates.io closure, for plugin authors offline.
 "$ROOT/scripts/stage-sdk.sh" "$WORK"
 

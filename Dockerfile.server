@@ -194,6 +194,7 @@ COPY --from=rust-builder --chown=65532:65532 /out/broccoli-server /usr/local/bin
 COPY --from=web-builder --chown=65532:65532 /out/dist /srv/dist
 COPY --from=plugin-stage --chown=65532:65532 /out/plugins /plugins
 COPY --from=downloads --chown=65532:65532 / /srv/downloads/
+COPY --chown=65532:65532 release/THIRD-PARTY-NOTICES.md /usr/share/doc/broccoli/THIRD-PARTY-NOTICES.md
 COPY --from=plugin-stage --chown=65532:65532 /out/plugins-available /plugins-available
 COPY --from=tini-stage --chown=65532:65532 /usr/bin/tini /usr/bin/tini
 # Writable, uid-65532-owned HOME (see tini-stage): overrides the base image's
