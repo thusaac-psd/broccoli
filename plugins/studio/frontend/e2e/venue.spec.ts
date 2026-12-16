@@ -100,7 +100,7 @@ test.describe('venue screen', () => {
         scene: 'team',
         params: { team: rows[0]!.user_id, view: 'screen' },
       };
-      const offers = await serveRelay(page, relay, KEY, 0);
+      const offers = await serveRelay(page, relay, KEY);
       await openScreen(page, screen, 'en', [
         ['GET', at(`${FEED}/board`), () => board(true)],
         [

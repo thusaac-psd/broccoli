@@ -1074,7 +1074,7 @@ test.describe('director console', () => {
         ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
       ],
       before: async (p) => {
-        offers = await serveRelay(p, relay, KEY, 0);
+        offers = await serveRelay(p, relay, KEY);
       },
     });
     await expect(pane(page, 'program').locator('.split .feed')).toHaveCount(4);
