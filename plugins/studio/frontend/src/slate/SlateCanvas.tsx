@@ -17,6 +17,7 @@ import {
 import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
+import { ChartBlock } from './Chart.tsx';
 import { fitText, LEADING, roleSize } from './fit.ts';
 import {
   EMPTY_KIT,
@@ -248,6 +249,15 @@ function BlockBody({
           block={block}
           artwork={artwork}
           now={data.now}
+        />
+      );
+    case 'chart':
+      return (
+        <ChartBlock
+          chart={block.props.chart}
+          w={block.w}
+          h={block.h}
+          data={data}
         />
       );
     case 'pattern':

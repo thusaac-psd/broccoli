@@ -20,6 +20,7 @@ import { type Kit, readableColour } from '../kit.ts';
 import {
   type Align,
   type Block,
+  CHARTS,
   type Colour,
   type Fit,
   PATTERNS,
@@ -300,6 +301,17 @@ export function Inspector({
             label: t(`studio.slates.editor.sponsors.${value}`),
           }))}
           onChange={(layout) => onProps({ layout })}
+        />
+      ) : null}
+      {block.kind === 'chart' ? (
+        <SelectField
+          label={t('studio.slates.editor.chart')}
+          value={block.props.chart}
+          options={CHARTS.map((value) => ({
+            value,
+            label: t(`studio.slates.editor.charts.${value}`),
+          }))}
+          onChange={(chart) => onProps({ chart })}
         />
       ) : null}
       {block.kind === 'pattern' ? (
