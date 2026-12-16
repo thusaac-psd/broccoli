@@ -3099,6 +3099,19 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
                 "{when}: {}",
                 neutral.text
             );
+            // A started contest titles its problems, and says what a
+            // rejected try costs, for a reader that ranks the runs itself.
+            assert_eq!(
+                neutral.body["problems"][0]["name"], "On Air A",
+                "{when}: {}",
+                neutral.text
+            );
+            assert_eq!(
+                neutral.body["penalty"],
+                json!({ "minutes_per_try": 20, "compile_error_counts": false }),
+                "{when}: {}",
+                neutral.text
+            );
             let neutral_row = |name: &str| {
                 neutral.body["rows"]
                     .as_array()
@@ -3151,6 +3164,11 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
             );
             assert_eq!(
                 runs.body["runs"][2]["first_solve"], true,
+                "{when}: {}",
+                runs.text
+            );
+            assert_eq!(
+                runs.body["runs"][2]["language"], "cpp",
                 "{when}: {}",
                 runs.text
             );

@@ -1557,8 +1557,9 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
             held_back: false,
             holds_from_seconds: None,
             full: false,
-            problems: board_columns(&hidden.problems),
+            problems: board_columns(&hidden.problems, hidden.phase),
             rows: Vec::new(),
+            penalty: None,
         },
         Standings::Board(board) => board_feed_of(&board),
     };
@@ -1569,16 +1570,19 @@ fn handle_board(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespon
     })
 }
 
-/// A contest's problems as the contest-neutral feeds name their columns.
+/// A contest's problems as the contest-neutral feeds name their columns,
+/// titled once the contest has started (`phase`).
 #[cfg(target_arch = "wasm32")]
 fn board_columns(
     problems: &[contest::ContestProblem],
+    phase: &str,
 ) -> Vec<broccoli_server_sdk::board_feed::BoardProblem> {
     problems
         .iter()
         .map(|p| broccoli_server_sdk::board_feed::BoardProblem {
             id: p.problem_id,
             label: p.label.clone(),
+            name: (phase != "before").then(|| p.title.clone()),
             max_score: None,
         })
         .collect()
@@ -1592,7 +1596,7 @@ fn board_feed_of(board: &Board) -> broccoli_server_sdk::board_feed::BoardFeed {
         held_back: board.frozen,
         holds_from_seconds: board.holds_from_ms.map(|ms| ms.div_euclid(1000)),
         full: board.full_board,
-        problems: board_columns(&board.problems),
+        problems: board_columns(&board.problems, board.phase),
         rows: board
             .entries
             .iter()
@@ -1617,6 +1621,10 @@ fn board_feed_of(board: &Board) -> broccoli_server_sdk::board_feed::BoardFeed {
                     .collect(),
             })
             .collect(),
+        penalty: Some(broccoli_server_sdk::board_feed::TryPenalty {
+            minutes_per_try: i64::from(board.penalty_minutes),
+            compile_error_counts: board.count_compile_error,
+        }),
     }
 }
 
@@ -1733,10 +1741,12 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
     if let Some(after) = after {
         feed = feed.page_after(after);
     }
+    let languages = run_languages(host, contest_id, &feed.runs)?;
     // A disqualified team's runs stay on the feed, marked, as its row stays
     // on the board.
     for run in &mut feed.runs {
         run.disqualified = disqualified.contains(&run.user_id);
+        run.language = languages.get(&run.id).cloned();
     }
 
     Ok(PluginHttpResponse {
@@ -1744,6 +1754,33 @@ fn handle_runs(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespons
         body: Some(serde_json::to_value(&feed)?),
         per_viewer: false,
     })
+}
+
+/// The language of each of a feed's runs, by run id: read for the runs the
+/// feed carries only, so the board's own reads stay as they are.
+#[cfg(target_arch = "wasm32")]
+fn run_languages(
+    host: &Host,
+    contest_id: i32,
+    runs: &[broccoli_server_sdk::run_feed::FeedRun],
+) -> Result<HashMap<i32, String>, ApiError> {
+    #[derive(Deserialize)]
+    struct Row {
+        id: i32,
+        language: String,
+    }
+    if runs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut p = Params::new();
+    let contest = p.bind(contest_id);
+    let ids: Vec<String> = runs.iter().map(|run| p.bind(run.id)).collect();
+    let sql = format!(
+        "SELECT id, language FROM submission WHERE contest_id = {contest} AND id IN ({})",
+        ids.join(", ")
+    );
+    let rows: Vec<Row> = host.db.query_with_args(&sql, &p.into_args())?;
+    Ok(rows.into_iter().map(|row| (row.id, row.language)).collect())
 }
 
 // -- API: GET /contests/{contest_id}/resolver ----------------------------
@@ -1979,7 +2016,7 @@ fn handle_ceremony(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
             return feed_response(&CeremonyFeed {
                 started: false,
                 ended: false,
-                problems: board_columns(&hidden.problems),
+                problems: board_columns(&hidden.problems, hidden.phase),
                 rows: Vec::new(),
                 focus: None,
             });
@@ -2572,6 +2609,7 @@ struct Board {
     /// come and not revealed.
     holds_from_ms: Option<i64>,
     penalty_minutes: i32,
+    count_compile_error: bool,
     problem_labels: Vec<String>,
     problems: Vec<contest::ContestProblem>,
     full_board: bool,
@@ -2766,6 +2804,7 @@ fn compute_standings(host: &Host, req: &PluginHttpRequest) -> Result<Standings, 
         holds_from_ms: (freeze_minutes > 0 && !revealed)
             .then(|| freeze_window_start_ms(freeze_minutes, freeze_duration)),
         penalty_minutes: config.penalty_minutes,
+        count_compile_error: config.count_compile_error,
         problem_labels,
         problems,
         full_board: restricted_user_id.is_none(),

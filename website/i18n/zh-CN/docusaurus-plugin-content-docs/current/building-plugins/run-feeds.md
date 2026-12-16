@@ -40,6 +40,7 @@ sidebar_position: 3
 | `id` | number | 提交的 id，用于在结果到达时区分各条提交。 |
 | `user_id`、`username`、`display_name` | number、string、string | 选手。没有显示名时 `display_name` 为 `username`。 |
 | `problem_id`、`label` | number、string | 题目及其在比赛中的编号。 |
+| `language` | string，可选 | 提交所用的语言，按比赛中的名称。 |
 | `contest_seconds` | number | 提交时间，按选手自己的比赛时钟计的整秒数，因此选手的延迟开始或单独暂停会影响它。 |
 | `status` | `"pending"` 或 `"judged"` | 评测中为 `pending`，结果对该查看者隐藏时也是 `pending`。 |
 | `accepted` | bool，可选 | 该提交通过了这道题。只出现在已评测的提交上。 |
