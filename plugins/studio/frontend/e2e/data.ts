@@ -270,6 +270,17 @@ export const CUTOUT = png(128, 128, (x, y) => {
   return d < 56 && d > 30 ? [236, 232, 250, 255] : [0, 0, 0, 0];
 });
 
+/** A dark logo cut out of its picture: a navy ring on nothing. */
+export const DARK_CUTOUT = png(128, 128, (x, y) => {
+  const d = Math.hypot(x - 63.5, y - 63.5);
+  return d < 56 && d > 30 ? [20, 24, 40, 255] : [0, 0, 0, 0];
+});
+
+/** A sponsor's logo on a navy ground of its own. */
+export const ON_NAVY = png(160, 96, (x, y) =>
+  Math.hypot(x - 80, y - 48) < 30 ? [255, 255, 255] : [16, 32, 96],
+);
+
 /** A team photo: a wall, three figures and a desk, in flat tones. */
 export const PHOTO = png(320, 180, (x, y) => {
   if (y > 140) return [92, 72, 58];

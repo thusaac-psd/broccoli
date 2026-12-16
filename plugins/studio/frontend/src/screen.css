@@ -1371,15 +1371,19 @@
   padding: var(--bc-2);
   border-radius: var(--bc-radius);
 }
+.bc-screen .bc-slate-plate:not([data-plate]) {
+  padding: 0;
+}
 .bc-screen .bc-slate-plate[data-plate='dark'] {
   background: #f4f1fb;
 }
 .bc-screen .bc-slate-plate[data-plate='light'] {
   background: #1b1530;
 }
-/* A logo that fills its picture, as one on a white background does: the
-   card is white too, so the logo's own background reads as the card's,
-   rounded and lifted off the ground rather than a hard rectangle. */
+/* A logo that fills its picture, as one on a white or coloured ground
+   does: the card takes that ground's colour (set where it is drawn), so the
+   logo's own background reads as the card, rounded and lifted off the
+   slate rather than a hard rectangle. */
 .bc-screen .bc-slate-plate[data-plate='card'] {
   background: #ffffff;
   border-radius: 16px;
