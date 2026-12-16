@@ -1,8 +1,8 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { Button, Input, Label } from '@broccoli/web-sdk/ui';
+import { Button, Input, Label, useShowMore } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
 import { X } from 'lucide-react';
-import { type ReactNode, useId } from 'react';
+import { type ReactNode, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router';
 
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
@@ -562,9 +562,25 @@ function SplitView({
 }
 
 /** A labelled row of the composer, its controls on one line under the label. */
+/** The card columns of the slate grid: 8 from Tailwind's `xl`, else 4. */
+function useSlateColumns(): number {
+  const query = '(min-width: 1280px)';
+  const [wide, setWide] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const change = () => setWide(list.matches);
+    list.addEventListener('change', change);
+    return () => list.removeEventListener('change', change);
+  }, []);
+  return wide ? 8 : 4;
+}
+
 /**
  * Every slate as a card that draws it: one press readies it in preview.
- * The last card opens the editor.
+ * Two rows show, the slate in preview always among them; the rest open
+ * behind a card that counts them. The last card opens the editor.
  */
 function SlateCards({
   chosen,
@@ -582,15 +598,23 @@ function SlateCards({
   data: SlateData | null;
 }) {
   const { t } = useTranslation();
+  const columns = useSlateColumns();
+  // Two rows, less the editor's card and the one that opens the rest.
+  const more = useShowMore(slates ?? [], columns * 2 - (href ? 2 : 1));
   if (!slates) return null;
+  let shown = more.shown;
+  const picked = slates.find((slate) => slate.id === chosen);
+  if (picked && !shown.includes(picked)) {
+    shown = [...shown.slice(0, -1), picked];
+  }
   return (
     <div
-      className="grid max-h-[11.5rem] grid-cols-4 gap-1 overflow-y-auto xl:grid-cols-8"
+      className="grid grid-cols-4 gap-1 xl:grid-cols-8"
       role="radiogroup"
       aria-label={t('studio.console.slate.label')}
       data-testid="slate-cards"
     >
-      {slates.map((slate) => (
+      {shown.map((slate) => (
         <button
           key={slate.id}
           type="button"
@@ -620,6 +644,21 @@ function SlateCards({
           <span className="truncate px-0.5 leading-tight">{slate.name}</span>
         </button>
       ))}
+      {more.hidden > 0 || more.expanded ? (
+        <button
+          type="button"
+          className="flex min-w-0 flex-col items-center justify-center gap-1 rounded-md border border-dashed p-2 text-center text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          data-testid="slate-cards-more"
+          aria-expanded={more.expanded}
+          onClick={more.expanded ? more.showFewer : more.showMore}
+        >
+          {more.expanded
+            ? t('studio.console.slate.fewer')
+            : t('studio.console.slate.more', {
+                count: slates.length - shown.length,
+              })}
+        </button>
+      ) : null}
       {href ? (
         <Link
           to={href}
