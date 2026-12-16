@@ -24,7 +24,9 @@ import {
   kitSlot,
   plateOf,
   readableColour,
+  type Tone,
 } from './kit.ts';
+import { lookOfImage } from './look.ts';
 import {
   type Block,
   CANVAS,
@@ -161,16 +163,11 @@ function BlockBody({
       const picture = slot ? kit[slot] : block.props.asset;
       const url = picture && isHash(picture) ? artwork(picture) : null;
       if (!url) return null;
-      // The kit's logo on a white background sits on a rounded card, as a
-      // sponsor's does, rather than as a hard rectangle.
-      if (slot === 'logo' && kit.logo_opaque) {
-        return (
-          <Logo
-            url={url}
-            plate="card"
-            opacity={(block.props.opacity ?? 100) / 100}
-          />
-        );
+      // The kit's logo on a ground of its own sits on a rounded card in
+      // that ground's colour, as a sponsor's does, rather than as a hard
+      // rectangle.
+      if (slot === 'logo' && block.props.fit === 'contain') {
+        return <Logo url={url} opacity={(block.props.opacity ?? 100) / 100} />;
       }
       return (
         <img
@@ -267,25 +264,34 @@ function BlockBody({
  */
 function Logo({
   url,
-  plate,
+  plate = (ground) => (ground ? 'card' : undefined),
   opacity = 1,
 }: {
   url: string;
-  plate: ReturnType<typeof plateOf>;
+  /** What the logo sits on, given the ground its picture fills its edge
+      with, if any. */
+  plate?: (ground: string | null) => 'card' | Tone | undefined;
   opacity?: number;
 }) {
-  const [aspect, setAspect] = useState<number | null>(null);
+  const [look, setLook] = useState<{
+    aspect: number;
+    ground: string | null;
+  } | null>(null);
+  const sits = look ? plate(look.ground) : undefined;
   return (
     <span className="bc-slate-logo">
       <span
         className="bc-slate-plate"
-        data-plate={plate}
+        data-plate={sits}
         style={
-          aspect
+          look
             ? {
-                width: `min(100cqw, calc(100cqh * ${aspect}))`,
+                width: `min(100cqw, calc(100cqh * ${look.aspect}))`,
                 height: 'auto',
-                aspectRatio: String(aspect),
+                aspectRatio: String(look.aspect),
+                ...(sits === 'card' && look.ground
+                  ? { background: look.ground }
+                  : {}),
               }
             : undefined
         }
@@ -295,9 +301,12 @@ function Logo({
           alt=""
           style={{ opacity }}
           onLoad={(event) => {
-            const { naturalWidth, naturalHeight } = event.currentTarget;
-            if (naturalWidth > 0 && naturalHeight > 0) {
-              setAspect(naturalWidth / naturalHeight);
+            const image = event.currentTarget;
+            if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+              setLook({
+                aspect: image.naturalWidth / image.naturalHeight,
+                ground: lookOfImage(image).ground,
+              });
             }
           }}
         />
@@ -305,6 +314,9 @@ function Logo({
     </span>
   );
 }
+
+/** The gap between sponsor logos, in slate pixels (`--bc-4`). */
+const SPONSOR_GAP = 32;
 
 /** How long a rotating sponsors block shows each logo. */
 const SPONSOR_TURN_MS = 8000;
@@ -331,30 +343,47 @@ function Sponsors({
       ? [kit.sponsors[Math.floor(now / SPONSOR_TURN_MS) % count]!]
       : kit.sponsors;
   let columns = layout === 'rotate' ? 1 : count;
+  let style: CSSProperties = {
+    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+  };
   if (layout === 'grid') {
-    // The column count whose cells come closest to the block's own shape.
-    let best = Infinity;
+    // The column count whose square cells, a gap apart, cover the most of
+    // the block; the grid then sits centred, so the gaps between logos are
+    // the same across as down.
+    let best = 0;
+    let side = 0;
     for (let c = 1; c <= count; c++) {
       const rows = Math.ceil(count / c);
-      const cell = Math.min(block.w / c, block.h / rows);
-      const waste = block.w * block.h - cell * cell * count;
-      if (waste < best) {
-        best = waste;
+      const cell = Math.min(
+        (block.w - SPONSOR_GAP * (c - 1)) / c,
+        (block.h - SPONSOR_GAP * (rows - 1)) / rows,
+      );
+      if (cell * cell * count > best) {
+        best = cell * cell * count;
         columns = c;
+        side = cell;
       }
     }
+    const rows = Math.ceil(count / columns);
+    style = {
+      gridTemplateColumns: `repeat(${columns}, ${side}px)`,
+      gridTemplateRows: `repeat(${rows}, ${side}px)`,
+      justifyContent: 'center',
+      alignContent: 'center',
+    };
   }
   return (
-    <div
-      className="bc-slate-sponsors"
-      data-layout={layout}
-      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-    >
+    <div className="bc-slate-sponsors" data-layout={layout} style={style}>
       {shown.map((sponsor) => {
         const url = artwork(sponsor.asset);
         return (
           <div key={sponsor.asset} className="bc-slate-sponsor">
-            {url ? <Logo url={url} plate={plateOf(sponsor, kit.tone)} /> : null}
+            {url ? (
+              <Logo
+                url={url}
+                plate={(ground) => plateOf(sponsor, kit.tone, ground)}
+              />
+            ) : null}
           </div>
         );
       })}

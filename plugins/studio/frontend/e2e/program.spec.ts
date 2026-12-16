@@ -13,12 +13,14 @@ import {
   board,
   ceremony,
   CUTOUT,
+  DARK_CUTOUT,
   FEED,
   FEED_TOKEN,
   FEEDS,
   KIT,
   LOGO,
   logoHash,
+  ON_NAVY,
   photoHash,
   runs,
   servePictures,
@@ -744,54 +746,60 @@ test.describe('program overlay', () => {
         kitReads.push(request.headers()['x-broadcast-key']);
       }
     });
-    const { leaked } = await open(page, [
-      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+    const { leaked } = await open(
+      page,
       [
-        'GET',
-        at(KIT),
-        () => ({
-          version: 3,
-          kit: {
-            logo: hash,
-            sponsors: [{ asset: hash, luma: 0.1 }],
-            tone: 'dark',
-          },
-        }),
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        [
+          'GET',
+          at(KIT),
+          () => ({
+            version: 3,
+            kit: {
+              logo: hash,
+              sponsors: [{ asset: hash, luma: 0.1 }],
+              tone: 'dark',
+            },
+          }),
+        ],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({
+            id: 7,
+            name: 'Sponsors',
+            version: 2,
+            slate: {
+              theme: 'default',
+              background: { source: 'kit', fit: 'cover' },
+              blocks: [
+                {
+                  id: 'logo',
+                  kind: 'image',
+                  x: 96,
+                  y: 96,
+                  w: 400,
+                  h: 200,
+                  props: { asset: 'kit:logo', fit: 'contain' },
+                },
+                {
+                  id: 'sponsors',
+                  kind: 'sponsors',
+                  x: 96,
+                  y: 800,
+                  w: 1728,
+                  h: 160,
+                  props: { layout: 'strip' },
+                },
+              ],
+            },
+          }),
+        ],
       ],
-      [
-        'GET',
-        at(SHOW.replace(/\/show$/, '/slates/7')),
-        () => ({
-          id: 7,
-          name: 'Sponsors',
-          version: 2,
-          slate: {
-            theme: 'default',
-            background: { source: 'kit', fit: 'cover' },
-            blocks: [
-              {
-                id: 'logo',
-                kind: 'image',
-                x: 96,
-                y: 96,
-                w: 400,
-                h: 200,
-                props: { asset: 'kit:logo', fit: 'contain' },
-              },
-              {
-                id: 'sponsors',
-                kind: 'sponsors',
-                x: 96,
-                y: 800,
-                w: 1728,
-                h: 160,
-                props: { layout: 'strip' },
-              },
-            ],
-          },
-        }),
-      ],
-    ]);
+      PAGE,
+      new Set(),
+      { [hash]: DARK_CUTOUT },
+    );
     const slate = page.locator('.bc-screen .bc-slate');
     await expect(slate.locator('[data-block="logo"] img')).toBeVisible();
     await expect(
@@ -840,11 +848,9 @@ test.describe('program overlay', () => {
                       // The fixture logo sits on a white square, as many
                       // sponsors' files do.
                       logo: hash,
-                      logo_opaque: true,
                       sponsors: Array.from({ length: 6 }, () => ({
                         asset: hash,
                         luma: 0.8,
-                        opaque: true,
                       })),
                       tone: 'dark',
                     }
@@ -882,11 +888,12 @@ test.describe('program overlay', () => {
     }
   }
 
-  test('a logo on a white ground sits on a card, one cut out shows bare', async ({
+  test('a logo on a ground of its own sits on a card of that colour, one cut out shows bare', async ({
     page,
   }, info) => {
     const onWhite = 'a'.repeat(64);
     const cutOut = 'b'.repeat(64);
+    const onNavy = 'c'.repeat(64);
     const template = TEMPLATES.find((t) => t.id === 'sponsors')!;
     const slate = instantiate(template, words('en'));
     await open(
@@ -901,9 +908,9 @@ test.describe('program overlay', () => {
             kit: {
               logo: cutOut,
               sponsors: [
-                { asset: onWhite, luma: 0.8, opaque: true },
+                { asset: onWhite, luma: 0.8 },
                 { asset: cutOut, luma: 0.95 },
-                { asset: 'c'.repeat(64), luma: 0.8, opaque: true },
+                { asset: onNavy, luma: 0.3 },
                 { asset: 'd'.repeat(64), luma: 0.95 },
               ],
               tone: 'dark',
@@ -918,7 +925,7 @@ test.describe('program overlay', () => {
       ],
       PAGE,
       new Set(),
-      { [cutOut]: CUTOUT, ['d'.repeat(64)]: CUTOUT },
+      { [cutOut]: CUTOUT, [onNavy]: ON_NAVY, ['d'.repeat(64)]: CUTOUT },
     );
     const frame = page.locator('.bc-screen .bc-slate');
     await expect(frame.locator('img')).toHaveCount(5);
@@ -926,8 +933,17 @@ test.describe('program overlay', () => {
     // The cut-out sponsors and the cut-out kit logo sit on nothing.
     await expect(
       frame.locator('.bc-slate-plate:not([data-plate])'),
-    ).toHaveCount(2);
-    await expect(frame.locator('.bc-slate-image')).toHaveCount(1);
+    ).toHaveCount(3);
+    await expect(frame.locator('.bc-slate-image')).toHaveCount(0);
+    // A card takes the colour of the ground its logo fills its picture with.
+    const cards = frame.locator('[data-plate="card"]');
+    await expect
+      .poll(() =>
+        cards.evaluateAll((all) =>
+          all.map((card) => getComputedStyle(card).backgroundColor),
+        ),
+      )
+      .toEqual(['rgb(255, 255, 255)', 'rgb(16, 32, 96)']);
     await page.screenshot({ path: info.outputPath('cards-and-cutouts.png') });
   });
 
