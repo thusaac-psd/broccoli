@@ -112,7 +112,7 @@ export function ProgramScreen() {
       pinnedRun={feed.show.data?.pinned_run ?? null}
       teamRuns={feed.teamRuns}
       feeds={feed.feeds.data}
-      screens={screensOnAir(feed, now, performance.now())}
+      screens={screensOnAir(feed, now, performance.now(), 'stream')}
       audible
       feedToken={feed.feedToken}
       slates={feed.slates}

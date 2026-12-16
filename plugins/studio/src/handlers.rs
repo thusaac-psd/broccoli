@@ -493,6 +493,30 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
     ok(serde_json::json!({ "entries": entries }))
 }
 
+/// The most moves, and the most playbacks, one log export carries.
+pub const EXPORT_MAX: i64 = 50_000;
+
+/// The whole log for its export: every move on the show and every opening
+/// of a team's recordings, oldest first. `truncated` says a list stopped at
+/// [`EXPORT_MAX`].
+pub fn handle_log_export(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let contest_id = contest_id(req)?;
+    let mut moves = store::export_log(host, contest_id, EXPORT_MAX + 1)?;
+    let mut playbacks = recording::export_playbacks(host, contest_id, EXPORT_MAX + 1)?;
+    let max = EXPORT_MAX as usize;
+    let truncated = moves.len() > max || playbacks.len() > max;
+    moves.truncate(max);
+    playbacks.truncate(max);
+    ok(serde_json::json!({
+        "moves": moves,
+        "playbacks": playbacks,
+        "truncated": truncated,
+    }))
+}
+
 /// Where the overlays play team feeds from, for a broadcast key or the
 /// contest's staff only.
 pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
