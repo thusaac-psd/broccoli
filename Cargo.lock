@@ -6854,6 +6854,8 @@ name = "studio-e2e"
 version = "0.0.0"
 dependencies = [
  "broccoli-feeds",
+ "chrono",
+ "common",
  "plugin-e2e-support",
  "reqwest",
  "sea-orm",

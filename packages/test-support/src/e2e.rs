@@ -434,6 +434,18 @@ fn worker_tools_dir() -> Option<PathBuf> {
 }
 
 #[allow(dead_code)]
+/// A submission [`E2eTestApp::seed_judged_submission`] inserts.
+#[derive(Debug, Clone)]
+pub struct JudgedSeed {
+    pub user_id: i32,
+    pub problem_id: i32,
+    pub contest_id: i32,
+    pub contest_type: String,
+    pub verdict: common::Verdict,
+    pub score: f64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
 pub struct E2eTestApp {
     pub base_url: String,
     pub client: Client,
@@ -1898,6 +1910,53 @@ impl E2eTestApp {
             .await;
         assert_eq!(res.status, 201, "create_contest failed: {}", res.text);
         res.id()
+    }
+
+    /// Inserts a submission to `seed.contest_id` already judged, with its
+    /// current judgement, as if made at `seed.created_at` and judged two
+    /// seconds later: a contest's history without judging it, at the times
+    /// a test needs. Returns its id.
+    pub async fn seed_judged_submission(&self, seed: JudgedSeed) -> i32 {
+        use sea_orm::{ActiveModelTrait, Set};
+        use server::entity::{submission, submission_judgement};
+        let judged_at = seed.created_at + chrono::Duration::seconds(2);
+        let row = submission::ActiveModel {
+            files: Set(serde_json::json!([{ "filename": "main.cpp", "content": "int main() {}" }])),
+            language: Set("cpp".into()),
+            user_id: Set(seed.user_id),
+            problem_id: Set(seed.problem_id),
+            contest_id: Set(Some(seed.contest_id)),
+            contest_type: Set(seed.contest_type.clone()),
+            status: Set(common::SubmissionStatus::Judged),
+            verdict: Set(Some(seed.verdict.clone())),
+            score: Set(Some(seed.score)),
+            judge_epoch: Set(1),
+            max_judge_epoch: Set(1),
+            created_at: Set(seed.created_at),
+            judged_at: Set(Some(judged_at)),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await
+        .expect("insert a judged submission");
+        submission_judgement::ActiveModel {
+            submission_id: Set(row.id),
+            version: Set(1),
+            is_current: Set(true),
+            is_finalized: Set(true),
+            triggered_by_user_id: Set(None),
+            status: Set(common::SubmissionStatus::Judged),
+            verdict: Set(Some(seed.verdict)),
+            score: Set(Some(seed.score)),
+            judge_epoch: Set(1),
+            created_at: Set(seed.created_at),
+            finalized_at: Set(Some(judged_at)),
+            ..Default::default()
+        }
+        .insert(&self.db)
+        .await
+        .expect("insert its judgement");
+        row.id
     }
 
     pub async fn create_typed_contest(

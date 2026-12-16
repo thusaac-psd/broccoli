@@ -46,8 +46,20 @@ pub struct ClicsOptions {
     pub bind: SocketAddr,
 }
 
-/// Runs the bridge until `stop`.
+/// Runs the bridge until `stop`, listening on `options.bind`.
 pub async fn run(options: ClicsOptions, stop: CancellationToken) -> anyhow::Result<()> {
+    let listener = tokio::net::TcpListener::bind(options.bind)
+        .await
+        .with_context(|| format!("listening on {}", options.bind))?;
+    run_on(options, listener, stop).await
+}
+
+/// Runs the bridge until `stop`, serving on `listener`.
+pub async fn run_on(
+    options: ClicsOptions,
+    listener: tokio::net::TcpListener,
+    stop: CancellationToken,
+) -> anyhow::Result<()> {
     let (accounts, made) = Accounts::load_or_make(&options.dir)?;
     if made {
         info!(
@@ -65,10 +77,10 @@ pub async fn run(options: ClicsOptions, stop: CancellationToken) -> anyhow::Resu
         contest_id: options.contest_id.to_string(),
         views,
     });
-    let listener = tokio::net::TcpListener::bind(options.bind)
-        .await
-        .with_context(|| format!("listening on {}", options.bind))?;
-    info!("serving the CLICS API at http://{}/api", options.bind);
+    let address = listener
+        .local_addr()
+        .context("reading the listening address")?;
+    info!("serving the CLICS API at http://{address}/api");
     let serving = {
         let stop = stop.clone();
         let app = router(bridge.clone());
