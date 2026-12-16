@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use broccoli_feeds::danmaku::{self, Secrets};
 use clap::Subcommand;
-use tokio_util::sync::CancellationToken;
 
 #[derive(Subcommand)]
 pub enum DanmakuCommand {
@@ -213,13 +212,7 @@ pub async fn command(command: DanmakuCommand) -> anyhow::Result<()> {
             platform,
         } => {
             let secrets = Secrets::read(&secrets_path(secrets, contest)?)?;
-            let stop = CancellationToken::new();
-            let on_signal = stop.clone();
-            tokio::spawn(async move {
-                if tokio::signal::ctrl_c().await.is_ok() {
-                    on_signal.cancel();
-                }
-            });
+            let stop = broccoli_feeds::shutdown::on_stop();
             danmaku::run::run(
                 danmaku::run::Options {
                     server,
