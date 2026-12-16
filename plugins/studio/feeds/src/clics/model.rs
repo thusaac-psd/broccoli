@@ -4,15 +4,16 @@
 //! from the board as the contest plugin computed them, so any contest type
 //! exports as its own board reads.
 //!
-//! What the feeds do not carry is left out rather than guessed: languages,
-//! submission files, judging start times, a run's own score in a contest
-//! that scores problems (the feed gives the problem's board score), problem
-//! names and limits, and images. [`ACCESS`] lists what is served, which is
-//! how a CLICS client learns it.
+//! What the feeds do not carry is left out rather than guessed: submission
+//! files, judging start times, a problem's test data count and limits, a
+//! run's own score in a contest that scores problems (the feed gives the
+//! problem's board score), clarifications, per-test runs and images. The
+//! `access` endpoint ([`access`]) lists exactly what is served, which is how
+//! a CLICS client learns it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow, CellStatus};
+use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow, CellStatus, TryPenalty};
 use broccoli_server_sdk::run_feed::{FeedRun, RunStatus};
 use broccoli_server_sdk::types::Verdict;
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
@@ -130,12 +131,15 @@ pub struct Export {
     pub state: Value,
     pub collections: Collections,
     pub scoreboard: Value,
+    /// What this export serves, as the `access` endpoint lists it.
+    pub access: Value,
 }
 
 /// The endpoints with an object per id, in the order a new event feed sends
 /// them, so a client never meets an id before what it refers to.
-pub const COLLECTIONS: [&str; 6] = [
+pub const COLLECTIONS: [&str; 7] = [
     "judgement-types",
+    "languages",
     "problems",
     "organizations",
     "teams",
@@ -143,66 +147,156 @@ pub const COLLECTIONS: [&str; 6] = [
     "judgements",
 ];
 
-/// What the export serves, as the `access` endpoint lists it.
-pub const ACCESS: [(&str, &[&str]); 9] = [
-    (
-        "contest",
-        &[
-            "id",
-            "name",
-            "start_time",
-            "duration",
-            "scoreboard_freeze_duration",
-            "scoreboard_type",
-        ],
-    ),
-    (
-        "state",
-        &[
-            "started",
-            "frozen",
-            "ended",
-            "thawed",
-            "finalized",
-            "end_of_updates",
-        ],
-    ),
-    ("judgement-types", &["id", "name", "solved"]),
-    ("problems", &["id", "label", "ordinal", "max_score"]),
-    ("organizations", &["id", "name"]),
-    (
-        "teams",
-        &["id", "name", "label", "display_name", "organization_id"],
-    ),
-    (
-        "submissions",
-        &["id", "problem_id", "team_id", "time", "contest_time"],
-    ),
-    (
-        "judgements",
-        &[
-            "id",
-            "submission_id",
-            "judgement_type_id",
-            "end_time",
-            "end_contest_time",
-        ],
-    ),
-    ("scoreboard", &["time", "contest_time", "state", "rows"]),
+/// The endpoints and properties an export serves, as the `access` endpoint
+/// lists them: a contest that scores problems has their maximum scores, and
+/// one that ranks by time and penalty has its penalty. Endpoints left out
+/// (clarifications, per-test runs, groups, accounts, awards) are not served.
+pub fn access(scored: bool, penalty: bool) -> Value {
+    let with = |base: &[&'static str], extra: &[&'static str], on: bool| -> Vec<&'static str> {
+        let mut all = base.to_vec();
+        if on {
+            all.extend_from_slice(extra);
+        }
+        all
+    };
+    let endpoints: [(&str, Vec<&str>); 10] = [
+        (
+            "contest",
+            with(
+                &[
+                    "id",
+                    "name",
+                    "start_time",
+                    "duration",
+                    "scoreboard_freeze_duration",
+                    "scoreboard_type",
+                ],
+                &["penalty_time"],
+                penalty,
+            ),
+        ),
+        (
+            "state",
+            vec![
+                "started",
+                "frozen",
+                "ended",
+                "thawed",
+                "finalized",
+                "end_of_updates",
+            ],
+        ),
+        (
+            "judgement-types",
+            with(&["id", "name", "solved"], &["penalty"], penalty),
+        ),
+        (
+            "languages",
+            vec!["id", "name", "entry_point_required", "extensions"],
+        ),
+        (
+            "problems",
+            with(&["id", "label", "name", "ordinal"], &["max_score"], scored),
+        ),
+        ("organizations", vec!["id", "name"]),
+        (
+            "teams",
+            vec!["id", "name", "label", "display_name", "organization_id"],
+        ),
+        (
+            "submissions",
+            vec![
+                "id",
+                "language_id",
+                "problem_id",
+                "team_id",
+                "time",
+                "contest_time",
+            ],
+        ),
+        (
+            "judgements",
+            vec![
+                "id",
+                "submission_id",
+                "judgement_type_id",
+                "end_time",
+                "end_contest_time",
+            ],
+        ),
+        ("scoreboard", vec!["time", "contest_time", "state", "rows"]),
+    ];
+    json!({
+        "capabilities": [],
+        "endpoints": endpoints
+            .iter()
+            .map(|(kind, properties)| json!({ "type": kind, "properties": properties }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// The CLICS languages, by the id Broccoli names a language by: their names
+/// and file extensions, from the spec's table of languages.
+const LANGUAGES: [(&str, &str, &[&str]); 18] = [
+    ("ada", "Ada", &["adb", "ads"]),
+    ("c", "C", &["c"]),
+    ("cpp", "C++", &["cc", "cpp", "cxx", "c++", "C"]),
+    ("csharp", "C#", &["cs"]),
+    ("go", "Go", &["go"]),
+    ("haskell", "Haskell", &["hs"]),
+    ("java", "Java", &["java"]),
+    ("javascript", "JavaScript", &["js"]),
+    ("kotlin", "Kotlin", &["kt"]),
+    ("objectivec", "Objective-C", &["m"]),
+    ("pascal", "Pascal", &["pas"]),
+    ("php", "PHP", &["php"]),
+    ("prolog", "Prolog", &["pl"]),
+    ("python2", "Python 2", &["py"]),
+    ("python3", "Python 3", &["py"]),
+    ("ruby", "Ruby", &["rb"]),
+    ("rust", "Rust", &["rs"]),
+    ("scala", "Scala", &["scala"]),
 ];
 
-/// The judgement types a run feed's verdicts map to: id, name, solved.
-pub const JUDGEMENT_TYPES: [(&str, &str, bool); 9] = [
-    ("AC", "Accepted", true),
-    ("WA", "Wrong Answer", false),
-    ("TLE", "Time Limit Exceeded", false),
-    ("MLE", "Memory Limit Exceeded", false),
-    ("RTE", "Run-Time Error", false),
-    ("CE", "Compile Error", false),
-    ("JE", "Judging Error", false),
-    ("CS", "Contact Staff", false),
-    ("RE", "Rejected", false),
+/// A language a run names, as CLICS lists it: the spec's name and extensions
+/// for a language it knows, the id alone for one it does not. Broccoli
+/// judges with no entry point, so none is asked for.
+pub fn language(id: &str) -> Value {
+    let (name, extensions) = LANGUAGES
+        .iter()
+        .find(|(known, _, _)| *known == id)
+        .map_or((id, &[][..]), |(_, name, ext)| (*name, *ext));
+    json!({
+        "id": id,
+        "name": name,
+        "entry_point_required": false,
+        "extensions": extensions,
+    })
+}
+
+/// The judgement types a run feed's verdicts map to: id, name, solved, and
+/// whether a try judged so costs penalty time (a compile error's cost is the
+/// contest's own, [`TryPenalty::compile_error_counts`]).
+pub const JUDGEMENT_TYPES: [(&str, &str, bool, bool); 9] = [
+    ("AC", "Accepted", true, false),
+    ("WA", "Wrong Answer", false, true),
+    ("TLE", "Time Limit Exceeded", false, true),
+    ("MLE", "Memory Limit Exceeded", false, true),
+    ("RTE", "Run-Time Error", false, true),
+    ("CE", "Compile Error", false, false),
+    ("JE", "Judging Error", false, false),
+    ("CS", "Contact Staff", false, false),
+    ("RE", "Rejected", false, true),
 ];
+
+/// Whether a try judged as `id` costs penalty time under `penalty`.
+fn costs_penalty(id: &str, base: bool, penalty: &TryPenalty) -> bool {
+    if id == "CE" {
+        penalty.compile_error_counts
+    } else {
+        base
+    }
+}
 
 /// The CLICS judgement type of a verdict. A run that was skipped or
 /// cancelled was never judged, and has no judgement.
@@ -272,6 +366,7 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
     let start = contest.start_time.timestamp_millis();
     let duration = contest.end_time.timestamp_millis() - start;
     let scored = scores(&reading.board);
+    let penalty = reading.board.penalty.as_ref();
     let freeze = milestones
         .freeze_from_seconds
         .map(|from| reltime(duration - from * 1000));
@@ -285,6 +380,10 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
             "scoreboard_type",
             json!(if scored { "score" } else { "pass-fail" }),
         ),
+        (
+            "penalty_time",
+            json!(penalty.map(|p| reltime(p.minutes_per_try * 60_000))),
+        ),
     ]);
     let state = state_obj(milestones);
 
@@ -293,11 +392,17 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
         "judgement-types",
         JUDGEMENT_TYPES
             .iter()
-            .map(|(id, name, solved)| {
-                (
-                    (*id).to_owned(),
-                    json!({ "id": id, "name": name, "solved": solved }),
-                )
+            .map(|(id, name, solved, base)| {
+                let value = object([
+                    ("id", json!(id)),
+                    ("name", json!(name)),
+                    ("solved", json!(solved)),
+                    (
+                        "penalty",
+                        json!(penalty.map(|p| costs_penalty(id, *base, p))),
+                    ),
+                ]);
+                ((*id).to_owned(), value)
             })
             .collect(),
     );
@@ -308,15 +413,17 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
             .problems
             .iter()
             .enumerate()
-            .map(|(ordinal, p)| {
+            // A problem is shown once the board names it: from the start.
+            .filter_map(|(ordinal, p)| {
                 let id = p.id.to_string();
                 let value = object([
                     ("id", json!(id)),
                     ("label", json!(p.label)),
+                    ("name", json!(p.name.as_ref()?)),
                     ("ordinal", json!(ordinal)),
                     ("max_score", json!(p.max_score)),
                 ]);
-                (id, value)
+                Some((id, value))
             })
             .collect(),
     );
@@ -347,14 +454,34 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
             .collect(),
     );
     let teams: BTreeSet<i32> = reading.board.rows.iter().map(|r| r.user_id).collect();
-    let problems: BTreeSet<i32> = reading.board.problems.iter().map(|p| p.id).collect();
-    // A run of a team or problem the board does not show would break the
-    // export's references; the board decides who and what is in it.
+    let problems: BTreeSet<i32> = reading
+        .board
+        .problems
+        .iter()
+        .filter(|p| p.name.is_some())
+        .map(|p| p.id)
+        .collect();
+    // A run of a team or problem the board does not show, or in no named
+    // language, would break the export's references; the board decides who
+    // and what is in it.
     let runs: Vec<&FeedRun> = reading
         .runs
         .iter()
-        .filter(|run| teams.contains(&run.user_id) && problems.contains(&run.problem_id))
+        .filter(|run| {
+            teams.contains(&run.user_id)
+                && problems.contains(&run.problem_id)
+                && run.language.is_some()
+        })
         .collect();
+    collections.insert(
+        "languages",
+        runs.iter()
+            .filter_map(|run| run.language.as_deref())
+            .collect::<BTreeSet<&str>>()
+            .into_iter()
+            .map(|id| (id.to_owned(), language(id)))
+            .collect(),
+    );
     collections.insert(
         "submissions",
         runs.iter()
@@ -362,6 +489,7 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
                 let id = run.id.to_string();
                 let value = json!({
                     "id": id,
+                    "language_id": run.language,
                     "problem_id": run.problem_id.to_string(),
                     "team_id": run.user_id.to_string(),
                     "time": time(run.submitted_at_ms),
@@ -383,6 +511,7 @@ pub fn export(reading: &Reading, milestones: &Milestones) -> Export {
         state,
         collections,
         scoreboard,
+        access: access(scored, penalty.is_some()),
     }
 }
 
@@ -555,11 +684,13 @@ mod tests {
                 BoardProblem {
                     id: 10,
                     label: "A".into(),
+                    name: Some("Apples".into()),
                     max_score: None,
                 },
                 BoardProblem {
                     id: 11,
                     label: "B".into(),
+                    name: Some("Bridges".into()),
                     max_score: None,
                 },
             ],
@@ -584,6 +715,10 @@ mod tests {
                 ),
                 row(2, None, vec![BoardCell::untried(), BoardCell::untried()]),
             ],
+            penalty: Some(TryPenalty {
+                minutes_per_try: 20,
+                compile_error_counts: false,
+            }),
         }
     }
 
@@ -595,6 +730,7 @@ mod tests {
             display_name: "Team 1".into(),
             problem_id: 10,
             label: "A".into(),
+            language: Some("cpp".into()),
             contest_seconds: 1260,
             submitted_at_ms: START + 1_260_000,
             judged_at_ms: (status == RunStatus::Judged).then_some(START + 1_262_500),
@@ -758,6 +894,85 @@ mod tests {
         let judgement = &out.collections["judgements"]["3"];
         assert_eq!(judgement["judgement_type_id"], "RE");
         assert!(judgement.get("score").is_none());
+    }
+
+    #[test]
+    fn a_contest_that_ranks_by_penalty_says_what_a_try_costs() {
+        let r = reading(
+            false,
+            START + 60_000,
+            vec![run(7, RunStatus::Judged, Some(Verdict::CompileError))],
+        );
+        let out = export(&r, &Milestones::default().after(&r));
+        assert_eq!(out.contest["penalty_time"], "0:20:00.000");
+        let types = &out.collections["judgement-types"];
+        assert_eq!(types["WA"]["penalty"], true);
+        assert_eq!(types["CE"]["penalty"], false);
+        assert_eq!(types["AC"]["penalty"], false);
+        assert_eq!(types["JE"]["penalty"], false);
+        assert_eq!(out.collections["submissions"]["7"]["language_id"], "cpp");
+        assert_eq!(
+            out.collections["languages"]["cpp"],
+            json!({"id": "cpp", "name": "C++", "entry_point_required": false,
+                   "extensions": ["cc", "cpp", "cxx", "c++", "C"]})
+        );
+        assert_eq!(out.collections["problems"]["10"]["name"], "Apples");
+        let declared = |kind: &str| -> Vec<Value> {
+            out.access["endpoints"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["type"] == kind)
+                .map(|e| e["properties"].as_array().unwrap().clone())
+                .unwrap_or_default()
+        };
+        assert!(declared("contest").contains(&json!("penalty_time")));
+        assert!(declared("judgement-types").contains(&json!("penalty")));
+        assert!(!declared("problems").contains(&json!("max_score")));
+        assert!(declared("clarifications").is_empty());
+
+        // A contest that counts compile errors charges for them too.
+        let mut counts = r.clone();
+        counts.board.penalty = Some(TryPenalty {
+            minutes_per_try: 20,
+            compile_error_counts: true,
+        });
+        let out = export(&counts, &Milestones::default().after(&counts));
+        assert_eq!(out.collections["judgement-types"]["CE"]["penalty"], true);
+
+        // One with no penalty names none.
+        let mut none = r;
+        none.board.penalty = None;
+        let out = export(&none, &Milestones::default().after(&none));
+        assert!(out.contest.get("penalty_time").is_none());
+        assert!(
+            out.collections["judgement-types"]["WA"]
+                .get("penalty")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_problem_is_shown_once_the_board_names_it() {
+        let mut r = reading(
+            false,
+            START - 60_000,
+            vec![run(7, RunStatus::Pending, None)],
+        );
+        for p in &mut r.board.problems {
+            p.name = None;
+        }
+        let out = export(&r, &Milestones::default().after(&r));
+        assert!(out.collections["problems"].is_empty());
+        assert!(out.collections["submissions"].is_empty());
+    }
+
+    #[test]
+    fn a_language_the_spec_does_not_list_keeps_its_own_id() {
+        assert_eq!(
+            language("lua"),
+            json!({"id": "lua", "name": "lua", "entry_point_required": false, "extensions": []})
+        );
     }
 
     #[test]

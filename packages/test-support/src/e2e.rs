@@ -441,7 +441,10 @@ pub struct JudgedSeed {
     pub problem_id: i32,
     pub contest_id: i32,
     pub contest_type: String,
-    pub verdict: common::Verdict,
+    /// `Judged` with a verdict, or a status that ends judging without one
+    /// (`CompilationError`).
+    pub status: common::SubmissionStatus,
+    pub verdict: Option<common::Verdict>,
     pub score: f64,
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -1927,8 +1930,8 @@ impl E2eTestApp {
             problem_id: Set(seed.problem_id),
             contest_id: Set(Some(seed.contest_id)),
             contest_type: Set(seed.contest_type.clone()),
-            status: Set(common::SubmissionStatus::Judged),
-            verdict: Set(Some(seed.verdict.clone())),
+            status: Set(seed.status),
+            verdict: Set(seed.verdict.clone()),
             score: Set(Some(seed.score)),
             judge_epoch: Set(1),
             max_judge_epoch: Set(1),
@@ -1945,8 +1948,8 @@ impl E2eTestApp {
             is_current: Set(true),
             is_finalized: Set(true),
             triggered_by_user_id: Set(None),
-            status: Set(common::SubmissionStatus::Judged),
-            verdict: Set(Some(seed.verdict)),
+            status: Set(seed.status),
+            verdict: Set(seed.verdict),
             score: Set(Some(seed.score)),
             judge_epoch: Set(1),
             created_at: Set(seed.created_at),

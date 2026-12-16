@@ -12,7 +12,7 @@ use chrono::Utc;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use common::Verdict;
+use common::{SubmissionStatus, Verdict};
 
 use crate::common::{E2eTestApp, JudgedSeed};
 use crate::relay_media::until;
@@ -104,7 +104,8 @@ async fn the_bridge_serves_the_frozen_contest_to_icpc_tools() {
         problem_id,
         contest_id: contest,
         contest_type: "icpc".into(),
-        verdict,
+        status: SubmissionStatus::Judged,
+        verdict: Some(verdict),
         score: 0.0,
         created_at: start + chrono::Duration::minutes(minute),
     };
@@ -265,6 +266,321 @@ async fn the_bridge_serves_the_frozen_contest_to_icpc_tools() {
 
     bridge.stop.cancel();
     running.await.unwrap().unwrap();
+}
+
+/// After a frozen contest is revealed, the standings an ICPC tool computes
+/// from the bridge's own data (its judgements, their types' penalty and the
+/// contest's penalty time, by the ICPC rule) are Broccoli's revealed board,
+/// rank for rank: a tie on time broken by the last solve, a compile error
+/// and a judging error that cost nothing, solves made in the freeze, and
+/// two teams with nothing that share a place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revealed_contest_ranks_the_same_from_the_bridges_data() {
+    let app = E2eTestApp::start(plugin_e2e_support::stack_with(&["studio"])).await;
+    let admin = app
+        .create_user_with_role("rank_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Rank Finals", "icpc", true, false)
+        .await;
+    let mut problems = Vec::new();
+    for label in ["A", "B", "C"] {
+        let problem = app.create_problem(&admin, &format!("Rank {label}")).await;
+        app.add_problem_to_contest_with_label(contest, problem, label, &admin)
+            .await;
+        problems.push(problem);
+    }
+    let [a, b, c] = problems[..] else {
+        unreachable!()
+    };
+    let mut teams = Vec::new();
+    for n in 1..=6 {
+        let token = app
+            .create_authenticated_user(&format!("rank_t{n}"), "pass1234")
+            .await;
+        app.register_for_contest(contest, &token).await;
+        let me = app.get_with_token("/api/v1/auth/me", &token).await;
+        teams.push(me.body["id"].as_i64().unwrap() as i32);
+    }
+    let config = format!("/api/v1/contests/{contest}/config/icpc/contest");
+    let res = app
+        .put_with_token(
+            &config,
+            &json!({"config": {"public_standings": true, "freeze_minutes": 60}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.set_enablement(&config, Some(true), &admin).await;
+    // Ended ten minutes ago; the freeze ran from minute 240.
+    let start = Utc::now() - chrono::Duration::minutes(310);
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest}"),
+            &json!({
+                "activate_time": start - chrono::Duration::minutes(1),
+                "start_time": start,
+                "end_time": start + chrono::Duration::minutes(300),
+            }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let runs = [
+        // Two solves, 95 minutes: the wrong answer costs 20, the compile
+        // error nothing.
+        (0, a, Some(Verdict::WrongAnswer), 10),
+        (0, a, Some(Verdict::Accepted), 25),
+        (0, b, None, 40),
+        (0, b, Some(Verdict::Accepted), 50),
+        // Two solves, 95 minutes, the last later: below the first.
+        (1, a, Some(Verdict::Accepted), 30),
+        (1, b, Some(Verdict::Accepted), 65),
+        // Three solves, the judging error costing nothing: first.
+        (2, a, Some(Verdict::Accepted), 30),
+        (2, c, Some(Verdict::SystemError), 70),
+        (2, c, Some(Verdict::Accepted), 80),
+        (2, b, Some(Verdict::Accepted), 90),
+        // Two solves, one in the freeze after a frozen wrong answer.
+        (3, a, Some(Verdict::Accepted), 100),
+        (3, c, Some(Verdict::WrongAnswer), 250),
+        (3, c, Some(Verdict::Accepted), 260),
+        // Nothing solved, a try in the freeze; the sixth team tried nothing.
+        (4, b, Some(Verdict::WrongAnswer), 245),
+    ];
+    let run_count = runs.len();
+    for (team, problem_id, verdict, minute) in runs {
+        app.seed_judged_submission(JudgedSeed {
+            user_id: teams[team],
+            problem_id,
+            contest_id: contest,
+            contest_type: "icpc".into(),
+            status: if verdict.is_none() {
+                SubmissionStatus::CompilationError
+            } else {
+                SubmissionStatus::Judged
+            },
+            verdict,
+            score: 0.0,
+            created_at: start + chrono::Duration::minutes(minute),
+        })
+        .await;
+    }
+    let base = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest}");
+    let res = app
+        .post_with_token(&format!("{base}/reveal"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest}/broadcast-keys"),
+            &json!({ "label": "CLICS" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+
+    let dir = tempfile::tempdir().unwrap();
+    let accounts = Accounts::load_or_make(dir.path()).unwrap().0;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let stop = CancellationToken::new();
+    let running = tokio::spawn(run_on(
+        ClicsOptions {
+            server: app.base_url.clone(),
+            contest_id: contest,
+            key: key.clone(),
+            dir: dir.path().to_owned(),
+            bind: listener.local_addr().unwrap(),
+        },
+        listener,
+        stop.clone(),
+    ));
+    let bridge = Bridge {
+        url,
+        accounts,
+        client: reqwest::Client::new(),
+        stop,
+    };
+    let cid = contest.to_string();
+    let path = |p: &str| format!("/api/contests/{cid}{p}");
+    until("the bridge has read every result", || async {
+        bridge
+            .get(Some(View::Frozen), &path("/judgements"))
+            .await
+            .1
+            .as_array()
+            .is_some_and(|j| j.len() == run_count)
+    })
+    .await;
+    let get = |p: &'static str| {
+        let (bridge, path) = (&bridge, &path);
+        async move { bridge.get(Some(View::Frozen), &path(p)).await.1 }
+    };
+    let (info, clics_teams, types, submissions, judgements, served, state) = (
+        get("").await,
+        get("/teams").await,
+        get("/judgement-types").await,
+        get("/submissions").await,
+        get("/judgements").await,
+        get("/scoreboard").await,
+        get("/state").await,
+    );
+    // Started after the reveal, the bridge never saw the board frozen, and
+    // says only what it saw.
+    assert!(state["ended"].is_string(), "{state}");
+    let from_clics = icpc_ranks(&info, &clics_teams, &types, &submissions, &judgements);
+
+    let board = app
+        .client
+        .get(format!("{}{base}/board", app.base_url))
+        .header("X-Broadcast-Key", &key)
+        .send()
+        .await
+        .unwrap();
+    let board = crate::common::TestResponse::from_response(board).await;
+    assert_eq!(board.status, 200, "{}", board.text);
+    assert_eq!(board.body["held_back"], false, "{}", board.text);
+    let revealed: Vec<(String, u64)> = board.body["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["user_id"].to_string(), row["rank"].as_u64().unwrap()))
+        .collect();
+    let by_rank = |mut ranks: Vec<(String, u64)>| {
+        ranks.sort_by(|x, y| (x.1, &x.0).cmp(&(y.1, &y.0)));
+        ranks
+    };
+    let board_sorted = by_rank(revealed.clone());
+    assert_eq!(
+        by_rank(from_clics.clone()),
+        board_sorted,
+        "CLICS {from_clics:?}, board {revealed:?}"
+    );
+    // And both are the standings the runs call for.
+    let expected = by_rank(
+        [(2, 1), (0, 2), (1, 3), (3, 4), (4, 5), (5, 5)]
+            .iter()
+            .map(|(t, r)| (teams[*t].to_string(), *r))
+            .collect(),
+    );
+    assert_eq!(board_sorted, expected);
+    // The scoreboard the bridge serves is the same board.
+    let served_ranks: Vec<(String, u64)> = served["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["team_id"].as_str().unwrap().to_owned(),
+                row["rank"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(by_rank(served_ranks), board_sorted);
+
+    bridge.stop.cancel();
+    running.await.unwrap().unwrap();
+}
+
+/// Each team's rank by the ICPC rule, from CLICS data alone: problems
+/// solved, then total time (the minute of each solve plus the contest's
+/// penalty time for each earlier try whose judgement type costs penalty),
+/// then the solve minutes, latest first. Equal teams share a rank.
+fn icpc_ranks(
+    contest: &Value,
+    teams: &Value,
+    types: &Value,
+    submissions: &Value,
+    judgements: &Value,
+) -> Vec<(String, u64)> {
+    let minutes = |reltime: &str| -> i64 {
+        let mut parts = reltime.split(':');
+        let h: i64 = parts.next().unwrap().parse().unwrap();
+        let m: i64 = parts.next().unwrap().parse().unwrap();
+        h * 60 + m
+    };
+    let penalty_time = minutes(contest["penalty_time"].as_str().expect("penalty_time"));
+    let kinds: std::collections::HashMap<&str, (bool, bool)> = types
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["id"].as_str().unwrap(),
+                (
+                    t["solved"].as_bool().unwrap(),
+                    t["penalty"].as_bool().expect("penalty"),
+                ),
+            )
+        })
+        .collect();
+    let verdict_of: std::collections::HashMap<&str, &str> = judgements
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| {
+            (
+                j["submission_id"].as_str().unwrap(),
+                j["judgement_type_id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let mut subs: Vec<&Value> = submissions.as_array().unwrap().iter().collect();
+    subs.sort_by_key(|s| minutes(s["contest_time"].as_str().unwrap()));
+    // (team, problem) -> (solved minute, tries before)
+    let mut cells: std::collections::BTreeMap<(&str, &str), (Option<i64>, i64)> =
+        std::collections::BTreeMap::new();
+    let every_team: Vec<&str> = teams
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["id"].as_str().unwrap())
+        .collect();
+    for sub in subs {
+        let team = sub["team_id"].as_str().unwrap();
+        let cell = cells
+            .entry((team, sub["problem_id"].as_str().unwrap()))
+            .or_insert((None, 0));
+        if cell.0.is_some() {
+            continue;
+        }
+        let Some(kind) = verdict_of.get(sub["id"].as_str().unwrap()) else {
+            continue;
+        };
+        let (solved, penalty) = kinds[kind];
+        if solved {
+            cell.0 = Some(minutes(sub["contest_time"].as_str().unwrap()));
+        } else if penalty {
+            cell.1 += 1;
+        }
+    }
+    let score = |team: &str| {
+        let mut solves: Vec<i64> = Vec::new();
+        let mut total = 0;
+        for ((t, _), (solved, tries)) in &cells {
+            if *t == team
+                && let Some(minute) = solved
+            {
+                solves.push(*minute);
+                total += minute + tries * penalty_time;
+            }
+        }
+        solves.sort_unstable_by(|x, y| y.cmp(x));
+        (std::cmp::Reverse(solves.len()), total, solves)
+    };
+    every_team
+        .iter()
+        .map(|team| {
+            let mine = score(team);
+            let better = every_team
+                .iter()
+                .filter(|other| score(other) < mine)
+                .count();
+            ((*team).to_owned(), better as u64 + 1)
+        })
+        .collect()
 }
 
 /// The event feed at `path`'s lines that arrive within `wait`.

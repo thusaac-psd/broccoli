@@ -18,7 +18,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::accounts::{Accounts, View};
 use super::journal::{Event, Journal};
-use super::model::{ACCESS, Export};
+use super::model::Export;
 
 /// The spec version served.
 pub const VERSION: &str = "2026-01";
@@ -157,7 +157,7 @@ fn answer(bridge: &Bridge, request: Request<Body>) -> Response {
         [] => ok(&json!([export.contest])),
         [id, rest @ ..] if *id == bridge.contest_id => match rest {
             [] => ok(&export.contest),
-            ["access"] => ok(&access()),
+            ["access"] => ok(&export.access),
             ["state"] => ok(&export.state),
             ["scoreboard"] => {
                 if query.is_empty() {
@@ -204,17 +204,6 @@ fn answer(bridge: &Bridge, request: Request<Body>) -> Response {
         },
         _ => error(StatusCode::NOT_FOUND, "no such contest"),
     }
-}
-
-/// The access every account has: what the export serves.
-pub fn access() -> Value {
-    json!({
-        "capabilities": [],
-        "endpoints": ACCESS
-            .iter()
-            .map(|(kind, properties)| json!({ "type": kind, "properties": properties }))
-            .collect::<Vec<_>>(),
-    })
 }
 
 /// The event feed's `since_token`, refusing any other parameter.

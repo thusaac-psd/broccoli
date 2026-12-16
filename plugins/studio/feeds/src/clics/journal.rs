@@ -260,6 +260,7 @@ mod tests {
             state: json!({"started": null}),
             collections,
             scoreboard: json!({}),
+            access: json!({}),
         }
     }
 
