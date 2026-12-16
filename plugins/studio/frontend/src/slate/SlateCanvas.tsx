@@ -229,7 +229,7 @@ function BlockBody({
                     <b>{number}</b>
                     {unit && (
                       <span className="bc-slate-figure-unit">
-                        {t(`studio.slate.stats.${unit}`)}
+                        {t(`studio.slate.stats.unit.${unit}`)}
                       </span>
                     )}
                   </Fragment>
