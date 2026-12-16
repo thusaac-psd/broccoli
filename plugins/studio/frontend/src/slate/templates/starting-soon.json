@@ -1,0 +1,96 @@
+{
+  "id": "starting-soon",
+  "name": "startingSoon",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "kit",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "kicker",
+        "kind": "text",
+        "x": 360,
+        "y": 200,
+        "w": 1200,
+        "h": 80,
+        "props": {
+          "role": "kicker",
+          "align": "center",
+          "weight": "bold",
+          "colour": "accent",
+          "textKey": "startingSoon"
+        }
+      },
+      {
+        "id": "clock",
+        "kind": "clock",
+        "x": 360,
+        "y": 290,
+        "w": 1200,
+        "h": 300,
+        "props": {
+          "role": "display",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper",
+          "step": 1,
+          "mode": "to_start"
+        }
+      },
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 160,
+        "y": 600,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "role": "title",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper"
+        }
+      },
+      {
+        "id": "stats",
+        "kind": "stats",
+        "x": 460,
+        "y": 740,
+        "w": 1000,
+        "h": 72,
+        "props": {
+          "role": "body",
+          "align": "center",
+          "weight": "regular",
+          "colour": "muted",
+          "items": ["teams", "problems", "length"]
+        }
+      },
+      {
+        "id": "sponsors",
+        "kind": "sponsors",
+        "x": 160,
+        "y": 930,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "layout": "strip"
+        }
+      },
+      {
+        "id": "logo",
+        "kind": "image",
+        "x": 1736,
+        "y": 48,
+        "w": 136,
+        "h": 136,
+        "props": {
+          "asset": "kit:logo",
+          "fit": "contain"
+        }
+      }
+    ]
+  }
+}

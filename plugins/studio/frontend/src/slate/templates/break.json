@@ -1,0 +1,81 @@
+{
+  "id": "break",
+  "name": "break",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "kit",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "kicker",
+        "kind": "text",
+        "x": 360,
+        "y": 280,
+        "w": 1200,
+        "h": 80,
+        "props": {
+          "role": "kicker",
+          "align": "center",
+          "weight": "bold",
+          "colour": "accent",
+          "textKey": "break"
+        }
+      },
+      {
+        "id": "headline",
+        "kind": "text",
+        "x": 160,
+        "y": 370,
+        "w": 1600,
+        "h": 200,
+        "props": {
+          "role": "display",
+          "align": "center",
+          "weight": "bold",
+          "colour": "paper",
+          "textKey": "backSoon"
+        }
+      },
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 160,
+        "y": 610,
+        "w": 1600,
+        "h": 80,
+        "props": {
+          "role": "title",
+          "align": "center",
+          "weight": "regular",
+          "colour": "muted",
+          "step": -1
+        }
+      },
+      {
+        "id": "sponsors",
+        "kind": "sponsors",
+        "x": 160,
+        "y": 930,
+        "w": 1600,
+        "h": 100,
+        "props": {
+          "layout": "strip"
+        }
+      },
+      {
+        "id": "logo",
+        "kind": "image",
+        "x": 1736,
+        "y": 48,
+        "w": 136,
+        "h": 136,
+        "props": {
+          "asset": "kit:logo",
+          "fit": "contain"
+        }
+      }
+    ]
+  }
+}
