@@ -325,10 +325,20 @@ struct Holder {
     enabled: bool,
 }
 
+/// Whether `token` has the shape [`issue_token`] gives every inbox token, 64
+/// lowercase hex digits: anything else is refused before it costs the
+/// database a lookup or the server a parse of the post.
+pub fn token_shaped(token: &str) -> bool {
+    token.len() == 64
+        && token
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Takes `post` from the agent holding `token`: its state, and its danmaku,
 /// once each by id, keeping the contest's newest [`KEPT`].
 pub fn take(host: &Host, token: &str, post: &Post) -> Result<Taken, SdkError> {
-    if token.is_empty() {
+    if !token_shaped(token) {
         return Ok(Taken::Unknown);
     }
     let holder: Option<Holder> = host.db.query_one_with_args(
@@ -420,6 +430,16 @@ pub fn message(host: &Host, contest_id: i32, msg_id: &str) -> Result<Option<Mess
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_token_of_the_issued_shape_reaches_the_database() {
+        assert!(token_shaped(&"0123456789abcdef".repeat(4)));
+        assert!(!token_shaped(""));
+        assert!(!token_shaped(&"0123456789ABCDEF".repeat(4)));
+        assert!(!token_shaped(&"0123456789abcdef".repeat(3)));
+        assert!(!token_shaped(&"0123456789abcdeg".repeat(4)));
+    }
+
     use super::*;
 
     #[test]
