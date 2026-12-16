@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   type CSSProperties,
+  Fragment,
   type ReactNode,
   useLayoutEffect,
   useRef,
@@ -190,19 +191,19 @@ function BlockBody({
           case 'teams':
             return {
               item,
-              value: data.board ? String(data.board.rows.length) : '',
+              value: count(data.board?.rows.length),
               label: t('studio.slate.stats.teams'),
             };
           case 'problems':
             return {
               item,
-              value: data.board ? String(data.board.problems.length) : '',
+              value: count(data.board?.problems.length),
               label: t('studio.slate.stats.problems'),
             };
           case 'length':
             return {
               item,
-              value: lengthText(t, contestLength(data.contest)),
+              value: lengthFigure(contestLength(data.contest)),
               label: t('studio.slate.stats.length'),
             };
           default:
@@ -220,8 +221,19 @@ function BlockBody({
         >
           {figures.map((figure) => (
             <div key={figure.item} className="bc-slate-figure">
-              <b style={{ fontSize: size }}>{figure.value}</b>
-              <span>{figure.label}</span>
+              <div className="bc-slate-figure-value" style={{ fontSize: size }}>
+                {figure.value.map(([number, unit]) => (
+                  <Fragment key={unit ?? 'count'}>
+                    <b>{number}</b>
+                    {unit && (
+                      <span className="bc-slate-figure-unit">
+                        {t(`studio.slate.stats.${unit}`)}
+                      </span>
+                    )}
+                  </Fragment>
+                ))}
+              </div>
+              <span className="bc-slate-figure-label">{figure.label}</span>
             </div>
           ))}
         </div>
@@ -535,12 +547,19 @@ function LiveBlock({
 }
 
 /** A contest length as "5 h" or "4 h 30 min", so it never reads as a clock. */
-function lengthText(
-  t: ReturnType<typeof useTranslation>['t'],
-  seconds: number,
-): string {
+/** A figure's value as numbers, each with the unit it counts in, if any. */
+type FigureValue = [number: string, unit: 'hours' | 'minutes' | null][];
+
+function count(n: number | undefined): FigureValue {
+  return n === undefined ? [] : [[String(n), null]];
+}
+
+/** A contest's length as hours and minutes, leaving out a part that is
+    zero. */
+function lengthFigure(seconds: number): FigureValue {
   const { hours, minutes } = lengthParts(seconds);
-  if (hours === 0) return t('studio.slate.stats.minutes', { minutes });
-  if (minutes === 0) return t('studio.slate.stats.hours', { hours });
-  return t('studio.slate.stats.hoursMinutes', { hours, minutes });
+  const parts: FigureValue = [];
+  if (hours > 0) parts.push([String(hours), 'hours']);
+  if (minutes > 0 || hours === 0) parts.push([String(minutes), 'minutes']);
+  return parts;
 }

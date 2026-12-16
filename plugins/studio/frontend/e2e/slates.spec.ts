@@ -553,10 +553,13 @@ test.describe('brand kit', () => {
       canvas.locator('.bc-slate-plate[data-plate="dark"]'),
     ).toHaveCount(1);
     expect(await inkOf(page, 'a')).toBe('rgb(224, 180, 76)');
-    // The length reads in hours, never as a second clock.
-    await expect(
-      canvas.locator('[data-block="stats"] .bc-slate-figure b').nth(2),
-    ).toHaveText('5 h');
+    // The length reads in hours, never as a second clock, its unit set
+    // apart from the number.
+    const length = canvas
+      .locator('[data-block="stats"] .bc-slate-figure')
+      .nth(2);
+    await expect(length.locator('b')).toHaveText('5');
+    await expect(length.locator('.bc-slate-figure-unit')).toHaveText('h');
   });
 
   test('a rotating sponsors block shows one logo at a time', async ({
