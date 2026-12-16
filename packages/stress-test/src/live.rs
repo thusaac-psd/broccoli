@@ -1252,7 +1252,9 @@ mod tests {
             .expect("the read went out");
         assert_eq!(live.counts().read_errors, 0);
         assert_eq!(live.read_us.lock().unwrap().len(), 2);
-        assert!(live.summarize(1).send_to_read_ms_p50 >= 50.0);
+        // The read waits its delay from the first send; the second change,
+        // sent a millisecond later, waits that much less.
+        assert!(live.summarize(1).send_to_read_ms_p50 >= 49.0);
     }
 
     /// A stream that dropped is timed from its drop to its next `ready`,
