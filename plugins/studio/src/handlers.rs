@@ -1591,6 +1591,16 @@ pub fn handle_danmaku_off(
     moved(host, req, body.version, Move::ChatOff)
 }
 
+/// The inbox's answer to a token that is not the contest's current one.
+fn inbox_refused() -> ApiError {
+    PluginHttpResponse::refuse(
+        401,
+        Refusal::InboxRefused,
+        "Refused: not this contest's inbox token",
+    )
+    .into()
+}
+
 /// The agent's post: its state and what arrived, with its inbox token in
 /// `Authorization: Inbox <token>`, never in the address. It answers
 /// nothing but whether it took the post.
@@ -1598,6 +1608,15 @@ pub fn handle_danmaku_inbox(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
+    let token = req
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .and_then(|(_, value)| value.strip_prefix("Inbox "))
+        .map_or("", str::trim);
+    if !danmaku::token_shaped(token) {
+        return Err(inbox_refused());
+    }
     let size = req.body.as_ref().map_or(0, |body| body.to_string().len());
     if size > danmaku::POST_MAX_BYTES {
         return Err(PluginHttpResponse::refuse(
@@ -1610,12 +1629,6 @@ pub fn handle_danmaku_inbox(
     let post: danmaku::Post = parse_body(req)?;
     danmaku::check_post(&post)
         .map_err(|message| PluginHttpResponse::refuse(400, Refusal::InvalidRequestBody, message))?;
-    let token = req
-        .headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        .and_then(|(_, value)| value.strip_prefix("Inbox "))
-        .map_or("", str::trim);
     match danmaku::take(host, token, &post)? {
         danmaku::Taken::Taken => {
             if !post.messages.is_empty() {
@@ -1623,12 +1636,7 @@ pub fn handle_danmaku_inbox(
             }
             ok(serde_json::json!({}))
         }
-        danmaku::Taken::Unknown => Err(PluginHttpResponse::refuse(
-            401,
-            Refusal::InboxRefused,
-            "Refused: not this contest's inbox token",
-        )
-        .into()),
+        danmaku::Taken::Unknown => Err(inbox_refused()),
         danmaku::Taken::Off => Err(danmaku_off()),
         danmaku::Taken::TooMany => Err(PluginHttpResponse::refuse(
             429,

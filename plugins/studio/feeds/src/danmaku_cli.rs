@@ -87,7 +87,7 @@ fn state_dir(dir: Option<PathBuf>, contest: i32) -> PathBuf {
         #[cfg(target_os = "linux")]
         let dir = broccoli_feeds::install::danmaku_dir(contest);
         #[cfg(not(target_os = "linux"))]
-        let dir = std::env::temp_dir().join(format!("broccoli-danmaku-c{contest}"));
+        let dir = broccoli_feeds::paths::user_state_dir(&format!("danmaku-c{contest}"));
         dir
     })
 }
