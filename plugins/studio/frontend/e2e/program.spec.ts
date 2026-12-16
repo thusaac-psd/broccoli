@@ -1056,7 +1056,7 @@ test.describe('program overlay', () => {
     for (let i = 0; i < 3; i += 1) {
       const step = await tone.evaluate((el) => ({
         channel: el.getAttribute('data-channel')!,
-        lit: [...el.querySelectorAll('.meter')].map(
+        lit: Array.from(el.querySelectorAll('.meter')).map(
           (m) => m.querySelectorAll('i[data-lit="true"]').length,
         ),
       }));
