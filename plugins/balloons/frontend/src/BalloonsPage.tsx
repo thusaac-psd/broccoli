@@ -273,6 +273,7 @@ function BoardView({
             board={board}
             problems={problems}
             busy={busy}
+            openFetch={() => setTab('fetch')}
             deliver={deliver}
             giveBack={(card) => void move('release', itemsOf(card))}
           />

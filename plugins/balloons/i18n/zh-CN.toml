@@ -62,10 +62,12 @@
 # Mine
 'balloons.mine.pickup' = '去气球台领取'
 'balloons.mine.empty' = '你手上没有气球。'
+'balloons.mine.revoked' = '重测后你手上有 {count} 个气球不再算通过，请勿送出，带回气球台。'
 
 # Fetch back
-'balloons.fetch.hint' = '重测后这些题目不再算通过，请把气球从队伍处收回。'
-'balloons.fetch.lastWith' = '最后经手：{runner}'
+'balloons.fetch.hint' = '重测后这些题目不再算通过。已送达的请从队伍处收回，未送出的请带回气球台。'
+'balloons.fetch.deliveredBy' = '已由 {runner} 送达，需从队伍处收回'
+'balloons.fetch.notDelivered' = '尚未送出，仍在 {runner} 手中'
 'balloons.fetch.empty' = '没有需要收回的气球。'
 
 # Desk

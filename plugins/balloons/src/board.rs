@@ -375,7 +375,9 @@ pub fn balloons(
 /// or (`problem_id` `None`) for all of them, with how many teams they go to.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct CountRow {
-    /// `waiting`, `held`, `mine`, `out`, `delivered` or `fetch`.
+    /// `waiting`, `held`, `mine`, `out`, `delivered`, `fetch`, or
+    /// `mine_revoked`: one the caller still carries whose solve no longer
+    /// stands, which is to fetch back too.
     pub kind: String,
     pub in_room: bool,
     pub problem_id: Option<i32>,
@@ -404,7 +406,9 @@ pub fn counts(
          r AS ( \
            SELECT COALESCE(e.user_id, b.user_id) AS user_id, \
                   COALESCE(e.problem_id, b.problem_id) AS problem_id, \
-                  CASE WHEN e.user_id IS NULL THEN 'fetch' \
+                  CASE WHEN e.user_id IS NULL AND b.state = 'claimed' AND b.runner_id = {runner} \
+                         THEN 'mine_revoked' \
+                       WHEN e.user_id IS NULL THEN 'fetch' \
                        WHEN b.state = 'delivered' THEN 'delivered' \
                        WHEN b.state = 'claimed' AND b.runner_id = {runner} THEN 'mine' \
                        WHEN b.state = 'claimed' THEN 'out' \

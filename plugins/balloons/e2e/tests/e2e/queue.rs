@@ -644,6 +644,54 @@ async fn a_result_still_in_flight_earns_no_balloon_and_a_removed_team_is_still_n
     assert_eq!(res.body["counts"]["fetch"], 1, "{}", res.text);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_balloon_a_runner_carries_when_its_solve_goes_is_brought_back_to_the_desk() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "carry", 24 * 60, 0).await;
+    let [a, _] = c.problems;
+    let (token, id) = team(&app, &c, "carry_team", "C1").await;
+    let runner = app
+        .create_user_with_permissions("carry_runner", "password", &["contest:assist"])
+        .await;
+    let other = app
+        .create_user_with_permissions("carry_other", "password", &["contest:assist"])
+        .await;
+    let solved = solve(&app, &c, &token, a).await;
+    act(&app, &c, &runner, "claim", item(id, a)).await;
+    assert_eq!(board(&app, &c, &runner).await["counts"]["mine"], 1);
+
+    set_verdict(&app, solved, "WrongAnswer").await;
+    let b = board(&app, &c, &runner).await;
+    assert_eq!(b["counts"]["mine"], 0, "it leaves the runner's list: {b}");
+    assert_eq!(
+        b["counts"]["mine_revoked"], 1,
+        "and the runner is told they still carry it: {b}"
+    );
+    assert_eq!(b["counts"]["fetch"], 1, "{b}");
+    let o = board(&app, &c, &other).await;
+    assert_eq!(o["counts"]["mine_revoked"], 0, "{o}");
+    assert_eq!(o["counts"]["fetch"], 1, "{o}");
+    let line = balloon(&app, &c, &runner, id, a)
+        .await
+        .expect("a balloon to fetch back");
+    assert_eq!(line["state"], "revoked", "{line}");
+    assert_eq!(
+        line["delivered_at"],
+        Value::Null,
+        "never handed over, so it is with the runner, not the team: {line}"
+    );
+
+    let gone = act(&app, &c, &runner, "deliver", item(id, a)).await;
+    assert_eq!(
+        gone[0]["state"], "claimed",
+        "it cannot be delivered: {gone:?}"
+    );
+    act(&app, &c, &runner, "retrieved", item(id, a)).await;
+    let b = board(&app, &c, &runner).await;
+    assert_eq!(b["counts"]["mine_revoked"], 0, "{b}");
+    assert_eq!(b["counts"]["fetch"], 0, "{b}");
+}
+
 /// Runners tap Take on the top of the same queue at once, each having
 /// ticked the teams in their own order: every request is answered and every
 /// balloon has exactly one runner.

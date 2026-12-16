@@ -508,6 +508,9 @@ pub struct Counts {
     pub held: usize,
     pub mine: usize,
     pub fetch: usize,
+    /// Of `fetch`, the balloons the caller took and never handed over: they
+    /// left the caller's list, and go back to the desk.
+    pub mine_revoked: usize,
     pub out: usize,
     pub delivered: usize,
 }
@@ -530,6 +533,10 @@ impl Counts {
                 ("out", _) => c.out += n(row.balloons),
                 ("delivered", _) => c.delivered += n(row.balloons),
                 ("fetch", _) => c.fetch += n(row.balloons),
+                ("mine_revoked", _) => {
+                    c.fetch += n(row.balloons);
+                    c.mine_revoked += n(row.balloons);
+                }
                 _ => {}
             }
         }
@@ -1308,6 +1315,7 @@ mod tests {
             count("out", false, None, 1, 1),
             count("delivered", true, None, 4, 3),
             count("fetch", false, None, 2, 2),
+            count("mine_revoked", true, None, 1, 1),
         ];
         let problems = vec![
             board::ProblemRow {
@@ -1339,7 +1347,8 @@ mod tests {
                 waiting_teams: 2,
                 held: 1,
                 mine: 3,
-                fetch: 2,
+                fetch: 3,
+                mine_revoked: 1,
                 out: 4,
                 delivered: 4
             },
