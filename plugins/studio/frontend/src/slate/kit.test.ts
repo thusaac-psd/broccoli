@@ -43,19 +43,13 @@ test('a sponsor logo gets a plate only where it would vanish', () => {
 });
 
 test('a logo filling its picture sits on a card, whatever its shade', () => {
-  const white = { asset: hash('a'), luma: 0.9, opaque: true };
-  assert.equal(plateOf(white, 'dark'), 'card');
-  assert.equal(plateOf({ ...white, luma: 0.1 }, 'light'), 'card');
-  assert.equal(plateOf({ asset: hash('a'), luma: 0.1 }, 'dark'), 'dark');
-  assert.equal(plateOf({ asset: hash('a'), luma: 0.9 }, 'dark'), undefined);
-  const kit = readKit({
-    logo: hash('a'),
-    logo_opaque: true,
-    sponsors: [{ asset: hash('b'), luma: 0.9, opaque: true }],
-  });
-  assert.equal(kit.logo_opaque, true);
-  assert.equal(kit.sponsors[0]!.opaque, true);
-  assert.equal(readKit({ logo_opaque: 'yes' }).logo_opaque, undefined);
+  const light = { asset: hash('a'), luma: 0.9 };
+  const dark = { asset: hash('a'), luma: 0.1 };
+  assert.equal(plateOf(light, 'dark', '#ffffff'), 'card');
+  assert.equal(plateOf(dark, 'light', '#102060'), 'card');
+  // Cut out, or not read yet: the tone's plate where it would vanish.
+  assert.equal(plateOf(dark, 'dark', null), 'dark');
+  assert.equal(plateOf(light, 'dark', undefined), undefined);
 });
 
 test('reading a kit keeps what draws and drops the rest', () => {

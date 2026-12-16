@@ -43,8 +43,13 @@ const PICTURES: Record<string, Buffer> = {
       ? [212, 167, 44]
       : [243, 241, 236],
   ),
+  // Cut out of its picture, as the light one is: dark stripes on nothing.
   [DARK_HASH]: png(200, 100, (x, y) =>
-    (x + y) % 40 < 20 ? [20, 24, 40] : [40, 48, 80],
+    y < 20 || y >= 80
+      ? [0, 0, 0, 0]
+      : (x + y) % 40 < 20
+        ? [20, 24, 40]
+        : [40, 48, 80],
   ),
   // Cut out of its picture: light stripes on nothing.
   [LIGHT_HASH]: png(200, 100, (x, y) =>
@@ -706,9 +711,9 @@ test.describe('brand kit', () => {
     await picker.getByRole('radio', { name: 'globex-white.png' }).click();
     const rows = page.locator('[data-testid="kit-sponsors"] [data-sponsor]');
     await expect(rows).toHaveCount(2);
-    // The dark logo fills its picture, so it sits on a card; the light one
-    // is cut out and shows on the frame as it is.
-    await expect(rows.nth(0)).toContainText('On a card');
+    // Both are cut out: the dark one would vanish on the dark frame, so it
+    // sits on a plate; the light one shows on the frame as it is.
+    await expect(rows.nth(0)).toContainText('On a plate');
     await expect(rows.nth(1)).not.toContainText('On a');
 
     // The second dragged above the first.
@@ -725,13 +730,11 @@ test.describe('brand kit', () => {
     await page.getByTestId('kit-save').click();
     await expect(page.getByTestId('kit-dirty')).toHaveCount(0);
     const saved = state.kitSaves.at(-1) as {
-      sponsors: { asset: string; luma: number; opaque?: boolean }[];
+      sponsors: { asset: string; luma: number }[];
     };
     expect(saved.sponsors.map((s) => s.asset)).toEqual([LIGHT_HASH, DARK_HASH]);
     expect(saved.sponsors[1]!.luma).toBeLessThan(0.35);
     expect(saved.sponsors[0]!.luma).toBeGreaterThan(0.75);
-    expect(saved.sponsors[1]!.opaque).toBe(true);
-    expect(saved.sponsors[0]!.opaque).toBeUndefined();
   });
 
   test('a picture a slate or the kit uses can not be deleted', async ({

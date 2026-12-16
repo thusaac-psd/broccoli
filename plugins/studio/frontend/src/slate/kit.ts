@@ -1,21 +1,16 @@
 // The brand kit slates bind to: read leniently, so a screen draws what it
 // can, and its colours checked for contrast before any text uses them.
 
-/** One sponsor's logo, with its average luminance (0 black, 1 white), and
-    whether it fills its picture edge to edge, as one on a white background
-    does. */
+/** One sponsor's logo, with its average luminance (0 black, 1 white). */
 export interface Sponsor {
   asset: string;
   luma: number;
-  opaque?: boolean;
 }
 
 export type Tone = 'dark' | 'light';
 
 export interface Kit {
   logo?: string;
-  /** Whether the logo fills its picture edge to edge. */
-  logo_opaque?: boolean;
   wordmark?: string;
   background?: string;
   sponsors: Sponsor[];
@@ -62,18 +57,11 @@ export function readKit(value: unknown): Kit {
       if (!isObject(raw)) continue;
       const asset = hash(raw.asset);
       const luma = typeof raw.luma === 'number' ? raw.luma : 0.5;
-      if (asset) {
-        sponsors.push({
-          asset,
-          luma: Math.min(1, Math.max(0, luma)),
-          ...(raw.opaque === true ? { opaque: true } : {}),
-        });
-      }
+      if (asset) sponsors.push({ asset, luma: Math.min(1, Math.max(0, luma)) });
     }
   }
   return {
     logo: hash(value.logo),
-    ...(value.logo_opaque === true ? { logo_opaque: true } : {}),
     wordmark: hash(value.wordmark),
     background: hash(value.background),
     sponsors: sponsors.slice(0, SPONSORS_MAX),
@@ -148,15 +136,16 @@ export function needsPlate(sponsor: Sponsor, tone: Tone): boolean {
 }
 
 /**
- * What a sponsor's logo sits on: a rounded white card when it fills its
- * picture edge to edge, so its own background reads as the card's rather
- * than as a hard rectangle; the tone's plate when it would vanish on the
- * frame; else nothing.
+ * What a sponsor's logo sits on: a rounded card in its own ground's colour
+ * when it fills its picture edge to edge (`ground`, read from the picture),
+ * so that ground reads as the card rather than a hard rectangle; the tone's
+ * plate when it would vanish on the frame; else nothing.
  */
 export function plateOf(
   sponsor: Sponsor,
   tone: Tone,
+  ground: string | null | undefined,
 ): 'card' | Tone | undefined {
-  if (sponsor.opaque) return 'card';
+  if (ground) return 'card';
   return needsPlate(sponsor, tone) ? tone : undefined;
 }
