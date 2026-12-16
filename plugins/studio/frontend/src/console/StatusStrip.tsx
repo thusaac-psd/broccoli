@@ -1,5 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import type { LiveState } from '@broccoli/web-sdk/live';
+import type { LiveReason, LiveState } from '@broccoli/web-sdk/live';
 import type { ReactNode } from 'react';
 
 import { type ClockView, formatClock } from '../clock.ts';
@@ -10,6 +10,10 @@ interface Props {
   clock: ClockView | null;
   heldBack: boolean;
   live: LiveState;
+  /** Why the console reads on its own pace while not live. */
+  liveReason?: LiveReason;
+  /** How often the console reads what is on air while not live. */
+  pollMs: number;
   counts: Record<Standing, number>;
   held: boolean;
   /** Staff let team screens on air while results are hidden. */
@@ -29,6 +33,8 @@ export function StatusStrip({
   clock,
   heldBack,
   live,
+  liveReason,
+  pollMs,
   counts,
   held,
   screensWhileHeld = false,
@@ -80,12 +86,7 @@ export function StatusStrip({
         </span>
       ) : null}
       {live === 'live' ? null : (
-        <span
-          className="text-amber-700 dark:text-amber-400"
-          data-testid="updates-delayed"
-        >
-          {t('studio.console.status.updatesDelayed')}
-        </span>
+        <LiveLine reason={liveReason} pollMs={pollMs} />
       )}
       <Cell
         label={t('studio.console.status.sources')}
@@ -162,5 +163,48 @@ function Cell({
         {children}
       </span>
     </div>
+  );
+}
+
+/**
+ * How the console hears changes while the live stream is not up, in the
+ * words of the shared live indicator: connecting or reconnecting while it
+ * comes back, otherwise how often it reads, with why on hover. Amber only
+ * while something is wrong; live updates turned off is a setting, not a
+ * fault.
+ */
+function LiveLine({
+  reason,
+  pollMs,
+}: {
+  reason: LiveReason | undefined;
+  pollMs: number;
+}) {
+  const { t } = useTranslation();
+  const seconds = Math.round(pollMs / 1000);
+  const label =
+    reason === 'reconnecting'
+      ? t('live.status.reconnecting')
+      : reason === 'connecting' || reason === undefined
+        ? t('live.status.connecting')
+        : reason === 'off'
+          ? t('studio.console.status.liveOff', { seconds })
+          : reason === 'down' || reason === 'buffered'
+            ? t('studio.console.status.liveDown', { seconds })
+            : t('live.status.polling', { seconds });
+  const detail = t(`live.reason.${reason ?? 'connecting'}`);
+  const fault =
+    reason === 'reconnecting' || reason === 'down' || reason === 'buffered';
+  return (
+    <span
+      className={
+        fault ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'
+      }
+      data-testid="live-line"
+      data-live-reason={reason ?? 'connecting'}
+      title={detail}
+    >
+      {label}
+    </span>
   );
 }
