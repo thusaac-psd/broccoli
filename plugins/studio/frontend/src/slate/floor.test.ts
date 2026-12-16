@@ -4,12 +4,15 @@ import { test } from 'node:test';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import { readAisles } from './editor/aisles.ts';
 import {
+  type Cell,
+  fittedName,
   type FloorProps,
   gridCells,
   layoutRooms,
   type Place,
   plan,
   readFloor,
+  textEms,
 } from './floor.ts';
 
 const row = (id: number, rank: number): BoardRow => ({
@@ -92,7 +95,7 @@ test('a pasted grid places teams by seat, hostname or username, and leaves gaps'
   const [room] = layoutRooms(
     places,
     board([1]),
-    props({ room: 'Hall A', grid: `${grid}\n\n` }),
+    props({ grid: `${grid}\n\n` }),
     () => 9,
   );
   assert.deepEqual(
@@ -105,6 +108,18 @@ test('a pasted grid places teams by seat, hostname or username, and leaves gaps'
   );
   assert.equal(room!.rows, 2);
   assert.equal(room!.cols, 3);
+  // A room chosen places its own seats alone: team1 sits in Hall B.
+  const [hallA] = layoutRooms(
+    places,
+    board([1]),
+    props({ room: 'Hall A', grid }),
+    () => 9,
+  );
+  assert.equal(hallA!.name, 'Hall A');
+  assert.deepEqual(
+    hallA!.cells.map((c) => c.place.user_id),
+    [2, 4],
+  );
   // Commas split a line too.
   assert.deepEqual(gridCells('a, b,,c'), [['a', 'b', '', 'c']]);
 });
@@ -134,4 +149,28 @@ test('the floor route answer is read with a guard', () => {
 
 test('aisles are typed as numbers, in either language’s separators', () => {
   assert.deepEqual(readAisles('8, 4，4 x 0 60 12'), [4, 8, 12]);
+});
+
+test('a seat shows its team, else its own label, else nothing, never a cut name', () => {
+  const seat = (
+    team: Partial<BoardRow> | null,
+    place: Partial<Place>,
+  ): Cell => ({
+    row: 0,
+    col: 0,
+    place: { user_id: 1, ...place },
+    team: team ? { ...row(1, 1), ...team } : null,
+  });
+  assert.ok(Math.abs(textEms('A12') - 1.8) < 1e-9);
+  assert.ok(Math.abs(textEms('第 194 队') - 5) < 1e-9);
+  const named = seat({ short_name: '第 194 队' }, { seat: 'C-07' });
+  assert.equal(fittedName(named, 5), '第 194 队');
+  assert.equal(fittedName(named, 3), 'C-07');
+  assert.equal(fittedName(named, 2), '');
+  // A seat with no label falls back to its machine.
+  assert.equal(
+    fittedName(seat({ short_name: '第 194 队' }, { hostname: 'h1' }), 2),
+    'h1',
+  );
+  assert.equal(fittedName(seat(null, { seat: 'B9' }), 1.2), 'B9');
 });
