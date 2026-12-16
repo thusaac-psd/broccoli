@@ -46,14 +46,26 @@ pub struct TryPenalty {
     pub compile_error_counts: bool,
 }
 
+/// Whether a board read by this reader names its problems
+/// ([`BoardProblem::name`]): once the contest has started, and only for a
+/// reader who may read its problem list anyway: staff (`staff`), a
+/// participant, or a broadcast key. A board can be public while the problem
+/// list is not, so an anonymous spectator or a signed-in non-participant
+/// reads labels only.
+pub fn names_problems(contest: &crate::types::RouteContest, staff: bool) -> bool {
+    contest.phase.stage() != "before"
+        && (staff || contest.participant || contest.broadcast.is_some())
+}
+
 /// One problem column of a [`BoardFeed`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardProblem {
     pub id: i32,
     /// The problem's label in the contest.
     pub label: String,
-    /// The problem's title, once the contest has started: a board read
-    /// before the start names no problem.
+    /// The problem's title, for a reader who may read the contest's problem
+    /// list once it has started ([`names_problems`]); any other reader gets
+    /// the label alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The most a cell of this problem can score, in a contest that scores
@@ -242,6 +254,39 @@ mod tests {
         );
         let back: BoardFeed = serde_json::from_value(serde_json::to_value(&feed).unwrap()).unwrap();
         assert_eq!(back, feed);
+    }
+
+    /// A board names its problems only once the contest has started, and
+    /// only to a reader who may read the problem list anyway.
+    #[test]
+    fn a_problem_is_named_only_to_who_may_read_the_problem_list() {
+        use crate::types::{BroadcastScope, ContestPhase, RouteContest};
+        let contest = |phase, participant, broadcast| RouteContest {
+            id: 1,
+            contest_type: None,
+            is_public: true,
+            phase,
+            participant,
+            broadcast,
+        };
+        let running = ContestPhase::Running;
+        // An anonymous spectator, or a signed-in non-participant.
+        assert!(!names_problems(&contest(running, false, None), false));
+        assert!(names_problems(&contest(running, true, None), false));
+        assert!(names_problems(&contest(running, false, None), true));
+        assert!(names_problems(
+            &contest(running, false, Some(BroadcastScope::Overlay)),
+            false
+        ));
+        assert!(names_problems(
+            &contest(ContestPhase::Ended, true, None),
+            false
+        ));
+        // Before the start, no one.
+        assert!(!names_problems(
+            &contest(ContestPhase::Upcoming, true, None),
+            true
+        ));
     }
 
     /// A started contest names its problems, and a contest that ranks by

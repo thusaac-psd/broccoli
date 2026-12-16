@@ -2937,6 +2937,86 @@ fn feed(body: &Value) -> Vec<(String, String, String, Value)> {
 /// reveal, on a freeze a pause before it moved later and a pause in it kept
 /// open, after one of its runs is rejudged, and after the contest is paused
 /// again. Organizers read the same runs judged; a contestant reads no feed.
+/// A board can be public while the problem list is not: the board feed
+/// titles its problems only for a reader who may read the problem list
+/// anyway (staff, a participant, a broadcast key), and labels them for an
+/// anonymous spectator or a signed-in outsider.
+#[tokio::test]
+async fn the_board_titles_problems_only_for_who_may_read_the_problem_list() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_names_admin", "password", "admin")
+        .await;
+    let ana = app
+        .create_authenticated_user("icpc_names_ana", "password")
+        .await;
+    let outsider = app
+        .create_authenticated_user("icpc_names_out", "password")
+        .await;
+    let problem = app.create_problem(&admin, "Secret Title").await;
+    let contest_id = app
+        .create_typed_contest(&admin, "Names Contest", "icpc", true, false)
+        .await;
+    app.add_problem_to_contest_with_label(contest_id, problem, "A", &admin)
+        .await;
+    app.register_for_contest(contest_id, &ana).await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let put = app
+        .put_with_token(
+            &config_path,
+            &json!({"config": {"public_standings": true}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(put.status, 200, "{}", put.text);
+    app.set_enablement(&config_path, Some(true), &admin).await;
+    schedule_with_pauses(
+        &app,
+        contest_id,
+        whole_second_now() - Duration::minutes(10),
+        60,
+        &[],
+    )
+    .await;
+    let res = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest_id}"),
+            &json!({ "public_results": true }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(
+            &format!("/api/v1/contests/{contest_id}/broadcast-keys"),
+            &json!({ "label": "OBS" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let key = res.body["key"].as_str().unwrap().to_string();
+    let board = format!("/api/v1/p/icpc/api/plugins/icpc/contests/{contest_id}/board");
+    let name = |res: &test_support::TestResponse| {
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["problems"][0]["label"], "A", "{}", res.text);
+        res.body["problems"][0].get("name").cloned()
+    };
+    for (who, res) in [
+        ("anonymous", app.get_without_token(&board).await),
+        ("outsider", app.get_with_token(&board, &outsider).await),
+    ] {
+        assert_eq!(name(&res), None, "{who}: {}", res.text);
+    }
+    let titled = json!("Secret Title");
+    for (who, res) in [
+        ("participant", app.get_with_token(&board, &ana).await),
+        ("staff", app.get_with_token(&board, &admin).await),
+        ("key", read_on_air(&app, &key, &board).await),
+    ] {
+        assert_eq!(name(&res), Some(titled.clone()), "{who}: {}", res.text);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_on_air_shows_a_result_from_the_freeze() {
     let app = E2eTestApp::start(crate::common::stack()).await;
