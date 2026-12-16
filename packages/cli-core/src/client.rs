@@ -980,35 +980,8 @@ mod tests {
         status: &str,
         body: &str,
     ) -> (ServerUrl, std::thread::JoinHandle<Vec<String>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url: ServerUrl = format!("http://{}", listener.local_addr().unwrap())
-            .parse()
-            .unwrap();
-        let status = status.to_string();
-        let body = body.to_string();
-        let handle = std::thread::spawn(move || {
-            let (stream, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut head = Vec::new();
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let line = line.trim_end().to_string();
-                if line.is_empty() {
-                    break;
-                }
-                head.push(line);
-            }
-            let mut stream = stream;
-            write!(
-                stream,
-                "HTTP/1.1 {status}\r\nDate: {SERVER_DATE}\r\nContent-Length: {}\r\n\
-                 Content-Type: application/json\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-            head
-        });
+        let (url, each) = answer_each(&[(status, body)]);
+        let handle = std::thread::spawn(move || each.join().unwrap().remove(0));
         (url, handle)
     }
 
