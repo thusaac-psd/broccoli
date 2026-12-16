@@ -19,6 +19,10 @@ not use, such as team feeds or danmaku.
       capture agent cannot read a Wayland screen and reports
       `sign in to an Xorg session` for each such machine.
 - [ ] The webcam on each machine is plugged in and not used by another program.
+- [ ] Contestant machines have `notify-send` (the `libnotify-bin` package on
+      Ubuntu and Debian). While capture is on, the agent shows a notice on the
+      desktop that the screen and webcam are being sent, which stays until the
+      contestant closes it.
 
 ### Team machines
 

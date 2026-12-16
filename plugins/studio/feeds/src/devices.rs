@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::capture::Encode;
+use crate::notice::Told;
 
 /// An input ffmpeg reads: its arguments, up to and including `-i`, and
 /// the environment it needs.
@@ -45,6 +46,14 @@ pub trait Devices: Send + Sync {
     fn screen(&self, encode: &Encode) -> Result<Input, String>;
     /// The webcams found now, the one to capture first.
     fn cameras(&self, encode: &Encode) -> Vec<Camera>;
+    /// The desktop whose screen is captured, so its user can be told
+    /// capture is on; none where the machine cannot say.
+    fn desktop(&self) -> Option<Desktop> {
+        None
+    }
+    /// Tells the user of `desktop` that capture began or ended
+    /// ([`crate::notice`]).
+    fn tell(&self, _desktop: &Desktop, _told: Told) {}
 }
 
 /// This machine's screen and webcams.
@@ -62,14 +71,30 @@ impl Devices for MachineDevices {
     fn cameras(&self, encode: &Encode) -> Vec<Camera> {
         cameras(self, encode)
     }
+
+    #[cfg(target_os = "linux")]
+    fn desktop(&self) -> Option<Desktop> {
+        seat().ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tell(&self, desktop: &Desktop, told: Told) {
+        crate::notice::show(desktop, told);
+    }
+}
+
+/// The desktop on this machine's seat, or why there is none to capture.
+#[cfg(target_os = "linux")]
+fn seat() -> Result<Desktop, String> {
+    match linux::seat_sessions() {
+        Some(seats) => seat_desktop(&seats, &linux::sessions()),
+        None => desktop(linux::sessions()),
+    }
 }
 
 #[cfg(target_os = "linux")]
 fn screen(encode: &Encode) -> Result<Input, String> {
-    let session = match linux::seat_sessions() {
-        Some(seats) => seat_desktop(&seats, &linux::sessions())?,
-        None => desktop(linux::sessions())?,
-    };
+    let session = seat()?;
     let mut input = Input::new(&[
         "-f",
         "x11grab",
@@ -232,11 +257,13 @@ pub struct Session {
     pub wayland: bool,
 }
 
-/// The X display to capture, with the authority that opens it.
+/// The X display to capture, with the authority that opens it and the user
+/// whose desktop it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Desktop {
     pub display: String,
     pub xauthority: Option<String>,
+    pub uid: u32,
 }
 
 /// The first user's uid; a lower one is the system's, such as the login
@@ -266,6 +293,7 @@ pub fn desktop(sessions: Vec<Session>) -> Result<Desktop, String> {
     Ok(Desktop {
         display: pick.display.clone().unwrap_or_default(),
         xauthority,
+        uid: pick.uid,
     })
 }
 
@@ -340,6 +368,7 @@ pub fn seat_desktop(seats: &[SeatSession], processes: &[Session]) -> Result<Desk
     Ok(Desktop {
         display,
         xauthority,
+        uid: pick.uid,
     })
 }
 
@@ -531,7 +560,8 @@ mod tests {
             picked,
             Desktop {
                 display: ":1".into(),
-                xauthority: Some("/run/user/1001/xauth".into())
+                xauthority: Some("/run/user/1001/xauth".into()),
+                uid: 1001,
             }
         );
         // Before anyone signs in, the login screen is what shows.
@@ -578,7 +608,8 @@ mod tests {
             picked,
             Desktop {
                 display: ":0".into(),
-                xauthority: Some("/run/user/1001/gdm/Xauthority".into())
+                xauthority: Some("/run/user/1001/gdm/Xauthority".into()),
+                uid: 1001,
             }
         );
         // Before anyone signs in, the login screen shows.

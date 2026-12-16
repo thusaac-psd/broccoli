@@ -1,0 +1,169 @@
+//! The notice a contestant sees on their own desktop while the capture
+//! agent sends their screen and webcam: one when capture begins, which
+//! stays until they close it, and one when it ends. It is shown again when
+//! another user signs in at the seat.
+//!
+//! On Linux the agent, a root service, runs `notify-send` as the desktop's
+//! user, on that user's session bus. A machine without `notify-send` (the
+//! `libnotify-bin` package) shows nothing, and the agent logs why.
+
+use crate::devices::Desktop;
+
+/// What the contestant is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// Their screen and webcam are being sent.
+    Capturing,
+    /// They no longer are.
+    Stopped,
+}
+
+/// The notice's title.
+pub const TITLE: &str = "Broccoli";
+
+/// The notice's text, in English and Chinese, since the agent does not know
+/// the contestant's language.
+pub fn text(told: Told) -> &'static str {
+    match told {
+        Told::Capturing => {
+            "Your screen and webcam are being sent to the contest's broadcast and recordings.\n\
+             你的屏幕和摄像头画面正在发送给比赛直播和录像。"
+        }
+        Told::Stopped => {
+            "Your screen and webcam are no longer being sent.\n\
+             你的屏幕和摄像头画面已停止发送。"
+        }
+    }
+}
+
+/// `notify-send`'s arguments for `told`. The capture notice is critical, so
+/// the desktop keeps it on screen until the contestant closes it.
+pub fn notify_args(told: Told) -> Vec<String> {
+    let urgency = match told {
+        Told::Capturing => "critical",
+        Told::Stopped => "normal",
+    };
+    vec![
+        format!("--app-name={TITLE}"),
+        format!("--urgency={urgency}"),
+        "--icon=camera-web".into(),
+        TITLE.into(),
+        text(told).into(),
+    ]
+}
+
+/// Whom to tell what, given the desktop last told that capture is on
+/// (`told`), whether the agent sends any feed now (`sending`) and the
+/// seat's desktop now (`desktop`). A desktop is the same while its user and
+/// display are.
+pub fn next(
+    told: Option<&Desktop>,
+    sending: bool,
+    desktop: Option<&Desktop>,
+) -> Option<(Desktop, Told)> {
+    let same = |a: &Desktop, b: &Desktop| a.uid == b.uid && a.display == b.display;
+    match (sending, told, desktop) {
+        (true, told, Some(now)) if told.is_none_or(|told| !same(told, now)) => {
+            Some((now.clone(), Told::Capturing))
+        }
+        (false, Some(told), _) => Some((told.clone(), Told::Stopped)),
+        _ => None,
+    }
+}
+
+/// Shows `told` on `desktop`, as its user. It does not wait for the notice.
+#[cfg(target_os = "linux")]
+pub fn show(desktop: &Desktop, told: Told) {
+    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    use tracing::warn;
+
+    // The user's runtime directory holds their session bus, and its group
+    // is the user's own.
+    let run = format!("/run/user/{}", desktop.uid);
+    let Ok(meta) = std::fs::metadata(&run) else {
+        warn!(
+            uid = desktop.uid,
+            "the desktop's user has no session bus to show the capture notice on"
+        );
+        return;
+    };
+    let mut command = Command::new("notify-send");
+    command
+        .args(notify_args(told))
+        .env_clear()
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("DISPLAY", &desktop.display)
+        .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={run}/bus"))
+        .uid(desktop.uid)
+        .gid(meta.gid())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(xauthority) = &desktop.xauthority {
+        command.env("XAUTHORITY", xauthority);
+    }
+    match command.spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => warn!("could not show the capture notice (install libnotify-bin): {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desktop(uid: u32, display: &str) -> Desktop {
+        Desktop {
+            display: display.into(),
+            xauthority: None,
+            uid,
+        }
+    }
+
+    #[test]
+    fn the_contestant_is_told_once_when_capture_begins_and_once_when_it_ends() {
+        let seat = desktop(1001, ":0");
+        assert_eq!(
+            next(None, true, Some(&seat)),
+            Some((seat.clone(), Told::Capturing))
+        );
+        // Told already: a new authority file is the same desktop.
+        let mut moved = seat.clone();
+        moved.xauthority = Some("/run/user/1001/gdm/Xauthority".into());
+        assert_eq!(next(Some(&seat), true, Some(&moved)), None);
+        // Capture ends: the desktop told is told it ended, even after its
+        // user signed out.
+        assert_eq!(
+            next(Some(&seat), false, None),
+            Some((seat.clone(), Told::Stopped))
+        );
+        assert_eq!(next(None, false, Some(&seat)), None);
+    }
+
+    #[test]
+    fn another_user_signing_in_at_the_seat_is_told_too() {
+        let first = desktop(1001, ":0");
+        let second = desktop(1002, ":0");
+        assert_eq!(
+            next(Some(&first), true, Some(&second)),
+            Some((second, Told::Capturing))
+        );
+        // No desktop to tell, such as on Wayland: nothing changes.
+        assert_eq!(next(Some(&first), true, None), None);
+    }
+
+    #[test]
+    fn the_capture_notice_stays_until_closed() {
+        let args = notify_args(Told::Capturing);
+        assert!(args.contains(&"--urgency=critical".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some(text(Told::Capturing)));
+        assert!(notify_args(Told::Stopped).contains(&"--urgency=normal".to_string()));
+    }
+}
