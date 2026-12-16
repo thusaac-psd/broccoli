@@ -1070,6 +1070,8 @@
 'admin.batch.log.empty' = "还没有批量操作。"
 'admin.participants.seat' = "座位"
 'admin.participants.room' = "赛场"
+'admin.participants.machine' = "机器主机名"
+'admin.participants.filter.room' = "全部赛场"
 'admin.participants.setSeat' = "设置座位"
 'admin.participants.editSeat' = "编辑 {username} 的座位"
 'admin.participants.saveSeat' = "保存座位"

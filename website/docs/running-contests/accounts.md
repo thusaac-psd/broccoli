@@ -91,7 +91,9 @@ seats; contestants do not.
 Seats come from the `room` and `seat` columns of the team sheet. A sheet of
 only `username`, `room` and `seat` moves teams without touching anything
 else. To fix a single seat, click it in the **Seat** column of the
-participant list.
+participant list. The same editor holds the team's machine hostname. With
+more than one room, the list's room filter shows one room's teams, or those
+with no room yet.
 
 The **Seating** view draws each room from its seat labels. A label is read as
 a row and a number, so `A12` is seat 12 of row A, `3-14` is seat 14 of row 3,

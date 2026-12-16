@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi, NOW, pageOf } from './api';
+import { mockApi, NOW, openFilters, pageOf } from './api';
 
 const people = Array.from({ length: 3 }, (_, i) => ({
   user_id: 100 + i,
@@ -182,10 +182,44 @@ test('switching views keeps the dialog one height, and editing a seat moves no c
   expect(await columns()).toEqual(before);
   await editor.fill('Hall C');
   await page.getByLabel('Seat', { exact: true }).fill('C3');
+  await page.getByLabel('Machine hostname').fill('lab-c-03');
   await page.keyboard.press('Enter');
   await expect(editor).toBeHidden();
-  expect(saved).toEqual({ room: 'Hall C', seat: 'C3' });
+  expect(saved).toEqual({ room: 'Hall C', seat: 'C3', machine: 'lab-c-03' });
   expect(await columns()).toEqual(before);
+});
+
+test('the list narrows to one room, or to the teams with no room', async ({
+  page,
+}) => {
+  const asked: (string | null)[] = [];
+  await page.route('**/api/v1/contests/1/participants/roster?**', (route) => {
+    const url = new URL(route.request().url());
+    const room = url.searchParams.get('room');
+    asked.push(room);
+    return route.fulfill({
+      json: pageOf(
+        people.filter((p) => room === null || (p.room ?? '') === room),
+        url,
+      ),
+    });
+  });
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('team_1')).toBeVisible();
+
+  await openFilters(page);
+  await dialog.getByRole('button', { name: 'Any room' }).click();
+  await page.getByRole('menuitem', { name: 'Hall B' }).click();
+  await expect(dialog.getByText('team_1')).toBeHidden();
+  await expect(dialog.getByText('team_0')).toBeVisible();
+  expect(asked.at(-1)).toBe('Hall B');
+
+  await dialog.getByRole('button', { name: 'Hall B' }).click();
+  await page.getByRole('menuitem', { name: 'No room' }).click();
+  await expect(dialog.getByText('team_1')).toBeVisible();
+  await expect(dialog.getByText('team_0')).toBeHidden();
+  expect(asked.at(-1)).toBe('');
 });
 
 test('a team’s school, short name and pronunciation are edited from the list', async ({

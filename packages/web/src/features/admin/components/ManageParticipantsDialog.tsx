@@ -75,7 +75,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { ImportTeams } from '@/features/admin/components/ImportTeams';
@@ -98,11 +98,13 @@ import {
   TeamPicturesCell,
 } from '@/features/admin/components/TeamPictures';
 import type { BatchTargets } from '@/features/admin/participant-batch';
+import { naturalCompare } from '@/features/admin/seat-plan';
 import {
   joinMembers,
   PROFILE_FIELDS,
   PROFILE_MAX_CHARS,
   type ProfileField,
+  SEAT_FIELD_MAX_CHARS,
   splitMembers,
 } from '@/features/user-management/lib/bulk-users';
 import { toastUnsettled } from '@/lib/idempotency-feedback';
@@ -189,6 +191,22 @@ const ROSTER_FILTER_ICONS = {
   has_members: UsersRound,
 } as const;
 
+/** The room filter's values that are not a room; a room is `=` and its name. */
+const ANY_ROOM = 'any';
+const NO_ROOM = 'none';
+
+/** The rooms teams sit in, in natural order, and whether any team has none. */
+function roomsOf(participants: ParticipantItem[]) {
+  const named = new Set<string>();
+  let unroomed = false;
+  for (const p of participants) {
+    if (p.is_deleted) continue;
+    if (p.room) named.add(p.room);
+    else unroomed = true;
+  }
+  return { named: [...named].sort(naturalCompare), unroomed };
+}
+
 /** A filter's value in its dropdown: unset, or the yes or no it asks for. */
 function filterValue(value: boolean | null | undefined) {
   return value == null ? 'any' : value ? 'yes' : 'no';
@@ -203,6 +221,7 @@ async function fetchRoster(
     search?: string;
     sort_by?: string;
     sort_order?: 'asc' | 'desc';
+    room?: string;
   } & RosterFilters,
 ) {
   const { data, error } = await apiClient.GET(
@@ -236,7 +255,12 @@ function EnrolledTab({
   );
   const [adjusting, setAdjusting] = useState<RosterItem[] | null>(null);
   const [filters, setFilters] = useState<RosterFilters>({});
-  const filtersKey = JSON.stringify(filters);
+  // One room's teams: a room as stored, '' for teams with no room, or null
+  // for every team.
+  const [room, setRoom] = useState<string | null>(null);
+  const rooms = useMemo(() => roomsOf(participants), [participants]);
+  const roomFilter = room === null ? {} : { room };
+  const filtersKey = JSON.stringify({ ...filters, ...roomFilter });
   // What the roster's search matches, so the selection can take every match.
   const [matching, setMatching] = useState({ search: '', total: 0 });
   const [allMatching, setAllMatching] = useState(false);
@@ -250,7 +274,7 @@ function EnrolledTab({
   const [pickingList, setPickingList] = useState(false);
   // The contestants the bulk bar acts on: every match, or the rows picked.
   const targets: BatchTargets = allMatching
-    ? { by: 'search', search: matching.search, ...filters }
+    ? { by: 'search', search: matching.search, ...filters, ...roomFilter }
     : { by: 'user_ids', user_ids: [...selected.keys()] };
   // Every match of one search is not every match of the next.
   useEffect(() => setAllMatching(false), [matching.search, filtersKey]);
@@ -425,6 +449,7 @@ function EnrolledTab({
           const page = await fetchRoster(api, contest.id, {
             ...params,
             ...filters,
+            ...roomFilter,
           });
           const search = params.search ?? '';
           setMatching({ search, total: page.pagination.total });
@@ -532,28 +557,64 @@ function EnrolledTab({
         }
         searchable
         searchPlaceholder={t('admin.participants.searchEnrolled')}
-        toolbar={ROSTER_FILTERS.map((key) => {
-          const Icon = ROSTER_FILTER_ICONS[key];
-          return (
+        toolbar={[
+          // A contest in one room has nothing to pick between.
+          rooms.named.length + (rooms.unroomed ? 1 : 0) > 1 && (
             <FilterDropdown
-              key={key}
-              icon={<Icon className="h-4 w-4" />}
-              value={filterValue(filters[key])}
-              options={(['any', 'yes', 'no'] as const).map((value) => ({
-                value,
-                label: t(`admin.participants.filter.${key}.${value}`),
-              }))}
+              key="room"
+              icon={<MapPin className="h-4 w-4" />}
+              value={
+                room === null ? ANY_ROOM : room === '' ? NO_ROOM : `=${room}`
+              }
+              options={[
+                { value: ANY_ROOM, label: t('admin.participants.filter.room') },
+                ...rooms.named.map((name) => ({
+                  value: `=${name}`,
+                  label: name,
+                })),
+                ...(rooms.unroomed
+                  ? [{ value: NO_ROOM, label: t('admin.seating.noRoom') }]
+                  : []),
+              ]}
               onChange={(next) =>
-                setFilters((prev) => ({
-                  ...prev,
-                  [key]: next === 'any' ? undefined : next === 'yes',
-                }))
+                setRoom(
+                  next === ANY_ROOM
+                    ? null
+                    : next === NO_ROOM
+                      ? ''
+                      : next.slice(1),
+                )
               }
             />
-          );
-        })}
-        filtersActive={ROSTER_FILTERS.some((key) => filters[key] != null)}
-        onClearFilters={() => setFilters({})}
+          ),
+          ...ROSTER_FILTERS.map((key) => {
+            const Icon = ROSTER_FILTER_ICONS[key];
+            return (
+              <FilterDropdown
+                key={key}
+                icon={<Icon className="h-4 w-4" />}
+                value={filterValue(filters[key])}
+                options={(['any', 'yes', 'no'] as const).map((value) => ({
+                  value,
+                  label: t(`admin.participants.filter.${key}.${value}`),
+                }))}
+                onChange={(next) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    [key]: next === 'any' ? undefined : next === 'yes',
+                  }))
+                }
+              />
+            );
+          }),
+        ]}
+        filtersActive={
+          room !== null || ROSTER_FILTERS.some((key) => filters[key] != null)
+        }
+        onClearFilters={() => {
+          setFilters({});
+          setRoom(null);
+        }}
         defaultPerPage={20}
         defaultSortBy="registered_at"
         defaultSortOrder="asc"
@@ -715,7 +776,7 @@ function CellEditor({
   );
 }
 
-/** Where a participant sits: a room and a seat, edited in a popover. */
+/** Where a participant sits: a room, a seat and a machine, edited in a popover. */
 function SeatCell({
   contestId,
   participant,
@@ -731,12 +792,14 @@ function SeatCell({
   const [editing, setEditing] = useState(false);
   const [room, setRoom] = useState(participant.room ?? '');
   const [seat, setSeat] = useState(participant.seat ?? '');
+  const [machine, setMachine] = useState(participant.machine ?? '');
   const [saving, setSaving] = useState(false);
 
   const openChange = (next: boolean) => {
     if (next) {
       setRoom(participant.room ?? '');
       setSeat(participant.seat ?? '');
+      setMachine(participant.machine ?? '');
     }
     setEditing(next);
   };
@@ -747,7 +810,7 @@ function SeatCell({
       '/contests/{id}/participants/{user_id}/seat',
       {
         params: { path: { id: contestId, user_id: participant.user_id } },
-        body: { room, seat },
+        body: { room, seat, machine },
       },
     );
     setSaving(false);
@@ -800,6 +863,20 @@ function SeatCell({
             onChange={(e) => setSeat(e.target.value)}
             maxLength={64}
             className="h-8"
+          />
+        </div>
+        <div className="col-span-2 space-y-1.5">
+          <Label htmlFor={`${formId}-machine`} className="text-xs">
+            {t('admin.participants.machine')}
+          </Label>
+          <Input
+            id={`${formId}-machine`}
+            value={machine}
+            onChange={(e) => setMachine(e.target.value)}
+            maxLength={SEAT_FIELD_MAX_CHARS}
+            spellCheck={false}
+            autoCapitalize="off"
+            className="h-8 font-mono text-xs"
           />
         </div>
       </div>
