@@ -49,7 +49,7 @@ time.
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Enable printing**        | The master switch. Off by default.                                                                                                                |
 | **Require approval**       | When on, every request waits as _Awaiting approval_ until a volunteer approves it. Leave it off to send prints straight to the printers.           |
-| **Max pages per job**      | A request whose estimated length is over this limit is rejected the moment a contestant submits it, with a clear message. This guards against an accidental 900-page print. |
+| **Max pages per job**      | A request whose estimated length is over this limit is rejected the moment a contestant submits it, with a clear message. 50 by default: it only guards against an accidental 900-page print. |
 | **Header banner**          | Optional text printed at the top of every page, usually the contest name.                                                                          |
 | **Print stations**         | One entry per print station, a name and a token. See [Print stations](#print-stations) below.                                                       |
 
@@ -205,8 +205,8 @@ submission results. Printing code they paste or upload, from the print option
 near the code editor, is off until you turn on **Allow printing pasted code**
 (`allow_arbitrary`) for the contest, and only the contest's participants can
 use it. Every print a contestant sends in the contest counts toward **Max
-jobs per contestant** (`max_jobs_per_user`, 20 by default, 0 for no limit);
-staff prints do not count. After requesting a print they see its status, queued, printing,
+jobs per contestant** (`max_jobs_per_user`, 100 by default, 0 for no limit);
+staff prints do not count, and a job that fails or that staff cancel is given back. After requesting a print they see its status, queued, printing,
 or printed, so they know whether to walk to the print desk. If approval is
 required, their request shows as awaiting approval until a volunteer releases it.
 

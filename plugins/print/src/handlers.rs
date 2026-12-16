@@ -152,6 +152,12 @@ fn move_job(
     contest_filter: Option<i32>,
 ) -> Result<PluginHttpResponse, ApiError> {
     if jobs::apply(host, id, &change, contest_filter)? {
+        // A print that failed or that staff withdrew does not use up one of
+        // the contestant's: the limit is there for runaway printing, not to
+        // charge a team for a jammed printer.
+        if matches!(change.edge().1, JobStatus::Failed | JobStatus::Canceled) {
+            jobs::refund_job_quota(host, id)?;
+        }
         announce_job(host, id, contest_filter);
         return ok(serde_json::json!({ "ok": true }));
     }
@@ -269,6 +275,7 @@ pub fn handle_print_submission(
             source: f.content.clone(),
             pages_est: *pages,
             status,
+            quota_counted: counts_quota(req, &cfg),
         })
         .collect();
     queue_jobs(host, req, &cfg, contest_id, sub.user_id, &new_jobs)?;
@@ -385,10 +392,17 @@ pub fn handle_print_arbitrary(
             source: body.source,
             pages_est: pages,
             status,
+            quota_counted: counts_quota(req, &cfg),
         }],
     )?;
 
     created(serde_json::json!({ "ok": true, "jobs": 1, "pages": pages, "status": status.as_str() }))
+}
+
+/// Whether a print by the caller takes one of their prints: staff prints and
+/// contests without a limit take none.
+fn counts_quota(req: &PluginHttpRequest, cfg: &config::PrintConfig) -> bool {
+    cfg.max_jobs_per_user > 0 && !req.is_staff()
 }
 
 /// Queue `new_jobs`, all or none, for `user_id` in `contest_id`, taking them
@@ -401,7 +415,7 @@ fn queue_jobs(
     user_id: i32,
     new_jobs: &[NewJob],
 ) -> Result<(), ApiError> {
-    let counted = cfg.max_jobs_per_user > 0 && !req.is_staff();
+    let counted = counts_quota(req, cfg);
     let count = new_jobs.len() as i32;
     if counted && !jobs::claim_quota(host, contest_id, user_id, count, cfg.max_jobs_per_user)? {
         return Err(PluginHttpResponse::refuse(

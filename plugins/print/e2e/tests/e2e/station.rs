@@ -225,3 +225,93 @@ async fn four_stations_racing_for_two_hundred_jobs_print_each_exactly_once() {
         .await;
     assert_eq!(res.body["pagination"]["total"], JOBS as i64, "{}", res.text);
 }
+
+/// A print that fails at the printer, or that staff cancel, is given back to
+/// the contestant, once: the limit stops runaway printing and never charges a
+/// team for a jammed printer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_or_canceled_print_is_given_back_once() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let (admin, contest) = printing_contest(
+        &app,
+        "quota_admin",
+        json!({ "max_jobs_per_user": 2 }),
+        &["tok-q"],
+    )
+    .await;
+    let team = app
+        .create_user_with_role("quota_team", "password", "contestant")
+        .await;
+    app.register_for_contest(contest, &team).await;
+    let send = || async {
+        app.post_with_token(
+            &format!("{ROUTES}/contests/{contest}/jobs"),
+            &json!({ "filename": "a.cpp", "language": "cpp", "source": "int main() {}" }),
+            &team,
+        )
+        .await
+        .status
+    };
+    assert_eq!(send().await, 201);
+    assert_eq!(send().await, 201);
+    assert_eq!(send().await, 429, "the limit holds");
+
+    let res = app
+        .get_with_token(
+            &format!("{ROUTES}/admin/jobs?contest_id={contest}&sort_order=asc"),
+            &admin,
+        )
+        .await;
+    let ids: Vec<i64> = res.body["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|j| j["id"].as_i64().unwrap())
+        .collect();
+
+    // Staff cancel the first: one print comes back.
+    let res = app
+        .post_with_token(
+            &format!("{ROUTES}/admin/jobs/{}/cancel", ids[0]),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(send().await, 201);
+    assert_eq!(send().await, 429);
+
+    // The second fails at the printer, reported twice: one print comes back.
+    let id = ids[1];
+    let (status, body) = station(
+        &app,
+        "tok-q",
+        reqwest::Method::POST,
+        &format!("/stations/jobs/{id}/claim"),
+        Some(json!({ "printer": "main" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    for _ in 0..2 {
+        let (status, body) = station(
+            &app,
+            "tok-q",
+            reqwest::Method::POST,
+            &format!("/stations/jobs/{id}/status"),
+            Some(json!({ "status": "failed", "error": "jam" })),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+    }
+    // Canceling the failed job gives nothing more.
+    let res = app
+        .post_with_token(
+            &format!("{ROUTES}/admin/jobs/{id}/cancel"),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(send().await, 201);
+    assert_eq!(send().await, 429, "each job gave its print back once");
+}
