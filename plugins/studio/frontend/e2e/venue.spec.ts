@@ -5,7 +5,8 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { board, FEED, servePictures, SHOW, show } from './data';
+import { board, FEED, FEEDS, servePictures, SHOW, show } from './data';
+import { serveRelay } from './relay';
 
 // Venue screens: a screen with no key shows a code, picks up its own key
 // once it is paired and shows its name, then what its group shows; and the
@@ -20,6 +21,11 @@ const CODE = '7K3-M9Q';
 /** The studio's side of one screen. */
 class FakeScreen {
   paired = false;
+  /** What its group shows. */
+  shot: { scene: string; params: Record<string, unknown> } = {
+    scene: 'board',
+    params: {},
+  };
   /** Its key went out with an answer already. */
   given = false;
   asked = 0;
@@ -44,7 +50,7 @@ class FakeScreen {
       id: 4,
       name: 'Left projector',
       code: null,
-      showing: { kind: 'shot', shot: { scene: 'board', params: {} } },
+      showing: { kind: 'shot', shot: this.shot },
       key,
       identify_ms: key ? 10_000 : 0,
       contest_title: 'Finals',
@@ -52,12 +58,18 @@ class FakeScreen {
   }
 }
 
-async function openScreen(page: Page, screen: FakeScreen, locale = 'en') {
+async function openScreen(
+  page: Page,
+  screen: FakeScreen,
+  locale = 'en',
+  extra: MockRoute[] = [],
+) {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.addInitScript((lang) => {
     if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
   }, locale);
   const routes: MockRoute[] = [
+    ...extra,
     ['POST', at(HELLO), () => screen.hello()],
     ['GET', at(SHOW), () => show('board')],
     ['GET', at(`${FEED}/board`), () => board(false)],
@@ -76,6 +88,45 @@ async function openScreen(page: Page, screen: FakeScreen, locale = 'en') {
 }
 
 test.describe('venue screen', () => {
+  for (const whileHeld of [false, true]) {
+    test(`while the contest runs, a team focus and a split play webcams in the hall, never a screen${whileHeld ? ', even with screens let on air while results are hidden' : ''}`, async ({
+      page,
+    }) => {
+      const relay = 'http://relay.test:8889';
+      const rows = board(true).rows;
+      const screen = new FakeScreen();
+      screen.paired = true;
+      screen.shot = {
+        scene: 'team',
+        params: { team: rows[0]!.user_id, view: 'screen' },
+      };
+      const offers = await serveRelay(page, relay, KEY, 0);
+      await openScreen(page, screen, 'en', [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        [
+          'GET',
+          at(FEEDS),
+          () => ({
+            relay_url: relay,
+            tokens_enforced: true,
+            screens_while_held: whileHeld,
+          }),
+        ],
+      ]);
+      await expect(page.locator('.bc-screen .focusbar')).toBeVisible();
+      await expect.poll(() => offers.length).toBeGreaterThan(0);
+      screen.shot = {
+        scene: 'split',
+        params: { teams: rows.slice(4, 8).map((r) => r.user_id) },
+      };
+      screen.given = false;
+      await page.reload();
+      await expect(page.locator('.bc-screen .split .feed')).toHaveCount(4);
+      await expect.poll(() => new Set(offers.map((o) => o.path)).size).toBe(5);
+      expect(offers.every((o) => o.path.endsWith('/cam/whep'))).toBe(true);
+    });
+  }
+
   test('shows a code, then its name and its group’s item once paired', async ({
     page,
   }) => {

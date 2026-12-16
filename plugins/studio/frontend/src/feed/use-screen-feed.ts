@@ -486,19 +486,41 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
 }
 
 /**
- * Whether team screens may go on air now (`screensAllowed`), from the
- * page's live board read, never a board a held show keeps: at server time
- * `nowMs` and `performance.now()` `perfNow`. Staff letting screens on air
- * while results are hidden (`screens_while_held`) allows them throughout.
+ * Where a team's screen would be drawn: on the `stream` (the program
+ * overlay, the console's panes and auto-cut), or in the `hall` (a venue
+ * screen in contestants' sight).
+ */
+export type ScreenSurface = 'stream' | 'hall';
+
+/**
+ * Whether team screens may be drawn on `surface` now: the one gate every
+ * surface that can draw a team's screen asks. At server time `nowMs` and
+ * `performance.now()` `perfNow`.
+ *
+ * On the stream: only while the page's live board read, never a board a
+ * held show keeps, says results are not held (`screensAllowed`), so a board
+ * that is missing, stale or failed to load counts as held. Staff letting
+ * screens on air while results are hidden (`screens_while_held`) allows
+ * them throughout.
+ *
+ * In the hall: only once the contest has ended and staff let screens on
+ * air; the server issues a venue screen's key no more than webcams before.
  */
 export function screensOnAir(
   feed: ScreenFeed,
   nowMs: number,
   perfNow: number,
+  surface: ScreenSurface,
 ): boolean {
-  if (feed.feeds.data?.screens_while_held) return true;
-  const board = feed.board.data;
   const contest = feed.contest.data;
+  const whileHeld = feed.feeds.data?.screens_while_held ?? false;
+  if (surface === 'hall') {
+    return (
+      whileHeld && !!contest && contestClock(contest, nowMs).state === 'ended'
+    );
+  }
+  if (whileHeld) return true;
+  const board = feed.board.data;
   if (!board || !contest || feed.board.okAt === null) return false;
   const current =
     notUpdatingFor([feed.board], feed.live === 'live', perfNow, perfNow) ===

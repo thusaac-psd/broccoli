@@ -867,6 +867,7 @@
 'studio.console.wall.live' = '{live} of {total} playing live'
 'studio.console.wall.easing' = 'Playing {tiles} at most to keep the console smooth'
 'studio.console.wall.held' = 'Results are hidden: screens are visible to you here, not allowed on air'
+'studio.console.wall.unread' = 'No current board read: screens are visible to you here, not allowed on air'
 'studio.console.wall.noRelay' = 'No relay is set, so there are no team feeds. Set one up on the setup page.'
 'studio.console.wall.none' = 'No team matches.'
 'studio.console.wall.noneAround' = 'Put a team in preview to see the teams around it.'

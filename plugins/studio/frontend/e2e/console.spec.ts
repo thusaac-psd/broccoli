@@ -1052,6 +1052,39 @@ test.describe('director console', () => {
     await expect.poll(() => state.preview.params.view).toBe('both');
   });
 
+  test('while results are held, the preview and program panes play webcams for a focus and a split that ask for screens', async ({
+    page,
+  }) => {
+    const relay = 'http://relay.test:8889';
+    const rows = board(true).rows;
+    const state = new FakeShow();
+    state.preview = {
+      scene: 'team',
+      params: { team: rows[0]!.user_id, view: 'screen' },
+    };
+    state.program = {
+      scene: 'split',
+      params: { teams: rows.slice(4, 8).map((r) => r.user_id), view: 'screen' },
+    };
+    let offers: { path: string }[] = [];
+    await open(page, {
+      state,
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
+      ],
+      before: async (p) => {
+        offers = await serveRelay(p, relay, KEY, 0);
+      },
+    });
+    await expect(pane(page, 'program').locator('.split .feed')).toHaveCount(4);
+    // The wall's small copies are for staff here, never on air.
+    const onAir = () =>
+      offers.map((o) => o.path).filter((path) => !path.includes('-thumb/'));
+    await expect.poll(() => new Set(onAir()).size).toBe(5);
+    expect(onAir().every((path) => path.endsWith('/cam/whep'))).toBe(true);
+  });
+
   test('without a relay, the team focus offers no big picture', async ({
     page,
   }) => {
@@ -1206,6 +1239,7 @@ test.describe('auto-cut', () => {
         console,
         shot: { scene: 'first-solve', params: { problem: 'C' } },
         why: { kind: 'first-solve', name: '今天也要AC', problem: 'C' },
+        screens: true,
       });
     expect(state.preview).toEqual({ scene: 'board', params: {} });
     const banner = page.getByTestId('auto-banner');
@@ -1222,6 +1256,21 @@ test.describe('auto-cut', () => {
     );
     await banner.getByTestId('auto-undo').click();
     await expect.poll(() => state.program.scene).toBe('board');
+  });
+
+  test('while results are held, its cuts say screens may not go on air', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        ['GET', at(`${FEED}/runs`), firstSolveOfC],
+      ],
+    });
+    await page.getByTestId('auto-cut').click();
+    await expect
+      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
+      .toMatchObject({ screens: false });
   });
 
   test('Esc turns it off, but never from a text field', async ({ page }) => {
