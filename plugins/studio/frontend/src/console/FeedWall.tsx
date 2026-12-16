@@ -78,6 +78,7 @@ export const FeedWall = memo(function FeedWall({
   suggested,
   reasons,
   heldBack,
+  screens,
   screensWhileHeld,
   onTeam,
   onTake,
@@ -98,8 +99,10 @@ export const FeedWall = memo(function FeedWall({
   suggested: readonly number[];
   /** Why each suggested team is worth a cut, in a line. */
   reasons: ReadonlyMap<number, string>;
-  /** The board holds results back: screens may not go on air. */
+  /** The board holds results back. */
   heldBack: boolean;
+  /** Team screens may go on air (`screensOnAir`). */
+  screens: boolean;
   /** Staff let screens on air while results are hidden. */
   screensWhileHeld: boolean;
   onTeam: (row: BoardRow) => void;
@@ -277,12 +280,14 @@ export const FeedWall = memo(function FeedWall({
           >
             {t('studio.console.status.screensWhileHeld')}
           </span>
-        ) : heldBack && view !== 'cam' ? (
+        ) : !screens && view !== 'cam' ? (
           <span
             className="text-amber-700 dark:text-amber-400"
             data-testid="wall-held"
           >
-            {t('studio.console.wall.held')}
+            {heldBack
+              ? t('studio.console.wall.held')
+              : t('studio.console.wall.unread')}
           </span>
         ) : null}
         <div

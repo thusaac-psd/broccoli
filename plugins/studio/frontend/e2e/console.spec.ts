@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import {
   ErrorReply,
   expect,
@@ -1116,6 +1118,39 @@ test.describe('director console', () => {
     await expect.poll(() => state.preview.params.view).toBe('both');
   });
 
+  test('while results are held, the preview and program panes play webcams for a focus and a split that ask for screens', async ({
+    page,
+  }) => {
+    const relay = 'http://relay.test:8889';
+    const rows = board(true).rows;
+    const state = new FakeShow();
+    state.preview = {
+      scene: 'team',
+      params: { team: rows[0]!.user_id, view: 'screen' },
+    };
+    state.program = {
+      scene: 'split',
+      params: { teams: rows.slice(4, 8).map((r) => r.user_id), view: 'screen' },
+    };
+    let offers: { path: string }[] = [];
+    await open(page, {
+      state,
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
+      ],
+      before: async (p) => {
+        offers = await serveRelay(p, relay, KEY);
+      },
+    });
+    await expect(pane(page, 'program').locator('.split .feed')).toHaveCount(4);
+    // The wall's small copies are for staff here, never on air.
+    const onAir = () =>
+      offers.map((o) => o.path).filter((path) => !path.includes('-thumb/'));
+    await expect.poll(() => new Set(onAir()).size).toBe(5);
+    expect(onAir().every((path) => path.endsWith('/cam/whep'))).toBe(true);
+  });
+
   test('without a relay, the team focus offers no big picture', async ({
     page,
   }) => {
@@ -1245,6 +1280,55 @@ test.describe('danmaku', () => {
   });
 });
 
+test('the log downloads as one CSV of moves and openings of recordings, oldest first', async ({
+  page,
+}) => {
+  await open(page, {
+    routes: [
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log\/export$/,
+        () => ({
+          moves: [
+            {
+              action: 'take',
+              shot: { scene: 'board', params: {} },
+              held: false,
+              at: '2026-06-01T09:00:00.000Z',
+              by: 'admin',
+              note: null,
+            },
+          ],
+          playbacks: [
+            {
+              user_id: 1001,
+              username: 'team1',
+              display_name: '=炸鸡块, 不加辣',
+              viewer: 'dana',
+              at: '2026-06-01T09:02:00.000Z',
+            },
+          ],
+          truncated: false,
+        }),
+      ],
+    ],
+  });
+  await page.getByRole('tab', { name: 'Log' }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByTestId('log-export').click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('studio-log-contest-1.csv');
+  const text = readFileSync(await download.path(), 'utf8');
+  expect(text.charCodeAt(0)).toBe(0xfeff);
+  expect(text.slice(1).trimEnd().split('\r\n')).toEqual([
+    'Time (UTC),Kind,Action,What,Team,By',
+    '2026-06-01T09:00:00.000Z,Show,Take,Board,,admin',
+    `2026-06-01T09:02:00.000Z,Recordings,Opened recordings,,"'=炸鸡块, 不加辣",dana`,
+  ]);
+  await expect(page.getByTestId('log-export-said')).toHaveCount(0);
+});
+
 test.describe('auto-cut', () => {
   test.skip(
     ({ viewport }) => (viewport?.width ?? 0) < 1000,
@@ -1270,6 +1354,7 @@ test.describe('auto-cut', () => {
         console,
         shot: { scene: 'first-solve', params: { problem: 'C' } },
         why: { kind: 'first-solve', name: '今天也要AC', problem: 'C' },
+        screens: true,
       });
     expect(state.preview).toEqual({ scene: 'board', params: {} });
     const banner = page.getByTestId('auto-banner');
@@ -1286,6 +1371,21 @@ test.describe('auto-cut', () => {
     );
     await banner.getByTestId('auto-undo').click();
     await expect.poll(() => state.program.scene).toBe('board');
+  });
+
+  test('while results are held, its cuts say screens may not go on air', async ({
+    page,
+  }) => {
+    const { state } = await open(page, {
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        ['GET', at(`${FEED}/runs`), firstSolveOfC],
+      ],
+    });
+    await page.getByTestId('auto-cut').click();
+    await expect
+      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
+      .toMatchObject({ screens: false });
   });
 
   test('Esc turns it off, but never from a text field', async ({ page }) => {

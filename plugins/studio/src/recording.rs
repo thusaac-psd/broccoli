@@ -403,6 +403,34 @@ pub fn playbacks(host: &Host, contest_id: i32) -> Result<Vec<Playback>, SdkError
     )
 }
 
+/// One playback, as the log export writes it: its time as UTC text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportedPlayback {
+    pub user_id: i32,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub viewer: String,
+    /// UTC, to the millisecond.
+    pub at: String,
+}
+
+/// Up to `limit` of contest `contest_id`'s playbacks, oldest first.
+pub fn export_playbacks(
+    host: &Host,
+    contest_id: i32,
+    limit: i64,
+) -> Result<Vec<ExportedPlayback>, SdkError> {
+    host.db.query_with_args(
+        &format!(
+            "SELECT l.user_id, u.username, u.display_name, l.viewer, {} AS at \
+             FROM studio_playback_log l LEFT JOIN \"user\" u ON u.id = l.user_id \
+             WHERE l.contest_id = $1 ORDER BY l.issued_at, l.id LIMIT $2",
+            crate::store::utc_text("l.issued_at")
+        ),
+        &[Value::from(contest_id), Value::from(limit)],
+    )
+}
+
 /// What each mode takes over the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Estimates {
