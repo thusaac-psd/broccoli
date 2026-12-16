@@ -14,6 +14,8 @@ broccoli_server_sdk::refusal_codes! {
         RunsHidden = "RUNS_HIDDEN",
         /// The run feed's team parameter is not a user id.
         BadTeam = "BAD_TEAM",
+        /// The run feed's page cursor is not a run id.
+        BadCursor = "BAD_CURSOR",
         /// The team or the problem a cell names is not on the board.
         NotOnBoard = "NOT_ON_BOARD",
         /// A ceremony write that is not one, or names no beat of its steps.

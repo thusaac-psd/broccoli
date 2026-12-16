@@ -212,6 +212,14 @@ async fn nothing_on_air_shows_a_score_the_board_hides() {
             assert!(run.get("accepted").is_none(), "{level}: {}", res.text);
         }
         assert_eq!(feed(&res.body), shown, "{level}: {}", res.text);
+        // A page holds every score back as the feed does.
+        let page = read_on_air(&app, &key, &format!("{IOI}/{contest}/runs?after=0")).await;
+        assert_eq!(page.status, 200, "{level}: {}", page.text);
+        assert_eq!(page.body["held_back"], true, "{level}: {}", page.text);
+        for run in page.body["runs"].as_array().unwrap() {
+            assert_eq!(run["status"], "pending", "{level}: {}", page.text);
+            assert!(run.get("score").is_none(), "{level}: {}", page.text);
+        }
         let res = app
             .get_with_token(&format!("{IOI}/{contest}/runs"), &admin)
             .await;
@@ -249,6 +257,21 @@ async fn nothing_on_air_shows_a_score_the_board_hides() {
     let res = read_on_air(&app, &key, &format!("{IOI}/{open}/runs?user_id=0")).await;
     assert_eq!(res.status, 400, "{}", res.text);
     assert_eq!(res.body["code"], "ioi.BAD_TEAM", "{}", res.text);
+    // The feed paged by run id, lowest first, each run with the score it
+    // shows on the latest-first feed; a page after one run holds the rest.
+    let latest = read_on_air(&app, &key, &format!("{IOI}/{open}/runs")).await;
+    let mut runs = latest.body["runs"].as_array().unwrap().clone();
+    runs.sort_by_key(|run| run["id"].as_i64().unwrap());
+    let page = read_on_air(&app, &key, &format!("{IOI}/{open}/runs?after=0")).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.body["runs"], json!(runs), "{}", page.text);
+    assert!(page.body.get("more").is_none(), "{}", page.text);
+    let first = runs[0]["id"].as_i64().unwrap();
+    let rest = read_on_air(&app, &key, &format!("{IOI}/{open}/runs?after={first}")).await;
+    assert_eq!(rest.body["runs"], json!(runs[1..]), "{}", rest.text);
+    let res = read_on_air(&app, &key, &format!("{IOI}/{open}/runs?after=x")).await;
+    assert_eq!(res.status, 400, "{}", res.text);
+    assert_eq!(res.body["code"], "ioi.BAD_CURSOR", "{}", res.text);
     let board = app
         .get_with_token(&format!("{IOI}/{open}/scoreboard"), &ana)
         .await;

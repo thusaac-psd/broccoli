@@ -25,6 +25,8 @@ broccoli_server_sdk::refusal_codes! {
         RunsHidden = "RUNS_HIDDEN",
         /// The run feed's team parameter is not a user id.
         BadTeam = "BAD_TEAM",
+        /// The run feed's page cursor is not a run id.
+        BadCursor = "BAD_CURSOR",
     }
 }
 

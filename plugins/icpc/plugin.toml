@@ -86,6 +86,8 @@ shared = { max_age_ms = 2000 }
 # first, each as the board shows it. On a frozen board a run made in the
 # freeze stays pending until the reveal. Open to whoever may open a cell's
 # tries; every viewer of one class shares one answer, as the board's.
+# `after` pages it by run id, lowest first, for a reader that needs every
+# run; a page shows each run as the feed does.
 [[server.routes]]
 method = "GET"
 path = "/api/plugins/icpc/contests/{contest_id}/runs"
@@ -93,7 +95,7 @@ contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_runs"
 access = "spectator"
-shared = { max_age_ms = 2000, query = ["user_id"] }
+shared = { max_age_ms = 2000, query = ["user_id", "after"] }
 
 [[server.routes]]
 method = "GET"

@@ -581,7 +581,11 @@ pub fn run_feed(
             }
         })
         .collect();
-    RunFeed { held_back, runs }
+    RunFeed {
+        held_back,
+        runs,
+        more: false,
+    }
 }
 
 fn is_compile_error(row: &StandingsSubmission) -> bool {

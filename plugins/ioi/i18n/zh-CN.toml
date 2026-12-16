@@ -266,6 +266,7 @@
 'ioi.apiError.SIGN_IN_TO_SEE_SCORES' = '请登录后查看该提交的得分。'
 'ioi.apiError.RUNS_HIDDEN' = '提交动态仅在完整排行榜公开时显示。'
 'ioi.apiError.BAD_TEAM' = '提交动态的选手须用用户 ID 指定。'
+'ioi.apiError.BAD_CURSOR' = '提交动态的分页游标须为 0 或以上的提交 ID。'
 'ioi.apiError.INVALID_PATH_PARAMETER' = '此链接无效。'
 'ioi.apiError.SIGN_IN_REQUIRED' = '请先登录。'
 

@@ -38,7 +38,7 @@ the JSON body of a `GET` route.
 `held_back` is `true` while the board is holding results back from this viewer
 right now: a frozen board with runs made in the freeze, or a feedback level
 that shows the viewer no problem's score. `runs` holds the latest runs, latest
-first.
+first, or one page of them ([pages](#pages)).
 
 Each run has these fields. A field the plugin does not know, or the viewer may
 not see, is left out of the JSON, never sent as `null`.
@@ -85,6 +85,7 @@ let feed = RunFeed {
         first_solve: true,
         disqualified: false,
     }],
+    more: false,
 };
 Ok(PluginHttpResponse {
     status: 200,
@@ -104,7 +105,7 @@ contest = "{contest_id}"
 contest_type = "icpc"
 handler = "api_runs"
 access = "spectator"
-shared = { max_age_ms = 2000 }
+shared = { max_age_ms = 2000, query = ["user_id", "after"] }
 ```
 
 Show each run exactly as your board shows it to the same viewer, and refuse
@@ -114,6 +115,25 @@ as well as `after_judging` ([live updates](./live-updates.md)), so an overlay
 shows a new run, pending, as it arrives. Keep the feed's cost bounded by its
 length rather than the contest's size: read the latest runs first, then only
 what those runs need. A broadcast key may read it four times a second.
+
+## Pages
+
+A reader that needs every run, such as an export, pages the feed with
+`?after=<run id>`: the runs whose ids are above it, lowest id first, at most
+`PAGE_RUNS` (500) of them. It starts at `after=0` and asks again after the last
+id it got while the page says `"more": true`. Each run on a page shows exactly
+as it does on the latest-first feed, so a page never shows a viewer a result
+the feed holds back.
+
+Read the cursor with `run_feed::after_of(&req.query)`, refusing a value it
+rejects with `400`. Build the feed over every run past the cursor, at least one
+more than a page, then cut the page with `RunFeed::page_after(after)`, which
+sorts, bounds and sets `more`. Declare `after` in the shared read's `query`, or
+the host drops it before your handler sees it:
+
+```toml
+shared = { max_age_ms = 2000, query = ["user_id", "after"] }
+```
 
 Overlays read a contest's run feed at
 `/api/v1/p/T/api/plugins/T/contests/{contest_id}/runs`, where `T` is the
@@ -134,6 +154,8 @@ carries `score`, the problem's score on the board once the run counted, never
 the run's own, and `accepted` when that score is the problem's full score. No
 run carries `verdict` or `first_solve`. At a feedback level that shows no
 problem's score, every run is pending and `held_back` is `true`.
+
+Both page with `after`.
 
 The IOI feed opens to whoever reads the full IOI scoreboard. With
 `scoreboard_visibility = admins_only` that is only staff until the contest

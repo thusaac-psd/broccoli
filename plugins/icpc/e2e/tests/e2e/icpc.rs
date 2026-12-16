@@ -3245,6 +3245,48 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     assert_eq!(bad.status, 400, "{}", bad.text);
     assert_eq!(bad.body["code"], "icpc.BAD_TEAM", "{}", bad.text);
 
+    // The feed paged by run id, lowest first: each run shows on a page as
+    // it does on the latest-first feed, so a frozen run stays pending.
+    let latest = read_on_air(&app, &key, &format!("{base}/runs")).await;
+    let page = read_on_air(&app, &key, &format!("{base}/runs?after=0")).await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.body["held_back"], true, "{}", page.text);
+    assert!(page.body.get("more").is_none(), "{}", page.text);
+    let mut ids: Vec<i64> = latest.body["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["id"].as_i64().unwrap())
+        .collect();
+    ids.sort_unstable();
+    let paged: Vec<i64> = page.body["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(paged, ids, "{}", page.text);
+    for run in page.body["runs"].as_array().unwrap() {
+        let same = latest.body["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|other| other["id"] == run["id"])
+            .unwrap();
+        assert_eq!(run, same, "{}", page.text);
+    }
+    let rest = read_on_air(&app, &key, &format!("{base}/runs?after={}", ids[1])).await;
+    let rest_ids: Vec<i64> = rest.body["runs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(rest_ids, ids[2..], "{}", rest.text);
+    let bad = read_on_air(&app, &key, &format!("{base}/runs?after=-1")).await;
+    assert_eq!(bad.status, 400, "{}", bad.text);
+    assert_eq!(bad.body["code"], "icpc.BAD_CURSOR", "{}", bad.text);
+
     // Organizers read the same feed judged; a contestant reads none.
     let res = app.get_with_token(&format!("{base}/runs"), &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
@@ -3252,6 +3294,24 @@ async fn nothing_on_air_shows_a_result_from_the_freeze() {
     assert_eq!(res.body["runs"][1]["verdict"], "Accepted", "{}", res.text);
     assert!(res.body["runs"][1]["judged_at_ms"].is_i64(), "{}", res.text);
     assert!(res.body["runs"][0]["id"].is_number(), "{}", res.text);
+    let page = app
+        .get_with_token(&format!("{base}/runs?after=0"), &admin)
+        .await;
+    assert_eq!(page.status, 200, "{}", page.text);
+    assert_eq!(page.body["held_back"], false, "{}", page.text);
+    assert!(
+        page.body["runs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|run| run["status"] == "judged"),
+        "{}",
+        page.text
+    );
+    let res = app
+        .get_with_token(&format!("{base}/runs?after=0"), &ana)
+        .await;
+    assert_eq!(res.status, 403, "{}", res.text);
     let res = app.get_with_token(&format!("{base}/runs"), &ana).await;
     assert_eq!(res.status, 403, "{}", res.text);
     assert_eq!(res.body["code"], "icpc.RUNS_HIDDEN", "{}", res.text);
