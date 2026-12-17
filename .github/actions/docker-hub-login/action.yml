@@ -1,9 +1,12 @@
 name: Docker Hub login
 description: >
-  Signs in to Docker Hub, so the job's image pulls count against the
-  account's rate limit rather than the runner's shared anonymous one. Does
-  nothing when the credentials are empty, as they are for a pull request
-  from a fork, which is given no secrets.
+  Points the runner's Docker daemon at Google's Docker Hub mirror, which
+  serves the popular images without counting against any Docker Hub rate
+  limit and leaves the daemon to fall back to Docker Hub for the rest, then
+  signs in to Docker Hub, so those remaining pulls count against the
+  account's limit rather than the runner's shared anonymous one. The sign-in
+  does nothing when the credentials are empty, as they are for a pull
+  request from a fork, which is given no secrets.
 inputs:
   username:
     description: The Docker Hub account, from the DOCKERHUB_USERNAME secret.
@@ -14,6 +17,18 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Pull Docker Hub images through its mirror
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        set -euo pipefail
+        config=/etc/docker/daemon.json
+        current="$(sudo cat "$config" 2>/dev/null || echo '{}')"
+        jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' <<<"$current" \
+          | sudo tee "$config" >/dev/null
+        sudo systemctl restart docker
+        docker info --format '{{.RegistryConfig.Mirrors}}'
+
     - if: inputs.username != '' && inputs.token != ''
       uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
       with:
