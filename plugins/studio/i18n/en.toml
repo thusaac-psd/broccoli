@@ -807,7 +807,7 @@
 'studio.setup.machines.paused' = 'Every machine has stopped capturing. Turn it back on to resume within 10 s.'
 'studio.setup.machines.seats.open' = 'Assign from seat plan'
 'studio.setup.machines.seats.title' = 'Machines assigned from the seat plan'
-'studio.setup.machines.seats.hint' = 'Each machine whose hostname the contest’s seat plan names gets that team. Machines that enrol later get theirs as they enrol. Set machines on the contest’s Seating page.'
+'studio.setup.machines.seats.hint' = 'Each machine whose hostname the contest’s seat plan names gets that team. Machines that enrol later get theirs as they enrol. Set hostnames in the team sheet or a team’s seat, under Manage contestants.'
 'studio.setup.machines.seats.done' = 'Done'
 'studio.setup.machines.seats.failed' = 'Could not assign machines from the seat plan.'
 'studio.setup.machines.seats.assigned' = '{n, plural, =0 {No machine assigned} one {# machine assigned} other {# machines assigned}}'
