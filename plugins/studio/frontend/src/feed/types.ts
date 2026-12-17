@@ -318,11 +318,11 @@ export interface Capture {
   teams: CaptureTeam[];
 }
 
-/** What a seat map import did. */
+/** What assigning machines from the seat plan did. */
 export interface SeatsApplied {
   assigned: number;
+  /** Machines the seat plan names that have not enrolled. */
   unknown_hosts: string[];
-  unknown_teams: string[];
 }
 
 /** Which feeds the relay records. */

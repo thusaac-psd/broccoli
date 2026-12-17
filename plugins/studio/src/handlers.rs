@@ -839,31 +839,14 @@ pub fn handle_capture_confirm(
     json(&capture::read(host, contest_id)?)
 }
 
-#[derive(Deserialize)]
-struct SeatMap {
-    text: String,
-}
-
-/// The longest seat map taken, in bytes: a line per machine of a large
-/// final.
-const SEAT_MAP_MAX: usize = 200_000;
-
-/// Assigns machines their teams from a seat map, `hostname,username` a line.
+/// Assigns every enrolled machine the team the contest's seat plan seats
+/// at it (each team's `machine`).
 pub fn handle_capture_seats(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
-    let map: SeatMap = parse_body(req)?;
-    if map.text.len() > SEAT_MAP_MAX {
-        return Err(PluginHttpResponse::refuse(
-            413,
-            Refusal::InvalidRequestBody,
-            format!("A seat map is at most {SEAT_MAP_MAX} bytes"),
-        )
-        .into());
-    }
-    let applied = capture::apply_seats(host, contest_id, &map.text)?;
+    let applied = capture::apply_seats(host, contest_id)?;
     json(&serde_json::json!({
         "applied": applied,
         "capture": capture::read(host, contest_id)?,
