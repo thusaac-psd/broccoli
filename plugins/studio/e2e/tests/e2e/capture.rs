@@ -180,17 +180,27 @@ async fn an_enrolled_machine_publishes_only_its_assigned_teams_feeds() {
     assert_eq!(token(&beat(one.clone()).await), "");
     assert_eq!(check("publish", alpha_cam.clone(), one.clone()).await, 403);
 
-    // Staff assign machines from a seat map; unknown names are listed.
+    // The contest's seat plan names each team's machine; staff assign the
+    // enrolled machines from it, and plan machines that never enrolled are
+    // listed.
     let res = app
-        .post_with_token(
-            &studio(contest, "capture/seats"),
-            &json!({ "text": "hostname,username\nlab-01,cap_alpha\nlab-02,cap_beta\nlab-09,cap_alpha\nlab-02,nobody\n" }),
+        .put_with_token(
+            &format!("/api/v1/contests/{contest}/participants/seats"),
+            &json!({ "seats": [
+                { "username": "cap_alpha", "machine": "LAB-01" },
+                { "username": "cap_beta", "machine": "lab-02" },
+                { "username": "cap_gamma", "machine": "lab-09" },
+            ] }),
             &admin,
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/seats"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["applied"]["assigned"], 2, "{}", res.text);
     assert_eq!(res.body["applied"]["unknown_hosts"], json!(["lab-09"]));
-    assert_eq!(res.body["applied"]["unknown_teams"], json!(["nobody"]));
     let agents = res.body["capture"]["agents"].as_array().unwrap().clone();
     let agent = |hostname: &str| {
         agents.iter().find(|a| a["hostname"] == hostname).unwrap()["id"]
@@ -532,4 +542,63 @@ async fn failures(app: &E2eTestApp) -> i64 {
         .unwrap()
         .unwrap();
     row.try_get("", "n").unwrap()
+}
+
+#[tokio::test]
+async fn a_machine_the_seat_plan_names_gets_its_team_when_it_enrols() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("plan_admin", "pass1234", "admin")
+        .await;
+    let contest = app
+        .create_typed_contest(&admin, "Finals", "ioi", true, false)
+        .await;
+    for name in ["plan_alpha", "plan_beta"] {
+        let token = app.create_authenticated_user(name, "pass1234").await;
+        app.register_for_contest(contest, &token).await;
+    }
+    let res = app
+        .put_with_token(
+            &format!("/api/v1/contests/{contest}/participants/seats"),
+            &json!({ "seats": [
+                { "username": "plan_alpha", "machine": "lab-01" },
+                { "username": "plan_beta", "machine": "lab-02" },
+            ] }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "capture/code"), &json!({}), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let code = res.body["code"].as_str().unwrap().to_string();
+
+    // The plan names lab-01, so it starts with its team; lab-03 is not in
+    // the plan and waits for staff.
+    for hostname in ["LAB-01", "lab-03"] {
+        let res = app
+            .post_without_token(ENROL, &json!({ "code": code, "hostname": hostname }))
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+    }
+    let res = app
+        .get_with_token(&studio(contest, "capture"), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let agents = res.body["agents"].as_array().unwrap();
+    let team_of = |hostname: &str| {
+        agents
+            .iter()
+            .find(|a| {
+                a["hostname"]
+                    .as_str()
+                    .unwrap()
+                    .eq_ignore_ascii_case(hostname)
+            })
+            .unwrap()["username"]
+            .clone()
+    };
+    assert_eq!(team_of("lab-01"), "plan_alpha", "{}", res.text);
+    assert_eq!(team_of("lab-03"), Value::Null, "{}", res.text);
 }

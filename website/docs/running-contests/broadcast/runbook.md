@@ -39,8 +39,9 @@ not use, such as team feeds or danmaku.
      | sudo BROCCOLI_CAPTURE_CODE=<code> sh -s -- http://10.0.0.2:3000
    ```
 
-3. Choose **Import seat map** and paste one `hostname,username` line per
-   machine, so each machine captures its own team.
+3. Give each team its machine's hostname in the contest's seat plan, then
+   choose **Assign from seat plan**, so each machine captures its own team.
+   A machine that enrols after that gets its team as it enrols.
 4. Once every machine shows up in the list, choose **Revoke** on the code. A
    code left working during the contest lets anyone holding it enrol a machine.
 

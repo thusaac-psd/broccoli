@@ -184,12 +184,12 @@ export function useStudioApi(contestId: number) {
         send<Capture>('POST', `${base}/capture/agents/${machineId}/confirm`),
       forgetMachine: (machineId: number) =>
         send<Capture>('POST', `${base}/capture/agents/${machineId}/forget`),
-      /** Assigns machines from `hostname,username` lines. */
-      importSeats: (text: string) =>
+      /** Assigns enrolled machines the teams the seat plan names. */
+      assignFromSeatPlan: () =>
         send<{ applied: SeatsApplied; capture: Capture }>(
           'POST',
           `${base}/capture/seats`,
-          { text },
+          {},
         ),
       /** Bilibili danmaku: on or off, the agent, what arrived. */
       danmaku: () => api.get<Danmaku>(`${base}/danmaku`),

@@ -15,7 +15,6 @@ import {
   type RecordOption,
   RecordPicker,
   Switch,
-  Textarea,
   toast,
   useConfirmDialog,
 } from '@broccoli/web-sdk/ui';
@@ -47,15 +46,12 @@ import { useRelayStatus } from './TeamFeeds.tsx';
 /** How often the machine list is read: twice a beat. */
 const CAPTURE_POLL_MS = 5_000;
 
-/** The most characters a seat map holds, as the server takes it. */
-const SEATS_MAX_CHARS = 200_000;
-
 const captureKey = (contestId: number) =>
   ['studio', String(contestId), 'capture'] as const;
 
 /**
  * The contestant machines that capture their own team's screen and webcam:
- * the code they enrol with, the switch that stops them all, the seat map
+ * the code they enrol with, the switch that stops them all, the seat plan
  * that gives each its team, and every machine as it last beat.
  */
 export function TeamMachines({ contestId }: { contestId: number }) {
@@ -438,17 +434,18 @@ function WallCopies({
   );
 }
 
-function ImportSeats({ contestId }: { contestId: number }) {
+/**
+ * Gives each enrolled machine the team the contest's seat plan names for
+ * it. Machines enrolled after this pick their team up on their own.
+ */
+function AssignFromSeatPlan({ contestId }: { contestId: number }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
   const studio = useStudioApi(contestId);
   const setCapture = useSetCapture(contestId);
-  const id = useId();
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
   const [applied, setApplied] = useState<SeatsApplied | null>(null);
-  const importing = useMutation({
-    mutationFn: studio.importSeats,
+  const assigning = useMutation({
+    mutationFn: studio.assignFromSeatPlan,
     onSuccess: ({ applied, capture }) => {
       setCapture(capture);
       setApplied(applied);
@@ -456,13 +453,6 @@ function ImportSeats({ contestId }: { contestId: number }) {
     onError: (error) =>
       toast.error(errorMessage(error, t('studio.setup.machines.seats.failed'))),
   });
-  const close = (next: boolean) => {
-    setOpen(next);
-    if (!next) {
-      setApplied(null);
-      importing.reset();
-    }
-  };
   return (
     <>
       <Button
@@ -470,11 +460,17 @@ function ImportSeats({ contestId }: { contestId: number }) {
         variant="outline"
         size="sm"
         className="self-start"
-        onClick={() => setOpen(true)}
+        disabled={assigning.isPending}
+        onClick={() => assigning.mutate()}
       >
         {t('studio.setup.machines.seats.open')}
       </Button>
-      <Dialog open={open} onOpenChange={close}>
+      <Dialog
+        open={applied !== null}
+        onOpenChange={(next) => {
+          if (!next) setApplied(null);
+        }}
+      >
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t('studio.setup.machines.seats.title')}</DialogTitle>
@@ -482,59 +478,11 @@ function ImportSeats({ contestId }: { contestId: number }) {
               {t('studio.setup.machines.seats.hint')}
             </DialogDescription>
           </DialogHeader>
-          {applied ? (
-            <SeatsResult applied={applied} />
-          ) : (
-            <form
-              id={`${id}-form`}
-              className="flex flex-col gap-1"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (text.trim()) importing.mutate(text);
-              }}
-            >
-              <Label htmlFor={id}>
-                {t('studio.setup.machines.seats.label')}
-              </Label>
-              <Textarea
-                id={id}
-                className="h-56 font-mono text-xs"
-                value={text}
-                maxLength={SEATS_MAX_CHARS}
-                spellCheck={false}
-                placeholder={t('studio.setup.machines.seats.example')}
-                onChange={(event) => setText(event.target.value)}
-              />
-              <label className="self-start text-xs text-muted-foreground">
-                <span className="me-2">
-                  {t('studio.setup.machines.seats.file')}
-                </span>
-                <input
-                  type="file"
-                  accept=".csv,.tsv,.txt,text/csv,text/plain"
-                  className="text-xs"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) void file.text().then(setText);
-                  }}
-                />
-              </label>
-            </form>
-          )}
+          {applied ? <SeatsResult applied={applied} /> : null}
           <DialogFooter>
-            {applied ? (
-              <Button type="button" onClick={() => close(false)}>
-                {t('studio.setup.machines.seats.done')}
-              </Button>
-            ) : (
-              <Button
-                type="submit"
-                form={`${id}-form`}
-                disabled={!text.trim() || importing.isPending}
-              >
-                {t('studio.setup.machines.seats.apply')}
-              </Button>
-            )}
+            <Button type="button" onClick={() => setApplied(null)}>
+              {t('studio.setup.machines.seats.done')}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -557,19 +505,11 @@ function SeatsResult({ applied }: { applied: SeatsApplied }) {
           names={applied.unknown_hosts}
         />
       ) : null}
-      {applied.unknown_teams.length > 0 ? (
-        <Unknown
-          title={t('studio.setup.machines.seats.unknownTeams', {
-            n: applied.unknown_teams.length,
-          })}
-          names={applied.unknown_teams}
-        />
-      ) : null}
     </div>
   );
 }
 
-/** Names a seat map gave that matched nothing, to fix and import again. */
+/** Seat plan machines that have not enrolled yet. */
 function Unknown({ title, names }: { title: string; names: string[] }) {
   const format = useFormat();
   return (
@@ -646,7 +586,7 @@ function Machines({
               </Label>
             </div>
           ) : null}
-          <ImportSeats contestId={contestId} />
+          <AssignFromSeatPlan contestId={contestId} />
         </div>
       </div>
       {capture.agents.length > 0 ? (
