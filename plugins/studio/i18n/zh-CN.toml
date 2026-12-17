@@ -805,7 +805,7 @@
 'studio.setup.machines.paused' = '所有机器已停止采集。重新打开后 10 秒内恢复。'
 'studio.setup.machines.seats.open' = '按座位表分配'
 'studio.setup.machines.seats.title' = '已按座位表分配机器'
-'studio.setup.machines.seats.hint' = '座位表里写了主机名的机器会分到对应队伍；之后注册的机器会在注册时自动分到。机器名在比赛的座位页面设置。'
+'studio.setup.machines.seats.hint' = '座位表里写了主机名的机器会分到对应队伍；之后注册的机器会在注册时自动分到。主机名在“管理选手”中通过队伍表或单个座位设置。'
 'studio.setup.machines.seats.done' = '完成'
 'studio.setup.machines.seats.failed' = '按座位表分配机器失败。'
 'studio.setup.machines.seats.assigned' = '{n, plural, =0 {没有分配机器} other {已分配 # 台机器}}'
