@@ -933,7 +933,7 @@
 'studio.console.wall.sideBySide' = '并排'
 'studio.console.wall.filter' = '队伍'
 'studio.console.wall.filters.all' = '全部'
-'studio.console.wall.filters.top' = '前 12 名'
+'studio.console.wall.filters.top' = '前 {count} 名'
 'studio.console.wall.filters.around' = '附近'
 'studio.console.wall.filters.pending' = '评测中'
 'studio.console.wall.filters.suggested' = '推荐'

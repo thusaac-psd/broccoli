@@ -13,8 +13,9 @@ import {
 } from 'react';
 
 import { boardCell, type CellLook, scoreText } from '../cells.ts';
+import { BOARD_ROWS } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
-import { BOARD_ROWS, boardWindow } from '../scenes/Board.tsx';
+import { boardWindow } from '../scenes/Board.tsx';
 import { isScored } from '../standing.ts';
 import { scrollWithin } from './FeedWall.tsx';
 import { findTeams } from './model.ts';

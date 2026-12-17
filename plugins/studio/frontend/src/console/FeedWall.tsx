@@ -35,6 +35,7 @@ import {
   tileWhy,
   WALL_FILTERS,
   WALL_LIVE_MAX,
+  WALL_TOP,
   WALL_VIEWS,
   type WallFilter,
   wallTeams,
@@ -329,7 +330,9 @@ export const FeedWall = memo(function FeedWall({
           value={filter}
           options={WALL_FILTERS.map((value) => ({
             value,
-            label: t(`studio.console.wall.filters.${value}`),
+            label: t(`studio.console.wall.filters.${value}`, {
+              count: WALL_TOP,
+            }),
           }))}
           onChange={setFilter}
           testId="wall-filter"
