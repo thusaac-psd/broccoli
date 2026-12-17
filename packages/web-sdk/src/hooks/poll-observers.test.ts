@@ -54,3 +54,48 @@ test('a query two views poll at different paces is read while the page renders',
     mock.timers.reset();
   }
 });
+
+test('a pace that counts down to a deadline is read by the deadline while the page renders', async () => {
+  // A contest's start: the pace is the time left, so it changes on every
+  // render and TanStack restarts the timer each time; each restart still
+  // aims at the deadline, so the read comes by then.
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 0 });
+  try {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    const due = 30_000;
+    const readAt: number[] = [];
+    const options = () => ({
+      queryKey: ['contest'],
+      queryFn: () => {
+        readAt.push(Date.now());
+        return Promise.resolve({ started: Date.now() >= due });
+      },
+      refetchInterval: pollInterval<{ started: boolean }>(
+        (contest) => (contest?.started ? false : Math.max(due - Date.now(), 1)),
+        { random: () => 0.7 },
+      ),
+      refetchIntervalInBackground: true,
+    });
+    const view = new QueryObserver(client, options());
+    const stop = view.subscribe(() => {});
+    await Promise.resolve();
+    for (let second = 0; second < 40; second += 1) {
+      view.setOptions(options());
+      mock.timers.tick(1_000);
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    }
+    stop();
+    client.clear();
+    // The load, then reads that close in on the start, the last one at or
+    // after it, no later than one render past it.
+    const last = readAt[readAt.length - 1];
+    assert.ok(
+      last >= due && last <= due + 1_000,
+      `reads at ${readAt.join(', ')}`,
+    );
+  } finally {
+    mock.timers.reset();
+  }
+});

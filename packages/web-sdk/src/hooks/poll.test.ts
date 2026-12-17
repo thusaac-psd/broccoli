@@ -270,7 +270,10 @@ test('views that read one query at different paces each keep their wait', () => 
     assert.equal(slow(query), slowWait);
     assert.equal(fast(query), fastWait);
   }
-  assert.equal(draws, 2);
+  // One draw for the answer, taken at either pace.
+  assert.equal(draws, 1);
+  assert.equal(slowWait, 5_000);
+  assert.equal(fastWait, 2_000);
   // Failing, each keeps its own backoff the same way.
   query.state.error = serverError;
   query.state.errorUpdateCount = 1;
@@ -280,4 +283,27 @@ test('views that read one query at different paces each keep their wait', () => 
     assert.equal(slow(query), slowRetry);
     assert.equal(fast(query), fastRetry);
   }
+});
+
+test('a pace that moves with time draws once per answer, however many it asks at', () => {
+  // A countdown asks at the time left on every render: each pace gets the
+  // same share of spread, and nothing is kept per pace.
+  let draws = 0;
+  let asked = 0;
+  const countdown = pollInterval<Data>(
+    (data) => (data?.done ? false : 1_000_000 - asked * 1_000),
+    { random: () => (draws++, 0.5), spread: 0.1 },
+  );
+
+  const query = polled({ data: { done: false }, dataUpdateCount: 1 });
+  for (; asked < 1_000; asked += 1) {
+    assert.equal(
+      countdown(query),
+      Math.round((1_000_000 - asked * 1_000) * 0.95),
+    );
+  }
+  assert.equal(draws, 1);
+  query.state.dataUpdateCount += 1;
+  countdown(query);
+  assert.equal(draws, 2);
 });
