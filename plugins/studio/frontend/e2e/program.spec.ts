@@ -1503,6 +1503,77 @@ test.describe('program overlay', () => {
       await page.screenshot({ path: info.outputPath(`motion-${locale}.png`) });
     });
 
+    test(`a countdown shows its time apart in units, or in a ring that empties to the start (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const template = TEMPLATES.find((t) => t.id === 'countdown')!;
+      const made = instantiate(template, words(locale))!;
+      let style: Record<string, unknown> = {
+        mode: 'to_start',
+        style: 'units',
+      };
+      let version = 2;
+      const slate = () => ({
+        ...made,
+        blocks: made.blocks.map((b) =>
+          b.id === 'clock' ? { ...b, props: { ...b.props, ...style } } : b,
+        ),
+      });
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'countdown', version, slate: slate() }),
+          ],
+        ],
+        PAGE,
+        new Set(),
+        {},
+        true,
+      );
+      // The contest started an hour before NOW; this is 1:23:45 before it.
+      const start = NOW - 60 * 60_000;
+      await page.clock.setFixedTime(start - (83 * 60 + 45) * 1000);
+      await page.clock.runFor(1_500);
+      const units = page.locator('.bc-slate-units > div');
+      await expect(units).toHaveCount(3);
+      await expect(units.locator('b')).toHaveText(['1', '23', '45']);
+      await expect(units.locator('span')).toHaveText(
+        locale === 'en' ? ['hours', 'minutes', 'seconds'] : ['时', '分', '秒'],
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-units-${locale}.png`),
+      });
+
+      // Six minutes before the start, a ring over the last fifteen is
+      // two fifths full.
+      style = { mode: 'to_start', style: 'ring', span: 15 };
+      version = 3;
+      await page.clock.setFixedTime(start - 6 * 60_000);
+      await page.clock.runFor(1_500);
+      const ring = page.locator('.bc-slate-ring svg');
+      await expect
+        .poll(async () => Number(await ring.getAttribute('data-share')))
+        .toBeCloseTo(0.4, 2);
+      await expect(ring.locator('text')).toHaveText('06:00');
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-ring-${locale}.png`),
+      });
+      // At the start the ring is empty.
+      await page.clock.setFixedTime(start);
+      await page.clock.runFor(500);
+      await expect(ring).toHaveAttribute('data-share', '0.000');
+      await expect(ring.locator('.left')).toHaveCount(0);
+    });
+
     for (const withScores of [false, true]) {
       test(`the leaders chart follows the board's first four${withScores ? ', by score in a scored contest' : ' up to the freeze'} (${locale})`, async ({
         page,
