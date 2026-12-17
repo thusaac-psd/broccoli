@@ -255,3 +255,29 @@ test('every poll spreads by default, and a stopped one stays stopped', () => {
     false,
   );
 });
+
+test('views that read one query at different paces each keep their wait', () => {
+  // The console's Auto and its feed wall read the relay's status at their own
+  // paces; asked in turn on every render, each must keep its answer.
+  let draws = 0;
+  const random = () => [0, 1, 0.5, 0.25][draws++ % 4];
+  const slow = pollInterval<Data>(5_000, { random, spread: 0.1 });
+  const fast = pollInterval<Data>(2_000, { random, spread: 0.1 });
+  const query = polled({ data: { done: false }, dataUpdateCount: 1 });
+  const slowWait = slow(query);
+  const fastWait = fast(query);
+  for (let render = 0; render < 5; render += 1) {
+    assert.equal(slow(query), slowWait);
+    assert.equal(fast(query), fastWait);
+  }
+  assert.equal(draws, 2);
+  // Failing, each keeps its own backoff the same way.
+  query.state.error = serverError;
+  query.state.errorUpdateCount = 1;
+  const slowRetry = slow(query);
+  const fastRetry = fast(query);
+  for (let render = 0; render < 5; render += 1) {
+    assert.equal(slow(query), slowRetry);
+    assert.equal(fast(query), fastRetry);
+  }
+});

@@ -75,17 +75,33 @@ function failuresInARow(query: PolledQuery<unknown>): number {
   return errorUpdateCount - seen.errorUpdateCount;
 }
 
-/** Per query: the wait drawn for its latest failure, at the pace it had. */
+/**
+ * Per query and pace: the wait drawn for its latest failure. Views that read
+ * one query at different paces each keep their own draw: one shared draw,
+ * drawn again whenever another view asks at its pace, would change every
+ * view's answer on every render, and TanStack would restart their timers
+ * before any fired.
+ */
 const drawnWait = new WeakMap<
   object,
-  { errorUpdateCount: number; pace: number; wait: number }
+  Map<number, { errorUpdateCount: number; wait: number }>
 >();
 
-/** Per query: the wait drawn for its latest success, at the pace it had. */
+/** Per query and pace: the wait drawn for its latest success. */
 const drawnPace = new WeakMap<
   object,
-  { dataUpdateCount: number; pace: number; wait: number }
+  Map<number, { dataUpdateCount: number; wait: number }>
 >();
+
+/** The draws of `query`, by pace. */
+function drawsOf<T>(table: WeakMap<object, Map<number, T>>, query: object) {
+  let draws = table.get(query);
+  if (!draws) {
+    draws = new Map();
+    table.set(query, draws);
+  }
+  return draws;
+}
 
 /**
  * The wait before the next poll at `pace` after `failures` failed polls in a
@@ -130,7 +146,7 @@ export function nextPollDelay(
  * - A failure asking again cannot change (no permission, gone) stops.
  * - The answer is a function of the query's state and the pace alone:
  *   TanStack asks for it on every render and restarts its timer whenever it
- *   changes.
+ *   changes. Views that read one query at different paces each keep theirs.
  */
 export function pollInterval<T>(
   every: number | ((data: T | undefined) => number | false),
@@ -148,22 +164,14 @@ export function pollInterval<T>(
       if (spread === 0) return Math.min(pace, MAX_TIMER_MS);
       // Drawn once per answer: TanStack asks on every render and restarts
       // its timer whenever the answer changes.
-      const drawn = drawnPace.get(query);
-      if (
-        drawn?.dataUpdateCount === state.dataUpdateCount &&
-        drawn.pace === pace
-      ) {
-        return drawn.wait;
-      }
+      const draws = drawsOf(drawnPace, query);
+      const drawn = draws.get(pace);
+      if (drawn?.dataUpdateCount === state.dataUpdateCount) return drawn.wait;
       const wait = Math.min(
         MAX_TIMER_MS,
         Math.round(pace * (1 - spread * random())),
       );
-      drawnPace.set(query, {
-        dataUpdateCount: state.dataUpdateCount,
-        pace,
-        wait,
-      });
+      draws.set(pace, { dataUpdateCount: state.dataUpdateCount, wait });
       return wait;
     }
     const kind = errorKind(state.error);
@@ -174,22 +182,14 @@ export function pollInterval<T>(
     if (base === false) return false;
     // TanStack asks again on every render and restarts the timer whenever
     // the answer changes, so one failure's jittered wait is drawn once.
-    const drawn = drawnWait.get(query);
-    if (
-      drawn?.errorUpdateCount === state.errorUpdateCount &&
-      drawn.pace === base
-    ) {
-      return drawn.wait;
-    }
+    const draws = drawsOf(drawnWait, query);
+    const drawn = draws.get(base);
+    if (drawn?.errorUpdateCount === state.errorUpdateCount) return drawn.wait;
     const wait = nextPollDelay(base, failures, {
       random,
       error: state.error,
     });
-    drawnWait.set(query, {
-      errorUpdateCount: state.errorUpdateCount,
-      pace: base,
-      wait,
-    });
+    draws.set(base, { errorUpdateCount: state.errorUpdateCount, wait });
     return wait;
   };
 }
