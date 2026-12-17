@@ -1,0 +1,51 @@
+{
+  "id": "standings",
+  "name": "standings",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "kit",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 96,
+        "y": 56,
+        "w": 1000,
+        "h": 48,
+        "props": {
+          "role": "body",
+          "align": "start",
+          "weight": "regular",
+          "colour": "muted"
+        }
+      },
+      {
+        "id": "headline",
+        "kind": "text",
+        "x": 96,
+        "y": 104,
+        "w": 1000,
+        "h": 96,
+        "props": {
+          "role": "title",
+          "align": "start",
+          "weight": "bold",
+          "colour": "paper",
+          "textKey": "standings"
+        }
+      },
+      {
+        "id": "tiles",
+        "kind": "tiles",
+        "x": 96,
+        "y": 56,
+        "w": 1728,
+        "h": 976,
+        "props": {}
+      }
+    ]
+  }
+}

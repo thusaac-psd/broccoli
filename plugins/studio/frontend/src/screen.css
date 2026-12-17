@@ -1520,6 +1520,196 @@
   background: var(--bc-slate-accent);
 }
 
+/* A tile scoreboard: flat tiles on the slate's ground, the medal ranks in
+   solid boxes, and a strip of one flat cell per problem. */
+.bc-screen .bc-tiles {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  --bc-tile: var(--bc-slate-row);
+  --bc-tile-cell: #342a55;
+  --bc-tile-first: #8ae6d8;
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-tiles {
+  --bc-tile-cell: #d3cbe8;
+  --bc-tile-first: #0b5d56;
+}
+.bc-screen .bc-tiles .state {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding-bottom: 24px;
+  box-sizing: border-box;
+  line-height: var(--bc-leading);
+}
+.bc-screen .bc-tiles .state b {
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-tiles .state span {
+  font-size: var(--bc-size-s);
+  color: var(--bc-paper-2);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-tiles .cols {
+  display: grid;
+  flex: 1;
+  column-gap: 16px;
+  align-content: start;
+}
+.bc-screen .bc-tiles .col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.bc-screen .bc-tiles .letters {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  margin-bottom: -4px;
+  padding: 0 20px 0 80px;
+  font-size: var(--bc-size-s);
+  font-weight: var(--bc-weight-strong);
+  line-height: 1;
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-tiles .letters span {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+}
+.bc-screen .bc-tiles .tile {
+  display: grid;
+  box-sizing: border-box;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  grid-template-rows: 1fr 20px;
+  column-gap: 16px;
+  padding: 4px 20px 12px 0;
+  border-radius: 4px;
+  background: var(--bc-tile);
+}
+.bc-screen .bc-tiles .rank {
+  grid-row: 1 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: -4px 0 -12px;
+  border-radius: 4px 0 0 4px;
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+  color: var(--bc-paper-2);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-tiles .tile[data-medal='1'] .rank {
+  background: var(--bc-gold);
+  color: #120b26;
+}
+.bc-screen .bc-tiles .tile[data-medal='2'] .rank {
+  background: var(--bc-silver);
+  color: #120b26;
+}
+.bc-screen .bc-tiles .tile[data-medal='3'] .rank {
+  background: var(--bc-bronze);
+  color: #120b26;
+}
+.bc-screen .bc-tiles .name {
+  align-self: center;
+  overflow: hidden;
+  font-size: 32px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bc-screen .bc-tiles .figure {
+  display: flex;
+  align-self: center;
+  align-items: baseline;
+  gap: 10px;
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-tiles .figure b {
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .bc-tiles .figure i {
+  font-size: var(--bc-size-s);
+  font-style: normal;
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-tiles .cells {
+  grid-column: 2 / 4;
+  display: flex;
+  gap: 4px;
+}
+.bc-screen .bc-tiles .cells i {
+  flex: 1;
+  min-width: 0;
+  border-radius: 2px;
+}
+.bc-screen .bc-tiles i[data-cell='untried'] {
+  background: var(--bc-tile-cell);
+}
+.bc-screen .bc-tiles i[data-cell='solved'] {
+  background: #25a893;
+}
+.bc-screen .bc-tiles i[data-cell='first'] {
+  background: var(--bc-tile-first);
+}
+.bc-screen .bc-tiles i[data-cell='partial'] {
+  background: #c98f2a;
+}
+.bc-screen .bc-tiles i[data-cell='rejected'] {
+  background: #d9544a;
+}
+.bc-screen .bc-tiles i[data-cell='pending'] {
+  background: #4f7fd1;
+}
+.bc-screen .bc-tiles .foot {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: var(--bc-4);
+  font-size: var(--bc-size-s);
+  line-height: 1;
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+}
+.bc-screen .bc-tiles .range {
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-tiles .pages {
+  display: flex;
+  flex: 1;
+  align-self: center;
+  gap: 8px;
+}
+.bc-screen .bc-tiles .pages i {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--bc-tile-cell);
+}
+.bc-screen .bc-tiles .pages i[data-on] {
+  background: var(--bc-slate-accent);
+}
+.bc-screen .bc-tiles .legend {
+  display: flex;
+  gap: var(--bc-3);
+}
+.bc-screen .bc-tiles .legend span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bc-screen .bc-tiles .legend i {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+}
+
 /* Test patterns. Bars fill their block; the safe areas are drawn on the
    frame, wherever the block sits. */
 .bc-screen .bc-pattern-bars {
