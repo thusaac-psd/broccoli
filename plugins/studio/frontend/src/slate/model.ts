@@ -54,8 +54,16 @@ export const RING_MINUTES = { min: 1, max: 240, start: 15 } as const;
 /** How long a tile scoreboard shows each page, in seconds. */
 export const TILE_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
-/** The test patterns: colour bars, the safe areas, and the audio check. */
-export const PATTERNS = ['bars', 'safe', 'tone'] as const;
+/** The test patterns: colour bars, the safe areas, the audio check, the
+    alignment grid, the clock sync and the motion check. */
+export const PATTERNS = [
+  'bars',
+  'safe',
+  'tone',
+  'grid',
+  'sync',
+  'motion',
+] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
 /** The charts: solves over contest time, each problem's teams, and the

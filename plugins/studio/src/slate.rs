@@ -235,6 +235,9 @@ enum Pattern {
     Bars,
     Safe,
     Tone,
+    Grid,
+    Sync,
+    Motion,
 }
 
 /// A chart of the contest so far, drawn from the public board.

@@ -1549,6 +1549,124 @@ test.describe('program overlay', () => {
   }
 
   for (const locale of ['en', 'zh-CN']) {
+    test(`the alignment grid, clock sync and motion check draw from the frame and the server clock (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      let pattern = 'grid';
+      let version = 2;
+      const slate = () => ({
+        theme: 'default',
+        background: { source: 'theme', fit: 'cover' },
+        blocks: [
+          pattern === 'grid'
+            ? {
+                id: 'p',
+                kind: 'pattern',
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+                props: { pattern },
+              }
+            : {
+                id: 'p',
+                kind: 'pattern',
+                x: 96,
+                y: 96,
+                w: 1728,
+                h: 888,
+                props: { pattern },
+              },
+        ],
+      });
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'patterns', version, slate: slate() }),
+          ],
+        ],
+        PAGE,
+        new Set(),
+        {},
+        true,
+      );
+      const grid = page.locator('[data-pattern="grid"]');
+      await expect(grid.locator('.stripes')).toHaveCount(5);
+      await expect(grid.locator('.edge')).toHaveCount(1);
+      // The grid sits on the frame at 1:1.
+      await settled(page);
+      const box = (await grid.boundingBox())!;
+      for (const [got, want] of [
+        [box.x, 0],
+        [box.y, 0],
+        [box.width, 1920],
+        [box.height, 1080],
+      ] as const) {
+        expect(got).toBeCloseTo(want, 1);
+      }
+      await page.screenshot({ path: info.outputPath(`grid-${locale}.png`) });
+
+      pattern = 'sync';
+      version = 3;
+      await page.clock.setFixedTime(NOW + 1_234);
+      await page.clock.runFor(1_500);
+      const sync = page.locator('[data-pattern="sync"]');
+      // The figures, the lit cell and the beat agree on the same instant
+      // of the server clock, which the page estimates from the server's
+      // answers.
+      const ms = Number(
+        (await sync.locator('.time b').textContent())!.split('.').pop(),
+      );
+      const tenth = String(Math.floor(ms / 100));
+      await expect(sync).toHaveAttribute('data-tenth', tenth);
+      await expect(sync.locator('.cells i[data-lit="true"]')).toHaveText(
+        `.${tenth}`,
+      );
+      await expect(sync.locator('.beat')).toHaveAttribute(
+        'data-on',
+        String(tenth === '0'),
+      );
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`sync-${locale}.png`) });
+      // Step the clock a tenth at a time: in the first tenth of a second,
+      // the beat lights. Both are read from one frame.
+      const frame = () =>
+        sync.evaluate((el) => ({
+          tenth: el.getAttribute('data-tenth'),
+          beat: el.querySelector('.beat')!.getAttribute('data-on'),
+        }));
+      let when = NOW + 1_234;
+      let seen = await frame();
+      for (let step = 0; step < 20 && seen.tenth !== '0'; step++) {
+        when += 100;
+        await page.clock.setFixedTime(when);
+        await page.clock.runFor(50);
+        seen = await frame();
+      }
+      expect(seen).toEqual({ tenth: '0', beat: 'true' });
+
+      pattern = 'motion';
+      version = 4;
+      await page.clock.runFor(1_500);
+      const motion = page.locator('[data-pattern="motion"]');
+      await expect(motion).toBeVisible();
+      await page.clock.runFor(1_000);
+      // The page draws a frame about every 16 ms, so near 60 a second.
+      const fps = Number(await motion.getAttribute('data-fps'));
+      expect(fps).toBeGreaterThan(50);
+      expect(fps).toBeLessThan(70);
+      await expect(motion.locator('.cells i[data-lit="true"]')).toHaveCount(1);
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`motion-${locale}.png`) });
+    });
+
     test(`a countdown shows its time apart in units, or in a ring that empties to the start (${locale})`, async ({
       page,
     }, info) => {
