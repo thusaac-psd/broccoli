@@ -20,6 +20,42 @@ pub struct StationAuth {
     pub name: String,
     /// None grants every contest. Some(id) restricts to one contest.
     pub contest_filter: Option<i32>,
+    /// Which rooms' jobs the station prints.
+    pub route: RoomRoute,
+}
+
+/// Which rooms' jobs a station prints: those of `own` when it lists rooms,
+/// otherwise those of every room no station in `listed` covers, and jobs of
+/// contestants with no room. `listed` holds the rooms of every station in
+/// the station's own list and the deployment-wide one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoomRoute {
+    pub own: Vec<String>,
+    pub listed: Vec<String>,
+}
+
+impl RoomRoute {
+    fn of(station: &StationCredential, lists: &[&[StationCredential]]) -> Self {
+        let clean = |rooms: &[String]| -> Vec<String> {
+            rooms
+                .iter()
+                .map(|room| room.trim().to_lowercase())
+                .filter(|room| !room.is_empty())
+                .collect()
+        };
+        let mut listed: Vec<String> = lists
+            .iter()
+            .flat_map(|list| list.iter())
+            .filter(|s| !s.token.is_empty())
+            .flat_map(|s| clean(&s.rooms))
+            .collect();
+        listed.sort();
+        listed.dedup();
+        Self {
+            own: clean(&station.rooms),
+            listed,
+        }
+    }
 }
 
 pub fn extract_token(req: &PluginHttpRequest) -> Option<String> {
@@ -46,14 +82,17 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// The station whose token matches. Compares against every credential without
 /// short-circuiting, so the matching position stays unobservable.
-fn station_for<'a>(token: &str, stations: &'a [StationCredential]) -> Option<&'a str> {
+fn station_for<'a>(
+    token: &str,
+    stations: &'a [StationCredential],
+) -> Option<&'a StationCredential> {
     let mut found = None;
     for s in stations {
         if !s.token.is_empty()
             && constant_time_eq(s.token.as_bytes(), token.as_bytes())
             && found.is_none()
         {
-            found = Some(s.name.as_str());
+            found = Some(s);
         }
     }
     found
@@ -73,10 +112,11 @@ pub fn authenticate_station(host: &Host, req: &PluginHttpRequest) -> Result<Stat
     })?;
 
     let global = config::load_global_config(host)?;
-    if let Some(name) = station_for(&token, &global.stations) {
+    if let Some(station) = station_for(&token, &global.stations) {
         return Ok(StationAuth {
-            name: format!("global/{name}"),
+            name: format!("global/{}", station.name),
             contest_filter: None,
+            route: RoomRoute::of(station, &[&global.stations]),
         });
     }
 
@@ -95,9 +135,10 @@ pub fn authenticate_station(host: &Host, req: &PluginHttpRequest) -> Result<Stat
     };
     let contest = config::load_contest_config(host, contest_id)?;
     match station_for(&token, &contest.stations) {
-        Some(name) => Ok(StationAuth {
-            name: format!("contest-{contest_id}/{name}"),
+        Some(station) => Ok(StationAuth {
+            name: format!("contest-{contest_id}/{}", station.name),
             contest_filter: Some(contest_id),
+            route: RoomRoute::of(station, &[&contest.stations, &global.stations]),
         }),
         None => Err(PluginHttpResponse::refuse(
             403,
@@ -142,9 +183,10 @@ mod tests {
         let stations = [StationCredential {
             name: "desk".into(),
             token: String::new(),
+            rooms: Vec::new(),
         }];
-        assert_eq!(station_for("", &stations), None);
-        assert_eq!(station_for("anything", &stations), None);
+        assert!(station_for("", &stations).is_none());
+        assert!(station_for("anything", &stations).is_none());
     }
 
     #[test]
@@ -203,12 +245,47 @@ mod tests {
             .map(|n| StationCredential {
                 name: format!("station-{n}"),
                 token: n.to_string(),
+                rooms: Vec::new(),
             })
             .to_vec();
-        assert_eq!(station_for("a", &stations), Some("station-a"));
-        assert_eq!(station_for("c", &stations), Some("station-c"));
-        assert_eq!(station_for("d", &stations), None);
-        assert_eq!(station_for("", &stations), None);
+        let name = |token| station_for(token, &stations).map(|s| s.name.as_str());
+        assert_eq!(name("a"), Some("station-a"));
+        assert_eq!(name("c"), Some("station-c"));
+        assert_eq!(name("d"), None);
+        assert_eq!(name(""), None);
+    }
+
+    #[test]
+    fn a_station_routes_its_own_rooms_and_knows_every_room_another_station_lists() {
+        let host = Host::mock();
+        host.config.seed(
+            "plugin",
+            "",
+            config::NAMESPACE,
+            json!({ "stations": [
+                { "name": "hall", "token": "G" },
+                { "name": "unset", "rooms": ["Lab 9"] },
+            ] }),
+        );
+        host.config.seed(
+            "contest",
+            "7",
+            config::NAMESPACE,
+            json!({ "stations": [
+                { "name": "a", "token": "A", "rooms": [" Hall A ", "hall a", ""] },
+                { "name": "b", "token": "B", "rooms": ["Hall B"] },
+            ] }),
+        );
+        let a = authenticate_station(&host, &req_with_auth(Some("PrintStation A"), Some("7")));
+        let route = a.unwrap().route;
+        assert_eq!(route.own, ["hall a", "hall a"]);
+        assert_eq!(
+            route.listed,
+            ["hall a", "hall b"],
+            "a station with no token routes nothing"
+        );
+        let hall = authenticate_station(&host, &req_with_auth(Some("PrintStation G"), None));
+        assert_eq!(hall.unwrap().route, RoomRoute::default());
     }
 
     #[test]

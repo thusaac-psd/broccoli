@@ -215,6 +215,9 @@ enum LiveFeed {
     Top,
 }
 
+/// How long a tile scoreboard shows each page, in seconds.
+const TILE_SECONDS: std::ops::RangeInclusive<u64> = 2..=60;
+
 /// A test pattern for checking the picture and the sound before going live.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -378,6 +381,27 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
                 return Err(format!(
                     "floor: a pasted grid is at most {FLOOR_GRID_BYTES} bytes"
                 ));
+            }
+            Ok(())
+        }
+        "tiles" => {
+            only(&["seconds", "top_hold"])?;
+            if let Some(seconds) = props.get("seconds") {
+                match seconds.as_u64() {
+                    Some(s) if TILE_SECONDS.contains(&s) => {}
+                    _ => {
+                        return Err(format!(
+                            "seconds: a whole number from {} to {}",
+                            TILE_SECONDS.start(),
+                            TILE_SECONDS.end()
+                        ));
+                    }
+                }
+            }
+            if let Some(hold) = props.get("top_hold")
+                && !matches!(hold.as_u64(), Some(1 | 2))
+            {
+                return Err("top_hold: 1 or 2".into());
             }
             Ok(())
         }
@@ -569,6 +593,8 @@ mod tests {
               "props": { "room": "Hall A", "rows": 8, "cols": 12, "aisles": [4, 8], "grid": "" } },
             { "id": "tone", "kind": "pattern", "x": 0, "y": 0, "w": 1920, "h": 1080,
               "props": { "pattern": "tone" } },
+            { "id": "tiles", "kind": "tiles", "x": 0, "y": 0, "w": 1920, "h": 1080,
+              "props": { "seconds": 10, "top_hold": 1 } },
         ]);
         let slate = slate(blocks).unwrap();
         assert_eq!(slate.pictures(), vec!["a".repeat(64)]);
@@ -592,6 +618,7 @@ mod tests {
             include_str!("../frontend/src/slate/templates/audio-check.json"),
             include_str!("../frontend/src/slate/templates/so-far.json"),
             include_str!("../frontend/src/slate/templates/floor.json"),
+            include_str!("../frontend/src/slate/templates/standings.json"),
         ];
         for raw in templates {
             let mut template: Value = serde_json::from_str(raw).unwrap();
@@ -668,6 +695,23 @@ mod tests {
             slate(clock(json!({ "span": 241 })))
                 .unwrap_err()
                 .contains("span")
+        );
+        let tiles = |props: Value| json!([{ "id": "a", "kind": "tiles", "x": 0, "y": 0, "w": 10, "h": 10, "props": props }]);
+        assert!(slate(tiles(json!({}))).is_ok());
+        assert!(
+            slate(tiles(json!({ "seconds": 61 })))
+                .unwrap_err()
+                .contains("seconds")
+        );
+        assert!(
+            slate(tiles(json!({ "top_hold": 3 })))
+                .unwrap_err()
+                .contains("top_hold")
+        );
+        assert!(
+            slate(tiles(json!({ "rows": 3 })))
+                .unwrap_err()
+                .contains("unknown field")
         );
         let pie = json!([{ "id": "a", "kind": "chart", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "chart": "pie" } }]);

@@ -45,6 +45,7 @@ import {
   type TypeSet,
 } from './model.ts';
 import { PatternBlock } from './Pattern.tsx';
+import { TilesBlock } from './TilesBlock.tsx';
 
 /** What a slate's live blocks draw from: the public feeds the overlays
     already read, under the same freeze. */
@@ -305,6 +306,10 @@ function BlockBody({
     case 'floor':
       return (
         <FloorBlock props={block.props} w={block.w} h={block.h} data={data} />
+      );
+    case 'tiles':
+      return (
+        <TilesBlock props={block.props} w={block.w} h={block.h} data={data} />
       );
     case 'chart':
       return (

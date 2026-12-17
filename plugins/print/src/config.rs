@@ -18,6 +18,10 @@ pub struct StationCredential {
     /// a station authenticates nothing.
     #[serde(default)]
     pub token: String,
+    /// The rooms whose jobs this station prints. Empty: every room no other
+    /// station lists, and jobs of contestants with no room.
+    #[serde(default)]
+    pub rooms: Vec<String>,
 }
 
 /// The `print` config namespace. Its defaults and bounds live in the

@@ -316,7 +316,7 @@ test.describe('slate editor', () => {
     await page.getByTestId('slate-menu').click();
     await page.getByRole('menuitem', { name: 'New from a template' }).click();
     const picker = page.getByTestId('slate-templates');
-    await expect(picker.locator('[data-template]')).toHaveCount(12);
+    await expect(picker.locator('[data-template]')).toHaveCount(13);
     // Each is drawn with the contest's own data.
     await expect(
       picker.locator('[data-template="starting-soon"] .bc-slate'),

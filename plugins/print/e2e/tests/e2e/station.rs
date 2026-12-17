@@ -95,7 +95,7 @@ async fn a_station_prints_the_contests_banner_and_may_resend_a_report() {
         "tok-a",
         reqwest::Method::POST,
         "/stations/heartbeat",
-        Some(json!({ "printers": ["main"] })),
+        Some(json!({ "printers": [{ "name": "main", "state": "ready" }] })),
     )
     .await;
     assert_eq!(status, 200, "{body}");

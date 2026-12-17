@@ -47,6 +47,9 @@ export const CLOCK_STYLES = ['digits', 'units', 'ring'] as const;
 export type ClockStyle = (typeof CLOCK_STYLES)[number];
 export const RING_MINUTES = { min: 1, max: 240, start: 15 } as const;
 
+/** How long a tile scoreboard shows each page, in seconds. */
+export const TILE_SECONDS = { min: 2, max: 60, start: 8 } as const;
+
 /** The test patterns: colour bars, the safe areas, and the audio check. */
 export const PATTERNS = ['bars', 'safe', 'tone'] as const;
 export type Pattern = (typeof PATTERNS)[number];
@@ -88,7 +91,17 @@ export type BlockContent =
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
   | { kind: 'pattern'; props: { pattern: Pattern } }
   | { kind: 'chart'; props: { chart: ChartKind } }
-  | { kind: 'floor'; props: FloorProps };
+  | { kind: 'floor'; props: FloorProps }
+  | {
+      kind: 'tiles';
+      props: {
+        /** How long each page shows; 8 when unset. */
+        seconds?: number;
+        /** The first page shows this many page times, so the top of the
+            board is on screen longest; 2 when unset. */
+        top_hold?: 1 | 2;
+      };
+    };
 
 export type Block = BlockContent & {
   id: string;
@@ -140,6 +153,7 @@ const KINDS = new Set([
   'pattern',
   'chart',
   'floor',
+  'tiles',
 ]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
