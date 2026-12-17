@@ -117,3 +117,24 @@ html.screen body {
 .dark .source-diff .monaco-editor .delete-sign {
   color: #f85149 !important;
 }
+
+/* A sheet printed on its own (a seat chart): it sits in the document only
+   while it prints, and is then the one thing on the page. */
+.print-sheet {
+  display: none;
+}
+
+@media print {
+  html.printing-sheet body > *:not(.print-sheet) {
+    display: none !important;
+  }
+
+  html.printing-sheet .print-sheet {
+    display: block;
+  }
+
+  html.printing-sheet,
+  html.printing-sheet body {
+    background: white;
+  }
+}

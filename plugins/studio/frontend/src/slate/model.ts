@@ -48,8 +48,9 @@ export const PATTERNS = [
 ] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
-/** The charts: solves over contest time, and each problem's teams. */
-export const CHARTS = ['solves', 'problems'] as const;
+/** The charts: solves over contest time, each problem's teams, and the
+    leading teams' solves over contest time. */
+export const CHARTS = ['solves', 'problems', 'leaders'] as const;
 export type ChartKind = (typeof CHARTS)[number];
 
 export type BlockContent =
