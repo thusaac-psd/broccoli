@@ -1,4 +1,5 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { contestClock, contestLength } from '../clock.ts';
 import {
@@ -29,6 +30,8 @@ const LEADERS = ['#338ced', '#e76624', '#00a888', '#d28e05'] as const;
 /** A chart's heading row, and the room its axis labels take. */
 const HEAD = 72;
 const TYPE = 28;
+/** The gap between the longest name and the bars. */
+const NAME_GAP = 24;
 
 /**
  * A chart of the contest so far, from the public board alone. One the
@@ -353,6 +356,26 @@ function LeaderScores({
   data: SlateData;
 }) {
   const { t } = useTranslation();
+  // The names' width as the page sets them, measured once they are drawn:
+  // the bars start a fixed gap after the longest.
+  const labels = useRef<(SVGTextElement | null)[]>([]);
+  const [namesPx, setNamesPx] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const widths = labels.current.map((el) => el?.getComputedTextLength() ?? 0);
+    const measured = Math.ceil(Math.max(0, ...widths));
+    if (measured !== namesPx) setNamesPx(measured);
+  });
+  // A web font that loads after the first draw sets the names again.
+  const [, setFontsLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void document.fonts.ready.then(() => {
+      if (live) setFontsLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const board = data.board;
   const lines = board ? leaderLines(board, LEADERS.length) : null;
   if (!board || !lines) return null;
@@ -362,18 +385,15 @@ function LeaderScores({
     : 0;
   const full = Math.max(1, most, ...lines.map((line) => line.total));
   // The names take what the longest needs, up to half the block; only
-  // past that is a name cut.
-  const nameW = Math.round(
-    Math.min(
-      w * 0.5,
-      Math.max(w * 0.2, ...lines.map((line) => textEms(line.name) * TYPE + 24)),
-    ),
-  );
+  // past that is a name cut. Until they are measured, an estimate.
+  const nameCap = w * 0.5;
+  const estimate = Math.max(...lines.map((line) => textEms(line.name) * TYPE));
+  const nameW = Math.round(Math.min(nameCap, (namesPx ?? estimate) + NAME_GAP));
   const numbersW = 120;
   const barW = w - nameW - numbersW;
   const row = Math.min(120, (h - HEAD) / LEADERS.length);
   const bar = Math.round(row * 0.5);
-  const nameEms = (nameW - 24) / TYPE;
+  const nameEms = (nameCap - NAME_GAP) / TYPE;
 
   return (
     <svg
@@ -391,6 +411,9 @@ function LeaderScores({
         return (
           <g key={line.id} data-leader={i}>
             <text
+              ref={(el) => {
+                labels.current[i] = el;
+              }}
               className="label"
               x={0}
               y={top + bar / 2}
