@@ -204,6 +204,9 @@ pub type TransactionMap = Arc<StdMutex<Transactions>>;
 pub struct Transactions {
     open: HashMap<String, Arc<PluginTransaction>>,
     beginning: HashMap<String, usize>,
+    /// Woken whenever a transaction ends or a begin gives its slot back, for
+    /// the begins waiting on a plugin's cap ([`TxnSlot::wait`]).
+    freed: Arc<tokio::sync::Notify>,
 }
 
 impl std::ops::Deref for Transactions {
@@ -238,6 +241,19 @@ impl Transactions {
                 self.beginning.remove(plugin_id);
             }
         }
+        self.freed.notify_waiters();
+    }
+
+    /// End transaction `txn_id`: it no longer counts against its plugin's
+    /// cap, and the begins waiting on that cap look again. Every path that
+    /// ends a transaction (commit, rollback, a cut statement, the call tree
+    /// ending) goes through here.
+    pub fn remove(&mut self, txn_id: &str) -> Option<Arc<PluginTransaction>> {
+        let ended = self.open.remove(txn_id);
+        if ended.is_some() {
+            self.freed.notify_waiters();
+        }
+        ended
     }
 }
 
@@ -271,6 +287,49 @@ impl TxnSlot {
             plugin_id: plugin_id.to_string(),
             filled: false,
         }))
+    }
+
+    /// Take a slot for `plugin_id`, waiting until `deadline` for one when its
+    /// cap is reached and `may_wait` (the call tree holds no open transaction
+    /// of its own, so the slot it waits for is never its own to give back).
+    /// Answers how many it holds when it may not wait, and `None` at the
+    /// deadline.
+    ///
+    /// A burst of requests that each take a transaction, all waiting on
+    /// the same rows, then queues for the cap the way statements queue for
+    /// the pool's permits, instead of failing every request past the cap.
+    async fn wait(
+        txn_map: &TransactionMap,
+        plugin_id: &str,
+        deadline: Option<Instant>,
+        may_wait: bool,
+    ) -> Result<Option<Result<Self, usize>>, extism::Error> {
+        loop {
+            let freed = {
+                let map = txn_map
+                    .lock()
+                    .map_err(|_| extism::Error::msg("Transaction map lock poisoned"))?;
+                map.freed.clone()
+            };
+            // Registered before the cap is checked, so a slot freed between
+            // the check and the wait still wakes this begin.
+            let notified = freed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let held = match Self::take(txn_map, plugin_id)? {
+                Ok(slot) => return Ok(Some(Ok(slot))),
+                Err(held) => held,
+            };
+            let Some(deadline) = deadline.filter(|_| may_wait) else {
+                return Ok(Some(Err(held)));
+            };
+            if tokio::time::timeout_at(deadline.into(), notified)
+                .await
+                .is_err()
+            {
+                return Ok(None);
+            }
+        }
     }
 
     /// Record the begun transaction under `txn_id` in the slot's place.
@@ -323,6 +382,17 @@ impl Drop for OpenTxns {
             }
         }
     }
+}
+
+/// Whether `call`'s tree holds a transaction it opened that is still open.
+fn holds_open_txn(call: &crate::plugin_db::SqlCall, txn_map: &TransactionMap) -> bool {
+    let Some(locals) = &call.locals else {
+        return false;
+    };
+    let mine: Vec<String> =
+        locals.with(|open: &mut OpenTxns| open.0.iter().map(|(_, id)| id.clone()).collect());
+    let map = txn_map.lock().unwrap_or_else(|p| p.into_inner());
+    mine.iter().any(|id| map.open.contains_key(id))
 }
 
 /// `statement`, cut at `deadline` (the plugin call's).
@@ -1022,7 +1092,17 @@ host_fn!(pub db_begin(user_data: Arc<(String, PluginSql, TransactionMap)>; _inpu
     // BEFORE checking out a pool connection: each open transaction pins one
     // plugin DB pool connection, so without a cap a plugin that keeps opening
     // transactions (or trapping after db_begin) exhausts the pool for everyone.
-    let slot = match TxnSlot::take(txn_map, plugin_id)? {
+    // A call that holds none of its own waits for a slot until its deadline;
+    // one that already holds one is refused at once, since the slot it would
+    // wait for may be its own.
+    let call = crate::plugin_db::SqlCall::current();
+    let may_wait = !holds_open_txn(&call, txn_map);
+    let waited = tokio::runtime::Handle::current()
+        .block_on(TxnSlot::wait(txn_map, plugin_id, call.deadline, may_wait))?;
+    let Some(taken) = waited else {
+        return Err(unavailable(crate::plugin_db::Unavailable::Deadline));
+    };
+    let slot = match taken {
         Ok(slot) => slot,
         Err(open) => {
             tracing::warn!(
@@ -1037,7 +1117,6 @@ host_fn!(pub db_begin(user_data: Arc<(String, PluginSql, TransactionMap)>; _inpu
         }
     };
 
-    let call = crate::plugin_db::SqlCall::current();
     let opened = tokio::runtime::Handle::current().block_on(async {
         let lease = pools.lease(plugin_id, &call).await?;
         let reused = lease.reused;
@@ -1323,6 +1402,65 @@ mod tests {
             "failed begins free their slots"
         );
         assert!(TxnSlot::take(&txn_map, "p").unwrap().is_ok());
+    }
+
+    fn full(txn_map: &TransactionMap) -> Vec<TxnSlot> {
+        (0..MAX_OPEN_TXNS_PER_PLUGIN)
+            .map(|_| TxnSlot::take(txn_map, "p").unwrap().expect("under the cap"))
+            .collect()
+    }
+
+    /// Requests that each take a transaction at once queue for the cap: a
+    /// begin past it waits and takes the first slot given back.
+    #[tokio::test]
+    async fn a_begin_past_the_cap_waits_for_a_slot_to_be_given_back() {
+        let txn_map = TransactionMap::default();
+        let mut slots = full(&txn_map);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let waiting = {
+            let txn_map = txn_map.clone();
+            tokio::spawn(async move { TxnSlot::wait(&txn_map, "p", Some(deadline), true).await })
+        };
+        // On this one-thread runtime the begin runs until it waits.
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished(), "a begin at the cap waits");
+        drop(slots.pop());
+        let taken = waiting
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("before the deadline");
+        assert!(taken.is_ok(), "it takes the slot given back");
+        assert_eq!(
+            txn_map.lock().unwrap().held_by("p"),
+            MAX_OPEN_TXNS_PER_PLUGIN
+        );
+    }
+
+    /// A call that already holds a transaction never waits on the cap: the
+    /// slot it would wait for may be its own.
+    #[tokio::test]
+    async fn a_begin_that_may_not_wait_is_refused_at_the_cap() {
+        let txn_map = TransactionMap::default();
+        let _slots = full(&txn_map);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let answer = TxnSlot::wait(&txn_map, "p", Some(deadline), false)
+            .await
+            .unwrap()
+            .expect("answered at once");
+        assert_eq!(answer.err(), Some(MAX_OPEN_TXNS_PER_PLUGIN));
+    }
+
+    /// A begin waits no longer than its call's deadline.
+    #[tokio::test(start_paused = true)]
+    async fn a_begin_waits_on_the_cap_until_its_deadline() {
+        let txn_map = TransactionMap::default();
+        let _slots = full(&txn_map);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let answer = TxnSlot::wait(&txn_map, "p", Some(deadline), true)
+            .await
+            .unwrap();
+        assert!(answer.is_none(), "cut at the deadline");
     }
 
     fn permit() -> Arc<crate::plugin_db::Permit> {
