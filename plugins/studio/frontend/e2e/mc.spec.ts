@@ -3,6 +3,7 @@ import {
   expect,
   mockApi,
   type MockRoute,
+  NOW,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -32,12 +33,33 @@ const crib = {
   limits: { idea: 200, note: 2000 },
 };
 
-async function open(page: Page, routes: MockRoute[] = []) {
+// What the server serves the desk key before the start: how to say each
+// team's name, and no problem's title or notes.
+const cribBefore = {
+  ...crib,
+  problems: crib.problems.map(({ title: _title, ...problem }) => ({
+    ...problem,
+    idea: '',
+    note: '',
+  })),
+};
+
+async function open(
+  page: Page,
+  routes: MockRoute[] = [],
+  { before = false }: { before?: boolean } = {},
+) {
   await page.setViewportSize({ width: 1180, height: 820 });
   const unanswered = await mockApi(page, 'guest', {
     plugins: ['studio'],
-    pluginRoutes: [...routes, ['GET', at(CRIB), () => crib]],
+    pluginRoutes: [
+      ...routes,
+      ['GET', at(CRIB), () => (before ? cribBefore : crib)],
+    ],
+    dateFollowsClock: before,
   });
+  // The mocked contest started an hour before NOW.
+  if (before) await page.clock.setFixedTime(NOW - 85 * 60_000);
   await servePictures(page, KEY, new Set());
   const unkeyed: string[] = [];
   page.on('request', (request) => {
@@ -82,6 +104,26 @@ test.describe('MC tablet', () => {
 
     await page.getByRole('button', { name: 'Follow on air' }).click();
     await expect(page.getByTestId('mc-team')).toContainText('今天也要AC');
+  });
+
+  test('before the start, says how to say a name and that a problem’s notes come at the start', async ({
+    page,
+  }) => {
+    await open(page, [['GET', at(SHOW), () => show('team', { team: 1003 })]], {
+      before: true,
+    });
+    await expect(page.getByTestId('mc-says')).toHaveText('jīn tiān yě yào A C');
+    await page.getByRole('tab', { name: 'Problems' }).click();
+    await page
+      .getByRole('list', { name: 'Problems' })
+      .getByRole('button', { name: /^A/ })
+      .click();
+    const problem = page.getByTestId('mc-problem');
+    await expect(problem.getByRole('heading')).toHaveText('A');
+    await expect(problem).toContainText(
+      'The title and notes show here once the contest starts.',
+    );
+    await expect(problem).not.toContainText('No notes for this problem yet.');
   });
 
   test('says it is not updating while the board cannot be read, until it can', async ({

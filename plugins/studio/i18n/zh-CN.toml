@@ -132,6 +132,7 @@
 'studio.mc.noTeam' = '公开排行榜上没有这支队伍。'
 'studio.mc.noProblem' = '公开排行榜上没有这道题。'
 'studio.mc.noIdea' = '这道题还没有备注。'
+'studio.mc.notesAtStart' = '比赛开始后，这里会显示题目名称和备注。'
 'studio.mc.solvedOf' = '{solved}/{tried}'
 'studio.dock.canvas' = 'OBS 基础画布为 {width}×{height}，但场景按 1920×1080 排版。请在 OBS“设置 → 视频 → 基础（画布）分辨率”中选择 1920x1080。'
 'studio.dock.title' = 'Broccoli 停靠窗口'
