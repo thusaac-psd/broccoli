@@ -5,6 +5,7 @@ import type { BoardRow, RelayFeed, RelayTeam } from './types.ts';
 import {
   liveTiles,
   nextCap,
+  playOrder,
   schools,
   seatLabel,
   tileWhy,
@@ -164,4 +165,27 @@ test('a tile whose small copy dropped while its full feed runs says so', () => {
   // A copy not yet sent is the machine starting, not a loss.
   const starting = { ...team('up', 'up'), screen_thumb: feed('never') };
   assert.equal(tileWhy({ ...base, team: starting }), null);
+});
+
+test('the play slots go only to tiles whose team sends a picture', () => {
+  const [never, down, lost, up, unheard] = rows;
+  const teams = new Map<number, RelayTeam>([
+    [never!.user_id, team('never', 'never')],
+    [down!.user_id, team('down', 'down')],
+    [lost!.user_id, { ...team('up', 'up'), screen_thumb: feed('down') }],
+    [up!.user_id, team('up', 'up')],
+  ]);
+  const five = rows.slice(0, 5);
+  const order = playOrder(five, { thumbs: true, teams, view: 'both' });
+  // A team the relay has not named yet still gets to try.
+  assert.deepEqual(order, [up!.user_id, unheard!.user_id]);
+  const visible = new Set(five.map((row) => row.user_id));
+  assert.deepEqual([...liveTiles(order, visible, 1, false)], [up!.user_id]);
+  // Webcams alone: a lost screen copy no longer keeps a tile off.
+  assert.deepEqual(playOrder(five, { thumbs: true, teams, view: 'cam' }), [
+    lost!.user_id,
+    up!.user_id,
+    unheard!.user_id,
+  ]);
+  assert.deepEqual(playOrder(five, { thumbs: false, teams, view: 'both' }), []);
 });
