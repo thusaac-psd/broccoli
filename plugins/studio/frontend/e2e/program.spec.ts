@@ -1830,7 +1830,7 @@ test.describe('program overlay', () => {
           const gap = () =>
             chart.evaluate((svg) => {
               const right = Math.max(
-                ...[...svg.querySelectorAll('[data-leader] .label')].map(
+                ...Array.from(svg.querySelectorAll('[data-leader] .label')).map(
                   (el) => el.getBoundingClientRect().right,
                 ),
               );
