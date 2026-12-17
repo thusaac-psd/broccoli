@@ -18,8 +18,8 @@ import {
   TabsTrigger,
   toast,
 } from '@broccoli/web-sdk/ui';
-import { keepPreviousData } from '@tanstack/react-query';
-import { useEffect, useMemo } from 'react';
+import { keepPreviousData, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef } from 'react';
 import { useLocation } from 'react-router';
 
 import { DeskPanel } from './components/DeskPanel';
@@ -79,6 +79,21 @@ function BalloonsBoard({ contestId }: { contestId: number }) {
     live: { ...balloonsLive(contestId), livePace: null },
     placeholderData: keepPreviousData,
   });
+  // Held balloons join the queue when the contest ends, which no event
+  // tells: the board's own poll sees it, and the lists, which poll seldom
+  // while live, read again with it.
+  const queryClient = useQueryClient();
+  const held = query.data?.counts.held;
+  const lastHeld = useRef(held);
+  useEffect(() => {
+    const before = lastHeld.current;
+    lastHeld.current = held;
+    if (held !== undefined && before !== undefined && held < before) {
+      void queryClient.invalidateQueries({
+        queryKey: balloonKeys.lists(contestId),
+      });
+    }
+  }, [held, contestId, queryClient]);
   // A room remembered from an earlier seat plan that no longer exists.
   const rooms = query.data?.rooms;
   useEffect(() => {
@@ -273,6 +288,7 @@ function BoardView({
             board={board}
             problems={problems}
             busy={busy}
+            openFetch={() => setTab('fetch')}
             deliver={deliver}
             giveBack={(card) => void move('release', itemsOf(card))}
           />

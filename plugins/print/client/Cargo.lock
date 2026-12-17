@@ -980,6 +980,7 @@ dependencies = [
  "extism-pdk",
  "serde",
  "serde_json",
+ "unicode-width",
 ]
 
 [[package]]

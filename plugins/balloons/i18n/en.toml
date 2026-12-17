@@ -62,10 +62,12 @@
 # Mine
 'balloons.mine.pickup' = 'Pick up'
 'balloons.mine.empty' = 'You are not carrying any balloons.'
+'balloons.mine.revoked' = 'A rejudge took away {count, plural, one {# balloon} other {# balloons}} you were carrying. Do not deliver {count, plural, one {it} other {them}}: bring {count, plural, one {it} other {them}} back to the desk.'
 
 # Fetch back
-'balloons.fetch.hint' = 'A rejudge took these solves away. Collect the balloon from the team.'
-'balloons.fetch.lastWith' = 'Last with {runner}'
+'balloons.fetch.hint' = 'A rejudge took these solves away. Collect each balloon from the team, or from the runner still carrying it.'
+'balloons.fetch.deliveredBy' = 'Delivered by {runner}: take it from the team'
+'balloons.fetch.notDelivered' = 'Not delivered: {runner} still has it'
 'balloons.fetch.empty' = 'Nothing to fetch back.'
 
 # Desk
@@ -93,7 +95,7 @@
 'balloons.setup.enabled' = 'Use balloons'
 'balloons.setup.hold' = 'Hold balloons in the last'
 'balloons.setup.minutes' = 'minutes'
-'balloons.setup.holdHint' = 'Match the scoreboard freeze. 0 sends every balloon at once.'
+'balloons.setup.holdHint' = 'Match “Scoreboard freeze (minutes)” in the contest’s ICPC rules settings, or the room can read the frozen board off the balloons. 0 sends every balloon at once.'
 'balloons.setup.save' = 'Save'
 'balloons.setup.saved' = 'Settings saved'
 'balloons.setup.saveFailed' = 'Could not save. Try again.'

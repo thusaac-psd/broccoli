@@ -90,9 +90,9 @@ mod tests {
             "a contest without a print station prints nothing"
         );
         assert!(!cfg.require_approval);
-        assert_eq!(cfg.max_pages, 10);
+        assert_eq!(cfg.max_pages, 50);
         assert!(!cfg.allow_arbitrary, "pasted-code printing is opt-in");
-        assert_eq!(cfg.max_jobs_per_user, 20);
+        assert_eq!(cfg.max_jobs_per_user, 100);
         assert!(cfg.stations.is_empty());
     }
 
@@ -108,7 +108,7 @@ mod tests {
         let cfg = load_contest_config(&host, 5).unwrap();
         assert!(!cfg.enabled);
         assert!(cfg.require_approval);
-        assert_eq!(cfg.max_pages, 10);
+        assert_eq!(cfg.max_pages, 50);
     }
 
     #[test]
@@ -136,7 +136,7 @@ mod tests {
         let host = Host::mock();
         let cfg = load_contest_config(&host, 9).unwrap();
         assert!(!cfg.enabled);
-        assert_eq!(cfg.max_pages, 10);
+        assert_eq!(cfg.max_pages, 50);
     }
 
     fn with_stations(stations: serde_json::Value) -> PrintConfig {

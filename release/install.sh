@@ -225,6 +225,17 @@ contestant shares one login rate limit. On each server node run:
 EOF
 }
 
+# require_domain: BROCCOLI_DOMAIN, when set, is one DNS name. Caddy takes it
+# as the gateway's site address, so nothing else may reach its config.
+require_domain() {
+  case "${BROCCOLI_DOMAIN:-}" in
+    "") ;;
+    *[!A-Za-z0-9.-]* | .* | *. | *..*) die "BROCCOLI_DOMAIN must be a domain name such as judge.example.com, without a scheme or port" ;;
+    *.*) ;;
+    *) die "BROCCOLI_DOMAIN must be a domain name such as judge.example.com, without a scheme or port" ;;
+  esac
+}
+
 bind_port() {
   local bind
   bind="$1"
@@ -290,6 +301,7 @@ ask_node_id() {
   local key="$1" role="$2" image="$3" id
   [ -z "${!key:-}" ] || return 0
   ! is_dry_run || return 0
+  require_images "$image"
   id="$(node_id_of docker "$image" "$role")" \
     || die "could not ask $image for this machine's $role id; set $key"
   printf -v "$key" '%s' "$id"
@@ -685,12 +697,27 @@ should_run_stress_smoke() {
   esac
 }
 
+# The hint after a server or worker misses settings the infra node hands over:
+# usually its connection.env (and server-secrets.env) was never copied here.
+missing_shared_hint() {
+  case "$ROLE" in
+    server|worker) ;;
+    *) return 0 ;;
+  esac
+  [ -z "$(shared_env_files)" ] || return 0
+  if [ "$ROLE" = server ]; then
+    echo "hint: copy connection.env and server-secrets.env from the infra node's bundle directory into $ROOT, then re-run ./install.sh server" >&2
+  else
+    echo "hint: copy connection.env from the infra node's bundle directory into $ROOT, then re-run ./install.sh worker" >&2
+  fi
+}
+
 # validate_role_env: the role's secrets and URLs (release/lib/env.sh, shared
 # with every installer), the images this installer runs and, outside a dry run,
 # the node id it records (ask_node_id).
 validate_role_env() {
   BROCCOLI__STORAGE__BACKEND="$(storage_backend)" env_require_role "$ROLE" \
-    || die "fix $ENV_FILE (or the variables passed to this run) and re-run"
+    || { missing_shared_hint; die "fix $ENV_FILE (or the variables passed to this run) and re-run"; }
   case "$ROLE" in
     server) env_require BROCCOLI_SERVER_IMAGE && { is_dry_run || env_require BROCCOLI__SERVER__ID; } ;;
     worker) env_require BROCCOLI_WORKER_IMAGE && { is_dry_run || env_require BROCCOLI__WORKER__ID; } ;;
@@ -894,7 +921,7 @@ write_env_file() {
       fi
       prompt_secret BROCCOLI__AUTH__JWT_SECRET "JWT secret from server-secrets.env" copied
       prompt_secret BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD "Initial admin password from server-secrets.env" copied
-      BROCCOLI__STORAGE__BACKEND="$(storage_backend)" env_require_role server || die "set these and re-run"
+      BROCCOLI__STORAGE__BACKEND="$(storage_backend)" env_require_role server || { missing_shared_hint; die "set these and re-run"; }
       {
         env_line BROCCOLI_ROLE server
         env_line COMPOSE_PROJECT_NAME broccoli-server
@@ -930,7 +957,7 @@ write_env_file() {
         prompt_value BROCCOLI__STORAGE__OBJECT_STORAGE__ACCESS_KEY "SeaweedFS/S3 access key from connection.env" ""
         prompt_secret BROCCOLI__STORAGE__OBJECT_STORAGE__SECRET_KEY "SeaweedFS/S3 secret key from connection.env" copied
       fi
-      BROCCOLI__STORAGE__BACKEND="$(storage_backend)" env_require_role worker || die "set these and re-run"
+      BROCCOLI__STORAGE__BACKEND="$(storage_backend)" env_require_role worker || { missing_shared_hint; die "set these and re-run"; }
       {
         env_line BROCCOLI_ROLE worker
         env_line COMPOSE_PROJECT_NAME broccoli-worker
@@ -953,8 +980,15 @@ write_env_file() {
       ;;
     gateway)
       prompt_value BROCCOLI_UPSTREAMS "Server upstreams, separated by spaces" ""
+      prompt_value BROCCOLI_DOMAIN "Public domain for HTTPS, e.g. judge.example.com (blank for plain HTTP)" ""
       prompt_value BROCCOLI_GATEWAY_HTTP_BIND "Gateway HTTP bind address" "0.0.0.0:80"
       env_require BROCCOLI_UPSTREAMS || die "set BROCCOLI_UPSTREAMS and re-run"
+      # A name only this host's /etc/hosts knows means nothing inside the
+      # container, so names are resolved here; anything but HOST[:PORT] is
+      # refused before Caddy splices it into its config.
+      BROCCOLI_UPSTREAMS="$(upstream_list "$BROCCOLI_UPSTREAMS")" \
+        || die "BROCCOLI_UPSTREAMS must list the servers as HOST or HOST:PORT, separated by spaces"
+      require_domain
       {
         env_line BROCCOLI_ROLE gateway
         env_line COMPOSE_PROJECT_NAME broccoli-gateway
@@ -962,6 +996,7 @@ write_env_file() {
         env_line CADDY_IMAGE "$caddy_image"
         env_line BROCCOLI_GATEWAY_HTTP_BIND "${BROCCOLI_GATEWAY_HTTP_BIND:-0.0.0.0:80}"
         env_line BROCCOLI_UPSTREAMS "$BROCCOLI_UPSTREAMS"
+        env_line BROCCOLI_DOMAIN "${BROCCOLI_DOMAIN:-}"
       } > "$ENV_FILE.tmp"
       mv "$ENV_FILE.tmp" "$ENV_FILE"
       ;;
@@ -981,7 +1016,8 @@ wait_until() {
     "$@" && return 0
     if [ "$attempt" = 24 ]; then
       compose ps
-      die "$label did not $verb within 120s"
+      compose logs --tail=40 || true
+      die "$label did not $verb within 120s; its containers and their latest logs are above"
     fi
     sleep 5
   done
@@ -1026,6 +1062,115 @@ wait_service_healthy() {
 
 wait_service_completed() {
   wait_until "$2" complete service_completed "$1" "$2"
+}
+
+# role_images: the images this role's containers run, from its env file.
+role_images() {
+  case "$ROLE" in
+    infra|single-host)
+      printf '%s\n' "${POSTGRES_IMAGE:-postgres:18-alpine}" "${REDIS_IMAGE:-redis:7-alpine}"
+      ! using_object_storage || printf '%s\n' "${SEAWEEDFS_IMAGE:-chrislusf/seaweedfs:4.15}"
+      ;;
+  esac
+  case "$ROLE" in
+    server|single-host) printf '%s\n' "$BROCCOLI_SERVER_IMAGE" ;;
+  esac
+  case "$ROLE" in
+    worker|single-host) printf '%s\n' "$BROCCOLI_WORKER_IMAGE" ;;
+    gateway) printf '%s\n' "${CADDY_IMAGE:-caddy:2-alpine}" ;;
+  esac
+}
+
+# require_images IMAGE...: every image given is on this machine. Containers
+# start with --pull never (a lab reaches no registry), so a missing image is
+# named here with how to get it, not left to a bare engine error.
+require_images() {
+  local image missing=""
+  for image in "$@"; do
+    [ -n "$image" ] || continue
+    docker image inspect "$image" >/dev/null 2>&1 || missing="$missing  $image"$'\n'
+  done
+  [ -n "$missing" ] || return 0
+  printf 'error: these images are not on this machine:\n%s' "$missing" >&2
+  cat >&2 <<EOF
+The installer loads images only from this bundle's images/ directory and never
+pulls. Load the missing ones (gzip -dc FILE.tar.gz | docker load), or pull
+each one from its registry on a machine that reaches it, then re-run.
+EOF
+  exit 1
+}
+
+# lan_address: this machine's first LAN address, for the URLs printed below.
+lan_address() {
+  local addr
+  addr="$(primary_ip)"
+  printf '%s\n' "${addr:-<this machine>}"
+}
+
+# public_url BIND: how another machine opens a port published on BIND.
+public_url() {
+  local host port
+  host="${1%:*}" port="$(bind_port "$1")"
+  case "$host" in
+    ""|"0.0.0.0"|"::"|"[::]") host="$(lan_address)" ;;
+  esac
+  if [ "$port" = 80 ]; then
+    printf 'http://%s/\n' "$host"
+  else
+    printf 'http://%s:%s/\n' "$host" "$port"
+  fi
+}
+
+# print_next_steps: what the operator does now that the role runs.
+print_next_steps() {
+  local admin="${BROCCOLI_BOOTSTRAP_ADMIN_USERNAME:-admin}" ports
+  echo
+  case "$ROLE" in
+    infra)
+      ports="$(bind_port "${POSTGRES_BIND:-0.0.0.0:5432}") and $(bind_port "${REDIS_BIND:-0.0.0.0:6379}")"
+      ! using_object_storage || ports="$(bind_port "${POSTGRES_BIND:-0.0.0.0:5432}"), $(bind_port "${REDIS_BIND:-0.0.0.0:6379}") and $(bind_port "${SEAWEEDFS_S3_BIND:-0.0.0.0:8333}")"
+      cat <<EOF
+Next, on every server and worker machine, in its extracted bundle directory:
+  - copy connection.env from here (servers and workers)
+  - copy server-secrets.env from here (servers only: it holds the database
+    and admin passwords)
+  - run ./install.sh server or ./install.sh worker
+They reach this node at ${BROCCOLI_INFRA_HOST:-$(lan_address)}: keep ports $ports open to
+them and closed to contestants.
+EOF
+      ;;
+    server|single-host)
+      cat <<EOF
+Open $(public_url "${BROCCOLI_HTTP_BIND:-0.0.0.0:3000}") and sign in as '$admin'. The password is
+BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD in $ENV_FILE:
+  grep BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD $ENV_FILE
+EOF
+      [ "$ROLE" = single-host ] || cat <<EOF
+Add judges with ./install.sh worker on each worker machine; the admin System
+page lists every server and worker. To put several servers behind one
+address, install a gateway (README.md, "Several servers behind a gateway").
+EOF
+      ;;
+    worker)
+      cat <<EOF
+Worker ${BROCCOLI__WORKER__ID:-} is up. The admin System page lists it among
+the workers; repeat on every judge machine.
+EOF
+      ;;
+    gateway)
+      if [ -n "${BROCCOLI_DOMAIN:-}" ]; then
+        cat <<EOF
+Open https://$BROCCOLI_DOMAIN/. Caddy gets its certificate from Let's Encrypt
+as it starts, which needs DNS for $BROCCOLI_DOMAIN pointing here and
+ports 80 and 443 open from the internet. If the page does not load within a
+minute, the reason is in the gateway's log:
+  docker compose -p $COMPOSE_PROJECT_NAME --env-file $ENV_FILE -f $COMPOSE_FILE logs gateway
+EOF
+      else
+        echo "Open $(public_url "${BROCCOLI_GATEWAY_HTTP_BIND:-0.0.0.0:80}")"
+      fi
+      ;;
+  esac
 }
 
 if [ "$#" -gt 1 ]; then
@@ -1075,6 +1220,18 @@ if [ -f "$ENV_FILE" ]; then
   if [ "$ROLE" = "server" ] && [ -n "${BROCCOLI_GATEWAY_HOSTS:-}" ]; then
     gateway_trusted_proxies
     env_set_if_changed BROCCOLI__SERVER__TRUSTED_PROXIES "$BROCCOLI__SERVER__TRUSTED_PROXIES"
+  fi
+  # A gateway re-run takes new upstreams or a domain passed for this run.
+  if [ "$ROLE" = "gateway" ]; then
+    if [ -n "${BROCCOLI_UPSTREAMS:-}" ]; then
+      BROCCOLI_UPSTREAMS="$(upstream_list "$BROCCOLI_UPSTREAMS")" \
+        || die "BROCCOLI_UPSTREAMS must list the servers as HOST or HOST:PORT, separated by spaces"
+      env_set_if_changed BROCCOLI_UPSTREAMS "$BROCCOLI_UPSTREAMS"
+    fi
+    if [ -n "${BROCCOLI_DOMAIN:-}" ]; then
+      require_domain
+      env_set_if_changed BROCCOLI_DOMAIN "$BROCCOLI_DOMAIN"
+    fi
   fi
 else
   write_env_file
@@ -1126,6 +1283,8 @@ if is_dry_run; then
   exit 0
 fi
 
+mapfile -t images < <(role_images)
+require_images "${images[@]}"
 start_role
 
 case "$ROLE" in
@@ -1144,7 +1303,9 @@ case "$ROLE" in
     wait_service_healthy worker "worker"
     ;;
   gateway)
-    wait_http "$(gateway_health_url)" "gateway health"
+    # The container's own check reaches the servers through the gateway on a
+    # loopback port inside it, so it holds with or without a domain.
+    wait_service_healthy gateway "gateway health"
     ;;
   single-host)
     wait_service_healthy db "PostgreSQL"
@@ -1162,7 +1323,13 @@ if should_run_stress_smoke; then
   [ -x stress-test/broccoli-stress-test ] || die "stress-test/broccoli-stress-test is missing or not executable"
   case "$ROLE" in
     server|gateway|single-host)
-      base_url="$(if [ "$ROLE" = gateway ]; then gateway_health_url; else host_health_url; fi)"
+      if [ "$ROLE" = gateway ] && [ -n "${BROCCOLI_DOMAIN:-}" ]; then
+        base_url="https://$BROCCOLI_DOMAIN/healthz"
+      elif [ "$ROLE" = gateway ]; then
+        base_url="$(gateway_health_url)"
+      else
+        base_url="$(host_health_url)"
+      fi
       # A small judged run on bootstrapped A+B fixtures: every submission
       # must come back with its expected verdict. The latency budget is loose
       # because a fresh single-host install judges one case at a time; this
@@ -1188,3 +1355,4 @@ Env file: $ENV_FILE
 Logs: docker compose -p $COMPOSE_PROJECT_NAME --env-file $ENV_FILE -f $COMPOSE_FILE logs -f
 Runbook: docs/operator-runbook.md
 EOF
+print_next_steps

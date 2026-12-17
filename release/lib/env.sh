@@ -180,3 +180,21 @@ env_require_role() {
   # shellcheck disable=SC2086 # names is a list of variable names
   env_require $names
 }
+
+# env_follow_bundle_image FILE KEY EXAMPLE: point KEY (an image) in FILE at the
+# image EXAMPLE names, the one a bundle ships, when FILE names another version
+# of the same image. An env file carried from an older bundle into a newer one
+# still names the old version, and starting it would run the old release
+# again. An image of another name is the operator's own, and stays.
+env_follow_bundle_image() {
+  local file="$1" key="$2" example="$3" current want
+  want="$(env_get "$example" "$key")"
+  current="$(env_get "$file" "$key")"
+  [ -n "$want" ] && [ "$current" != "$want" ] || return 0
+  case "$current" in
+    "" | "${want%:*}":*) ;;
+    *) return 0 ;;
+  esac
+  env_set "$file" "$key" "$want" || return 1
+  echo "updated $key in $file to $want, the image this bundle ships"
+}

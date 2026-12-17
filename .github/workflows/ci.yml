@@ -62,6 +62,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Name the image
         id: names
         env:
@@ -158,6 +163,11 @@ jobs:
           - name: server integration
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
 
       # Installs the toolchain rust-toolchain.toml pins, with its components
       # and targets. Every cargo command in the repository, plugin builds
@@ -375,6 +385,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
 
@@ -438,6 +453,11 @@ jobs:
       ISOLATE_VERSION: v2.0
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
@@ -600,6 +620,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
+
       # caddy validate and the airgap TLS loop skip without a local Caddy image.
       - name: Pull the gateway images
         run: docker pull caddy:2-alpine && docker pull caddy:2
@@ -634,6 +659,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/docker-hub-login
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          token: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - uses: ./.github/actions/plugin-assets
         if: needs.server-image.result != 'success'

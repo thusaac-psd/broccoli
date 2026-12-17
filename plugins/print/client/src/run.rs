@@ -43,9 +43,19 @@ fn seat_label(job: &Job) -> String {
     parts.join(" \u{b7} ")
 }
 
+/// The contest's banner (its Printing settings), else the station's own.
+fn banner(cfg: &Config, job: &Job) -> String {
+    job.banner
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| cfg.banner.clone())
+}
+
 fn render_job(cfg: &Config, job: &Job) -> Result<render::Rendered> {
     let meta = DocMeta {
-        banner: cfg.banner.clone(),
+        banner: banner(cfg, job),
         problem_label: job.problem_label.clone(),
         who: job
             .display_name
@@ -114,19 +124,6 @@ fn process_job(client: &ServerClient, cfg: &Config, printer: &PrinterCfg, job: &
             return;
         }
     };
-
-    if rendered.pages as u32 > cfg.max_pages {
-        let msg = format!("{} pages exceeds limit {}", rendered.pages, cfg.max_pages);
-        eprintln!("    ✗ {msg}");
-        report(
-            client,
-            job.id,
-            "failed",
-            Some(rendered.pages as u32),
-            Some(&msg),
-        );
-        return;
-    }
 
     let path = temp_pdf_path(job);
     if let Err(e) = std::fs::write(&path, &rendered.bytes) {
@@ -259,6 +256,13 @@ pub fn run(cfg: &Config, once: bool) -> Result<()> {
         });
     }
 
+    if cfg.max_pages.is_some() {
+        eprintln!(
+            "note: max_pages in the config file is no longer used; the contest's \
+             Printing > Max pages setting is checked when a job is sent"
+        );
+    }
+
     let clients: Vec<ServerClient> = cfg.servers.iter().map(ServerClient::new).collect();
     let printer_names = cfg.printer_names();
 
@@ -301,7 +305,22 @@ mod tests {
             created_at: None,
             room: None,
             seat: None,
+            banner: None,
         }
+    }
+
+    #[test]
+    fn the_contests_banner_wins_over_the_stations() {
+        let cfg = Config {
+            banner: "Station banner".into(),
+            ..Config::default()
+        };
+        let mut j = job(None);
+        assert_eq!(banner(&cfg, &j), "Station banner");
+        j.banner = Some("  ".into());
+        assert_eq!(banner(&cfg, &j), "Station banner");
+        j.banner = Some("Regionals 2026".into());
+        assert_eq!(banner(&cfg, &j), "Regionals 2026");
     }
 
     #[test]
