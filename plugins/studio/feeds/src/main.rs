@@ -681,31 +681,9 @@ async fn main() -> ExitCode {
                 Err(e) => failed(&e),
             };
         }
-        Command::Capture(command) => {
-            let done = match command {
-                CaptureCommand::Run { agent, server } => return capture_run(agent, server).await,
-                #[cfg(target_os = "linux")]
-                CaptureCommand::Install {
-                    server,
-                    ffmpeg,
-                    hostname,
-                    root,
-                } => capture_install(server, ffmpeg, hostname, &root).await,
-                #[cfg(target_os = "linux")]
-                CaptureCommand::Uninstall { root } => {
-                    let layout = broccoli_feeds::install::CaptureLayout::under(&root);
-                    broccoli_feeds::install::uninstall_capture(&layout).map(|()| {
-                        println!("The capture agent is gone from this machine.");
-                    })
-                }
-            };
-            return match done {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(e) => failed(&e),
-            };
-        }
+        Command::Capture(command) => return capture_command(command).await,
     };
-    let done = match command {
+    match command {
         RelayCommand::Run {
             target,
             key_file,
@@ -713,20 +691,52 @@ async fn main() -> ExitCode {
             dir,
             take_over,
             name,
-        } => {
-            return match relay_key(key_file) {
-                Ok(key) => run(target, key, mediamtx, dir, take_over, name).await,
-                Err(e) => {
-                    error!("{e:#}");
-                    ExitCode::FAILURE
-                }
-            };
+        } => match relay_key(key_file) {
+            Ok(key) => run(target, key, mediamtx, dir, take_over, name).await,
+            Err(e) => logged(Err(e)),
+        },
+        #[cfg(target_os = "linux")]
+        RelayCommand::Install { target } => logged(install(target)),
+        #[cfg(target_os = "linux")]
+        RelayCommand::Uninstall { contest } => logged(broccoli_feeds::install::uninstall(contest)),
+    }
+}
+
+/// Runs a `capture` command. Only Linux installs the agent as a service;
+/// elsewhere it is run in the contestant's own session.
+async fn capture_command(command: CaptureCommand) -> ExitCode {
+    match command {
+        CaptureCommand::Run { agent, server } => capture_run(agent, server).await,
+        #[cfg(target_os = "linux")]
+        CaptureCommand::Install {
+            server,
+            ffmpeg,
+            hostname,
+            root,
+        } => finished(capture_install(server, ffmpeg, hostname, &root).await),
+        #[cfg(target_os = "linux")]
+        CaptureCommand::Uninstall { root } => {
+            let layout = broccoli_feeds::install::CaptureLayout::under(&root);
+            finished(
+                broccoli_feeds::install::uninstall_capture(&layout).map(|()| {
+                    println!("The capture agent is gone from this machine.");
+                }),
+            )
         }
-        #[cfg(target_os = "linux")]
-        RelayCommand::Install { target } => install(target),
-        #[cfg(target_os = "linux")]
-        RelayCommand::Uninstall { contest } => broccoli_feeds::install::uninstall(contest),
-    };
+    }
+}
+
+/// `done`'s exit code, as [`failed`] gives it for an error.
+#[cfg(target_os = "linux")]
+fn finished(done: anyhow::Result<()>) -> ExitCode {
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => failed(&e),
+    }
+}
+
+/// `done`'s exit code, its error logged.
+fn logged(done: anyhow::Result<()>) -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

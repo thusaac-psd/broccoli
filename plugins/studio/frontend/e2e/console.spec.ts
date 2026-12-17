@@ -702,10 +702,12 @@ test.describe('director console', () => {
       { id: 5, name: 'Lunch break', version: 1 },
     ];
     await open(page, { state });
-    // No separate slate scene: the cards are the slates, each drawn.
+    // No separate slate scene: the cards are the slates, each drawn, in
+    // their own tab beside the composer.
     await expect(
       page.locator('[role="radio"][data-scene="slate"]'),
     ).toHaveCount(0);
+    await page.getByTestId('open-slates').click();
     const cards = page.getByTestId('slate-cards');
     await expect(cards.locator('[data-slate="5"] .bc-slate')).toContainText(
       'Lunch break v1',
@@ -723,6 +725,10 @@ test.describe('director console', () => {
         scene: 'slate',
         params: { slate: 4, version: 3 },
       });
+    await expect(page.getByTestId('open-slates')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.getByTestId('take').click();
     await expect(pane(page, 'program').locator('.bc-slate')).toContainText(
       'Opening v3',
@@ -750,7 +756,7 @@ test.describe('director console', () => {
     expect(state.moves.map((m) => m.action).at(-1)).toBe('update-on-air');
   });
 
-  test('slate cards fill two rows, the one in preview among them, and the rest open behind a count', async ({
+  test('slate cards show a few rows, the one in preview among them, and the rest open behind a count', async ({
     page,
   }, info) => {
     const state = new FakeShow();
@@ -759,26 +765,53 @@ test.describe('director console', () => {
       name: `Slate ${i + 1}`,
       version: 1,
     }));
-    // The slate in preview sits past the first two rows.
+    // The slate in preview sits past the first rows.
     state.preview = { scene: 'slate', params: { slate: 18, version: 1 } };
     await open(page, { state });
+    await page.getByRole('tab', { name: 'Slates' }).click();
     const cards = page.getByTestId('slate-cards');
-    // Eight across: fourteen slates, the count, the editor's card.
-    await expect(cards.getByRole('radio')).toHaveCount(14);
+    // Two across, four rows: six slates, the count, the editor's card.
+    await expect(cards.getByRole('radio')).toHaveCount(6);
     await expect(cards.getByRole('radio', { name: 'Slate 18' })).toBeVisible();
-    await expect(cards.getByRole('radio', { name: 'Slate 14' })).toHaveCount(0);
+    await expect(cards.getByRole('radio', { name: 'Slate 6' })).toHaveCount(0);
     const more = cards.getByTestId('slate-cards-more');
-    await expect(more).toHaveText('6 more');
+    await expect(more).toHaveText('14 more');
     const rows = await cards.evaluate(
       (el) => getComputedStyle(el).gridTemplateRows.split(' ').length,
     );
-    expect(rows).toBe(2);
+    expect(rows).toBe(4);
     await page.screenshot({ path: info.outputPath('slate-cards.png') });
     await more.click();
     await expect(cards.getByRole('radio')).toHaveCount(20);
     await expect(more).toHaveText('Show fewer');
     await more.click();
-    await expect(cards.getByRole('radio')).toHaveCount(14);
+    await expect(cards.getByRole('radio')).toHaveCount(6);
+  });
+
+  test('on a laptop screen the standings keep their rows, and stay put as the scene changes', async ({
+    page,
+  }) => {
+    await open(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const table = page.getByTestId('standings');
+    const visibleRows = () =>
+      table.locator('tbody tr').evaluateAll((rows) => {
+        const list = rows[0]!
+          .closest('.overflow-auto')!
+          .getBoundingClientRect();
+        return rows.filter((row) => {
+          const box = row.getBoundingClientRect();
+          return box.top >= list.top && box.bottom <= list.bottom;
+        }).length;
+      });
+    await expect.poll(visibleRows).toBeGreaterThanOrEqual(12);
+    const top = async () => (await table.boundingBox())!.y;
+    const before = await top();
+    // Each scene has its own fields; none of them moves the standings.
+    for (const scene of ['split', 'lower-third', 'first-solve', 'team']) {
+      await page.locator(`[role="radio"][data-scene="${scene}"]`).click();
+      expect(await top()).toBe(before);
+    }
   });
 
   test('a lower third and a notice saved once are picked with a click', async ({
@@ -1397,6 +1430,46 @@ test.describe('auto-cut', () => {
   });
 });
 
+test.describe('director console on a small screen', () => {
+  for (const [name, width, height] of [
+    ['a tablet', 820, 1180],
+    ['a phone', 390, 844],
+  ] as const) {
+    test(`on ${name} the page scrolls as one column: monitors, the next shot, the standings, then the tabs`, async ({
+      page,
+    }) => {
+      await open(page);
+      await page.setViewportSize({ width, height });
+      const box = async (testId: string) =>
+        (await page.getByTestId(testId).boundingBox())!;
+      const tabs = (await page.getByRole('tablist').boundingBox())!;
+      const monitor = (await pane(page, 'program').boundingBox())!;
+      const take = await box('take');
+      const standings = (await page
+        .getByTestId('standings')
+        .locator('xpath=ancestor::section')
+        .boundingBox())!;
+      expect(monitor.y + monitor.height).toBeLessThanOrEqual(take.y);
+      expect(take.y + take.height).toBeLessThan(standings.y);
+      expect(standings.y + standings.height).toBeLessThanOrEqual(tabs.y);
+      // Nothing is wider than the screen, and the strip above the monitors
+      // ends before they start.
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+      const strip = (await page
+        .getByTestId('studio-console')
+        .locator('> *')
+        .first()
+        .boundingBox())!;
+      const preview = (await pane(page, 'preview').boundingBox())!;
+      expect(strip.y + strip.height).toBeLessThanOrEqual(preview.y);
+    });
+  }
+});
+
 test.describe('feed wall', () => {
   const RELAY_URL = 'http://relay.test:8889';
 
@@ -1551,6 +1624,57 @@ test.describe('feed wall', () => {
     await expect(
       tile(page, team.user_id).getByText('On air', { exact: true }),
     ).toBeVisible();
+  });
+
+  test('side by side, one search narrows the standings and the wall, and a team picked in one comes into view in the other', async ({
+    page,
+  }) => {
+    const { state } = await openWall(page);
+    const lower = page.getByTestId('lower-switch');
+    await lower.getByRole('radio', { name: 'Side by side' }).click();
+    const standings = page.getByTestId('standings');
+    await expect(standings).toBeVisible();
+    await expect(wall(page)).toBeVisible();
+    // One search box, the standings', for both.
+    await expect(page.getByPlaceholder('Team, school or seat')).toBeHidden();
+    await page.getByPlaceholder('Team, school or member').fill('Team 150');
+    await expect(standings.locator('tbody tr')).toHaveCount(1);
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(1);
+    await page.getByPlaceholder('Team, school or member').fill('');
+    // A row far down the standings: its tile scrolls into view on the wall.
+    const team = board(false).rows[149]!;
+    await standings.locator(`tr[data-team="${team.user_id}"]`).click();
+    await expect.poll(() => state.preview.params.team).toBe(team.user_id);
+    await expect(tile(page, team.user_id)).toBeInViewport();
+    // And a tile picked on the wall brings its row into view.
+    await wall(page)
+      .locator('ul')
+      .evaluate((list) => (list.scrollTop = 0));
+    await tile(page, 1003).getByRole('button').first().click();
+    await expect(standings.locator('tr[data-team="1003"]')).toBeInViewport();
+  });
+
+  test('the wall keeps its filter and the search while the standings are shown instead', async ({
+    page,
+  }) => {
+    await openWall(page);
+    const lower = page.getByTestId('lower-switch');
+    await page
+      .getByTestId('wall-filter')
+      .getByRole('radio', { name: 'Top 12' })
+      .click();
+    await page.getByPlaceholder('Team, school or seat').fill('Zhejiang');
+    const shown = await wall(page).locator('li[data-team]').count();
+    expect(shown).toBeLessThan(12);
+    await lower.getByRole('radio', { name: 'Standings' }).click();
+    await expect(page.getByPlaceholder('Team, school or member')).toHaveValue(
+      'Zhejiang',
+    );
+    await lower.getByRole('radio', { name: 'Feed wall' }).click();
+    await expect(
+      page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 12' }),
+    ).toBeChecked();
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(shown);
   });
 
   test('filters narrow the wall with no typing, and a seat finds its team', async ({

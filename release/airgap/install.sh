@@ -212,6 +212,9 @@ case "$ROLE" in
       BROCCOLI_HTTP_BIND BROCCOLI_EDGE_SUBNET BROCCOLI_EDGE_RANGE BROCCOLI_GATEWAY_EDGE_IP BROCCOLI_GATEWAY_TRUSTED_PROXIES
     [ -n "$COMPOSE" ] || { echo "no working docker/podman compose provider found" >&2; exit 2; }
     bash "$here/load-bundle.sh" --bundle "$BUNDLE"
+    # An .env.server carried over from the previous bundle (an upgrade) runs
+    # this bundle's server, not the previous one again.
+    env_follow_bundle_image "$server_env" BROCCOLI_SERVER_IMAGE "$BUNDLE/compose/.env.server.example"
     record_node_id "$server_env" server
     [ -n "$GATEWAY_HOSTS" ] || gateway_tls_issue
     # Relabel every bind-mount SOURCE for rootless Podman under SELinux Enforcing
@@ -282,6 +285,7 @@ EOF
     [ -f "$worker_env" ] || { echo "missing $worker_env — run setup.sh --role worker (or copy compose/.env.worker.example and fill in secrets)" >&2; exit 2; }
     require_role_env .env.worker -- worker
     bash "$here/load-bundle.sh" --bundle "$BUNDLE"
+    env_follow_bundle_image "$worker_env" BROCCOLI_WORKER_IMAGE "$BUNDLE/compose/.env.worker.example"
     record_node_id "$worker_env" worker
     # build-bundle.sh stages the preflight into the bundle at native/.
     # --host-only: isolate and the compilers live in the worker image, so only

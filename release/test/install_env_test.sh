@@ -147,4 +147,38 @@ grep -q 'several addresses (192.168.1.5 10.0.0.7)' "$T/addr.log" || fail "no war
 [ "$(env_get connection.env BROCCOLI__STORAGE__OBJECT_STORAGE__ENDPOINT)" = 'http://192.168.1.5:8333' ] \
   || fail "infra address not taken from the first address"
 cd ..
+
+# A gateway takes a domain for HTTPS and checks what reaches its Caddyfile:
+# upstreams are HOST[:PORT] (names resolved here, since the container cannot
+# read this host's /etc/hosts) and the domain is one DNS name.
+mkdir gw && cp -r install.sh lib docker-compose.*.template gw/ && cd gw
+BROCCOLI_UPSTREAMS='localhost:3000 10.0.0.22' BROCCOLI_DOMAIN=judge.example.com run gateway || fail "gateway dry run with a domain"
+[ "$(env_get .env.gateway BROCCOLI_DOMAIN)" = judge.example.com ] || fail "gateway did not record its domain"
+[ "$(env_get .env.gateway BROCCOLI_UPSTREAMS)" = '127.0.0.1:3000 10.0.0.22:3000' ] \
+  || fail "gateway upstreams not resolved and given ports: $(env_get .env.gateway BROCCOLI_UPSTREAMS)"
+if BROCCOLI_DOMAIN='https://judge.example.com' run gateway; then fail "a domain with a scheme was accepted on a re-run"; fi
+rm -f .env.gateway
+if BROCCOLI_UPSTREAMS='10.0.0.21:3000;rm' run gateway; then fail "a malformed upstream was accepted"; fi
+if BROCCOLI_UPSTREAMS='10.0.0.21' BROCCOLI_DOMAIN='judge.example.com:443' run gateway; then fail "a domain with a port was accepted"; fi
+cd ..
+
+# A server or worker missing what the infra node hands over says to copy it.
+mkdir bare && cp -r install.sh lib docker-compose.*.template bare/ && cd bare
+BROCCOLI_DRY_RUN=1 ./install.sh server </dev/null >"$T/bare.log" 2>&1 && fail "a server with no connection settings installed"
+grep -q 'copy connection.env and server-secrets.env from the infra node' "$T/bare.log" \
+  || fail "a server missing connection.env does not say to copy it"
+BROCCOLI_DRY_RUN=1 ./install.sh worker </dev/null >"$T/bare.log" 2>&1 && fail "a worker with no connection settings installed"
+grep -q 'copy connection.env from the infra node' "$T/bare.log" || fail "a worker missing connection.env does not say to copy it"
+cd ..
+
+# An image the bundle did not load is named, with how to load it, before any
+# container starts: containers start with --pull never.
+if docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  rm -f .env.server
+  BROCCOLI_SERVER_IMAGE=broccoli-test/no-such-server:none BROCCOLI__SERVER__ID=s1 BROCCOLI_NONINTERACTIVE=1 \
+    ./install.sh server </dev/null >"$T/img.log" 2>&1 && fail "a server started without its image"
+  rm -f .env.server
+  grep -q 'not on this machine' "$T/img.log" && grep -q 'broccoli-test/no-such-server:none' "$T/img.log" \
+    || { cat "$T/img.log"; fail "a missing image is not named"; }
+fi
 echo PASS

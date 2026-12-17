@@ -407,6 +407,10 @@ pub struct SeatAssignment {
     pub room: Option<String>,
     #[schema(example = "B12")]
     pub seat: Option<String>,
+    /// The hostname of the machine the contestant uses.
+    #[serde(default)]
+    #[schema(example = "lab-b-12")]
+    pub machine: Option<String>,
     /// The team's members, in order.
     #[serde(default)]
     #[schema(example = json!(["Alice Wang", "Bob Li"]))]
