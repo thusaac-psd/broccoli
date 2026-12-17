@@ -20,10 +20,6 @@ pub fn run_setup(config_path: &Path) -> Result<()> {
     cfg.servers = collect_servers()?;
     cfg.printers = collect_printers()?;
 
-    cfg.max_pages = Input::new()
-        .with_prompt("Max pages per job")
-        .default(cfg.max_pages)
-        .interact_text()?;
     cfg.banner = Input::new()
         .with_prompt("Header banner (e.g. contest name, optional)")
         .allow_empty(true)

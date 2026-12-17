@@ -54,6 +54,8 @@ pub struct NewJob {
     pub source: String,
     pub pages_est: i32,
     pub status: JobStatus,
+    /// Whether the job takes one of its author's prints.
+    pub quota_counted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -104,7 +106,7 @@ struct CountRow {
 }
 
 const INSERT_COLS: &str = "contest_id, user_id, username, display_name, problem_label, \
-    submission_id, language, filename, source, pages_est, status";
+    submission_id, language, filename, source, pages_est, status, quota_counted";
 
 /// Bind one job's values into `p` and return its `(...)` VALUES tuple. Binding
 /// left-to-right keeps placeholder numbering in column order, and threading a
@@ -112,7 +114,7 @@ const INSERT_COLS: &str = "contest_id, user_id, username, display_name, problem_
 /// ($1..$11, $12..$22, ...).
 fn bind_row(p: &mut Params, job: &NewJob) -> String {
     format!(
-        "({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
+        "({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})",
         bind_opt(p, job.contest_id),
         p.bind(job.user_id),
         p.bind(job.username.clone()),
@@ -124,6 +126,7 @@ fn bind_row(p: &mut Params, job: &NewJob) -> String {
         p.bind(job.source.clone()),
         p.bind(job.pages_est),
         p.bind(job.status.as_str()),
+        p.bind(job.quota_counted),
     )
 }
 
@@ -189,6 +192,22 @@ pub fn claim_quota(
         max = p.bind(max),
     );
     Ok(host.db.execute_with_args(&sql, &p.into_args())? > 0)
+}
+
+/// Give job `id`'s print back to its author when it holds one, once: the job
+/// stops holding it in the same statement, so a repeated failure or a cancel
+/// after a failure gives nothing more.
+pub fn refund_job_quota(host: &Host, id: i64) -> Result<(), SdkError> {
+    let mut p = Params::new();
+    let sql = format!(
+        "WITH job AS (UPDATE print_job SET quota_counted = false \
+           WHERE id = {} AND quota_counted RETURNING contest_id, user_id) \
+         UPDATE print_quota q SET jobs = GREATEST(q.jobs - 1, 0) FROM job \
+         WHERE q.contest_id = job.contest_id AND q.user_id = job.user_id",
+        p.bind(id)
+    );
+    host.db.execute_with_args(&sql, &p.into_args())?;
+    Ok(())
 }
 
 /// Return `jobs` claimed by [`claim_quota`] for prints that were never queued.
@@ -450,6 +469,7 @@ mod tests {
             source: "int main(){}".into(),
             pages_est: 1,
             status: JobStatus::Pending,
+            quota_counted: true,
         }
     }
 
