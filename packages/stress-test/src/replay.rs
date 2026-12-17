@@ -65,8 +65,8 @@ pub struct ReplayArgs {
     /// has more than one.
     #[arg(long, value_name = "TYPE", requires = "export")]
     pub problem_type: Option<String>,
-    /// Play only the export's top N teams in their final ICPC order, with
-    /// all their submissions.
+    /// Play only the export's top N teams in their final order (most solved,
+    /// then least penalty time), with all their submissions.
     #[arg(long, value_name = "N", requires = "export")]
     pub top: Option<usize>,
     /// Remove a finished replay instead: its contest, the users the replay

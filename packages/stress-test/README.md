@@ -157,8 +157,8 @@ broccoli-stress-test replay --url ... --admin-username ... --admin-password ... 
 
 - It enrolls one user per team under the team's name in the export, and makes
   one stand-in problem per problem label. `--top N` plays only the N teams that
-  finished highest in ICPC order (most solved, then least penalty time), with
-  all their submissions.
+  finished highest (most solved, then least penalty time), with all their
+  submissions.
 - Each submission goes in as a stand-in program, not its source. The program
   waits as long as the contest took to judge it (log-normal, median 1.8 s, 90%
   under 4.7 s, the same for the same row on every run, at most 10 s, divided by

@@ -103,10 +103,10 @@ fn verdict_named(name: &str) -> anyhow::Result<Option<Verdict>> {
 }
 
 /// Penalty minutes per rejected submission before a problem's first
-/// accepted one, under ICPC rules.
+/// accepted one.
 const PENALTY_MINUTES: u64 = 20;
 
-/// The teams in their final ICPC order: most problems solved, then least
+/// The teams in their final order: most problems solved, then least
 /// penalty time (the whole minutes to each first accepted submission, and 20
 /// for each rejected one before it), then the earlier last solve, then by
 /// name. A team that never submitted is not in the export.
