@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardRow } from './feed/types.ts';
-import { gapTo, isScored, podium } from './standing.ts';
+import {
+  figuresOf,
+  gapTo,
+  hasResult,
+  isScored,
+  placeOf,
+  podium,
+} from './standing.ts';
 
 const row = (extra: Partial<BoardRow>): BoardRow => ({
   user_id: 1,
@@ -96,4 +103,21 @@ test('a scored board needs points to stand on the podium', () => {
     ]),
     [1, undefined],
   );
+});
+
+test('a team without a result has no place and no figures', () => {
+  const level = row({ rank: 1, solved: 0, penalty_minutes: 0 });
+  assert.equal(hasResult(level), false);
+  assert.equal(placeOf(level), undefined);
+  assert.deepEqual(figuresOf(level), {});
+  const solved = row({ rank: 4, solved: 2, penalty_minutes: 61 });
+  assert.equal(placeOf(solved), 4);
+  assert.deepEqual(figuresOf(solved), {
+    solved: 2,
+    penalty: 61,
+    score: undefined,
+  });
+  const scored = row({ rank: 2, score: 35 });
+  assert.equal(placeOf(scored), 2);
+  assert.equal(figuresOf(scored).score, 35);
 });

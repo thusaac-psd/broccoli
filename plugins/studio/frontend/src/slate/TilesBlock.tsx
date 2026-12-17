@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import { contestClock, contestTime, formatClock } from '../clock.ts';
-import { podium } from '../standing.ts';
+import { placeOf, podium } from '../standing.ts';
 import { TILE_SECONDS } from './model.ts';
 import type { SlateData } from './SlateCanvas.tsx';
 import {
@@ -120,13 +120,17 @@ export function TilesBlock({
                     data-medal={medal}
                     style={{ height: TILE.h }}
                   >
-                    <span className="rank">{row.rank ?? ''}</span>
+                    <span className="rank">{placeOf(row) ?? ''}</span>
                     <span className="name">
                       {row.short_name ?? row.display_name}
                     </span>
                     <span className="figure">
-                      <b>{figure.main}</b>
-                      {figure.side !== null ? <i>{figure.side}</i> : null}
+                      {figure ? (
+                        <>
+                          <b>{figure.main}</b>
+                          {figure.side !== null ? <i>{figure.side}</i> : null}
+                        </>
+                      ) : null}
                     </span>
                     <span className="cells">
                       {board.problems.map((problem, j) => (

@@ -1,7 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useMemo } from 'react';
 
-import { podium } from '../standing.ts';
+import { hasResult, podium } from '../standing.ts';
 import { scored } from './charts.ts';
 import {
   bestCols,
@@ -86,9 +86,12 @@ export function FloorBlock({
             {room.name ? <h3>{room.name}</h3> : null}
             {room.cells.map((seat) => {
               const top = seat.team ? podium(seat.team) : undefined;
-              const figure = showsScore
-                ? seat.team?.score
-                : (seat.team?.solved ?? undefined);
+              const figure =
+                !seat.team || !hasResult(seat.team)
+                  ? undefined
+                  : showsScore
+                    ? seat.team.score
+                    : seat.team.solved;
               const shown = figure !== undefined && figures;
               // The ems the name has once the rank and figure are set.
               const ems =

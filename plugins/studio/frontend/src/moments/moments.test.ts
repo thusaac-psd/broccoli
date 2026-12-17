@@ -108,7 +108,7 @@ test('many tries on an unsolved problem: the top of the board first, then a run 
     row(1, 1, 1, [solved, tried(2), untried]),
     row(2, 2, 1, [{ ...solved, rejected: 5 }, untried, untried]),
     row(3, 40, 0, [tried(7), tried(3, 1), untried]),
-    row(4, 3, 0, [tried(3), untried, untried]),
+    row(4, 3, 1, [tried(3), solved, untried]),
     row(5, 41, 0, [tried(9), untried, untried], { disqualified: true }),
   ]);
   const found = manyTries(board);
@@ -360,4 +360,15 @@ test('a top team’s run waiting for its result is news while it is fresh, and n
     held.map((m) => m.kind),
     ['submitted', 'submitted'],
   );
+});
+
+test('before any team has a result no team is at the top or named by rank', () => {
+  const pending: BoardCell = { status: 'pending', pending: 1 };
+  const board = boardOf([
+    row(1, 1, 0, [pending, untried, untried]),
+    row(2, 1, 0, [{ status: 'rejected', rejected: 3 }, untried, untried]),
+  ]);
+  const found = manyTries(board);
+  assert.equal(found[0]?.team?.rank, undefined);
+  assert.equal(found[0]?.weight, 40 + 3);
 });

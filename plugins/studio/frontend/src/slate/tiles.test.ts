@@ -78,3 +78,9 @@ test('a tile shows solved and penalty, or the score in a scored contest', () => 
     side: null,
   });
 });
+
+test('a tile shows no figure before its team has a result', () => {
+  const icpc = board();
+  const level = { ...icpc.rows[0]!, rank: 1, solved: 0, penalty_minutes: 0 };
+  assert.equal(tileFigure(icpc, level), null);
+});

@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 
 import { boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
-import { isScored } from '../standing.ts';
+import { figuresOf, isScored, placeOf } from '../standing.ts';
 
 /** Rows the board shows at once: at most 12 on air, for a phone to read. */
 export const BOARD_ROWS = 12;
@@ -125,14 +125,14 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
               transform: `translateY(${i * ROW_PX}px)`,
             }}
           >
-            <div className="rank">{row.rank ?? ''}</div>
+            <div className="rank">{placeOf(row) ?? ''}</div>
             <div className="team">{row.display_name}</div>
             {scored ? (
-              <div className="num">{row.score ?? ''}</div>
+              <div className="num">{figuresOf(row).score ?? ''}</div>
             ) : (
               <>
-                <div className="num">{row.solved ?? ''}</div>
-                <div className="pen">{row.penalty_minutes ?? ''}</div>
+                <div className="num">{figuresOf(row).solved ?? ''}</div>
+                <div className="pen">{figuresOf(row).penalty ?? ''}</div>
               </>
             )}
             {row.cells.map((cell, j) => {
