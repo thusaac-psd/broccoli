@@ -155,6 +155,12 @@ one per token, 4 to 16):
   of its own or of the call it is nested in, reuses it for every further
   statement and transaction, so a call never waits on a permit it holds
   (`plugin_core::executor::CallLocals` carries it across the call tree);
+- a plugin holds at most `MAX_OPEN_TXNS_PER_PLUGIN` (8) transactions open at
+  once on a server, since each pins a connection. A `db_begin` past the cap
+  waits for one to end, no longer than its call's deadline, so a burst of
+  requests that each take a transaction queues instead of failing; a call that
+  already holds a transaction of its own is refused at once, since the slot it
+  would wait for may be its own (`TxnSlot::wait`);
 - a plugin with no idle connection, while the pools already hold `budget`
   connections, first closes an idle connection of another plugin;
 - a connection released while the pools hold more than `budget` is closed

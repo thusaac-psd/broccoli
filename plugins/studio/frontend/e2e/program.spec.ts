@@ -113,11 +113,16 @@ test.describe('program overlay', () => {
   }) => {
     const { unanswered, keyed, leaked } = await open(page);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(12);
+    await expect(screen.locator('.board .row')).toHaveCount(13);
     await expect(screen.locator('.board .row').first()).toContainText(
       '炸鸡块不加辣',
     );
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
+    // The rows fill the frame down to a 24 px gap over the bar.
+    const board = await screen.locator('.board').boundingBox();
+    const bar = await screen.locator('.bar').boundingBox();
+    expect(bar!.y - (board!.y + board!.height)).toBeGreaterThanOrEqual(24);
+    expect(bar!.y - (board!.y + board!.height)).toBeLessThan(24 + 64);
     // Each run names its team's place and count from the public board.
     const first = screen.locator('.ticker .item').first();
     await expect(first.locator('.rank')).not.toHaveText('');
@@ -154,7 +159,7 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/runs`), () => ({ held_back: false, runs: [] })],
     ]);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(12);
+    await expect(screen.locator('.board .row')).toHaveCount(13);
     await expect(screen.locator('.ticker')).toHaveCount(0);
   });
 
@@ -715,7 +720,7 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [['GET', at(SHOW), () => show('team', { team: 99 })]]);
-    await expect(page.locator('.bc-screen .board .row')).toHaveCount(12);
+    await expect(page.locator('.bc-screen .board .row')).toHaveCount(13);
     await expect(page.locator('.bc-screen .tc')).toHaveCount(0);
   });
 
@@ -742,6 +747,34 @@ test.describe('program overlay', () => {
     await expect(a.locator('.first .who')).toHaveText(firstA.display_name);
     await expect(stats.locator('.row.featured .lbl')).toHaveText('C');
     await expect(stats.locator('.head .frozen')).toBeVisible();
+  });
+
+  test('a problem nobody solved reads as not solved yet, and once the contest is over, as never solved', async ({
+    page,
+  }) => {
+    const served = board(false);
+    // Nobody solves K, the eleventh problem.
+    for (const row of served.rows) {
+      row.cells[10] = { status: 'rejected', rejected: 2 } as never;
+    }
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('stats', {})],
+        ['GET', at(`${FEED}/board`), () => served],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      // The contest clock follows the page's.
+      true,
+    );
+    const k = page.locator('.bc-screen .stats .row').nth(10);
+    await expect(k.locator('.none')).toHaveText('Not solved yet');
+    // Five hours after the start, which was an hour before NOW.
+    await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
+    await page.clock.runFor(1_500);
+    await expect(k.locator('.none')).toHaveText('Nobody solved it');
   });
 
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
@@ -1516,6 +1549,124 @@ test.describe('program overlay', () => {
   }
 
   for (const locale of ['en', 'zh-CN']) {
+    test(`the alignment grid, clock sync and motion check draw from the frame and the server clock (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      let pattern = 'grid';
+      let version = 2;
+      const slate = () => ({
+        theme: 'default',
+        background: { source: 'theme', fit: 'cover' },
+        blocks: [
+          pattern === 'grid'
+            ? {
+                id: 'p',
+                kind: 'pattern',
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+                props: { pattern },
+              }
+            : {
+                id: 'p',
+                kind: 'pattern',
+                x: 96,
+                y: 96,
+                w: 1728,
+                h: 888,
+                props: { pattern },
+              },
+        ],
+      });
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'patterns', version, slate: slate() }),
+          ],
+        ],
+        PAGE,
+        new Set(),
+        {},
+        true,
+      );
+      const grid = page.locator('[data-pattern="grid"]');
+      await expect(grid.locator('.stripes')).toHaveCount(5);
+      await expect(grid.locator('.edge')).toHaveCount(1);
+      // The grid sits on the frame at 1:1.
+      await settled(page);
+      const box = (await grid.boundingBox())!;
+      for (const [got, want] of [
+        [box.x, 0],
+        [box.y, 0],
+        [box.width, 1920],
+        [box.height, 1080],
+      ] as const) {
+        expect(got).toBeCloseTo(want, 1);
+      }
+      await page.screenshot({ path: info.outputPath(`grid-${locale}.png`) });
+
+      pattern = 'sync';
+      version = 3;
+      await page.clock.setFixedTime(NOW + 1_234);
+      await page.clock.runFor(1_500);
+      const sync = page.locator('[data-pattern="sync"]');
+      // The figures, the lit cell and the beat agree on the same instant
+      // of the server clock, which the page estimates from the server's
+      // answers.
+      const ms = Number(
+        (await sync.locator('.time b').textContent())!.split('.').pop(),
+      );
+      const tenth = String(Math.floor(ms / 100));
+      await expect(sync).toHaveAttribute('data-tenth', tenth);
+      await expect(sync.locator('.cells i[data-lit="true"]')).toHaveText(
+        `.${tenth}`,
+      );
+      await expect(sync.locator('.beat')).toHaveAttribute(
+        'data-on',
+        String(tenth === '0'),
+      );
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`sync-${locale}.png`) });
+      // Step the clock a tenth at a time: in the first tenth of a second,
+      // the beat lights. Both are read from one frame.
+      const frame = () =>
+        sync.evaluate((el) => ({
+          tenth: el.getAttribute('data-tenth'),
+          beat: el.querySelector('.beat')!.getAttribute('data-on'),
+        }));
+      let when = NOW + 1_234;
+      let seen = await frame();
+      for (let step = 0; step < 20 && seen.tenth !== '0'; step++) {
+        when += 100;
+        await page.clock.setFixedTime(when);
+        await page.clock.runFor(50);
+        seen = await frame();
+      }
+      expect(seen).toEqual({ tenth: '0', beat: 'true' });
+
+      pattern = 'motion';
+      version = 4;
+      await page.clock.runFor(1_500);
+      const motion = page.locator('[data-pattern="motion"]');
+      await expect(motion).toBeVisible();
+      await page.clock.runFor(1_000);
+      // The page draws a frame about every 16 ms, so near 60 a second.
+      const fps = Number(await motion.getAttribute('data-fps'));
+      expect(fps).toBeGreaterThan(50);
+      expect(fps).toBeLessThan(70);
+      await expect(motion.locator('.cells i[data-lit="true"]')).toHaveCount(1);
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`motion-${locale}.png`) });
+    });
+
     test(`a countdown shows its time apart in units, or in a ring that empties to the start (${locale})`, async ({
       page,
     }, info) => {
@@ -1560,6 +1711,11 @@ test.describe('program overlay', () => {
       await expect(units.locator('span')).toHaveText(
         locale === 'en' ? ['hours', 'minutes', 'seconds'] : ['时', '分', '秒'],
       );
+      // An hour of one figure leaves the same gaps: every group is as wide.
+      const widths = await units.evaluateAll((all) =>
+        all.map((el) => Math.round(el.getBoundingClientRect().width)),
+      );
+      expect(new Set(widths).size).toBe(1);
       await settled(page);
       await page.screenshot({
         path: info.outputPath(`countdown-units-${locale}.png`),
@@ -1580,11 +1736,48 @@ test.describe('program overlay', () => {
       await page.screenshot({
         path: info.outputPath(`countdown-ring-${locale}.png`),
       });
-      // At the start the ring is empty.
+      // From the start the count says the contest is under way, in place
+      // of a dead 00:00, and its label has left.
+      const kicker = made.blocks.find((b) => b.id === 'kicker')!;
+      const label = kicker.kind === 'text' ? kicker.props.text : '';
+      await expect(page.getByText(label, { exact: true })).toBeVisible();
       await page.clock.setFixedTime(start);
       await page.clock.runFor(500);
-      await expect(ring).toHaveAttribute('data-share', '0.000');
-      await expect(ring.locator('.left')).toHaveCount(0);
+      await expect(ring).toHaveCount(0);
+      const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
+      await expect(page.getByText(under, { exact: true })).toBeVisible();
+      await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+      await expect(page.getByText('00:00')).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-after-start-${locale}.png`),
+      });
+
+      // A count to the end says the contest is over once it is, or the
+      // words the slate gives it.
+      style = { mode: 'to_end', style: 'digits' };
+      version = 4;
+      await page.clock.setFixedTime(start + 5 * 60 * 60_000 + 60_000);
+      await page.clock.runFor(1_500);
+      const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
+      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      // So does a count to the start, once the contest is over too.
+      style = { mode: 'to_start', style: 'digits' };
+      version = 5;
+      await page.clock.runFor(1_500);
+      await expect(page.locator('.bc-slate-units')).toHaveCount(0);
+      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      style = {
+        mode: 'to_end',
+        style: 'units',
+        after: 'See you at the awards',
+      };
+      version = 6;
+      await page.clock.runFor(1_500);
+      await expect(
+        page.getByText('See you at the awards', { exact: true }),
+      ).toBeVisible();
+      await expect(page.locator('.bc-slate-units')).toHaveCount(0);
     });
 
     for (const withScores of [false, true]) {
