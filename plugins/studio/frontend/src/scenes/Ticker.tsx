@@ -67,6 +67,8 @@ export function Ticker({
   useEffect(() => {
     known.current = new Set(runs.map((entry) => entry.run.id));
   }, [runs]);
+  // No runs yet, as before the start: no panel, rather than a bare head.
+  if (runs.length === 0) return null;
   return (
     <div className="panel ticker">
       <div className="head">
@@ -77,7 +79,6 @@ export function Ticker({
       {runs.map(({ run }) => {
         const look = runLook(run, feed.held_back);
         const row = rows.get(run.user_id);
-        const count = row?.solved ?? row?.score;
         return (
           <div
             key={run.id}
@@ -89,16 +90,24 @@ export function Ticker({
             <div className={`cell ${look.kind}`}>{run.label}</div>
             <div className="who">
               <span className="name">{teamName(run, row)}</span>
-              {count !== undefined ? (
-                <span className="count">{count}</span>
-              ) : null}
-            </div>
-            <div
-              className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
-            >
-              {look.score !== undefined
-                ? t('studio.screen.run.scored', { score: look.score })
-                : t(`studio.screen.run.${look.says}`)}
+              <span className="line">
+                <span
+                  className={`what${look.kind === 'ok' || look.kind === 'first' ? ' ok' : ''}`}
+                >
+                  {look.score !== undefined
+                    ? t('studio.screen.run.scored', { score: look.score })
+                    : t(`studio.screen.run.${look.says}`)}
+                </span>
+                {row?.score !== undefined ? (
+                  <span className="count">
+                    {t('studio.screen.ticker.points', { count: row.score })}
+                  </span>
+                ) : row?.solved !== undefined ? (
+                  <span className="count">
+                    {t('studio.screen.ticker.solved', { count: row.solved })}
+                  </span>
+                ) : null}
+              </span>
             </div>
           </div>
         );

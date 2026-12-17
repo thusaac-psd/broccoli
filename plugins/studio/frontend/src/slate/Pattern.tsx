@@ -1,5 +1,6 @@
+import { serverNow } from '@broccoli/web-sdk/api';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { CANVAS, type Pattern } from './model.ts';
 
@@ -27,6 +28,12 @@ export function PatternBlock({
       return <Safe x={x} y={y} />;
     case 'tone':
       return <Tone now={now} audible={audible} />;
+    case 'grid':
+      return <PixelGrid x={x} y={y} />;
+    case 'sync':
+      return <Sync />;
+    case 'motion':
+      return <Motion />;
     default:
       return pattern satisfies never;
   }
@@ -312,4 +319,227 @@ function useTone(channel: Channel | null) {
       0.005,
     );
   }, [channel, on]);
+}
+
+/** The fine stripes' squares: where they sit on the frame, and their side. */
+const STRIPES = 160;
+const STRIPE_AT: [number, number][] = [
+  [120, 120],
+  [CANVAS.w - 120 - STRIPES, 120],
+  [(CANVAS.w - STRIPES) / 2, (CANVAS.h - STRIPES) / 2],
+  [120, CANVAS.h - 120 - STRIPES],
+  [CANVAS.w - 120 - STRIPES, CANVAS.h - 120 - STRIPES],
+];
+
+/**
+ * The alignment grid, on the frame whatever the block's place: a line
+ * every 60 px, every fourth named by its place, a one pixel line on each
+ * edge of the frame, and squares of one pixel stripes that stay sharp
+ * black and white only when the picture reaches the output at 1:1.
+ */
+function PixelGrid({ x, y }: { x: number; y: number }) {
+  const { t } = useTranslation();
+  const { w, h } = CANVAS;
+  const lines = [];
+  for (let gx = 60; gx < w; gx += 60) {
+    lines.push(
+      <line
+        key={`x${gx}`}
+        data-major={gx % 240 === 0}
+        x1={gx + 0.5}
+        x2={gx + 0.5}
+        y1={0}
+        y2={h}
+      />,
+    );
+  }
+  for (let gy = 60; gy < h; gy += 60) {
+    lines.push(
+      <line
+        key={`y${gy}`}
+        data-major={gy % 240 === 0}
+        x1={0}
+        x2={w}
+        y1={gy + 0.5}
+        y2={gy + 0.5}
+      />,
+    );
+  }
+  const marks = [];
+  for (let gx = 240; gx < w; gx += 240) {
+    marks.push(
+      <text key={`mx${gx}`} x={gx + 8} y={36}>
+        {gx}
+      </text>,
+    );
+  }
+  for (let gy = 240; gy < h; gy += 240) {
+    marks.push(
+      <text key={`my${gy}`} x={12} y={gy - 10}>
+        {gy}
+      </text>,
+    );
+  }
+  return (
+    <svg
+      className="bc-pattern-grid"
+      data-pattern="grid"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+      style={{ left: -x, top: -y }}
+      shapeRendering="crispEdges"
+      aria-hidden
+    >
+      <defs>
+        <pattern
+          id="bc-stripes-v"
+          width={2}
+          height={1}
+          patternUnits="userSpaceOnUse"
+        >
+          <rect width={1} height={1} fill="#ffffff" />
+          <rect x={1} width={1} height={1} fill="#000000" />
+        </pattern>
+        <pattern
+          id="bc-stripes-h"
+          width={1}
+          height={2}
+          patternUnits="userSpaceOnUse"
+        >
+          <rect width={1} height={1} fill="#ffffff" />
+          <rect y={1} width={1} height={1} fill="#000000" />
+        </pattern>
+      </defs>
+      <rect width={w} height={h} fill="#131313" />
+      <g className="lines">{lines}</g>
+      <rect
+        className="edge"
+        x={0.5}
+        y={0.5}
+        width={w - 1}
+        height={h - 1}
+        fill="none"
+      />
+      {STRIPE_AT.map(([sx, sy]) => (
+        <g key={`${sx},${sy}`} className="stripes">
+          <rect
+            x={sx}
+            y={sy}
+            width={STRIPES / 2}
+            height={STRIPES}
+            fill="url(#bc-stripes-v)"
+          />
+          <rect
+            x={sx + STRIPES / 2}
+            y={sy}
+            width={STRIPES / 2}
+            height={STRIPES}
+            fill="url(#bc-stripes-h)"
+          />
+        </g>
+      ))}
+      <g className="marks">{marks}</g>
+      <text className="note" x={w / 2} y={h - 48} textAnchor="middle">
+        {t('studio.slate.pattern.pixels')}
+      </text>
+    </svg>
+  );
+}
+
+/**
+ * Each frame the page draws: its server time, its count, and the frames
+ * drawn in the second before it, read from the browser's frame clock.
+ */
+function useFrames(): { now: number; frame: number; fps: number } {
+  const [state, setState] = useState(() => ({
+    now: serverNow(),
+    frame: 0,
+    fps: 0,
+  }));
+  useEffect(() => {
+    const drawn: number[] = [];
+    let frame = 0;
+    let id = 0;
+    const tick = (at: number) => {
+      frame += 1;
+      drawn.push(at);
+      while (drawn.length > 0 && drawn[0]! <= at - 1000) drawn.shift();
+      setState({ now: serverNow(), frame, fps: drawn.length });
+      id = requestAnimationFrame(tick);
+    };
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return state;
+}
+
+/** Tenths of a second, as the clock sync lights them. */
+const TENTHS = 10;
+
+/**
+ * The clock sync: the server's time to the millisecond, a row of ten cells
+ * lighting the tenth of the second, and a beat that lights for the first
+ * tenth of each second. Every screen reads the server's clock, so two
+ * outputs side by side light the same cell; a capture behind the program
+ * shows by how many.
+ */
+function Sync() {
+  const { t } = useTranslation();
+  const { now } = useFrames();
+  const ms = ((now % 1000) + 1000) % 1000;
+  const tenth = Math.floor(ms / 100);
+  const time = `${new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).format(now)}.${String(Math.floor(ms)).padStart(3, '0')}`;
+  return (
+    <div className="bc-pattern-sync" data-pattern="sync" data-tenth={tenth}>
+      <div className="time">
+        <b>{time}</b>
+        <i className="beat" data-on={tenth === 0} />
+      </div>
+      <div className="cells">
+        {Array.from({ length: TENTHS }, (_, k) => (
+          <i key={k} data-lit={k === tenth}>
+            {`.${k}`}
+          </i>
+        ))}
+      </div>
+      <p className="note">{t('studio.slate.pattern.sync')}</p>
+    </div>
+  );
+}
+
+/** Frames a second the motion check expects, and so the strip's cells. */
+const FRAME_CELLS = 60;
+
+/**
+ * The motion check: a bar crossing the block at an even speed, a strip
+ * that lights one cell a frame, and the frames a second this page draws.
+ * A recording that drops a frame skips a cell; one that stutters shows
+ * the bar jump.
+ */
+function Motion() {
+  const { t } = useTranslation();
+  const { now, frame, fps } = useFrames();
+  const across = (((now % 2000) + 2000) % 2000) / 2000;
+  return (
+    <div className="bc-pattern-motion" data-pattern="motion" data-fps={fps}>
+      <div className="figures">
+        <b>{t('studio.slate.pattern.fps', { fps })}</b>
+        <span>{t('studio.slate.pattern.fpsNote')}</span>
+      </div>
+      <div className="track">
+        <i style={{ left: `calc((100% - 48px) * ${across.toFixed(4)})` }} />
+      </div>
+      <div className="cells">
+        {Array.from({ length: FRAME_CELLS }, (_, k) => (
+          <i key={k} data-lit={k === frame % FRAME_CELLS} />
+        ))}
+      </div>
+    </div>
+  );
 }

@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import { contestClock, contestTime, formatClock } from '../clock.ts';
+import { podium } from '../standing.ts';
 import { TILE_SECONDS } from './model.ts';
 import type { SlateData } from './SlateCanvas.tsx';
 import {
@@ -110,10 +111,7 @@ export function TilesBlock({
               </div>
               {tiles.map((row) => {
                 const figure = tileFigure(board, row);
-                const medal =
-                  row.rank !== undefined && row.rank <= 3
-                    ? row.rank
-                    : undefined;
+                const medal = podium(row);
                 return (
                   <div
                     key={row.user_id}

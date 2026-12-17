@@ -6,7 +6,11 @@ import {
 import { appConfig } from '@/config';
 import { clientIssues } from '@/features/ops/client-issue-store';
 
+import { ErrorBeacons, errorKey } from './error-beacons';
+
 const TELEMETRY_BASE = `${appConfig.api.baseUrl}/telemetry`;
+
+const errorBeacons = new ErrorBeacons();
 
 /**
  * Logs an error on the server. A crash is also raised to operators; a
@@ -33,6 +37,12 @@ export function reportError(
   } else {
     clientIssues.erredMinor(error.message, performance.now());
   }
+  // A loop's repeats are counted, not each sent (`error-beacons.ts`).
+  const repeats = errorBeacons.take(
+    errorKey(error.message, error.url),
+    performance.now(),
+  );
+  if (repeats === null) return;
   // Nothing of the address's fragment leaves the page: a screen's key is
   // there (`@broccoli/web-sdk/screen`).
   const fragment = window.location.hash;
@@ -47,6 +57,7 @@ export function reportError(
       fragment,
     ),
     request_id: error.requestId,
+    repeats,
   });
 
   if (navigator.sendBeacon) {

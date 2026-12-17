@@ -1,7 +1,7 @@
 // What a clock block's units and ring styles draw, from the clock alone.
 
 import type { ClockView } from '../clock.ts';
-import type { ClockMode } from './model.ts';
+import type { ClockMode, Until } from './model.ts';
 
 /** A time apart in its units, each as the block shows it. */
 export interface Part {
@@ -58,5 +58,36 @@ export function ringShare(
       return null;
     default:
       return mode satisfies never;
+  }
+}
+
+/** Whether the moment a clock in `mode` counts to has passed: the start
+    for a countdown to it, the end for one to the end or through the
+    contest. The time of day runs to nothing. */
+export function countPassed(mode: ClockMode, clock: ClockView): boolean {
+  switch (mode) {
+    case 'to_start':
+      return clock.state !== 'before';
+    case 'to_end':
+    case 'contest':
+      return clock.state === 'ended';
+    case 'local':
+      return false;
+    default:
+      return mode satisfies never;
+  }
+}
+
+/** Whether a text block that leaves at `until` is gone at `clock`. */
+export function gone(until: Until | undefined, clock: ClockView): boolean {
+  switch (until) {
+    case undefined:
+      return false;
+    case 'start':
+      return clock.state !== 'before';
+    case 'end':
+      return clock.state === 'ended';
+    default:
+      return until satisfies never;
   }
 }

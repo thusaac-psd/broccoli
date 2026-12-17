@@ -12,6 +12,7 @@ import {
   solveLine,
   spreadLabels,
 } from './charts.ts';
+import { textEms } from './floor.ts';
 import type { ChartKind } from './model.ts';
 import type { SlateData } from './SlateCanvas.tsx';
 
@@ -307,21 +308,24 @@ function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
             );
           })
           .reverse()}
-        {lines.map((line, i) => (
-          <g key={line.id} data-leader-label={i}>
-            <rect
-              x={x(until) + 16}
-              y={ends[i]! - 8}
-              width={16}
-              height={16}
-              rx={4}
-              fill={LEADERS[i]}
-            />
-            <text className="value" x={x(until) + 44} y={ends[i]! + 14}>
-              {line.rank}
-            </text>
-          </g>
-        ))}
+        {/* Ranks all alike (a tie for first) say nothing the key does not. */}
+        {new Set(lines.map((line) => line.rank)).size > 1
+          ? lines.map((line, i) => (
+              <g key={line.id} data-leader-label={i}>
+                <rect
+                  x={x(until) + 16}
+                  y={ends[i]! - 8}
+                  width={16}
+                  height={16}
+                  rx={4}
+                  fill={LEADERS[i]}
+                />
+                <text className="value" x={x(until) + 44} y={ends[i]! + 14}>
+                  {line.rank}
+                </text>
+              </g>
+            ))
+          : null}
       </svg>
       <div className="bc-chart-legend bc-chart-key">
         {lines.map((line, i) => (
@@ -357,7 +361,14 @@ function LeaderScores({
     ? maxima.reduce<number>((sum, m) => sum + (m ?? 0), 0)
     : 0;
   const full = Math.max(1, most, ...lines.map((line) => line.total));
-  const nameW = Math.round(w * 0.4);
+  // The names take what the longest needs, up to half the block; only
+  // past that is a name cut.
+  const nameW = Math.round(
+    Math.min(
+      w * 0.5,
+      Math.max(w * 0.2, ...lines.map((line) => textEms(line.name) * TYPE + 24)),
+    ),
+  );
   const numbersW = 120;
   const barW = w - nameW - numbersW;
   const row = Math.min(120, (h - HEAD) / LEADERS.length);

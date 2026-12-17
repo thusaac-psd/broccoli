@@ -72,7 +72,8 @@
   /* The frame's safe area: nothing drawn outside it. */
   --bc-safe-x: 64px;
   --bc-safe-y: 48px;
-  --bc-row: 64px; /* board and ticker rows */
+  --bc-row: 64px; /* board rows */
+  --bc-ticker-row: 80px; /* ticker rows: the team over its verdict */
   --bc-bar: 64px; /* bottom bar */
   /* Hairlines are 2 px: a 1 px line vanishes once Bilibili scales 1080p to
      720p. */
