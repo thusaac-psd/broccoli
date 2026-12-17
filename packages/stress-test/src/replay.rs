@@ -212,6 +212,21 @@ pub fn schedule(
     due
 }
 
+/// How long before the end a submission due in the contest's last moment
+/// goes out, so that the clocks of client and server, a step apart, still
+/// both place it inside the contest.
+pub const END_MARGIN: Duration = Duration::from_secs(1);
+
+/// When a submission due `at` goes out in a replay `length` long: on time,
+/// or [`END_MARGIN`] before the end if it is due later than that.
+pub fn in_time(at: Duration, length: chrono::Duration) -> Duration {
+    let last = length
+        .to_std()
+        .unwrap_or_default()
+        .saturating_sub(END_MARGIN);
+    at.min(last)
+}
+
 /// What a replay did.
 #[derive(Debug, Default, Serialize)]
 pub struct Summary {
@@ -907,7 +922,7 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
         let problem_id = problem_ids[&label];
         let client = signed_in[&index_of[&replayed.user_id]].clone();
         let (slots, results, contest_id) = (slots.clone(), results.clone(), contest.id);
-        let due_at = base + replayed.at;
+        let due_at = base + in_time(replayed.at, replay_length);
         tasks.spawn(async move {
             tokio::time::sleep_until(due_at.into()).await;
             let outcome = async {
@@ -1060,6 +1075,21 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc)
             + chrono::Duration::minutes(minutes)
+    }
+
+    #[test]
+    fn a_submission_due_in_the_last_moment_goes_out_inside_the_contest() {
+        let length = chrono::Duration::seconds(3600);
+        let on_time = Duration::from_secs(1800);
+        assert_eq!(in_time(on_time, length), on_time);
+        assert_eq!(
+            in_time(Duration::from_secs(3600), length),
+            Duration::from_secs(3599)
+        );
+        assert_eq!(
+            in_time(Duration::from_millis(3_599_500), length),
+            Duration::from_secs(3599)
+        );
     }
 
     #[test]
