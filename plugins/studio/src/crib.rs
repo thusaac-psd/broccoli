@@ -88,10 +88,14 @@ impl View {
                 titles: started,
                 notes: started,
             },
-            // A relay key serves media and a display key draws a screen in
-            // public view: neither reads the crib further than an overlay key.
+            // A relay key serves media, a display key draws a screen in
+            // public view and a director key proposes shots: none reads the
+            // crib further than an overlay key.
             Reader::Key(
-                BroadcastScope::Overlay | BroadcastScope::Relay | BroadcastScope::Display,
+                BroadcastScope::Overlay
+                | BroadcastScope::Relay
+                | BroadcastScope::Display
+                | BroadcastScope::Director,
             ) => Self {
                 pronunciations: false,
                 titles: started,

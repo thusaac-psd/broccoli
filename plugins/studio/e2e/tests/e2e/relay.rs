@@ -62,6 +62,7 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let overlay = make_key(&app, &admin, contest, "overlay").await;
     let desk = make_key(&app, &admin, contest, "desk").await;
     let relay_key = make_key(&app, &admin, contest, "relay").await;
+    let director = make_key(&app, &admin, contest, "director").await;
     let other_overlay = make_key(&app, &admin, other, "overlay").await;
 
     // A feed token goes to an overlay or desk key and to staff; never to a
@@ -79,6 +80,9 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
     let res = with_key(&app, &token_route, &relay_key).await;
     assert_eq!(res.status, 403, "{}", res.text);
     assert_eq!(res.body["code"], "studio.RELAY_KEY", "{}", res.text);
+    let res = with_key(&app, &token_route, &director).await;
+    assert_eq!(res.status, 403, "{}", res.text);
+    assert_eq!(res.body["code"], "studio.DIRECTOR_KEY", "{}", res.text);
     let res = app.get_with_token(&token_route, &contestant).await;
     assert_eq!(res.status, 403, "{}", res.text);
     let res = app.get_without_token(&token_route).await;
@@ -93,9 +97,19 @@ async fn only_the_relay_reads_its_config_and_only_a_current_feed_token_reads_a_f
         assert_eq!(res.body["code"], "studio.RELAY_KEY", "{}", res.text);
     }
 
+    // A director key reads what it proposes from, as an overlay does: the
+    // show, the feeds and the crib, no further than an overlay key.
+    for name in ["show", "crib", "feeds"] {
+        let res = with_key(&app, &studio(contest, name), &director).await;
+        assert_eq!(res.status, 200, "{name}: {}", res.text);
+    }
+    let crib = with_key(&app, &studio(contest, "crib"), &director).await;
+    let as_overlay = with_key(&app, &studio(contest, "crib"), &overlay).await;
+    assert_eq!(crib.body, as_overlay.body);
+
     // Only the relay key reads the relay's config.
     let config_route = studio(contest, "relay/config");
-    for key in [&overlay, &desk] {
+    for key in [&overlay, &desk, &director] {
         let res = with_key(&app, &config_route, key).await;
         assert_eq!(res.status, 403, "{}", res.text);
         assert_eq!(res.body["code"], "studio.NOT_RELAY", "{}", res.text);
