@@ -34,6 +34,7 @@ import {
   SPONSOR_SECONDS,
   TILE_SECONDS,
   type TypeSet,
+  UNTILS,
 } from '../model.ts';
 import { readAisles } from './aisles.ts';
 import type { Asset } from './api.ts';
@@ -202,6 +203,19 @@ export function Inspector({
           )}
         </Field>
       ) : null}
+      {block.kind === 'text' ? (
+        <SelectField
+          label={t('studio.slates.editor.until')}
+          value={block.props.until ?? 'always'}
+          options={(['always', ...UNTILS] as const).map((value) => ({
+            value,
+            label: t(`studio.slates.editor.untils.${value}`),
+          }))}
+          onChange={(until) =>
+            onProps({ until: until === 'always' ? undefined : until })
+          }
+        />
+      ) : null}
       {block.kind === 'clock' ? (
         <>
           <SelectField
@@ -245,6 +259,30 @@ export function Inspector({
             <p className="text-muted-foreground text-xs">
               {t('studio.slates.editor.ringNote')}
             </p>
+          ) : null}
+          {block.props.mode !== 'local' ? (
+            <Field label={t('studio.slates.editor.clockAfter')}>
+              {(id) => (
+                <Input
+                  id={id}
+                  value={block.props.after ?? ''}
+                  maxLength={500}
+                  placeholder={t(
+                    block.props.mode === 'to_start'
+                      ? 'studio.slate.clock.underWay'
+                      : 'studio.slate.clock.over',
+                  )}
+                  onChange={(event) =>
+                    onProps({
+                      after:
+                        event.target.value.trim() === ''
+                          ? undefined
+                          : event.target.value,
+                    })
+                  }
+                />
+              )}
+            </Field>
           ) : null}
         </>
       ) : null}
