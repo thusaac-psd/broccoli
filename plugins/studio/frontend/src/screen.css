@@ -1455,9 +1455,7 @@
   font-feature-settings: var(--bc-figures);
 }
 .bc-screen .bc-chart-key em {
-  min-width: 1.5em;
   font-weight: var(--bc-weight-strong);
-  text-align: end;
 }
 .bc-screen .bc-chart-key small {
   margin-left: auto;

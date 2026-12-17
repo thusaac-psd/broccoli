@@ -1508,6 +1508,11 @@ test.describe('program overlay', () => {
           await expect(chart.locator('[data-leader] .value')).toHaveText(
             want.map((line) => String(line.total)),
           );
+          // The names take the room they need before any is cut: only the
+          // long one ends in an ellipsis.
+          await expect(chart.locator('[data-leader] .label')).toHaveText(
+            want.map((line, i) => (i === 1 ? /…$/ : line.name)),
+          );
           await expect(page.locator('[data-chart="leaders"]')).toHaveCount(0);
         } else {
           const chart = page.locator('[data-chart="leaders"]');
@@ -1576,6 +1581,55 @@ test.describe('program overlay', () => {
       });
     }
   }
+
+  test('four teams tied for first draw no end labels, the key giving the rank', async ({
+    page,
+  }) => {
+    const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+    const made = instantiate(template, words('en'))!;
+    const slate = {
+      ...made,
+      blocks: made.blocks.map((b) =>
+        b.id === 'solves' ? { ...b, props: { chart: 'leaders' as const } } : b,
+      ),
+    };
+    const feed = board(true);
+    const top = feed.rows[0]!;
+    for (const row of feed.rows.slice(0, 4)) {
+      row.rank = 1;
+      row.solved = top.solved;
+      row.penalty_minutes = top.penalty_minutes;
+    }
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      ['GET', at(`${FEED}/board`), () => feed],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({ id: 7, name: 'so-far', version: 2, slate }),
+      ],
+    ]);
+    const chart = page.locator('[data-chart="leaders"]');
+    await expect(chart.locator('path[data-leader]')).toHaveCount(4);
+    await expect(chart.locator('[data-leader-label]')).toHaveCount(0);
+    await expect(page.locator('[data-leader-key] em')).toHaveText([
+      '1',
+      '1',
+      '1',
+      '1',
+    ]);
+    // The swatch sits as close to the rank as the rank to the name.
+    const gaps = await page
+      .locator('[data-leader-key]')
+      .first()
+      .evaluate((el) => {
+        const [i, em, b] = ['i', 'em', 'b'].map((tag) =>
+          el.querySelector(tag)!.getBoundingClientRect(),
+        );
+        return [em!.left - i!.right, b!.left - em!.right];
+      });
+    expect(Math.abs(gaps[0]! - gaps[1]!)).toBeLessThanOrEqual(1);
+  });
 
   test('the audio check plays on air in step with its meter, and stops when the slate leaves', async ({
     page,
