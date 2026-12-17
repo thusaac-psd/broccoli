@@ -58,6 +58,7 @@ import { consoleKeyLabel } from '../../console/key-label.ts';
 import { KeyFailed } from '../../console/StudioConsole.tsx';
 import type { Show } from '../../feed/types.ts';
 import { useScreenFeed } from '../../feed/use-screen-feed.ts';
+import { floorRooms } from '../floor.ts';
 import {
   type Block,
   CANVAS,
@@ -160,6 +161,10 @@ function Workbench({
   const api = useSlatesApi(contestId);
   const feed = useScreenFeed(contestId, consoleKey);
   const now = useServerNow(1_000);
+  const rooms = useMemo(
+    () => floorRooms(feed.slates.floor),
+    [feed.slates.floor],
+  );
   const [confirm, confirmDialog] = useConfirmDialog();
 
   const listQuery = useQuery({
@@ -559,9 +564,17 @@ function Workbench({
             runs: feed.runs.data,
             now,
             kit: feed.slates.kit,
+            floor: feed.slates.floor,
           }
         : null,
-    [contest, feed.board.data, feed.runs.data, now, feed.slates.kit],
+    [
+      contest,
+      feed.board.data,
+      feed.runs.data,
+      now,
+      feed.slates.kit,
+      feed.slates.floor,
+    ],
   );
 
   const select = (ids: string[], toggle: boolean) =>
@@ -1030,6 +1043,7 @@ function Workbench({
               assets={assets}
               artwork={feed.slates.artwork}
               kit={feed.slates.kit}
+              rooms={rooms}
               onProps={(patch) =>
                 block && change(ops.setProps(slate, block.id, patch))
               }

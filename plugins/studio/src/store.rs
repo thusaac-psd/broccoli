@@ -306,6 +306,36 @@ fn insert_log(
     Ok(())
 }
 
+/// One logged move, as the log export writes it: its time as UTC text.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExportedMove {
+    pub action: String,
+    pub shot: Option<Shot>,
+    pub held: bool,
+    /// UTC, to the millisecond.
+    pub at: String,
+    pub by: String,
+    pub note: Option<Note>,
+}
+
+/// The SQL that writes a timestamp column `column` as UTC text, to the
+/// millisecond.
+pub fn utc_text(column: &str) -> String {
+    format!("to_char({column} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')")
+}
+
+/// Up to `limit` moves on `contest_id`'s show, oldest first.
+pub fn export_log(host: &Host, contest_id: i32, limit: i64) -> Result<Vec<ExportedMove>, SdkError> {
+    host.db.query_with_args(
+        &format!(
+            "SELECT action, shot, held, {} AS at, by_name AS by, note \
+             FROM studio_show_log WHERE contest_id = $1 ORDER BY id LIMIT $2",
+            utc_text("at")
+        ),
+        &[Value::from(contest_id), Value::from(limit)],
+    )
+}
+
 /// One logged move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEntry {

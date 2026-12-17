@@ -3,7 +3,7 @@ import { Button } from '@broccoli/web-sdk/ui';
 
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
-import type { Board, Item, Problem } from '../types';
+import type { Board, Item, Line, Problem } from '../types';
 import { PagedRows, searchable, SearchBox, useBalloonList } from './List';
 import { LineRow, rowLabel } from './Rows';
 
@@ -27,6 +27,18 @@ export function FetchView({ board, problems, busy, retrieved }: Props) {
     (p) => api.lines('fetch', { room: '', ...p }),
   );
 
+  // A balloon never handed over is still with its runner, not the team.
+  const fetchMeta = (line: Line) => {
+    const runner =
+      line.runner_id === board.me
+        ? t('balloons.desk.you')
+        : (line.runner_name ?? '');
+    if (line.delivered_at === null) {
+      return t('balloons.fetch.notDelivered', { runner });
+    }
+    return t('balloons.fetch.deliveredBy', { runner });
+  };
+
   return (
     <div className="flex flex-col gap-3">
       <p className="text-xs text-muted-foreground">
@@ -48,11 +60,7 @@ export function FetchView({ board, problems, busy, retrieved }: Props) {
             key={`${line.user_id}-${line.problem_id}`}
             team={line.team}
             problem={problems.get(line.problem_id)}
-            meta={
-              line.runner_name
-                ? t('balloons.fetch.lastWith', { runner: line.runner_name })
-                : null
-            }
+            meta={fetchMeta(line)}
             end={
               <Button
                 size="sm"

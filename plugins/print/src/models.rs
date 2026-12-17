@@ -4,10 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::lifecycle::{JobStatus, StaffMove, StationReport};
 
-// Mirror the client's default rendering so the server max_pages guard predicts
-// the real page count. The client still enforces its own hard limit.
-pub const WRAP_COLS: usize = 90;
-pub const LINES_PER_PAGE: usize = 54;
+// Mirror the client's default rendering (9 pt Sarasa Fixed: 108 columns, 62
+// lines on A4 and 58 on Letter) so the server's max_pages guard predicts the
+// page count the station prints. The shorter Letter page keeps the estimate
+// from ever undercounting at the default font.
+pub const WRAP_COLS: usize = 108;
+pub const LINES_PER_PAGE: usize = 58;
 
 /// Matches the code-run file cap.
 pub const MAX_SOURCE_CHARS: usize = 1_000_000;
@@ -19,16 +21,34 @@ pub fn estimate_pages(source: &str) -> i32 {
 pub fn estimate_pages_with(source: &str, cols: usize, lines_per_page: usize) -> i32 {
     let cols = cols.max(1);
     let lines_per_page = lines_per_page.max(1);
-    // Floor at one line so an empty file still counts as a page.
+    // Floor at one line so an empty file still counts as a page. Width is
+    // counted as the station lays it out: CJK takes two columns, a tab runs
+    // to the next stop of four, and a carriage return takes none.
     let visual_lines: usize = source
         .split('\n')
         .map(|line| {
-            let width = line.chars().count();
+            let width = display_width(line);
             if width == 0 { 1 } else { width.div_ceil(cols) }
         })
         .sum::<usize>()
         .max(1);
     visual_lines.div_ceil(lines_per_page).max(1) as i32
+}
+
+/// The columns `line` takes on the printout, as the station's layout counts
+/// them (`client/src/render`): tabs expand to stops of four, and a character's
+/// width is its Unicode display width.
+fn display_width(line: &str) -> usize {
+    const TAB: usize = 4;
+    let mut col = 0;
+    for ch in line.chars() {
+        match ch {
+            '\t' => col += TAB - col % TAB,
+            '\r' => {}
+            _ => col += unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0),
+        }
+    }
+    col
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -126,6 +146,10 @@ pub struct StationJob {
     pub room: Option<String>,
     #[serde(default)]
     pub seat: Option<String>,
+    /// The banner the job's contest sets in its Printing settings, printed
+    /// in the header. Filled from the contest's config, not the row.
+    #[serde(default)]
+    pub banner: Option<String>,
     pub created_at: Option<f64>,
 }
 
@@ -162,6 +186,34 @@ mod tests {
         assert_eq!(estimate_pages_with(&line, 90, 54), 1);
         let many = vec![line.as_str(); 54].join("\n");
         assert_eq!(estimate_pages_with(&many, 90, 54), 3);
+    }
+
+    /// A page the station fills (108 columns by 58 lines) is one page, not
+    /// the 1.4 pages an estimate on a narrower page would refuse.
+    #[test]
+    fn a_full_station_page_is_one_page() {
+        let page = vec!["x".repeat(108); 58].join("\n");
+        assert_eq!(estimate_pages(&page), 1);
+        let over = vec!["x".repeat(109); 58].join("\n");
+        assert_eq!(estimate_pages(&over), 2);
+    }
+
+    /// CJK prints two columns wide, so a line of Chinese comments wraps where
+    /// the same number of ASCII characters would not. Counting characters
+    /// let a 540-line file pass a 10-page limit and print on 18.
+    #[test]
+    fn cjk_counts_double_width() {
+        let line = format!("// {}", "注释".repeat(30));
+        assert_eq!(display_width(&line), 123);
+        let src = vec![line.as_str(); 540].join("\n");
+        assert_eq!(estimate_pages(&src), 19);
+    }
+
+    #[test]
+    fn tabs_and_carriage_returns_count_as_the_station_lays_them_out() {
+        assert_eq!(display_width("\tx"), 5);
+        assert_eq!(display_width("ab\tc"), 5);
+        assert_eq!(display_width("int x;\r"), 6);
     }
 
     #[test]

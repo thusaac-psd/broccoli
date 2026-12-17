@@ -1,3 +1,5 @@
+import type { FloorProps } from './floor.ts';
+
 // A slate as the server stores it (`slate.rs`): a 1920×1080 frame of blocks
 // that the overlays draw as the `slate` scene. The server checks every
 // slate before it stores one; a screen still reads each field it draws with
@@ -31,10 +33,16 @@ export interface TypeSet {
 /** How a sponsors block lays the logos out: all in a row, a grid, or one at a time. */
 export const SPONSOR_LAYOUTS = ['strip', 'grid', 'rotate'] as const;
 export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
+/** How long a rotating sponsors block shows each logo, in seconds. */
+export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
 /** The test patterns: colour bars, the safe areas, and the audio check. */
 export const PATTERNS = ['bars', 'safe', 'tone'] as const;
 export type Pattern = (typeof PATTERNS)[number];
+
+/** The charts: solves over contest time, and each problem's teams. */
+export const CHARTS = ['solves', 'problems'] as const;
+export type ChartKind = (typeof CHARTS)[number];
 
 export type BlockContent =
   | { kind: 'text'; props: TypeSet & { text: string } }
@@ -51,10 +59,19 @@ export type BlockContent =
       kind: 'stats';
       props: TypeSet & { items: ('teams' | 'problems' | 'length')[] };
     }
-  | { kind: 'sponsors'; props: { layout: SponsorLayout } }
+  | {
+      kind: 'sponsors';
+      props: {
+        layout: SponsorLayout;
+        /** How long a rotating block shows each logo; 8 when unset. */
+        seconds?: number;
+      };
+    }
   | { kind: 'qr'; props: { url: string } }
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
-  | { kind: 'pattern'; props: { pattern: Pattern } };
+  | { kind: 'pattern'; props: { pattern: Pattern } }
+  | { kind: 'chart'; props: { chart: ChartKind } }
+  | { kind: 'floor'; props: FloorProps };
 
 export type Block = BlockContent & {
   id: string;
@@ -104,6 +121,8 @@ const KINDS = new Set([
   'qr',
   'live',
   'pattern',
+  'chart',
+  'floor',
 ]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

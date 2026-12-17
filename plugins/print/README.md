@@ -78,10 +78,9 @@ one load-balanced URL) and **multiple printers** driven by one station:
 
 ```toml
 poll_interval_secs = 3
-max_pages = 10
 paper = "A4"
 font_size = 9.0
-banner = "Regionals 2026"
+banner = "Regionals 2026"           # used when the contest sets no banner
 
 [[server]]
 url   = "http://judge.local:3000"

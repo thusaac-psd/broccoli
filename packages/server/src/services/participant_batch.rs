@@ -35,6 +35,7 @@ pub struct RestoreRow {
     pub registered_at: DateTime<Utc>,
     pub room: Option<String>,
     pub seat: Option<String>,
+    pub machine: Option<String>,
     /// The team's members, profile and pictures, so an undo gives the team
     /// back whole.
     pub members: Vec<String>,
@@ -295,20 +296,30 @@ async fn resolve(
                             OR lower(cu.room) LIKE $2 ESCAPE '\\' \
                             OR lower(cu.seat) LIKE $2 ESCAPE '\\' \
                             OR lower(cu.members::text) LIKE $2 ESCAPE '\\') \
-                       {} \
+                       {}{} \
                      ORDER BY cu.registered_at, cu.user_id LIMIT $3",
                     filters
                         .sql_conditions("cu")
                         .iter()
                         .map(|condition| format!("AND {condition} "))
-                        .collect::<String>()
+                        .collect::<String>(),
+                    if filters.room().is_some() {
+                        "AND cu.room IS NOT DISTINCT FROM $4 "
+                    } else {
+                        ""
+                    },
                 )
             };
+            let mut values: Vec<sea_orm::Value> =
+                vec![contest_id.into(), pattern.into(), limit.into()];
+            if let Some(room) = filters.room().filter(|_| !enrolling) {
+                values.push(room.into());
+            }
             let rows = txn
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     sql,
-                    [contest_id.into(), pattern.into(), limit.into()],
+                    values,
                 ))
                 .await?;
             if rows.len() > PARTICIPANT_BATCH_MAX {
@@ -590,14 +601,14 @@ async fn write(
             txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "INSERT INTO contest_user \
-                   (contest_id, user_id, registered_at, room, seat, members, \
+                   (contest_id, user_id, registered_at, room, seat, machine, members, \
                     organization, short_name, pronunciation, logo_hash, photo_hash) \
-                 SELECT $1, r.user_id, r.registered_at, r.room, r.seat, r.members, \
+                 SELECT $1, r.user_id, r.registered_at, r.room, r.seat, r.machine, r.members, \
                         r.organization, r.short_name, r.pronunciation, r.logo_hash, \
                         r.photo_hash \
                  FROM jsonb_to_recordset($2::jsonb) \
                       AS r(user_id int, registered_at timestamptz, room text, seat text, \
-                           members jsonb, organization text, short_name text, \
+                           machine text, members jsonb, organization text, short_name text, \
                            pronunciation text, logo_hash text, photo_hash text) \
                  ON CONFLICT (contest_id, user_id) DO NOTHING",
                 [contest_id.into(), json.into()],
@@ -615,6 +626,7 @@ async fn write(
                         registered_at: r.registered_at,
                         room: r.room.clone(),
                         seat: r.seat.clone(),
+                        machine: r.machine.clone(),
                         members: r.members.0.clone(),
                         organization: r.organization.clone(),
                         short_name: r.short_name.clone(),

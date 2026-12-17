@@ -45,16 +45,13 @@ database clock
 
 ## (A) Build the bundle — connected machine, before the contest
 
-The bundle's `install.sh` loads `images/*.tar.gz` and only falls back to a
-registry pull if an image is missing — so the bundle must ship **every** image
-built from the contest source branch (server, worker-icpc, postgres, redis,
-seaweedfs, caddy). Build it where you have internet (crates/toolchain/base
-images), `docker save` the images into the bundle, and include this `contest/`
-directory plus the exported problem archive.
-
-> ⚠️ The images must be built from the **contest branch** (the one carrying the
-> judge fixes + contestant-CLI + printing-plugin), not `master`. Building from
-> the wrong ref ships a different, untested judge. See "Open items" at the end.
+The bundle's `install.sh` loads `images/*.tar.gz` and never pulls: an image the
+bundle lacks stops the install with its name.
+`scripts/build-bundle.sh <version>` builds the bundle where you have internet,
+with every image (server, the three worker variants, postgres, redis, seaweedfs,
+caddy) and this `contest/` directory; add the exported problem archive beside
+it. Build it from the commit you rehearsed on, so the contest judges with the
+build you tested.
 
 ## (A′) Export the problems — on the staging/authoring server
 
@@ -78,9 +75,8 @@ alongside).
 
 ## (B) Ship
 
-Copy the bundle `.tar` (images + `install.sh` + compose templates + plugins +
-`broccoli-compare` + `broccoli-source-guard` + this `contest/` dir + the problem archive) onto every
-contest box over USB or LAN scp. Extract to the same directory on each.
+Copy the bundle `.tar.gz` and the problem archive onto every contest box over
+USB or LAN scp. Extract it to the same directory on each.
 
 ## (C) Deploy on the LAN — offline
 
@@ -130,8 +126,11 @@ cd <bundle>
 
 ### Sanity check
 
-From any box on the LAN: open `http://<box1-LAN-IP>/`, log in as admin, confirm
-the problem list, and submit one solution to confirm a worker picks it up.
+From any box on the LAN: open `http://<box1-LAN-IP>:3000/` (the address the
+server install printed), sign in as admin with the password from
+`BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD` in Box 1's `.env.server`, confirm the
+problem list, and submit one solution to confirm a worker picks it up. The admin
+System page lists every worker.
 
 ---
 
@@ -212,13 +211,3 @@ to another server.
   (stored in the DB), so they export/import intact with no internet — the
   `fetch-testlib.sh` in `examples/testlib-checker` is only for authoring new
   problems on a connected machine.
-
-## Open items before this is contest-final
-
-- Build the bundle images from the **rebased contest branch** (master's
-  contestant-CLI + printing-plugin merged in), then re-run the judge test
-  battery.
-- Distribute/point the **contestant CLI** at `http://<box1-LAN-IP>` and wire the
-  **printing plugin** to the contest printer (LAN).
-- Decide whether Box 1 should also judge (`install.sh single-host` adds a local
-  worker) or stay infra+server only.

@@ -221,12 +221,17 @@ built-in permissions, only in two cases:
 - `BROCCOLI__BOOTSTRAP__RESET_ADMIN=true` is set; use this when admin accounts
   still exist but nobody can sign in to one.
 
-To recover, edit the server node `.env.server` and restart the server:
+To recover, set these lines in the server node's `.env.server`:
 
 ```bash
-BROCCOLI_BOOTSTRAP_ADMIN_USERNAME=admin
-BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD=replace-this-password
-BROCCOLI__BOOTSTRAP__RESET_ADMIN=true
+BROCCOLI_BOOTSTRAP_ADMIN_USERNAME='admin'
+BROCCOLI_BOOTSTRAP_ADMIN_PASSWORD='replace-this-password'
+BROCCOLI__BOOTSTRAP__RESET_ADMIN='true'
+```
+
+then restart the server:
+
+```bash
 docker compose --env-file .env.server -f docker-compose.server.yaml up -d --no-deps server
 ```
 

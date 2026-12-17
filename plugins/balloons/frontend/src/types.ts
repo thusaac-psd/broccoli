@@ -41,6 +41,8 @@ export interface Counts {
   held: number;
   mine: number;
   fetch: number;
+  /** Of `fetch`, what the caller took and never handed over. */
+  mine_revoked: number;
   out: number;
   delivered: number;
 }

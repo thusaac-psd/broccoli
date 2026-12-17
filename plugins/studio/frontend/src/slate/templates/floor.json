@@ -1,0 +1,69 @@
+{
+  "id": "floor",
+  "name": "floor",
+  "slate": {
+    "theme": "default",
+    "background": {
+      "source": "kit",
+      "fit": "cover"
+    },
+    "blocks": [
+      {
+        "id": "title",
+        "kind": "title",
+        "x": 96,
+        "y": 72,
+        "w": 1400,
+        "h": 60,
+        "props": {
+          "role": "body",
+          "align": "start",
+          "weight": "regular",
+          "colour": "muted"
+        }
+      },
+      {
+        "id": "headline",
+        "kind": "text",
+        "x": 96,
+        "y": 140,
+        "w": 1400,
+        "h": 120,
+        "props": {
+          "role": "title",
+          "align": "start",
+          "weight": "bold",
+          "colour": "paper",
+          "textKey": "floor"
+        }
+      },
+      {
+        "id": "floor",
+        "kind": "floor",
+        "x": 96,
+        "y": 288,
+        "w": 1728,
+        "h": 744,
+        "props": {
+          "room": "",
+          "rows": 0,
+          "cols": 0,
+          "aisles": [],
+          "grid": ""
+        }
+      },
+      {
+        "id": "logo",
+        "kind": "image",
+        "x": 1736,
+        "y": 48,
+        "w": 136,
+        "h": 136,
+        "props": {
+          "asset": "kit:logo",
+          "fit": "contain"
+        }
+      }
+    ]
+  }
+}

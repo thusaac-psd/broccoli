@@ -1,6 +1,6 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
-import { Check, Undo2 } from 'lucide-react';
+import { AlertTriangle, Check, Undo2 } from 'lucide-react';
 
 import { balloonKeys, useBalloonsApi } from '../lib/api';
 import { itemOf } from '../lib/board';
@@ -13,6 +13,8 @@ interface Props {
   board: Board;
   problems: Map<number, Problem>;
   busy: boolean;
+  /** Opens the list of balloons to fetch back. */
+  openFetch: () => void;
   deliver: (card: TeamCard) => void;
   giveBack: (card: TeamCard) => void;
 }
@@ -21,7 +23,14 @@ interface Props {
  * What the runner carries, in the order they walk it: what to pick up at
  * the desk first, then one line per seat with Delivered at hand.
  */
-export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
+export function MineView({
+  board,
+  problems,
+  busy,
+  openFetch,
+  deliver,
+  giveBack,
+}: Props) {
   const { t } = useTranslation();
   const api = useBalloonsApi(board.contest.id);
   const list = useBalloonList(
@@ -32,6 +41,17 @@ export function MineView({ board, problems, busy, deliver, giveBack }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
+      {board.counts.mine_revoked > 0 && (
+        <button
+          type="button"
+          role="status"
+          onClick={openFetch}
+          className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-left text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t('balloons.mine.revoked', { count: board.counts.mine_revoked })}
+        </button>
+      )}
       {board.pickup.length > 0 && (
         <section
           aria-label={t('balloons.mine.pickup')}

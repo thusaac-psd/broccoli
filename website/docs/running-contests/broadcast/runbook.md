@@ -19,6 +19,10 @@ not use, such as team feeds or danmaku.
       capture agent cannot read a Wayland screen and reports
       `sign in to an Xorg session` for each such machine.
 - [ ] The webcam on each machine is plugged in and not used by another program.
+- [ ] Contestant machines have `notify-send` (the `libnotify-bin` package on
+      Ubuntu and Debian). While capture is on, the agent shows a notice on the
+      desktop that the screen and webcam are being sent, which stays until the
+      contestant closes it.
 
 ### Team machines
 
@@ -81,6 +85,10 @@ Run it with the teams at their machines, before the contest starts.
 - [ ] **Preflight** in Broadcast setup shows no red checks.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
+- [ ] Put the audio check slate on air and hear its tone through OBS, stepping
+      left, right and both, on OBS's meters at −18 dBFS. The program browser
+      source has **Control audio via OBS** on; the scene collection from
+      Broadcast setup sets it.
 
 ## On the day
 
@@ -93,7 +101,12 @@ Run it with the teams at their machines, before the contest starts.
    agents report there, and one that goes silent raises an issue.
 5. From the freeze, the overlays and team feeds hold back what the public board
    holds back. Leave **Screens on air while results are hidden** off unless you
-   accept that a team's screen can show its own verdicts.
+   accept that a team's screen can show its own verdicts. Broccoli's own
+   pages do the hiding: the program overlay, the console and the venue screens
+   play webcams while results are held, or while they cannot read the board.
+   The relay does not know about the freeze, so a player of your own pointed at
+   it with an OBS or console key still gets screens. A venue screen's key plays
+   no screens until the contest has ended.
 6. For the awards, put the **Ceremony** scene on air and present the results the
    way the contest's format offers, such as **Present results** for an ICPC
    contest. The stream shows each result as it is revealed on stage.

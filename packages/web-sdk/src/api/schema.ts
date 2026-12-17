@@ -1847,7 +1847,7 @@ export interface paths {
     };
     /**
      * List participants of a contest
-     * @description Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room` and `seat` are shown only to a viewer with `contest:manage`.
+     * @description Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room`, `seat` and `machine` are shown only to a viewer with `contest:manage`.
      */
     get: operations['listParticipants'];
     put?: never;
@@ -2011,9 +2011,29 @@ export interface paths {
     };
     /**
      * List a page of a contest's participants
-     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
+     * @description A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members, and `room` keeps one room's participants (empty: those with no room); sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.
      */
     get: operations['listContestRoster'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/contests/{id}/participants/seating': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Where every participant of a contest sits
+     * @description The whole contest's seating in one read, for a seat plan's preview and a printed seat chart: how many participants each room holds and how many of them have a seat, the seats and the machines two or more participants share (compared trimmed and case-folded), and every participant with their team's name, school, members, room, seat and machine, by room then seat in natural order (`A2` before `A10`). Participants whose account is deleted are left out. Requires `contest:manage`.
+     */
+    get: operations['getContestSeating'];
     put?: never;
     post?: never;
     delete?: never;
@@ -2032,7 +2052,7 @@ export interface paths {
     get?: never;
     /**
      * Seat a contest's participants from a seat plan
-     * @description Sets the room, seat, members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
+     * @description Sets the room, seat, machine (the hostname of the computer the contestant uses), members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.
      */
     put: operations['assignSeats'];
     post?: never;
@@ -2192,7 +2212,7 @@ export interface paths {
     get?: never;
     /**
      * Set where a participant sits
-     * @description Sets an enrolled participant's room and seat at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.
+     * @description Sets an enrolled participant's room, seat and machine (the hostname of the computer they use) at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.
      */
     put: operations['setParticipantSeat'];
     post?: never;
@@ -5608,6 +5628,12 @@ export interface components {
        */
       logo_hash?: string | null;
       /**
+       * @description The hostname of the machine the contestant uses. Shown only to
+       *     contest managers.
+       * @example lab-b-12
+       */
+      machine?: string | null;
+      /**
        * @description The people this account stands for, a team's members, in roster
        *     order. Shown only to contest managers here; a contest's type may name
        *     them on its board.
@@ -5865,6 +5891,40 @@ export interface components {
     ContestRosterResponse: {
       data: components['schemas']['ContestParticipantResponse'][];
       pagination: components['schemas']['Pagination'];
+    };
+    /**
+     * @description Where every participant of a contest sits, for the seat plan's preview
+     *     and the printed seat chart: counts per room, seats or machines two
+     *     participants share, and every participant in walking order.
+     */
+    ContestSeatingResponse: {
+      /**
+       * @description Seats two or more participants share: the same room and seat once
+       *     trimmed and case-folded.
+       */
+      conflicts: components['schemas']['SeatConflict'][];
+      /** @description Machines two or more participants share, case-folded. */
+      machine_conflicts: components['schemas']['MachineConflict'][];
+      /**
+       * @description Each room as stored, in natural order (`Hall 2` before `Hall 10`),
+       *     participants with no room last as `room: null`.
+       */
+      rooms: components['schemas']['SeatingRoom'][];
+      /**
+       * @description Participants with a seat.
+       * @example 117
+       */
+      seated: number;
+      /**
+       * @description Every participant, by room then seat in natural order (`A2` before
+       *     `A10`), those with no seat after the seated ones of their room.
+       */
+      seats: components['schemas']['SeatingEntry'][];
+      /**
+       * @description Participants in the contest.
+       * @example 120
+       */
+      total: number;
     };
     /**
      * @description A contest's clock, with its pauses taken into account
@@ -7296,6 +7356,21 @@ export interface components {
       /** @example alice_wonder */
       username: string;
     };
+    /** @description A machine two or more participants are given. */
+    MachineConflict: {
+      /**
+       * @description The machine as the first of them has it stored.
+       * @example lab-a-01
+       */
+      machine: string;
+      /**
+       * @example [
+       *       "team003",
+       *       "team041"
+       *     ]
+       */
+      usernames: string[];
+    };
     MeResponse: {
       display_name: string;
       /**
@@ -8633,6 +8708,11 @@ export interface components {
        */
       has_members?: boolean | null;
       /**
+       * @description Sits in this room, as stored; empty for those with no room.
+       * @example Hall A
+       */
+      room?: string | null;
+      /**
        * @description A seat is set.
        * @example true
        */
@@ -8728,6 +8808,11 @@ export interface components {
      */
     SeatAssignment: {
       /**
+       * @description The hostname of the machine the contestant uses.
+       * @example lab-b-12
+       */
+      machine?: string | null;
+      /**
        * @description The team's members, in order.
        * @example [
        *       "Alice Wang",
@@ -8749,6 +8834,73 @@ export interface components {
       short_name?: string | null;
       /** @example team042 */
       username: string;
+    };
+    /** @description A seat two or more participants are given. */
+    SeatConflict: {
+      /**
+       * @description The room as the first of them has it stored.
+       * @example Hall A
+       */
+      room?: string | null;
+      /**
+       * @description The seat as the first of them has it stored.
+       * @example A12
+       */
+      seat: string;
+      /**
+       * @description Who shares it, by username, in walking order.
+       * @example [
+       *       "team003",
+       *       "team041"
+       *     ]
+       */
+      usernames: string[];
+    };
+    /** @description One participant of a contest's seating. */
+    SeatingEntry: {
+      display_name: string;
+      /** @example lab-a-07 */
+      machine?: string | null;
+      /**
+       * @example [
+       *       "Alice Wang",
+       *       "Bob Li"
+       *     ]
+       */
+      members: string[];
+      /** @example Tsinghua University */
+      organization?: string | null;
+      /** @example Hall A */
+      room?: string | null;
+      /** @example A7 */
+      seat?: string | null;
+      /** @example THU-1 */
+      short_name?: string | null;
+      /**
+       * Format: int32
+       * @example 7
+       */
+      user_id: number;
+      /** @example team007 */
+      username: string;
+    };
+    /** @description One room of a contest's seating. */
+    SeatingRoom: {
+      /**
+       * @description The room as stored; `null` for participants with no room.
+       * @example Hall A
+       */
+      room?: string | null;
+      /**
+       * @description Those of them with a seat.
+       * @example 58
+       */
+      seated: number;
+      /**
+       * @description Participants in the room.
+       * @example 60
+       */
+      teams: number;
     };
     ServerDetailResponse: {
       permissions: string[];
@@ -8855,6 +9007,11 @@ export interface components {
     };
     /** @description Where one contestant sits. A blank field clears it. */
     SetParticipantSeatRequest: {
+      /**
+       * @description The hostname of the machine the contestant uses.
+       * @example lab-b-12
+       */
+      machine?: string | null;
       /** @example Hall B */
       room?: string | null;
       /** @example B12 */
@@ -16838,6 +16995,11 @@ export interface operations {
          * @example true
          */
         has_members?: boolean;
+        /**
+         * @description Sits in this room, as stored; empty for those with no room.
+         * @example Hall A
+         */
+        room?: string;
       };
       header?: never;
       path: {
@@ -16864,6 +17026,56 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Forbidden (PERMISSION_DENIED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Contest not found (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  getContestSeating: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Contest ID */
+        id: number;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The contest's seating */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestSeatingResponse'];
         };
       };
       /** @description Unauthorized (TOKEN_MISSING, TOKEN_INVALID) */
