@@ -285,6 +285,8 @@
 'studio.slate.chart.spread' = '队伍得分分布'
 'studio.slate.chart.leaders' = '前 {count} 名通过题数走势'
 'studio.slate.chart.leadersScored' = '前 {count} 名得分'
+'studio.slate.chart.leaderSolved' = '{solved} 题'
+'studio.slate.chart.leaderStanding' = '{solved} 题，罚时 {penalty}'
 'studio.slate.chart.solvedTried' = '通过 / 尝试'
 'studio.slate.chart.count' = '{solved} / {tried}'
 'studio.slate.chart.frozenFrom' = '{time}起封榜'

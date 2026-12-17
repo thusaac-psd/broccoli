@@ -23,7 +23,8 @@ const STRIP = { left: 80, right: 20, gap: 4 } as const;
  * first page longest, then each in turn, the way every screen turns
  * together. Shows only what the board shows; while results are frozen,
  * a try after the freeze is a cell with no result. Draws nothing until the
- * board is read.
+ * whole board is read, as the charts do, so a feed that lists only the
+ * reader's own row never shows as a one-team board.
  */
 export function TilesBlock({
   props,
@@ -38,7 +39,7 @@ export function TilesBlock({
 }) {
   const { t } = useTranslation();
   const board = data.board;
-  if (!board) return null;
+  if (!board?.full) return null;
   const { cols, rows } = tileGrid(w, h);
   const perPage = cols * rows;
   const { page, pages } = pageAt(

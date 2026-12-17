@@ -142,6 +142,10 @@ export function scoreSpread(board: BoardFeed): ScoreSpread | null {
 export interface LeaderLine {
   id: number;
   name: string;
+  /** The team's place on the board; tied teams share one. */
+  rank: number;
+  /** Penalty minutes, where the board gives them. */
+  penalty?: number;
   /** `[minute, solved by then]`, minutes rising, from `[0, 0]`. */
   steps: [number, number][];
   /** The team's solved count or, in a scored contest, its score. */
@@ -161,10 +165,17 @@ export function leaderLines(
   if (!board.full || board.rows.length === 0) return null;
   const withScores = scored(board);
   const lines: LeaderLine[] = [];
-  for (const row of board.rows.slice(0, count)) {
+  for (const [i, row] of board.rows.slice(0, count).entries()) {
     const name = row.short_name ?? row.display_name;
+    const rank = row.rank ?? i + 1;
     if (withScores) {
-      lines.push({ id: row.user_id, name, steps: [], total: row.score ?? 0 });
+      lines.push({
+        id: row.user_id,
+        name,
+        rank,
+        steps: [],
+        total: row.score ?? 0,
+      });
       continue;
     }
     const minutes: number[] = [];
@@ -180,7 +191,16 @@ export function leaderLines(
       if (last[0] === minute) last[1] = i + 1;
       else steps.push([minute, i + 1]);
     });
-    lines.push({ id: row.user_id, name, steps, total: minutes.length });
+    lines.push({
+      id: row.user_id,
+      name,
+      rank,
+      ...(row.penalty_minutes === undefined
+        ? {}
+        : { penalty: row.penalty_minutes }),
+      steps,
+      total: minutes.length,
+    });
   }
   return lines;
 }
