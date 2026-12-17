@@ -612,22 +612,23 @@ On the **server** host:
    the old bundle into the new bundle's `compose/`, and deliver the same
    `broccoli-airgap-<oldV>.server-secret/` sidecar as the new bundle's
    `.server-secret/` (its CA and leaf stay valid — clients already trust
-   `root.crt`). The new bundle's `.env.*.example` templates name the new image
-   tags, but your carried-over `.env.server` still names the old one, so set
-   `BROCCOLI_SERVER_IMAGE` (and, on workers, `BROCCOLI_WORKER_IMAGE`) to the new
-   version — it must match `bundle.json`'s `version`.
+   `root.crt`). Your carried-over `.env.server` and `.env.worker` still name the
+   old images; `install.sh` moves them to the images this bundle ships, and says
+   so. An image of your own (another name) stays as it is.
 4. Re-run `./install.sh --role server --lan-host <host-or-ip> --bundle .` from
    the new bundle. It `docker load`s the new images, reuses your secrets and
    leaf (no re-issue), and recreates only the containers whose image changed;
    the data volumes are reattached untouched.
 
-Repeat on each **worker** host with `--role worker` (step 6). Server and worker
-may run mixed versions briefly during a rolling upgrade — a new server judges
-correctly against an as-yet-un-upgraded worker. With several servers, upgrade
-them one at a time when the release's migrations are all additive; otherwise
-stop every server first ([upgrade.md](upgrade.md), "Which Upgrades Can Roll").
-Once one runs the new version, do not restart a server still on the old one,
-which refuses a database a newer build migrated.
+Repeat on each **worker** host with `--role worker` (step 6). Whether a new
+server can still use the previous release's workers depends on the release: its
+notes in [upgrade.md](upgrade.md), "Which Upgrades Can Roll", say so, and a
+server that cannot read a worker lists it under incompatible workers on the
+admin System page while submissions wait. With several servers, upgrade them one
+at a time when the release's migrations are all additive; otherwise stop every
+server first ([upgrade.md](upgrade.md), "Which Upgrades Can Roll"). Once one
+runs the new version, do not restart a server still on the old one, which
+refuses a database a newer build migrated.
 
 To roll back a server after its migrations ran, stop the stack, restore the dump
 and re-run the old bundle's `install.sh` ([upgrade.md](upgrade.md), "Rollback").

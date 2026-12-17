@@ -118,9 +118,11 @@ still be delivered.
 
 Sometimes a judge rejudges a problem and a solve no longer counts. If a runner
 already took or delivered that balloon, a **Fetch back** tab appears with a
-red count, listing each balloon and whoever last had it, in every room.
-Collect it from the team, then tap **Fetched back**. A balloon nobody had taken yet leaves the
-queue by itself.
+red count, listing each balloon in every room and where it is: delivered,
+so take it from the team, or not delivered, so the runner who took it still has
+it. Collect it, then tap **Fetched back**. A runner carrying such a balloon sees
+a red notice at the top of **Mine**: do not deliver it, bring it back to the
+desk. A balloon nobody had taken yet leaves the queue by itself.
 
 ## At the balloon desk
 

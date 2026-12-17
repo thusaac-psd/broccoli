@@ -131,6 +131,11 @@ Run each statement on its own, outside a transaction: neither runs inside one.
 
 ## Standard Upgrade
 
+From a new release bundle, follow "Upgrading from a new bundle offline" below:
+`./install.sh <role>` in the new bundle does the image switch on each node. The
+steps here are the same switch by hand, for images you pulled or loaded
+yourself.
+
 Infra images are upgraded only during a maintenance window. For normal platform
 releases, upgrade application roles first:
 
@@ -210,21 +215,23 @@ An uploaded plugin takes precedence over the copy bundled with the nodes until
 the upload is removed on the admin Plugins page; remove it once a release that
 bundles the fix is installed.
 
-A change to the server rolls the image onto the server nodes with
-`release/hotfix.sh`, from any machine that can SSH to them. Describe the nodes
-once per deployment in a `hotfix.env` (`release/examples/hotfix.env.example`),
-then:
+A change to the server rolls the image onto the server nodes with `hotfix.sh`
+(in the bundle, and at `release/hotfix.sh` in the repository), from any machine
+that can SSH to them. That machine needs `ssh` and Docker, and with
+`HOTFIX_DELIVERY=pull` also `jq` and the Docker buildx plugin; the script checks
+for them before it touches a node. Describe the nodes once per deployment in a
+`hotfix.env` (copy `examples/hotfix.env.example`), then:
 
 ```bash
 export HOTFIX_ADMIN_TOKEN=<token with plugin:manage>
-release/hotfix.sh ghcr.io/thusaac-psd/broccoli/broccoli-server:sha-<commit>
+./hotfix.sh ghcr.io/thusaac-psd/broccoli/broccoli-server:sha-<commit>
 ```
 
 It brings the image and its bundled plugins to every node first, checks the
 image is the one the registry holds, then restarts one node at a time and waits
 for each to be healthy and ready before the next. A node that does not come up
-goes back to what it ran and the roll stops. `release/hotfix.sh --rollback` puts
-every node back on what it ran before the last roll. On a lab network with no
+goes back to what it ran and the roll stops. `./hotfix.sh --rollback` puts every
+node back on what it ran before the last roll. On a lab network with no
 registry, set `HOTFIX_DELIVERY=copy`: the script sends the image from your
 machine over SSH, so only your machine needs the image (`docker pull` it, or
 `docker load` a tarball).
@@ -288,11 +295,13 @@ for f in images/*.tar.gz; do gzip -dc "$f" | docker load; done
 
 ## Downloading one image from the China mirror
 
-Every release is mirrored to the release COS bucket (see `docs/release.md`), and
-each application image is there on its own under `images/`, so a node inside
-mainland China upgrades without reaching GitHub or GHCR. From a CVM in the
-bucket's region, the bucket's normal `cos.<region>.myqcloud.com` address goes
-over Tencent's internal network, which is fast and free.
+Every release is mirrored to the release COS bucket (see
+[docs/release.md](https://github.com/thusaac-psd/broccoli/blob/master/docs/release.md)
+in the repository), and each application image is there on its own under
+`images/`, so a node inside mainland China upgrades without reaching GitHub or
+GHCR. From a CVM in the bucket's region, the bucket's normal
+`cos.<region>.myqcloud.com` address goes over Tencent's internal network, which
+is fast and free.
 
 ```bash
 VERSION=v0.3.0-rc.8

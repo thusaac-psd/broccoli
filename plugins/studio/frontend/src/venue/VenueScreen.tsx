@@ -3,8 +3,11 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 
-import { contestClock } from '../clock.ts';
-import { dataAgeMs, useScreenFeed } from '../feed/use-screen-feed.ts';
+import {
+  dataAgeMs,
+  screensOnAir,
+  useScreenFeed,
+} from '../feed/use-screen-feed.ts';
 import { useFontsReady } from '../fonts.ts';
 import { useHeartbeat } from '../heartbeat.ts';
 import { Qr } from '../setup/Qr.tsx';
@@ -70,13 +73,7 @@ export function VenueScreen() {
   const holding =
     !key || !feed.contest.data || (age !== null && age > HOLD_AFTER_MS);
   const contest = feed.contest.data;
-  // A screen in public view shows teams' screens only once the contest
-  // has ended and staff let them on air; the server gives it no more.
-  const screens =
-    Boolean(feed.feeds.data?.screens_while_held) &&
-    contest !== undefined &&
-    contest !== null &&
-    contestClock(contest, now).state === 'ended';
+  const screens = screensOnAir(feed, now, performance.now(), 'hall');
   const showing = !paired
     ? 'code'
     : holding

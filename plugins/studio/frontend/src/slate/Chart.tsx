@@ -1,7 +1,13 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 
 import { contestClock, contestLength } from '../clock.ts';
-import { niceScale, problemBars, scored, solveLine } from './charts.ts';
+import {
+  niceScale,
+  problemBars,
+  scored,
+  scoreSpread,
+  solveLine,
+} from './charts.ts';
 import type { ChartKind } from './model.ts';
 import type { SlateData } from './SlateCanvas.tsx';
 
@@ -33,7 +39,13 @@ export function ChartBlock({
 }) {
   switch (chart) {
     case 'solves':
-      return <Solves w={w} h={h} data={data} />;
+      // A scored contest has no solves to count over time: the same place
+      // shows how its teams spread over the scores.
+      return data.board && scored(data.board) ? (
+        <Spread w={w} h={h} data={data} />
+      ) : (
+        <Solves w={w} h={h} data={data} />
+      );
     case 'problems':
       return <Problems w={w} h={h} data={data} />;
     default:
@@ -152,6 +164,98 @@ function Solves({ w, h, data }: { w: number; h: number; data: SlateData }) {
   );
 }
 
+/** Teams by total score, in bands from 0 to the most a team can score. */
+function Spread({ w, h, data }: { w: number; h: number; data: SlateData }) {
+  const { t } = useTranslation();
+  const board = data.board;
+  const spread = board ? scoreSpread(board) : null;
+  if (!board || !spread) return null;
+  const most = Math.max(...spread.teams);
+  const { top, step } = niceScale(most);
+  const left = 96;
+  const right = 24;
+  const bottom = 56;
+  const plotW = w - left - right;
+  const plotH = h - HEAD - bottom;
+  const slot = plotW / spread.teams.length;
+  const gap = Math.max(2, Math.round(slot * 0.12));
+  const y = (count: number) => HEAD + plotH - (count / top) * plotH;
+  const counts: number[] = [];
+  for (let c = 0; c <= top; c += step) counts.push(c);
+  // The bands' edges label the axis, every other one when there are many,
+  // so the labels step evenly.
+  const every = spread.teams.length > 6 ? 2 : 1;
+
+  return (
+    <svg
+      className="bc-chart"
+      data-chart="spread"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+    >
+      <text className="head" x={0} y={40}>
+        {t('studio.slate.chart.spread')}
+      </text>
+      {counts.map((c) => (
+        <g key={c}>
+          <line
+            className="grid"
+            x1={left}
+            x2={left + plotW}
+            y1={y(c)}
+            y2={y(c)}
+          />
+          <text className="tick" x={left - 16} y={y(c) + 10} textAnchor="end">
+            {c}
+          </text>
+        </g>
+      ))}
+      {spread.teams.map((teams, band) => {
+        const x = left + band * slot + gap / 2;
+        return (
+          <g key={band} data-band={band}>
+            {teams > 0 ? (
+              <>
+                <rect
+                  x={x}
+                  y={y(teams)}
+                  width={slot - gap}
+                  height={HEAD + plotH - y(teams)}
+                  rx={4}
+                  fill={SOLVED}
+                />
+                <text
+                  className="value"
+                  x={x + (slot - gap) / 2}
+                  y={y(teams) - 12}
+                  textAnchor="middle"
+                >
+                  {teams}
+                </text>
+              </>
+            ) : null}
+          </g>
+        );
+      })}
+      {Array.from({ length: spread.teams.length + 1 }, (_, edge) => edge)
+        .filter((edge) => edge % every === 0)
+        .map((edge) => (
+          <text
+            key={edge}
+            className="tick"
+            data-edge={edge}
+            x={left + edge * slot}
+            y={HEAD + plotH + 40}
+            textAnchor="middle"
+          >
+            {edge * spread.step}
+          </text>
+        ))}
+    </svg>
+  );
+}
+
 /** The count a step line has reached by `minute`. */
 const lastCount = (steps: [number, number][], minute: number): number =>
   steps.filter(([m]) => m <= minute).pop()?.[1] ?? 0;
@@ -187,11 +291,20 @@ function Problems({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const numbersW = 168;
   const barW = w - labelW - numbersW;
   const share = (n: number) => (n / teams) * barW;
+  // The legend names only what a bar shows.
   const series = [
-    { key: 'solved', colour: SOLVED },
-    ...(withPartial ? [{ key: 'partial', colour: PARTIAL }] : []),
-    { key: 'tried', colour: TRIED },
-  ] as const;
+    { key: 'solved', colour: SOLVED, shown: bars.some((b) => b.solved > 0) },
+    {
+      key: 'partial',
+      colour: PARTIAL,
+      shown: withPartial && bars.some((b) => b.partial > 0),
+    },
+    {
+      key: 'tried',
+      colour: TRIED,
+      shown: bars.some((b) => b.tried > b.solved + b.partial),
+    },
+  ].filter((s) => s.shown);
 
   return (
     <div className="bc-chart-box">

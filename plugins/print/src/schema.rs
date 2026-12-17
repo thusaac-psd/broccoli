@@ -31,6 +31,9 @@ const STATEMENTS: &[&str] = &[
     "#,
     "CREATE INDEX IF NOT EXISTS print_job_claimable_idx ON print_job (status, contest_id, created_at)",
     "CREATE INDEX IF NOT EXISTS print_job_user_idx ON print_job (user_id, created_at)",
+    // Whether the job holds one of its author's prints (`print_quota`), so a
+    // job that fails or is canceled gives exactly that one back.
+    "ALTER TABLE print_job ADD COLUMN IF NOT EXISTS quota_counted BOOLEAN NOT NULL DEFAULT false",
     r#"
     CREATE TABLE IF NOT EXISTS print_quota (
         contest_id  INTEGER NOT NULL,

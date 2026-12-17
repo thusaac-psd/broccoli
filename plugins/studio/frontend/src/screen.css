@@ -1187,6 +1187,7 @@
   --bc-slate-glow: rgb(167 139 250 / 0.55);
   --bc-slate-pill: rgb(255 255 255 / 0.07);
   --bc-slate-pill-rule: rgb(255 255 255 / 0.2);
+  --bc-slate-row: #241c3d;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -1274,24 +1275,35 @@
   justify-content: center;
 }
 .bc-screen .bc-slate-live {
+  display: flex;
   width: 100%;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
   font-size: var(--bc-size-m);
 }
+/* A row is a flat solid strip on the slate's ground, the board's top three
+   ranked in the accent. */
 .bc-screen .bc-slate-live li {
   display: flex;
   height: 64px;
+  flex: none;
   align-items: center;
   gap: var(--bc-3);
   padding: 0 var(--bc-3);
-  background: var(--bc-ink);
-  border-bottom: var(--bc-hairline) solid var(--bc-rule);
+  border-radius: 4px;
+  background: var(--bc-slate-row);
 }
 .bc-screen .bc-slate-live .rank {
-  width: 2.5em;
+  width: 1.6em;
+  font-weight: var(--bc-weight-strong);
   color: var(--bc-paper-2);
   font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-slate-live li[data-top] .rank {
+  color: var(--bc-slate-accent);
 }
 .bc-screen .bc-slate-live .name {
   flex: 1;
@@ -1308,6 +1320,12 @@
   color: var(--bc-first);
 }
 .bc-screen .bc-slate-live b.no {
+  color: #ef8a80;
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-slate-live b.ok {
+  color: var(--bc-first-ink);
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-slate-live b.no {
   color: var(--bc-rejected);
 }
 .bc-screen .bc-slate-bar {
@@ -1401,6 +1419,85 @@
 .bc-screen .bc-chart .held {
   fill: var(--bc-paper-2);
   fill-opacity: 0.08;
+}
+
+/* A floor map: each room a grid of flat cells, the board's top three in
+   the accent. */
+.bc-screen .bc-floor {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  --bc-seat: #2a2145;
+  --bc-seat-ink: var(--bc-paper);
+}
+.bc-screen .bc-slate[data-tone='light'] .bc-floor {
+  --bc-seat: #e2dcf2;
+}
+.bc-screen .bc-floor .room {
+  position: absolute;
+}
+.bc-screen .bc-floor h3 {
+  margin: 0;
+  font-size: var(--bc-size-s);
+  font-weight: var(--bc-weight-strong);
+  line-height: 40px;
+  color: var(--bc-paper-2);
+  white-space: nowrap;
+}
+.bc-screen .bc-floor .seat {
+  position: absolute;
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0 0.5em;
+  border-radius: 4px;
+  background: var(--bc-seat);
+  color: var(--bc-seat-ink);
+  line-height: 1.2;
+}
+.bc-screen .bc-floor .seat[data-top] {
+  background: var(--bc-slate-accent);
+  color: #120b26;
+}
+.bc-screen .bc-floor .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bc-screen .bc-floor .rank,
+.bc-screen .bc-floor .figure {
+  font-weight: var(--bc-weight-strong);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-floor .figure {
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-floor .seat[data-top] .figure {
+  color: inherit;
+}
+.bc-screen .bc-floor .legend {
+  position: absolute;
+  left: 0;
+  display: flex;
+  height: 56px;
+  align-items: flex-end;
+  gap: var(--bc-4);
+  font-size: var(--bc-size-s);
+  color: var(--bc-paper-2);
+}
+.bc-screen .bc-floor .legend span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bc-screen .bc-floor .legend i {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  background: var(--bc-slate-accent);
 }
 
 /* Test patterns. Bars fill their block; the safe areas are drawn on the
@@ -1611,6 +1708,7 @@
   --bc-slate-glow: rgb(124 58 237 / 0.22);
   --bc-slate-pill: rgb(27 21 48 / 0.05);
   --bc-slate-pill-rule: rgb(27 21 48 / 0.18);
+  --bc-slate-row: #e6e0f4;
   background:
     radial-gradient(circle, rgb(27 21 48 / 0.06) 1.5px, transparent 2px) 0 0 /
       48px 48px,
@@ -1626,7 +1724,6 @@
     ),
     linear-gradient(160deg, #f4f0ff 0%, #f7f5fb 55%, #eef8f6 100%);
 }
-.bc-screen .bc-slate[data-tone='light'] .bc-slate-live,
 .bc-screen .bc-slate[data-tone='light'] .bc-slate-bar {
   --bc-ink: #0f1218;
   --bc-paper: #f3f1ec;

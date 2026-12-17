@@ -21,6 +21,7 @@ import type {
   Why,
 } from '../feed/types.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import type { LogExport } from './log-csv.ts';
 import type { Source } from './model.ts';
 
 const ROUTES = '/api/plugins/studio/contests';
@@ -127,6 +128,8 @@ export function useStudioApi(contestId: number) {
         send<{ driving: boolean }>('POST', `${base}/auto/beat`, { console }),
       log: (limit = 50) =>
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
+      /** The whole log, oldest first, for its CSV file. */
+      logExport: () => api.get<LogExport>(`${base}/log/export`),
       crib: () => api.get<Crib>(`${base}/crib`),
       presets: () => api.get<Presets>(`${base}/presets`),
       /** The contest's slates, as the console lists them. */
