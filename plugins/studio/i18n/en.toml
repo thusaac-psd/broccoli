@@ -190,6 +190,8 @@
 'studio.screen.board.penalty' = 'Time'
 'studio.screen.ticker.held' = 'Submissions'
 'studio.screen.ticker.latest' = 'Latest runs'
+'studio.screen.ticker.solved' = '{count} solved'
+'studio.screen.ticker.points' = '{count} pts'
 'studio.screen.run.submitted' = 'Submitted'
 'studio.screen.run.judging' = 'Judging'
 'studio.screen.run.firstSolve' = 'First solve'
