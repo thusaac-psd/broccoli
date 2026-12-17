@@ -1269,7 +1269,7 @@ test.describe('program overlay', () => {
     await expect(tiles.locator('.tile .rank').first()).toHaveText('');
     await expect(tiles.locator('.tile .figure').first()).toHaveText('');
     await expect(tiles.locator('.tile .name').first()).toHaveText(
-      level.rows[0]!.short_name ?? level.rows[0]!.display_name,
+      level.rows[0]!.display_name,
     );
   });
 
