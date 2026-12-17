@@ -797,6 +797,19 @@ fn site_marker() -> LiveEvent {
     }
 }
 
+/// The topics `stream` hears until it has heard each of `wanted`. A change
+/// to a topic sent in the last `live_events::COALESCE` goes out when that gap
+/// ends, so a marker published right after the move can overtake it: wait
+/// for the topics themselves.
+async fn heard_until_all(stream: &mut Stream, wanted: &[&str]) -> Vec<String> {
+    let mut topics: Vec<String> = Vec::new();
+    while !wanted.iter().all(|w| topics.iter().any(|t| t == w)) {
+        let frame = stream.expect("change").await;
+        topics.push(frame.data["topic"].as_str().unwrap().to_string());
+    }
+    topics
+}
+
 /// The topics `stream` hears up to the marker.
 async fn heard_until_marker(stream: &mut Stream) -> Vec<String> {
     let mut topics = Vec::new();
@@ -1032,16 +1045,10 @@ async fn a_plugin_change_is_heard_by_whoever_manages_plugins_and_what_it_judges_
         )
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    heard_until_all(&mut admin_tab, &["plugins", "registries"]).await;
+    // Both went out together, so the contestant has heard whatever she
+    // will by the marker.
     app.state.live.publish(site_marker());
-    let admin_heard = heard_until_marker(&mut admin_tab).await;
-    assert!(
-        admin_heard.iter().any(|t| t == "plugins"),
-        "{admin_heard:?}"
-    );
-    assert!(
-        admin_heard.iter().any(|t| t == "registries"),
-        "{admin_heard:?}"
-    );
     let alice_heard = heard_until_marker(&mut alice_tab).await;
     assert!(
         alice_heard.iter().all(|t| t == "registries"),
