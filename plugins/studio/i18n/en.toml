@@ -941,7 +941,7 @@
 'studio.console.wall.sideBySide' = 'Side by side'
 'studio.console.wall.filter' = 'Teams'
 'studio.console.wall.filters.all' = 'All'
-'studio.console.wall.filters.top' = 'Top 12'
+'studio.console.wall.filters.top' = 'Top {count}'
 'studio.console.wall.filters.around' = 'Around'
 'studio.console.wall.filters.pending' = 'Judging'
 'studio.console.wall.filters.suggested' = 'Suggested'

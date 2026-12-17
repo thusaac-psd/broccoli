@@ -358,8 +358,8 @@ test.describe('director console', () => {
     page,
   }) => {
     const { unanswered, keyed } = await open(page);
-    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(12);
-    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(12);
+    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(13);
+    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
     expect(keyed.some((url) => url.endsWith('/show'))).toBe(true);
     expect(
@@ -804,7 +804,7 @@ test.describe('director console', () => {
           return box.top >= list.top && box.bottom <= list.bottom;
         }).length;
       });
-    await expect.poll(visibleRows).toBeGreaterThanOrEqual(12);
+    await expect.poll(visibleRows).toBeGreaterThanOrEqual(13);
     const top = async () => (await table.boundingBox())!.y;
     const before = await top();
     // Each scene has its own fields; none of them moves the standings.
@@ -858,15 +858,15 @@ test.describe('director console', () => {
     await page.locator('[role="radio"][data-scene="board"]').click();
     const standings = page.getByTestId('standings');
     const pager = page.getByRole('navigation', { name: 'Pagination' });
-    await expect(pager).toContainText('On the board: 1–12 of');
+    await expect(pager).toContainText('On the board: 1–13 of');
     await pager.getByRole('button', { name: 'Next page' }).click();
-    await expect(pager).toContainText('On the board: 13–24 of');
+    await expect(pager).toContainText('On the board: 14–26 of');
     await expect(
       pane(page, 'preview').locator('.board .row .rank').first(),
-    ).toHaveText('13');
+    ).toHaveText('14');
     // The rows on the board are the ones marked in the standings.
     await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(
-      12,
+      13,
     );
   });
 
@@ -1661,7 +1661,7 @@ test.describe('feed wall', () => {
     const lower = page.getByTestId('lower-switch');
     await page
       .getByTestId('wall-filter')
-      .getByRole('radio', { name: 'Top 12' })
+      .getByRole('radio', { name: 'Top 13' })
       .click();
     await page.getByPlaceholder('Team, school or seat').fill('Zhejiang');
     const shown = await wall(page).locator('li[data-team]').count();
@@ -1672,7 +1672,7 @@ test.describe('feed wall', () => {
     );
     await lower.getByRole('radio', { name: 'Feed wall' }).click();
     await expect(
-      page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 12' }),
+      page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 13' }),
     ).toBeChecked();
     await expect(wall(page).locator('li[data-team]')).toHaveCount(shown);
   });
@@ -1682,8 +1682,8 @@ test.describe('feed wall', () => {
   }) => {
     await openWall(page);
     const filter = page.getByTestId('wall-filter');
-    await filter.getByRole('radio', { name: 'Top 12' }).click();
-    await expect(wall(page).locator('li[data-team]')).toHaveCount(12);
+    await filter.getByRole('radio', { name: 'Top 13' }).click();
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(13);
     await filter.getByRole('radio', { name: 'Around' }).click();
     await expect(
       page.getByText('Put a team in preview to see the teams around it.'),

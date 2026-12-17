@@ -113,11 +113,16 @@ test.describe('program overlay', () => {
   }) => {
     const { unanswered, keyed, leaked } = await open(page);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(12);
+    await expect(screen.locator('.board .row')).toHaveCount(13);
     await expect(screen.locator('.board .row').first()).toContainText(
       '炸鸡块不加辣',
     );
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
+    // The rows fill the frame down to a 24 px gap over the bar.
+    const board = await screen.locator('.board').boundingBox();
+    const bar = await screen.locator('.bar').boundingBox();
+    expect(bar!.y - (board!.y + board!.height)).toBeGreaterThanOrEqual(24);
+    expect(bar!.y - (board!.y + board!.height)).toBeLessThan(24 + 64);
     // Each run names its team's place and count from the public board.
     const first = screen.locator('.ticker .item').first();
     await expect(first.locator('.rank')).not.toHaveText('');
@@ -154,7 +159,7 @@ test.describe('program overlay', () => {
       ['GET', at(`${FEED}/runs`), () => ({ held_back: false, runs: [] })],
     ]);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(12);
+    await expect(screen.locator('.board .row')).toHaveCount(13);
     await expect(screen.locator('.ticker')).toHaveCount(0);
   });
 
@@ -715,7 +720,7 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [['GET', at(SHOW), () => show('team', { team: 99 })]]);
-    await expect(page.locator('.bc-screen .board .row')).toHaveCount(12);
+    await expect(page.locator('.bc-screen .board .row')).toHaveCount(13);
     await expect(page.locator('.bc-screen .tc')).toHaveCount(0);
   });
 
