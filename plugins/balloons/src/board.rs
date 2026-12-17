@@ -168,8 +168,9 @@ firsts AS ( \
 /// a statement minds.
 pub const MAX_ITEMS: usize = 200;
 
-/// One balloon: a contestant and a problem.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// One balloon: a contestant and a problem. Ordered by contestant, then
+/// problem: the order every move locks its balloons in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Item {
     pub user_id: i32,
     pub problem_id: i32,
@@ -374,7 +375,9 @@ pub fn balloons(
 /// or (`problem_id` `None`) for all of them, with how many teams they go to.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct CountRow {
-    /// `waiting`, `held`, `mine`, `out`, `delivered` or `fetch`.
+    /// `waiting`, `held`, `mine`, `out`, `delivered`, `fetch`, or
+    /// `mine_revoked`: one the caller still carries whose solve no longer
+    /// stands, which is to fetch back too.
     pub kind: String,
     pub in_room: bool,
     pub problem_id: Option<i32>,
@@ -403,7 +406,9 @@ pub fn counts(
          r AS ( \
            SELECT COALESCE(e.user_id, b.user_id) AS user_id, \
                   COALESCE(e.problem_id, b.problem_id) AS problem_id, \
-                  CASE WHEN e.user_id IS NULL THEN 'fetch' \
+                  CASE WHEN e.user_id IS NULL AND b.state = 'claimed' AND b.runner_id = {runner} \
+                         THEN 'mine_revoked' \
+                       WHEN e.user_id IS NULL THEN 'fetch' \
                        WHEN b.state = 'delivered' THEN 'delivered' \
                        WHEN b.state = 'claimed' AND b.runner_id = {runner} THEN 'mine' \
                        WHEN b.state = 'claimed' THEN 'out' \
@@ -530,6 +535,13 @@ pub enum Move {
 ///
 /// Statements that read [`solves`] bind the contest as `$1` and the window as
 /// `$2`, as it expects; every statement binds exactly the arguments it reads.
+///
+/// Rows are written in [`Item`] order, as `items` come ([`checked_items`]
+/// sorts them) and as each insert selects them: two runners taking the same
+/// balloons at once, each having ticked them in their own order, then wait on
+/// each other one balloon at a time instead of deadlocking.
+///
+/// [`checked_items`]: crate::handlers::checked_items
 fn move_sql(
     mv: Move,
     contest_id: i32,
@@ -558,6 +570,7 @@ fn move_sql(
                  SELECT $1, e.user_id, e.problem_id, 'claimed', r.id, r.display_name, now() \
                  FROM eligible e JOIN want w USING (user_id, problem_id) CROSS JOIN runner r \
                  WHERE NOT e.held \
+                 ORDER BY e.user_id, e.problem_id \
                  ON CONFLICT (contest_id, user_id, problem_id) DO NOTHING",
                 want(3),
                 runner_cte(4)
@@ -582,6 +595,7 @@ fn move_sql(
                  SELECT $1, e.user_id, e.problem_id, 'delivered', r.id, r.display_name, now(), now() \
                  FROM eligible e JOIN want w USING (user_id, problem_id) CROSS JOIN runner r \
                  WHERE NOT e.held \
+                 ORDER BY e.user_id, e.problem_id \
                  ON CONFLICT (contest_id, user_id, problem_id) DO NOTHING",
                 want(3),
                 runner_cte(4)
