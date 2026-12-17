@@ -25,6 +25,8 @@ pub const TRIES_RECENT_SECONDS: i64 = 10 * 60;
 pub const MISSES_BEFORE_SOLVE: u32 = 4;
 /// Places that count as the top of the board.
 pub const TOP: u32 = 10;
+/// Places a move into which is high stakes.
+pub const PODIUM: u32 = 3;
 /// Stories of one kind a busy board offers at once.
 pub const PER_KIND: usize = 3;
 
@@ -37,6 +39,8 @@ pub enum Reason {
     FirstSolve { team: i32, problem: String },
     /// `team` alone on top of the board.
     NewLeader { team: i32 },
+    /// `team`, already in the top ten, moved up from `from` to `place`.
+    Overtake { team: i32, place: u32, from: u32 },
     /// `team` solved `problem` after `misses` rejected runs.
     SolveAfterMisses {
         team: i32,
@@ -70,6 +74,7 @@ impl Reason {
         match self {
             Reason::FirstSolve { team, .. }
             | Reason::NewLeader { team }
+            | Reason::Overtake { team, .. }
             | Reason::SolveAfterMisses { team, .. }
             | Reason::TopTen { team, .. }
             | Reason::AboutToPass { team, .. }
@@ -85,12 +90,13 @@ impl Reason {
         match self {
             Reason::FirstSolve { .. } => 0,
             Reason::NewLeader { .. } => 1,
-            Reason::SolveAfterMisses { .. } => 2,
-            Reason::FreezeSoon { .. } => 3,
-            Reason::TopTen { .. } => 4,
-            Reason::AboutToPass { .. } => 5,
-            Reason::Waiting { .. } => 6,
-            Reason::ManyTries { .. } => 7,
+            Reason::Overtake { .. } => 2,
+            Reason::SolveAfterMisses { .. } => 3,
+            Reason::FreezeSoon { .. } => 4,
+            Reason::TopTen { .. } => 5,
+            Reason::AboutToPass { .. } => 6,
+            Reason::Waiting { .. } => 7,
+            Reason::ManyTries { .. } => 8,
         }
     }
 }
@@ -265,10 +271,12 @@ pub fn freeze_soon(board: &BoardFeed, now: i64) -> Option<Story> {
 }
 
 /// In the freeze, teams level on solved problems with the team just above
-/// them that wait for a run on a problem they have not solved: accepted, it
-/// would put them ahead. Out of the freeze a run's result lands within
+/// them that sent a run in the last `WAITING_FRESH_SECONDS`, still waiting
+/// for its result, on a problem they have not solved: accepted, it would put
+/// them ahead. The story ages with that run, though the cell stays pending
+/// for the rest of the freeze. Out of the freeze a run's result lands within
 /// seconds, before any cut could show the wait, so there is no story.
-pub fn about_to_pass(board: &BoardFeed, now: i64) -> Vec<Story> {
+pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
     if !board.held_back {
         return Vec::new();
     }
@@ -282,27 +290,36 @@ pub fn about_to_pass(board: &BoardFeed, now: i64) -> Vec<Story> {
         if solved != level || place(row).is_none() {
             continue;
         }
-        let Some(j) = row
-            .cells
+        let newest = runs
+            .runs
             .iter()
-            .position(|c| c.status != CellStatus::Solved && c.pending > 0)
-        else {
-            continue;
-        };
-        let Some(problem) = board.problems.get(j) else {
-            continue;
-        };
+            .filter(|run| {
+                run.user_id == row.user_id
+                    && run.status == RunStatus::Pending
+                    && !run.disqualified
+                    && now - run.contest_seconds <= WAITING_FRESH_SECONDS
+            })
+            .filter(|run| {
+                board
+                    .problems
+                    .iter()
+                    .position(|p| p.label == run.label)
+                    .and_then(|j| row.cells.get(j))
+                    .is_some_and(|c| c.status != CellStatus::Solved && c.pending > 0)
+            })
+            .max_by_key(|run| (run.contest_seconds, run.id));
+        let Some(run) = newest else { continue };
         found.push(Story {
             reason: Reason::AboutToPass {
                 team: row.user_id,
-                problem: problem.label.clone(),
+                problem: run.label.clone(),
                 passes: above.user_id,
             },
             stakes: Stakes::Normal,
             scene: Scene::Team(row.user_id),
             weight: if top(row) { 20 } else { 0 }
                 - i64::from(place(row).unwrap_or(u32::MAX).min(1000)) / 100,
-            until_seconds: now + WAITING_FRESH_SECONDS,
+            until_seconds: run.contest_seconds + WAITING_FRESH_SECONDS,
         });
     }
     best(found)
@@ -513,11 +530,14 @@ pub(crate) mod tests {
             (2, 2, &[SOLVED, ("pending", 0, 1), SOLVED]),
             (3, 2, &[SOLVED, ("rejected", 1, 1), UNTRIED]),
         ];
-        let pending = &[(9, 102, "B", 3000, "pending", false, false)];
-        assert!(about_to_pass(&board(false, rows), 3010).is_empty());
+        let pending = &[
+            (9, 102, "B", 3000, "pending", false, false),
+            (8, 101, "B", 2990, "pending", false, false),
+        ];
+        assert!(about_to_pass(&board(false, rows), &runs(false, pending), 3010).is_empty());
         assert!(waiting(&board(false, rows), &runs(false, pending), 3010).is_empty());
         let frozen = board(true, rows);
-        let passing = about_to_pass(&frozen, 3010);
+        let passing = about_to_pass(&frozen, &runs(true, pending), 3010);
         let reasons: Vec<Reason> = passing.into_iter().map(|s| s.reason).collect();
         assert_eq!(
             reasons,
@@ -536,8 +556,9 @@ pub(crate) mod tests {
             "each solves as many as the team above and waits on B"
         );
         let waits = waiting(&frozen, &runs(true, pending), 3010);
+        assert_eq!(waits.len(), 2, "both wait at the top");
         assert_eq!(
-            waits[0].reason,
+            waits[1].reason,
             Reason::Waiting {
                 team: 102,
                 problem: "B".into()
@@ -547,6 +568,40 @@ pub(crate) mod tests {
             waiting(&frozen, &runs(true, pending), 3200).is_empty(),
             "stale"
         );
+    }
+
+    #[test]
+    fn about_to_pass_ages_with_its_run_though_the_cell_stays_pending() {
+        let rows: &[Row] = &[
+            (1, 2, &[SOLVED, SOLVED, UNTRIED]),
+            (2, 2, &[SOLVED, ("pending", 0, 1), SOLVED]),
+        ];
+        let frozen = board(true, rows);
+        let feed = runs(true, &[(9, 101, "B", 3000, "pending", false, false)]);
+        let at = |now| about_to_pass(&frozen, &feed, now);
+        assert_eq!(at(3010)[0].until_seconds, 3000 + WAITING_FRESH_SECONDS);
+        assert_eq!(at(3000 + WAITING_FRESH_SECONDS).len(), 1);
+        for now in (3000 + WAITING_FRESH_SECONDS + 1..3600).step_by(60) {
+            assert!(
+                at(now).is_empty(),
+                "no story at {now}: the cell is still pending"
+            );
+        }
+        // A new run on the problem is news again.
+        let again = runs(
+            true,
+            &[
+                (9, 101, "B", 3000, "pending", false, false),
+                (12, 101, "B", 3500, "pending", false, false),
+            ],
+        );
+        let story = &about_to_pass(&frozen, &again, 3510)[0];
+        assert_eq!(story.until_seconds, 3500 + WAITING_FRESH_SECONDS);
+    }
+
+    #[test]
+    fn stakes_order_high_first() {
+        assert!(Stakes::High < Stakes::Normal && Stakes::Normal < Stakes::Filler);
     }
 
     #[test]

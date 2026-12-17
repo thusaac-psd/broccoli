@@ -3,11 +3,14 @@
 use std::collections::HashMap;
 
 use broccoli_server_sdk::board_feed::BoardFeed;
-use broccoli_server_sdk::run_feed::RunFeed;
+use broccoli_server_sdk::run_feed::{FeedRun, RunFeed};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::stories::{self, CLIMB_FRESH_SECONDS, FRESH_SECONDS, Reason, Scene, Stakes, Story, TOP};
+use crate::stories::{
+    self, CLIMB_FRESH_SECONDS, FRESH_SECONDS, PODIUM, Reason, Scene, Stakes, Story, TOP,
+    TRIES_RECENT_SECONDS,
+};
 
 /// The most suggestions a list holds: what a director can weigh at a glance
 /// and take with the keys 1 to 5.
@@ -47,24 +50,41 @@ pub struct Suggestion {
     pub expires_at_seconds: i64,
 }
 
-/// A story that began at one read and lasts while it holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Since(i64);
+/// How long the engine remembers a run: the longest any story drawn from
+/// runs stays news, or looks back for a team's last try.
+const KEEP_SECONDS: i64 = if FRESH_SECONDS > TRIES_RECENT_SECONDS {
+    FRESH_SECONDS
+} else {
+    TRIES_RECENT_SECONDS
+};
 
-/// What one read keeps for the next: the stories that are news because
+/// A team's move on the board that is news for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Move {
+    /// When the engine saw it, in contest seconds.
+    since: i64,
+    /// The place it moved up from inside the top ten; `None` for a climb in
+    /// from outside it.
+    from: Option<u32>,
+}
+
+/// What one read keeps for the next: the runs a story still needs once they
+/// have left the feed's window, and the stories that are news because
 /// something changed between reads.
 #[derive(Debug, Clone, Default)]
 pub struct Engine {
     /// Whether the engine has read a board yet. A change needs a before:
-    /// an engine started mid-contest finds no new leader and no climb on its
+    /// an engine started mid-contest finds no new leader and no move on its
     /// first read.
     read: bool,
+    /// Every run of the last `KEEP_SECONDS`, by id, as last read.
+    runs: HashMap<i32, FeedRun>,
     /// The last team that led alone, and since when, while it still leads.
-    leader: Option<(i32, Option<Since>)>,
+    leader: Option<(i32, Option<i64>)>,
     /// Each ranked team's place at the last read, once it has a result.
     places: HashMap<i32, u32>,
-    /// Teams that climbed into the top ten, and since when.
-    climbs: HashMap<i32, Since>,
+    /// Teams that moved into the top ten or up inside it.
+    moves: HashMap<i32, Move>,
 }
 
 impl Engine {
@@ -75,17 +95,35 @@ impl Engine {
     /// Reads the board and runs at `now`, contest seconds, and returns the
     /// list, best first.
     pub fn read(&mut self, board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Suggestion> {
+        let runs = self.remember(runs, now);
         let mut found = Vec::new();
-        found.extend(stories::first_solves(runs, now));
+        found.extend(stories::first_solves(&runs, now));
         found.extend(self.new_leader(board, now));
-        found.extend(stories::solves_after_misses(board, runs, now));
+        found.extend(stories::solves_after_misses(board, &runs, now));
         found.extend(stories::freeze_soon(board, now));
-        found.extend(self.top_ten(board, now));
-        found.extend(stories::about_to_pass(board, now));
-        found.extend(stories::waiting(board, runs, now));
-        found.extend(stories::many_tries(board, runs, now));
+        found.extend(self.moves(board, now));
+        found.extend(stories::about_to_pass(board, &runs, now));
+        found.extend(stories::waiting(board, &runs, now));
+        found.extend(stories::many_tries(board, &runs, now));
         self.read = true;
         rank(found)
+    }
+
+    /// The runs of the last `KEEP_SECONDS`: those just read, which replace
+    /// what was remembered of them, and those remembered from earlier reads.
+    fn remember(&mut self, feed: &RunFeed, now: i64) -> RunFeed {
+        for run in &feed.runs {
+            self.runs.insert(run.id, run.clone());
+        }
+        self.runs
+            .retain(|_, run| now - run.contest_seconds <= KEEP_SECONDS);
+        let mut runs: Vec<FeedRun> = self.runs.values().cloned().collect();
+        runs.sort_by_key(|run| std::cmp::Reverse(run.id));
+        RunFeed {
+            held_back: feed.held_back,
+            runs,
+            more: false,
+        }
     }
 
     fn new_leader(&mut self, board: &BoardFeed, now: i64) -> Option<Story> {
@@ -96,10 +134,10 @@ impl Engine {
                 // A tie on top in between ends no lead: the same team alone
                 // again is no news.
                 _ if !self.read => self.leader = Some((team, None)),
-                _ => self.leader = Some((team, Some(Since(now)))),
+                _ => self.leader = Some((team, Some(now))),
             }
         }
-        let (team, Some(Since(since))) = self.leader? else {
+        let (team, Some(since)) = self.leader? else {
             return None;
         };
         let still = stories::leader(board).is_some_and(|row| row.user_id == team);
@@ -112,40 +150,69 @@ impl Engine {
         })
     }
 
-    fn top_ten(&mut self, board: &BoardFeed, now: i64) -> Vec<Story> {
+    /// Climbs into the top ten from outside it, and overtakes inside it:
+    /// news for `CLIMB_FRESH_SECONDS` from the team's latest move up, while
+    /// it stays above where it came from. A further move while the story
+    /// lasts keeps where the team came from.
+    fn moves(&mut self, board: &BoardFeed, now: i64) -> Vec<Story> {
         let places: HashMap<i32, u32> = stories::ranked(board)
             .filter_map(|row| stories::place(row).map(|p| (row.user_id, p)))
             .collect();
         if self.read {
             for (&team, &place) in &places {
-                let climbed = place <= TOP && self.places.get(&team).is_some_and(|&was| was > TOP);
-                if climbed {
-                    self.climbs.insert(team, Since(now));
+                let Some(&was) = self.places.get(&team) else {
+                    continue;
+                };
+                if place > TOP || place >= was {
+                    continue;
                 }
+                // A team still on the move keeps where it came from.
+                let from = match self.moves.get(&team) {
+                    Some(earlier) => earlier.from,
+                    None => (was <= TOP).then_some(was),
+                };
+                self.moves.insert(team, Move { since: now, from });
             }
         }
-        self.climbs.retain(|team, Since(since)| {
-            now - *since <= CLIMB_FRESH_SECONDS && places.get(team).is_some_and(|&p| p <= TOP)
+        self.moves.retain(|team, step| {
+            now - step.since <= CLIMB_FRESH_SECONDS
+                && places
+                    .get(team)
+                    .is_some_and(|&p| p <= TOP && step.from.is_none_or(|from| p < from))
         });
         self.places = places;
-        let mut found: Vec<Story> = self
-            .climbs
+        let (mut climbs, mut overtakes): (Vec<Story>, Vec<Story>) = self
+            .moves
             .iter()
-            .map(|(&team, &Since(since))| {
+            .map(|(&team, step)| {
                 let place = self.places[&team];
+                let (reason, stakes) = match step.from {
+                    None => (Reason::TopTen { team, place }, Stakes::Normal),
+                    Some(from) => (
+                        Reason::Overtake { team, place, from },
+                        if place <= PODIUM {
+                            Stakes::High
+                        } else {
+                            Stakes::Normal
+                        },
+                    ),
+                };
                 Story {
-                    reason: Reason::TopTen { team, place },
-                    stakes: Stakes::Normal,
+                    reason,
+                    stakes,
                     scene: Scene::Team(team),
                     // Higher up first.
                     weight: -i64::from(place),
-                    until_seconds: since + CLIMB_FRESH_SECONDS,
+                    until_seconds: step.since + CLIMB_FRESH_SECONDS,
                 }
             })
-            .collect();
-        found.sort_by_key(|s| (-s.weight, s.reason.team()));
-        found.truncate(stories::PER_KIND);
-        found
+            .partition(|story| matches!(story.reason, Reason::TopTen { .. }));
+        for kind in [&mut climbs, &mut overtakes] {
+            kind.sort_by_key(|s| (-s.weight, s.reason.team()));
+            kind.truncate(stories::PER_KIND);
+        }
+        climbs.extend(overtakes);
+        climbs
     }
 }
 
@@ -154,6 +221,7 @@ fn id(reason: &Reason) -> String {
     match reason {
         Reason::FirstSolve { problem, .. } => format!("first-solve:{problem}"),
         Reason::NewLeader { team } => format!("new-leader:{team}"),
+        Reason::Overtake { team, .. } => format!("overtake:{team}"),
         Reason::SolveAfterMisses { team, problem, .. } => {
             format!("solve-after-misses:{team}:{problem}")
         }
@@ -204,7 +272,7 @@ fn rank(found: Vec<Story>) -> Vec<Suggestion> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stories::tests::{board, runs};
+    use crate::stories::tests::{Row, board, runs};
 
     const UNTRIED: (&str, u32, u32) = ("untried", 0, 0);
     const SOLVED: (&str, u32, u32) = ("solved", 0, 0);
@@ -280,7 +348,16 @@ mod tests {
             ],
         );
         engine.read(&alone, &none(), 3000);
-        assert!(engine.read(&tied, &none(), 3100).is_empty());
+        let ids: Vec<String> = engine
+            .read(&tied, &none(), 3100)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["overtake:101"],
+            "drawing level is a move up, not a lead"
+        );
         assert!(engine.read(&alone, &none(), 3200).is_empty());
     }
 
@@ -328,6 +405,157 @@ mod tests {
             engine
                 .read(&rows(10), &none(), 3241 + CLIMB_FRESH_SECONDS)
                 .is_empty()
+        );
+    }
+
+    /// A run feed as the contest serves it: the latest `RUN_FEED_LENGTH`
+    /// of `all`, latest first.
+    fn window(all: &[(i32, i32, &str, i64, &str, bool, bool)]) -> RunFeed {
+        let mut latest: Vec<_> = all.to_vec();
+        latest.sort_by_key(|r| std::cmp::Reverse(r.0));
+        latest.truncate(100);
+        runs(false, &latest)
+    }
+
+    #[test]
+    fn a_first_solve_stays_news_after_its_run_leaves_the_feed() {
+        let b = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
+        let mut all = vec![(1, 100, "A", 600, "judged", true, true)];
+        let mut engine = Engine::new();
+        assert_eq!(engine.read(&b, &window(&all), 600)[0].id, "first-solve:A");
+        // 150 more runs in the next minute, at a peak's pace: the feed's
+        // window of 100 no longer holds the first solve.
+        for i in 0..150 {
+            all.push((
+                2 + i,
+                200 + i,
+                "B",
+                600 + i64::from(i) * 60 / 150,
+                "judged",
+                false,
+                false,
+            ));
+            engine.read(&b, &window(&all), 600 + i64::from(i) * 60 / 150);
+        }
+        assert!(!window(&all).runs.iter().any(|r| r.id == 1));
+        let list = engine.read(&b, &window(&all), 700);
+        assert_eq!(list[0].id, "first-solve:A");
+        assert_eq!(list[0].expires_at_seconds, 600 + FRESH_SECONDS);
+        assert!(
+            engine
+                .read(&b, &window(&all), 601 + FRESH_SECONDS)
+                .is_empty(),
+            "forgotten once old"
+        );
+    }
+
+    #[test]
+    fn a_result_replaces_what_was_remembered_of_its_run() {
+        let frozen = board(
+            true,
+            &[
+                (1, 2, &[SOLVED, SOLVED, UNTRIED]),
+                (2, 1, &[SOLVED, ("pending", 0, 1), UNTRIED]),
+            ],
+        );
+        let mut engine = Engine::new();
+        let pending = runs(true, &[(9, 101, "B", 3000, "pending", false, false)]);
+        assert_eq!(engine.read(&frozen, &pending, 3010)[0].id, "waiting:101:B");
+        let judged = board(
+            false,
+            &[
+                (1, 2, &[SOLVED, SOLVED, UNTRIED]),
+                (2, 1, &[SOLVED, ("rejected", 1, 0), UNTRIED]),
+            ],
+        );
+        let result = runs(false, &[(9, 101, "B", 3000, "judged", false, false)]);
+        assert!(engine.read(&judged, &result, 3020).is_empty());
+    }
+
+    #[test]
+    fn a_move_up_inside_the_top_ten_is_an_overtake_high_into_the_top_three() {
+        let at = |places: &[u32]| -> BoardFeed {
+            let rows: Vec<Row> = places
+                .iter()
+                .map(|&p| (p, 1, &[SOLVED, UNTRIED, UNTRIED][..]))
+                .collect();
+            board(false, &rows)
+        };
+        let mut engine = Engine::new();
+        assert!(engine.read(&at(&[1, 5, 7]), &none(), 3000).is_empty());
+        let list = engine.read(&at(&[1, 2, 5]), &none(), 3060);
+        assert_eq!(
+            list.iter()
+                .map(|s| (&s.reason, s.stakes))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    &Reason::Overtake {
+                        team: 101,
+                        place: 2,
+                        from: 5
+                    },
+                    Stakes::High
+                ),
+                (
+                    &Reason::Overtake {
+                        team: 102,
+                        place: 5,
+                        from: 7
+                    },
+                    Stakes::Normal
+                ),
+            ]
+        );
+        assert_eq!(list[0].id, "overtake:101");
+        // Falling back to where it came from ends the story.
+        let list = engine.read(&at(&[1, 5, 4]), &none(), 3120);
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            list[0].reason,
+            Reason::Overtake {
+                team: 102,
+                place: 4,
+                from: 7
+            }
+        );
+        // Its second move keeps where it came from and is news anew.
+        assert_eq!(
+            engine
+                .read(&at(&[1, 5, 4]), &none(), 3120 + CLIMB_FRESH_SECONDS)
+                .len(),
+            1
+        );
+        assert!(
+            engine
+                .read(&at(&[1, 5, 4]), &none(), 3121 + CLIMB_FRESH_SECONDS)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_team_with_a_new_lead_is_suggested_once_for_its_best_story() {
+        let mut engine = Engine::new();
+        let before = board(
+            false,
+            &[
+                (1, 2, &[SOLVED, SOLVED, UNTRIED]),
+                (2, 1, &[SOLVED, UNTRIED, UNTRIED]),
+            ],
+        );
+        engine.read(&before, &none(), 3000);
+        let mut after = board(
+            false,
+            &[(1, 3, &[SOLVED; 3]), (2, 2, &[SOLVED, SOLVED, UNTRIED])],
+        );
+        after.rows[0].user_id = 101;
+        after.rows[1].user_id = 100;
+        let list = engine.read(&after, &none(), 3100);
+        let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["new-leader:101"],
+            "its overtake from second is the same shot"
         );
     }
 
