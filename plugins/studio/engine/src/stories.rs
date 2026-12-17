@@ -39,8 +39,15 @@ pub enum Reason {
     FirstSolve { team: i32, problem: String },
     /// `team` alone on top of the board.
     NewLeader { team: i32 },
-    /// `team`, already in the top ten, moved up from `from` to `place`.
-    Overtake { team: i32, place: u32, from: u32 },
+    /// `team`, already in the top ten, moved up from `from` to `place`;
+    /// `tied` when another team shares that place, so the move draws level
+    /// rather than passes.
+    Overtake {
+        team: i32,
+        place: u32,
+        from: u32,
+        tied: bool,
+    },
     /// `team` solved `problem` after `misses` rejected runs.
     SolveAfterMisses {
         team: i32,

@@ -186,10 +186,19 @@ impl Engine {
             .iter()
             .map(|(&team, step)| {
                 let place = self.places[&team];
+                let tied = self
+                    .places
+                    .iter()
+                    .any(|(&other, &p)| other != team && p == place);
                 let (reason, stakes) = match step.from {
                     None => (Reason::TopTen { team, place }, Stakes::Normal),
                     Some(from) => (
-                        Reason::Overtake { team, place, from },
+                        Reason::Overtake {
+                            team,
+                            place,
+                            from,
+                            tied,
+                        },
                         if place <= PODIUM {
                             Stakes::High
                         } else {
@@ -358,6 +367,17 @@ mod tests {
             ["overtake:101"],
             "drawing level is a move up, not a lead"
         );
+        let list = engine.read(&tied, &none(), 3110);
+        assert_eq!(
+            list[0].reason,
+            Reason::Overtake {
+                team: 101,
+                place: 1,
+                from: 2,
+                tied: true
+            }
+        );
+        assert_eq!(list[0].stakes, Stakes::High);
         assert!(engine.read(&alone, &none(), 3200).is_empty());
     }
 
@@ -493,7 +513,8 @@ mod tests {
                     &Reason::Overtake {
                         team: 101,
                         place: 2,
-                        from: 5
+                        from: 5,
+                        tied: false
                     },
                     Stakes::High
                 ),
@@ -501,7 +522,8 @@ mod tests {
                     &Reason::Overtake {
                         team: 102,
                         place: 5,
-                        from: 7
+                        from: 7,
+                        tied: false
                     },
                     Stakes::Normal
                 ),
@@ -516,7 +538,8 @@ mod tests {
             Reason::Overtake {
                 team: 102,
                 place: 4,
-                from: 7
+                from: 7,
+                tied: false
             }
         );
         // Its second move keeps where it came from and is news anew.
