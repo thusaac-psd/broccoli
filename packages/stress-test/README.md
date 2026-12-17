@@ -143,9 +143,39 @@ the past one's length divided by `--speed`.
 - A contest the replay cannot finish setting up (a refused `--config`) is
   deleted again.
 
+#### From a contest export
+
+`--export <dir>` plays a contest export instead, such as a pseudonymised one
+(`broccoli-contest-data-export`): a directory with `manifest.tsv`, one row per
+submission with its `submission`, `team`, `problem`, `minute` and `verdict`.
+
+```sh
+broccoli-stress-test replay --url ... --admin-username ... --admin-password ... \
+    --export ./contest5 --contest-type icpc --problem-type batch --minutes 300 \
+    --top 213 --speed 4 --config 'icpc/contest={"freeze_minutes":15,"penalty_minutes":5}'
+```
+
+- It enrolls one user per team under the team's name in the export, and makes
+  one stand-in problem per problem label. `--top N` plays only the N teams that
+  finished highest (most solved, then least penalty time), with all their
+  submissions.
+- Each submission goes in as a stand-in program, not its source. The program
+  waits as long as the contest took to judge it (log-normal, median 1.8 s, 90%
+  under 4.7 s, the same for the same row on every run, at most 10 s, divided by
+  `--speed`), then reaches the verdict the export records. The whole chain
+  judges it on any worker: queue, sandbox, evaluator and board.
+- A time limit stand-in reaches its verdict at the wall limit, three times the
+  stand-in problems' time limit: about 18 contest seconds late at 4×. A memory
+  limit stand-in is a memory limit on isolate and a runtime error on the mock
+  sandbox, which enforces no memory limit; the summary counts it as a changed
+  verdict.
+- A submission the export marks `Pending` was never judged and is left out; the
+  run says how many.
+- The stand-ins run as `python3`, so a worker needs the interpreter.
+
 A replay stays after the run, for the resolver and a second look. Remove it, its
-contest and the users the replay made for it, with the command the summary
-prints:
+contest, the users the replay made for it and an export's stand-in problems,
+with the command the summary prints:
 
 ```sh
 broccoli-stress-test replay --url ... --admin-username ... --admin-password ... --remove 41
