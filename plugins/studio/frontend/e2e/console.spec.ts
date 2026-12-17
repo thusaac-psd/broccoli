@@ -274,8 +274,9 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
-  // Auto-cut's moves: the fake takes every one, so the check sees what the
-  // console asks; the server's rules are the server's own tests.
+  // Auto-cut's moves: the fake takes every one on the current show, so the
+  // check sees what the console asks; the server's rules are the server's
+  // own tests. A move on an older show is refused, as the server does.
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/auto\/(on|off|pause|cut|return|beat)$/,
     (route, request) => {
@@ -285,6 +286,12 @@ async function open(
       if (action === 'beat') {
         return route.fulfill({
           json: { driving: state.auto.driver?.console === body.console },
+        });
+      }
+      if (body.version !== state.version) {
+        return route.fulfill({
+          status: 409,
+          json: { code: 'SHOW_CHANGED', message: 'changed' },
         });
       }
       state.version += 1;
