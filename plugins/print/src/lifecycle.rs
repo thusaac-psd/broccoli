@@ -9,6 +9,10 @@
 use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 
+use crate::auth::RoomRoute;
+use crate::models::STALL_SECS;
+use crate::stations::ONLINE_WINDOW_SECS;
+
 /// A claim that has not reported `printing` within this many seconds belongs
 /// to a station that died, and any station may claim the job again. Until
 /// another station does, the original station may still report on it.
@@ -27,6 +31,11 @@ pub enum When {
     Always,
     /// The job's claim is older than [`CLAIM_LEASE_SECS`].
     LeaseExpired,
+    /// The job's printer looks stuck: the claim lapsed, the job has been
+    /// printing for over [`STALL_SECS`], the holding station stopped
+    /// checking in, or the printer reports an error. The staff view calls
+    /// such a printer stalled.
+    Stalled,
 }
 
 /// `Edge` literals, so the table's arrays are promoted to `'static`.
@@ -35,6 +44,15 @@ macro_rules! always {
         Edge {
             from: $from,
             when: When::Always,
+        }
+    };
+}
+
+macro_rules! stalled {
+    ($from:ident) => {
+        Edge {
+            from: $from,
+            when: When::Stalled,
         }
     };
 }
@@ -94,6 +112,9 @@ pub enum StationReport {
     Printing,
     Done,
     Failed,
+    /// The station hands the job back unprinted, its printer having jammed,
+    /// failed or stalled, so another printer takes it.
+    Returned,
 }
 
 /// One move of a job, with everything that move writes.
@@ -110,8 +131,14 @@ pub enum Change<'a> {
     Pin { printer: Option<&'a str> },
     /// A station takes a queued job, or one whose claim lease expired, to
     /// print on one of its printers. A job pinned to a printer goes only to
-    /// that printer.
-    Claim { station: &'a str, printer: &'a str },
+    /// that printer, an unpinned one only to a station that prints its
+    /// contestant's room, and never onto a printer the station last
+    /// reported in error.
+    Claim {
+        station: &'a str,
+        printer: &'a str,
+        route: &'a RoomRoute,
+    },
     /// The station holding the job reports progress.
     Report {
         station: &'a str,
@@ -138,11 +165,12 @@ impl Change<'_> {
                 ],
                 Canceled,
             ),
-            // A job stuck in `printing` past its lease (its station died, or
-            // its report was lost) waits for staff to send it again, since it
-            // may well be on paper. One still within its lease is printing.
+            // A job stuck in `printing` on a stalled printer (its station
+            // died, its report was lost, the printer jammed) waits for staff
+            // to send it again, since it may well be on paper. One printing
+            // normally is left alone.
             Change::Reprint => (
-                &[always!(Done), always!(Failed), lease_expired!(Printing)],
+                &[always!(Done), always!(Failed), stalled!(Printing)],
                 Pending,
             ),
             Change::Pin { .. } => (&[always!(Pending), always!(Done), always!(Failed)], Pending),
@@ -163,6 +191,7 @@ impl Change<'_> {
                     &[always!(Claimed), always!(Printing), always!(Failed)],
                     Failed,
                 ),
+                StationReport::Returned => (&[always!(Claimed), always!(Printing)], Pending),
             },
         }
     }
@@ -190,11 +219,23 @@ impl Change<'_> {
                 ));
                 sets.extend(CLEAR_RUN.map(String::from));
             }
-            Change::Claim { station, printer } => {
+            Change::Claim {
+                station, printer, ..
+            } => {
                 sets.push(format!("claimed_by = {}", p.bind(station.to_string())));
                 sets.push(format!("claimed_printer = {}", p.bind(printer.to_string())));
                 sets.push("claimed_at = NOW()".to_string());
                 sets.extend(CLEAR_RUN[3..].iter().map(|s| s.to_string()));
+            }
+            // Back in the queue as if never claimed, saying why for staff;
+            // a claim clears the note.
+            Change::Report {
+                report: StationReport::Returned,
+                error,
+                ..
+            } => {
+                sets.extend(CLEAR_RUN[..5].iter().map(|s| s.to_string()));
+                sets.push(format!("error = {}", bind_opt(p, error)));
             }
             Change::Report {
                 report,
@@ -219,9 +260,22 @@ impl Change<'_> {
     fn guard(&self, p: &mut Params) -> String {
         let sources = self.sources(p);
         match *self {
-            Change::Claim { printer, .. } => {
+            Change::Claim {
+                station,
+                printer,
+                route,
+            } => {
                 let printer = p.bind(printer.to_string());
-                format!("({sources}) AND {}", fits_printer(&printer))
+                let healthy = format!(
+                    "NOT EXISTS (SELECT 1 FROM print_station s, jsonb_array_elements(s.printers) e \
+                     WHERE s.name = {} AND e->>'name' = {printer} AND e->>'state' = 'error')",
+                    p.bind(station.to_string())
+                );
+                format!(
+                    "({sources}) AND {} AND {healthy} AND {}",
+                    fits_printer(&printer),
+                    routes_room(p, route)
+                )
             }
             Change::Report { station, .. } => format!(
                 "({sources}) AND claimed_by = {}",
@@ -241,6 +295,7 @@ impl Change<'_> {
                 match edge.when {
                     When::Always => status,
                     When::LeaseExpired => format!("({status} AND {})", lease_expired_sql(p)),
+                    When::Stalled => format!("({status} AND {})", stalled_sql(p)),
                 }
             })
             .collect::<Vec<_>>()
@@ -253,6 +308,24 @@ pub fn lease_expired_sql(p: &mut Params) -> String {
     format!(
         "COALESCE(claimed_at <= NOW() - ({}::int * INTERVAL '1 second'), false)",
         p.bind(CLAIM_LEASE_SECS)
+    )
+}
+
+/// Whether the job's printer looks stuck ([`When::Stalled`]), as SQL over an
+/// unaliased `print_job` row.
+pub fn stalled_sql(p: &mut Params) -> String {
+    let lease = lease_expired_sql(p);
+    let stall = p.bind(STALL_SECS);
+    let online = p.bind(ONLINE_WINDOW_SECS);
+    format!(
+        "({lease} \
+          OR COALESCE(print_job.claimed_at <= NOW() - ({stall}::int * INTERVAL '1 second'), false) \
+          OR NOT EXISTS (SELECT 1 FROM print_station s \
+                WHERE s.name = print_job.claimed_by \
+                  AND NOW() - s.last_seen < ({online}::int * INTERVAL '1 second')) \
+          OR EXISTS (SELECT 1 FROM print_station s, jsonb_array_elements(s.printers) e \
+                WHERE s.name = print_job.claimed_by \
+                  AND e->>'name' = print_job.claimed_printer AND e->>'state' = 'error'))"
     )
 }
 
@@ -280,8 +353,9 @@ impl StaffMove {
 }
 
 /// The staff moves the edge table lets a job in `status` take now, given
-/// whether its claim's lease expired, so the queue offers only those.
-pub fn staff_moves(status: JobStatus, lease_expired: bool) -> Vec<StaffMove> {
+/// whether its claim's lease expired and whether its printer looks stuck, so
+/// the queue offers only those.
+pub fn staff_moves(status: JobStatus, lease_expired: bool, stalled: bool) -> Vec<StaffMove> {
     StaffMove::ALL
         .into_iter()
         .filter(|m| {
@@ -290,6 +364,7 @@ pub fn staff_moves(status: JobStatus, lease_expired: bool) -> Vec<StaffMove> {
                     && match edge.when {
                         When::Always => true,
                         When::LeaseExpired => lease_expired,
+                        When::Stalled => stalled,
                     }
             })
         })
@@ -310,19 +385,54 @@ pub(crate) fn bind_opt<T: Into<serde_json::Value>>(p: &mut Params, v: Option<T>)
     }
 }
 
+/// Whether the station `route` describes prints the job's room: a pinned
+/// job goes by its pin alone; otherwise a station listing rooms takes its
+/// rooms' jobs, and one listing none every other job, those of contestants
+/// with no room included. Rooms compare trimmed and case-folded.
+fn routes_room(p: &mut Params, route: &RoomRoute) -> String {
+    let room = "(SELECT lower(btrim(cu.room)) FROM contest_user cu \
+                WHERE cu.contest_id = print_job.contest_id AND cu.user_id = print_job.user_id)";
+    let rooms = |p: &mut Params, rooms: &[String]| {
+        format!(
+            "(SELECT jsonb_array_elements_text({}::jsonb))",
+            p.bind(serde_json::Value::from(rooms.to_vec()))
+        )
+    };
+    if !route.own.is_empty() {
+        format!(
+            "(target_printer IS NOT NULL OR {room} IN {})",
+            rooms(p, &route.own)
+        )
+    } else if route.listed.is_empty() {
+        "TRUE".to_string()
+    } else {
+        format!(
+            "(target_printer IS NOT NULL OR COALESCE({room} NOT IN {}, TRUE))",
+            rooms(p, &route.listed)
+        )
+    }
+}
+
 /// The predicate selecting jobs `station` may claim now onto one of the
-/// printers its last heartbeat listed, for listing.
-pub(crate) fn claimable(p: &mut Params, station: &str) -> String {
+/// printers its last heartbeat listed and did not report in error, for
+/// listing.
+pub(crate) fn claimable(p: &mut Params, station: &str, route: &RoomRoute) -> String {
     let sources = Change::Claim {
         station,
         printer: "",
+        route,
     }
     .sources(p);
     let printers = format!(
-        "SELECT jsonb_array_elements_text(printers) FROM print_station WHERE name = {}",
+        "SELECT e->>'name' FROM print_station s, jsonb_array_elements(s.printers) e \
+         WHERE s.name = {} AND COALESCE(e->>'state', '') <> 'error'",
         p.bind(station.to_string())
     );
-    format!("({sources}) AND {}", fits_printer(&printers))
+    format!(
+        "({sources}) AND {} AND {}",
+        fits_printer(&printers),
+        routes_room(p, route)
+    )
 }
 
 /// The guarded `UPDATE` performing `change` on job `id`. `contest_filter`
@@ -388,8 +498,8 @@ mod tests {
         let resend = Change::Reprint.edge().0.iter().find(|e| e.from == Printing);
         assert_eq!(
             resend.map(|e| e.when),
-            Some(When::LeaseExpired),
-            "a job still printing is never sent again"
+            Some(When::Stalled),
+            "a job printing normally is never sent again"
         );
         assert!(allowed(Change::Reprint, Done));
         assert!(allowed(Change::Reprint, Failed));
@@ -399,14 +509,20 @@ mod tests {
     #[test]
     fn the_queue_offers_exactly_the_moves_the_table_allows() {
         use StaffMove::*;
-        assert_eq!(staff_moves(PendingApproval, false), vec![Approve, Cancel]);
-        assert_eq!(staff_moves(Pending, false), vec![Cancel, Pin]);
-        assert_eq!(staff_moves(Claimed, true), vec![Cancel]);
-        assert_eq!(staff_moves(Printing, false), vec![Cancel]);
-        assert_eq!(staff_moves(Printing, true), vec![Cancel, Reprint]);
-        assert_eq!(staff_moves(Done, false), vec![Reprint, Pin]);
-        assert_eq!(staff_moves(Failed, false), vec![Cancel, Reprint, Pin]);
-        assert_eq!(staff_moves(Canceled, true), vec![]);
+        assert_eq!(
+            staff_moves(PendingApproval, false, false),
+            vec![Approve, Cancel]
+        );
+        assert_eq!(staff_moves(Pending, false, false), vec![Cancel, Pin]);
+        assert_eq!(staff_moves(Claimed, true, true), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, false, false), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, false, true), vec![Cancel, Reprint]);
+        assert_eq!(staff_moves(Done, false, false), vec![Reprint, Pin]);
+        assert_eq!(
+            staff_moves(Failed, false, false),
+            vec![Cancel, Reprint, Pin]
+        );
+        assert_eq!(staff_moves(Canceled, true, true), vec![]);
     }
 
     #[test]
@@ -429,6 +545,7 @@ mod tests {
         let claim = Change::Claim {
             station: "s",
             printer: "main",
+            route: &RoomRoute::default(),
         };
         let edge = claim.edge().0.iter().find(|e| e.from == Claimed);
         assert_eq!(edge.map(|e| e.when), Some(When::LeaseExpired));
@@ -439,6 +556,7 @@ mod tests {
         let claim = Change::Claim {
             station: "s",
             printer: "main",
+            route: &RoomRoute::default(),
         };
         assert!(!claim.edge().0.iter().any(|e| e.from == Printing));
         assert!(allowed(Change::Reprint, Printing));
@@ -454,6 +572,7 @@ mod tests {
             Change::Claim {
                 station: "s",
                 printer: "main",
+                route: &RoomRoute::default(),
             },
         ] {
             assert!(!allowed(change, Canceled), "{change:?}");
@@ -529,6 +648,7 @@ mod tests {
         let change = Change::Claim {
             station: "room-b",
             printer: "main",
+            route: &RoomRoute::default(),
         };
         let sql = transition_sql(&mut p, 7, &change, Some(3));
         assert!(sql.contains("claimed_at = NOW()"), "{sql}");
@@ -546,6 +666,7 @@ mod tests {
         let change = Change::Claim {
             station: "room-b",
             printer: "main",
+            route: &RoomRoute::default(),
         };
         let sql = transition_sql(&mut p, 7, &change, None);
         assert!(
@@ -570,5 +691,69 @@ mod tests {
                 assert!(sql.contains(&format!("{col} = NULL")), "{change:?}: {sql}");
             }
         }
+    }
+
+    #[test]
+    fn a_returned_job_goes_back_to_the_queue_unclaimed_saying_why() {
+        let returned = Change::Report {
+            station: "global/hall",
+            report: StationReport::Returned,
+            pages: None,
+            error: Some("printer 'main' jammed"),
+        };
+        assert_eq!(returned.edge().1, Pending);
+        assert!(allowed(returned, Claimed));
+        assert!(allowed(returned, Printing));
+        assert!(!allowed(returned, Done));
+        let mut p = Params::new();
+        let sql = transition_sql(&mut p, 1, &returned, None);
+        for col in [
+            "claimed_by",
+            "claimed_printer",
+            "claimed_at",
+            "printed_at",
+            "pages",
+        ] {
+            assert!(sql.contains(&format!("{col} = NULL")), "{sql}");
+        }
+        assert!(!sql.contains("error = NULL"), "{sql}");
+        assert!(!sql.contains("target_printer"), "a pin stays: {sql}");
+        assert!(sql.contains("AND claimed_by = $"), "{sql}");
+    }
+
+    #[test]
+    fn a_claim_never_lands_on_a_printer_reported_in_error() {
+        let mut p = Params::new();
+        let change = Change::Claim {
+            station: "global/hall",
+            printer: "main",
+            route: &RoomRoute::default(),
+        };
+        let sql = transition_sql(&mut p, 7, &change, None);
+        assert!(sql.contains("e->>'state' = 'error'"), "{sql}");
+    }
+
+    #[test]
+    fn a_station_takes_its_rooms_or_every_room_no_station_names() {
+        let own = RoomRoute {
+            own: vec!["hall a".into()],
+            listed: vec!["hall a".into(), "hall b".into()],
+        };
+        let rest = RoomRoute {
+            own: Vec::new(),
+            listed: own.listed.clone(),
+        };
+        let mut p = Params::new();
+        let sql = routes_room(&mut p, &own);
+        assert!(
+            sql.contains("target_printer IS NOT NULL OR") && sql.contains(") IN (SELECT"),
+            "{sql}"
+        );
+        let sql = routes_room(&mut p, &rest);
+        assert!(
+            sql.contains("COALESCE(") && sql.contains("NOT IN (SELECT"),
+            "{sql}"
+        );
+        assert_eq!(routes_room(&mut p, &RoomRoute::default()), "TRUE");
     }
 }

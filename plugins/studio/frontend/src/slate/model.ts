@@ -36,6 +36,9 @@ export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
 /** How long a rotating sponsors block shows each logo, in seconds. */
 export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
+/** How long a tile scoreboard shows each page, in seconds. */
+export const TILE_SECONDS = { min: 2, max: 60, start: 8 } as const;
+
 /** The test patterns: colour bars, the safe areas, the audio check, the
     alignment grid, the clock sync and the motion check. */
 export const PATTERNS = [
@@ -80,7 +83,17 @@ export type BlockContent =
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
   | { kind: 'pattern'; props: { pattern: Pattern } }
   | { kind: 'chart'; props: { chart: ChartKind } }
-  | { kind: 'floor'; props: FloorProps };
+  | { kind: 'floor'; props: FloorProps }
+  | {
+      kind: 'tiles';
+      props: {
+        /** How long each page shows; 8 when unset. */
+        seconds?: number;
+        /** The first page shows this many page times, so the top of the
+            board is on screen longest; 2 when unset. */
+        top_hold?: 1 | 2;
+      };
+    };
 
 export type Block = BlockContent & {
   id: string;
@@ -132,6 +145,7 @@ const KINDS = new Set([
   'pattern',
   'chart',
   'floor',
+  'tiles',
 ]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

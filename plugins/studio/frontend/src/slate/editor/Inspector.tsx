@@ -29,6 +29,7 @@ import {
   type Slate,
   SPONSOR_LAYOUTS,
   SPONSOR_SECONDS,
+  TILE_SECONDS,
   type TypeSet,
 } from '../model.ts';
 import { readAisles } from './aisles.ts';
@@ -325,6 +326,34 @@ export function Inspector({
             />
           )}
         </Field>
+      ) : null}
+      {block.kind === 'tiles' ? (
+        <>
+          <Field label={t('studio.slates.editor.tiles.seconds')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={block.props.seconds ?? TILE_SECONDS.start}
+                integer
+                min={TILE_SECONDS.min}
+                max={TILE_SECONDS.max}
+                unit={t('studio.slates.editor.secondsUnit')}
+                onChange={(seconds) =>
+                  seconds !== undefined && onProps({ seconds })
+                }
+              />
+            )}
+          </Field>
+          <SelectField
+            label={t('studio.slates.editor.tiles.topHold')}
+            value={String(block.props.top_hold ?? 2)}
+            options={[
+              { value: '2', label: t('studio.slates.editor.tiles.twice') },
+              { value: '1', label: t('studio.slates.editor.tiles.once') },
+            ]}
+            onChange={(hold) => onProps({ top_hold: hold === '1' ? 1 : 2 })}
+          />
+        </>
       ) : null}
       {block.kind === 'floor' ? (
         <FloorFields props={block.props} rooms={rooms} onProps={onProps} />

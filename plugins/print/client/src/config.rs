@@ -14,6 +14,9 @@ fn default_paper() -> String {
 fn default_font_size() -> f32 {
     9.0
 }
+fn default_cooldown() -> u64 {
+    60
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ServerCfg {
@@ -55,6 +58,11 @@ pub struct Config {
     pub font_size: f32,
     #[serde(default)]
     pub banner: String,
+    /// How long a printer rests after it recovers from trouble (a jam, no
+    /// paper, offline, stuck) before it takes work again. A healthy printer
+    /// never rests.
+    #[serde(default = "default_cooldown")]
+    pub cooldown_secs: u64,
     #[serde(rename = "server", default)]
     pub servers: Vec<ServerCfg>,
     #[serde(rename = "printer", default)]
@@ -69,6 +77,7 @@ impl Default for Config {
             paper: default_paper(),
             font_size: default_font_size(),
             banner: String::new(),
+            cooldown_secs: default_cooldown(),
             servers: Vec::new(),
             printers: Vec::new(),
         }
@@ -94,10 +103,6 @@ impl Config {
         std::fs::write(path, text).with_context(|| format!("writing config {}", path.display()))?;
         Ok(())
     }
-
-    pub fn printer_names(&self) -> Vec<String> {
-        self.printers.iter().map(|p| p.name.clone()).collect()
-    }
 }
 
 /// `PRINT_CLIENT_CONFIG` overrides the default of `./print-client.toml`.
@@ -120,6 +125,7 @@ mod tests {
             paper: "Letter".into(),
             font_size: 10.0,
             banner: "Regionals".into(),
+            cooldown_secs: 60,
             servers: vec![ServerCfg {
                 url: "http://judge.local:3000".into(),
                 token: "tok".into(),
