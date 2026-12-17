@@ -66,6 +66,15 @@ export interface PrintStation {
   printers: StationPrinter[];
 }
 
+/** The stations with the contest's waiting jobs and unprinted rooms. */
+export interface StationsResponse {
+  data: PrintStation[];
+  /** Jobs queued and not yet taken by a printer. */
+  pending_jobs: number;
+  /** The contest's rooms no station prints for. */
+  unserved_rooms?: string[];
+}
+
 export interface SubmitResult {
   ok: boolean;
   jobs: number;
