@@ -132,8 +132,8 @@ export function wallTeams(
 }
 
 /**
- * The tiles that play: those on screen, in wall order, up to `cap`. A
- * hidden page plays none.
+ * The tiles that play: of the tiles that can, in wall order (`order`),
+ * those on screen, up to `cap`. A hidden page plays none.
  */
 export function liveTiles(
   order: readonly number[],
