@@ -1307,6 +1307,10 @@ test.describe('program overlay', () => {
       } else {
         await expect(screen.locator('.tc .name')).toHaveText(team.display_name);
         await expect(screen.locator('.tc .rank')).toHaveCount(0);
+        // The name takes the room the rank box leaves: the card's width.
+        const id = await screen.locator('.tc .id').boundingBox();
+        const txt = await screen.locator('.tc .id .txt').boundingBox();
+        expect(txt!.width).toBeGreaterThan(id!.width * 0.9);
         await expect(screen.locator('.tc .score b')).toHaveCount(0);
       }
     });

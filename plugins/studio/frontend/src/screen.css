@@ -362,6 +362,10 @@
   grid-template-columns: 112px minmax(0, 1fr);
   border-bottom: var(--bc-hairline) solid var(--bc-rule);
 }
+/* With no place to name yet, the name takes the whole width. */
+.bc-screen .tc .id.bare {
+  grid-template-columns: minmax(0, 1fr);
+}
 .bc-screen .tc .id .rank {
   background: var(--bc-brand);
   display: flex;

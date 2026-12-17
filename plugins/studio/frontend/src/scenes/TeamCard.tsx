@@ -104,7 +104,7 @@ export function TeamCard({
       ) : photo ? (
         <img className="photo" src={photo} alt="" />
       ) : null}
-      <div className="id">
+      <div className={placeOf(row) !== undefined ? 'id' : 'id bare'}>
         {placeOf(row) !== undefined ? (
           <div className="rank">
             <div className="lbl">{t('studio.screen.board.rank')}</div>
