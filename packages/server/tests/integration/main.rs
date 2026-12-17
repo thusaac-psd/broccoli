@@ -70,6 +70,7 @@ mod submission_admission;
 mod system;
 mod system_admin_guard;
 mod team_images;
+mod telemetry;
 mod user;
 mod username_identity;
 mod visibility_clarification_contents;

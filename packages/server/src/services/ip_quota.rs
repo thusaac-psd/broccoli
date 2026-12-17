@@ -1,5 +1,5 @@
 //! Per-client-address quotas on the unauthenticated endpoints a script could
-//! hammer: registering. Failed sign-ins are bounded per account and address
+//! hammer: registering and the browser telemetry. Failed sign-ins are bounded per account and address
 //! (`services::failed_sign_ins`), and device codes by what an address leaves
 //! pending (`services::device_auth`), not by a rate.
 //!
@@ -24,6 +24,22 @@ pub struct IpQuota {
 pub const REGISTER: IpQuota = IpQuota {
     name: "register",
     limit: 30,
+    window: Duration::from_secs(60),
+};
+
+/// `POST /telemetry/errors`: a browser folds its own repeats, so a venue of a
+/// few hundred seats behind one NAT stays far under this, while a page stuck
+/// in an error loop (or a script posting in one) is cut off.
+pub const CLIENT_ERRORS: IpQuota = IpQuota {
+    name: "client-errors",
+    limit: 300,
+    window: Duration::from_secs(60),
+};
+
+/// `POST /telemetry/vitals`: a page sends one batch each time it is hidden.
+pub const CLIENT_VITALS: IpQuota = IpQuota {
+    name: "client-vitals",
+    limit: 300,
     window: Duration::from_secs(60),
 };
 

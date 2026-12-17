@@ -3800,7 +3800,7 @@ export interface paths {
     put?: never;
     /**
      * Report a client-side error
-     * @description Public endpoint for the web frontend to report uncaught client errors. No authentication required. Bodies are capped at 16 KiB; rate limiting is intentionally deferred (see handler docs). Always returns 204 on success.
+     * @description Public endpoint for the web frontend to report uncaught client errors. No authentication required. Bodies are capped at 16 KiB. One client address sends at most 300 a minute (429 `RATE_LIMITED` past that). The same message is logged at most 20 times a minute across all clients; past that, repeats are dropped with 204. Returns 204 when recorded or dropped.
      */
     post: operations['reportError'];
     delete?: never;
@@ -3840,7 +3840,7 @@ export interface paths {
     put?: never;
     /**
      * Report web-vitals measurements
-     * @description Public endpoint for the web frontend to report web-vitals (LCP, CLS, INP, etc.). No authentication required. Bodies are capped at 16 KiB and at most 50 vitals are processed per request; rate limiting is intentionally deferred (see handler docs). Always returns 204 on success.
+     * @description Public endpoint for the web frontend to report web-vitals (LCP, CLS, INP, etc.). No authentication required. Bodies are capped at 16 KiB and at most 50 vitals are processed per request. One client address sends at most 300 batches a minute (429 `RATE_LIMITED` past that). Returns 204 on success.
      */
     post: operations['reportVitals'];
     delete?: never;
@@ -5083,6 +5083,14 @@ export interface components {
     ClientError: {
       /** @example TypeError: Cannot read properties of undefined */
       message: string;
+      /**
+       * Format: int32
+       * @description Times the same error happened again in this page since it was last
+       *     sent: a page reports each error at most once a minute and counts the
+       *     rest here.
+       * @example 0
+       */
+      repeats?: number;
       /** @example req-7f3c9a */
       request_id?: string | null;
       /** @example at fn (https://app.example.com/assets/main.js:1:42) */
@@ -24344,6 +24352,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description Too many reports from this address this minute (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description Internal error (INTERNAL_ERROR) */
       500: {
         headers: {
@@ -24444,6 +24461,15 @@ export interface operations {
       };
       /** @description Payload too large (PAYLOAD_TOO_LARGE) */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many batches from this address this minute (RATE_LIMITED) */
+      429: {
         headers: {
           [name: string]: unknown;
         };
