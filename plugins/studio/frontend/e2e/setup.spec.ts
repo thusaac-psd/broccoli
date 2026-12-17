@@ -879,7 +879,6 @@ test.describe('team machines', () => {
                   applied: {
                     assigned: 2,
                     unknown_hosts: ['lab-z-99'],
-                    unknown_teams: ['nobody', 'ghost'],
                   },
                   capture: current,
                 },
@@ -1235,28 +1234,21 @@ test.describe('team machines', () => {
     ]);
   });
 
-  test('imports a seat map and names what it could not match', async ({
+  test('assigns machines from the seat plan and names those not enrolled', async ({
     page,
   }) => {
     const writes = await machines(page, capture());
-    await page.getByRole('button', { name: 'Import seat map' }).click();
+    await page.getByRole('button', { name: 'Assign from seat plan' }).click();
     const dialog = page.getByRole('dialog');
-    const text = 'hostname,username\nlab-a-01,team1\nlab-z-99,team2';
-    await dialog.getByRole('textbox', { name: 'Seat map' }).fill(text);
-    await dialog.getByRole('button', { name: 'Assign' }).click();
     const result = dialog.getByTestId('seats-result');
     await expect(result).toContainText('2 machines assigned');
-    await expect(result).toContainText('1 hostname has not enrolled');
-    await expect(result).toContainText('lab-z-99');
     await expect(result).toContainText(
-      '2 usernames are not teams in this contest',
+      '1 machine in the seat plan has not enrolled',
     );
-    await expect(result).toContainText('nobody and ghost');
+    await expect(result).toContainText('lab-z-99');
     await dialog.getByRole('button', { name: 'Done' }).click();
     await expect(dialog).toHaveCount(0);
-    expect(writes).toEqual([
-      { method: 'POST', path: '/seats', body: { text } },
-    ]);
+    expect(writes).toEqual([{ method: 'POST', path: '/seats', body: {} }]);
   });
 
   test('forgets a machine only once confirmed', async ({ page }) => {
