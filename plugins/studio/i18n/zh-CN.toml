@@ -190,6 +190,8 @@
 'studio.screen.board.penalty' = '罚时'
 'studio.screen.ticker.held' = '提交'
 'studio.screen.ticker.latest' = '最新提交'
+'studio.screen.ticker.solved' = '{count} 题'
+'studio.screen.ticker.points' = '{count} 分'
 'studio.screen.run.submitted' = '已提交'
 'studio.screen.run.judging' = '评测中'
 'studio.screen.run.firstSolve' = '首个通过'

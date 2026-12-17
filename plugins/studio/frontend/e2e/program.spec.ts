@@ -121,7 +121,7 @@ test.describe('program overlay', () => {
     // Each run names its team's place and count from the public board.
     const first = screen.locator('.ticker .item').first();
     await expect(first.locator('.rank')).not.toHaveText('');
-    await expect(first.locator('.count')).toHaveText(/^\d+$/);
+    await expect(first.locator('.count')).toHaveText(/^\d+ solved$/);
     await expect(screen.locator('.bar')).toContainText(
       'Spring Training Contest 2026',
     );
@@ -145,6 +145,61 @@ test.describe('program overlay', () => {
     expect(keyed.some((url) => url.includes(`${FEED}/board`))).toBe(true);
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
+  });
+
+  test('with no runs yet the ticker draws nothing, not a bare head', async ({
+    page,
+  }) => {
+    await open(page, [
+      ['GET', at(`${FEED}/runs`), () => ({ held_back: false, runs: [] })],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board .row')).toHaveCount(12);
+    await expect(screen.locator('.ticker')).toHaveCount(0);
+  });
+
+  test('a ticker row gives the team the whole width, the verdict and count under it', async ({
+    page,
+  }) => {
+    const long = '清华大学紫荆一队';
+    const feed = runs(false);
+    for (const run of feed.runs) run.display_name = long;
+    await open(page, [['GET', at(`${FEED}/runs`), () => feed]]);
+    const item = page.locator('.bc-screen .ticker .item').nth(1);
+    await expect(item.locator('.name')).toHaveText(long);
+    // The whole name fits on its own line.
+    const cut = await item
+      .locator('.name')
+      .evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(cut).toBe(false);
+    const [name, line, box] = await Promise.all([
+      item.locator('.name').boundingBox(),
+      item.locator('.line').boundingBox(),
+      item.boundingBox(),
+    ]);
+    expect(line!.y).toBeGreaterThanOrEqual(name!.y + name!.height - 1);
+    expect(line!.y + line!.height).toBeLessThanOrEqual(box!.y + box!.height);
+  });
+
+  test('a full ticker ends above a three-line danmaku in its column', async ({
+    page,
+  }) => {
+    const text = '这道题我们队想了一个小时终于想出来了，'.repeat(4);
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () => show('board', { chat: { msg_id: 'm1', name: '小明', text } }),
+      ],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.ticker .item')).toHaveCount(8);
+    await expect(screen.locator('.chat')).toBeVisible();
+    const [ticker, chat] = await Promise.all([
+      screen.locator('.ticker').boundingBox(),
+      screen.locator('.chat').boundingBox(),
+    ]);
+    expect(ticker!.y + ticker!.height).toBeLessThanOrEqual(chat!.y);
   });
 
   test('while the board holds results back, the ticker names no verdict', async ({

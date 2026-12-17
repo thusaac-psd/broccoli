@@ -278,9 +278,9 @@
   padding: 0 var(--bc-2);
 }
 .bc-screen .ticker .item {
-  height: var(--bc-row);
+  height: var(--bc-ticker-row);
   display: grid;
-  grid-template-columns: 36px 48px minmax(0, 1fr) auto;
+  grid-template-columns: 36px 48px minmax(0, 1fr);
   gap: var(--bc-2);
   align-items: center;
   padding: 0 var(--bc-2);
@@ -297,18 +297,30 @@
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+/* Two lines in the row: the team across the whole width, then what the run
+   did and the team's count under it. */
 .bc-screen .ticker .item .who {
   display: flex;
-  align-items: baseline;
-  gap: var(--bc-1);
+  flex-direction: column;
+  justify-content: center;
   min-width: 0;
-  font-size: var(--bc-size-m);
+  line-height: 1;
 }
 .bc-screen .ticker .item .who .name {
   min-width: 0;
+  font-size: var(--bc-size-m);
+  line-height: 40px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.bc-screen .ticker .item .who .line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--bc-2);
+  font-size: var(--bc-size-s);
+  line-height: 32px;
 }
 .bc-screen .ticker .item .who .count {
   flex: none;
@@ -320,8 +332,11 @@
   box-shadow: inset 4px 0 0 var(--bc-brand);
 }
 .bc-screen .ticker .item .what {
+  min-width: 0;
   color: var(--bc-paper-2);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .bc-screen .ticker .item .what.ok {
   color: var(--bc-paper);
