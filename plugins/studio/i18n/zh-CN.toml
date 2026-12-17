@@ -209,6 +209,7 @@
 'studio.screen.stats.share' = '队伍分布'
 'studio.screen.stats.first' = '首个通过'
 'studio.screen.stats.unsolved' = '暂无人通过'
+'studio.screen.stats.neverSolved' = '无人通过'
 'studio.screen.firstSolve.kickerAt' = '首个通过 · 第 {minute} 分钟'
 'studio.screen.firstSolve.kicker' = '首个通过'
 'studio.screen.firstSolve.tries' = '第 {tries} 次提交'
