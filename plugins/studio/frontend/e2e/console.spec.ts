@@ -199,6 +199,18 @@ async function open(
       ],
     ],
   });
+  // The server serves who drives auto-cut and who moved last to staff
+  // alone: a read of the show with a broadcast key gets neither.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/show$/,
+    (route, request) => {
+      if (request.method() !== 'GET' || !request.headers()['x-broadcast-key']) {
+        return route.fallback();
+      }
+      const { auto: _auto, changed_by: _by, ...keyed } = state.body();
+      return route.fulfill({ json: keyed });
+    },
+  );
   // The moves, answered from the fake show, refusing a stale version as
   // the server does.
   await page.route(
@@ -354,14 +366,16 @@ test.describe('director console', () => {
     'a desk at laptop width',
   );
 
-  test('reads the contest with its own broadcast key and draws both monitors', async ({
+  test('reads the contest with its own broadcast key, the show as staff, and draws both monitors', async ({
     page,
   }) => {
     const { unanswered, keyed } = await open(page);
     await expect(pane(page, 'program').locator('.board .row')).toHaveCount(13);
     await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
-    expect(keyed.some((url) => url.endsWith('/show'))).toBe(true);
+    // The show is the desk's own, read as staff: a keyed read would leave
+    // out who drives auto-cut.
+    expect(keyed.some((url) => url.endsWith('/show'))).toBe(false);
     expect(
       await page.evaluate(() => localStorage.getItem('studio.console.key.1')),
     ).toBe(KEY);
