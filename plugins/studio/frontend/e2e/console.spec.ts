@@ -1536,18 +1536,27 @@ test.describe('feed wall', () => {
     expect(
       paths.every((path) => /\/c1\/u\d+\/(screen|cam)-thumb\/whep$/.test(path)),
     ).toBe(true);
-    // An up team's tile plays both its copies.
+    // The top team's tile plays both its copies: the first tile on screen
+    // plays however far a stuttering console lowers the cap.
     await expect(
-      tile(page, 1010).locator('video[data-state="playing"]'),
+      tile(page, 1000).locator('video[data-state="playing"]'),
     ).toHaveCount(2);
-    // A team far down the wall rests until it is scrolled to.
-    const last = tile(page, 1199);
-    await expect(last).toHaveAttribute('data-state', 'resting');
-    expect(paths.some((path) => path.includes('/u1199/'))).toBe(false);
-    await last.scrollIntoViewIfNeeded();
-    await expect(last).toHaveAttribute('data-state', 'live');
+    // The teams far down the wall rest until they are scrolled to; then the
+    // first of them on screen plays.
+    await expect(tile(page, 1199)).toHaveAttribute('data-state', 'resting');
+    await tile(page, 1199).scrollIntoViewIfNeeded();
+    const firstLive = async () =>
+      Number(
+        await wall(page)
+          .locator('li[data-state="live"]')
+          .first()
+          .getAttribute('data-team'),
+      );
+    await expect.poll(firstLive).toBeGreaterThan(1100);
+    const first = await firstLive();
+    expect(paths.some((path) => path.includes(`/u${first}/`))).toBe(false);
     await expect
-      .poll(() => offers().some((offer) => offer.path.includes('/u1199/')))
+      .poll(() => offers().some((offer) => offer.path.includes(`/u${first}/`)))
       .toBe(true);
     await expect(page.getByTestId('wall-live')).toContainText('of 200');
   });

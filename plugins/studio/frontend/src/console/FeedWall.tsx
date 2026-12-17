@@ -210,26 +210,40 @@ export const FeedWall = memo(function FeedWall({
     if (list && tile) scrollWithin(list, tile);
   }, [beside, inPreview, shown]);
 
-  // Fewer tiles play while the console's own frames run long.
+  // Fewer tiles play while the console's own frames run long. The first
+  // window after the wall opens lays out every tile, and a hidden tab draws
+  // no frames at all: neither says the console stutters, so neither counts.
   const [cap, setCap] = useState(WALL_LIVE_MAX);
   useEffect(() => {
     let frame = 0;
     let last = performance.now();
     let longest = 0;
     let windowStart = last;
+    let counts = false;
+    const restart = () => {
+      last = performance.now();
+      longest = 0;
+      windowStart = last;
+      counts = false;
+    };
     const tick = (at: number) => {
       longest = Math.max(longest, at - last);
       last = at;
       if (at - windowStart >= LAG_WINDOW_MS) {
         const worst = longest;
-        setCap((current) => nextCap(current, worst));
+        if (counts) setCap((current) => nextCap(current, worst));
         longest = 0;
         windowStart = at;
+        counts = true;
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    document.addEventListener('visibilitychange', restart);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', restart);
+    };
   }, []);
 
   const hidden = useSyncExternalStore(onVisibility, hiddenNow);
