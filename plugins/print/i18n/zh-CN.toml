@@ -135,3 +135,5 @@
 'config.print.print.stations.name.title' = '打印站名称'
 'config.print.print.stations.token.title' = '令牌'
 'config.print.print.stations.token.description' = '不透明的密钥，每个打印站各不相同。'
+'config.print.print.stations.rooms.title' = '考场'
+'config.print.print.stations.rooms.description' = '本打印站负责打印的考场，名称与座位表一致。留空则打印其他打印站未认领的所有考场，一两台打印机服务整个赛场时通常这样设置。'
