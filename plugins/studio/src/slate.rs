@@ -215,6 +215,7 @@ enum Pattern {
 enum Chart {
     Solves,
     Problems,
+    Leaders,
 }
 
 /// The longest a floor map's pasted grid is, in bytes: room for a few
@@ -531,6 +532,8 @@ mod tests {
               "props": { "feed": "ticker" } },
             { "id": "bars", "kind": "chart", "x": 0, "y": 0, "w": 960, "h": 540,
               "props": { "chart": "problems" } },
+            { "id": "leaders", "kind": "chart", "x": 0, "y": 540, "w": 960, "h": 540,
+              "props": { "chart": "leaders" } },
             { "id": "floor", "kind": "floor", "x": 0, "y": 0, "w": 1920, "h": 1080,
               "props": { "room": "Hall A", "rows": 8, "cols": 12, "aisles": [4, 8], "grid": "" } },
             { "id": "tone", "kind": "pattern", "x": 0, "y": 0, "w": 1920, "h": 1080,
