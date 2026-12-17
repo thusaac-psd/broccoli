@@ -20,7 +20,13 @@ import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
 import { podium } from '../standing.ts';
 import { ChartBlock } from './Chart.tsx';
-import { countParts, dayParts, ringShare } from './countdown.ts';
+import {
+  countParts,
+  countPassed,
+  dayParts,
+  gone,
+  ringShare,
+} from './countdown.ts';
 import { Ring, Units } from './Countdown.tsx';
 import { fitText, LEADING, roleSize } from './fit.ts';
 import type { Place } from './floor.ts';
@@ -156,6 +162,9 @@ function BlockBody({
   const { t } = useTranslation();
   switch (block.kind) {
     case 'text':
+      if (gone(block.props.until, contestClock(data.contest, data.now))) {
+        return null;
+      }
       return (
         <FitText set={block.props} text={block.props.text} block={block} />
       );
@@ -164,8 +173,19 @@ function BlockBody({
         <FitText set={block.props} text={data.contest.title} block={block} />
       );
     case 'clock': {
-      const { mode, style = 'digits', span } = block.props;
+      const { mode, style = 'digits', span, after } = block.props;
       const clock = contestClock(data.contest, data.now);
+      // Past its moment a count says so, in place of a dead 00:00.
+      if (countPassed(mode, clock)) {
+        const words =
+          after?.trim() ||
+          t(
+            clock.state === 'ended'
+              ? 'studio.slate.clock.over'
+              : 'studio.slate.clock.underWay',
+          );
+        return <FitText set={block.props} text={words} block={block} />;
+      }
       const text = clockText(mode, clock, data);
       const colour = COLOUR[block.props.colour];
       const justify = JUSTIFY[block.props.align];

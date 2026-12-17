@@ -20,7 +20,8 @@
           "align": "center",
           "weight": "bold",
           "colour": "accent",
-          "textKey": "startingSoon"
+          "textKey": "startingSoon",
+          "until": "start"
         }
       },
       {

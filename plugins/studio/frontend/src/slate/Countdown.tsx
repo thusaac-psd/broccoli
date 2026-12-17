@@ -35,8 +35,14 @@ export function Units({
       className="bc-slate-units"
       style={{ justifyContent: justify, gap: size * 0.5 }}
     >
+      {/* Every group as wide as two figures, so an hour of one figure
+          leaves the same gaps as the rest. */}
       {parts.map((part) => (
-        <div key={part.unit} data-unit={part.unit}>
+        <div
+          key={part.unit}
+          data-unit={part.unit}
+          style={{ width: Math.ceil(size * 2 * FIGURE_EMS) }}
+        >
           <b style={{ fontSize: size, color: colour }}>{part.value}</b>
           <span style={{ fontSize: label }}>
             {t(`studio.slate.units.${part.unit}`)}

@@ -1560,6 +1560,11 @@ test.describe('program overlay', () => {
       await expect(units.locator('span')).toHaveText(
         locale === 'en' ? ['hours', 'minutes', 'seconds'] : ['时', '分', '秒'],
       );
+      // An hour of one figure leaves the same gaps: every group is as wide.
+      const widths = await units.evaluateAll((all) =>
+        all.map((el) => Math.round(el.getBoundingClientRect().width)),
+      );
+      expect(new Set(widths).size).toBe(1);
       await settled(page);
       await page.screenshot({
         path: info.outputPath(`countdown-units-${locale}.png`),
@@ -1580,11 +1585,48 @@ test.describe('program overlay', () => {
       await page.screenshot({
         path: info.outputPath(`countdown-ring-${locale}.png`),
       });
-      // At the start the ring is empty.
+      // From the start the count says the contest is under way, in place
+      // of a dead 00:00, and its label has left.
+      const kicker = made.blocks.find((b) => b.id === 'kicker')!;
+      const label = kicker.kind === 'text' ? kicker.props.text : '';
+      await expect(page.getByText(label, { exact: true })).toBeVisible();
       await page.clock.setFixedTime(start);
       await page.clock.runFor(500);
-      await expect(ring).toHaveAttribute('data-share', '0.000');
-      await expect(ring.locator('.left')).toHaveCount(0);
+      await expect(ring).toHaveCount(0);
+      const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
+      await expect(page.getByText(under, { exact: true })).toBeVisible();
+      await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+      await expect(page.getByText('00:00')).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-after-start-${locale}.png`),
+      });
+
+      // A count to the end says the contest is over once it is, or the
+      // words the slate gives it.
+      style = { mode: 'to_end', style: 'digits' };
+      version = 4;
+      await page.clock.setFixedTime(start + 5 * 60 * 60_000 + 60_000);
+      await page.clock.runFor(1_500);
+      const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
+      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      // So does a count to the start, once the contest is over too.
+      style = { mode: 'to_start', style: 'digits' };
+      version = 5;
+      await page.clock.runFor(1_500);
+      await expect(page.locator('.bc-slate-units')).toHaveCount(0);
+      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      style = {
+        mode: 'to_end',
+        style: 'units',
+        after: 'See you at the awards',
+      };
+      version = 6;
+      await page.clock.runFor(1_500);
+      await expect(
+        page.getByText('See you at the awards', { exact: true }),
+      ).toBeVisible();
+      await expect(page.locator('.bc-slate-units')).toHaveCount(0);
     });
 
     for (const withScores of [false, true]) {

@@ -40,6 +40,10 @@ export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 export const CLOCK_MODES = ['to_start', 'to_end', 'contest', 'local'] as const;
 export type ClockMode = (typeof CLOCK_MODES)[number];
 
+/** The moments a text block can leave the slate at. */
+export const UNTILS = ['start', 'end'] as const;
+export type Until = (typeof UNTILS)[number];
+
 /** How a clock block draws its time: one line of digits, hours, minutes
     and seconds apart with their names beneath, or digits in a ring that
     empties as the time runs out. */
@@ -60,7 +64,14 @@ export const CHARTS = ['solves', 'problems', 'leaders'] as const;
 export type ChartKind = (typeof CHARTS)[number];
 
 export type BlockContent =
-  | { kind: 'text'; props: TypeSet & { text: string } }
+  | {
+      kind: 'text';
+      props: TypeSet & {
+        text: string;
+        /** The block leaves the slate once the contest starts or ends. */
+        until?: Until;
+      };
+    }
   | {
       kind: 'image';
       props: { asset: string; fit: Fit; opacity?: number };
@@ -72,6 +83,9 @@ export type BlockContent =
         style?: ClockStyle;
         /** The minutes a ring counting down to the start empties over. */
         span?: number;
+        /** What the block says once the moment it counts to has passed;
+            absent, its own words for it. */
+        after?: string;
       };
     }
   | { kind: 'title'; props: TypeSet }
