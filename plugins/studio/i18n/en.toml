@@ -211,6 +211,7 @@
 'studio.screen.stats.share' = 'Teams'
 'studio.screen.stats.first' = 'First solve'
 'studio.screen.stats.unsolved' = 'Not solved yet'
+'studio.screen.stats.neverSolved' = 'Nobody solved it'
 'studio.screen.firstSolve.kickerAt' = 'First solve · minute {minute}'
 'studio.screen.firstSolve.kicker' = 'First solve'
 'studio.screen.firstSolve.tries' = '{tries, plural, one {First try} other {# tries}}'

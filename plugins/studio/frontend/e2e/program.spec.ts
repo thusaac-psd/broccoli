@@ -744,6 +744,34 @@ test.describe('program overlay', () => {
     await expect(stats.locator('.head .frozen')).toBeVisible();
   });
 
+  test('a problem nobody solved reads as not solved yet, and once the contest is over, as never solved', async ({
+    page,
+  }) => {
+    const served = board(false);
+    // Nobody solves K, the eleventh problem.
+    for (const row of served.rows) {
+      row.cells[10] = { status: 'rejected', rejected: 2 } as never;
+    }
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('stats', {})],
+        ['GET', at(`${FEED}/board`), () => served],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      // The contest clock follows the page's.
+      true,
+    );
+    const k = page.locator('.bc-screen .stats .row').nth(10);
+    await expect(k.locator('.none')).toHaveText('Not solved yet');
+    // Five hours after the start, which was an hour before NOW.
+    await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
+    await page.clock.runFor(1_500);
+    await expect(k.locator('.none')).toHaveText('Nobody solved it');
+  });
+
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
     page,
   }) => {
