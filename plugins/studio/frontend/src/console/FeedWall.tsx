@@ -43,6 +43,7 @@ import {
 } from '../feed/wall.ts';
 import { type FeedState, feedUrl, playWhep } from '../feed/whep.ts';
 import { useRelayStatus } from '../setup/TeamFeeds.tsx';
+import { placeOf } from '../standing.ts';
 import { useStudioApi } from './api.ts';
 
 /** How often the wall reads whether machines send their small copies. */
@@ -585,7 +586,7 @@ const Tile = memo(function Tile({
       />
       <span className="pointer-events-none absolute left-1 top-1 flex max-w-[70%] gap-1 text-xs">
         <span className="rounded bg-black/70 px-1.5 tabular-nums">
-          {row.rank ?? '–'}
+          {placeOf(row) ?? '–'}
         </span>
         {reason ? (
           <span

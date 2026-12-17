@@ -3,7 +3,7 @@
 // see. Kept apart from React so it unit-tests; the director's console ranks
 // them for a cut and the MC's tablet lists them as talking points.
 import type { BoardFeed, BoardRow, RunFeed, Shot } from '../feed/types.ts';
-import { type Gap, gapTo, isScored } from '../standing.ts';
+import { type Gap, gapTo, isScored, placeOf } from '../standing.ts';
 
 export type MomentKind =
   | 'first-solve'
@@ -75,11 +75,14 @@ const WEIGHT: Record<MomentKind, number> = {
 const teamOf = (row: BoardRow) => ({
   userId: row.user_id,
   name: row.display_name,
-  rank: row.rank,
+  rank: placeOf(row),
 });
 
-const top = (row: BoardRow) =>
-  row.rank !== undefined && row.rank <= TOP_RANKS ? 1 : 0;
+/** A team placed in the top ranks; one with no result yet is not. */
+const top = (row: BoardRow) => {
+  const rank = placeOf(row);
+  return rank !== undefined && rank <= TOP_RANKS ? 1 : 0;
+};
 
 /** Rows that rank: a disqualified team is no story. */
 const ranked = (board: BoardFeed) =>
@@ -226,7 +229,7 @@ export function judging(
       id: `${kind}:${run.id}`,
       kind,
       // Better placed teams first, by a point a place.
-      weight: WEIGHT[kind] + TOP_RANKS - (row.rank ?? TOP_RANKS),
+      weight: WEIGHT[kind] + TOP_RANKS - (placeOf(row) ?? TOP_RANKS),
       team: teamOf(row),
       problem: run.label,
       atSeconds: run.contest_seconds,
@@ -388,7 +391,8 @@ export function contextOf(
     : -1;
   const row = rows[index];
   if (row) {
-    if (row.rank !== undefined) context.rank = row.rank;
+    const place = placeOf(row);
+    if (place !== undefined) context.rank = place;
     const above = rows[index - 1];
     if (above) {
       context.above = {

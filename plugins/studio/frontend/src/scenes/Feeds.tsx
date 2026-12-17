@@ -6,6 +6,7 @@ import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import { type FeedKind, type FeedState, playWhep } from '../feed/whep.ts';
 import { insetOf, type Slot, SPLIT_AREA, splitSlots } from '../split.ts';
+import { hasResult, placeOf } from '../standing.ts';
 
 /** A team feed's address, or null where no relay is set. */
 export type FeedAddress = (row: BoardRow, kind: FeedKind) => string | null;
@@ -75,7 +76,7 @@ export function NameBar({ row, held }: { row: BoardRow; held: boolean }) {
   const school = row.short_name?.trim() || row.organization?.trim();
   return (
     <div className="namebar">
-      <span className="rank">{row.rank ?? '–'}</span>
+      <span className="rank">{placeOf(row) ?? ''}</span>
       <span className="who">
         {school && !row.display_name.startsWith(school) ? (
           <span className="school">{school}</span>
@@ -83,7 +84,7 @@ export function NameBar({ row, held }: { row: BoardRow; held: boolean }) {
         <span className="name">{row.display_name}</span>
       </span>
       <span className="count">
-        {row.score !== undefined ? (
+        {!hasResult(row) ? null : row.score !== undefined ? (
           <b>{row.score}</b>
         ) : (
           <>
@@ -208,7 +209,7 @@ function Plate({
   const school = row.organization?.trim() || row.short_name?.trim();
   return (
     <div className="plate" style={place(cell)}>
-      <div className="rank">{row.rank ?? '–'}</div>
+      <div className="rank">{placeOf(row) ?? ''}</div>
       <div className="logo">{logo ? <img src={logo} alt="" /> : null}</div>
       <div className="name">{row.display_name}</div>
       <div className="meta">
@@ -217,7 +218,7 @@ function Plate({
           {board.held_back ? (
             <span className="frozen">{t('studio.screen.board.held')}</span>
           ) : null}
-          {row.score !== undefined ? (
+          {!hasResult(row) ? null : row.score !== undefined ? (
             <b>{row.score}</b>
           ) : (
             <>

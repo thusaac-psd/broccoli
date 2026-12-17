@@ -5,6 +5,7 @@ import { boardCell, MINUS, runLook } from '../cells.ts';
 import type { BoardFeed, BoardRow, RunFeed } from '../feed/types.ts';
 import type { Pictures, TeamRuns } from '../feed/use-screen-feed.ts';
 import { useTeamRuns } from '../feed/use-team-runs.ts';
+import { hasResult, placeOf } from '../standing.ts';
 import { freezeAt, timelineMarks } from '../timeline.ts';
 
 /** The column the card fills: from the frame's top to above the bar. */
@@ -103,11 +104,13 @@ export function TeamCard({
       ) : photo ? (
         <img className="photo" src={photo} alt="" />
       ) : null}
-      <div className="id">
-        <div className="rank">
-          <div className="lbl">{t('studio.screen.board.rank')}</div>
-          <div className="v">{row.rank ?? '–'}</div>
-        </div>
+      <div className={placeOf(row) !== undefined ? 'id' : 'id bare'}>
+        {placeOf(row) !== undefined ? (
+          <div className="rank">
+            <div className="lbl">{t('studio.screen.board.rank')}</div>
+            <div className="v">{placeOf(row)}</div>
+          </div>
+        ) : null}
         <div className="txt">
           <div className="name">{row.display_name}</div>
           {row.organization || logo ? (
@@ -120,7 +123,7 @@ export function TeamCard({
             <div className="members">{row.members.join(' · ')}</div>
           ) : null}
           <div className="score">
-            {scored ? (
+            {!hasResult(row) ? null : scored ? (
               <span>
                 {t('studio.screen.board.score')} <b>{row.score}</b>
               </span>

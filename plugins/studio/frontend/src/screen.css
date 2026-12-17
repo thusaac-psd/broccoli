@@ -362,6 +362,10 @@
   grid-template-columns: 112px minmax(0, 1fr);
   border-bottom: var(--bc-hairline) solid var(--bc-rule);
 }
+/* With no place to name yet, the name takes the whole width. */
+.bc-screen .tc .id.bare {
+  grid-template-columns: minmax(0, 1fr);
+}
 .bc-screen .tc .id .rank {
   background: var(--bc-brand);
   display: flex;
@@ -600,6 +604,11 @@
   background: var(--bc-brand);
   font-weight: var(--bc-weight-strong);
 }
+.bc-screen .namebar .rank:empty {
+  min-width: 0;
+  padding: 0;
+  background: none;
+}
 .bc-screen .namebar .who {
   min-width: 0;
   overflow: hidden;
@@ -647,6 +656,10 @@
   background: var(--bc-brand);
   font-size: var(--bc-size-l);
   font-weight: var(--bc-weight-strong);
+}
+/* A team with no place yet has no rank to show: no box either. */
+.bc-screen .split .plate .rank:empty {
+  background: none;
 }
 .bc-screen .split .plate .logo {
   grid-area: logo;

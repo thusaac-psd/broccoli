@@ -4,6 +4,7 @@
 // from the page.
 
 import type { BoardCell, BoardFeed } from '../feed/types.ts';
+import { hasResult } from '../standing.ts';
 import { scored } from './charts.ts';
 
 /** A tile and the room around it, in slate pixels. */
@@ -100,7 +101,8 @@ export function legendOf(board: BoardFeed): CellLook[] {
 export function tileFigure(
   board: BoardFeed,
   row: BoardFeed['rows'][number],
-): { main: string; side: string | null } {
+): { main: string; side: string | null } | null {
+  if (!hasResult(row)) return null;
   if (scored(board)) return { main: String(row.score ?? 0), side: null };
   return {
     main: String(row.solved ?? 0),

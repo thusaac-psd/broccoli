@@ -1119,6 +1119,8 @@ test.describe('program overlay', () => {
     await expect(map.locator('.seat')).toHaveCount(240);
     await expect(map.locator('.seat[data-top]')).toHaveCount(0);
     await expect(map.locator('.legend i[data-top]')).toHaveCount(0);
+    // No team has a result: the seats name the teams and nothing else.
+    await expect(map.locator('.seat .figure')).toHaveCount(0);
   });
 
   for (const locale of ['en', 'zh-CN']) {
@@ -1261,9 +1263,68 @@ test.describe('program overlay', () => {
     }
     const tiles = await standings(page, 'en', level);
     await expect(tiles.locator('.tile')).toHaveCount(24);
-    await expect(tiles.locator('.tile .rank').first()).toHaveText('1');
     await expect(tiles.locator('.tile[data-medal]')).toHaveCount(0);
+    // A rank everyone shares and a count of zero say nothing: each tile
+    // names its team alone, in the board's own order.
+    await expect(tiles.locator('.tile .rank').first()).toHaveText('');
+    await expect(tiles.locator('.tile .figure').first()).toHaveText('');
+    await expect(tiles.locator('.tile .name').first()).toHaveText(
+      level.rows[0]!.display_name,
+    );
   });
+
+  for (const scene of ['board', 'team', 'split'] as const) {
+    test(`before the start the ${scene} names the teams alone`, async ({
+      page,
+    }) => {
+      const level = board(false, { teams: 213 });
+      for (const row of level.rows) {
+        row.rank = 1;
+        row.solved = 0;
+        row.penalty_minutes = 0;
+        row.cells = row.cells.map(() => ({ status: 'untried' as const }));
+      }
+      const team = level.rows[0]!;
+      await open(page, [
+        [
+          'GET',
+          at(SHOW),
+          () =>
+            scene === 'board'
+              ? show('board')
+              : scene === 'split'
+                ? show('split', {
+                    teams: level.rows.slice(0, 4).map((r) => r.user_id),
+                  })
+                : show('team', { team: team.user_id }),
+        ],
+        ['GET', at(`${FEED}/board`), () => level],
+      ]);
+      const screen = page.locator('.bc-screen');
+      if (scene === 'board') {
+        await expect(screen.locator('.board .row')).not.toHaveCount(0);
+        for (const cell of ['.rank', '.num', '.pen']) {
+          await expect(
+            screen.locator(`.board .row ${cell}`).first(),
+          ).toHaveText('');
+        }
+      } else if (scene === 'split') {
+        await expect(screen.locator('.split .plate')).toHaveCount(4);
+        // No place yet: the plate's rank is empty and draws no box.
+        const rank = screen.locator('.split .plate .rank').first();
+        await expect(rank).toHaveText('');
+        await expect(rank).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      } else {
+        await expect(screen.locator('.tc .name')).toHaveText(team.display_name);
+        await expect(screen.locator('.tc .rank')).toHaveCount(0);
+        // The name takes the room the rank box leaves: the card's width.
+        const id = await screen.locator('.tc .id').boundingBox();
+        const txt = await screen.locator('.tc .id .txt').boundingBox();
+        expect(txt!.width).toBeGreaterThan(id!.width * 0.9);
+        await expect(screen.locator('.tc .score b')).toHaveCount(0);
+      }
+    });
+  }
 
   for (const locale of ['en', 'zh-CN']) {
     test(`213 teams page through the tile scoreboard in rank order, the top page longest (${locale})`, async ({
