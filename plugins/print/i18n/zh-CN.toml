@@ -106,7 +106,7 @@
 'print.board.showJobs' = '查看 {printer} 的任务'
 'print.board.requeue' = '把 {count} 个任务转给其他打印机'
 'print.board.requeued' = '{count} 个任务已回到队列'
-'print.board.requeueNone' = '{printer} 的任务暂时不能转移，任务打印满 10 分钟后才能转移。'
+'print.board.requeueNone' = '{printer} 的任务暂时不能转移。'
 'print.board.unserved' = '{count, plural, other {没有打印站负责 {rooms}，这些赛场的任务会一直等待，直到有打印站列出该赛场或负责全部赛场。}}'
 'print.stations.allRooms' = '全部赛场'
 'print.queue.action.confirmReprintPrinting' = '{who} 的 #{id} 号任务已发往打印机，可能已经打印出来。仍要重新加入队列吗？'

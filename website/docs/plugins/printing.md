@@ -233,9 +233,8 @@ Above the jobs, **Printers** has a line for each printer: how many pages and
 jobs it has printed, what it holds now, and how many jobs are still waiting. A
 printer that reports an error, or holds a job that is not coming out, turns red
 and says since when and why. Its **Move jobs to another printer** button sends
-what it holds back to the queue, where the other printers take it. A job can
-be moved once it has been printing for 10 minutes. Select a printer's name to
-see only its jobs.
+what it holds back to the queue, where the other printers take it. Select a
+printer's name to see only its jobs.
 
 The **Stations** tab lists your print stations, whether each is online, and the
 rooms it prints for. If the seat plan has a room no station prints for, both

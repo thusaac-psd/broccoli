@@ -106,7 +106,7 @@
 'print.board.showJobs' = 'Show the jobs of {printer}'
 'print.board.requeue' = '{count, plural, one {Move # job to another printer} other {Move # jobs to another printer}}'
 'print.board.requeued' = '{count, plural, one {# job is back in the queue} other {# jobs are back in the queue}}'
-'print.board.requeueNone' = 'The jobs of {printer} cannot be moved yet. A job can be moved once it has been printing for 10 minutes.'
+'print.board.requeueNone' = 'The jobs of {printer} cannot be moved yet.'
 'print.board.unserved' = '{count, plural, one {No station prints for {rooms}. Its jobs wait until a station lists that room or one serves every room.} other {No station prints for {rooms}. Their jobs wait until a station lists those rooms or one serves every room.}}'
 'print.stations.allRooms' = 'All rooms'
 'print.queue.action.confirmReprintPrinting' = 'Job #{id} by {who} was sent to a printer and may already be on paper. Re-queue it anyway?'
