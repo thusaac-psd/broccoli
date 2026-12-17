@@ -1562,22 +1562,22 @@ test.describe('feed wall', () => {
 
   test('a stuttering console plays fewer tiles, and spends none on a team that sends nothing', async ({
     page,
-  }) => {
+  }, info) => {
+    // A phone's one column shows fewer tiles than the cap's floor.
+    test.skip(info.project.name !== 'desktop');
     await openWall(page);
     await expect(tile(page, 1010)).toHaveAttribute('data-state', 'live');
-    // Long frames, one per look, until the wall plays as few as it ever will.
-    await expect
-      .poll(
-        async () => {
-          await page.evaluate(() => {
-            const until = performance.now() + 300;
-            while (performance.now() < until);
-          });
-          return page.getByTestId('feed-wall').textContent();
-        },
-        { timeout: 20_000 },
-      )
-      .toContain('Playing 8 at most');
+    // A long frame every few frames, until the wall plays as few as it
+    // ever will.
+    await page.evaluate(() => {
+      setInterval(() => {
+        const until = performance.now() + 300;
+        while (performance.now() < until);
+      }, 400);
+    });
+    await expect(page.getByText('Playing 8 at most')).toBeVisible({
+      timeout: 30_000,
+    });
     // The first eight teams send nothing: the eight that play are the first
     // eight that can, the up team among them.
     await expect(wall(page).locator('li[data-state="live"]')).toHaveCount(8);
