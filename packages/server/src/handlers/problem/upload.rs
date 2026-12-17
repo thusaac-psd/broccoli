@@ -28,6 +28,7 @@ use crate::utils::zip_unpack::{UnpackBudget, open_archive};
 use super::test_cases::{delete_test_cases, next_test_case_position, tc_to_list_item};
 use crate::extractors::query::AppQuery;
 use crate::services::test_data::TestDataEdit;
+use crate::utils::text::natural_cmp;
 
 /// What an uploaded test case does when a case with its label exists.
 #[derive(Clone, Copy)]
@@ -456,42 +457,6 @@ fn parse_zip_test_cases(
     });
 
     Ok(entries)
-}
-
-/// Orders labels the way a person numbers tests: `2` before `10`.
-/// Runs of digits compare by value (by length once leading zeros are
-/// dropped, so any length works), everything else byte by byte; a tie
-/// falls back to the plain string so the order stays total.
-fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    let (ab, bb) = (a.as_bytes(), b.as_bytes());
-    let (mut i, mut j) = (0, 0);
-    while i < ab.len() && j < bb.len() {
-        if ab[i].is_ascii_digit() && bb[j].is_ascii_digit() {
-            let si = i;
-            while i < ab.len() && ab[i].is_ascii_digit() {
-                i += 1;
-            }
-            let sj = j;
-            while j < bb.len() && bb[j].is_ascii_digit() {
-                j += 1;
-            }
-            let na = a[si..i].trim_start_matches('0');
-            let nb = b[sj..j].trim_start_matches('0');
-            let ord = na.len().cmp(&nb.len()).then_with(|| na.cmp(nb));
-            if ord != Ordering::Equal {
-                return ord;
-            }
-        } else {
-            let ord = ab[i].cmp(&bb[j]);
-            if ord != Ordering::Equal {
-                return ord;
-            }
-            i += 1;
-            j += 1;
-        }
-    }
-    (ab.len() - i).cmp(&(bb.len() - j)).then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]

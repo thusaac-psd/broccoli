@@ -3469,6 +3469,168 @@ mod participant_seats {
         assert_eq!(a["seat"], "A1");
     }
 
+    fn seating_route(contest_id: i32) -> String {
+        format!("{}/seating", routes::contest_participants(contest_id))
+    }
+
+    #[tokio::test]
+    async fn seat_plan_and_one_seat_set_the_machine_and_blank_clears_it() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("machine_admin", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Machines", true).await;
+        let uid = enroll(&app, &admin, contest_id, "machine_a").await;
+
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [
+                    {"username": "machine_a", "room": "Hall A", "seat": "A1", "machine": " lab-a-01 "},
+                ]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let list = app
+            .get_with_token(&routes::contest_participants(contest_id), &admin)
+            .await;
+        assert_eq!(list.body[0]["machine"], "lab-a-01");
+
+        let res = app
+            .put_with_token(
+                &seat_route(contest_id, uid),
+                &json!({"room": "Hall A", "seat": "A1", "machine": "lab-a-02"}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["machine"], "lab-a-02");
+
+        let res = app
+            .put_with_token(
+                &seat_route(contest_id, uid),
+                &json!({"room": "Hall A", "seat": "A1", "machine": ""}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert!(res.body["machine"].is_null());
+    }
+
+    /// The seating reads the whole contest in walking order, counts each
+    /// room, and names the seats and machines two teams share, compared
+    /// trimmed and case-folded.
+    #[tokio::test]
+    async fn seating_counts_rooms_orders_seats_and_names_shared_ones() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("seating_admin", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Seating", true).await;
+        for name in ["st_a10", "st_a2", "st_dup", "st_b1", "st_none"] {
+            enroll(&app, &admin, contest_id, name).await;
+        }
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [
+                    {"username": "st_a10", "room": "Hall A", "seat": "A10", "machine": "PC-1"},
+                    {"username": "st_a2", "room": "Hall A", "seat": "A2", "members": ["Ann"]},
+                    {"username": "st_dup", "room": "Hall A", "seat": "a2", "machine": "pc-1"},
+                    {"username": "st_b1", "room": "Hall B", "seat": "B1"},
+                ]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+
+        let res = app.get_with_token(&seating_route(contest_id), &admin).await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        assert_eq!(res.body["total"], 5);
+        assert_eq!(res.body["seated"], 4);
+        assert_eq!(
+            res.body["rooms"],
+            json!([
+                {"room": "Hall A", "teams": 3, "seated": 3},
+                {"room": "Hall B", "teams": 1, "seated": 1},
+                {"room": null, "teams": 1, "seated": 0},
+            ])
+        );
+        let order: Vec<&str> = res.body["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["username"].as_str().unwrap())
+            .collect();
+        assert_eq!(order, ["st_a2", "st_dup", "st_a10", "st_b1", "st_none"]);
+        assert_eq!(res.body["seats"][0]["members"], json!(["Ann"]));
+        assert_eq!(
+            res.body["conflicts"],
+            json!([{"room": "Hall A", "seat": "A2", "usernames": ["st_a2", "st_dup"]}])
+        );
+        assert_eq!(
+            res.body["machine_conflicts"],
+            json!([{"machine": "pc-1", "usernames": ["st_dup", "st_a10"]}])
+        );
+
+        let contestant = app
+            .create_user_with_role("st_outsider", "pass1234", "contestant")
+            .await;
+        let res = app
+            .get_with_token(&seating_route(contest_id), &contestant)
+            .await;
+        assert_eq!(res.status, 403, "{}", res.text);
+    }
+
+    #[tokio::test]
+    async fn roster_keeps_one_room_or_those_with_none() {
+        let app = TestApp::spawn().await;
+        let admin = app
+            .create_user_with_role("roomfilter_admin", "pass1234", "admin")
+            .await;
+        let contest_id = create_contest_as_admin(&app, &admin, "Room filter", true).await;
+        for name in ["rf_a", "rf_b", "rf_none"] {
+            enroll(&app, &admin, contest_id, name).await;
+        }
+        let res = app
+            .put_with_token(
+                &seats_route(contest_id),
+                &json!({"seats": [
+                    {"username": "rf_a", "room": "Hall A", "seat": "1"},
+                    {"username": "rf_b", "room": "Hall B", "seat": "1"},
+                ]}),
+                &admin,
+            )
+            .await;
+        assert_eq!(res.status, 200, "{}", res.text);
+        let roster = |query: &'static str| {
+            let app = &app;
+            let admin = &admin;
+            async move {
+                let res = app
+                    .get_with_token(
+                        &format!(
+                            "{}/roster?{query}",
+                            routes::contest_participants(contest_id)
+                        ),
+                        admin,
+                    )
+                    .await;
+                assert_eq!(res.status, 200, "{}", res.text);
+                res.body["data"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r["username"].as_str().unwrap().to_string())
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(roster("room=Hall%20A").await, ["rf_a"]);
+        assert_eq!(roster("room=").await, ["rf_none"]);
+        assert_eq!(roster("room=Hall%20C").await, Vec::<String>::new());
+    }
+
     fn members_route(contest_id: i32, uid: i32) -> String {
         format!("{}/members", routes::contest_participant(contest_id, uid))
     }

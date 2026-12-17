@@ -24,6 +24,7 @@ export const BOARD = {
     held: 0,
     mine: 0,
     fetch: 0,
+    mine_revoked: 0,
     out: 0,
     delivered: 0,
   },

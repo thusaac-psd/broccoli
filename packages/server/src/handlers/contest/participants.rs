@@ -130,7 +130,7 @@ pub async fn add_participant(
     tag = "Contest Participants",
     operation_id = "listParticipants",
     summary = "List participants of a contest",
-    description = "Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room` and `seat` are shown only to a viewer with `contest:manage`.",
+    description = "Returns all participants in the contest, ordered by registration time. Requires `contest:manage` permission if `show_participants_list` is false. Each participant's `room`, `seat` and `machine` are shown only to a viewer with `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     responses(
         (status = 200, description = "List of participants", body = Vec<ContestParticipantResponse>),
@@ -183,6 +183,7 @@ pub async fn list_participants(
                 // Where a contestant sits is for the staff running the venue.
                 room: full.room.filter(|_| manager),
                 seat: full.seat.filter(|_| manager),
+                machine: full.machine.filter(|_| manager),
                 // Contest types name members on their own boards, by their
                 // own rules; this list shows them to organizers only.
                 members: if manager { full.members } else { Vec::new() },
@@ -524,7 +525,7 @@ pub async fn bulk_add_participants(
     tag = "Contest Participants",
     operation_id = "setParticipantSeat",
     summary = "Set where a participant sits",
-    description = "Sets an enrolled participant's room and seat at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.",
+    description = "Sets an enrolled participant's room, seat and machine (the hostname of the computer they use) at an onsite contest. A blank or missing field clears it. Requires `contest:manage` permission.",
     params(
         ("id" = i32, Path, description = "Contest ID"),
         ("user_id" = i32, Path, description = "User ID"),
@@ -549,6 +550,7 @@ pub async fn set_participant_seat(
     auth_user.require_permission(perm::CONTEST_MANAGE)?;
     let room = normalize_seat_field(payload.room.as_deref(), "room")?;
     let seat = normalize_seat_field(payload.seat.as_deref(), "seat")?;
+    let machine = normalize_seat_field(payload.machine.as_deref(), "machine")?;
     find_contest(&state.db, contest_id).await?;
 
     let (cu, usr) = contest_user::Entity::find_by_id((contest_id, user_id))
@@ -559,6 +561,7 @@ pub async fn set_participant_seat(
     let mut active: contest_user::ActiveModel = cu.into();
     active.room = Set(room);
     active.seat = Set(seat);
+    active.machine = Set(machine);
     let cu = active.update(&state.db).await?;
     let actors = actors_of(&state.db, [&cu]).await?;
 
@@ -667,7 +670,7 @@ pub async fn set_participant_profile(
     tag = "Contest Participants",
     operation_id = "assignSeats",
     summary = "Seat a contest's participants from a seat plan",
-    description = "Sets the room, seat, members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
+    description = "Sets the room, seat, machine (the hostname of the computer the contestant uses), members and profile (organization, short name, pronunciation) of each enrolled participant a seat plan names, by username, up to 10,000 per request (a whole roster), in one statement. A blank or missing field clears it; participants the plan does not name keep theirs. Usernames that are not enrolled are reported in `not_enrolled`, in request order, and change nothing. Requires `contest:manage` permission.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = AssignSeatsRequest,
     responses(
@@ -697,6 +700,7 @@ pub async fn assign_seats(
                     "key": user::username_key(&row.username),
                     "room": row.room,
                     "seat": row.seat,
+                    "machine": row.machine,
                     "members": row.members,
                     "organization": row.profile.organization,
                     "short_name": row.profile.short_name,
@@ -712,11 +716,12 @@ pub async fn assign_seats(
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             format!(
-                "UPDATE contest_user cu SET room = p.room, seat = p.seat, members = p.members, \
+                "UPDATE contest_user cu SET room = p.room, seat = p.seat, machine = p.machine, \
+                   members = p.members, \
                    organization = p.organization, short_name = p.short_name, \
                    pronunciation = p.pronunciation \
                  FROM jsonb_to_recordset($2::jsonb) \
-                   AS p(key text, room text, seat text, members jsonb, \
+                   AS p(key text, room text, seat text, machine text, members jsonb, \
                         organization text, short_name text, pronunciation text) \
                  JOIN \"user\" u ON {} = p.key AND u.deleted_at IS NULL \
                  WHERE cu.contest_id = $1 AND cu.user_id = u.id \
@@ -748,6 +753,56 @@ pub async fn assign_seats(
         updated: seated.len(),
         not_enrolled,
     }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/seating",
+    tag = "Contest Participants",
+    operation_id = "getContestSeating",
+    summary = "Where every participant of a contest sits",
+    description = "The whole contest's seating in one read, for a seat plan's preview and a printed seat chart: how many participants each room holds and how many of them have a seat, the seats and the machines two or more participants share (compared trimmed and case-folded), and every participant with their team's name, school, members, room, seat and machine, by room then seat in natural order (`A2` before `A10`). Participants whose account is deleted are left out. Requires `contest:manage`.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "The contest's seating", body = ContestSeatingResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user), fields(contest_id))]
+pub async fn get_contest_seating(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+) -> Result<Json<ContestSeatingResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest(&state.db, contest_id).await?;
+
+    let rows = contest_user::Entity::find()
+        .filter(contest_user::Column::ContestId.eq(contest_id))
+        .find_also_related(user::Entity)
+        .all(&state.db)
+        .await?;
+    let entries = rows
+        .into_iter()
+        .filter_map(|(cu, usr)| {
+            let usr = usr.filter(|u| u.deleted_at.is_none())?;
+            Some(SeatingEntry {
+                user_id: cu.user_id,
+                username: usr.username,
+                display_name: usr.display_name,
+                short_name: cu.short_name,
+                organization: cu.organization,
+                members: cu.members.0,
+                room: cu.room,
+                seat: cu.seat,
+                machine: cu.machine,
+            })
+        })
+        .collect();
+    Ok(Json(seating_of(entries)))
 }
 
 /// The participant's response; with `contest`, their own time too (for
@@ -783,6 +838,7 @@ pub(super) fn participant_response(
         time,
         room: cu.room,
         seat: cu.seat,
+        machine: cu.machine,
         members: cu.members.0,
         organization: cu.organization,
         short_name: cu.short_name,
@@ -834,7 +890,7 @@ pub(super) fn disqualification_of(
     tag = "Contest Participants",
     operation_id = "listContestRoster",
     summary = "List a page of a contest's participants",
-    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members; sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
+    description = "A page of the contest's participants with their own time (late start, extra time, their own pauses and window) and seats, for organizers. Searches the username, the display name, the room, the seat, the organization and the members, and `room` keeps one room's participants (empty: those with no room); sorts by `registered_at` (the default), `username`, `start_offset_seconds` or `extra_seconds`. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID"), ContestRosterQuery),
     responses(
         (status = 200, description = "A page of participants", body = ContestRosterResponse),
@@ -909,8 +965,14 @@ pub async fn list_roster(
             );
         }
     }
-    for condition in query.filters().sql_conditions("contest_user") {
+    let filters = query.filters();
+    for condition in filters.sql_conditions("contest_user") {
         select = select.filter(Expr::cust(condition));
+    }
+    match filters.room() {
+        Some(Some(room)) => select = select.filter(contest_user::Column::Room.eq(room)),
+        Some(None) => select = select.filter(contest_user::Column::Room.is_null()),
+        None => {}
     }
     let order = if query.sort_order.as_deref() == Some("desc") {
         Order::Desc

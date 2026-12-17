@@ -4,15 +4,19 @@ services:
     restart: unless-stopped
     ports:
       - "${BROCCOLI_GATEWAY_HTTP_BIND:-0.0.0.0:80}:80"
+      # Serves only once BROCCOLI_DOMAIN is set (examples/Caddyfile.gateway).
+      - "${BROCCOLI_GATEWAY_HTTPS_BIND:-0.0.0.0:443}:443"
     environment:
       BROCCOLI_UPSTREAMS: "${BROCCOLI_UPSTREAMS}"
+      # The public site address: the domain (HTTPS) or, without one, :80.
+      BROCCOLI_GATEWAY_SITE: "${BROCCOLI_DOMAIN:-:80}"
     command: ["caddy", "run", "--config", "/etc/broccoli-caddy/Caddyfile.gateway", "--adapter", "caddyfile"]
     volumes:
       - ./examples:/etc/broccoli-caddy:ro
       - caddy_data:/data
       - caddy_config:/config
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/livez"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/livez"]
       interval: 10s
       timeout: 5s
       retries: 20

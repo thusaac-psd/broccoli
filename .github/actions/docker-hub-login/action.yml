@@ -1,0 +1,21 @@
+name: Docker Hub login
+description: >
+  Signs in to Docker Hub, so the job's image pulls count against the
+  account's rate limit rather than the runner's shared anonymous one. Does
+  nothing when the credentials are empty, as they are for a pull request
+  from a fork, which is given no secrets.
+inputs:
+  username:
+    description: The Docker Hub account, from the DOCKERHUB_USERNAME secret.
+    default: ''
+  token:
+    description: A read-only access token of that account, from the DOCKERHUB_TOKEN secret.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - if: inputs.username != '' && inputs.token != ''
+      uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+      with:
+        username: ${{ inputs.username }}
+        password: ${{ inputs.token }}
