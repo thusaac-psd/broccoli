@@ -18,6 +18,7 @@ import {
 import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
+import { podium } from '../standing.ts';
 import { ChartBlock } from './Chart.tsx';
 import { fitText, LEADING, roleSize } from './fit.ts';
 import type { Place } from './floor.ts';
@@ -572,12 +573,7 @@ function LiveBlock({
       return (
         <ol className="bc-slate-live">
           {board.rows.slice(0, rows).map((row) => (
-            <li
-              key={row.user_id}
-              data-top={
-                row.rank !== undefined && row.rank <= 3 ? row.rank : undefined
-              }
-            >
+            <li key={row.user_id} data-top={podium(row)}>
               <span className="rank">{row.rank ?? ''}</span>
               <span className="name">{row.display_name}</span>
               <b>{row.score ?? row.solved ?? ''}</b>

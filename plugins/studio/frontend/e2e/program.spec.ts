@@ -984,6 +984,34 @@ test.describe('program overlay', () => {
     });
   }
 
+  test('a floor map lights no seat while every team is level at zero', async ({
+    page,
+  }) => {
+    const level = board(false, { teams: 240 });
+    for (const row of level.rows) {
+      row.rank = 1;
+      row.solved = 0;
+      row.penalty_minutes = 0;
+      row.cells = row.cells.map(() => ({ status: 'untried' as const }));
+    }
+    const template = TEMPLATES.find((t) => t.id === 'floor')!;
+    const slate = instantiate(template, words('en'));
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      ['GET', at(`${FEED}/board`), () => level],
+      ['GET', at(FLOOR), () => floor(240)],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({ id: 7, name: 'floor', version: 2, slate }),
+      ],
+    ]);
+    const map = page.locator('.bc-floor');
+    await expect(map.locator('.seat')).toHaveCount(240);
+    await expect(map.locator('.seat[data-top]')).toHaveCount(0);
+    await expect(map.locator('.legend i[data-top]')).toHaveCount(0);
+  });
+
   for (const locale of ['en', 'zh-CN']) {
     test(`240 seats in three rooms fit the floor map, the board's top three marked (${locale})`, async ({
       page,
@@ -1111,6 +1139,22 @@ test.describe('program overlay', () => {
     }
     await expect(tiles).toHaveAttribute('data-page', String(n));
   }
+
+  test('a board level at zero, as before the start, puts no team on the podium', async ({
+    page,
+  }) => {
+    const level = board(false, { teams: 213 });
+    for (const row of level.rows) {
+      row.rank = 1;
+      row.solved = 0;
+      row.penalty_minutes = 0;
+      row.cells = row.cells.map(() => ({ status: 'untried' as const }));
+    }
+    const tiles = await standings(page, 'en', level);
+    await expect(tiles.locator('.tile')).toHaveCount(24);
+    await expect(tiles.locator('.tile .rank').first()).toHaveText('1');
+    await expect(tiles.locator('.tile[data-medal]')).toHaveCount(0);
+  });
 
   for (const locale of ['en', 'zh-CN']) {
     test(`213 teams page through the tile scoreboard in rank order, the top page longest (${locale})`, async ({
