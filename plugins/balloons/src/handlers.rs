@@ -508,6 +508,9 @@ pub struct Counts {
     pub held: usize,
     pub mine: usize,
     pub fetch: usize,
+    /// Of `fetch`, the balloons the caller took and never handed over: they
+    /// left the caller's list, and go back to the desk.
+    pub mine_revoked: usize,
     pub out: usize,
     pub delivered: usize,
 }
@@ -530,6 +533,10 @@ impl Counts {
                 ("out", _) => c.out += n(row.balloons),
                 ("delivered", _) => c.delivered += n(row.balloons),
                 ("fetch", _) => c.fetch += n(row.balloons),
+                ("mine_revoked", _) => {
+                    c.fetch += n(row.balloons);
+                    c.mine_revoked += n(row.balloons);
+                }
                 _ => {}
             }
         }
@@ -817,10 +824,11 @@ pub struct MoveRequest {
     pub force: bool,
 }
 
-/// `items` without repeats, refused when there are none or too many.
-pub fn checked_items(items: Vec<Item>) -> Result<Vec<Item>, ApiError> {
-    let mut seen = HashSet::new();
-    let items: Vec<Item> = items.into_iter().filter(|i| seen.insert(*i)).collect();
+/// `items` without repeats, in [`Item`] order, the order a move locks them
+/// in, refused when there are none or too many.
+pub fn checked_items(mut items: Vec<Item>) -> Result<Vec<Item>, ApiError> {
+    items.sort_unstable();
+    items.dedup();
     if items.is_empty() {
         return Err(PluginHttpResponse::refuse(
             400,
@@ -1307,6 +1315,7 @@ mod tests {
             count("out", false, None, 1, 1),
             count("delivered", true, None, 4, 3),
             count("fetch", false, None, 2, 2),
+            count("mine_revoked", true, None, 1, 1),
         ];
         let problems = vec![
             board::ProblemRow {
@@ -1338,7 +1347,8 @@ mod tests {
                 waiting_teams: 2,
                 held: 1,
                 mine: 3,
-                fetch: 2,
+                fetch: 3,
+                mine_revoked: 1,
                 out: 4,
                 delivered: 4
             },
@@ -1542,6 +1552,15 @@ mod tests {
             problem_id: 2,
         };
         assert_eq!(checked_items(vec![one, one]).unwrap(), vec![one]);
+        let item = |user_id, problem_id| Item {
+            user_id,
+            problem_id,
+        };
+        assert_eq!(
+            checked_items(vec![item(2, 1), item(1, 3), item(2, 1), item(1, 2)]).unwrap(),
+            vec![item(1, 2), item(1, 3), item(2, 1)],
+            "every move names its balloons in one order, so runners never deadlock"
+        );
         assert!(checked_items(vec![]).is_err());
         let many: Vec<Item> = (0..=MAX_ITEMS as i32)
             .map(|user_id| Item {

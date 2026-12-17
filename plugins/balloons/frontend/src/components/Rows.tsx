@@ -238,7 +238,7 @@ export function LineRow({
       <Seat team={team} />
       <div className="min-w-0 flex-1">
         <Who team={team} room />
-        <p className="truncate text-xs text-muted-foreground">{meta}</p>
+        <p className="text-xs text-muted-foreground">{meta}</p>
       </div>
       <div className="flex shrink-0 items-center gap-1">{end}</div>
     </li>

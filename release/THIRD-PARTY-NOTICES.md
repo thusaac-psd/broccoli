@@ -44,6 +44,25 @@ The studio media relay runs MediaMTX, shipped in `tools/studio/` with its MIT
 licence (`MEDIAMTX-LICENSE`). Its source is
 <https://github.com/bluenviron/mediamtx>.
 
+## Infrastructure images
+
+The bundle's `images/` directory holds these images unchanged, as their projects
+publish them on Docker Hub. Each runs as its own container. The licence of the
+program is in the project named, and the Alpine Linux base packages of each
+image (such as BusyBox, under the GNU GPL) have theirs in `/usr/share/licenses`
+or the package's source at <https://gitlab.alpinelinux.org/alpine/aports>.
+
+| Image                      | Program    | Licence                                                        | Source                                   |
+| -------------------------- | ---------- | -------------------------------------------------------------- | ---------------------------------------- |
+| `postgres:18-alpine`       | PostgreSQL | PostgreSQL Licence                                             | <https://www.postgresql.org/ftp/source/> |
+| `redis:7-alpine`           | Redis 7.4  | Redis Source Available Licence 2.0 or SSPL 1.0, at your choice | <https://github.com/redis/redis>         |
+| `chrislusf/seaweedfs:4.15` | SeaweedFS  | Apache Licence 2.0                                             | <https://github.com/seaweedfs/seaweedfs> |
+| `caddy:2-alpine`           | Caddy      | Apache Licence 2.0                                             | <https://github.com/caddyserver/caddy>   |
+
+Redis 7.4 is source-available, not open source. Both licences let you run it as
+this bundle does, as the internal message queue of your own deployment; neither
+lets you offer Redis itself to others as a service.
+
 ## Getting the source
 
 For three years after a release, anyone may ask the Broccoli project for a copy

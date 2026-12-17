@@ -150,10 +150,19 @@ impl Change<'_> {
             // station. One that reported `printing` has reached a printer, so
             // it is never taken over: a second station would print it again.
             Change::Claim { .. } => (&[always!(Pending), lease_expired!(Claimed)], Claimed),
+            // A station resends a report whose answer it lost, so the holding
+            // station's repeat of the state a job is already in is accepted
+            // and changes nothing. Refusing it would tell the station it lost
+            // a job it holds, and leave the job unprinted in `printing`.
             Change::Report { report, .. } => match report {
-                StationReport::Printing => (&[always!(Claimed)], Printing),
-                StationReport::Done => (&[always!(Claimed), always!(Printing)], Done),
-                StationReport::Failed => (&[always!(Claimed), always!(Printing)], Failed),
+                StationReport::Printing => (&[always!(Claimed), always!(Printing)], Printing),
+                StationReport::Done => {
+                    (&[always!(Claimed), always!(Printing), always!(Done)], Done)
+                }
+                StationReport::Failed => (
+                    &[always!(Claimed), always!(Printing), always!(Failed)],
+                    Failed,
+                ),
             },
         }
     }
@@ -470,6 +479,35 @@ mod tests {
         let args = p.into_args();
         assert!(args.contains(&serde_json::json!("room-a")));
         assert!(args.contains(&serde_json::json!("done")));
+    }
+
+    /// A station resends a report whose answer it lost. The repeat finds the
+    /// job already in that state and is accepted, so the station prints the
+    /// job it holds and does not log a printed job as lost. A report never
+    /// moves a finished job to the other ending.
+    #[test]
+    fn the_holding_stations_repeated_report_is_accepted_and_never_changes_the_ending() {
+        let report = |report| Change::Report {
+            station: "s",
+            report,
+            pages: None,
+            error: None,
+        };
+        assert!(allowed(report(StationReport::Printing), Printing));
+        assert!(allowed(report(StationReport::Done), Done));
+        assert!(allowed(report(StationReport::Failed), Failed));
+        assert!(!allowed(report(StationReport::Done), Failed));
+        assert!(!allowed(report(StationReport::Failed), Done));
+        assert!(!allowed(report(StationReport::Printing), Done));
+        for r in [
+            StationReport::Printing,
+            StationReport::Done,
+            StationReport::Failed,
+        ] {
+            for from in [Pending, PendingApproval, Canceled] {
+                assert!(!allowed(report(r), from), "{r:?} from {from:?}");
+            }
+        }
     }
 
     #[test]

@@ -113,4 +113,21 @@ for n in node1 node2; do
   [ "$(image_of "$n")" = "$tag:v1" ] || fail "$n not rolled back to v1"
   [ "$(ver "$n" a)" = v1 ] || fail "$n plugins not rolled back"
 done
+
+# A node whose env file install.sh wrote (the image single-quoted) is seen as
+# already on that image, not restarted.
+for n in node1 node2; do echo "BROCCOLI_SERVER_IMAGE='$tag:v1'" > "$work/$n/.env.server"; done
+out="$(HOTFIX_ADMIN_TOKEN=t "$script" -c "$work/hotfix.env" "$tag:v1" 2>&1)" || fail "roll to the image the nodes run: $out"
+for n in node1 node2; do
+  grep -q "\[$n\] already on this image" <<<"$out" || fail "$n's quoted image was not recognised"
+done
+
+# What this machine lacks is said before any node is touched.
+sed 's/^HOTFIX_DELIVERY=.*/HOTFIX_DELIVERY=scp/' "$work/hotfix.env" > "$work/bad.env"
+out="$("$script" -c "$work/bad.env" "$tag:v2" 2>&1)" && fail "an unknown delivery was accepted"
+grep -q 'HOTFIX_DELIVERY must be pull or copy' <<<"$out" || fail "an unknown delivery is not named: $out"
+out="$("$script" -c "$work/hotfix.env" "$tag:missing" 2>&1)" && fail "copy rolled an image this machine lacks"
+grep -q 'which does not have it' <<<"$out" || fail "a missing image to copy is not named: $out"
+out="$("$script" -c "$work/none.env" "$tag:v2" 2>&1)" && fail "a missing deployment file was accepted"
+grep -q 'examples/hotfix.env.example' <<<"$out" || fail "a missing deployment file does not point at the example: $out"
 echo "PASS"

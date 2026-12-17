@@ -1,8 +1,8 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button, Input, Label, useShowMore } from '@broccoli/web-sdk/ui';
 import { cn } from '@broccoli/web-sdk/utils';
-import { X } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useState } from 'react';
+import { ChevronRight, X } from 'lucide-react';
+import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router';
 
 import type { BoardFeed, BoardRow, Shot } from '../feed/types.ts';
@@ -57,13 +57,8 @@ interface Props {
   onSavePresets: (next: Presets) => void;
   /** Team feeds play: a relay is set. */
   hasFeeds?: boolean;
-  /** The contest's slates, once read. */
-  slates?: SlateSummary[] | null;
-  /** Where the slate editor opens. */
-  slatesHref?: string;
-  /** What the slate cards draw with: the screen's slates and live data. */
-  slateSource?: SlateSource;
-  slateData?: SlateData | null;
+  /** Opens the slate cards, which live beside the composer. */
+  onOpenSlates?: () => void;
 }
 
 /**
@@ -78,10 +73,7 @@ export function Composer({
   presets,
   onSavePresets,
   hasFeeds = false,
-  slates = null,
-  slatesHref,
-  slateSource,
-  slateData = null,
+  onOpenSlates,
 }: Props) {
   const { t } = useTranslation();
   const scene = draft.scene as Scene;
@@ -105,12 +97,33 @@ export function Composer({
   return (
     <div className="flex flex-col gap-2">
       <div
-        className="grid grid-cols-4 gap-1 xl:grid-cols-8"
+        className="grid grid-cols-3 gap-1"
         role="radiogroup"
         aria-label={t('studio.console.scene')}
       >
         {scenes.map((name, index) =>
-          name === 'slate' ? null : (
+          name === 'slate' ? (
+            // Not a scene of its own: it opens the cards, each a slate.
+            <button
+              key={name}
+              type="button"
+              aria-pressed={scene === 'slate'}
+              data-testid="open-slates"
+              onClick={onOpenSlates}
+              className={
+                'flex items-center justify-between gap-2 rounded-md border px-2 py-1 text-left text-sm transition-colors ' +
+                (scene === 'slate'
+                  ? 'border-emerald-600 bg-emerald-600/10'
+                  : 'hover:bg-accent')
+              }
+            >
+              <span className="truncate">{t('studio.slates.title')}</span>
+              <ChevronRight
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden
+              />
+            </button>
+          ) : (
             <button
               key={name}
               type="button"
@@ -146,27 +159,7 @@ export function Composer({
         )}
       </div>
 
-      {scenes.includes('slate') ? (
-        <SlateCards
-          chosen={
-            scene === 'slate' && typeof params.slate === 'number'
-              ? params.slate
-              : null
-          }
-          onChoose={(slate) => onChange({ scene: 'slate', params: { slate } })}
-          slates={slates}
-          href={slatesHref}
-          source={slateSource}
-          data={slateData}
-        />
-      ) : null}
-
-      <div
-        className={cn(
-          'grid items-start gap-x-6 gap-y-2',
-          !alone && 'lg:grid-cols-2',
-        )}
-      >
+      <div className="flex flex-col gap-2">
         <div className={cn('min-w-0', alone && 'hidden')}>
           {scene === 'board' ? (
             <BoardFields params={params} set={set} board={board} />
@@ -256,7 +249,6 @@ export function Composer({
             board={board}
             presets={presets}
             onSave={onSavePresets}
-            wide={alone}
           />
         ) : null}
       </div>
@@ -561,28 +553,16 @@ function SplitView({
   );
 }
 
-/** A labelled row of the composer, its controls on one line under the label. */
-/** The card columns of the slate grid: 8 from Tailwind's `xl`, else 4. */
-function useSlateColumns(): number {
-  const query = '(min-width: 1280px)';
-  const [wide, setWide] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia(query).matches,
-  );
-  useEffect(() => {
-    const list = window.matchMedia(query);
-    const change = () => setWide(list.matches);
-    list.addEventListener('change', change);
-    return () => list.removeEventListener('change', change);
-  }, []);
-  return wide ? 8 : 4;
-}
+/** How many slate cards sit across, and how many rows show at first. */
+const SLATE_COLUMNS = 2;
+const SLATE_ROWS = 4;
 
 /**
  * Every slate as a card that draws it: one press readies it in preview.
- * Two rows show, the slate in preview always among them; the rest open
+ * A few rows show, the slate in preview always among them; the rest open
  * behind a card that counts them. The last card opens the editor.
  */
-function SlateCards({
+export function SlateCards({
   chosen,
   onChoose,
   slates,
@@ -598,9 +578,11 @@ function SlateCards({
   data: SlateData | null;
 }) {
   const { t } = useTranslation();
-  const columns = useSlateColumns();
-  // Two rows, less the editor's card and the one that opens the rest.
-  const more = useShowMore(slates ?? [], columns * 2 - (href ? 2 : 1));
+  // Less the editor's card and the one that opens the rest.
+  const more = useShowMore(
+    slates ?? [],
+    SLATE_COLUMNS * SLATE_ROWS - (href ? 2 : 1),
+  );
   if (!slates) return null;
   let shown = more.shown;
   const picked = slates.find((slate) => slate.id === chosen);
@@ -609,7 +591,7 @@ function SlateCards({
   }
   return (
     <div
-      className="grid grid-cols-4 gap-1 xl:grid-cols-8"
+      className="grid grid-cols-2 gap-1"
       role="radiogroup"
       aria-label={t('studio.console.slate.label')}
       data-testid="slate-cards"
@@ -679,6 +661,7 @@ function SlateCards({
   );
 }
 
+/** A labelled row of the composer, its controls on one line under the label. */
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -832,15 +815,12 @@ function NoticeField({
   board,
   presets,
   onSave,
-  wide,
 }: {
   params: Record<string, unknown>;
   set: Set;
   board: BoardFeed | null;
   presets: Presets | null;
   onSave: (next: Presets) => void;
-  /** No fields beside it: the whole row is the notice's. */
-  wide: boolean;
 }) {
   const { t } = useTranslation();
   const problem = typeof params.problem === 'string' ? params.problem : null;
@@ -858,7 +838,7 @@ function NoticeField({
   const id = useId();
   const typed = typeof params.notice === 'string' ? params.notice.trim() : '';
   const field = (
-    <div className={cn('flex gap-1.5', wide ? 'w-full max-w-xl' : 'min-w-0')}>
+    <div className="flex min-w-0 gap-1.5">
       <Input
         id={id}
         className="min-w-0 flex-1"
@@ -887,7 +867,7 @@ function NoticeField({
           type="button"
           variant="secondary"
           size="sm"
-          className="h-9 text-sm font-normal"
+          className="h-7 px-2 text-sm font-normal"
           onClick={() => set({ notice: text })}
         >
           {text}
@@ -914,25 +894,17 @@ function NoticeField({
       {t('studio.console.field.notice')}
     </Label>
   );
-  // Alone in the composer, the notice and its picks share one line.
-  if (wide) {
-    return (
-      <div className="flex min-w-0 flex-col gap-1">
-        {label}
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {field}
-          {picks}
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 flex-col gap-1">
         {label}
         {field}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{picks}</div>
+      {/* One line that scrolls sideways, so the saved lines never push the
+          tabs below them down. */}
+      <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto [&>*]:shrink-0">
+        {picks}
+      </div>
     </div>
   );
 }
@@ -950,10 +922,10 @@ function Chip({
   onRemove: () => void;
 }) {
   return (
-    <span className="inline-flex h-9 max-w-64 items-center rounded-md bg-secondary text-sm">
+    <span className="inline-flex h-7 max-w-64 items-center rounded-md bg-secondary text-sm">
       <button
         type="button"
-        className="min-w-0 truncate py-1 pl-2.5 pr-1 text-left"
+        className="min-w-0 truncate py-0.5 pl-2 pr-1 text-left"
         title={label}
         onClick={onPick}
       >

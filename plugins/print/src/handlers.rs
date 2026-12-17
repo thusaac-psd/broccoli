@@ -152,6 +152,12 @@ fn move_job(
     contest_filter: Option<i32>,
 ) -> Result<PluginHttpResponse, ApiError> {
     if jobs::apply(host, id, &change, contest_filter)? {
+        // A print that failed or that staff withdrew does not use up one of
+        // the contestant's: the limit is there for runaway printing, not to
+        // charge a team for a jammed printer.
+        if matches!(change.edge().1, JobStatus::Failed | JobStatus::Canceled) {
+            jobs::refund_job_quota(host, id)?;
+        }
         announce_job(host, id, contest_filter);
         return ok(serde_json::json!({ "ok": true }));
     }
@@ -269,6 +275,7 @@ pub fn handle_print_submission(
             source: f.content.clone(),
             pages_est: *pages,
             status,
+            quota_counted: counts_quota(req, &cfg),
         })
         .collect();
     queue_jobs(host, req, &cfg, contest_id, sub.user_id, &new_jobs)?;
@@ -385,10 +392,17 @@ pub fn handle_print_arbitrary(
             source: body.source,
             pages_est: pages,
             status,
+            quota_counted: counts_quota(req, &cfg),
         }],
     )?;
 
     created(serde_json::json!({ "ok": true, "jobs": 1, "pages": pages, "status": status.as_str() }))
+}
+
+/// Whether a print by the caller takes one of their prints: staff prints and
+/// contests without a limit take none.
+fn counts_quota(req: &PluginHttpRequest, cfg: &config::PrintConfig) -> bool {
+    cfg.max_jobs_per_user > 0 && !req.is_staff()
 }
 
 /// Queue `new_jobs`, all or none, for `user_id` in `contest_id`, taking them
@@ -401,7 +415,7 @@ fn queue_jobs(
     user_id: i32,
     new_jobs: &[NewJob],
 ) -> Result<(), ApiError> {
-    let counted = cfg.max_jobs_per_user > 0 && !req.is_staff();
+    let counted = counts_quota(req, cfg);
     let count = new_jobs.len() as i32;
     if counted && !jobs::claim_quota(host, contest_id, user_id, count, cfg.max_jobs_per_user)? {
         return Err(PluginHttpResponse::refuse(
@@ -580,8 +594,29 @@ pub fn handle_station_jobs(
         .get("limit")
         .and_then(|s| s.parse::<i64>().ok())
         .unwrap_or(20);
-    let jobs = jobs::list_station_jobs(host, &auth.name, auth.contest_filter, limit)?;
+    let mut jobs = jobs::list_station_jobs(host, &auth.name, auth.contest_filter, limit)?;
+    fill_banners(host, &mut jobs)?;
     ok(serde_json::json!({ "data": jobs }))
+}
+
+/// Give each job its contest's banner (Printing > Header banner text), read
+/// once per contest in the listing.
+fn fill_banners(host: &Host, jobs: &mut [models::StationJob]) -> Result<(), SdkError> {
+    let mut banners: std::collections::HashMap<i32, Option<String>> = Default::default();
+    for job in jobs {
+        let Some(contest_id) = job.contest_id else {
+            continue;
+        };
+        let banner = match banners.entry(contest_id) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let banner = config::load_contest_config(host, contest_id)?.banner;
+                e.insert(Some(banner.trim().to_string()).filter(|b| !b.is_empty()))
+            }
+        };
+        job.banner = banner.clone();
+    }
+    Ok(())
 }
 
 pub fn handle_station_claim(
@@ -901,6 +936,44 @@ mod tests {
         req.params.insert("id".into(), id.to_string());
         req.body = Some(body);
         (host, req)
+    }
+
+    /// The contest's Printing > Header banner reaches the station with each
+    /// of its jobs, so the printout carries it. It used to be saved and
+    /// never read.
+    #[test]
+    fn each_job_carries_its_contests_banner_to_the_station() {
+        let (host, mut req) = station_request(0, json!({}));
+        req.body = None;
+        host.config.seed(
+            "contest",
+            "5",
+            config::NAMESPACE,
+            json!({ "banner": " Regionals 2026 " }),
+        );
+        host.db.queue_query_result(json!([
+            { "id": 1, "contest_id": 5, "username": "a", "language": "cpp",
+              "filename": "a.cpp", "source": "x" },
+            { "id": 2, "contest_id": 6, "username": "b", "language": "cpp",
+              "filename": "b.cpp", "source": "y" },
+            { "id": 3, "contest_id": 5, "username": "c", "language": "cpp",
+              "filename": "c.cpp", "source": "z" },
+        ]));
+        let body = handle_station_jobs(&host, &req).unwrap().body.unwrap();
+        let banners: Vec<_> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| j["banner"].clone())
+            .collect();
+        assert_eq!(
+            banners,
+            [
+                json!("Regionals 2026"),
+                json!(null),
+                json!("Regionals 2026")
+            ]
+        );
     }
 
     #[test]

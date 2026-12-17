@@ -354,9 +354,8 @@ function ColorPicker({
           {PALETTE.map((c) => {
             const selected = problem.color?.toLowerCase() === c.hex;
             return (
-              <WithTooltip content={t(c.key)}>
+              <WithTooltip key={c.hex} content={t(c.key)}>
                 <button
-                  key={c.hex}
                   type="button"
                   title={t(c.key)}
                   aria-label={t(c.key)}

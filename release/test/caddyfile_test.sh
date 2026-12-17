@@ -23,7 +23,7 @@ for cf in "${files[@]}"; do
   done
 done
 
-for cf in "${files[@]}" "$rel/examples/Caddyfile"; do
+for cf in "${files[@]}"; do
   name="$(basename "$cf")"
   for path in /metrics /swagger-ui /scalar /api-docs; do
     grep -Eq "^[[:space:]]*@internal path.*[[:space:]]$path([[:space:]]|\$)" "$cf" \
@@ -46,15 +46,18 @@ trap 'rm -rf "$T"' EXIT
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
   -subj /CN=contest.lan -keyout "$T/server.key" -out "$T/server.crt" >/dev/null 2>&1
 chmod 0644 "$T/server.key"
-# validate CADDYFILE ALIASES: caddy validate with the gateway's container env.
+# validate CADDYFILE ALIASES [SITE]: caddy validate with the gateway's
+# container env; SITE is the gateway role's site address (:80 or a domain).
 validate() {
-  docker run --rm -v "$1:/etc/caddy/Caddyfile:ro" -v "$T:/tls:ro" \
+  docker run --rm -v "$1:/etc/caddy/Caddyfile:ro" -v "$T:/tls:ro" -e BROCCOLI_GATEWAY_SITE="${3:-:80}" \
     -e BROCCOLI_UPSTREAMS='10.0.0.21:3000 10.0.0.22:3000' -e LAN_HOST=contest.lan \
     -e LAN_HOST_ALIASES="$2" -e TLS_CERT=/tls/server.crt -e TLS_KEY=/tls/server.key \
     "$image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >"$T/validate.log" 2>&1 \
     || { cat "$T/validate.log"; fail "$(basename "$1") does not validate (aliases '$2')"; }
 }
 for cf in "${files[@]}"; do validate "$cf" ""; done
+# The gateway role with a domain serves HTTPS for it.
+validate "$rel/examples/Caddyfile.gateway" "" judge.example.com
 # A gateway reached by several names and addresses serves all of them.
 validate "$rel/airgap/caddy/Caddyfile.airgap" "10.0.0.5 gw.contest.lan"
 docker run --rm -v "$rel/airgap/caddy/Caddyfile.airgap:/etc/caddy/Caddyfile:ro" \
@@ -70,7 +73,7 @@ assert srv["routes"][0]["match"][0]["host"] == ["contest.lan", "10.0.0.5"], srv[
 # whose upstream is down) by round robin. The cookie carries no secret, so a
 # browser keeps its upstream across gateway restarts and gateways.
 for cf in "${files[@]}"; do
-  docker run --rm -v "$cf:/etc/caddy/Caddyfile:ro" -v "$T:/tls:ro" \
+  docker run --rm -v "$cf:/etc/caddy/Caddyfile:ro" -v "$T:/tls:ro" -e BROCCOLI_GATEWAY_SITE=:80 \
     -e BROCCOLI_UPSTREAMS='10.0.0.21:3000 10.0.0.22:3000' -e LAN_HOST=contest.lan \
     -e LAN_HOST_ALIASES= -e TLS_CERT=/tls/server.crt -e TLS_KEY=/tls/server.key \
     "$image" caddy adapt --config /etc/caddy/Caddyfile --adapter caddyfile 2>/dev/null \
