@@ -604,6 +604,11 @@
   background: var(--bc-brand);
   font-weight: var(--bc-weight-strong);
 }
+.bc-screen .namebar .rank:empty {
+  min-width: 0;
+  padding: 0;
+  background: none;
+}
 .bc-screen .namebar .who {
   min-width: 0;
   overflow: hidden;
@@ -651,6 +656,10 @@
   background: var(--bc-brand);
   font-size: var(--bc-size-l);
   font-weight: var(--bc-weight-strong);
+}
+/* A team with no place yet has no rank to show: no box either. */
+.bc-screen .split .plate .rank:empty {
+  background: none;
 }
 .bc-screen .split .plate .logo {
   grid-area: logo;

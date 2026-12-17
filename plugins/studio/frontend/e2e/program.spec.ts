@@ -1273,7 +1273,7 @@ test.describe('program overlay', () => {
     );
   });
 
-  for (const scene of ['board', 'team'] as const) {
+  for (const scene of ['board', 'team', 'split'] as const) {
     test(`before the start the ${scene} names the teams alone`, async ({
       page,
     }) => {
@@ -1292,7 +1292,11 @@ test.describe('program overlay', () => {
           () =>
             scene === 'board'
               ? show('board')
-              : show('team', { team: team.user_id }),
+              : scene === 'split'
+                ? show('split', {
+                    teams: level.rows.slice(0, 4).map((r) => r.user_id),
+                  })
+                : show('team', { team: team.user_id }),
         ],
         ['GET', at(`${FEED}/board`), () => level],
       ]);
@@ -1304,6 +1308,12 @@ test.describe('program overlay', () => {
             screen.locator(`.board .row ${cell}`).first(),
           ).toHaveText('');
         }
+      } else if (scene === 'split') {
+        await expect(screen.locator('.split .plate')).toHaveCount(4);
+        // No place yet: the plate's rank is empty and draws no box.
+        const rank = screen.locator('.split .plate .rank').first();
+        await expect(rank).toHaveText('');
+        await expect(rank).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
       } else {
         await expect(screen.locator('.tc .name')).toHaveText(team.display_name);
         await expect(screen.locator('.tc .rank')).toHaveCount(0);
