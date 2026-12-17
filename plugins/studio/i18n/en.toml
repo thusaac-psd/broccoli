@@ -264,6 +264,8 @@
 'studio.slate.stats.hours' = '{hours} h'
 'studio.slate.stats.hoursMinutes' = '{hours} h {minutes} min'
 'studio.slate.stats.minutes' = '{minutes} min'
+'studio.slate.stats.unit.hours' = 'h'
+'studio.slate.stats.unit.minutes' = 'min'
 'studio.slate.pattern.bars' = 'Colour bars, 75%'
 'studio.slate.pattern.actionSafe' = 'Action safe 93%'
 'studio.slate.pattern.titleSafe' = 'Title safe 90%'

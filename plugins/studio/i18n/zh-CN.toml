@@ -264,6 +264,8 @@
 'studio.slate.stats.hours' = '{hours} 小时'
 'studio.slate.stats.hoursMinutes' = '{hours} 小时 {minutes} 分'
 'studio.slate.stats.minutes' = '{minutes} 分钟'
+'studio.slate.stats.unit.hours' = '小时'
+'studio.slate.stats.unit.minutes' = '分钟'
 'studio.slate.pattern.bars' = '75% 彩条'
 'studio.slate.pattern.actionSafe' = '动作安全区 93%'
 'studio.slate.pattern.titleSafe' = '字幕安全区 90%'
