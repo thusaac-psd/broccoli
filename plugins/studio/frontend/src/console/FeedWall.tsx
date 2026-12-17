@@ -29,6 +29,7 @@ import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import {
   liveTiles,
   nextCap,
+  playOrder,
   schools,
   seatLabel,
   type TileWhy,
@@ -248,22 +249,8 @@ export const FeedWall = memo(function FeedWall({
   }, []);
 
   const hidden = useSyncExternalStore(onVisibility, hiddenNow);
-  // A tile whose team sends nothing would only hold a slot it cannot use:
-  // the slots go to the tiles that can play.
   const order = useMemo(
-    () =>
-      shown
-        .filter(
-          (row) =>
-            tileWhy({
-              relay: true,
-              thumbs,
-              team: relayTeams.get(row.user_id),
-              view,
-              live: true,
-            }) === null,
-        )
-        .map((row) => row.user_id),
+    () => playOrder(shown, { thumbs, teams: relayTeams, view }),
     [relayTeams, shown, thumbs, view],
   );
   const live = useMemo(

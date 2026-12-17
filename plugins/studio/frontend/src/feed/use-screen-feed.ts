@@ -148,10 +148,15 @@ export function useScreenFeed(
   {
     withPictures = true,
     withCrib = false,
+    staffShow = false,
     onVenue,
   }: {
     withPictures?: boolean;
     withCrib?: boolean;
+    /** Reads the show as the signed-in staff member instead of with the
+        key: the desk's own part of it (who drives auto-cut, who moved last)
+        is served to staff alone. */
+    staffShow?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
         listens on the same stream to learn what to show. */
     onVenue?: () => void;
@@ -341,7 +346,9 @@ export function useScreenFeed(
         if (!url) return;
         const startedAt = performance.now();
         try {
-          const response = await keyedFetch(url);
+          const response = await (name === 'show' && staffShow
+            ? apiFetch(url, { cache: 'no-store' })
+            : keyedFetch(url));
           if (!response.ok) throw new ReadFailed(response.status);
           const data: unknown = await response.json();
           update(name, (source) => ({
@@ -432,7 +439,16 @@ export function useScreenFeed(
       stops.forEach((stop) => stop());
       Object.values(readers).forEach((reader) => reader.stop());
     };
-  }, [base, contestId, contestType, keyedFetch, withCrib, withVenue]);
+  }, [
+    apiFetch,
+    base,
+    contestId,
+    contestType,
+    keyedFetch,
+    staffShow,
+    withCrib,
+    withVenue,
+  ]);
 
   const read = useCallback(
     async (team: number): Promise<RunFeed> => {

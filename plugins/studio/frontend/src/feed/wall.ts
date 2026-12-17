@@ -132,6 +132,36 @@ export function wallTeams(
 }
 
 /**
+ * The teams of `rows`, in wall order, whose tiles can play: a tile whose
+ * team sends nothing would only hold a play slot it cannot use.
+ */
+export function playOrder(
+  rows: readonly BoardRow[],
+  {
+    thumbs,
+    teams,
+    view,
+  }: {
+    thumbs: boolean;
+    teams: ReadonlyMap<number, RelayTeam>;
+    view: WallView;
+  },
+): number[] {
+  return rows
+    .filter(
+      (row) =>
+        tileWhy({
+          relay: true,
+          thumbs,
+          team: teams.get(row.user_id),
+          view,
+          live: true,
+        }) === null,
+    )
+    .map((row) => row.user_id);
+}
+
+/**
  * The tiles that play: of the tiles that can, in wall order (`order`),
  * those on screen, up to `cap`. A hidden page plays none.
  */
