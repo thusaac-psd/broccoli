@@ -9,7 +9,7 @@ import type {
   PagedResponse,
   PrintJob,
   PrintSettings,
-  PrintStation,
+  StationsResponse,
   SubmitResult,
 } from '../types';
 
@@ -49,8 +49,10 @@ export function usePrintApi() {
         api.post(`${ROUTES}/admin/jobs/${id}/reprint`),
       cancelJob: (id: number) => api.post(`${ROUTES}/admin/jobs/${id}/cancel`),
 
-      listStations: () =>
-        api.get<ListResponse<PrintStation>>(`${ROUTES}/admin/stations`),
+      listStations: (contestId: number) =>
+        api.get<StationsResponse>(
+          `${ROUTES}/admin/stations?contest_id=${contestId}`,
+        ),
 
       getJob: (id: number) =>
         api.get<{

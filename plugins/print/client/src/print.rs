@@ -24,18 +24,35 @@ fn sink_dir(printer: &PrinterCfg) -> Option<String> {
     None
 }
 
-pub fn print_pdf(printer: &PrinterCfg, pdf_path: &Path) -> Result<()> {
+/// Sends `pdf_path` to `printer`. Answers the job's id in the system's
+/// queue when the system names one (CUPS), so the station can tell when it
+/// has printed; otherwise the job counts as printed once it is sent.
+pub fn print_pdf(printer: &PrinterCfg, pdf_path: &Path) -> Result<Option<String>> {
     if let Some(dir) = sink_dir(printer) {
-        return write_to_folder(&dir, pdf_path);
+        return write_to_folder(&dir, pdf_path).map(|()| None);
     }
     if let Some(template) = printer
         .command
         .as_deref()
         .filter(|c| !c.starts_with(FOLDER_PREFIX))
     {
-        return run_template(template, printer, pdf_path);
+        return run_template(template, printer, pdf_path).map(|_| None);
     }
     default_print(printer, pdf_path)
+}
+
+/// Cancels job `os_job` in the system's queue (CUPS).
+pub fn cancel_os_job(os_job: &str) -> Result<()> {
+    run("cancel", &[os_job.to_string()]).map(drop)
+}
+
+/// The job id `lp` prints: `request id is HP-12 (1 file(s))`.
+pub fn parse_lp_request_id(stdout: &str) -> Option<String> {
+    stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("request id is "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(String::from)
 }
 
 fn write_to_folder(dir: &str, pdf_path: &Path) -> Result<()> {
@@ -67,30 +84,30 @@ fn run_template(template: &str, printer: &PrinterCfg, pdf_path: &Path) -> Result
                 .replace("{file}", &file)
         })
         .collect();
-    run(program, &args)
+    run(program, &args).map(drop)
 }
 
 /// CUPS prints silently to any installed printer, including USB and driverless
 /// queues, so macOS/Linux need nothing more.
 #[cfg(not(windows))]
-fn default_print(printer: &PrinterCfg, pdf_path: &Path) -> Result<()> {
+fn default_print(printer: &PrinterCfg, pdf_path: &Path) -> Result<Option<String>> {
     let mut args = Vec::new();
     if let Some(p) = printer.os_id.as_deref().filter(|s| !s.is_empty()) {
         args.push("-d".to_string());
         args.push(p.to_string());
     }
     args.push(pdf_path.to_string_lossy().to_string());
-    run("lp", &args)
+    run("lp", &args).map(|stdout| parse_lp_request_id(&stdout))
 }
 
 /// Windows has no built-in silent PDF print, so print through the bundled
 /// SumatraPDF. It prints and exits, so the exit status is a real result.
 #[cfg(windows)]
-fn default_print(printer: &PrinterCfg, pdf_path: &Path) -> Result<()> {
+fn default_print(printer: &PrinterCfg, pdf_path: &Path) -> Result<Option<String>> {
     let exe = windows_backend::ensure_sumatra()?;
     let target = printer.os_id.as_deref().filter(|s| !s.is_empty());
     let args = sumatra_args(target, &pdf_path.to_string_lossy());
-    run(&exe.to_string_lossy(), &args)
+    run(&exe.to_string_lossy(), &args).map(|_| None)
 }
 
 /// Build the SumatraPDF silent-print arguments. Pure, so it is tested on every
@@ -150,15 +167,21 @@ mod windows_backend {
     }
 }
 
-fn run(program: &str, args: &[String]) -> Result<()> {
-    let status = Command::new(program)
+/// Runs `program`, answering what it printed.
+fn run(program: &str, args: &[String]) -> Result<String> {
+    let output = Command::new(program)
         .args(args)
-        .status()
+        .output()
         .with_context(|| format!("running `{program}` (is it installed and on PATH?)"))?;
-    if !status.success() {
-        bail!("`{program}` exited with {status}");
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "`{program}` exited with {}: {}",
+            output.status,
+            stderr.trim()
+        );
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 pub fn enumerate_printers() -> Vec<String> {
@@ -235,6 +258,15 @@ mod tests {
             Some("/var/spool")
         );
         assert_eq!(sink_dir(&printer(Some("lp -d X {file}"), None)), None);
+    }
+
+    #[test]
+    fn reads_the_job_id_lp_prints() {
+        assert_eq!(
+            parse_lp_request_id("request id is HP_LaserJet-12 (1 file(s))\n").as_deref(),
+            Some("HP_LaserJet-12")
+        );
+        assert_eq!(parse_lp_request_id(""), None);
     }
 
     #[test]

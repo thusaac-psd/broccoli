@@ -1,15 +1,18 @@
 //! The poll, claim, render, print, report loop across every server and printer.
-//! The server's atomic claim serializes concurrent stations.
+//! The server's atomic claim serializes concurrent stations, and each printer's
+//! pacing (`pacing`) decides when it takes the next job.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
 use crate::api::{ClaimOutcome, Job, ServerClient};
 use crate::config::{Config, PrinterCfg};
+use crate::health::{self, PrinterHealth};
+use crate::pacing::{Pacer, Rotation, Waiting};
 use crate::render::{self, DocMeta, RenderConfig};
 
 /// Whether `printer` may take `job`: the server pins a job to a printer by the
@@ -97,7 +100,16 @@ fn temp_pdf_path(job: &Job) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("broccoli-print-{}-{}.pdf", job.id, safe))
 }
 
-fn process_job(client: &ServerClient, cfg: &Config, printer: &PrinterCfg, job: &Job) {
+/// What became of a job the station took.
+enum Sent {
+    /// In the printer's system queue as `os_job`, reported `printing`; it is
+    /// done once it leaves the queue.
+    Queued { os_job: String, pages: u32 },
+    /// Reported finished (done or failed), or no longer the station's.
+    Finished,
+}
+
+fn process_job(client: &ServerClient, cfg: &Config, printer: &PrinterCfg, job: &Job) -> Sent {
     println!(
         "  ▶ job #{} ({}, {}) → printer '{}'",
         job.id, job.username, job.filename, printer.name
@@ -107,7 +119,7 @@ fn process_job(client: &ServerClient, cfg: &Config, printer: &PrinterCfg, job: &
     // would print it twice or print a canceled job.
     if let Err(e) = client.report(job.id, "printing", None, None) {
         eprintln!("    ✗ not printing #{}: {e}", job.id);
-        return;
+        return Sent::Finished;
     }
 
     let rendered = match render_job(cfg, job) {
@@ -121,7 +133,7 @@ fn process_job(client: &ServerClient, cfg: &Config, printer: &PrinterCfg, job: &
                 None,
                 Some(&format!("render error: {e}")),
             );
-            return;
+            return Sent::Finished;
         }
     };
 
@@ -129,26 +141,28 @@ fn process_job(client: &ServerClient, cfg: &Config, printer: &PrinterCfg, job: &
     if let Err(e) = std::fs::write(&path, &rendered.bytes) {
         eprintln!("    ✗ could not write temp PDF: {e}");
         report(client, job.id, "failed", None, Some("temp file error"));
-        return;
+        return Sent::Finished;
     }
 
-    match crate::print::print_pdf(printer, &path) {
-        Ok(()) => {
-            println!("    ✓ printed ({} page(s))", rendered.pages);
-            report(client, job.id, "done", Some(rendered.pages as u32), None);
+    let pages = rendered.pages as u32;
+    let sent = match crate::print::print_pdf(printer, &path) {
+        Ok(Some(os_job)) => {
+            println!("    → queued as {os_job} ({pages} page(s))");
+            Sent::Queued { os_job, pages }
+        }
+        Ok(None) => {
+            println!("    ✓ printed ({pages} page(s))");
+            report(client, job.id, "done", Some(pages), None);
+            Sent::Finished
         }
         Err(e) => {
             eprintln!("    ✗ print failed: {e}");
-            report(
-                client,
-                job.id,
-                "failed",
-                Some(rendered.pages as u32),
-                Some(&e.to_string()),
-            );
+            report(client, job.id, "failed", Some(pages), Some(&e.to_string()));
+            Sent::Finished
         }
-    }
+    };
     let _ = std::fs::remove_file(&path);
+    sent
 }
 
 /// Report a finished job, logging a refusal: the server keeps the job's
@@ -159,65 +173,147 @@ fn report(client: &ServerClient, id: i64, status: &str, pages: Option<u32>, erro
     }
 }
 
-fn tick_server(client: &ServerClient, cfg: &Config, printer_names: &[String]) {
-    if let Err(e) = client.heartbeat(printer_names, 0).map(drop) {
-        eprintln!("  ! heartbeat to {} failed: {e}", client.label);
-    }
+/// Reads every printer, settles what its reading says (jobs printed, jobs to
+/// hand back), and answers each printer's health for the heartbeat.
+fn observe_printers(
+    clients: &[ServerClient],
+    cfg: &Config,
+    pacers: &mut [Pacer],
+    now: Instant,
+) -> Vec<PrinterHealth> {
+    cfg.printers
+        .iter()
+        .zip(pacers.iter_mut())
+        .map(|(printer, pacer)| {
+            let was_out = matches!(pacer.rotation, Rotation::Out { .. });
+            let actions = pacer.observe(&health::probe(printer), now);
+            for w in actions.printed {
+                println!("  ✓ job #{} printed on '{}'", w.job_id, printer.name);
+                report(&clients[w.server], w.job_id, "done", Some(w.pages), None);
+            }
+            match &pacer.rotation {
+                Rotation::Out { reason, .. } if !was_out => {
+                    eprintln!("  ! printer '{}' out of rotation: {reason}", printer.name);
+                }
+                Rotation::Cooling { .. } if was_out => {
+                    println!(
+                        "  ✓ printer '{}' ready again; resting {}s before new work",
+                        printer.name, cfg.cooldown_secs
+                    );
+                }
+                _ => {}
+            }
+            for (w, reason) in actions.returned {
+                let client = &clients[w.server];
+                match crate::print::cancel_os_job(&w.os_job) {
+                    Ok(()) => {
+                        println!(
+                            "  ↩ job #{} handed back from '{}' for another printer",
+                            w.job_id, printer.name
+                        );
+                        let why = format!("printer '{}' in trouble: {reason}", printer.name);
+                        report(client, w.job_id, "returned", None, Some(&why));
+                    }
+                    // Still in the printer's queue: it may yet print, so a
+                    // second copy is staff's call.
+                    Err(e) => {
+                        eprintln!(
+                            "  ✗ could not take job #{} off '{}': {e}",
+                            w.job_id, printer.name
+                        );
+                        let why = format!(
+                            "printer '{}' in trouble ({reason}) and the job could not be \
+                             taken off its queue: check the printer before reprinting",
+                            printer.name
+                        );
+                        report(client, w.job_id, "failed", Some(w.pages), Some(&why));
+                    }
+                }
+            }
+            PrinterHealth {
+                name: printer.name.clone(),
+                state: pacer.state,
+                reason: pacer.reason.clone(),
+                os_queue: pacer.os_queue,
+            }
+        })
+        .collect()
+}
 
-    let limit = (cfg.printers.len() * 3).max(4);
-    let jobs = match client.fetch_jobs(limit) {
-        Ok(j) => j,
-        Err(e) => {
-            eprintln!("  ! fetch from {} failed: {e}", client.label);
-            return;
+fn tick(clients: &[ServerClient], cfg: &Config, pacers: &mut [Pacer], now: Instant) {
+    let health = observe_printers(clients, cfg, pacers, now);
+    // Each printer takes at most one new job a tick, from the first server
+    // that has one for it; the least busy printer picks first.
+    let mut free: Vec<usize> = (0..cfg.printers.len())
+        .filter(|&i| pacers[i].takes_work())
+        .collect();
+    free.sort_by_key(|&i| pacers[i].load());
+
+    for (server, client) in clients.iter().enumerate() {
+        if let Err(e) = client.heartbeat(&health, 0).map(drop) {
+            eprintln!("  ! heartbeat to {} failed: {e}", client.label);
         }
-    };
-    if jobs.is_empty() {
-        return;
-    }
-
-    // Claim one job per printer first, since claims are just quick HTTP calls.
-    let mut claims: Vec<(PrinterCfg, Job)> = Vec::new();
-    let mut handled: HashSet<i64> = HashSet::new();
-    for printer in &cfg.printers {
-        for job in &jobs {
-            if handled.contains(&job.id) || !printer_matches(printer, job) {
+        if free.is_empty() {
+            continue;
+        }
+        let limit = (cfg.printers.len() * 3).max(4);
+        let jobs = match client.fetch_jobs(limit) {
+            Ok(j) => j,
+            Err(e) => {
+                eprintln!("  ! fetch from {} failed: {e}", client.label);
                 continue;
             }
-            match client.claim(job.id, &printer.name) {
-                Ok(ClaimOutcome::Claimed) => {
-                    handled.insert(job.id);
-                    claims.push((printer.clone(), job.clone()));
-                    break; // one job per printer per tick
+        };
+        let mut claims: Vec<(usize, Job)> = Vec::new();
+        let mut handled: HashSet<i64> = HashSet::new();
+        free.retain(|&i| {
+            let printer = &cfg.printers[i];
+            for job in &jobs {
+                if handled.contains(&job.id) || !printer_matches(printer, job) {
+                    continue;
                 }
-                Ok(ClaimOutcome::Taken) => {
-                    handled.insert(job.id);
-                }
-                Err(e) => {
-                    eprintln!("  ! claim #{} failed: {e}", job.id);
+                match client.claim(job.id, &printer.name) {
+                    Ok(ClaimOutcome::Claimed) => {
+                        handled.insert(job.id);
+                        claims.push((i, job.clone()));
+                        return false;
+                    }
+                    Ok(ClaimOutcome::Taken) => {
+                        handled.insert(job.id);
+                    }
+                    Err(e) => eprintln!("  ! claim #{} failed: {e}", job.id),
                 }
             }
-        }
-    }
+            true
+        });
 
-    // Render and print every claimed job in parallel, one thread per printer.
-    if claims.is_empty() {
-        return;
-    }
-    let cfg = Arc::new(cfg.clone());
-    let client = Arc::new(client.clone());
-    let handles: Vec<std::thread::JoinHandle<()>> = claims
-        .into_iter()
-        .map(|(printer, job)| {
-            let cfg = Arc::clone(&cfg);
-            let client = Arc::clone(&client);
-            std::thread::spawn(move || {
-                process_job(&client, &cfg, &printer, &job);
+        // Render and send every claimed job in parallel, one thread per
+        // printer.
+        let handles: Vec<_> = claims
+            .into_iter()
+            .map(|(i, job)| {
+                let cfg = cfg.clone();
+                let client = client.clone();
+                let printer = cfg.printers[i].clone();
+                std::thread::spawn(move || (i, job.id, process_job(&client, &cfg, &printer, &job)))
             })
-        })
-        .collect();
-    for h in handles {
-        let _ = h.join();
+            .collect();
+        for handle in handles {
+            let Ok((i, job_id, sent)) = handle.join() else {
+                continue;
+            };
+            if let Sent::Queued { os_job, pages } = sent {
+                pacers[i].sent(
+                    Waiting {
+                        server,
+                        job_id,
+                        os_job,
+                        pages,
+                    },
+                    Instant::now(),
+                );
+            }
+        }
     }
 }
 
@@ -264,7 +360,12 @@ pub fn run(cfg: &Config, once: bool) -> Result<()> {
     }
 
     let clients: Vec<ServerClient> = cfg.servers.iter().map(ServerClient::new).collect();
-    let printer_names = cfg.printer_names();
+    let cooldown = Duration::from_secs(cfg.cooldown_secs);
+    let mut pacers: Vec<Pacer> = cfg
+        .printers
+        .iter()
+        .map(|_| Pacer::new(Instant::now(), cooldown))
+        .collect();
 
     println!(
         "print-client: serving {} printer(s) across {} server(s){}",
@@ -274,12 +375,7 @@ pub fn run(cfg: &Config, once: bool) -> Result<()> {
     );
 
     loop {
-        for client in &clients {
-            if !running.load(Ordering::Relaxed) {
-                break;
-            }
-            tick_server(client, cfg, &printer_names);
-        }
+        tick(&clients, cfg, &mut pacers, Instant::now());
         if once || !running.load(Ordering::Relaxed) {
             break;
         }

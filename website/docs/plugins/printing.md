@@ -229,9 +229,16 @@ updates on its own as jobs move. The search box also finds jobs by seat or room.
 - **View** the code that will be printed before releasing it (organizers with
   `contest:manage` only).
 
-A separate panel shows your print stations and whether each one is online, so you
-can spot a station that has dropped off before contestants start asking where
-their printout is.
+Above the jobs, **Printers** has a line for each printer: how many pages and
+jobs it has printed, what it holds now, and how many jobs are still waiting. A
+printer that reports an error, or holds a job that is not coming out, turns red
+and says since when and why. Its **Move jobs to another printer** button sends
+what it holds back to the queue, where the other printers take it. Select a
+printer's name to see only its jobs.
+
+The **Stations** tab lists your print stations, whether each is online, and the
+rooms it prints for. If the seat plan has a room no station prints for, both
+tabs say so.
 
 When the contest has a seat plan, every printed page carries the contestant's
 seat and room in large type at the top right, so a runner can sort a stack of

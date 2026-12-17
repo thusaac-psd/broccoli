@@ -37,7 +37,7 @@ import {
   useConfirmDialog,
   WithTooltip,
 } from '@broccoli/web-sdk/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   Ban,
@@ -52,11 +52,14 @@ import {
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 
+import { PrinterBoard } from './components/PrinterBoard';
 import { StationsPanel } from './components/StationsPanel';
 import { StatusPill } from './components/StatusPill';
 import { usePrintApi } from './hooks/usePrintApi';
+import { useStations } from './hooks/useStations';
 import { ALL_STATUSES, formatRelative } from './lib/format';
 import { JOBS_POLL } from './lib/live';
+import type { BoardPrinter } from './lib/printers';
 import type { PrintJob, StaffMove } from './types';
 
 const ANY = 'any';
@@ -100,21 +103,22 @@ export function PrintQueuePage() {
 
   // The station and printer names the filter dropdowns offer. The stations
   // tab polls the same query and says when its refreshes fail.
-  const { data: stationsResp, isSuccess: stationsLoaded } = useQuery({
-    queryKey: ['print', 'stations'],
-    queryFn: () => api.listStations(),
-  });
+  const { data: stationsResp, isSuccess: stationsLoaded } =
+    useStations(contestId);
   const stations = stationsLoaded ? stationsResp.data : [];
   const stationNames = stations.map((s) => s.name);
   const printerNames = [
     ...new Set(
-      stations.flatMap((s) => (Array.isArray(s.printers) ? s.printers : [])),
+      stations.flatMap((s) =>
+        (Array.isArray(s.printers) ? s.printers : []).map((p) => p.name),
+      ),
     ),
   ];
 
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ['print', 'jobs'] });
+    void queryClient.invalidateQueries({ queryKey: ['print', 'stations'] });
     setSelected(new Set());
   }, [queryClient]);
 
@@ -148,6 +152,44 @@ export function PrintQueuePage() {
         toast.error(errorMessage(error, t('print.action.failed'))),
       ),
     [act, errorMessage, t],
+  );
+
+  // Sends the jobs a stalled printer holds back to the queue, where the
+  // other printers take them.
+  const [requeueing, setRequeueing] = useState<string | null>(null);
+  const requeue = useCallback(
+    async (printer: BoardPrinter) => {
+      setRequeueing(`${printer.station}/${printer.name}`);
+      try {
+        const held = await Promise.all(
+          (['claimed', 'printing'] as const).map((status) =>
+            api.adminListJobs({
+              page: 1,
+              per_page: 200,
+              contest_id: String(contestId),
+              station: printer.station,
+              printer: printer.name,
+              status,
+            }),
+          ),
+        );
+        const ids = held
+          .flatMap((page) => page.data)
+          .filter((job) => job.actions?.includes('reprint'))
+          .map((job) => job.id);
+        if (ids.length === 0) {
+          toast.info(t('print.board.requeueNone', { printer: printer.name }));
+          return;
+        }
+        await act(ids.map((id) => () => api.reprintJob(id)));
+        toast.success(t('print.board.requeued', { count: ids.length }));
+      } catch (error: unknown) {
+        toast.error(errorMessage(error, t('print.action.failed')));
+      } finally {
+        setRequeueing(null);
+      }
+    },
+    [act, api, contestId, errorMessage, t],
   );
 
   const handleViewCode = useCallback(
@@ -367,15 +409,25 @@ export function PrintQueuePage() {
                     size="sm"
                     className="h-7 gap-1 text-muted-foreground hover:text-foreground"
                     onClick={() =>
-                      confirm({
-                        title: t('print.queue.action.reprint'),
-                        description: t('print.queue.action.confirmReprint', {
-                          id: String(job.id),
-                          who: job.display_name || job.username,
-                        }),
-                        confirmLabel: t('print.queue.action.reprint'),
-                        onConfirm: () => act([() => api.reprintJob(job.id)]),
-                      })
+                      // Nothing of a failed job is on paper, so it goes
+                      // straight back; any other may print a second copy.
+                      job.status === 'failed'
+                        ? void actNow(() => api.reprintJob(job.id))
+                        : confirm({
+                            title: t('print.queue.action.reprint'),
+                            description: t(
+                              job.status === 'printing'
+                                ? 'print.queue.action.confirmReprintPrinting'
+                                : 'print.queue.action.confirmReprint',
+                              {
+                                id: String(job.id),
+                                who: job.display_name || job.username,
+                              },
+                            ),
+                            confirmLabel: t('print.queue.action.reprint'),
+                            onConfirm: () =>
+                              act([() => api.reprintJob(job.id)]),
+                          })
                     }
                     title={t('print.queue.action.reprint')}
                   >
@@ -441,7 +493,17 @@ export function PrintQueuePage() {
         },
       },
     ],
-    [t, format, api, act, handleViewCode, printerNames, canManage],
+    [
+      t,
+      format,
+      api,
+      act,
+      actNow,
+      confirm,
+      handleViewCode,
+      printerNames,
+      canManage,
+    ],
   );
 
   const filterOptions = (
@@ -587,7 +649,16 @@ export function PrintQueuePage() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="jobs">
+        <TabsContent value="jobs" className="flex flex-col gap-4">
+          {stationsLoaded && (
+            <PrinterBoard
+              stations={stationsResp}
+              activePrinter={printerFilter}
+              onPickPrinter={setPrinterFilter}
+              onRequeue={(printer) => void requeue(printer)}
+              requeueing={requeueing}
+            />
+          )}
           <DataTable<PrintJob>
             columns={columns}
             queryKey={[
@@ -625,7 +696,7 @@ export function PrintQueuePage() {
         </TabsContent>
 
         <TabsContent value="stations">
-          <StationsPanel />
+          <StationsPanel contestId={contestId} />
         </TabsContent>
       </Tabs>
 

@@ -51,6 +51,16 @@ const STATEMENTS: &[&str] = &[
         last_seen   TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     "#,
+    // A station lists its printers with their health, `{name, state}`; a row a
+    // station wrote as bare names reads as printers of unknown state until
+    // its next check-in rewrites it.
+    r#"
+    UPDATE print_station SET printers = (
+        SELECT COALESCE(jsonb_agg(jsonb_build_object('name', e, 'state', 'unknown')), '[]'::jsonb)
+        FROM jsonb_array_elements_text(printers) e
+    )
+    WHERE jsonb_typeof(printers -> 0) = 'string'
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

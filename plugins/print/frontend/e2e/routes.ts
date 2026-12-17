@@ -27,6 +27,53 @@ const PRINT_JOB = {
   printed_at: null,
 };
 
+const PRINTER = {
+  state: 'ready',
+  reason: null,
+  os_queue: 0,
+  pages_printed: 0,
+  jobs_done: 0,
+  jobs_in_printer: 0,
+  last_printed_at: null,
+  stalled: false,
+  stalled_since: null,
+};
+
+/** One desk with two printers, the second jammed and holding a job. */
+export const STATIONS = {
+  data: [
+    {
+      name: 'global/desk',
+      online: true,
+      version: '1.2.0',
+      last_seen: Math.floor(NOW / 1000) - 5,
+      rooms: [],
+      printers: [
+        {
+          ...PRINTER,
+          name: 'hp-1',
+          pages_printed: 120,
+          jobs_done: 40,
+          last_printed_at: Math.floor(NOW / 1000) - 90,
+        },
+        {
+          ...PRINTER,
+          name: 'hp-2',
+          state: 'error',
+          reason: 'media-jam',
+          pages_printed: 60,
+          jobs_done: 22,
+          jobs_in_printer: 1,
+          stalled: true,
+          stalled_since: Math.floor(NOW / 1000) - 240,
+        },
+      ],
+    },
+  ],
+  pending_jobs: 3,
+  unserved_rooms: [],
+};
+
 export const ROUTES: MockRoute[] = [
   [
     'GET',
@@ -41,11 +88,7 @@ export const ROUTES: MockRoute[] = [
     /^\/p\/print\/api\/plugins\/print\/admin\/contests$/,
     () => ({ data: [{ id: 1, title: 'Spring Cup' }] }),
   ],
-  [
-    'GET',
-    /^\/p\/print\/api\/plugins\/print\/admin\/stations$/,
-    () => ({ data: [] }),
-  ],
+  ['GET', /^\/p\/print\/api\/plugins\/print\/admin\/stations$/, () => STATIONS],
   [
     'GET',
     /^\/p\/print\/api\/plugins\/print\/contests\/\d+\/settings$/,

@@ -8,6 +8,7 @@ use serde_json::json;
 use ureq::Agent;
 
 use crate::config::ServerCfg;
+use crate::health::PrinterHealth;
 
 const BASE_PATH: &str = "/api/v1/p/print/api/plugins/print";
 
@@ -100,7 +101,7 @@ impl ServerClient {
 
     /// The server names this station after the credential in `auth`, and
     /// answers with that name.
-    pub fn heartbeat(&self, printers: &[String], queue_seen: i64) -> Result<String> {
+    pub fn heartbeat(&self, printers: &[PrinterHealth], queue_seen: i64) -> Result<String> {
         let body = json!({
             "printers": printers,
             "version": env!("CARGO_PKG_VERSION"),
