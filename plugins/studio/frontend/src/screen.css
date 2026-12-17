@@ -1533,6 +1533,49 @@
   background: var(--bc-slate-accent);
 }
 
+/* A clock in its units: each figure with its name beneath, flat, and a
+   ring that empties as the time runs out, in the accent on the row ground. */
+.bc-screen .bc-slate-units {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+.bc-screen .bc-slate-units > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.bc-screen .bc-slate-units b {
+  font-weight: var(--bc-weight-strong);
+  font-feature-settings: var(--bc-figures);
+  line-height: 1;
+}
+.bc-screen .bc-slate-units span {
+  margin-top: 8px;
+  color: var(--bc-paper-2);
+  line-height: 1;
+}
+.bc-screen .bc-slate-ring {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+}
+.bc-screen .bc-slate-ring circle {
+  fill: none;
+}
+.bc-screen .bc-slate-ring .track {
+  stroke: var(--bc-slate-row);
+}
+.bc-screen .bc-slate-ring .left {
+  stroke: var(--bc-slate-accent);
+}
+.bc-screen .bc-slate-ring text {
+  font-weight: var(--bc-weight-strong);
+  font-feature-settings: var(--bc-figures);
+}
+
 /* A tile scoreboard: flat tiles on the slate's ground, the medal ranks in
    solid boxes, and a strip of one flat cell per problem. */
 .bc-screen .bc-tiles {
