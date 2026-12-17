@@ -1633,6 +1633,21 @@ test.describe('program overlay', () => {
           await expect(chart.locator('[data-leader] .label')).toHaveText(
             want.map((line, i) => (i === 1 ? /…$/ : line.name)),
           );
+          // The bars start a fixed gap after the longest name as set.
+          const gap = () =>
+            chart.evaluate((svg) => {
+              const right = Math.max(
+                ...[...svg.querySelectorAll('[data-leader] .label')].map(
+                  (el) => el.getBoundingClientRect().right,
+                ),
+              );
+              const bar = svg
+                .querySelector('[data-leader] .track')!
+                .getBoundingClientRect().left;
+              return Math.round(bar - right);
+            });
+          await expect.poll(gap).toBeGreaterThanOrEqual(23);
+          expect(await gap()).toBeLessThanOrEqual(26);
           await expect(page.locator('[data-chart="leaders"]')).toHaveCount(0);
         } else {
           const chart = page.locator('[data-chart="leaders"]');
