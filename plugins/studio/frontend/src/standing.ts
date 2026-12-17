@@ -29,3 +29,15 @@ export function gapTo(row: BoardRow, ahead: BoardRow, scored: boolean): Gap {
     count: Math.abs((row.penalty_minutes ?? 0) - (ahead.penalty_minutes ?? 0)),
   };
 }
+
+/**
+ * The podium place `row` holds, 1 to 3, or undefined. A team with nothing
+ * solved and no points holds none, so a board where every team is level at
+ * zero, as before the start, marks nobody.
+ */
+export function podium(row: BoardRow): 1 | 2 | 3 | undefined {
+  const rank = row.rank;
+  if (rank === undefined || rank < 1 || rank > 3) return undefined;
+  if ((row.solved ?? 0) <= 0 && (row.score ?? 0) <= 0) return undefined;
+  return rank as 1 | 2 | 3;
+}

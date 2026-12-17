@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useMemo } from 'react';
 
+import { podium } from '../standing.ts';
 import { scored } from './charts.ts';
 import {
   bestCols,
@@ -66,6 +67,10 @@ export function FloorBlock({
   // A seat too narrow for its figure shows the name alone, and the legend
   // says no more than the seats do.
   const figures = cell >= FIGURE_MIN;
+  // The podium's key only once a seat stands on it.
+  const podiumShown = laid.rooms.some((room) =>
+    room.cells.some((seat) => seat.team && podium(seat.team) !== undefined),
+  );
 
   return (
     <div className="bc-floor" data-cell={Math.round(cell)}>
@@ -80,8 +85,7 @@ export function FloorBlock({
           >
             {room.name ? <h3>{room.name}</h3> : null}
             {room.cells.map((seat) => {
-              const rank = seat.team?.rank;
-              const top = rank !== undefined && rank <= 3 ? rank : undefined;
+              const top = seat.team ? podium(seat.team) : undefined;
               const figure = showsScore
                 ? seat.team?.score
                 : (seat.team?.solved ?? undefined);
@@ -116,10 +120,12 @@ export function FloorBlock({
         );
       })}
       <div className="legend" style={{ top: roomsH }}>
-        <span>
-          <i data-top="1" />
-          {t('studio.slate.floor.top')}
-        </span>
+        {podiumShown ? (
+          <span>
+            <i data-top="1" />
+            {t('studio.slate.floor.top')}
+          </span>
+        ) : null}
         {figures ? (
           <span>
             {showsScore
