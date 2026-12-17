@@ -303,3 +303,80 @@ async fn rooms_no_station_prints_are_named() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["unserved_rooms"], json!(["Hall B"]));
 }
+
+/// A job printing normally cannot be sent again, but once its printer reports
+/// an error staff can reprint it at once instead of waiting out the lease.
+#[tokio::test(flavor = "multi_thread")]
+async fn staff_reprint_a_job_stuck_on_a_jammed_printer_at_once() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let (admin, contest) = venue(&app).await;
+    heartbeat(
+        &app,
+        "token-rest",
+        json!([{ "name": "left", "state": "ready", "os_queue": 0 }]),
+    )
+    .await;
+    let (_, jobs) = station(
+        &app,
+        "token-rest",
+        reqwest::Method::GET,
+        "/stations/jobs",
+        None,
+    )
+    .await;
+    let id = jobs["data"][0]["id"].as_i64().expect("a job");
+    assert_eq!(claim(&app, id, "left").await.0, 200);
+    assert_eq!(
+        report(&app, id, json!({ "status": "printing" })).await.0,
+        200
+    );
+
+    assert_eq!(
+        job_actions(&app, &admin, contest, id).await,
+        json!(["cancel"])
+    );
+    assert_eq!(
+        staff_reprint(&app, &admin, id).await.status,
+        409,
+        "still printing"
+    );
+
+    heartbeat(
+        &app,
+        "token-rest",
+        json!([{ "name": "left", "state": "error", "reason": "media-jam-error" }]),
+    )
+    .await;
+    assert_eq!(
+        job_actions(&app, &admin, contest, id).await,
+        json!(["cancel", "reprint"])
+    );
+    let res = staff_reprint(&app, &admin, id).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+}
+
+async fn job_actions(app: &E2eTestApp, admin: &str, contest: i32, id: i64) -> Value {
+    let res = app
+        .get_with_token(
+            &format!("{ROUTES}/admin/jobs?page=1&per_page=25&contest_id={contest}"),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    res.body["data"]
+        .as_array()
+        .expect("jobs")
+        .iter()
+        .find(|j| j["id"] == id)
+        .expect("the job")["actions"]
+        .clone()
+}
+
+async fn staff_reprint(app: &E2eTestApp, admin: &str, id: i64) -> test_support::TestResponse {
+    app.post_with_token(
+        &format!("{ROUTES}/admin/jobs/{id}/reprint"),
+        &json!({}),
+        admin,
+    )
+    .await
+}

@@ -10,6 +10,8 @@ use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::RoomRoute;
+use crate::models::STALL_SECS;
+use crate::stations::ONLINE_WINDOW_SECS;
 
 /// A claim that has not reported `printing` within this many seconds belongs
 /// to a station that died, and any station may claim the job again. Until
@@ -29,6 +31,11 @@ pub enum When {
     Always,
     /// The job's claim is older than [`CLAIM_LEASE_SECS`].
     LeaseExpired,
+    /// The job's printer looks stuck: the claim lapsed, the job has been
+    /// printing for over [`STALL_SECS`], the holding station stopped
+    /// checking in, or the printer reports an error. The staff view calls
+    /// such a printer stalled.
+    Stalled,
 }
 
 /// `Edge` literals, so the table's arrays are promoted to `'static`.
@@ -37,6 +44,15 @@ macro_rules! always {
         Edge {
             from: $from,
             when: When::Always,
+        }
+    };
+}
+
+macro_rules! stalled {
+    ($from:ident) => {
+        Edge {
+            from: $from,
+            when: When::Stalled,
         }
     };
 }
@@ -149,11 +165,12 @@ impl Change<'_> {
                 ],
                 Canceled,
             ),
-            // A job stuck in `printing` past its lease (its station died, or
-            // its report was lost) waits for staff to send it again, since it
-            // may well be on paper. One still within its lease is printing.
+            // A job stuck in `printing` on a stalled printer (its station
+            // died, its report was lost, the printer jammed) waits for staff
+            // to send it again, since it may well be on paper. One printing
+            // normally is left alone.
             Change::Reprint => (
-                &[always!(Done), always!(Failed), lease_expired!(Printing)],
+                &[always!(Done), always!(Failed), stalled!(Printing)],
                 Pending,
             ),
             Change::Pin { .. } => (&[always!(Pending), always!(Done), always!(Failed)], Pending),
@@ -278,6 +295,7 @@ impl Change<'_> {
                 match edge.when {
                     When::Always => status,
                     When::LeaseExpired => format!("({status} AND {})", lease_expired_sql(p)),
+                    When::Stalled => format!("({status} AND {})", stalled_sql(p)),
                 }
             })
             .collect::<Vec<_>>()
@@ -290,6 +308,24 @@ pub fn lease_expired_sql(p: &mut Params) -> String {
     format!(
         "COALESCE(claimed_at <= NOW() - ({}::int * INTERVAL '1 second'), false)",
         p.bind(CLAIM_LEASE_SECS)
+    )
+}
+
+/// Whether the job's printer looks stuck ([`When::Stalled`]), as SQL over an
+/// unaliased `print_job` row.
+pub fn stalled_sql(p: &mut Params) -> String {
+    let lease = lease_expired_sql(p);
+    let stall = p.bind(STALL_SECS);
+    let online = p.bind(ONLINE_WINDOW_SECS);
+    format!(
+        "({lease} \
+          OR COALESCE(print_job.claimed_at <= NOW() - ({stall}::int * INTERVAL '1 second'), false) \
+          OR NOT EXISTS (SELECT 1 FROM print_station s \
+                WHERE s.name = print_job.claimed_by \
+                  AND NOW() - s.last_seen < ({online}::int * INTERVAL '1 second')) \
+          OR EXISTS (SELECT 1 FROM print_station s, jsonb_array_elements(s.printers) e \
+                WHERE s.name = print_job.claimed_by \
+                  AND e->>'name' = print_job.claimed_printer AND e->>'state' = 'error'))"
     )
 }
 
@@ -317,8 +353,9 @@ impl StaffMove {
 }
 
 /// The staff moves the edge table lets a job in `status` take now, given
-/// whether its claim's lease expired, so the queue offers only those.
-pub fn staff_moves(status: JobStatus, lease_expired: bool) -> Vec<StaffMove> {
+/// whether its claim's lease expired and whether its printer looks stuck, so
+/// the queue offers only those.
+pub fn staff_moves(status: JobStatus, lease_expired: bool, stalled: bool) -> Vec<StaffMove> {
     StaffMove::ALL
         .into_iter()
         .filter(|m| {
@@ -327,6 +364,7 @@ pub fn staff_moves(status: JobStatus, lease_expired: bool) -> Vec<StaffMove> {
                     && match edge.when {
                         When::Always => true,
                         When::LeaseExpired => lease_expired,
+                        When::Stalled => stalled,
                     }
             })
         })
@@ -460,8 +498,8 @@ mod tests {
         let resend = Change::Reprint.edge().0.iter().find(|e| e.from == Printing);
         assert_eq!(
             resend.map(|e| e.when),
-            Some(When::LeaseExpired),
-            "a job still printing is never sent again"
+            Some(When::Stalled),
+            "a job printing normally is never sent again"
         );
         assert!(allowed(Change::Reprint, Done));
         assert!(allowed(Change::Reprint, Failed));
@@ -471,14 +509,20 @@ mod tests {
     #[test]
     fn the_queue_offers_exactly_the_moves_the_table_allows() {
         use StaffMove::*;
-        assert_eq!(staff_moves(PendingApproval, false), vec![Approve, Cancel]);
-        assert_eq!(staff_moves(Pending, false), vec![Cancel, Pin]);
-        assert_eq!(staff_moves(Claimed, true), vec![Cancel]);
-        assert_eq!(staff_moves(Printing, false), vec![Cancel]);
-        assert_eq!(staff_moves(Printing, true), vec![Cancel, Reprint]);
-        assert_eq!(staff_moves(Done, false), vec![Reprint, Pin]);
-        assert_eq!(staff_moves(Failed, false), vec![Cancel, Reprint, Pin]);
-        assert_eq!(staff_moves(Canceled, true), vec![]);
+        assert_eq!(
+            staff_moves(PendingApproval, false, false),
+            vec![Approve, Cancel]
+        );
+        assert_eq!(staff_moves(Pending, false, false), vec![Cancel, Pin]);
+        assert_eq!(staff_moves(Claimed, true, true), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, false, false), vec![Cancel]);
+        assert_eq!(staff_moves(Printing, false, true), vec![Cancel, Reprint]);
+        assert_eq!(staff_moves(Done, false, false), vec![Reprint, Pin]);
+        assert_eq!(
+            staff_moves(Failed, false, false),
+            vec![Cancel, Reprint, Pin]
+        );
+        assert_eq!(staff_moves(Canceled, true, true), vec![]);
     }
 
     #[test]

@@ -163,17 +163,17 @@ emoji) print as a missing-glyph box rather than vanishing.
 `pending_approval` → `pending` → `claimed` → `printing` → `done` / `failed`, and
 `canceled` from any state before `done`. The moves are:
 
-| Move     | Who                    | From                                                  | To         |
-| -------- | ---------------------- | ----------------------------------------------------- | ---------- |
-| approve  | staff                  | `pending_approval`                                    | `pending`  |
-| cancel   | staff                  | any state except `done` / `canceled`                  | `canceled` |
-| reprint  | staff                  | `done`, `failed`, or `printing` past the 10-min lease | `pending`  |
-| pin      | staff                  | `pending`, `done`, `failed`                           | `pending`  |
-| claim    | any station            | `pending`, or `claimed` past the 10-min lease         | `claimed`  |
-| printing | the station holding it | `claimed`                                             | `printing` |
-| done     | the station holding it | `claimed`, `printing`                                 | `done`     |
-| failed   | the station holding it | `claimed`, `printing`                                 | `failed`   |
-| returned | the station holding it | `claimed`, `printing`                                 | `pending`  |
+| Move     | Who                    | From                                                 | To         |
+| -------- | ---------------------- | ---------------------------------------------------- | ---------- |
+| approve  | staff                  | `pending_approval`                                   | `pending`  |
+| cancel   | staff                  | any state except `done` / `canceled`                 | `canceled` |
+| reprint  | staff                  | `done`, `failed`, or `printing` on a stalled printer | `pending`  |
+| pin      | staff                  | `pending`, `done`, `failed`                          | `pending`  |
+| claim    | any station            | `pending`, or `claimed` past the 10-min lease        | `claimed`  |
+| printing | the station holding it | `claimed`                                            | `printing` |
+| done     | the station holding it | `claimed`, `printing`                                | `done`     |
+| failed   | the station holding it | `claimed`, `printing`                                | `failed`   |
+| returned | the station holding it | `claimed`, `printing`                                | `pending`  |
 
 A job pinned to a printer prints only on that printer: a station's job listing
 offers only unpinned jobs and jobs pinned to a printer its last heartbeat
@@ -185,12 +185,14 @@ it after the 10-minute claim lease: another station may then claim it, after
 which the first station's reports are refused. Until that happens, the holding
 station may still report however late. A job that reported `printing` has
 reached a printer and is never claimed again: if its station goes quiet, it
-waits for staff to cancel it or, once the lease has passed, send it again. The
-staff queue offers each job only the moves it allows now. The client reports
-`printing` before it prints and does not print a job whose `printing` report is
-refused. Requeueing and claiming clear the previous run's claim, page count and
-error; a `returned` job keeps the station's reason in `error` until it is
-claimed again, and keeps its pin.
+waits for staff to cancel it or, once its printer is stalled, send it again. A
+printer is stalled when it reports an error, its station has not checked in for
+45 seconds, a job has been printing on it for 5 minutes, or the lease has
+passed. The staff queue offers each job only the moves it allows now. The client
+reports `printing` before it prints and does not print a job whose `printing`
+report is refused. Requeueing and claiming clear the previous run's claim, page
+count and error; a `returned` job keeps the station's reason in `error` until it
+is claimed again, and keeps its pin.
 
 `GET admin/stations` lists each station with its `rooms` and each printer's
 health and work: `pages_printed`, `jobs_done`, `jobs_in_printer`,

@@ -155,6 +155,9 @@ pub struct JobRow {
     /// Whether the claim is older than the lease, read for the staff queue.
     #[serde(default, skip_serializing)]
     pub lease_expired: bool,
+    /// Whether the job's printer looks stuck, read for the staff queue.
+    #[serde(default, skip_serializing)]
+    pub stalled: bool,
     /// The moves staff may make on the job now, filled for the staff queue.
     #[serde(default)]
     pub actions: Vec<StaffMove>,

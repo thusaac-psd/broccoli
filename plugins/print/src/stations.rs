@@ -9,7 +9,7 @@ use crate::lifecycle::bind_opt;
 use crate::models::{HeartbeatRequest, PrinterWork, STALL_SECS, StationRow};
 
 /// A station counts as online if it checked in within this window.
-const ONLINE_WINDOW_SECS: i64 = 45;
+pub const ONLINE_WINDOW_SECS: i64 = 45;
 
 /// Records a station's check-in. A printer in error keeps the time its
 /// error began from the station's previous check-in, or starts it now; one
