@@ -1430,8 +1430,8 @@
 /* The leaders' key: two teams to a row, a long name cut with an ellipsis. */
 .bc-screen .bc-chart-key {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px var(--bc-4);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   padding-left: 0;
   color: var(--bc-paper);
 }
@@ -1446,6 +1446,22 @@
   font-weight: var(--bc-weight-strong);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.bc-screen .bc-chart-key em,
+.bc-screen .bc-chart-key small {
+  flex: none;
+  font-size: inherit;
+  font-style: normal;
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-chart-key em {
+  min-width: 1.5em;
+  font-weight: var(--bc-weight-strong);
+  text-align: end;
+}
+.bc-screen .bc-chart-key small {
+  margin-left: auto;
+  color: var(--bc-paper-2);
 }
 /* After the freeze, while the board holds results back: nothing to draw,
    and the chart says so rather than drawing a flat line. */

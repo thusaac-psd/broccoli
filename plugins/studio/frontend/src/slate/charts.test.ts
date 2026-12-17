@@ -181,6 +181,33 @@ test('the leaders are the board’s first rows, each with its solves by minute, 
   assert.equal(leaderLines(board([]), 4), null);
 });
 
+test('leaders carry the board’s rank, shared on a tie, and its penalty', () => {
+  const tied = (id: number, penalty: number): BoardRow => ({
+    ...row(id, [{ status: 'solved', solved_minute: 30 }]),
+    rank: 1,
+    solved: 1,
+    penalty_minutes: penalty,
+  });
+  const lines = leaderLines(
+    board([
+      tied(1, 30),
+      tied(2, 30),
+      { ...row(3, [untried]), rank: 3, penalty_minutes: 0 },
+      row(4, [untried]),
+    ]),
+    4,
+  )!;
+  assert.deepEqual(
+    lines.map((line) => [line.rank, line.penalty]),
+    [
+      [1, 30],
+      [1, 30],
+      [3, 0],
+      [4, undefined],
+    ],
+  );
+});
+
 test('a scored contest’s leaders carry their score and no steps', () => {
   const lines = leaderLines(
     board([{ ...row(1, [untried, untried]), score: 170 }], {
@@ -191,7 +218,9 @@ test('a scored contest’s leaders carry their score and no steps', () => {
     }),
     4,
   )!;
-  assert.deepEqual(lines, [{ id: 1, name: 'Team 1', steps: [], total: 170 }]);
+  assert.deepEqual(lines, [
+    { id: 1, name: 'Team 1', rank: 1, steps: [], total: 170 },
+  ]);
 });
 
 test('end labels move apart just enough, keeping their order', () => {

@@ -1090,7 +1090,7 @@ test.describe('program overlay', () => {
       true,
     );
     const tiles = page.locator('.bc-tiles');
-    await expect(tiles.locator('.tile').first()).toBeVisible();
+    if (served.full) await expect(tiles.locator('.tile').first()).toBeVisible();
     return tiles;
   }
 
@@ -1164,6 +1164,17 @@ test.describe('program overlay', () => {
       await page.screenshot({
         path: info.outputPath(`tiles-last-${locale}.png`),
       });
+    });
+
+    test(`a board that lists only the reader's own row draws no tiles (${locale})`, async ({
+      page,
+    }) => {
+      const own = board(false, { teams: 213 });
+      own.full = false;
+      own.rows = own.rows.slice(40, 41);
+      const tiles = await standings(page, locale, own);
+      await expect(page.locator('[data-block="title"]')).toBeVisible();
+      await expect(tiles).toHaveCount(0);
     });
 
     test(`while frozen the tiles show a try after the freeze with no result (${locale})`, async ({
@@ -1477,11 +1488,11 @@ test.describe('program overlay', () => {
         if (withScores) {
           feed.problems = feed.problems.map((p) => ({ ...p, max_score: 100 }));
         }
-        // One leader's name is longer than its label has room for.
+        // One leader's name is longer than its row of the key has room for.
         feed.rows[1]!.display_name =
           locale === 'en'
-            ? 'The Exceptionally Long Named University Team'
-            : '一支名字特别特别特别长的大学代表队伍';
+            ? 'The Exceptionally Long Named University of Science and Technology Programming Team'
+            : '一支名字特别特别特别长的大学计算机科学与技术学院程序设计竞赛代表队伍';
         await open(page, [
           ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
           ['GET', at(`${FEED}/board`), () => feed],
@@ -1502,9 +1513,10 @@ test.describe('program overlay', () => {
           const chart = page.locator('[data-chart="leaders"]');
           await expect(chart.locator('path[data-leader]')).toHaveCount(4);
           // Each line ends at what the board shows, a held try nowhere.
+          // Each line ends in its board rank, which ties cannot blur.
           const labels = chart.locator('[data-leader-label] text');
           await expect(labels).toHaveText(
-            want.map((line) => String(line.total)),
+            want.map((line) => String(line.rank)),
           );
           await expect(chart.locator('.held')).toHaveCount(1);
           // No two counts overlap.
@@ -1522,6 +1534,17 @@ test.describe('program overlay', () => {
           // short with an ellipsis.
           const key = page.locator('[data-leader-key] b');
           await expect(key).toHaveText(want.map((line) => line.name));
+          await expect(page.locator('[data-leader-key] em')).toHaveText(
+            want.map((line) => String(line.rank)),
+          );
+          // The key gives each team's solved count and penalty.
+          await expect(page.locator('[data-leader-key] small')).toHaveText(
+            want.map((line) =>
+              locale === 'en'
+                ? `${line.total} solved, ${line.penalty} min`
+                : `${line.total} 题，罚时 ${line.penalty}`,
+            ),
+          );
           const cut = await key.evaluateAll((all) =>
             all.flatMap((el, i) =>
               el.scrollWidth > el.clientWidth + 0.5 ? [i] : [],

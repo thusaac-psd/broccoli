@@ -288,6 +288,8 @@
 'studio.slate.chart.spread' = 'Teams by score'
 'studio.slate.chart.leaders' = 'Top {count} over time'
 'studio.slate.chart.leadersScored' = 'Top {count} by score'
+'studio.slate.chart.leaderSolved' = '{solved} solved'
+'studio.slate.chart.leaderStanding' = '{solved} solved, {penalty} min'
 'studio.slate.chart.solvedTried' = 'solved / tried'
 'studio.slate.chart.count' = '{solved} / {tried}'
 'studio.slate.chart.frozenFrom' = 'Frozen from {time}'

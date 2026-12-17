@@ -3,6 +3,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { contestClock, contestLength } from '../clock.ts';
 import {
   clipped,
+  type LeaderLine,
   leaderLines,
   niceScale,
   problemBars,
@@ -174,8 +175,23 @@ function Solves({ w, h, data }: { w: number; h: number; data: SlateData }) {
   );
 }
 
-/** The board's first four teams' solves over contest time, each line
-    named at its end, up to now or to the freeze. */
+/** What the board says of a leader: solved, and penalty where it has one. */
+function standing(
+  t: ReturnType<typeof useTranslation>['t'],
+  line: LeaderLine,
+): string {
+  return line.penalty === undefined
+    ? t('studio.slate.chart.leaderSolved', { solved: line.total })
+    : t('studio.slate.chart.leaderStanding', {
+        solved: line.total,
+        penalty: line.penalty,
+      });
+}
+
+/** The board's first four teams' solves over contest time, up to now or
+    to the freeze. Each line ends in the team's board rank, which the key
+    below repeats with the name, solved count and penalty, so tied lines
+    still tell apart. */
 function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const { t } = useTranslation();
   const board = data.board;
@@ -192,8 +208,9 @@ function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const reached = lines.map((line) => lastCount(line.steps, until));
   const { top, step } = niceScale(Math.max(1, ...reached));
 
-  // The key below names the teams, two to a row; each line ends in its count.
-  const legend = 104;
+  // The key below names the teams, one to a row with its standing; each
+  // line ends in its rank.
+  const legend = 176;
   const left = 96;
   const right = 128;
   const bottom = 56;
@@ -301,7 +318,7 @@ function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
               fill={LEADERS[i]}
             />
             <text className="value" x={x(until) + 44} y={ends[i]! + 14}>
-              {reached[i]}
+              {line.rank}
             </text>
           </g>
         ))}
@@ -310,7 +327,9 @@ function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
         {lines.map((line, i) => (
           <span key={line.id} data-leader-key={i}>
             <i style={{ background: LEADERS[i] }} />
+            <em>{line.rank}</em>
             <b>{line.name}</b>
+            <small>{standing(t, line)}</small>
           </span>
         ))}
       </div>
