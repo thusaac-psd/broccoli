@@ -164,20 +164,24 @@ export function TeamCard({
           );
         })}
       </div>
-      <div className="timeline" data-testid="timeline">
-        <div className="track">
-          {freeze !== null ? (
-            <div className="frozen" style={{ left: freeze }} />
-          ) : null}
-          {marks.map((mark) => (
-            <div
-              key={mark.id}
-              className={`mark cell ${mark.kind}`}
-              style={{ left: mark.x }}
-            />
-          ))}
+      {/* No track before the team's first run: a bare freeze shade on an
+          empty track says nothing. */}
+      {marks.length > 0 ? (
+        <div className="timeline" data-testid="timeline">
+          <div className="track">
+            {freeze !== null ? (
+              <div className="frozen" style={{ left: freeze }} />
+            ) : null}
+            {marks.map((mark) => (
+              <div
+                key={mark.id}
+                className={`mark cell ${mark.kind}`}
+                style={{ left: mark.x }}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
       {recent.length > 0 ? (
         <div className="runs">
           <div className="head">{t('studio.screen.team.runs')}</div>

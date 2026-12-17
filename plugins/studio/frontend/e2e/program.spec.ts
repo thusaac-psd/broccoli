@@ -314,6 +314,27 @@ test.describe('program overlay', () => {
     ).toBeVisible();
   });
 
+  test('a team card draws no timeline before the team has a run', async ({
+    page,
+  }) => {
+    const team = board(false).rows[5]!.user_id;
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) =>
+          url.searchParams.has('user_id')
+            ? { held_back: false, runs: [] }
+            : runs(false),
+      ],
+    ]);
+    const card = page.locator('.bc-screen .tc');
+    await expect(card.locator('.problems')).toBeVisible();
+    await expect(card.getByTestId('timeline')).toHaveCount(0);
+    await expect(card.locator('.runs')).toHaveCount(0);
+  });
+
   test('a team focus plays the team’s screen big and its webcam on the card, asked again until the relay answers', async ({
     page,
   }) => {
