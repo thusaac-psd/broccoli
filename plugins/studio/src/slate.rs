@@ -173,6 +173,16 @@ enum ClockMode {
     Local,
 }
 
+/// The moment a text block leaves the slate at.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Until {
+    /// The contest's start: a countdown's label.
+    Start,
+    /// The contest's end.
+    End,
+}
+
 /// How a clock block draws its time.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -225,6 +235,9 @@ enum Pattern {
     Bars,
     Safe,
     Tone,
+    Grid,
+    Sync,
+    Motion,
 }
 
 /// A chart of the contest so far, drawn from the public board.
@@ -275,13 +288,17 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
     }
     match kind {
         "text" => {
-            only(&with_type(&["text"]))?;
+            only(&with_type(&["text", "until"]))?;
             let text = props.get("text").and_then(Value::as_str).unwrap_or("");
             if text.trim().is_empty() {
                 return Err("a text block needs some text".into());
             }
             if text.chars().count() > TEXT_MAX {
                 return Err(format!("a text block holds at most {TEXT_MAX} characters"));
+            }
+            if let Some(until) = props.get("until") {
+                serde_json::from_value::<Until>(until.clone())
+                    .map_err(|e| format!("until: {e}"))?;
             }
             typed(&value)
         }
@@ -294,7 +311,13 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             Ok(())
         }
         "clock" => {
-            only(&with_type(&["mode", "style", "span"]))?;
+            only(&with_type(&["mode", "style", "span", "after"]))?;
+            if let Some(after) = props.get("after") {
+                let words = after.as_str().ok_or("after: words")?;
+                if words.trim().is_empty() || words.chars().count() > TEXT_MAX {
+                    return Err(format!("after: 1 to {TEXT_MAX} characters"));
+                }
+            }
             let mode = props.get("mode").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<ClockMode>(mode).map_err(|e| format!("mode: {e}"))?;
             if let Some(style) = props.get("style") {
@@ -681,6 +704,25 @@ mod tests {
         };
         assert!(slate(clock(json!({ "style": "ring", "span": 15 }))).is_ok());
         assert!(slate(clock(json!({ "style": "units" }))).is_ok());
+        assert!(slate(clock(json!({ "after": "Under way" }))).is_ok());
+        assert!(
+            slate(clock(json!({ "after": " " })))
+                .unwrap_err()
+                .contains("after")
+        );
+        assert!(
+            slate(clock(json!({ "after": 3 })))
+                .unwrap_err()
+                .contains("after")
+        );
+        let label = |until: Value| {
+            json!([{ "id": "a", "kind": "text", "x": 0, "y": 0, "w": 10, "h": 10,
+                     "props": { "text": "Starting soon", "role": "kicker", "align": "center",
+                                "weight": "bold", "colour": "paper", "until": until } }])
+        };
+        assert!(slate(label(json!("start"))).is_ok());
+        assert!(slate(label(json!("end"))).is_ok());
+        assert!(slate(label(json!("freeze"))).unwrap_err().contains("until"));
         assert!(
             slate(clock(json!({ "style": "flip" })))
                 .unwrap_err()

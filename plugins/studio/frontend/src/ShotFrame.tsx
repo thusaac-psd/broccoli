@@ -217,7 +217,13 @@ export function ShotFrame({
     case 'stats':
       scene = (
         <>
-          {board ? <Stats board={board} problem={shot.problem} /> : null}
+          {board ? (
+            <Stats
+              board={board}
+              problem={shot.problem}
+              ended={clock.state === 'ended'}
+            />
+          ) : null}
           {bar}
         </>
       );

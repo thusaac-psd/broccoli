@@ -24,9 +24,12 @@ const MOST_ROWS = Math.floor(ROWS_PX / ROW_MIN_PX);
 export function Stats({
   board,
   problem,
+  ended = false,
 }: {
   board: BoardFeed;
   problem?: string;
+  /** The contest is over: a problem nobody solved stays unsolved. */
+  ended?: boolean;
 }) {
   const { t } = useTranslation();
   const all = problemStats(board);
@@ -106,7 +109,11 @@ export function Stats({
                 ) : null}
               </>
             ) : line.solved === 0 ? (
-              <span className="none">{t('studio.screen.stats.unsolved')}</span>
+              <span className="none">
+                {ended
+                  ? t('studio.screen.stats.neverSolved')
+                  : t('studio.screen.stats.unsolved')}
+              </span>
             ) : null}
           </div>
         </div>
