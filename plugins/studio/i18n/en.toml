@@ -132,6 +132,7 @@
 'studio.mc.noTeam' = 'This team is not on the public board.'
 'studio.mc.noProblem' = 'This problem is not on the public board.'
 'studio.mc.noIdea' = 'No notes for this problem yet.'
+'studio.mc.notesAtStart' = 'The title and notes show here once the contest starts.'
 'studio.mc.solvedOf' = '{solved}/{tried}'
 'studio.dock.canvas' = "OBS's base canvas is {width}×{height}, but the scenes are laid out for 1920×1080. In OBS: Settings → Video → Base (Canvas) Resolution, pick 1920x1080."
 'studio.dock.title' = 'Broccoli dock'
