@@ -437,7 +437,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
     let solve = json!({
         "id": format!("solve:{t1}:C"),
         "shot": { "scene": "team", "params": { "team": t1 } },
-        "reason": { "key": "solve", "team": t1, "problem": "C" },
+        "reason": { "key": "solve", "team": t1, "problem": "C", "misses": 0 },
         "stakes": "normal",
         "expires_at_seconds": 14_400,
     });
