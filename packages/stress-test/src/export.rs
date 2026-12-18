@@ -166,18 +166,30 @@ pub fn final_order(rows: &[Row]) -> Vec<String> {
 pub const LATENCY_CAP: Duration = Duration::from_secs(10);
 
 /// The archive's judging time, from a submission to its verdict: log-normal,
-/// with a median of 1.8 s and 90% under 4.7 s.
+/// with a median of 1.8 s and 90% under 4.7 s over the contest, and slower
+/// in its freeze hour, from `FREEZE_FROM_MINUTE`: a median of 2.6 s and 90%
+/// under 6.4 s.
 const LATENCY_MEDIAN_S: f64 = 1.8;
 const LATENCY_P90_S: f64 = 4.7;
+const FREEZE_LATENCY_MEDIAN_S: f64 = 2.6;
+const FREEZE_LATENCY_P90_S: f64 = 6.41;
+/// The contest minute the archive's freeze hour starts.
+pub const FREEZE_FROM_MINUTE: f64 = 240.0;
 /// The standard normal's 90th percentile.
 const Z_90: f64 = 1.281_551_565_545;
 
-/// How long the contest took to judge submission `index`: drawn from the
-/// archive's distribution, the same for the same index on every run, and
-/// at most [`LATENCY_CAP`].
-pub fn latency(index: u64) -> Duration {
-    let mu = LATENCY_MEDIAN_S.ln();
-    let sigma = (LATENCY_P90_S.ln() - mu) / Z_90;
+/// How long the contest took to judge submission `index`, made at contest
+/// minute `minute`: drawn from the archive's distribution for that part of
+/// the contest, the same for the same index on every run, and at most
+/// [`LATENCY_CAP`].
+pub fn latency(index: u64, minute: f64) -> Duration {
+    let (median, p90) = if minute >= FREEZE_FROM_MINUTE {
+        (FREEZE_LATENCY_MEDIAN_S, FREEZE_LATENCY_P90_S)
+    } else {
+        (LATENCY_MEDIAN_S, LATENCY_P90_S)
+    };
+    let mu = median.ln();
+    let sigma = (p90.ln() - mu) / Z_90;
     let mut state = index;
     let u1 = unit(splitmix(&mut state)).max(f64::MIN_POSITIVE);
     let u2 = unit(splitmix(&mut state));
@@ -294,16 +306,32 @@ mod tests {
         assert_eq!(final_order(&parse(text).unwrap()), ["T1", "T2"]);
     }
 
+    /// The median and 90th percentile of 20,000 draws at `minute`.
+    fn spread(minute: f64) -> (f64, f64) {
+        let mut times: Vec<f64> = (0..20_000)
+            .map(|i| latency(i, minute).as_secs_f64())
+            .collect();
+        times.sort_by(f64::total_cmp);
+        assert!(times.iter().all(|&t| t > 0.0 && t <= 10.0));
+        (times[times.len() / 2], times[times.len() * 9 / 10])
+    }
+
     #[test]
     fn judging_times_follow_the_archive() {
-        let mut times: Vec<f64> = (0..20_000).map(|i| latency(i).as_secs_f64()).collect();
-        times.sort_by(f64::total_cmp);
-        let median = times[times.len() / 2];
-        let p90 = times[times.len() * 9 / 10];
+        let (median, p90) = spread(0.0);
         assert!((median - 1.8).abs() < 0.1, "median {median}");
         assert!((p90 - 4.7).abs() < 0.3, "p90 {p90}");
-        assert!(times.iter().all(|&t| t > 0.0 && t <= 10.0));
-        assert_eq!(latency(7), latency(7));
+        assert_eq!(latency(7, 0.0), latency(7, 0.0));
+    }
+
+    #[test]
+    fn the_freeze_hour_is_judged_slower_as_it_was() {
+        let (median, p90) = spread(FREEZE_FROM_MINUTE);
+        assert!((median - 2.6).abs() < 0.15, "median {median}");
+        assert!((p90 - 6.41).abs() < 0.4, "p90 {p90}");
+        // The minute before the freeze is judged as the rest of the contest.
+        assert_eq!(latency(7, FREEZE_FROM_MINUTE - 0.01), latency(7, 0.0));
+        assert!(latency(7, FREEZE_FROM_MINUTE) > latency(7, 0.0));
     }
 
     #[test]
