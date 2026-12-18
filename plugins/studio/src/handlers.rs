@@ -1746,7 +1746,22 @@ pub fn handle_post_suggestions(
         )
         .into());
     }
+    // Each refusal is counted, and told in the platform log at most once a
+    // `REFUSAL_LOG_SECS`: the program that posts reads only its 400.
     let invalid = |message: String| -> ApiError {
+        match suggestions::note_refusal(host, info.id) {
+            Ok(Some(held)) => {
+                let _ = host
+                    .log
+                    .info(&suggestions::refusal_line(info.id, &message, held));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                let _ = host.log.info(&format!(
+                    "Could not count a refused suggestions post: {error}"
+                ));
+            }
+        }
         PluginHttpResponse::refuse(400, Refusal::InvalidSuggestions, message).into()
     };
     let value = req

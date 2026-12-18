@@ -186,6 +186,30 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
             res.text
         );
     }
+    // The first refusal is told in the platform log at once; the two after
+    // it, within the minute, are counted for the next line.
+    {
+        use sea_orm::{DbBackend, FromQueryResult, Statement};
+
+        #[derive(Debug, FromQueryResult)]
+        struct Refusals {
+            held: i64,
+            recent: bool,
+        }
+        let refusals = Refusals::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            format!(
+                "SELECT held, logged_at > now() - interval '1 minute' AS recent \
+                   FROM plugin_studio.studio_suggestion_refusal WHERE contest_id = {contest}"
+            ),
+        ))
+        .one(&app.db)
+        .await
+        .unwrap()
+        .expect("the refusals are counted");
+        assert_eq!(refusals.held, 2, "{refusals:?}");
+        assert!(refusals.recent, "{refusals:?}");
+    }
     let large = json!({ "engine": "e", "made_at_ms": 1, "screens": true, "list": [],
                         "padding": "x".repeat(9_000) });
     let res = send(&app, "POST", &route, &director, &large).await;
