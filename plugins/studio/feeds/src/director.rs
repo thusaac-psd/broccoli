@@ -156,6 +156,25 @@ pub fn answer(status: reqwest::StatusCode, body: &str) -> anyhow::Result<Answer>
     }
 }
 
+/// Why studio refused a list of `posted` suggestions, in words Operations
+/// can act on: a server that takes fewer suggestions a list than this
+/// program posts is older than it, and is updated with it.
+pub fn plain_refusal(why: &str, posted: usize) -> String {
+    let takes = why
+        .split("at most ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|count| count.parse::<usize>().ok())
+        .filter(|_| why.contains(" suggestions"));
+    match takes {
+        Some(takes) if takes < posted => format!(
+            "Too many suggestions: the server takes {takes} a list and this relay posts \
+             {posted}. Update the server to the relay's version."
+        ),
+        _ => why.to_owned(),
+    }
+}
+
 /// Where contest `contest_id`'s suggestions are posted on `server`.
 pub fn suggestions_url(server: &str, contest_id: i32) -> String {
     format!(
@@ -402,7 +421,7 @@ async fn step(
                 invalid: None,
             });
         }
-        Answer::Invalid(why) => Some(why),
+        Answer::Invalid(why) => Some(plain_refusal(&why, list.len())),
     };
     posting.posted(list, screens, now);
     Ok(Step {
@@ -509,6 +528,22 @@ mod tests {
         assert!(
             ENGINE.len() <= 32,
             "studio takes an engine name of 32 at most"
+        );
+    }
+
+    #[test]
+    fn a_server_older_than_the_relay_is_named_as_the_refusal() {
+        let old = r#"{"code":"studio.INVALID_SUGGESTIONS","message":"A list holds at most 5 suggestions"}"#;
+        assert_eq!(
+            plain_refusal(old, 12),
+            "Too many suggestions: the server takes 5 a list and this relay posts 12. \
+             Update the server to the relay's version."
+        );
+        // Within what the server takes, or any other refusal, reads as sent.
+        assert_eq!(plain_refusal(old, 5), old);
+        assert_eq!(
+            plain_refusal("Team 9 is not in this contest", 12),
+            "Team 9 is not in this contest"
         );
     }
 

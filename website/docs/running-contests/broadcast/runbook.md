@@ -50,6 +50,8 @@ not use, such as team feeds or danmaku.
 1. Under **Broadcast keys**, choose **New relay key**, then run the install
    command it shows on the relay machine and paste the two keys it asks for.
    The relay starts at boot, restarts by itself and runs the suggestions.
+   Install it from the same release as the server, and update the two
+   together: a server older than its relay refuses the relay's suggestions.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
 3. Under **Recording**, turn recording on if you want it. The relay records from
@@ -122,6 +124,7 @@ Run it with the teams at their machines, before the contest starts.
 | A team's machine is **Silent** or **Not capturing** | Open its details under **Team machines** for the reason. A Wayland desktop needs an Xorg sign-in; a machine without a webcam shows **Screen only** and **No webcam found**. The feed shows the team photo until it is back. |
 | Every feed shows team photos                        | Check the relay machine is up and that **Team feeds** has its address. The relay restarts by itself.                                                                                                                        |
 | **Recording stopped: disk full**                    | Free space on the relay or delete recordings. Live feeds keep running.                                                                                                                                                      |
+| Operations shows **Too many suggestions**           | The relay is newer than the server. Update the server to the relay's version.                                                                                                                                               |
 | The console header says "No live connection"        | The live stream failed, so the console reads the show every second instead. The overlays keep what they last read. Check the director machine's network.                                                                    |
 | The console header says "Live updates off"          | The server has live updates turned off, and the console reads the show every second. Nothing is wrong.                                                                                                                      |
 | An overlay in OBS is silent                         | See [Overlay health](./director-console.md#overlay-health). Refresh its browser source.                                                                                                                                     |
