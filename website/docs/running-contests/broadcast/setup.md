@@ -92,9 +92,9 @@ The director console makes a key of its own the first time a browser opens it
 and lists it as **Console**. Revoke it to sign that browser's console out of
 the broadcast. The console makes a new one the next time it opens.
 
-A director key belongs to a program that proposes shots. Beyond what an
+A Suggestions key belongs to a program that proposes shots. Beyond what an
 overlay key reads, it can do one thing: propose shots for its own contest. It
 cannot take a shot, hold the show, change a setting or reach another contest.
 Its proposals go to the contest's staff and never reach air on their own. If
-Auto-cut is set to follow them, a leaked director key can steer what goes on
+Auto-cut is set to follow them, a leaked Suggestions key can steer what goes on
 air: turn Auto-cut off, or revoke the key, and it stops at once.
