@@ -167,12 +167,20 @@ async fn ask(state: &AppState, contest_id: i32, contest_type: &str) -> Option<Re
         Ok(Ok(bytes)) => match serde_json::from_slice::<ResultsHold>(&bytes) {
             Ok(rule) => Some(rule),
             Err(error) => {
-                tracing::warn!(%plugin_id, %error, contest_id, "results hold answer does not parse");
+                plugin_core::guest_log::about(
+                    &plugin_id,
+                    "A results hold answer does not parse",
+                    &format!("contest {contest_id}: {error}"),
+                );
                 None
             }
         },
         Ok(Err(error)) => {
-            tracing::warn!(%plugin_id, host_error = %error, contest_id, "results hold query failed");
+            plugin_core::guest_log::about(
+                &plugin_id,
+                "A results hold query failed",
+                &format!("contest {contest_id}: {error:#}"),
+            );
             None
         }
         Err(_) => {
