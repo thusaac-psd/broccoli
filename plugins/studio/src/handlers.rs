@@ -7,6 +7,7 @@ use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::auto;
 use crate::capture::{self, AgentReport, AssignRefused, Assignment, EnrolRefused};
 use crate::crib;
 use crate::danmaku;
@@ -80,7 +81,7 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
     let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
     if !staff && let Some(object) = value.as_object_mut() {
         object.remove("changed_by");
-        // Who drives auto-cut, and from which console, is the desk's.
+        // Who turned Auto on is the desk's.
         object.remove("auto");
     }
     Ok(value)
@@ -93,8 +94,8 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let (mut stored, lapsed) = store::read(host, info.id)?;
-    // This read found auto-cut's console gone: stop it for good and tell
-    // every page, so each console says so without asking again.
+    // This read found Auto's suggestions gone for a minute: turn it off for
+    // good and tell every page, so each console says so without asking again.
     if lapsed && store::stop_lapsed(host, info.id)? {
         stored = store::read(host, info.id)?.0;
         announce(host, info.id, ON_AIR_TOPIC);
@@ -370,50 +371,21 @@ pub fn handle_pin(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
 }
 
 #[derive(Deserialize)]
-struct AutoOnRequest {
-    version: i64,
-    console: String,
-}
-
-#[derive(Deserialize)]
 struct AutoPauseRequest {
     version: i64,
     paused: bool,
 }
 
-#[derive(Deserialize)]
-struct AutoCutRequest {
-    version: i64,
-    console: String,
-    shot: Shot,
-    why: show::Why,
-    screens: bool,
-}
-
-#[derive(Deserialize)]
-struct ConsoleRequest {
-    #[serde(default)]
-    version: i64,
-    console: String,
-}
-
-/// Turns auto-cut on, driven by the console that asks.
+/// Turns Auto on, from any console.
 pub fn handle_auto_on(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
-    let body: AutoOnRequest = parse_body(req)?;
-    moved(
-        host,
-        req,
-        body.version,
-        Move::AutoOn {
-            console: body.console,
-        },
-    )
+    let body: Versioned = parse_body(req)?;
+    moved(host, req, body.version, Move::AutoOn)
 }
 
-/// Turns auto-cut off, from any console.
+/// Turns Auto off, from any console.
 pub fn handle_auto_off(
     host: &Host,
     req: &PluginHttpRequest,
@@ -422,78 +394,13 @@ pub fn handle_auto_off(
     moved(host, req, body.version, Move::AutoOff)
 }
 
-/// Keeps the shot on air, or lets auto-cut go on.
+/// Pins the shot on air, or lets Auto go on.
 pub fn handle_auto_pause(
     host: &Host,
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: AutoPauseRequest = parse_body(req)?;
     moved(host, req, body.version, Move::AutoPause(body.paused))
-}
-
-/// The driving console's cut, checked against auto-cut's rules.
-pub fn handle_auto_cut(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: AutoCutRequest = parse_body(req)?;
-    let contest_id = contest_id(req)?;
-    let screens = screens_on_air(host, req, contest_id)?(body.screens);
-    // Whether the team may go on air is studio's own reading of the relay
-    // and the machines, never the console's: a console whose reads stopped
-    // would cut to a feed that went down.
-    let team = suggestions::shot_team(&body.shot).or_else(|| body.why.team());
-    if let Some(team) = team
-        && !showable_now(host, req, contest_id)?(team, screens)
-    {
-        return Err(PluginHttpResponse::refuse(
-            409,
-            Refusal::AutoWaits,
-            "The team's feed is not known to be up",
-        )
-        .into());
-    }
-    moved(
-        host,
-        req,
-        body.version,
-        Move::AutoCut {
-            console: body.console,
-            shot: body.shot,
-            why: body.why,
-            screens,
-        },
-    )
-}
-
-/// The driving console goes back to the shot auto-cut cut away from.
-pub fn handle_auto_return(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: ConsoleRequest = parse_body(req)?;
-    moved(
-        host,
-        req,
-        body.version,
-        Move::AutoReturn {
-            console: body.console,
-        },
-    )
-}
-
-/// The driving console is still there: answers whether it still drives.
-pub fn handle_auto_beat(
-    host: &Host,
-    req: &PluginHttpRequest,
-) -> Result<PluginHttpResponse, ApiError> {
-    let body: ConsoleRequest = parse_body(req)?;
-    let contest_id = contest_id(req)?;
-    let kept = store::beat(host, contest_id, &body.console)?;
-    if kept.lapsed {
-        announce(host, contest_id, ON_AIR_TOPIC);
-    }
-    ok(serde_json::json!({ "driving": kept.driving }))
 }
 
 pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
@@ -1817,6 +1724,11 @@ pub fn handle_post_suggestions(
     let post: Post = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
     let roster = suggestions::contest_roster(host, info.id)?;
     suggestions::check(&post, &roster).map_err(invalid)?;
+    // A post after Auto went a minute unheard finds it off, and leaves it
+    // off: the off is settled before this post counts as heard.
+    if store::stop_lapsed(host, info.id)? {
+        announce(host, info.id, ON_AIR_TOPIC);
+    }
     let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
     if changed
         && let Err(error) = host
@@ -1827,7 +1739,59 @@ pub fn handle_post_suggestions(
             .log
             .info(&format!("Could not announce the suggestions: {error}"));
     }
-    ok(serde_json::json!({ "version": version, "changed": changed }))
+    let auto = run_auto(host, req, info.id, roster.teams.len(), post.screens)?;
+    ok(serde_json::json!({ "version": version, "changed": changed, "auto": auto }))
+}
+
+/// Runs Auto on contest `contest_id`'s show, of `teams` teams, with
+/// `screens` the engine's word on whether screens may go on air, as the
+/// director's list now stands: reads the show and the served list, decides
+/// one move by Auto's rules (`auto::step`) and makes it only if the show is
+/// still at the version it read. Answers the move's log name, if it made
+/// one. The list is served to Auto as to every reader: what has expired,
+/// what studio's own reading says cannot go on air and what was told are
+/// gone before Auto sees it.
+fn run_auto(
+    host: &Host,
+    req: &PluginHttpRequest,
+    contest_id: i32,
+    teams: usize,
+    screens: bool,
+) -> Result<Option<&'static str>, ApiError> {
+    let (stored, _) = store::read(host, contest_id)?;
+    let Some(driver) = stored.show.auto.driver.clone() else {
+        return Ok(None);
+    };
+    let showable = showable_now(host, req, contest_id)?;
+    let served = suggestions::read(host, contest_id, showable)?;
+    if served.stale {
+        return Ok(None);
+    }
+    let now_ms = stored.now_ms;
+    let Some(mut mv) = auto::step(&stored.show, &served.list, auto::pages(teams), now_ms) else {
+        return Ok(None);
+    };
+    if let Move::AutoCut {
+        screens: screens_on,
+        ..
+    } = &mut mv
+    {
+        *screens_on = screens_on_air(host, req, contest_id)?(screens);
+    }
+    let action = mv.action();
+    let decided = stored.show.version;
+    let by = Mover {
+        user_id: None,
+        name: &driver.by,
+    };
+    let made = store::make_move(host, contest_id, &mv.clone(), by, |current, now_ms| {
+        auto::made(current, decided, mv, now_ms, &driver.by).ok_or(())
+    })?;
+    if made.is_err() {
+        return Ok(None);
+    }
+    announce(host, contest_id, ON_AIR_TOPIC);
+    Ok(Some(action))
 }
 
 /// The director's suggestions, for the contest's staff: none once stale,

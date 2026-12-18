@@ -168,7 +168,7 @@ export function useScreenFeed(
     /** Reads the director's suggestions too, which a desk key may. */
     withSuggestions?: boolean;
     /** Reads the show as the signed-in staff member instead of with the
-        key: the desk's own part of it (who drives auto-cut, who moved last)
+        key: the desk's own part of it (who turned Auto on, who moved last)
         is served to staff alone. */
     staffShow?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
@@ -535,7 +535,7 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
 
 /**
  * Where a team's screen would be drawn: on the `stream` (the program
- * overlay, the console's panes and auto-cut), or in the `hall` (a venue
+ * overlay and the console's panes), or in the `hall` (a venue
  * screen in contestants' sight).
  */
 export type ScreenSurface = 'stream' | 'hall';

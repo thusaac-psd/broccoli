@@ -68,6 +68,7 @@ import {
   useMoveQueue,
   useStudioApi,
 } from './api.ts';
+import { autoState } from './auto.ts';
 import { AutoBanner, AutoSwitch } from './AutoCut.tsx';
 import {
   Composer,
@@ -93,7 +94,6 @@ import { Sources } from './Sources.tsx';
 import { Standings } from './Standings.tsx';
 import { StatusStrip } from './StatusStrip.tsx';
 import { TeamBrief } from './TeamBrief.tsx';
-import { useAutoCut, useShowable } from './use-auto-cut.ts';
 
 /** How often the console asks how the sources stand. */
 const SOURCES_POLL_MS = 2_000;
@@ -442,7 +442,7 @@ function Desk({
     };
   }, [hold, setDraft, take, undo]);
 
-  // Auto-cut's switch, for Esc, read when the key lands.
+  // Auto's switch, for Esc, read when the key lands.
   const autoSwitch = useRef<(on: boolean) => void>(() => undefined);
   // The suggestions for the keys 1 to 5, read when a key lands.
   const suggestionsRef = useRef<readonly Suggestion[]>([]);
@@ -491,30 +491,9 @@ function Desk({
 
   const screens = screensOnAir(feed, now, performance.now(), 'stream');
 
-  // Auto-cut: this console drives it once it turns it on.
-  const showable = useShowable(
-    contestId,
-    feed.feeds.data?.relay_url ?? null,
-    screens,
-  );
-  const autoCut = useAutoCut({
-    show,
-    suggestions: suggested,
-    nowMs: now,
-    screens,
-    showable,
-    queue,
-    beat: studio.autoBeat,
-    reread,
-  });
   const setAuto = useCallback(
-    (on: boolean) =>
-      void send(
-        on
-          ? { kind: 'auto-on', console: autoCut.consoleId }
-          : { kind: 'auto-off' },
-      ),
-    [autoCut.consoleId, send],
+    (on: boolean) => void send(on ? { kind: 'auto-on' } : { kind: 'auto-off' }),
+    [send],
   );
   autoSwitch.current = setAuto;
 
@@ -924,7 +903,7 @@ function Desk({
             </div>
             <AutoSwitch
               auto={show?.auto}
-              driving={autoCut.driving}
+              state={autoState(show, suggestionsState)}
               onChange={setAuto}
             />
             {inPreview !== null ? (

@@ -96,6 +96,32 @@ When the engine is not set up, the list says so and links to setup. When it
 stops answering, the list says how long ago it last did, and **Auto** stops
 following it until it is back.
 
+## Auto
+
+**Auto** cuts from the suggestions for you. Any console turns it on or off, and
+**Esc** turns it off. It runs on the server as the suggestions arrive, so it
+keeps going with every console closed.
+
+| Story                                                                                       | When Auto puts it on air                                                                            |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| The biggest: a first solve, a new leader, a move into the top three, a top-ten team's solve | Within 3 s, over the standings or another story. Over another of the biggest, after it has run 8 s. |
+| Other stories                                                                               | Once the standings, or a minor story's shot, have been on air 12 s. Never over another story.       |
+| Minor stories: a team at work, a solve outside the top ten                                  | Once the standings have been on air 30 s, the team shown longest ago first.                         |
+
+Auto goes back to the standings after a minute on a story, or 30 seconds on a
+minor one. With nothing to show, it turns a page of the standings each minute.
+It shows a team again only 90 seconds later for one of the biggest stories, and
+4 minutes later for any other.
+
+- **A move by hand** keeps Auto quiet for 20 seconds. After that, Auto may move
+  on from **Board**, **Team card** or **First solve**, whoever put it on air.
+- **Pin this shot** keeps the shot on air until you unpin it.
+- Auto never leaves any other scene, such as **Hold card**, **Paused**, a slate
+  or the ceremony, and never moves while the frame is held.
+- When the suggestions stop, the switch says **Waiting for suggestions** and
+  Auto makes no move. After a minute without them, Auto turns itself off and
+  every console says so.
+
 ## Overlay health
 
 **Overlays** lists every overlay page that has reported to Broccoli, and the

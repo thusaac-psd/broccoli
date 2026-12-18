@@ -15,6 +15,13 @@ pub struct Stored {
     /// Epoch milliseconds; absent while nothing was ever moved.
     pub changed_at_ms: Option<i64>,
     pub changed_by: Option<String>,
+    /// When the director's suggestions were last posted, epoch
+    /// milliseconds: Auto turns off a minute after the last.
+    #[serde(skip)]
+    pub heard_at_ms: Option<i64>,
+    /// The server's clock at the read, epoch milliseconds.
+    #[serde(skip)]
+    pub now_ms: i64,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +37,7 @@ struct Row {
     manual_at_ms: Option<i64>,
     changed_at_ms: i64,
     changed_by: String,
+    heard_at_ms: Option<i64>,
     now_ms: i64,
 }
 
@@ -49,6 +57,8 @@ impl From<Row> for Stored {
             },
             changed_at_ms: Some(row.changed_at_ms),
             changed_by: Some(row.changed_by),
+            heard_at_ms: row.heard_at_ms,
+            now_ms: row.now_ms,
         }
     }
 }
@@ -56,12 +66,14 @@ impl From<Row> for Stored {
 const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, auto, \
      on_air_at_ms, manual_at_ms, \
      (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by, \
+     (SELECT (extract(epoch FROM g.received_at) * 1000)::bigint FROM studio_suggestion g \
+       WHERE g.contest_id = studio_show.contest_id) AS heard_at_ms, \
      (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms";
 
-/// `contest_id`'s show as it stands now, and whether reading it found
-/// auto-cut's driving console gone: the read stops auto-cut then (`stop_lapsed`)
-/// and tells the pages, so every console hears it at once. The blank show
-/// while nothing was ever moved.
+/// `contest_id`'s show as it stands now, and whether reading it found Auto
+/// unheard past [`show::UNHEARD_MS`]: the read then turns Auto off for good
+/// (`stop_lapsed`) and tells the pages, so every console hears it at once.
+/// The blank show while nothing was ever moved.
 pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
@@ -72,12 +84,14 @@ pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
             show: Show::default(),
             changed_at_ms: None,
             changed_by: None,
+            heard_at_ms: None,
+            now_ms: 0,
         };
         return Ok((blank, false));
     };
     let now_ms = row.now_ms;
     let mut stored = Stored::from(row);
-    let (show, lapsed) = show::settle(&stored.show, now_ms);
+    let (show, lapsed) = show::settle(&stored.show, now_ms, stored.heard_at_ms);
     stored.show = show;
     Ok((stored, lapsed))
 }
@@ -116,10 +130,11 @@ pub fn make_move<R>(
         return Err(SdkError::Other("The show's row is missing".into()));
     };
     let now_ms = row.now_ms;
-    let (current, lapsed) = show::settle(&Stored::from(row).show, now_ms);
+    let heard_at_ms = row.heard_at_ms;
+    let (current, lapsed) = show::settle(&Stored::from(row).show, now_ms, heard_at_ms);
     if lapsed {
-        // The console went away before this move: the log says so before
-        // the move, which writes auto-cut off with it.
+        // The suggestions stopped before this move: the log says so before
+        // the move, which writes Auto off with it.
         insert_log(
             &txn,
             contest_id,
@@ -165,22 +180,23 @@ pub fn make_move<R>(
     )?;
     let logged = match mv {
         Move::Preview(_) => Some(json(&next.preview)),
-        Move::Take | Move::Undo | Move::AutoCut { .. } | Move::AutoReturn { .. } => {
-            Some(json(&next.program))
-        }
-        Move::UpdateSlate { .. } | Move::ChatOff => Some(json(&next.program)),
-        Move::Hold(_) | Move::Pin(_) | Move::AutoOn { .. } | Move::AutoOff | Move::AutoPause(_) => {
-            None
-        }
+        Move::Take
+        | Move::Undo
+        | Move::AutoCut { .. }
+        | Move::AutoReturn
+        | Move::AutoPage(_)
+        | Move::UpdateSlate { .. }
+        | Move::ChatOff => Some(json(&next.program)),
+        Move::Hold(_) | Move::Pin(_) | Move::AutoOn | Move::AutoOff | Move::AutoPause(_) => None,
     };
-    // Auto-cut's own moves say why; a move that turned it off says that.
+    // Auto's cuts and returns say why; a move that turned it off says that.
     let note = match mv {
-        Move::AutoCut { .. } | Move::AutoReturn { .. } => next.auto.last.as_ref(),
+        Move::AutoCut { .. } | Move::AutoReturn => next.auto.last.as_ref(),
         _ if current.auto.driver.is_some() && next.auto.driver.is_none() => next.auto.last.as_ref(),
         _ => None,
     };
     let auto_name;
-    let by_name = if matches!(mv, Move::AutoCut { .. } | Move::AutoReturn { .. }) {
+    let by_name = if mv.by_auto() {
         auto_name = format!("auto:{}", by.name);
         auto_name.as_str()
     } else {
@@ -200,35 +216,16 @@ pub fn make_move<R>(
         show: next,
         changed_at_ms: None,
         changed_by: Some(by.name.to_owned()),
+        heard_at_ms,
+        now_ms,
     })))
 }
 
-/// Tells `contest_id`'s show that `console`, driving auto-cut, is still
-/// there. False when it does not drive auto-cut, or went unheard so long
-/// that auto-cut stopped. A beat is no move: the version stays, so it never
-/// races a director's move.
-pub fn beat(host: &Host, contest_id: i32, console: &str) -> Result<Kept, SdkError> {
-    keep_auto(host, contest_id, Some(console))
-}
-
-/// Stops auto-cut on `contest_id`'s show if its driving console went
-/// unheard; answers whether this call stopped it.
+/// Turns Auto off on `contest_id`'s show, with the row locked, if no
+/// suggestions came for [`show::UNHEARD_MS`]: answers whether this call
+/// turned it off. Of the reads and posts that find it so, the first writes
+/// the off and its log row; the rest find Auto already off.
 pub fn stop_lapsed(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
-    Ok(keep_auto(host, contest_id, None)?.lapsed)
-}
-
-/// What a beat or a lapse check did.
-pub struct Kept {
-    /// The console still drives auto-cut, and its beat is noted.
-    pub driving: bool,
-    /// Auto-cut's console was found gone, and auto-cut stopped: a move, so
-    /// the version grows and the log says so.
-    pub lapsed: bool,
-}
-
-/// Settles auto-cut on `contest_id`'s show, with the row locked: notes
-/// `console`'s beat while it drives, or stops a lapsed auto-cut.
-fn keep_auto(host: &Host, contest_id: i32, console: Option<&str>) -> Result<Kept, SdkError> {
     let txn = host.db.begin()?;
     let row: Option<Row> = txn.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1 FOR UPDATE"),
@@ -236,44 +233,34 @@ fn keep_auto(host: &Host, contest_id: i32, console: Option<&str>) -> Result<Kept
     )?;
     let Some(row) = row else {
         txn.rollback()?;
-        return Ok(Kept {
-            driving: false,
-            lapsed: false,
-        });
+        return Ok(false);
     };
-    let now_ms = row.now_ms;
-    let (mut current, lapsed) = show::settle(&Stored::from(row).show, now_ms);
-    let driving = match (current.auto.driver.as_mut(), console) {
-        (Some(driver), Some(console)) if driver.console == console => {
-            driver.beat_at_ms = now_ms;
-            true
-        }
-        _ => false,
-    };
-    if lapsed {
-        current.version += 1;
-        insert_log(
-            &txn,
-            contest_id,
-            &current,
-            "auto-lapsed",
-            None,
-            current.auto.last.as_ref(),
-            (None, ""),
-        )?;
+    let (now_ms, heard_at_ms) = (row.now_ms, row.heard_at_ms);
+    let (mut current, lapsed) = show::settle(&Stored::from(row).show, now_ms, heard_at_ms);
+    if !lapsed {
+        txn.rollback()?;
+        return Ok(false);
     }
-    if lapsed || driving {
-        txn.execute_with_args(
-            "UPDATE studio_show SET auto = $2::jsonb, version = $3 WHERE contest_id = $1",
-            &[
-                Value::from(contest_id),
-                serde_json::to_value(&current.auto).unwrap_or(Value::Null),
-                Value::from(current.version),
-            ],
-        )?;
-    }
+    current.version += 1;
+    insert_log(
+        &txn,
+        contest_id,
+        &current,
+        "auto-lapsed",
+        None,
+        current.auto.last.as_ref(),
+        (None, ""),
+    )?;
+    txn.execute_with_args(
+        "UPDATE studio_show SET auto = $2::jsonb, version = $3 WHERE contest_id = $1",
+        &[
+            Value::from(contest_id),
+            serde_json::to_value(&current.auto).unwrap_or(Value::Null),
+            Value::from(current.version),
+        ],
+    )?;
     txn.commit()?;
-    Ok(Kept { driving, lapsed })
+    Ok(true)
 }
 
 /// Logs `action` on `show`, as it stands after the move.
@@ -347,7 +334,7 @@ pub struct LogEntry {
     /// Epoch milliseconds.
     pub at_ms: i64,
     pub by: String,
-    /// Auto-cut's reason for its move, or why it stopped.
+    /// Auto's reason for its move, or why it stopped.
     pub note: Option<Note>,
 }
 

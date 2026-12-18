@@ -87,20 +87,11 @@ class FakeShow {
     notices: string[];
   } = { lower_thirds: [], notices: [] };
   auto: {
-    driver: { console: string; by: string; beat_at_ms: number } | null;
+    driver: { by: string; on_at_ms: number } | null;
     paused: boolean;
-    returns_to: Shot | null;
     own: Shot | null;
-    recent: { team: number; at_ms: number }[];
     last: Record<string, unknown> | null;
-  } = {
-    driver: null,
-    paused: false,
-    returns_to: null,
-    own: null,
-    recent: [],
-    last: null,
-  };
+  } = { driver: null, paused: false, own: null, last: null };
   /**
    * The engine's list as studio serves it: posted half a second ago and
    * empty unless a check fills it; `heard_ms_ago` null before any post.
@@ -112,7 +103,7 @@ class FakeShow {
   } = { heard_ms_ago: 500, stale: false, list: [] };
   /** Epoch milliseconds program last changed by Auto. */
   onAirAt: number | null = null;
-  /** The Auto moves the console sent, with their bodies. */
+  /** The Auto switches the console sent, with their bodies. */
   autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
   body() {
@@ -310,20 +301,16 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
-  // Auto's moves: the fake takes every one on the current show, so the
-  // check sees what the console asks; the server's rules are the server's
-  // own tests. A move on an older show is refused, as the server does.
+  // Auto's switches: the fake takes every one on the current show. Auto's
+  // cuts are the server's, made as suggestions are posted; a check makes
+  // one by changing the fake's show. A move on an older show is refused,
+  // as the server does.
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/auto\/(on|off|pause|cut|return|beat)$/,
     (route, request) => {
       const action = new URL(request.url()).pathname.split('/').pop()!;
       const body = request.postDataJSON() as Record<string, unknown>;
       state.autoMoves.push({ action, body });
-      if (action === 'beat') {
-        return route.fulfill({
-          json: { driving: state.auto.driver?.console === body.console },
-        });
-      }
       if (body.version !== state.version) {
         return route.fulfill({
           status: 409,
@@ -334,11 +321,7 @@ async function open(
       if (action === 'on') {
         state.auto = {
           ...state.auto,
-          driver: {
-            console: body.console as string,
-            by: 'admin',
-            beat_at_ms: 0,
-          },
+          driver: { by: 'admin', on_at_ms: Date.now() },
           paused: false,
         };
       }
@@ -357,17 +340,6 @@ async function open(
       }
       if (action === 'pause') {
         state.auto = { ...state.auto, paused: body.paused as boolean };
-      }
-      if (action === 'cut') {
-        state.previous = state.program;
-        state.program = body.shot as Shot;
-        state.onAirAt = Date.now();
-        state.auto = {
-          ...state.auto,
-          own: state.program,
-          returns_to: state.previous,
-          last: { kind: 'cut', why: body.why, at_ms: Date.now() },
-        };
       }
       return route.fulfill({ json: state.body() });
     },
@@ -1484,7 +1456,7 @@ test.describe('Auto', () => {
     'a desk at laptop width',
   );
 
-  test('once on, it cuts straight to program, leaves preview alone, and says why', async ({
+  test('the server cuts once it is on; the console says why, and Pin and Undo are at hand', async ({
     page,
   }) => {
     const state = new FakeShow();
@@ -1495,25 +1467,31 @@ test.describe('Auto', () => {
     });
     await page.getByTestId('auto-cut').click();
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'On, driven here',
+      'On, turned on by admin',
     );
-    const console = state.autoMoves.find((m) => m.action === 'on')!.body
-      .console;
-    expect(console).toMatch(/^[0-9a-f]{24}$/);
-    await expect
-      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
-      .toMatchObject({
-        console,
-        shot: { scene: 'first-solve', params: { problem: 'C' } },
+    expect(state.autoMoves.find((m) => m.action === 'on')!.body).toEqual({
+      version: 1,
+    });
+    // The next post of the suggestions makes the cut, on the server.
+    state.previous = state.program;
+    state.program = { scene: 'first-solve', params: { problem: 'C' } };
+    state.onAirAt = Date.now();
+    state.version += 1;
+    state.auto = {
+      ...state.auto,
+      own: state.program,
+      last: {
+        kind: 'cut',
         why: { key: 'first-solve', team: 1003, problem: 'C' },
-        screens: true,
-      });
-    expect(state.preview).toEqual({ scene: 'board', params: {} });
+        at_ms: Date.now(),
+      },
+    };
     const banner = page.getByTestId('auto-banner');
     await expect(banner).toContainText('Auto: 今天也要AC solves C first');
     await expect(pane(page, 'program')).toContainText('今天也要AC');
+    expect(state.preview).toEqual({ scene: 'board', params: {} });
 
-    // Pin this shot holds Auto on it; Undo puts back what it replaced.
+    // Pin this shot holds it; Undo puts back what it replaced.
     await banner.getByTestId('auto-keep').click();
     await expect
       .poll(() => state.autoMoves.find((m) => m.action === 'pause')?.body)
@@ -1523,31 +1501,17 @@ test.describe('Auto', () => {
     );
     await banner.getByTestId('auto-undo').click();
     await expect.poll(() => state.program.scene).toBe('board');
-  });
-
-  test('while results are held, its cuts say screens may not go on air', async ({
-    page,
-  }) => {
-    const state = new FakeShow();
-    state.suggestions.list = [FIRST_SOLVE_OF_C];
-    await open(page, {
-      state,
-      routes: [
-        ['GET', at(`${FEED}/board`), () => board(true)],
-        ['GET', at(`${FEED}/runs`), firstSolveOfC],
-      ],
-    });
-    await page.getByTestId('auto-cut').click();
-    await expect
-      .poll(() => state.autoMoves.find((m) => m.action === 'cut')?.body)
-      .toMatchObject({ screens: false });
+    // The console sends switches only: never a cut, a return or a beat.
+    expect(
+      state.autoMoves.filter((m) => !['on', 'pause'].includes(m.action)),
+    ).toEqual([]);
   });
 
   test('Esc turns it off, but never from a text field', async ({ page }) => {
     const { state } = await open(page);
     await page.getByTestId('auto-cut').click();
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'On, driven here',
+      'On, turned on by admin',
     );
     await page.keyboard.press('/');
     await page.keyboard.press('Escape');
@@ -1560,28 +1524,29 @@ test.describe('Auto', () => {
     await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
   });
 
-  test('a console that does not drive it never cuts, and every console says when the driver went away', async ({
+  test('every console says when Auto waits for suggestions, and when it went off for want of them', async ({
     page,
   }) => {
     const state = new FakeShow();
-    state.auto.driver = { console: 'other', by: 'lee', beat_at_ms: 0 };
-    state.suggestions.list = [FIRST_SOLVE_OF_C];
-    await open(page, {
-      state,
-      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
-    });
+    state.auto.driver = { by: 'lee', on_at_ms: Date.now() - 600_000 };
+    await open(page, { state });
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'On, driven by lee on another console',
+      'On, turned on by lee',
     );
-    // The show is read again while Auto is on; this console never cuts.
+    state.suggestions = { heard_ms_ago: 10_000, stale: true, list: [] };
+    await expect(page.getByTestId('auto-cut-state')).toHaveText(
+      'Waiting for suggestions',
+    );
+    state.version += 1;
     state.auto = {
       ...state.auto,
       driver: null,
       last: { kind: 'off', reason: 'lapsed', by: 'lee', at_ms: Date.now() },
     };
     await expect(page.getByTestId('auto-banner')).toContainText(
-      'Auto off: the console driving it stopped answering',
+      'Auto off: no suggestions for a minute',
     );
+    await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
     expect(state.autoMoves).toEqual([]);
   });
 });

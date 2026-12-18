@@ -22,8 +22,8 @@ const STATEMENTS: &[&str] = &[
     // table an earlier release created lacks, and changes nothing on one
     // that has it.
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS pinned_run BIGINT",
-    // Auto-cut (`show::Auto`), and when program and a move by hand last
-    // changed, in epoch milliseconds: what auto-cut's rules time from.
+    // Auto (`show::Auto`), and when program and a move by hand last
+    // changed, in epoch milliseconds: what Auto's rules time from.
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS auto JSONB",
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS on_air_at_ms BIGINT",
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS manual_at_ms BIGINT",
@@ -42,7 +42,7 @@ const STATEMENTS: &[&str] = &[
         by_name     TEXT        NOT NULL
     )
     "#,
-    // Auto-cut's reason for a move it made, or why it stopped.
+    // Auto's reason for a move it made, or why it stopped.
     "ALTER TABLE studio_show_log ADD COLUMN IF NOT EXISTS note JSONB",
     r#"
     CREATE INDEX IF NOT EXISTS studio_show_log_contest
@@ -350,6 +350,12 @@ const STATEMENTS: &[&str] = &[
     r#"
     CREATE INDEX IF NOT EXISTS studio_suggestion_log_contest
         ON studio_suggestion_log (contest_id, id)
+    "#,
+    // What was told (`suggestions::taken`) looks up the served ids on every
+    // read and every post, by contest and id.
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_suggestion_log_id
+        ON studio_suggestion_log (contest_id, suggestion_id)
     "#,
     // When the platform log last told of a refused post, and how many were
     // refused since without a line of their own.

@@ -5,34 +5,31 @@ import { useId } from 'react';
 
 import type { Auto, AutoNote, BoardFeed } from '../feed/types.ts';
 import { useReasonText } from '../suggestions/SuggestionList.tsx';
-import { NOTE_SHOWN_MS, OFF_SHOWN_MS } from './auto.ts';
+import { type AutoState, NOTE_SHOWN_MS, OFF_SHOWN_MS } from './auto.ts';
 
-/** Auto's switch, and who has it. */
+/** Auto's switch, and what it is doing. */
 export function AutoSwitch({
   auto,
-  driving,
+  state,
   onChange,
 }: {
   auto: Auto | undefined;
-  driving: boolean;
+  state: AutoState;
   onChange: (on: boolean) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const driver = auto?.driver ?? null;
-  const state =
-    driver === null
-      ? t('studio.console.auto.off')
-      : auto?.paused
-        ? t('studio.console.auto.kept')
-        : driving
-          ? t('studio.console.auto.here')
-          : t('studio.console.auto.elsewhere', { name: driver.by });
+  const label = {
+    off: t('studio.console.auto.off'),
+    on: t('studio.console.auto.on', { name: auto?.driver?.by ?? '' }),
+    pinned: t('studio.console.auto.kept'),
+    waiting: t('studio.console.auto.waiting'),
+  }[state];
   return (
     <div className="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
       <Switch
         id={id}
-        checked={driver !== null}
+        checked={state !== 'off'}
         disabled={auto === undefined}
         onCheckedChange={onChange}
         data-testid="auto-cut"
@@ -41,11 +38,17 @@ export function AutoSwitch({
         {t('studio.console.auto.label')}
       </label>
       <span
-        className="ml-auto min-w-0 truncate text-xs text-muted-foreground"
-        title={state}
+        className={
+          'ml-auto min-w-0 truncate text-xs ' +
+          (state === 'waiting'
+            ? 'text-amber-700 dark:text-amber-300'
+            : 'text-muted-foreground')
+        }
+        title={label}
         data-testid="auto-cut-state"
+        data-state={state}
       >
-        {state}
+        {label}
       </span>
     </div>
   );

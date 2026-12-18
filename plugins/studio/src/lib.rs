@@ -5,6 +5,7 @@
 //! show is. The show never holds contest data: overlays read that through the
 //! contest plugin's own spectator routes, whatever the contest type.
 
+pub mod auto;
 pub mod capture;
 pub mod crib;
 pub mod danmaku;
@@ -58,9 +59,6 @@ mod entry {
     http_entry!(api_auto_on => handlers::handle_auto_on);
     http_entry!(api_auto_off => handlers::handle_auto_off);
     http_entry!(api_auto_pause => handlers::handle_auto_pause);
-    http_entry!(api_auto_cut => handlers::handle_auto_cut);
-    http_entry!(api_auto_return => handlers::handle_auto_return);
-    http_entry!(api_auto_beat => handlers::handle_auto_beat);
     http_entry!(api_log => handlers::handle_log);
     http_entry!(api_log_export => handlers::handle_log_export);
     http_entry!(api_crib => handlers::handle_crib);
