@@ -37,6 +37,7 @@ export const ROUTES: MockRoute[] = [
       screens_while_held: false,
       results: 'open',
       hold: 'never',
+      started: true,
       ended: false,
     }),
   ],

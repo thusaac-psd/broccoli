@@ -966,6 +966,7 @@
 'studio.setup.preflight.machines.fix.noTee' = '{count, plural, one {# machine’s ffmpeg has} other {# machines’ ffmpeg has}} no tee muxer, so the feed wall gets no small copies from {count, plural, one {it} other {them}}. Their full feeds still go out. The distribution’s ffmpeg package has it (on Fedora, the one from RPM Fusion).'
 'studio.setup.preflight.runFeed.fix.missing' = 'This contest’s type serves no run feed. First solves and the ticker will stay empty.'
 'studio.setup.preflight.runFeed.fix.failed' = 'The run feed could not be read ({status, plural, =0 {no answer} other {status #}}).'
+'studio.setup.preflight.runFeed.note.hidden' = 'Hidden until the contest starts, as it should be. Runs show from the start.'
 'studio.setup.preflight.director.fix.never' = 'The director is not posting. Start it on the relay or any machine with a director key; Auto and the suggestions need it, the rest of the broadcast does not.'
 'studio.setup.preflight.director.fix.stopped' = 'The director last posted {seconds, plural, one {# second} other {# seconds}} ago. Check its machine and key.'
 'studio.setup.preflight.onAir.fix.blank' = 'Program is blank. Take a test card or the board before going live.'

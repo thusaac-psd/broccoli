@@ -966,6 +966,7 @@
 'studio.setup.preflight.machines.fix.noTee' = '有 {count} 台机器的 ffmpeg 不带 tee 复用器，画面墙收不到它们的小画面，完整画面照常发送。发行版自带的 ffmpeg 软件包带有该复用器（Fedora 请用 RPM Fusion 的版本）。'
 'studio.setup.preflight.runFeed.fix.missing' = '此比赛类型不提供提交数据，一血和滚动条场景将为空。'
 'studio.setup.preflight.runFeed.fix.failed' = '无法读取提交数据（{status, plural, =0 {无响应} other {状态码 #}}）。'
+'studio.setup.preflight.runFeed.note.hidden' = '比赛开始前按设计隐藏，开始后即有提交数据。'
 'studio.setup.preflight.director.fix.never' = '导播程序没有上报。请在中继或任一台机器上用导播密钥启动它；自动导播和建议依赖它，直播其他部分不受影响。'
 'studio.setup.preflight.director.fix.stopped' = '导播程序上次上报在 {seconds} 秒前。请检查它所在的机器和密钥。'
 'studio.setup.preflight.onAir.fix.blank' = '节目为空白。开播前请切入测试卡或榜单。'

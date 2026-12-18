@@ -149,6 +149,8 @@ export interface FeedSettings {
       `until_reveal` from the start, through the end until staff reveal
       them; `late` only for a last stretch (a freeze). */
   hold: 'always' | 'until_end' | 'until_reveal' | 'late' | 'never' | 'unknown';
+  /** The contest has started: before it, the run feed is hidden. */
+  started: boolean;
   /** The contest has ended. */
   ended: boolean;
 }

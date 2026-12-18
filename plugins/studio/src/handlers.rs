@@ -458,6 +458,8 @@ pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     body["results"] =
         serde_json::to_value(results).map_err(|e| ApiError::internal(e.to_string()))?;
     body["hold"] = serde_json::Value::from(hold_while_running(info.results_hold));
+    // Whether the contest has started: before it, the run feed is hidden.
+    body["started"] = serde_json::Value::from(info.phase.has_started());
     body["ended"] = serde_json::Value::from(info.phase.has_ended());
     ok(body)
 }

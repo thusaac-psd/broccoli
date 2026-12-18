@@ -74,7 +74,7 @@ whatever does not.
 | Overlays on this release        | No overlay left on an older release. Refresh its browser source.                                                                                    |
 | Board feed for broadcast        | The contest's format serves a board the overlays can read.                                                                                          |
 | Teams on the board              | The board is public and lists teams.                                                                                                                |
-| Run feed for broadcast          | The contest's format serves the runs behind first solves.                                                                                           |
+| Run feed for broadcast          | The contest's format serves the runs behind first solves. Before the start the feed is hidden, and the line says so as fine.                        |
 | Director (Auto and suggestions) | The director is posting. It posts from before the start, so this checks its key and machine in the pre-show; only Auto and the suggestions need it. |
 | Something on air                | Program is not blank.                                                                                                                               |
 

@@ -227,6 +227,19 @@ async fn the_director_posts_before_the_contest_starts() {
         .unwrap();
     let runs = crate::common::TestResponse::from_response(runs).await;
     assert_eq!(runs.status, 403, "hidden before the start: {}", runs.text);
+    // The setup page reads that the contest has not started, so it shows
+    // the hidden run feed as expected, not as a failure.
+    let feeds = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/studio/api/plugins/studio/contests/{}/feeds",
+                c.id
+            ),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(feeds.status, 200, "{}", feeds.text);
+    assert_eq!(feeds.body["started"], false, "{}", feeds.text);
 
     let stop = CancellationToken::new();
     let running = tokio::spawn(director::run(

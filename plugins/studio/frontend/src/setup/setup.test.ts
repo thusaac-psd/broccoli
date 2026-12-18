@@ -19,7 +19,7 @@ import {
   sceneCollection,
   SOURCE_NAMES,
 } from './obs.ts';
-import { overall, preflight } from './preflight.ts';
+import { overall, preflight, type Read } from './preflight.ts';
 
 test('an overlay address carries the key and its name in the fragment only', () => {
   const url = overlayAddress('https://oj.example', 7, 'bk_a-b_c', {
@@ -570,4 +570,31 @@ test('the relay line is left out without team feeds and says what to fix with th
     })?.state,
     'ok',
   );
+});
+
+test('before the start the run feed is hidden, and the line says so as fine', () => {
+  const runFeed = (runs: Read<unknown>, started?: boolean | null) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 3, full: true } },
+      runs,
+      started,
+      show: { data: show('board') },
+      relay: noFeeds,
+    }).find((c) => c.id === 'runFeed');
+
+  assert.deepEqual(runFeed({ failed: 403 }, false), {
+    id: 'runFeed',
+    state: 'ok',
+    reason: 'hidden',
+  });
+  // Once it has started, or while that is not read, a 403 is a failure.
+  assert.equal(runFeed({ failed: 403 }, true)!.state, 'fail');
+  assert.equal(runFeed({ failed: 403 }, null)!.state, 'fail');
+  assert.equal(runFeed({ failed: 403 })!.state, 'fail');
+  // Any other failure before the start is still one.
+  assert.equal(runFeed({ failed: 503 }, false)!.state, 'fail');
+  assert.equal(runFeed({ data: {} }, false)!.state, 'ok');
 });
