@@ -2,8 +2,8 @@
 //! to the WASM ABI.
 
 use broccoli_server_sdk::prelude::*;
-use broccoli_server_sdk::types::BroadcastScope;
 use broccoli_server_sdk::types::host_io::LiveAudience;
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -438,16 +438,14 @@ pub fn handle_auto_cut(
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: AutoCutRequest = parse_body(req)?;
     let contest_id = contest_id(req)?;
-    // The console reads the board, which says whether results are held;
-    // staff letting screens on air while they are is the studio's own word.
-    let screens = body.screens || feeds::read(host, contest_id)?.screens_while_held;
+    let screens = screens_on_air(host, req, contest_id)?(body.screens);
     // Whether the team may go on air is studio's own reading of the relay
     // and the machines, never the console's: a console whose reads stopped
     // would cut to a feed that went down.
     let team = suggestions::shot_team(&body.shot)
         .or_else(|| body.why.team.and_then(|team| i32::try_from(team).ok()));
     if let Some(team) = team
-        && !showable_now(host, contest_id)?(team, screens)
+        && !showable_now(host, req, contest_id)?(team, screens)
     {
         return Err(PluginHttpResponse::refuse(
             409,
@@ -542,7 +540,34 @@ pub fn handle_log_export(
 pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, _) = broadcast_reader(req)?;
     let feeds = feeds::read(host, info.id)?;
-    ok(serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?)
+    let mut body = serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?;
+    // Whether the contest's results are public now, and how its type holds
+    // them while it runs, so the setup page can say when they stay held.
+    let results = info.results_held.unwrap_or(ResultsHeld::Unknown);
+    body["results"] =
+        serde_json::to_value(results).map_err(|e| ApiError::internal(e.to_string()))?;
+    body["hold"] = serde_json::Value::from(hold_while_running(info.results_hold));
+    body["ended"] = serde_json::Value::from(info.phase.has_ended());
+    ok(body)
+}
+
+/// How a contest type's rule holds results while the contest runs, as the
+/// setup page names it: `always`, `until_end`, `until_reveal` (from the
+/// start, through the end until staff reveal them), `late` (only a last
+/// stretch, which the board shows as a freeze), `never`, or `unknown` with
+/// no rule.
+fn hold_while_running(rule: Option<ResultsHold>) -> &'static str {
+    match rule {
+        None => "unknown",
+        Some(ResultsHold::Never) => "never",
+        Some(ResultsHold::Always) => "always",
+        Some(ResultsHold::UntilEnd) => "until_end",
+        Some(ResultsHold::LastMinutes { minutes, .. }) if minutes <= 0 => "never",
+        Some(ResultsHold::LastMinutes {
+            opened_ms: Some(0), ..
+        }) => "until_reveal",
+        Some(ResultsHold::LastMinutes { .. }) => "late",
+    }
 }
 
 /// Sets where the overlays play team feeds from; announces `studio.feeds`.
@@ -1702,11 +1727,38 @@ fn announce_to_staff(host: &Host, contest_id: i32, topic: &str) {
     }
 }
 
+/// Whether teams' screens may go on air, given whether a console or the
+/// director's list asks for them: only while the contest's results are
+/// known to be public (the route asks the host, `results_held`), or while
+/// staff let screens on air though results are held. The caller's word
+/// only chooses the webcam over the screen; it never puts a screen on air.
+fn screens_on_air(
+    host: &Host,
+    req: &PluginHttpRequest,
+    contest_id: i32,
+) -> Result<impl Fn(bool) -> bool + use<>, ApiError> {
+    let open = req
+        .contest
+        .as_ref()
+        .and_then(|contest| contest.results_held)
+        .is_some_and(|held| held.is_open());
+    let while_held = feeds::read(host, contest_id)?.screens_while_held;
+    Ok(move |asked| screens_allowed(asked, open, while_held))
+}
+
+/// [`screens_on_air`]'s rule: staff's word stands; otherwise the asker's,
+/// only while results are public.
+fn screens_allowed(asked: bool, results_open: bool, while_held: bool) -> bool {
+    while_held || (asked && results_open)
+}
+
 /// Studio's own reading of which teams may go on air now, by team and
-/// whether screens may: the relay's latest report, when a relay is set, and
-/// the machines ([`suggestions::showable`]).
+/// whether screens are asked for: the relay's latest report, when a relay
+/// is set, and the machines ([`suggestions::showable`]), with screens as
+/// [`screens_on_air`] allows them.
 fn showable_now(
     host: &Host,
+    req: &PluginHttpRequest,
     contest_id: i32,
 ) -> Result<impl Fn(i32, bool) -> bool + use<>, ApiError> {
     let settings = feeds::read(host, contest_id)?;
@@ -1715,14 +1767,9 @@ fn showable_now(
         None => None,
     };
     let capture = capture::read(host, contest_id)?;
-    let held_screens = settings.screens_while_held;
+    let screens_on = screens_on_air(host, req, contest_id)?;
     Ok(move |team, screens| {
-        suggestions::showable(
-            team,
-            relay.as_ref(),
-            Some(&capture),
-            screens || held_screens,
-        )
+        suggestions::showable(team, relay.as_ref(), Some(&capture), screens_on(screens))
     })
 }
 
@@ -1799,7 +1846,59 @@ pub fn handle_suggestions(
         )
         .into());
     }
-    let showable = showable_now(host, info.id)?;
+    let showable = showable_now(host, req, info.id)?;
     let served = suggestions::read(host, info.id, showable)?;
     ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use broccoli_server_sdk::types::ResultsHold;
+
+    use super::{hold_while_running, screens_allowed};
+
+    /// Each rule names how it holds results while the contest runs; a
+    /// window opened at the start holds the whole contest.
+    #[test]
+    fn a_rule_names_how_it_holds_results_while_the_contest_runs() {
+        let last = |minutes, opened_ms| ResultsHold::LastMinutes {
+            minutes,
+            revealed: false,
+            opened_ms,
+        };
+        for (rule, named) in [
+            (None, "unknown"),
+            (Some(ResultsHold::Never), "never"),
+            (Some(ResultsHold::Always), "always"),
+            (Some(ResultsHold::UntilEnd), "until_end"),
+            (Some(last(60, None)), "late"),
+            (Some(last(60, Some(240 * 60_000))), "late"),
+            (Some(last(60, Some(0))), "until_reveal"),
+            (Some(last(0, Some(0))), "never"),
+        ] {
+            assert_eq!(hold_while_running(rule), named, "{rule:?}");
+        }
+    }
+
+    /// A screen goes on air only while results are public and the caller
+    /// asks for it, or while staff let screens on air though results are
+    /// held; held or unknown results (not open) never let one on.
+    #[test]
+    fn a_screen_goes_on_air_only_while_results_are_public_or_staff_let_it() {
+        for (asked, open, while_held, on_air) in [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, false, false, false),
+            (false, false, false, false),
+            (true, false, true, true),
+            (false, false, true, true),
+            (false, true, true, true),
+        ] {
+            assert_eq!(
+                screens_allowed(asked, open, while_held),
+                on_air,
+                "asked {asked}, open {open}, while held {while_held}"
+            );
+        }
+    }
 }

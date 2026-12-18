@@ -1022,6 +1022,7 @@ mod tests {
             participant: false,
             broadcast: broadcast.then_some(broccoli_server_sdk::types::BroadcastScope::Overlay),
             results_held: None,
+            results_hold: None,
         });
         shared_request(&request, &[])
     }

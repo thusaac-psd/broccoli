@@ -80,6 +80,13 @@ pub struct RouteContest {
     /// reads as held to anything shown only while results are public.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub results_held: Option<super::ResultsHeld>,
+    /// The rule `results_held` was worked out from, as the contest type
+    /// declares it, for a route that asks; absent when it asks of a type
+    /// that declares none or cannot answer. A route says from it when
+    /// results will be held (`UntilEnd`: until the end), where the value
+    /// says only whether they are held now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results_hold: Option<super::ResultsHold>,
 }
 
 /// Who a broadcast key is for, chosen when it is made. The host reads the

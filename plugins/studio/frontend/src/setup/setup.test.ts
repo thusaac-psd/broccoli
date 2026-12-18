@@ -352,6 +352,49 @@ test('a code machines still enrol with warns once the contest runs', () => {
   assert.equal(overall(lines(true)), 'warn');
 });
 
+test('a contest that holds its results while it runs says how, and a freeze does not', () => {
+  type Hold =
+    | 'always'
+    | 'until_end'
+    | 'until_reveal'
+    | 'late'
+    | 'never'
+    | 'unknown';
+  const at = (
+    hold: Hold,
+    {
+      ended = false,
+      whileHeld = false,
+      results = 'held' as 'held' | 'open' | 'unknown',
+    } = {},
+  ) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 200, full: true } },
+      runs: { data: {} },
+      show: { data: show('board') },
+      relay: noFeeds,
+      results: { results, hold, ended, whileHeld },
+    }).find((c) => c.id === 'results');
+  const warn = (reason: string) => ({ id: 'results', state: 'warn', reason });
+  assert.deepEqual(at('always'), warn('always'));
+  assert.deepEqual(at('until_end', { results: 'open' }), warn('untilEnd'));
+  assert.deepEqual(at('until_reveal'), warn('untilReveal'));
+  assert.deepEqual(at('unknown', { results: 'unknown' }), warn('unknown'));
+  assert.deepEqual(
+    at('until_end', { whileHeld: true }),
+    warn('untilEndScreens'),
+  );
+  // A freeze holds only a last stretch, which the board shows; nothing
+  // holds once the contest is over that the board does not say.
+  assert.equal(at('late'), undefined);
+  assert.equal(at('never', { results: 'open' }), undefined);
+  assert.equal(at('until_end', { ended: true, results: 'open' }), undefined);
+  assert.equal(at('until_reveal', { ended: true }), undefined);
+});
+
 test('the machines line names Wayland desktops before other trouble', () => {
   const lines = (machines?: {
     attention: number;

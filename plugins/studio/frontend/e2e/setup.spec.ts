@@ -169,6 +169,37 @@ test.describe('broadcast setup', () => {
     await expect(check(page, 'release')).toContainText('Refresh its browser');
   });
 
+  test('says when the contest holds its results until it ends', async ({
+    page,
+  }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [
+        [
+          'GET',
+          at(FEEDS),
+          () => ({
+            relay_url: null,
+            tokens_enforced: false,
+            screens_while_held: false,
+            results: 'open',
+            hold: 'until_end',
+            ended: false,
+          }),
+        ],
+      ],
+    });
+    await expect(check(page, 'results')).toHaveAttribute('data-state', 'warn');
+    await expect(check(page, 'results')).toContainText(
+      'This contest holds its results until it ends, so the broadcast keeps team screens off until then.',
+    );
+    await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
+      'data-state',
+      'warn',
+    );
+  });
+
   test('makes a key for OBS with its addresses and a scene collection', async ({
     page,
   }) => {

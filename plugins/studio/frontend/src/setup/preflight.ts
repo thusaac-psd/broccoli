@@ -2,7 +2,7 @@
 // its state and what to do about it. Decided here, apart from React, so the
 // rules unit-test.
 import type { Standing } from '../console/model.ts';
-import type { Show } from '../feed/types.ts';
+import type { FeedSettings, Show } from '../feed/types.ts';
 
 export type CheckState = 'ok' | 'warn' | 'fail' | 'unknown';
 
@@ -19,6 +19,7 @@ export interface Check {
     | 'relay'
     | 'enrolCode'
     | 'machines'
+    | 'results'
     | 'onAir';
   state: CheckState;
   /** Which of the line's fixes applies, when it has more than one. */
@@ -50,6 +51,15 @@ export interface PreflightInput {
   /** The contest has started and the capture machines' enrolment code
       still works, so anyone holding it can enrol a machine. */
   codeLiveWhileRunning?: boolean;
+  /** Whether the contest's results are public now, how its type holds
+      them while it runs, whether it has ended, and whether staff let
+      screens on air while results are held; null while not read. */
+  results?: {
+    results: FeedSettings['results'];
+    hold: FeedSettings['hold'];
+    ended: boolean;
+    whileHeld: boolean;
+  } | null;
   /** The capture machines, when any enrolled: how many need someone, and
       how many cannot capture their screen because it runs on Wayland. */
   machines?: {
@@ -140,6 +150,30 @@ function relayLine(
   return { id: 'relay', state: 'ok' };
 }
 
+/**
+ * The results line, while the contest has not ended, when its type holds
+ * results for the whole of it (always, until the end, or until the reveal
+ * after it), or cannot say. A freeze holds them only for a last stretch,
+ * which the board already shows.
+ */
+function resultsLine(results: PreflightInput['results']): Check | null {
+  if (!results || results.ended) return null;
+  const screens = results.whileHeld ? 'Screens' : '';
+  const reason =
+    results.results === 'unknown' || results.hold === 'unknown'
+      ? 'unknown'
+      : results.hold === 'always'
+        ? 'always'
+        : results.hold === 'until_end'
+          ? 'untilEnd'
+          : results.hold === 'until_reveal'
+            ? 'untilReveal'
+            : null;
+  return reason
+    ? { id: 'results', state: 'warn', reason: `${reason}${screens}` }
+    : null;
+}
+
 /** A feed line: unknown while reading, its failure, or ok. A 404 is the
     contest type serving no such feed, which `missing` rates. */
 function feedLine(
@@ -226,6 +260,8 @@ export function preflight(input: PreflightInput): Check[] {
   checks.push(feedLine('runFeed', input.runs, 'warn'));
   const relay = relayLine(input.relay, input.sources);
   if (relay) checks.push(relay);
+  const results = resultsLine(input.results);
+  if (results) checks.push(results);
   if (input.codeLiveWhileRunning) {
     checks.push({ id: 'enrolCode', state: 'warn' });
   }

@@ -29,6 +29,9 @@ use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKerne
 pub struct Resolved {
     pub contest: Option<RouteContest>,
     pub problem_id: Option<i32>,
+    /// The contest's row as authorizing read it, so what the route asks of
+    /// the contest next (`results_held`) reads no row again.
+    pub row: Option<crate::entity::contest::Model>,
 }
 
 /// Check that `caller` may call a route with `access`, and resolve what the
@@ -97,6 +100,7 @@ pub async fn authorize(
             Ok(Resolved {
                 contest: None,
                 problem_id: Some(problem_id),
+                row: None,
             })
         }
         RouteTarget::Contest(target) => resolve_contest(state, user, target, params).await,
@@ -169,14 +173,16 @@ async fn resolve_contest(
     Ok(Resolved {
         contest: Some(RouteContest {
             id: contest.id,
-            contest_type: contest.contest_type,
+            contest_type: contest.contest_type.clone(),
             is_public: contest.is_public,
             phase,
             participant,
             broadcast: None,
             results_held: None,
+            results_hold: None,
         }),
         problem_id,
+        row: Some(contest),
     })
 }
 
@@ -219,14 +225,16 @@ async fn spectate(
     Ok(Resolved {
         contest: Some(RouteContest {
             id: contest.id,
-            contest_type: contest.contest_type,
+            contest_type: contest.contest_type.clone(),
             is_public: contest.is_public,
             phase,
             participant: false,
             broadcast,
             results_held: None,
+            results_hold: None,
         }),
         problem_id: None,
+        row: Some(contest),
     })
 }
 
@@ -259,14 +267,16 @@ async fn send_with_key(
     Ok(Resolved {
         contest: Some(RouteContest {
             id: contest.id,
-            contest_type: contest.contest_type,
+            contest_type: contest.contest_type.clone(),
             is_public: contest.is_public,
             phase,
             participant: false,
             broadcast: Some(pass.scope),
             results_held: None,
+            results_hold: None,
         }),
         problem_id: None,
+        row: Some(contest),
     })
 }
 
@@ -378,8 +388,10 @@ mod tests {
                 participant: false,
                 broadcast: None,
                 results_held: None,
+                results_hold: None,
             }),
             problem_id: Some(problem),
+            row: None,
         }
     }
 
