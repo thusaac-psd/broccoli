@@ -111,6 +111,14 @@ broccoli_server_sdk::refusal_codes! {
         /// No such danmaku is kept: danmaku is off, or it is older than the
         /// ones kept.
         NoSuchDanmaku = "NO_SUCH_DANMAKU",
+        /// Suggestions were posted with a key that is not a director key.
+        NotDirector = "NOT_DIRECTOR",
+        /// A post of suggestions is malformed, or names what the contest has
+        /// not.
+        InvalidSuggestions = "INVALID_SUGGESTIONS",
+        /// Suggestions are read by the contest's staff only: a reason can
+        /// name a run still being judged.
+        SuggestionsHidden = "SUGGESTIONS_HIDDEN",
     }
 }
 

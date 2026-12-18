@@ -317,6 +317,40 @@ const STATEMENTS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS studio_danmaku_message_contest
         ON studio_danmaku_message (contest_id, id DESC)
     "#,
+    // The director's suggestions (`suggestions`): the latest list a director
+    // key posted, its version (it grows only when the list changes), the
+    // engine that made it, and when the server received the last post.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_suggestion (
+        contest_id    INTEGER PRIMARY KEY,
+        version       BIGINT      NOT NULL,
+        list          JSONB       NOT NULL,
+        screens       BOOLEAN     NOT NULL,
+        engine        TEXT        NOT NULL,
+        made_at_ms    BIGINT      NOT NULL,
+        received_at   TIMESTAMPTZ
+    )
+    "#,
+    // Each suggestion as it was first shown and as it went (expired, or
+    // dropped from a later list), apart from the show's log so a director
+    // re-ranking twice a second never pushes a move out of it.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_suggestion_log (
+        id             BIGSERIAL PRIMARY KEY,
+        contest_id     INTEGER     NOT NULL,
+        action         TEXT        NOT NULL,
+        suggestion_id  TEXT        NOT NULL,
+        shot           JSONB       NOT NULL,
+        reason         JSONB       NOT NULL,
+        stakes         TEXT        NOT NULL,
+        engine         TEXT        NOT NULL,
+        at             TIMESTAMPTZ NOT NULL
+    )
+    "#,
+    r#"
+    CREATE INDEX IF NOT EXISTS studio_suggestion_log_contest
+        ON studio_suggestion_log (contest_id, id)
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {

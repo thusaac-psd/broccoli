@@ -22,6 +22,7 @@ pub mod show;
 pub mod slate;
 pub mod slates;
 pub mod store;
+pub mod suggestions;
 pub mod venue;
 pub mod venues;
 
@@ -70,6 +71,8 @@ mod entry {
     http_entry!(api_save_feeds => handlers::handle_save_feeds);
     http_entry!(api_screens_while_held => handlers::handle_screens_while_held);
     http_entry!(api_feed_token => handlers::handle_feed_token);
+    http_entry!(api_post_suggestions => handlers::handle_post_suggestions);
+    http_entry!(api_suggestions => handlers::handle_suggestions);
     http_entry!(api_relay_config => handlers::handle_relay_config);
     http_entry!(api_relay_auth => handlers::handle_relay_auth);
     http_entry!(api_relay_report => handlers::handle_relay_report);

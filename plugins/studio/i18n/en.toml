@@ -12,6 +12,9 @@
 'studio.apiError.INVALID_RELAY' = 'The relay address is an http or https address with no query, fragment or password, up to 300 characters.'
 'studio.apiError.RELAY_KEY' = 'A relay key only fetches the relay’s own settings. Open overlays and the console with an OBS or MC tablet key.'
 'studio.apiError.DIRECTOR_KEY' = 'A director key proposes shots and plays no feed. Open overlays and the console with an OBS or MC tablet key.'
+'studio.apiError.NOT_DIRECTOR' = 'Suggestions are posted with a director key.'
+'studio.apiError.INVALID_SUGGESTIONS' = 'The suggestions are malformed, too many, or name a team or scene the contest does not have.'
+'studio.apiError.SUGGESTIONS_HIDDEN' = "Suggestions are for the contest's staff."
 'studio.apiError.NOT_RELAY' = 'Only the media relay, with its own key, reads this.'
 'studio.apiError.FEED_REFUSED' = 'The relay refused this feed: the token is missing, expired or for another contest.'
 'studio.apiError.RELAY_BUSY' = 'Another relay is running for this contest. Stop it first, or start this one with --take-over to replace it.'

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow, CellStatus};
 use broccoli_server_sdk::run_feed::{RunFeed, RunStatus};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How long a first solve, a new leader or a long-awaited solve stays news,
 /// in contest seconds.
@@ -32,8 +32,8 @@ pub const PER_KIND: usize = 3;
 
 /// Why a story is worth a cut, as a message key and its values: the
 /// console, the tablet and the log each render it in their own language.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "key", rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "key", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Reason {
     /// The first team to solve `problem`.
     FirstSolve { team: i32, problem: String },
@@ -109,7 +109,7 @@ impl Reason {
 }
 
 /// How much a story matters, coarsely: all a reader needs besides the order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stakes {
     High,
