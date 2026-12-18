@@ -203,8 +203,9 @@ pub fn first_solves(runs: &RunFeed, now: i64) -> Vec<Story> {
             },
             stakes: Stakes::High,
             scene: Scene::FirstSolve(run.label.clone()),
-            // Newer first, by a point a minute.
-            weight: -(now - run.contest_seconds) / 60,
+            // Newer first, by the second: the newest first solve leads,
+            // and two keep their order however long they stay news.
+            weight: run.contest_seconds - now,
             until_seconds: run.contest_seconds + FRESH_SECONDS,
         });
     }
