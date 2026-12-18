@@ -317,6 +317,18 @@ export function useBroadcastApi(contestId: number) {
         if (error) throw error;
         return data.key;
       },
+      /** A key of `scope`, with its id to revoke it by. */
+      makeKeyWithId: async (
+        label: string,
+        scope: BroadcastScope,
+      ): Promise<{ key: string; id: number }> => {
+        const { data, error } = await client.POST(
+          '/contests/{id}/broadcast-keys',
+          { params: { path: { id: contestId } }, body: { label, scope } },
+        );
+        if (error) throw error;
+        return { key: data.key, id: data.broadcast_key.id };
+      },
       /** A display key for one venue screen: the key, and its id to
           revoke it by when the screen is forgotten. */
       makeScreenKey: async (

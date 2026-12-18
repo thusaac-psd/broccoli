@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import {
+  ErrorReply,
   expect,
   mockApi,
   type MockRoute,
@@ -629,6 +630,50 @@ test.describe('broadcast setup', () => {
       dialog.getByRole('textbox', { name: 'Remove the relay later' }),
     ).toHaveValue('sudo ./broccoli-feeds relay uninstall --contest 1');
     await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
+  });
+
+  test('makes the relay and suggestions keys as a pair, revoking the relay key when its partner fails', async ({
+    page,
+  }) => {
+    let made = 0;
+    const revoked: string[] = [];
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => {
+            made += 1;
+            return made === 1
+              ? {
+                  key: 'bk_relay_e2e',
+                  broadcast_key: key(6, 'Media relay', false, 'relay'),
+                }
+              : new ErrorReply(500, { code: 'INTERNAL', message: 'down' });
+          },
+        ],
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys\/6\/revoke$/,
+          (url) => {
+            revoked.push(url.pathname);
+            return {};
+          },
+        ],
+        ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
+      ],
+    });
+    await page.getByRole('tab', { name: 'Team feeds' }).click();
+    await page.getByRole('button', { name: 'New relay key' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    // No half-made pair: the relay key is revoked, and nothing is shown as made.
+    await expect
+      .poll(() => revoked)
+      .toEqual(['/api/v1/contests/1/broadcast-keys/6/revoke']);
+    await expect(page.getByRole('textbox', { name: 'Relay key' })).toHaveCount(
+      0,
+    );
   });
 
   test('makes a suggestions key with the command that installs the director', async ({
