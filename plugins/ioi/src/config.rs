@@ -1,4 +1,4 @@
-use broccoli_server_sdk::types::TestCaseRow;
+use broccoli_server_sdk::types::{ResultsHold, TestCaseRow};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +177,24 @@ pub struct ContestConfig {
     pub tokens: TokenConfig,
 }
 
+impl ContestConfig {
+    /// How this contest holds its results back from the public, as the host's
+    /// `results_hold` query asks. A board only staff see holds them always;
+    /// a level that hides the scoreboard's per-problem scores from
+    /// contestants holds them until the end, when everyone reads them in
+    /// full ([`FeedbackLevel::for_scores`]); otherwise the board is public as
+    /// it changes.
+    pub fn results_hold(&self) -> ResultsHold {
+        if self.scoreboard_visibility == ScoreboardVisibility::AdminsOnly {
+            ResultsHold::Always
+        } else if self.feedback_level.shows_subtask_scores() {
+            ResultsHold::Never
+        } else {
+            ResultsHold::UntilEnd
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SubtaskDef {
     pub name: String,
@@ -241,6 +259,50 @@ mod tests {
     use super::*;
     use broccoli_server_sdk::Host;
     use serde_json::json;
+
+    /// The rule follows the scoreboard's audience first, then what a
+    /// contestant's level shows of it during the contest.
+    #[test]
+    fn the_hold_rule_follows_who_reads_the_board_and_what_it_shows() {
+        let mut config = ContestConfig::schema_defaults();
+        let cases = [
+            (
+                ScoreboardVisibility::AllContestViewers,
+                FeedbackLevel::Full,
+                ResultsHold::Never,
+            ),
+            (
+                ScoreboardVisibility::AllContestViewers,
+                FeedbackLevel::SubtaskScores,
+                ResultsHold::Never,
+            ),
+            (
+                ScoreboardVisibility::AllContestViewers,
+                FeedbackLevel::TotalOnly,
+                ResultsHold::UntilEnd,
+            ),
+            (
+                ScoreboardVisibility::AllContestViewers,
+                FeedbackLevel::None,
+                ResultsHold::UntilEnd,
+            ),
+            (
+                ScoreboardVisibility::AdminsOnly,
+                FeedbackLevel::Full,
+                ResultsHold::Always,
+            ),
+            (
+                ScoreboardVisibility::AdminsOnly,
+                FeedbackLevel::None,
+                ResultsHold::Always,
+            ),
+        ];
+        for (visibility, level, rule) in cases {
+            config.scoreboard_visibility = visibility;
+            config.feedback_level = level;
+            assert_eq!(config.results_hold(), rule, "{visibility:?} {level:?}");
+        }
+    }
 
     /// The manifest offers exactly the methods scoring knows, by the names
     /// they are stored under, and `ALL` lists every variant (the match fails
