@@ -535,14 +535,16 @@ export const NOTICE = SHOW.replace(/\/show$/, '/recording/notice');
 const HOUR_MS = 3_600_000;
 
 /**
- * The contest's recording as the setup page reads it: off by default, for
- * the 200 machines of the extreme board, with the relay's disk reported.
+ * The contest's recording as the setup page reads it: off, as staff chose,
+ * for the 200 machines of the extreme board, with the relay's disk
+ * reported.
  */
 export function recording(over: Record<string, unknown> = {}) {
   const now = NOW;
   const perHour = (kbps: number) => ((kbps * 1000) / 8) * 200 * 3600;
   return {
     mode: 'off',
+    chosen: true,
     retention_days: 30,
     window_start_ms: now - HOUR_MS,
     window_end_ms: now + 5 * HOUR_MS,
@@ -552,6 +554,8 @@ export function recording(over: Record<string, unknown> = {}) {
     stopped_for_space: false,
     machines: 200,
     estimates: {
+      // The last 10 minutes and one segment.
+      replays: (perHour(1_000) * 660) / 3600,
       webcams: perHour(1_000) * 6,
       screens: perHour(1_500) * 6,
       both: perHour(2_500) * 6,

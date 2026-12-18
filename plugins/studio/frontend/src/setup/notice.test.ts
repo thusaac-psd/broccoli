@@ -16,6 +16,10 @@ test('contestants are told what is recorded, or that feeds go live only', () => 
     noticeKey({ capture: true, mode: 'webcams' }),
     'studio.notice.webcams',
   );
+  assert.equal(
+    noticeKey({ capture: true, mode: 'replays' }),
+    'studio.notice.replays',
+  );
   assert.equal(noticeKey({ capture: true, mode: 'off' }), 'studio.notice.live');
   assert.equal(noticeKey({ capture: false, mode: 'off' }), null);
 });

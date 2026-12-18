@@ -982,6 +982,54 @@ pub fn handle_playback(
     }))
 }
 
+/// The scene that replays a team's webcam around a verdict, named by the
+/// team (`team`).
+pub const REPLAY_SCENE: &str = "replay";
+
+/// A replay token for the team of the replay on air, or else in preview,
+/// for an overlay key or the contest's staff, and where to play it from.
+/// Logged among who opened which team's recordings.
+pub fn handle_replay_token(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let (info, staff) = broadcast_reader(req)?;
+    let no_replay = |text: &str| -> ApiError {
+        PluginHttpResponse::refuse(409, Refusal::NoReplay, text).into()
+    };
+    if !staff && info.broadcast != Some(BroadcastScope::Overlay) {
+        return Err(no_replay("Only an overlay key plays a replay"));
+    }
+    let (stored, _) = store::read(host, info.id)?;
+    let show = &stored.show;
+    let team = [&show.program, &show.preview]
+        .into_iter()
+        .find(|shot| shot.scene == REPLAY_SCENE)
+        .and_then(|shot| shot.params.get("team"))
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|team| i32::try_from(team).ok())
+        .ok_or_else(|| no_replay("No replay is on air or in preview"))?;
+    let Some(base) = feeds::read(host, info.id)?
+        .relay_url
+        .as_deref()
+        .and_then(relay::playback_base)
+    else {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::NoRelay,
+            "Set the relay's address first",
+        )
+        .into());
+    };
+    let token = relay::issue_replay_token(host, info.id, team)?;
+    ok(serde_json::json!({
+        "token": token,
+        "expires_in_secs": relay::REPLAY_TOKEN_SECS,
+        "base": base,
+        "path": format!("c{}/u{team}/cam", info.id),
+    }))
+}
+
 fn no_such_slate() -> ApiError {
     PluginHttpResponse::refuse(404, Refusal::NoSuchSlate, "No such slate in this contest").into()
 }

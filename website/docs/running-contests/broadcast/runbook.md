@@ -54,8 +54,11 @@ not use, such as team feeds or danmaku.
    together: a server older than its relay refuses the relay's suggestions.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
-3. Under **Recording**, turn recording on if you want it. The relay records from
-   half an hour before the start to half an hour after the end.
+3. Under **Recording**, choose what the relay keeps, from half an hour before
+   the start to half an hour after the end. **Replays only**, the default once
+   a relay is set, keeps the last 10 minutes of webcams for replays on air.
+   **Full** keeps webcams, screens or both for the days you choose. **Off**
+   keeps nothing.
 
 ### Broadcast machine
 
@@ -139,4 +142,5 @@ Run it with the teams at their machines, before the contest starts.
 
 - Revoke the broadcast keys you no longer need.
 - Turn danmaku off, which deletes the danmaku kept.
-- Recordings are deleted on the date shown under **Recording**.
+- Full recordings are deleted on the date shown under **Recording**. Replays
+  keep only their last 10 minutes.

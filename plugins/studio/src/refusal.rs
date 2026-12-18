@@ -119,6 +119,9 @@ broccoli_server_sdk::refusal_codes! {
         /// their reasons hold only what the public feeds show, but they are
         /// the desk's working list, not something to put on screen.
         SuggestionsHidden = "SUGGESTIONS_HIDDEN",
+        /// A replay's clip was asked for while no replay is on air or in
+        /// preview, or by a key that plays none.
+        NoReplay = "NO_REPLAY",
     }
 }
 

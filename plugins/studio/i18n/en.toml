@@ -34,6 +34,7 @@
 'studio.apiError.TOO_MANY_SLATES' = 'A contest keeps at most {max} slates. Delete one first.'
 'studio.apiError.SLATE_CHANGED' = 'Someone else saved this slate. Reload them, then make your change again.'
 'studio.apiError.SLATE_NOT_ON_AIR' = 'That slate is not on air.'
+'studio.apiError.NO_REPLAY' = 'No replay is on air or ready in preview.'
 'studio.apiError.INVALID_KIT' = "These logos and colours can't be saved: {reason}"
 'studio.apiError.KIT_CHANGED' = 'Someone else saved the logos and colours. Reload them, then make your change again.'
 'studio.apiError.AUTO_NOT_DRIVER' = 'Auto is off, or another console is driving it.'
@@ -1083,7 +1084,13 @@
 'studio.setup.recording.overdue' = 'Recordings are past their retention, but the relay that deletes them has not run since. Start the relay, or delete them below. Due on'
 'studio.setup.recording.noDisk' = 'The relay has not reported its disk yet.'
 'studio.setup.recording.record' = 'Record'
-'studio.setup.recording.mode.off' = 'Off'
+'studio.setup.recording.plan.off' = 'Off'
+'studio.setup.recording.plan.replays' = 'Replays only (last {minutes} minutes of webcams)'
+'studio.setup.recording.plan.full' = 'Full'
+'studio.setup.recording.fullWhich' = 'Keep'
+'studio.setup.recording.defaultReplays' = 'Replays only is the default once a relay is set. Save to keep it, or choose another.'
+'studio.setup.recording.defaultOff' = 'Nothing is recorded until a relay is set; then replays only is the default.'
+'studio.setup.recording.replaysHint' = 'About {size} at any one time for {machines} machines: the relay keeps the last {minutes} minutes of webcams for replays and deletes older footage as it goes.'
 'studio.setup.recording.mode.webcams' = 'Webcams'
 'studio.setup.recording.mode.screens' = 'Screens'
 'studio.setup.recording.mode.both' = 'Webcams and screens'
@@ -1116,6 +1123,7 @@
 'studio.setup.recording.opened' = "Recordings opened"
 'studio.setup.recording.openedNone' = "No one has opened a team's recordings."
 'studio.setup.recording.openedBy' = "{viewer} opened {team}"
+'studio.setup.recording.replayViewer' = 'A replay on air'
 'studio.setup.recording.goneTeam' = "a removed team"
 'studio.playback.column' = "Recordings"
 'studio.playback.open' = "Recordings"
@@ -1130,6 +1138,7 @@
 'studio.playback.from' = "Start"
 'studio.playback.seek' = "Where to start playing"
 'studio.notice.both' = "Your webcam and screen are recorded during the contest for the broadcast and to review the contest's integrity. Recordings are kept for {days} days and seen only by staff."
+'studio.notice.replays' = 'Your webcam and screen are shown on the contest broadcast. The last {minutes} minutes of your webcam are kept so the broadcast can replay a moment, then deleted. Nothing else is recorded.'
 'studio.notice.webcams' = "Your webcam is recorded during the contest for the broadcast and to review the contest's integrity, and your screen is shown on the broadcast. Recordings are kept for {days} days and seen only by staff."
 'studio.notice.screens' = "Your screen is recorded during the contest for the broadcast and to review the contest's integrity, and your webcam is shown on the broadcast. Recordings are kept for {days} days and seen only by staff."
 'studio.notice.live' = 'Your webcam and screen are shown on the contest broadcast. They are not recorded.'

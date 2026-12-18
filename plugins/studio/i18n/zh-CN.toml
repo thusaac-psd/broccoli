@@ -34,6 +34,7 @@
 'studio.apiError.TOO_MANY_SLATES' = '每场比赛最多保存 {max} 个图文页，请先删除一个。'
 'studio.apiError.SLATE_CHANGED' = '有人刚保存过这个图文页。请重新加载后再修改。'
 'studio.apiError.SLATE_NOT_ON_AIR' = '该图文页不在播出中。'
+'studio.apiError.NO_REPLAY' = '当前没有正在播出或已在预监中的回放。'
 'studio.apiError.INVALID_KIT' = '标志与配色无法保存：{reason}'
 'studio.apiError.KIT_CHANGED' = '有人刚保存过标志与配色。请重新加载后再修改。'
 'studio.apiError.AUTO_NOT_DRIVER' = '自动切换已关闭，或正由另一台导播台控制。'
@@ -1083,7 +1084,13 @@
 'studio.setup.recording.overdue' = '录像已超过保存期限，但负责删除的中继此后一直没有运行。请启动中继，或在下方删除。到期日：'
 'studio.setup.recording.noDisk' = '中继尚未上报磁盘情况。'
 'studio.setup.recording.record' = '录制内容'
-'studio.setup.recording.mode.off' = '不录'
+'studio.setup.recording.plan.off' = '不录'
+'studio.setup.recording.plan.replays' = '仅回放（摄像头最近 {minutes} 分钟）'
+'studio.setup.recording.plan.full' = '完整录制'
+'studio.setup.recording.fullWhich' = '保存内容'
+'studio.setup.recording.defaultReplays' = '填写中继地址后默认为“仅回放”。保存即确认，也可改选其他方式。'
+'studio.setup.recording.defaultOff' = '填写中继地址前不录制；填写后默认为“仅回放”。'
+'studio.setup.recording.replaysHint' = '{machines} 台机器同一时刻约占 {size}：中继只保留摄像头最近 {minutes} 分钟的画面用于回放，更早的画面随录随删。'
 'studio.setup.recording.mode.webcams' = '摄像头'
 'studio.setup.recording.mode.screens' = '屏幕'
 'studio.setup.recording.mode.both' = '摄像头和屏幕'
@@ -1116,6 +1123,7 @@
 'studio.setup.recording.opened' = "录像查看记录"
 'studio.setup.recording.openedNone' = "还没有人查看过选手录像。"
 'studio.setup.recording.openedBy' = "{viewer} 查看了 {team}"
+'studio.setup.recording.replayViewer' = '直播回放'
 'studio.setup.recording.goneTeam' = "已删除的队伍"
 'studio.playback.column' = "录像"
 'studio.playback.open' = "录像"
@@ -1130,6 +1138,7 @@
 'studio.playback.from' = "起点"
 'studio.playback.seek' = "播放起点"
 'studio.notice.both' = '比赛期间将录制你的摄像头和屏幕画面，用于直播和赛事公正性审查。录像保存 {days} 天，仅工作人员可查看。'
+'studio.notice.replays' = '你的摄像头和屏幕画面会出现在比赛直播中。摄像头最近 {minutes} 分钟的画面会暂存，供直播回放精彩瞬间，随后即被删除，其他内容不录制。'
 'studio.notice.webcams' = '比赛期间将录制你的摄像头画面，用于直播和赛事公正性审查；屏幕画面会在直播中出现。录像保存 {days} 天，仅工作人员可查看。'
 'studio.notice.screens' = '比赛期间将录制你的屏幕画面，用于直播和赛事公正性审查；摄像头画面会在直播中出现。录像保存 {days} 天，仅工作人员可查看。'
 'studio.notice.live' = '你的摄像头和屏幕画面会出现在比赛直播中，但不会录制。'

@@ -691,9 +691,9 @@ fn own_addresses() -> Vec<String> {
 /// What the relay records, and the delete it is carrying out.
 #[derive(Debug, Default)]
 struct Recorder {
-    /// What MediaMTX was last told: webcams, screens, retention. None after
-    /// MediaMTX starts, so it is told again.
-    applied: Option<(bool, bool, i32)>,
+    /// What MediaMTX was last told: webcams, screens, minutes kept. None
+    /// after MediaMTX starts, so it is told again.
+    applied: Option<(bool, bool, i64)>,
     disk: Option<DiskReport>,
     /// When the disk was last measured, and the walk running, if any: a
     /// report never waits on it.
@@ -751,10 +751,10 @@ impl Recorder {
     /// What to set once the window has closed by studio's last answer while
     /// something still records: nothing records past it, even when studio
     /// cannot be reached to say so.
-    fn past_window(&self, now: Instant) -> Option<(bool, bool, i32)> {
-        let (webcams, screens, days) = self.applied?;
+    fn past_window(&self, now: Instant) -> Option<(bool, bool, i64)> {
+        let (webcams, screens, keep) = self.applied?;
         (self.stop_at.is_some_and(|at| now >= at) && (webcams || screens))
-            .then_some((false, false, days))
+            .then_some((false, false, keep))
     }
 
     /// Turns recording on or off as studio answers, and starts a delete it
@@ -773,7 +773,7 @@ impl Recorder {
             self.set(
                 client,
                 options.contest,
-                (false, false, record.delete_after_days),
+                (false, false, record.keep_minutes()),
             )
             .await;
             let dir = options.dir.clone();
@@ -783,24 +783,24 @@ impl Recorder {
             ));
         }
         let wanted = if self.deleting.is_some() {
-            (false, false, record.delete_after_days)
+            (false, false, record.keep_minutes())
         } else {
-            (record.webcams, record.screens, record.delete_after_days)
+            (record.webcams, record.screens, record.keep_minutes())
         };
         self.set(client, options.contest, wanted).await;
     }
 
-    async fn set(&mut self, client: &reqwest::Client, contest: i32, wanted: (bool, bool, i32)) {
+    async fn set(&mut self, client: &reqwest::Client, contest: i32, wanted: (bool, bool, i64)) {
         if self.applied == Some(wanted) {
             return;
         }
-        let (webcams, screens, days) = wanted;
+        let (webcams, screens, keep_minutes) = wanted;
         let mut ok = true;
         for (kind, on) in [("cam", webcams), ("screen", screens)] {
             let route = recording::patch_route(&recording::path_name(contest, kind));
             match client
                 .patch(format!("{MEDIAMTX_API}{route}"))
-                .json(&recording::patch_body(on, days))
+                .json(&recording::patch_body(on, keep_minutes))
                 .send()
                 .await
             {
@@ -820,7 +820,7 @@ impl Recorder {
             }
         }
         if ok {
-            info!(webcams, screens, days, "recording set");
+            info!(webcams, screens, keep_minutes, "recording set");
             self.applied = Some(wanted);
         }
     }
