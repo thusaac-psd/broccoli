@@ -12,6 +12,16 @@ use crate::stories::{
     TRIES_RECENT_SECONDS,
 };
 
+/// The longest the engine goes without posting its list: when nothing
+/// changes it posts the same list again this often, so its readers know it
+/// still runs.
+pub const HEARTBEAT_MS: i64 = 2_000;
+
+/// How long a list stands without a post: three heartbeats. Past it, readers
+/// get no list and are told the suggestions stopped; one late or lost post
+/// is not enough.
+pub const STALE_MS: i64 = 3 * HEARTBEAT_MS;
+
 /// The most suggestions a list holds: what a director can weigh at a glance
 /// and take with the keys 1 to 5.
 pub const MAX_SUGGESTIONS: usize = 5;

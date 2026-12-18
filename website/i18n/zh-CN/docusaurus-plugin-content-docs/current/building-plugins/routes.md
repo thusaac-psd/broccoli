@@ -26,13 +26,15 @@ contest_type = "ioi"
 | 键 | 含义 |
 | --- | --- |
 | `method`、`path`、`handler` | HTTP 方法、路径模式以及响应它的导出函数。 |
-| `access` | 谁可以调用该路由：`public`、`user`（默认）、`participant` 或 `spectator`。 |
+| `access` | 谁可以调用该路由：`public`、`user`（默认）、`participant`、`spectator` 或 `broadcast`。 |
 | `permission` | 调用者必须持有的权限，例如 `contest:manage`。 |
 | `contest` | 指明路由所操作比赛的路径参数，写法与 `path` 中一致。 |
 | `problem` | 指明题目的路径参数：路由声明了 `contest` 时为该比赛中的题目，否则为独立题目。 |
 | `contest_type` | 路由唯一服务的比赛类型。需要同时声明 `contest`。 |
+| `scopes` | `broadcast` 路由接受的转播密钥用途，例如 `["director"]`。 |
+| `limits` | `broadcast` 路由的 `max_body_bytes`（最多 1 MiB）和 `per_second`，即一把密钥每秒最多发送的请求数（最多 100）。 |
 
-如果清单中这些键的组合是服务器无法执行的，插件不会加载，`broccoli-dev plugin build` 也会报告错误：`public` 路由指定了比赛、题目或权限，`participant` 未声明 `contest`，`spectator` 路由不是 `GET`、未声明比赛，或声明了题目或权限，`contest_type` 未声明 `contest`，参数不在 `path` 中，或出现未知的键。同一 `method` 和 `path` 声明两次的清单同样不会加载，因此路由的访问规则永远不会被后面的声明替换。
+如果清单中这些键的组合是服务器无法执行的，插件不会加载，`broccoli-dev plugin build` 也会报告错误：`public` 路由指定了比赛、题目或权限，`participant` 未声明 `contest`，`spectator` 路由不是 `GET`、未声明比赛，或声明了题目或权限，`broadcast` 路由未声明比赛、声明了题目或权限，或缺少 `scopes` 或 `limits`，其他路由声明了 `scopes` 或 `limits`，`contest_type` 未声明 `contest`，参数不在 `path` 中，或出现未知的键。同一 `method` 和 `path` 声明两次的清单同样不会加载，因此路由的访问规则永远不会被后面的声明替换。
 
 ## 谁可以调用
 
@@ -42,6 +44,7 @@ contest_type = "ioi"
 | `user` | 已登录的用户。 |
 | `participant` | 已在路由所属比赛中报名的已登录用户，或持有 `contest:manage` 的用户。 |
 | `spectator` | 与 `user` 一样可以读取路由所属比赛的任何人；在组织者公开了该比赛的榜单时，还包括其他任何人，无论是否登录。持有该比赛转播密钥的调用者无论榜单是否公开都可以读取。只能用于声明了比赛、未声明题目或权限的 `GET` 路由。 |
+| `broadcast` | 只有持有该比赛转播密钥、且密钥用途在 `scopes` 中的调用者，其他任何人都不行，无论是否登录。可以是任何方法。只能用于声明了比赛、未声明题目或权限，并声明了 `limits` 的路由。 |
 
 访问令牌无效、过期或已失效时，所有路由（包括 `public` 路由）都返回 `401`，以便网页客户端刷新令牌。用户的角色、密码或账号在令牌签发后发生变化，该令牌即失效。因此处理函数在 `req.auth` 中看到的始终是调用者当前的权限。
 
@@ -51,7 +54,7 @@ contest_type = "ioi"
 
 服务器为旁观者解析比赛的方式与其他调用者相同，`participant` 为 `false`，阶段为比赛自身的阶段；调用者未登录时没有 `auth`。处理函数向他们展示什么由你决定，与对待既非参赛者也非工作人员的已登录用户完全一样：比赛期间隐藏或临近结束时封榜的榜单，对旁观者同样隐藏或封榜。只在你愿意向任何能读取该比赛的人展示其答复的路由上声明 `spectator`，绝不要用于读取比赛题目的路由。
 
-转播密钥是组织者为某一场比赛的转播生成的只读密钥：转播画面通过 `X-Broadcast-Key` 请求头发送它，无论比赛榜单是否公开，都能读取该比赛的旁观者路由，而不能读取其他任何路由。处理函数看到的这类调用者是没有 `auth` 的旁观者，`contest.broadcast` 是密钥的用途：为播出画面创建的密钥是 `"overlay"`，为主持人和解说创建的是 `"desk"`（没有密钥时该字段不存在）。两种密钥都请展示榜单公开时你向旁观者展示的内容。叠加画面的密钥会出现在每个播出源的地址里，所以只给主持人看的内容（例如他们的备注）请只提供给 `"desk"` 密钥。服务器从不转发密钥本身；携带密钥的插件请求即使同时带有用户令牌也没有 `auth`，因此组织者预览转播画面时看到的就是播出的内容。该密钥也能打开比赛的实时事件流，收到发布给整场比赛的每条[实时更新](./live-updates.md)，因此你发布变化后，转播画面会立即重新读取你的路由。
+转播密钥是组织者为某一场比赛的转播生成的密钥：转播画面通过 `X-Broadcast-Key` 请求头发送它，无论比赛榜单是否公开，都能读取该比赛的旁观者路由，而不能读取其他任何路由。处理函数看到的这类调用者是没有 `auth` 的旁观者，`contest.broadcast` 是密钥的用途：为播出画面创建的密钥是 `"overlay"`，为主持人和解说创建的是 `"desk"`（没有密钥时该字段不存在）。两种密钥都请展示榜单公开时你向旁观者展示的内容。叠加画面的密钥会出现在每个播出源的地址里，所以只给主持人看的内容（例如他们的备注）请只提供给 `"desk"` 密钥。服务器从不转发密钥本身；携带密钥的插件请求即使同时带有用户令牌也没有 `auth`，因此组织者预览转播画面时看到的就是播出的内容。该密钥也能打开比赛的实时事件流，收到发布给整场比赛的每条[实时更新](./live-updates.md)，因此你发布变化后，转播画面会立即重新读取你的路由。
 
 ```toml
 [[server.routes]]
@@ -61,6 +64,28 @@ handler = "api_standings"
 access = "spectator"
 contest = "{contest_id}"
 contest_type = "icpc"
+```
+
+
+### 发送内容的程序
+
+除 `broadcast` 路由外，转播密钥只能读取。持有密钥的程序通过 `broadcast` 路由向插件发送内容，例如推荐下一个镜头的导播程序。处理函数运行前，服务器会先检查路由的规则：
+
+- 只有该比赛的、用途在 `scopes` 中的密钥能调用它，方法不限。不带密钥的请求得到 `401`，即使同时带有组织者的令牌也是如此；其他用途的密钥得到 `403`；其他比赛的密钥得到 `404`。密钥只从请求头读取，绝不从查询参数读取。
+- 请求体超过 `limits.max_body_bytes` 得到 `413`。同一把密钥一秒内超过 `limits.per_second` 次请求得到 `429`，按所有服务器合计。
+- 吊销的密钥在下一次请求时即失效。
+
+处理函数看到的调用者与旁观者路由上相同：没有 `auth`，并带有 `contest.broadcast`。请求体仍要校验：密钥的持有者是程序，密钥一旦泄露，持有者可以向这一场比赛发送你的路由接受的任何内容。让 `broadcast` 路由能改变的内容只限于其密钥用途所需。
+
+```toml
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/suggestions"
+handler = "api_post_suggestions"
+access = "broadcast"
+contest = "{contest_id}"
+scopes = ["director"]
+limits = { max_body_bytes = 8192, per_second = 10 }
 ```
 
 ## 服务器检查的内容

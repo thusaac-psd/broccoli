@@ -1,0 +1,865 @@
+//! The director's suggestions: the ranked list a program holding a director
+//! key posts (the engine `broccoli-feeds` runs), stored once per contest and
+//! read by the console and the MC tablet.
+//!
+//! Nothing in a post is trusted. Each suggestion is checked for its shape and
+//! bounds, names only the contest's own teams, and is served only while the
+//! team it shows may go on air by studio's own reading of the relay and the
+//! machines. The list goes stale by the server's clock, never the engine's.
+
+use std::collections::HashSet;
+
+use broccoli_server_sdk::Host;
+use broccoli_server_sdk::contest::elapsed_ms_sql;
+use broccoli_server_sdk::error::SdkError;
+use broccoli_studio_engine::{MAX_SUGGESTIONS, Reason, Stakes};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::capture::CaptureView;
+use crate::relay::{FeedState, RelayStatus};
+use crate::show::Shot;
+
+/// The most rows the suggestion log keeps for one contest; past it the
+/// oldest go. A director re-ranking twice a second for five hours, with
+/// every list changing, logs far fewer.
+pub const LOG_MAX: i64 = 50_000;
+
+pub use broccoli_studio_engine::{HEARTBEAT_MS, STALE_MS};
+
+/// How old the relay's last report may be for its word on a feed to count:
+/// three of its reports, which it sends every 2 seconds. Older, no feed is
+/// known to be up, so no team is showable.
+pub const RELAY_FRESH_SECS: f64 = 6.0;
+
+/// The scenes a suggestion may put on air: the ones the engine proposes.
+pub const SCENES: [&str; 3] = ["team", "first-solve", "board"];
+
+const ID_MAX: usize = 64;
+const ENGINE_MAX: usize = 32;
+const PROBLEM_MAX: usize = 16;
+/// Bounds every count a reason carries (places, tries, misses).
+const COUNT_MAX: u32 = 100_000;
+/// A contest lasts at most this long, in seconds: an expiry or a minute
+/// count past it is not a contest's.
+const CONTEST_MAX_SECONDS: i64 = 7 * 24 * 3600;
+
+/// One suggestion as the engine writes it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Suggestion {
+    /// Stable while the story lasts.
+    pub id: String,
+    pub shot: Shot,
+    pub reason: Reason,
+    pub stakes: Stakes,
+    /// Contest seconds after which the story is no news.
+    pub expires_at_seconds: i64,
+}
+
+impl Suggestion {
+    /// The team the suggestion shows, by its shot or its reason.
+    pub fn team(&self) -> Option<i32> {
+        shot_team(&self.shot).or_else(|| self.reason.team())
+    }
+}
+
+/// A post: the whole ranked list, best first.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Post {
+    /// The engine's name and version, for the log.
+    pub engine: String,
+    /// The engine's clock when it made the list, for the log only.
+    pub made_at_ms: i64,
+    /// Whether the engine's reading of the board lets screens on air: it
+    /// says which of a team's feeds must be up.
+    pub screens: bool,
+    pub list: Vec<Suggestion>,
+}
+
+/// The team a shot shows: a team scene's `team`.
+pub fn shot_team(shot: &Shot) -> Option<i32> {
+    if shot.scene != "team" {
+        return None;
+    }
+    shot.params
+        .get("team")
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|team| i32::try_from(team).ok())
+}
+
+fn bad(message: impl Into<String>) -> Result<(), String> {
+    Err(message.into())
+}
+
+fn word(text: &str, max: usize, what: &str) -> Result<(), String> {
+    let ok = !text.is_empty()
+        && text.chars().count() <= max
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ':' | '.' | '_' | '/'));
+    if ok {
+        Ok(())
+    } else {
+        bad(format!("{what} is 1 to {max} letters, digits or - : . _ /"))
+    }
+}
+
+/// An id: it carries a problem's label, so any letters, but no space or
+/// control character.
+fn id(text: &str) -> Result<(), String> {
+    let ok = !text.is_empty()
+        && text.chars().count() <= ID_MAX
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok {
+        Ok(())
+    } else {
+        bad(format!(
+            "A suggestion's id is 1 to {ID_MAX} characters with no space"
+        ))
+    }
+}
+
+fn count(value: u32, what: &str) -> Result<(), String> {
+    if value <= COUNT_MAX {
+        Ok(())
+    } else {
+        bad(format!("{what} is at most {COUNT_MAX}"))
+    }
+}
+
+/// What a post may name: the contest's teams, by user id, and its problems,
+/// by label.
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    pub teams: HashSet<i32>,
+    pub labels: HashSet<String>,
+}
+
+impl Roster {
+    fn label(&self, label: &str) -> Result<(), String> {
+        if self.labels.contains(label) {
+            Ok(())
+        } else {
+            bad(format!(
+                "Problem {} is not in this contest",
+                label.chars().take(PROBLEM_MAX).collect::<String>()
+            ))
+        }
+    }
+}
+
+/// Checks a reason's values: its teams and problems are the contest's, its
+/// counts are bounded.
+fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
+    let teams = &roster.teams;
+    if let Some(team) = reason.team()
+        && !teams.contains(&team)
+    {
+        return bad(format!("Team {team} is not in this contest"));
+    }
+    let problem = |problem: &str| roster.label(problem);
+    match reason {
+        Reason::FirstSolve { problem: p, .. } | Reason::Waiting { problem: p, .. } => problem(p),
+        Reason::NewLeader { .. } => Ok(()),
+        Reason::Overtake { place, from, .. } => {
+            count(*place, "A place")?;
+            count(*from, "A place")
+        }
+        Reason::SolveAfterMisses {
+            problem: p, misses, ..
+        } => {
+            problem(p)?;
+            count(*misses, "A count of misses")
+        }
+        Reason::TopTen { place, .. } => count(*place, "A place"),
+        Reason::FreezeSoon { minutes } => {
+            if (0..=CONTEST_MAX_SECONDS / 60).contains(minutes) {
+                Ok(())
+            } else {
+                bad("Minutes to the freeze are out of range")
+            }
+        }
+        Reason::AboutToPass {
+            problem: p, passes, ..
+        } => {
+            problem(p)?;
+            if teams.contains(passes) {
+                Ok(())
+            } else {
+                bad(format!("Team {passes} is not in this contest"))
+            }
+        }
+        Reason::ManyTries {
+            problem: p, tries, ..
+        } => {
+            problem(p)?;
+            count(*tries, "A count of tries")
+        }
+    }
+}
+
+/// Checks `post` against the contest's `roster`: at most
+/// [`MAX_SUGGESTIONS`], unique ids, known scenes with a well-formed shot,
+/// and only the contest's own teams and problems. The message says what is
+/// wrong.
+pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
+    let teams = &roster.teams;
+    word(&post.engine, ENGINE_MAX, "The engine's name")?;
+    if post.list.len() > MAX_SUGGESTIONS {
+        return bad(format!(
+            "A list holds at most {MAX_SUGGESTIONS} suggestions"
+        ));
+    }
+    let mut ids = HashSet::new();
+    for suggestion in &post.list {
+        id(&suggestion.id)?;
+        if !ids.insert(suggestion.id.as_str()) {
+            return bad(format!("The id {} is used twice", suggestion.id));
+        }
+        if !SCENES.contains(&suggestion.shot.scene.as_str()) {
+            return bad(format!(
+                "A suggestion puts on air one of {}",
+                SCENES.join(", ")
+            ));
+        }
+        if let Err((_, message)) = suggestion.shot.clone().checked() {
+            return bad(message);
+        }
+        if suggestion.shot.scene == "team" {
+            let Some(team) = shot_team(&suggestion.shot) else {
+                return bad("A team shot names its team");
+            };
+            if !teams.contains(&team) {
+                return bad(format!("Team {team} is not in this contest"));
+            }
+            if suggestion.reason.team().is_some_and(|other| other != team) {
+                return bad("A team shot shows the team its reason names");
+            }
+        }
+        if let Some(label) = suggestion.shot.params.get("problem") {
+            roster.label(label.as_str().unwrap_or_default())?;
+        }
+        check_reason(&suggestion.reason, roster)?;
+        if !(0..=CONTEST_MAX_SECONDS).contains(&suggestion.expires_at_seconds) {
+            return bad("An expiry is out of range");
+        }
+    }
+    Ok(())
+}
+
+/// Whether `team` may go on air now, by studio's own reading.
+///
+/// With no relay set, a team shot draws the team's card alone, so every
+/// team is. Otherwise the relay must have reported within
+/// [`RELAY_FRESH_SECS`] (older, no feed is known to be up), the feed the
+/// shot plays must be up (its screen while `screens`, else its webcam), and
+/// its machine must be neither paused, stopped nor awaiting confirmation.
+pub fn showable(
+    team: i32,
+    relay: Option<&RelayStatus>,
+    capture: Option<&CaptureView>,
+    screens: bool,
+) -> bool {
+    let Some(relay) = relay else {
+        return true;
+    };
+    if !relay
+        .heard_secs_ago
+        .is_some_and(|ago| ago <= RELAY_FRESH_SECS)
+    {
+        return false;
+    }
+    let Some(feeds) = relay.teams.iter().find(|each| each.user_id == team) else {
+        return false;
+    };
+    let feed = if screens { &feeds.screen } else { &feeds.cam };
+    if feed.state != FeedState::Up {
+        return false;
+    }
+    let Some(capture) = capture else {
+        return true;
+    };
+    if capture.paused {
+        return false;
+    }
+    capture
+        .agents
+        .iter()
+        .filter(|agent| agent.user_id == Some(team))
+        .all(|agent| !agent.stopped && !agent.reenrolled)
+}
+
+/// The list as readers get it: empty and `stale` once no post came for
+/// [`STALE_MS`], or before the first.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Served {
+    pub version: i64,
+    pub stale: bool,
+    /// Milliseconds since the last post, by the server's clock; none before
+    /// the first.
+    pub heard_ms_ago: Option<i64>,
+    pub engine: Option<String>,
+    pub list: Vec<Suggestion>,
+}
+
+/// What a reader is served from the stored list: nothing when stale, and
+/// only suggestions that have not expired and whose team is showable now.
+pub fn serve(
+    stored: Option<(i64, i64, String, Vec<Suggestion>)>,
+    contest_seconds: i64,
+    showable: impl Fn(i32) -> bool,
+) -> Served {
+    let Some((version, heard_ms_ago, engine, list)) = stored else {
+        return Served {
+            version: 0,
+            stale: true,
+            heard_ms_ago: None,
+            engine: None,
+            list: Vec::new(),
+        };
+    };
+    let stale = heard_ms_ago > STALE_MS;
+    let list = if stale {
+        Vec::new()
+    } else {
+        list.into_iter()
+            .filter(|each| each.expires_at_seconds > contest_seconds)
+            .filter(|each| each.team().is_none_or(&showable))
+            .collect()
+    };
+    Served {
+        version,
+        stale,
+        heard_ms_ago: Some(heard_ms_ago),
+        engine: Some(engine),
+        list,
+    }
+}
+
+/// What changed between two lists, for the log: the ids first shown, and
+/// the suggestions gone (expired by `contest_seconds`, or dropped).
+pub fn changes<'a>(
+    before: &'a [Suggestion],
+    after: &'a [Suggestion],
+    contest_seconds: i64,
+) -> (Vec<&'a Suggestion>, Vec<(&'a Suggestion, bool)>) {
+    let had: HashSet<&str> = before.iter().map(|each| each.id.as_str()).collect();
+    let has: HashSet<&str> = after.iter().map(|each| each.id.as_str()).collect();
+    let shown = after
+        .iter()
+        .filter(|each| !had.contains(each.id.as_str()))
+        .collect();
+    let gone = before
+        .iter()
+        .filter(|each| !has.contains(each.id.as_str()))
+        .map(|each| (each, each.expires_at_seconds <= contest_seconds))
+        .collect();
+    (shown, gone)
+}
+
+/// What a post did: `changed` when the list differs from the last, which
+/// then takes the next version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+    pub version: i64,
+    pub changed: bool,
+}
+
+#[derive(Deserialize)]
+struct StoredRow {
+    version: i64,
+    list: Value,
+    screens: bool,
+    contest_seconds: Option<f64>,
+}
+
+/// Contest `contest_id`'s teams and problem labels.
+pub fn contest_roster(host: &Host, contest_id: i32) -> Result<Roster, SdkError> {
+    #[derive(Deserialize)]
+    struct Team {
+        user_id: i32,
+    }
+    #[derive(Deserialize)]
+    struct Problem {
+        label: String,
+    }
+    let teams: Vec<Team> = host.db.query_with_args(
+        "SELECT user_id FROM contest_user WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    let problems: Vec<Problem> = host.db.query_with_args(
+        "SELECT label FROM contest_problem WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(Roster {
+        teams: teams.into_iter().map(|row| row.user_id).collect(),
+        labels: problems.into_iter().map(|row| row.label).collect(),
+    })
+}
+
+fn parse_list(list: Value) -> Result<Vec<Suggestion>, SdkError> {
+    serde_json::from_value(list)
+        .map_err(|e| SdkError::Other(format!("the stored suggestions: {e}")))
+}
+
+/// Stores a checked `post` for contest `contest_id`: it marks the list heard
+/// now, and when the list differs from the last it takes the next version
+/// and logs each suggestion first shown and each one gone (expired or
+/// dropped), with the engine that made the list. A post of the same list
+/// logs nothing. The host caps each key's posts (the route's `limits`).
+pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkError> {
+    let txn = host.db.begin()?;
+    txn.execute_with_args(
+        "INSERT INTO studio_suggestion \
+           (contest_id, version, list, screens, engine, made_at_ms) \
+         VALUES ($1, 0, '[]'::jsonb, false, '', 0) ON CONFLICT (contest_id) DO NOTHING",
+        &[Value::from(contest_id)],
+    )?;
+    let row: StoredRow = txn
+        .query_one_with_args(
+            &format!(
+                "SELECT s.version, s.list, s.screens, \
+                        ({}) / 1000.0 AS contest_seconds \
+                 FROM studio_suggestion s \
+                 JOIN contest c ON c.id = s.contest_id \
+                 WHERE s.contest_id = $1 FOR UPDATE OF s",
+                elapsed_ms_sql("c", "now()")
+            ),
+            &[Value::from(contest_id)],
+        )?
+        .ok_or_else(|| SdkError::Other("the suggestions row is gone".into()))?;
+    let before = parse_list(row.list)?;
+    let changed = before != post.list || row.screens != post.screens;
+    let version = if changed {
+        row.version + 1
+    } else {
+        row.version
+    };
+    let list = serde_json::to_value(&post.list).map_err(|e| SdkError::Other(e.to_string()))?;
+    txn.execute_with_args(
+        "UPDATE studio_suggestion SET version = $2, list = $3::jsonb, screens = $4, \
+           engine = $5, made_at_ms = $6, received_at = now() \
+         WHERE contest_id = $1",
+        &[
+            Value::from(contest_id),
+            Value::from(version),
+            Value::from(list.to_string()),
+            Value::from(post.screens),
+            Value::from(post.engine.as_str()),
+            Value::from(post.made_at_ms),
+        ],
+    )?;
+    let seconds = row.contest_seconds.unwrap_or(0.0).floor() as i64;
+    let (shown, gone) = changes(&before, &post.list, seconds);
+    let entries = shown.into_iter().map(|each| ("shown", each)).chain(
+        gone.into_iter()
+            .map(|(each, expired)| (if expired { "expired" } else { "dropped" }, each)),
+    );
+    for (action, each) in entries {
+        let json = |value: Result<Value, serde_json::Error>| {
+            value
+                .map(|value| value.to_string())
+                .map_err(|e| SdkError::Other(e.to_string()))
+        };
+        txn.execute_with_args(
+            "INSERT INTO studio_suggestion_log \
+               (contest_id, action, suggestion_id, shot, reason, stakes, engine, at) \
+             VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, now())",
+            &[
+                Value::from(contest_id),
+                Value::from(action),
+                Value::from(each.id.as_str()),
+                Value::from(json(serde_json::to_value(&each.shot))?),
+                Value::from(json(serde_json::to_value(&each.reason))?),
+                serde_json::to_value(each.stakes).map_err(|e| SdkError::Other(e.to_string()))?,
+                Value::from(post.engine.as_str()),
+            ],
+        )?;
+    }
+    if changed {
+        txn.execute_with_args(
+            "DELETE FROM studio_suggestion_log WHERE contest_id = $1 AND id <= \
+               (SELECT id FROM studio_suggestion_log WHERE contest_id = $1 \
+                ORDER BY id DESC OFFSET $2 LIMIT 1)",
+            &[Value::from(contest_id), Value::from(LOG_MAX)],
+        )?;
+    }
+    txn.commit()?;
+    Ok(Taken { version, changed })
+}
+
+/// One logged suggestion: `shown` when it first appeared, `expired` or
+/// `dropped` when it went, at UTC text `at`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoggedSuggestion {
+    pub action: String,
+    pub id: String,
+    pub shot: Value,
+    pub reason: Value,
+    pub stakes: String,
+    pub engine: String,
+    pub at: String,
+}
+
+/// The first `limit` logged suggestions of `contest_id`, oldest first, for
+/// the log's export.
+pub fn export_log(
+    host: &Host,
+    contest_id: i32,
+    limit: i64,
+) -> Result<Vec<LoggedSuggestion>, SdkError> {
+    host.db.query_with_args(
+        &format!(
+            "SELECT action, suggestion_id AS id, shot, reason, stakes, \
+                    engine, {} AS at \
+             FROM studio_suggestion_log WHERE contest_id = $1 ORDER BY id LIMIT $2",
+            crate::store::utc_text("at")
+        ),
+        &[Value::from(contest_id), Value::from(limit)],
+    )
+}
+
+#[derive(Deserialize)]
+struct ReadRow {
+    version: i64,
+    list: Value,
+    screens: bool,
+    engine: String,
+    heard_ms_ago: Option<f64>,
+    contest_seconds: Option<f64>,
+}
+
+/// Contest `contest_id`'s list as readers get it ([`serve`]), each team
+/// judged by `showable` with the screens the list was made for.
+pub fn read(
+    host: &Host,
+    contest_id: i32,
+    showable: impl Fn(i32, bool) -> bool,
+) -> Result<Served, SdkError> {
+    let row: Option<ReadRow> = host.db.query_one_with_args(
+        &format!(
+            "SELECT s.version, s.list, s.screens, s.engine, \
+                    extract(epoch FROM now() - s.received_at)::float8 * 1000 AS heard_ms_ago, \
+                    ({}) / 1000.0 AS contest_seconds \
+             FROM studio_suggestion s JOIN contest c ON c.id = s.contest_id \
+             WHERE s.contest_id = $1",
+            elapsed_ms_sql("c", "now()")
+        ),
+        &[Value::from(contest_id)],
+    )?;
+    let Some(row) = row else {
+        return Ok(serve(None, 0, |_| true));
+    };
+    let Some(heard) = row.heard_ms_ago else {
+        return Ok(serve(None, 0, |_| true));
+    };
+    let screens = row.screens;
+    Ok(serve(
+        Some((
+            row.version,
+            heard.round() as i64,
+            row.engine,
+            parse_list(row.list)?,
+        )),
+        row.contest_seconds.unwrap_or(0.0).floor() as i64,
+        |team| showable(team, screens),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::capture::AgentView;
+    use crate::relay::{FeedStatus, TeamFeedStatus};
+
+    fn teams() -> Roster {
+        Roster {
+            teams: [7, 8, 9].into_iter().collect(),
+            labels: ["A", "C", "甲"].into_iter().map(String::from).collect(),
+        }
+    }
+
+    fn post(list: serde_json::Value) -> Result<Post, serde_json::Error> {
+        serde_json::from_value(json!({
+            "engine": "broccoli-studio-engine/0.1.0",
+            "made_at_ms": 1,
+            "screens": true,
+            "list": list,
+        }))
+    }
+
+    fn first_solve(id: &str, team: i32) -> serde_json::Value {
+        json!({
+            "id": id,
+            "shot": { "scene": "team", "params": { "team": team } },
+            "reason": { "key": "first-solve", "team": team, "problem": "C" },
+            "stakes": "high",
+            "expires_at_seconds": 600,
+        })
+    }
+
+    #[test]
+    fn a_post_of_the_engine_shape_is_taken() {
+        let post = post(json!([first_solve("first-solve:7:C", 7), {
+            "id": "freeze-soon",
+            "shot": { "scene": "board", "params": {} },
+            "reason": { "key": "freeze-soon", "minutes": 4 },
+            "stakes": "filler",
+            "expires_at_seconds": 3600,
+        }]))
+        .unwrap();
+        assert_eq!(check(&post, &teams()), Ok(()));
+        assert_eq!(post.list[0].team(), Some(7));
+        // A label is the contest's own, whatever its letters.
+        let named = super::Post {
+            list: vec![
+                serde_json::from_value(json!({
+                    "id": "first-solve:7:甲",
+                    "shot": { "scene": "team", "params": { "team": 7 } },
+                    "reason": { "key": "first-solve", "team": 7, "problem": "甲" },
+                    "stakes": "high",
+                    "expires_at_seconds": 600,
+                }))
+                .unwrap(),
+            ],
+            ..post.clone()
+        };
+        assert_eq!(check(&named, &teams()), Ok(()));
+        assert_eq!(post.list[1].team(), None);
+    }
+
+    #[test]
+    fn unknown_reasons_fields_and_values_are_refused_by_shape() {
+        let unknown_key = json!([{
+            "id": "x", "shot": { "scene": "board" },
+            "reason": { "key": "free-text", "text": "anything" },
+            "stakes": "high", "expires_at_seconds": 1,
+        }]);
+        assert!(post(unknown_key).is_err());
+        let extra_field = json!([{
+            "id": "x", "shot": { "scene": "board" },
+            "reason": { "key": "new-leader", "team": 7, "note": "hi" },
+            "stakes": "high", "expires_at_seconds": 1,
+        }]);
+        assert!(post(extra_field).is_err());
+        let score = json!([{
+            "id": "x", "shot": { "scene": "board" },
+            "reason": { "key": "new-leader", "team": 7 },
+            "stakes": "high", "expires_at_seconds": 1, "weight": 9,
+        }]);
+        assert!(post(score).is_err());
+        let stakes = json!([{
+            "id": "x", "shot": { "scene": "board" },
+            "reason": { "key": "new-leader", "team": 7 },
+            "stakes": "urgent", "expires_at_seconds": 1,
+        }]);
+        assert!(post(stakes).is_err());
+    }
+
+    #[test]
+    fn a_post_is_checked_against_the_contest_and_its_bounds() {
+        let refused = |list: serde_json::Value| check(&post(list).unwrap(), &teams()).is_err();
+        // Six suggestions.
+        let six: Vec<_> = (0..6).map(|i| first_solve(&format!("s{i}"), 7)).collect();
+        assert!(refused(json!(six)));
+        // An id used twice.
+        assert!(refused(json!([first_solve("a", 7), first_solve("a", 8)])));
+        // A team that is not the contest's, in the shot or the reason.
+        assert!(refused(json!([first_solve("a", 99)])));
+        assert!(refused(json!([{
+            "id": "a", "shot": { "scene": "board" },
+            "reason": { "key": "about-to-pass", "team": 7, "problem": "C", "passes": 99 },
+            "stakes": "normal", "expires_at_seconds": 1,
+        }])));
+        // A shot that shows another team than its reason names.
+        assert!(refused(json!([{
+            "id": "a", "shot": { "scene": "team", "params": { "team": 8 } },
+            "reason": { "key": "new-leader", "team": 7 },
+            "stakes": "high", "expires_at_seconds": 1,
+        }])));
+        // A scene the engine never proposes.
+        assert!(refused(json!([{
+            "id": "a", "shot": { "scene": "slate", "params": { "slate": 1 } },
+            "reason": { "key": "new-leader", "team": 7 },
+            "stakes": "high", "expires_at_seconds": 1,
+        }])));
+        // A problem the contest does not have, in the reason or the shot.
+        assert!(refused(json!([{
+            "id": "a", "shot": { "scene": "board" },
+            "reason": { "key": "waiting", "team": 7, "problem": "<script>" },
+            "stakes": "normal", "expires_at_seconds": 1,
+        }])));
+        assert!(refused(json!([{
+            "id": "a", "shot": { "scene": "first-solve", "params": { "problem": "Z" } },
+            "reason": { "key": "first-solve", "team": 7, "problem": "C" },
+            "stakes": "high", "expires_at_seconds": 1,
+        }])));
+        // An id with spaces, and an expiry past any contest.
+        assert!(refused(json!([first_solve("two words", 7)])));
+        let mut late = first_solve("a", 7);
+        late["expires_at_seconds"] = json!(CONTEST_MAX_SECONDS + 1);
+        assert!(refused(json!([late])));
+    }
+
+    fn relay(heard: Option<f64>, cam: FeedState, screen: FeedState) -> RelayStatus {
+        let feed = |state| FeedStatus {
+            state,
+            readers: 0,
+            kbps: None,
+        };
+        RelayStatus {
+            heard_secs_ago: heard,
+            addresses: Vec::new(),
+            up: 0,
+            expected: 2,
+            teams: vec![TeamFeedStatus {
+                user_id: 7,
+                username: "t7".into(),
+                display_name: "T7".into(),
+                room: None,
+                seat: None,
+                cam: feed(cam),
+                screen: feed(screen),
+                cam_thumb: feed(FeedState::Never),
+                screen_thumb: feed(FeedState::Never),
+            }],
+        }
+    }
+
+    #[test]
+    fn a_team_is_showable_only_on_a_fresh_report_of_the_feed_it_plays() {
+        use FeedState::{Down, Up};
+        // No relay: the card alone goes on air.
+        assert!(showable(7, None, None, true));
+        let up = relay(Some(2.0), Up, Up);
+        assert!(showable(7, Some(&up), None, true));
+        // A report older than three of the relay's is no word at all, and
+        // none yet is none.
+        assert!(showable(
+            7,
+            Some(&relay(Some(RELAY_FRESH_SECS), Up, Up)),
+            None,
+            true
+        ));
+        assert!(!showable(
+            7,
+            Some(&relay(Some(RELAY_FRESH_SECS + 0.1), Up, Up)),
+            None,
+            true
+        ));
+        assert!(!showable(7, Some(&relay(None, Up, Up)), None, true));
+        // The feed the shot plays: the screen while screens may go on air.
+        let no_screen = relay(Some(1.0), Up, Down);
+        assert!(!showable(7, Some(&no_screen), None, true));
+        assert!(showable(7, Some(&no_screen), None, false));
+        // A team the relay does not list.
+        assert!(!showable(8, Some(&up), None, true));
+    }
+
+    #[test]
+    fn a_paused_stopped_or_unconfirmed_machine_keeps_its_team_off_air() {
+        let up = relay(Some(1.0), FeedState::Up, FeedState::Up);
+        let agent = |stopped, reenrolled| AgentView {
+            id: 1,
+            hostname: "lab-1".into(),
+            user_id: Some(7),
+            username: None,
+            display_name: None,
+            room: None,
+            seat: None,
+            stopped,
+            seen_secs_ago: Some(1.0),
+            report: None,
+            reenrolled,
+        };
+        let capture = |paused, agents| CaptureView {
+            code: None,
+            code_expires_in_secs: None,
+            paused,
+            thumbs: false,
+            started: true,
+            guessing: false,
+            agents,
+            teams: Vec::new(),
+        };
+        assert!(showable(
+            7,
+            Some(&up),
+            Some(&capture(false, vec![agent(false, false)])),
+            true
+        ));
+        assert!(!showable(
+            7,
+            Some(&up),
+            Some(&capture(true, vec![agent(false, false)])),
+            true
+        ));
+        assert!(!showable(
+            7,
+            Some(&up),
+            Some(&capture(false, vec![agent(true, false)])),
+            true
+        ));
+        assert!(!showable(
+            7,
+            Some(&up),
+            Some(&capture(false, vec![agent(false, true)])),
+            true
+        ));
+    }
+
+    fn listed(ids: &[(&str, i32, i64)]) -> Vec<Suggestion> {
+        ids.iter()
+            .map(|(id, team, expires)| {
+                let mut value = first_solve(id, *team);
+                value["expires_at_seconds"] = json!(expires);
+                serde_json::from_value(value).unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn readers_get_nothing_once_the_list_is_stale_and_only_showable_news() {
+        let list = listed(&[("a", 7, 100), ("b", 8, 50), ("c", 9, 100)]);
+        let fresh = serve(Some((3, STALE_MS, "e".into(), list.clone())), 60, |team| {
+            team != 9
+        });
+        assert!(!fresh.stale);
+        // b expired at 50; c's team may not go on air.
+        assert_eq!(
+            fresh.list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        let stale = serve(Some((3, STALE_MS + 1, "e".into(), list)), 60, |_| true);
+        assert!(stale.stale);
+        assert!(stale.list.is_empty());
+        assert_eq!(stale.heard_ms_ago, Some(STALE_MS + 1));
+        // A heartbeat a second late, or one lost, leaves the list standing.
+        for late in [HEARTBEAT_MS + 1_000, 2 * HEARTBEAT_MS + 500] {
+            assert!(!serve(Some((3, late, "e".into(), Vec::new())), 60, |_| true).stale);
+        }
+        let never = serve(None, 60, |_| true);
+        assert!(never.stale && never.heard_ms_ago.is_none() && never.list.is_empty());
+    }
+
+    #[test]
+    fn the_log_hears_what_was_first_shown_and_what_went_and_why() {
+        let before = listed(&[("a", 7, 100), ("b", 8, 50)]);
+        let after = listed(&[("a", 7, 100), ("c", 9, 100)]);
+        let (shown, gone) = changes(&before, &after, 60);
+        assert_eq!(
+            shown.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["c"]
+        );
+        // b went because it expired at 50, by contest second 60.
+        assert_eq!(gone.len(), 1);
+        assert_eq!((gone[0].0.id.as_str(), gone[0].1), ("b", true));
+        let (_, dropped) = changes(&after, &before, 60);
+        // c went before it expired: the engine dropped it.
+        assert!(dropped.iter().any(|(s, expired)| s.id == "c" && !expired));
+    }
+}

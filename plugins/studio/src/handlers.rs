@@ -21,6 +21,7 @@ use crate::show::{self, Move, Shot};
 use crate::slate::{self, Slate};
 use crate::slates::{self, Refused};
 use crate::store::{self, Mover, Stored};
+use crate::suggestions::{self, Post, Taken};
 use crate::venue::{self, Item, Plan};
 use crate::venues;
 
@@ -436,9 +437,25 @@ pub fn handle_auto_cut(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: AutoCutRequest = parse_body(req)?;
+    let contest_id = contest_id(req)?;
     // The console reads the board, which says whether results are held;
     // staff letting screens on air while they are is the studio's own word.
-    let screens = body.screens || feeds::read(host, contest_id(req)?)?.screens_while_held;
+    let screens = body.screens || feeds::read(host, contest_id)?.screens_while_held;
+    // Whether the team may go on air is studio's own reading of the relay
+    // and the machines, never the console's: a console whose reads stopped
+    // would cut to a feed that went down.
+    let team = suggestions::shot_team(&body.shot)
+        .or_else(|| body.why.team.and_then(|team| i32::try_from(team).ok()));
+    if let Some(team) = team
+        && !showable_now(host, contest_id)?(team, screens)
+    {
+        return Err(PluginHttpResponse::refuse(
+            409,
+            Refusal::AutoWaits,
+            "The team's feed is not known to be up",
+        )
+        .into());
+    }
     moved(
         host,
         req,
@@ -496,8 +513,8 @@ pub fn handle_log(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResp
 /// The most moves, and the most playbacks, one log export carries.
 pub const EXPORT_MAX: i64 = 50_000;
 
-/// The whole log for its export: every move on the show and every opening
-/// of a team's recordings, oldest first. `truncated` says a list stopped at
+/// The whole log for its export: every move on the show, every opening of a
+/// team's recordings and every suggestion shown and gone, oldest first. `truncated` says a list stopped at
 /// [`EXPORT_MAX`].
 pub fn handle_log_export(
     host: &Host,
@@ -506,13 +523,16 @@ pub fn handle_log_export(
     let contest_id = contest_id(req)?;
     let mut moves = store::export_log(host, contest_id, EXPORT_MAX + 1)?;
     let mut playbacks = recording::export_playbacks(host, contest_id, EXPORT_MAX + 1)?;
+    let mut suggestions = suggestions::export_log(host, contest_id, EXPORT_MAX + 1)?;
     let max = EXPORT_MAX as usize;
-    let truncated = moves.len() > max || playbacks.len() > max;
+    let truncated = moves.len() > max || playbacks.len() > max || suggestions.len() > max;
     moves.truncate(max);
     playbacks.truncate(max);
+    suggestions.truncate(max);
     ok(serde_json::json!({
         "moves": moves,
         "playbacks": playbacks,
+        "suggestions": suggestions,
         "truncated": truncated,
     }))
 }
@@ -598,7 +618,7 @@ pub fn handle_feed_token(
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::DirectorKey,
-            "A director key proposes shots and plays no feed",
+            "A Suggestions key proposes shots and plays no feed",
         )
         .into());
     }
@@ -1680,4 +1700,91 @@ fn announce_to_staff(host: &Host, contest_id: i32, topic: &str) {
             .log
             .info(&format!("Could not announce the change: {error}"));
     }
+}
+
+/// Studio's own reading of which teams may go on air now, by team and
+/// whether screens may: the relay's latest report, when a relay is set, and
+/// the machines ([`suggestions::showable`]).
+fn showable_now(
+    host: &Host,
+    contest_id: i32,
+) -> Result<impl Fn(i32, bool) -> bool + use<>, ApiError> {
+    let settings = feeds::read(host, contest_id)?;
+    let relay = match settings.relay_url {
+        Some(_) => Some(relay::read_relay_status(host, contest_id)?),
+        None => None,
+    };
+    let capture = capture::read(host, contest_id)?;
+    let held_screens = settings.screens_while_held;
+    Ok(move |team, screens| {
+        suggestions::showable(
+            team,
+            relay.as_ref(),
+            Some(&capture),
+            screens || held_screens,
+        )
+    })
+}
+
+/// The live topic a change of the director's suggestions announces to
+/// staff: `studio.suggestions`.
+pub const SUGGESTIONS_TOPIC: &str = "suggestions";
+
+/// A director key posts its ranked list. The host takes only a director key
+/// here, within the route's size and rate limits; nothing in the list is
+/// trusted either: it is checked for its shape and the contest's own teams.
+pub fn handle_post_suggestions(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    if info.broadcast != Some(BroadcastScope::Director) {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::NotDirector,
+            "Suggestions are posted with a Suggestions key",
+        )
+        .into());
+    }
+    let invalid = |message: String| -> ApiError {
+        PluginHttpResponse::refuse(400, Refusal::InvalidSuggestions, message).into()
+    };
+    let value = req
+        .body
+        .clone()
+        .ok_or_else(|| invalid("Missing request body".into()))?;
+    let post: Post = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
+    let roster = suggestions::contest_roster(host, info.id)?;
+    suggestions::check(&post, &roster).map_err(invalid)?;
+    let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
+    if changed
+        && let Err(error) = host
+            .live
+            .publish(info.id, SUGGESTIONS_TOPIC, LiveAudience::Staff)
+    {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the suggestions: {error}"));
+    }
+    ok(serde_json::json!({ "version": version, "changed": changed }))
+}
+
+/// The director's suggestions, for the contest's staff: none once stale,
+/// and only those whose team may go on air now.
+pub fn handle_suggestions(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    if info.broadcast.is_some() || !req.is_staff() {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::SuggestionsHidden,
+            "Suggestions are read by the contest's staff",
+        )
+        .into());
+    }
+    let showable = showable_now(host, info.id)?;
+    let served = suggestions::read(host, info.id, showable)?;
+    ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)
 }
