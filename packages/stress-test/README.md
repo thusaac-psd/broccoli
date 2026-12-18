@@ -161,7 +161,8 @@ broccoli-stress-test replay --url ... --admin-username ... --admin-password ... 
   submissions.
 - Each submission goes in as a stand-in program, not its source. The program
   waits as long as the contest took to judge it (log-normal, median 1.8 s, 90%
-  under 4.7 s, the same for the same row on every run, at most 10 s, divided by
+  under 4.7 s; from minute 240, the archive's freeze hour, median 2.6 s, 90%
+  under 6.4 s; the same for the same row on every run, at most 10 s, divided by
   `--speed`), then reaches the verdict the export records. The whole chain
   judges it on any worker: queue, sandbox, evaluator and board.
 - A time limit stand-in reaches its verdict at the wall limit, three times the
