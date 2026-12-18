@@ -3,6 +3,7 @@
 // board holds back counts nowhere.
 
 import type { BoardCell, BoardFeed } from '../feed/types.ts';
+import { textEms } from './floor.ts';
 
 /** One problem's bar: teams by where the board shows them. */
 export interface ProblemBar {
@@ -135,4 +136,98 @@ export function scoreSpread(board: BoardFeed): ScoreSpread | null {
     teams[band]! += 1;
   }
   return { teams, step, top };
+}
+
+/** One leading team's solves over contest time, as steps. */
+export interface LeaderLine {
+  id: number;
+  name: string;
+  /** The team's place on the board; tied teams share one. */
+  rank: number;
+  /** Penalty minutes, where the board gives them. */
+  penalty?: number;
+  /** `[minute, solved by then]`, minutes rising, from `[0, 0]`. */
+  steps: [number, number][];
+  /** The team's solved count or, in a scored contest, its score. */
+  total: number;
+}
+
+/**
+ * The board's first `count` rows, in its order, each with its solves over
+ * contest time; a scored contest's rows carry their score and no steps,
+ * since a score has no minute. Null where the board lists only the
+ * reader's row, has no rows, or a solve carries no minute.
+ */
+export function leaderLines(
+  board: BoardFeed,
+  count: number,
+): LeaderLine[] | null {
+  if (!board.full || board.rows.length === 0) return null;
+  const withScores = scored(board);
+  const lines: LeaderLine[] = [];
+  for (const [i, row] of board.rows.slice(0, count).entries()) {
+    const name = row.short_name ?? row.display_name;
+    const rank = row.rank ?? i + 1;
+    if (withScores) {
+      lines.push({
+        id: row.user_id,
+        name,
+        rank,
+        steps: [],
+        total: row.score ?? 0,
+      });
+      continue;
+    }
+    const minutes: number[] = [];
+    for (const cell of row.cells) {
+      if (cell.status !== 'solved') continue;
+      if (cell.solved_minute === undefined) return null;
+      minutes.push(cell.solved_minute);
+    }
+    minutes.sort((a, b) => a - b);
+    const steps: [number, number][] = [[0, 0]];
+    minutes.forEach((minute, i) => {
+      const last = steps[steps.length - 1]!;
+      if (last[0] === minute) last[1] = i + 1;
+      else steps.push([minute, i + 1]);
+    });
+    lines.push({
+      id: row.user_id,
+      name,
+      rank,
+      ...(row.penalty_minutes === undefined
+        ? {}
+        : { penalty: row.penalty_minutes }),
+      steps,
+      total: minutes.length,
+    });
+  }
+  return lines;
+}
+
+/**
+ * Where each end label sits: at its wanted place, moved apart just enough
+ * that no two sit closer than `gap`, keeping their order. `wanted` is in
+ * any order; the result follows it.
+ */
+export function spreadLabels(wanted: number[], gap: number): number[] {
+  const order = wanted.map((at, i) => ({ at, i })).sort((a, b) => a.at - b.at);
+  for (let k = 1; k < order.length; k++) {
+    const floor = order[k - 1]!.at + gap;
+    if (order[k]!.at < floor) order[k]!.at = floor;
+  }
+  const placed = Array.from({ length: wanted.length }, () => 0);
+  for (const { at, i } of order) placed[i] = at;
+  return placed;
+}
+
+/** `text` cut with an ellipsis to set within about `ems` ems. */
+export function clipped(text: string, ems: number): string {
+  if (textEms(text) <= ems) return text;
+  let out = '';
+  for (const char of text) {
+    if (textEms(`${out}${char}…`) > ems) break;
+    out += char;
+  }
+  return `${out}…`;
 }

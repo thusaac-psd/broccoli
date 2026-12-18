@@ -36,23 +36,65 @@ export type SponsorLayout = (typeof SPONSOR_LAYOUTS)[number];
 /** How long a rotating sponsors block shows each logo, in seconds. */
 export const SPONSOR_SECONDS = { min: 2, max: 60, start: 8 } as const;
 
-/** The test patterns: colour bars, the safe areas, and the audio check. */
-export const PATTERNS = ['bars', 'safe', 'tone'] as const;
+/** What a clock block counts. */
+export const CLOCK_MODES = ['to_start', 'to_end', 'contest', 'local'] as const;
+export type ClockMode = (typeof CLOCK_MODES)[number];
+
+/** The moments a text block can leave the slate at. */
+export const UNTILS = ['start', 'end'] as const;
+export type Until = (typeof UNTILS)[number];
+
+/** How a clock block draws its time: one line of digits, hours, minutes
+    and seconds apart with their names beneath, or digits in a ring that
+    empties as the time runs out. */
+export const CLOCK_STYLES = ['digits', 'units', 'ring'] as const;
+export type ClockStyle = (typeof CLOCK_STYLES)[number];
+export const RING_MINUTES = { min: 1, max: 240, start: 15 } as const;
+
+/** How long a tile scoreboard shows each page, in seconds. */
+export const TILE_SECONDS = { min: 2, max: 60, start: 8 } as const;
+
+/** The test patterns: colour bars, the safe areas, the audio check, the
+    alignment grid, the clock sync and the motion check. */
+export const PATTERNS = [
+  'bars',
+  'safe',
+  'tone',
+  'grid',
+  'sync',
+  'motion',
+] as const;
 export type Pattern = (typeof PATTERNS)[number];
 
-/** The charts: solves over contest time, and each problem's teams. */
-export const CHARTS = ['solves', 'problems'] as const;
+/** The charts: solves over contest time, each problem's teams, and the
+    leading teams' solves over contest time. */
+export const CHARTS = ['solves', 'problems', 'leaders'] as const;
 export type ChartKind = (typeof CHARTS)[number];
 
 export type BlockContent =
-  | { kind: 'text'; props: TypeSet & { text: string } }
+  | {
+      kind: 'text';
+      props: TypeSet & {
+        text: string;
+        /** The block leaves the slate once the contest starts or ends. */
+        until?: Until;
+      };
+    }
   | {
       kind: 'image';
       props: { asset: string; fit: Fit; opacity?: number };
     }
   | {
       kind: 'clock';
-      props: TypeSet & { mode: 'contest' | 'to_start' | 'to_end' | 'local' };
+      props: TypeSet & {
+        mode: ClockMode;
+        style?: ClockStyle;
+        /** The minutes a ring counting down to the start empties over. */
+        span?: number;
+        /** What the block says once the moment it counts to has passed;
+            absent, its own words for it. */
+        after?: string;
+      };
     }
   | { kind: 'title'; props: TypeSet }
   | {
@@ -71,7 +113,17 @@ export type BlockContent =
   | { kind: 'live'; props: { feed: 'bar' | 'ticker' | 'top' } }
   | { kind: 'pattern'; props: { pattern: Pattern } }
   | { kind: 'chart'; props: { chart: ChartKind } }
-  | { kind: 'floor'; props: FloorProps };
+  | { kind: 'floor'; props: FloorProps }
+  | {
+      kind: 'tiles';
+      props: {
+        /** How long each page shows; 8 when unset. */
+        seconds?: number;
+        /** The first page shows this many page times, so the top of the
+            board is on screen longest; 2 when unset. */
+        top_hold?: 1 | 2;
+      };
+    };
 
 export type Block = BlockContent & {
   id: string;
@@ -123,6 +175,7 @@ const KINDS = new Set([
   'pattern',
   'chart',
   'floor',
+  'tiles',
 ]);
 
 const isObject = (value: unknown): value is Record<string, unknown> =>

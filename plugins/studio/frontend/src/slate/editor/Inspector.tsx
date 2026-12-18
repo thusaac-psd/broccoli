@@ -22,14 +22,19 @@ import {
   type Align,
   type Block,
   CHARTS,
+  CLOCK_MODES,
+  CLOCK_STYLES,
   type Colour,
   type Fit,
   PATTERNS,
+  RING_MINUTES,
   type Role,
   type Slate,
   SPONSOR_LAYOUTS,
   SPONSOR_SECONDS,
+  TILE_SECONDS,
   type TypeSet,
+  UNTILS,
 } from '../model.ts';
 import { readAisles } from './aisles.ts';
 import type { Asset } from './api.ts';
@@ -198,18 +203,88 @@ export function Inspector({
           )}
         </Field>
       ) : null}
-      {block.kind === 'clock' ? (
+      {block.kind === 'text' ? (
         <SelectField
-          label={t('studio.slates.editor.clockMode')}
-          value={block.props.mode}
-          options={(['to_start', 'to_end', 'contest', 'local'] as const).map(
-            (value) => ({
+          label={t('studio.slates.editor.until')}
+          value={block.props.until ?? 'always'}
+          options={(['always', ...UNTILS] as const).map((value) => ({
+            value,
+            label: t(`studio.slates.editor.untils.${value}`),
+          }))}
+          onChange={(until) =>
+            onProps({ until: until === 'always' ? undefined : until })
+          }
+        />
+      ) : null}
+      {block.kind === 'clock' ? (
+        <>
+          <SelectField
+            label={t('studio.slates.editor.clockMode')}
+            value={block.props.mode}
+            options={CLOCK_MODES.map((value) => ({
               value,
               label: t(`studio.slates.editor.clock.${value}`),
-            }),
-          )}
-          onChange={(mode) => onProps({ mode })}
-        />
+            }))}
+            onChange={(mode) => onProps({ mode })}
+          />
+          <SelectField
+            label={t('studio.slates.editor.clockStyle')}
+            value={block.props.style ?? 'digits'}
+            options={CLOCK_STYLES.filter(
+              // The time of day runs to no end, so it has no ring.
+              (value) => value !== 'ring' || block.props.mode !== 'local',
+            ).map((value) => ({
+              value,
+              label: t(`studio.slates.editor.clockStyles.${value}`),
+            }))}
+            onChange={(style) => onProps({ style })}
+          />
+          {block.props.style === 'ring' && block.props.mode === 'to_start' ? (
+            <Field label={t('studio.slates.editor.ringSpan')}>
+              {(id) => (
+                <NumberInput
+                  id={id}
+                  value={block.props.span ?? RING_MINUTES.start}
+                  integer
+                  min={RING_MINUTES.min}
+                  max={RING_MINUTES.max}
+                  unit={t('studio.slates.editor.minutesUnit')}
+                  onChange={(span) => span !== undefined && onProps({ span })}
+                />
+              )}
+            </Field>
+          ) : null}
+          {block.props.style === 'ring' &&
+          (block.props.mode === 'to_end' || block.props.mode === 'contest') ? (
+            <p className="text-muted-foreground text-xs">
+              {t('studio.slates.editor.ringNote')}
+            </p>
+          ) : null}
+          {block.props.mode !== 'local' ? (
+            <Field label={t('studio.slates.editor.clockAfter')}>
+              {(id) => (
+                <Input
+                  id={id}
+                  value={block.props.after ?? ''}
+                  maxLength={500}
+                  placeholder={t(
+                    block.props.mode === 'to_start'
+                      ? 'studio.slate.clock.underWay'
+                      : 'studio.slate.clock.over',
+                  )}
+                  onChange={(event) =>
+                    onProps({
+                      after:
+                        event.target.value.trim() === ''
+                          ? undefined
+                          : event.target.value,
+                    })
+                  }
+                />
+              )}
+            </Field>
+          ) : null}
+        </>
       ) : null}
       {block.kind === 'stats' ? (
         <Field label={t('studio.slates.editor.statsItems')}>
@@ -325,6 +400,34 @@ export function Inspector({
             />
           )}
         </Field>
+      ) : null}
+      {block.kind === 'tiles' ? (
+        <>
+          <Field label={t('studio.slates.editor.tiles.seconds')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={block.props.seconds ?? TILE_SECONDS.start}
+                integer
+                min={TILE_SECONDS.min}
+                max={TILE_SECONDS.max}
+                unit={t('studio.slates.editor.secondsUnit')}
+                onChange={(seconds) =>
+                  seconds !== undefined && onProps({ seconds })
+                }
+              />
+            )}
+          </Field>
+          <SelectField
+            label={t('studio.slates.editor.tiles.topHold')}
+            value={String(block.props.top_hold ?? 2)}
+            options={[
+              { value: '2', label: t('studio.slates.editor.tiles.twice') },
+              { value: '1', label: t('studio.slates.editor.tiles.once') },
+            ]}
+            onChange={(hold) => onProps({ top_hold: hold === '1' ? 1 : 2 })}
+          />
+        </>
       ) : null}
       {block.kind === 'floor' ? (
         <FloorFields props={block.props} rooms={rooms} onProps={onProps} />

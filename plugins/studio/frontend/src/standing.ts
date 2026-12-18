@@ -29,3 +29,44 @@ export function gapTo(row: BoardRow, ahead: BoardRow, scored: boolean): Gap {
     count: Math.abs((row.penalty_minutes ?? 0) - (ahead.penalty_minutes ?? 0)),
   };
 }
+
+/**
+ * Whether `row` has a result yet: a problem solved or a point scored. Until
+ * it has, its rank and figures say nothing (every team level at zero shares
+ * the first place), so the broadcast shows its name alone.
+ */
+export function hasResult(row: BoardRow): boolean {
+  return (row.solved ?? 0) > 0 || (row.score ?? 0) > 0;
+}
+
+/** The place to name for `row`: its rank once it has a result, else none. */
+export function placeOf(row: BoardRow): number | undefined {
+  return hasResult(row) ? row.rank : undefined;
+}
+
+/**
+ * The figures to show for `row`: its solved count and penalty minutes, or
+ * its score, once it has a result; none before.
+ */
+export function figuresOf(row: BoardRow): {
+  solved?: number;
+  penalty?: number;
+  score?: number;
+} {
+  if (!hasResult(row)) return {};
+  return {
+    solved: row.solved,
+    penalty: row.penalty_minutes,
+    score: row.score,
+  };
+}
+
+/**
+ * The podium place `row` holds, 1 to 3, or undefined: none without a
+ * result, so a board where every team is level at zero marks nobody.
+ */
+export function podium(row: BoardRow): 1 | 2 | 3 | undefined {
+  const rank = placeOf(row);
+  if (rank === undefined || rank < 1 || rank > 3) return undefined;
+  return rank as 1 | 2 | 3;
+}

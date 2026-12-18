@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardRow } from './feed/types.ts';
-import { gapTo, isScored } from './standing.ts';
+import {
+  figuresOf,
+  gapTo,
+  hasResult,
+  isScored,
+  placeOf,
+  podium,
+} from './standing.ts';
 
 const row = (extra: Partial<BoardRow>): BoardRow => ({
   user_id: 1,
@@ -40,4 +47,77 @@ test('a scored board measures a gap in points, never in problems or minutes', ()
     count: 74.5,
   });
   assert.equal(isScored({ ...board, rows: [row({ solved: 1 })] }), false);
+});
+
+const places = (rows: Partial<BoardRow>[]) =>
+  rows.map((extra) => podium(row(extra)));
+
+test('before the start every team is level at zero and none is on the podium', () => {
+  assert.deepEqual(
+    places(Array.from({ length: 213 }, () => ({ rank: 1, solved: 0 }))),
+    Array.from({ length: 213 }, () => undefined),
+  );
+  assert.equal(podium(row({ rank: 1 })), undefined);
+});
+
+test('a six-way tie for first puts all six on the top step and no one below', () => {
+  assert.deepEqual(
+    places([
+      ...Array.from({ length: 6 }, () => ({ rank: 1, solved: 11 })),
+      { rank: 7, solved: 10 },
+    ]),
+    [1, 1, 1, 1, 1, 1, undefined],
+  );
+});
+
+test('with fewer than three scoring teams, the level rest stay off the podium', () => {
+  assert.deepEqual(
+    places([
+      { rank: 1, solved: 2 },
+      { rank: 2, solved: 1 },
+      { rank: 3, solved: 0 },
+      { rank: 3, solved: 0 },
+    ]),
+    [1, 2, undefined, undefined],
+  );
+});
+
+test('a tie for third keeps every team that shares it', () => {
+  assert.deepEqual(
+    places([
+      { rank: 1, solved: 5 },
+      { rank: 2, solved: 4 },
+      { rank: 3, solved: 3 },
+      { rank: 3, solved: 3 },
+      { rank: 5, solved: 2 },
+    ]),
+    [1, 2, 3, 3, undefined],
+  );
+});
+
+test('a scored board needs points to stand on the podium', () => {
+  assert.deepEqual(
+    places([
+      { rank: 1, score: 170 },
+      { rank: 2, score: 0 },
+    ]),
+    [1, undefined],
+  );
+});
+
+test('a team without a result has no place and no figures', () => {
+  const level = row({ rank: 1, solved: 0, penalty_minutes: 0 });
+  assert.equal(hasResult(level), false);
+  assert.equal(placeOf(level), undefined);
+  assert.deepEqual(figuresOf(level), {});
+  const solved = row({ rank: 4, solved: 2, penalty_minutes: 61 });
+  assert.equal(placeOf(solved), 4);
+  assert.deepEqual(figuresOf(solved), {
+    solved: 2,
+    penalty: 61,
+    score: undefined,
+  });
+  const scored = row({ rank: 2, score: 35 });
+  assert.equal(placeOf(scored), 2);
+  assert.equal(figuresOf(scored).score, 35);
 });

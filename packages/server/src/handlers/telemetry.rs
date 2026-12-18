@@ -24,6 +24,12 @@ pub struct ClientError {
     #[serde(default)]
     #[schema(example = "req-7f3c9a")]
     pub request_id: Option<String>,
+    /// Times the same error happened again in this page since it was last
+    /// sent: a page reports each error at most once a minute and counts the
+    /// rest here.
+    #[serde(default)]
+    #[schema(example = 0)]
+    pub repeats: u32,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -48,32 +54,85 @@ pub struct WebVitalsPayload {
     tag = "Telemetry",
     operation_id = "reportError",
     summary = "Report a client-side error",
-    description = "Public endpoint for the web frontend to report uncaught client errors. No authentication required. Bodies are capped at 16 KiB; rate limiting is intentionally deferred (see handler docs). Always returns 204 on success.",
+    description = "Public endpoint for the web frontend to report uncaught client errors. No authentication required. Bodies are capped at 16 KiB. One client address sends at most 300 a minute (429 `RATE_LIMITED` past that). The same message is logged at most 20 times a minute across all clients; past that, repeats are dropped with 204. Returns 204 when recorded or dropped.",
     request_body = ClientError,
     responses(
         (status = 204, description = "Error recorded"),
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 413, description = "Payload too large (PAYLOAD_TOO_LARGE)", body = ErrorBody),
+        (status = 429, description = "Too many reports from this address this minute (RATE_LIMITED)", body = ErrorBody),
         (status = 500, description = "Internal error (INTERNAL_ERROR)", body = ErrorBody),
     ),
 )]
 #[instrument(
-    skip(_state, payload),
+    skip(state, client_ip, payload),
     fields(
         url = payload.url.as_deref().unwrap_or("unknown"),
         request_id = payload.request_id.as_deref().unwrap_or("none"),
     ),
 )]
 pub async fn report_error(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
+    crate::client_ip::ClientIp(client_ip): crate::client_ip::ClientIp,
     AppJson(payload): AppJson<ClientError>,
 ) -> Result<impl IntoResponse, AppError> {
-    tracing::warn!(
-        error_message = %payload.message,
-        stack = payload.stack.as_deref().unwrap_or(""),
-        "Client error reported"
-    );
+    crate::services::ip_quota::CLIENT_ERRORS
+        .admit(&state.mq, client_ip)
+        .await?;
+    match same_error_seen(&state.mq, &payload.message).await {
+        Seen::Log => tracing::warn!(
+            error_message = %payload.message,
+            stack = payload.stack.as_deref().unwrap_or(""),
+            repeats = payload.repeats,
+            "Client error reported"
+        ),
+        Seen::Fold => tracing::warn!(
+            error_message = %payload.message,
+            "Client error reported more than {SAME_ERROR_LOGS_PER_MINUTE} times this minute; \
+             further reports of it are dropped until the minute is over"
+        ),
+        Seen::Drop => {}
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Reports of one message logged per minute across the fleet. Every browser
+/// on a contest floor can hit the same error at once (a bad deploy, a
+/// browser extension): the first reports say so, the rest add nothing.
+const SAME_ERROR_LOGS_PER_MINUTE: u64 = 20;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Seen {
+    /// Under the minute's share: log it.
+    Log,
+    /// The first past it: say once that the rest are dropped.
+    Fold,
+    Drop,
+}
+
+/// Count a report of `message` in its minute window, shared by every server
+/// on the queue. When Redis cannot answer, the report is logged.
+async fn same_error_seen(mq: &mq::Mq, message: &str) -> Seen {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(message.as_bytes());
+    let key = format!("client-error:{}", hex::encode(&digest[..8]));
+    let count = mq
+        .count_in_window(&key, std::time::Duration::from_secs(60))
+        .await
+        .ok()
+        .map(|(count, _)| count);
+    seen(count)
+}
+
+/// What to do with the `count`th report of a message this minute (`None`:
+/// Redis could not say).
+fn seen(count: Option<u64>) -> Seen {
+    match count {
+        None => Seen::Log,
+        Some(count) if count <= SAME_ERROR_LOGS_PER_MINUTE => Seen::Log,
+        Some(count) if count == SAME_ERROR_LOGS_PER_MINUTE + 1 => Seen::Fold,
+        Some(_) => Seen::Drop,
+    }
 }
 
 #[utoipa::path(
@@ -82,20 +141,25 @@ pub async fn report_error(
     tag = "Telemetry",
     operation_id = "reportVitals",
     summary = "Report web-vitals measurements",
-    description = "Public endpoint for the web frontend to report web-vitals (LCP, CLS, INP, etc.). No authentication required. Bodies are capped at 16 KiB and at most 50 vitals are processed per request; rate limiting is intentionally deferred (see handler docs). Always returns 204 on success.",
+    description = "Public endpoint for the web frontend to report web-vitals (LCP, CLS, INP, etc.). No authentication required. Bodies are capped at 16 KiB and at most 50 vitals are processed per request. One client address sends at most 300 batches a minute (429 `RATE_LIMITED` past that). Returns 204 on success.",
     request_body = WebVitalsPayload,
     responses(
         (status = 204, description = "Vitals recorded"),
         (status = 400, description = "Validation error (VALIDATION_ERROR)", body = ErrorBody),
         (status = 413, description = "Payload too large (PAYLOAD_TOO_LARGE)", body = ErrorBody),
+        (status = 429, description = "Too many batches from this address this minute (RATE_LIMITED)", body = ErrorBody),
         (status = 500, description = "Internal error (INTERNAL_ERROR)", body = ErrorBody),
     ),
 )]
-#[instrument(skip(_state, payload), fields(vital_count = payload.vitals.len()))]
+#[instrument(skip(state, client_ip, payload), fields(vital_count = payload.vitals.len()))]
 pub async fn report_vitals(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
+    crate::client_ip::ClientIp(client_ip): crate::client_ip::ClientIp,
     AppJson(payload): AppJson<WebVitalsPayload>,
 ) -> Result<impl IntoResponse, AppError> {
+    crate::services::ip_quota::CLIENT_VITALS
+        .admit(&state.mq, client_ip)
+        .await?;
     for vital in payload.vitals.iter().take(MAX_VITALS_PER_REQUEST) {
         tracing::info!(
             name = %vital.name,
@@ -273,4 +337,23 @@ pub async fn report_client_issue(
         tracing::debug!("A client issue past the user's quota was dropped");
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_logged_up_to_its_share_then_folded_once_then_dropped() {
+        assert_eq!(seen(Some(1)), Seen::Log);
+        assert_eq!(seen(Some(SAME_ERROR_LOGS_PER_MINUTE)), Seen::Log);
+        assert_eq!(seen(Some(SAME_ERROR_LOGS_PER_MINUTE + 1)), Seen::Fold);
+        assert_eq!(seen(Some(SAME_ERROR_LOGS_PER_MINUTE + 2)), Seen::Drop);
+        assert_eq!(seen(Some(21_245)), Seen::Drop);
+    }
+
+    #[test]
+    fn a_report_is_logged_when_redis_cannot_count_it() {
+        assert_eq!(seen(None), Seen::Log);
+    }
 }

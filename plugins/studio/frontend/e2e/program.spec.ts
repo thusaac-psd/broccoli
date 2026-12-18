@@ -9,7 +9,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
-import { problemBars, scoreSpread } from '../src/slate/charts';
+import { leaderLines, problemBars, scoreSpread } from '../src/slate/charts';
 import { instantiate, TEMPLATES } from '../src/slate/templates';
 import {
   board,
@@ -113,15 +113,20 @@ test.describe('program overlay', () => {
   }) => {
     const { unanswered, keyed, leaked } = await open(page);
     const screen = page.locator('.bc-screen');
-    await expect(screen.locator('.board .row')).toHaveCount(12);
+    await expect(screen.locator('.board .row')).toHaveCount(13);
     await expect(screen.locator('.board .row').first()).toContainText(
       '炸鸡块不加辣',
     );
     await expect(screen.locator('.ticker .item')).toHaveCount(8);
+    // The rows fill the frame down to a 24 px gap over the bar.
+    const board = await screen.locator('.board').boundingBox();
+    const bar = await screen.locator('.bar').boundingBox();
+    expect(bar!.y - (board!.y + board!.height)).toBeGreaterThanOrEqual(24);
+    expect(bar!.y - (board!.y + board!.height)).toBeLessThan(24 + 64);
     // Each run names its team's place and count from the public board.
     const first = screen.locator('.ticker .item').first();
     await expect(first.locator('.rank')).not.toHaveText('');
-    await expect(first.locator('.count')).toHaveText(/^\d+$/);
+    await expect(first.locator('.count')).toHaveText(/^\d+ solved$/);
     await expect(screen.locator('.bar')).toContainText(
       'Spring Training Contest 2026',
     );
@@ -145,6 +150,61 @@ test.describe('program overlay', () => {
     expect(keyed.some((url) => url.includes(`${FEED}/board`))).toBe(true);
     expect(leaked).toEqual([]);
     expect(unanswered).toEqual([]);
+  });
+
+  test('with no runs yet the ticker draws nothing, not a bare head', async ({
+    page,
+  }) => {
+    await open(page, [
+      ['GET', at(`${FEED}/runs`), () => ({ held_back: false, runs: [] })],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.board .row')).toHaveCount(13);
+    await expect(screen.locator('.ticker')).toHaveCount(0);
+  });
+
+  test('a ticker row gives the team the whole width, the verdict and count under it', async ({
+    page,
+  }) => {
+    const long = '清华大学紫荆一队';
+    const feed = runs(false);
+    for (const run of feed.runs) run.display_name = long;
+    await open(page, [['GET', at(`${FEED}/runs`), () => feed]]);
+    const item = page.locator('.bc-screen .ticker .item').nth(1);
+    await expect(item.locator('.name')).toHaveText(long);
+    // The whole name fits on its own line.
+    const cut = await item
+      .locator('.name')
+      .evaluate((el) => el.scrollWidth > el.clientWidth);
+    expect(cut).toBe(false);
+    const [name, line, box] = await Promise.all([
+      item.locator('.name').boundingBox(),
+      item.locator('.line').boundingBox(),
+      item.boundingBox(),
+    ]);
+    expect(line!.y).toBeGreaterThanOrEqual(name!.y + name!.height - 1);
+    expect(line!.y + line!.height).toBeLessThanOrEqual(box!.y + box!.height);
+  });
+
+  test('a full ticker ends above a three-line danmaku in its column', async ({
+    page,
+  }) => {
+    const text = '这道题我们队想了一个小时终于想出来了，'.repeat(4);
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () => show('board', { chat: { msg_id: 'm1', name: '小明', text } }),
+      ],
+    ]);
+    const screen = page.locator('.bc-screen');
+    await expect(screen.locator('.ticker .item')).toHaveCount(8);
+    await expect(screen.locator('.chat')).toBeVisible();
+    const [ticker, chat] = await Promise.all([
+      screen.locator('.ticker').boundingBox(),
+      screen.locator('.chat').boundingBox(),
+    ]);
+    expect(ticker!.y + ticker!.height).toBeLessThanOrEqual(chat!.y);
   });
 
   test('while the board holds results back, the ticker names no verdict', async ({
@@ -312,6 +372,27 @@ test.describe('program overlay', () => {
     await expect(
       page.locator('.bc-screen .tc .timeline .frozen'),
     ).toBeVisible();
+  });
+
+  test('a team card draws no timeline before the team has a run', async ({
+    page,
+  }) => {
+    const team = board(false).rows[5]!.user_id;
+    await open(page, [
+      ['GET', at(SHOW), () => show('team', { team })],
+      [
+        'GET',
+        at(`${FEED}/runs`),
+        (url) =>
+          url.searchParams.has('user_id')
+            ? { held_back: false, runs: [] }
+            : runs(false),
+      ],
+    ]);
+    const card = page.locator('.bc-screen .tc');
+    await expect(card.locator('.problems')).toBeVisible();
+    await expect(card.getByTestId('timeline')).toHaveCount(0);
+    await expect(card.locator('.runs')).toHaveCount(0);
   });
 
   test('a team focus plays the team’s screen big and its webcam on the card, asked again until the relay answers', async ({
@@ -639,7 +720,7 @@ test.describe('program overlay', () => {
     page,
   }) => {
     await open(page, [['GET', at(SHOW), () => show('team', { team: 99 })]]);
-    await expect(page.locator('.bc-screen .board .row')).toHaveCount(12);
+    await expect(page.locator('.bc-screen .board .row')).toHaveCount(13);
     await expect(page.locator('.bc-screen .tc')).toHaveCount(0);
   });
 
@@ -666,6 +747,34 @@ test.describe('program overlay', () => {
     await expect(a.locator('.first .who')).toHaveText(firstA.display_name);
     await expect(stats.locator('.row.featured .lbl')).toHaveText('C');
     await expect(stats.locator('.head .frozen')).toBeVisible();
+  });
+
+  test('a problem nobody solved reads as not solved yet, and once the contest is over, as never solved', async ({
+    page,
+  }) => {
+    const served = board(false);
+    // Nobody solves K, the eleventh problem.
+    for (const row of served.rows) {
+      row.cells[10] = { status: 'rejected', rejected: 2 } as never;
+    }
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('stats', {})],
+        ['GET', at(`${FEED}/board`), () => served],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      // The contest clock follows the page's.
+      true,
+    );
+    const k = page.locator('.bc-screen .stats .row').nth(10);
+    await expect(k.locator('.none')).toHaveText('Not solved yet');
+    // Five hours after the start, which was an hour before NOW.
+    await page.clock.setFixedTime(NOW + 4 * 60 * 60_000 + 60_000);
+    await page.clock.runFor(1_500);
+    await expect(k.locator('.none')).toHaveText('Nobody solved it');
   });
 
   test('a slate draws the version on air, long text fitted inside its blocks, its picture read with the key', async ({
@@ -984,6 +1093,36 @@ test.describe('program overlay', () => {
     });
   }
 
+  test('a floor map lights no seat while every team is level at zero', async ({
+    page,
+  }) => {
+    const level = board(false, { teams: 240 });
+    for (const row of level.rows) {
+      row.rank = 1;
+      row.solved = 0;
+      row.penalty_minutes = 0;
+      row.cells = row.cells.map(() => ({ status: 'untried' as const }));
+    }
+    const template = TEMPLATES.find((t) => t.id === 'floor')!;
+    const slate = instantiate(template, words('en'));
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      ['GET', at(`${FEED}/board`), () => level],
+      ['GET', at(FLOOR), () => floor(240)],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({ id: 7, name: 'floor', version: 2, slate }),
+      ],
+    ]);
+    const map = page.locator('.bc-floor');
+    await expect(map.locator('.seat')).toHaveCount(240);
+    await expect(map.locator('.seat[data-top]')).toHaveCount(0);
+    await expect(map.locator('.legend i[data-top]')).toHaveCount(0);
+    // No team has a result: the seats name the teams and nothing else.
+    await expect(map.locator('.seat .figure')).toHaveCount(0);
+  });
+
   for (const locale of ['en', 'zh-CN']) {
     test(`240 seats in three rooms fit the floor map, the board's top three marked (${locale})`, async ({
       page,
@@ -1058,6 +1197,288 @@ test.describe('program overlay', () => {
       expect(overlaps).toEqual([]);
       await settled(page);
       await page.screenshot({ path: info.outputPath(`floor-${locale}.png`) });
+    });
+  }
+
+  /** Opens the standings template over `served`, in `locale`. */
+  async function standings(
+    page: Page,
+    locale: string,
+    served: ReturnType<typeof board>,
+  ) {
+    await page.addInitScript((lang) => {
+      if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+    }, locale);
+    const template = TEMPLATES.find((t) => t.id === 'standings')!;
+    const slate = instantiate(template, words(locale));
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(`${FEED}/board`), () => served],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'standings', version: 2, slate }),
+        ],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      // The pages turn on server time, which follows the page's clock.
+      true,
+    );
+    const tiles = page.locator('.bc-tiles');
+    if (served.full) await expect(tiles.locator('.tile').first()).toBeVisible();
+    return tiles;
+  }
+
+  /** Moves the page's fixed time on `ms`, the way the server's clock moves,
+      and lets the screen draw the new time. */
+  async function later(page: Page, ms: number) {
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.setFixedTime(now + ms);
+    await page.clock.runFor(500);
+  }
+
+  /** Lets the tiles turn until page `n` (from 0) is on screen. */
+  async function turnTo(page: Page, n: number) {
+    const tiles = page.locator('.bc-tiles');
+    for (let i = 0; i < 12; i++) {
+      if ((await tiles.getAttribute('data-page')) === String(n)) return;
+      await later(page, 8_000);
+    }
+    await expect(tiles).toHaveAttribute('data-page', String(n));
+  }
+
+  test('a board level at zero, as before the start, puts no team on the podium', async ({
+    page,
+  }) => {
+    const level = board(false, { teams: 213 });
+    for (const row of level.rows) {
+      row.rank = 1;
+      row.solved = 0;
+      row.penalty_minutes = 0;
+      row.cells = row.cells.map(() => ({ status: 'untried' as const }));
+    }
+    const tiles = await standings(page, 'en', level);
+    await expect(tiles.locator('.tile')).toHaveCount(24);
+    await expect(tiles.locator('.tile[data-medal]')).toHaveCount(0);
+    // A rank everyone shares and a count of zero say nothing: each tile
+    // names its team alone, in the board's own order.
+    await expect(tiles.locator('.tile .rank').first()).toHaveText('');
+    await expect(tiles.locator('.tile .figure').first()).toHaveText('');
+    await expect(tiles.locator('.tile .name').first()).toHaveText(
+      level.rows[0]!.display_name,
+    );
+  });
+
+  for (const scene of ['board', 'team', 'split'] as const) {
+    test(`before the start the ${scene} names the teams alone`, async ({
+      page,
+    }) => {
+      const level = board(false, { teams: 213 });
+      for (const row of level.rows) {
+        row.rank = 1;
+        row.solved = 0;
+        row.penalty_minutes = 0;
+        row.cells = row.cells.map(() => ({ status: 'untried' as const }));
+      }
+      const team = level.rows[0]!;
+      await open(page, [
+        [
+          'GET',
+          at(SHOW),
+          () =>
+            scene === 'board'
+              ? show('board')
+              : scene === 'split'
+                ? show('split', {
+                    teams: level.rows.slice(0, 4).map((r) => r.user_id),
+                  })
+                : show('team', { team: team.user_id }),
+        ],
+        ['GET', at(`${FEED}/board`), () => level],
+      ]);
+      const screen = page.locator('.bc-screen');
+      if (scene === 'board') {
+        await expect(screen.locator('.board .row')).not.toHaveCount(0);
+        for (const cell of ['.rank', '.num', '.pen']) {
+          await expect(
+            screen.locator(`.board .row ${cell}`).first(),
+          ).toHaveText('');
+        }
+      } else if (scene === 'split') {
+        await expect(screen.locator('.split .plate')).toHaveCount(4);
+        // No place yet: the plate's rank is empty and draws no box.
+        const rank = screen.locator('.split .plate .rank').first();
+        await expect(rank).toHaveText('');
+        await expect(rank).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      } else {
+        await expect(screen.locator('.tc .name')).toHaveText(team.display_name);
+        await expect(screen.locator('.tc .rank')).toHaveCount(0);
+        // The name takes the room the rank box leaves: the card's width.
+        const id = await screen.locator('.tc .id').boundingBox();
+        const txt = await screen.locator('.tc .id .txt').boundingBox();
+        expect(txt!.width).toBeGreaterThan(id!.width * 0.9);
+        await expect(screen.locator('.tc .score b')).toHaveCount(0);
+      }
+    });
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`213 teams page through the tile scoreboard in rank order, the top page longest (${locale})`, async ({
+      page,
+    }, info) => {
+      const live = board(false, { teams: 213 });
+      const tiles = await standings(page, locale, live);
+      await expect(tiles).toHaveAttribute('data-pages', '9');
+      await turnTo(page, 0);
+      await expect(tiles.locator('.tile')).toHaveCount(24);
+      // Ranks fill down each column, the medal ranks in their boxes.
+      await expect(tiles.locator('.tile .rank').first()).toHaveText('1');
+      await expect(
+        tiles.locator('.col').nth(1).locator('.rank').first(),
+      ).toHaveText('9');
+      await expect(tiles.locator('.tile[data-medal]')).toHaveCount(3);
+      // Each column has the problem letters over its cells.
+      await expect(
+        tiles.locator('.col').first().locator('.letters span'),
+      ).toHaveText(live.problems.map((p) => p.label));
+      await expect(
+        tiles.locator('.tile').first().locator('.cells i'),
+      ).toHaveCount(live.problems.length);
+      const top = live.rows[0]!;
+      await expect(
+        tiles.locator('.tile').first().locator('.figure'),
+      ).toHaveText(`${top.solved}${top.penalty_minutes}`);
+      await expect(tiles.locator('.range')).toHaveText(
+        locale === 'en' ? '1–24 of 213' : '第 1–24 名，共 213 队',
+      );
+      // Live: no freeze line, and the legend names no held cell.
+      await expect(tiles.locator('.state span')).toHaveCount(0);
+      await expect(tiles.locator('.legend i[data-cell="pending"]')).toHaveCount(
+        0,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-live-${locale}.png`),
+      });
+      // The first page holds for two turns, then the next 24 come up.
+      await later(page, 8_000);
+      await expect(tiles).toHaveAttribute('data-page', '0');
+      await later(page, 8_000);
+      await expect(tiles).toHaveAttribute('data-page', '1');
+      await expect(tiles.locator('.tile .rank').first()).toHaveText('25');
+      // The last page holds the rest.
+      await turnTo(page, 8);
+      await expect(tiles.locator('.tile')).toHaveCount(213 - 8 * 24);
+      await expect(tiles.locator('.pages i[data-on]')).toHaveCount(9);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-last-${locale}.png`),
+      });
+    });
+
+    test(`a board that lists only the reader's own row draws no tiles (${locale})`, async ({
+      page,
+    }) => {
+      const own = board(false, { teams: 213 });
+      own.full = false;
+      own.rows = own.rows.slice(40, 41);
+      const tiles = await standings(page, locale, own);
+      await expect(page.locator('[data-block="title"]')).toBeVisible();
+      await expect(tiles).toHaveCount(0);
+    });
+
+    test(`while frozen the tiles show a try after the freeze with no result (${locale})`, async ({
+      page,
+    }, info) => {
+      const frozen = board(true, { teams: 213 });
+      const tiles = await standings(page, locale, frozen);
+      await turnTo(page, 2);
+      await expect(tiles.locator('.state span')).toHaveText(
+        locale === 'en' ? 'Frozen at 4:00' : '封榜于 4:00',
+      );
+      await expect(tiles.locator('.legend span').last()).toHaveText(
+        locale === 'en' ? 'Tried after the freeze' : '封榜后提交',
+      );
+      // A held try is a cell of its own, never a result.
+      const held = frozen.rows
+        .slice(48, 72)
+        .flatMap((row) => row.cells)
+        .filter((cell) => cell.status === 'pending').length;
+      expect(held).toBeGreaterThan(0);
+      await expect(tiles.locator('.cells i[data-cell="pending"]')).toHaveCount(
+        held,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-frozen-${locale}.png`),
+      });
+    });
+
+    test(`a scored contest's tiles show the score and partly scored cells (${locale})`, async ({
+      page,
+    }, info) => {
+      const scoredBoard = board(false, { scored: true, teams: 213 });
+      scoredBoard.problems = scoredBoard.problems.map((p) => ({
+        ...p,
+        max_score: 100,
+      }));
+      const tiles = await standings(page, locale, scoredBoard);
+      await turnTo(page, 0);
+      const top = scoredBoard.rows[0]!;
+      await expect(
+        tiles.locator('.tile').first().locator('.figure'),
+      ).toHaveText(String(top.score));
+      await expect(
+        tiles.locator('.cells i[data-cell="partial"]').first(),
+      ).toBeVisible();
+      // Only what appears: a scored board has no tried-and-failed cells.
+      await expect(
+        tiles.locator('.legend i[data-cell="rejected"]'),
+      ).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-scored-${locale}.png`),
+      });
+    });
+
+    test(`long team names end in an ellipsis inside their tile (${locale})`, async ({
+      page,
+    }, info) => {
+      const long = board(false, { teams: 213 });
+      const names = [
+        '北京理工大学计算机学院第一届程序设计竞赛冠军候选超长队名',
+        'The Quick Brown Fox Jumps Over The Lazy Dog Again Team',
+        '我们的队名非常非常非常非常非常长',
+        'Supercalifragilisticexpialidocious University',
+      ];
+      long.rows.forEach((row, i) => {
+        if (i % 2 === 0) row.display_name = names[(i / 2) % names.length]!;
+      });
+      const tiles = await standings(page, locale, long);
+      await turnTo(page, 0);
+      // The names run past the tile, cut at its edge, and the figure stays.
+      const overflowing = await tiles
+        .locator('.tile .name')
+        .evaluateAll(
+          (all) => all.filter((el) => el.scrollWidth > el.clientWidth).length,
+        );
+      expect(overflowing).toBeGreaterThan(0);
+      const boxes = await tiles.locator('.tile').evaluateAll((all) =>
+        all.map((el) => {
+          const tile = el.getBoundingClientRect();
+          const figure = el.querySelector('.figure')!.getBoundingClientRect();
+          return figure.right <= tile.right + 0.5;
+        }),
+      );
+      expect(boxes.every(Boolean)).toBe(true);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`tiles-long-${locale}.png`),
+      });
     });
   }
 
@@ -1187,6 +1608,417 @@ test.describe('program overlay', () => {
       });
     });
   }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`the alignment grid, clock sync and motion check draw from the frame and the server clock (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      let pattern = 'grid';
+      let version = 2;
+      const slate = () => ({
+        theme: 'default',
+        background: { source: 'theme', fit: 'cover' },
+        blocks: [
+          pattern === 'grid'
+            ? {
+                id: 'p',
+                kind: 'pattern',
+                x: 0,
+                y: 0,
+                w: 1920,
+                h: 1080,
+                props: { pattern },
+              }
+            : {
+                id: 'p',
+                kind: 'pattern',
+                x: 96,
+                y: 96,
+                w: 1728,
+                h: 888,
+                props: { pattern },
+              },
+        ],
+      });
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'patterns', version, slate: slate() }),
+          ],
+        ],
+        PAGE,
+        new Set(),
+        {},
+        true,
+      );
+      const grid = page.locator('[data-pattern="grid"]');
+      await expect(grid.locator('.stripes')).toHaveCount(5);
+      await expect(grid.locator('.edge')).toHaveCount(1);
+      // The grid sits on the frame at 1:1.
+      await settled(page);
+      const box = (await grid.boundingBox())!;
+      for (const [got, want] of [
+        [box.x, 0],
+        [box.y, 0],
+        [box.width, 1920],
+        [box.height, 1080],
+      ] as const) {
+        expect(got).toBeCloseTo(want, 1);
+      }
+      await page.screenshot({ path: info.outputPath(`grid-${locale}.png`) });
+
+      pattern = 'sync';
+      version = 3;
+      await page.clock.setFixedTime(NOW + 1_234);
+      await page.clock.runFor(1_500);
+      const sync = page.locator('[data-pattern="sync"]');
+      // The figures, the lit cell and the beat agree on the same instant
+      // of the server clock, which the page estimates from the server's
+      // answers.
+      const ms = Number(
+        (await sync.locator('.time b').textContent())!.split('.').pop(),
+      );
+      const tenth = String(Math.floor(ms / 100));
+      await expect(sync).toHaveAttribute('data-tenth', tenth);
+      await expect(sync.locator('.cells i[data-lit="true"]')).toHaveText(
+        `.${tenth}`,
+      );
+      await expect(sync.locator('.beat')).toHaveAttribute(
+        'data-on',
+        String(tenth === '0'),
+      );
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`sync-${locale}.png`) });
+      // Step the clock a tenth at a time: in the first tenth of a second,
+      // the beat lights. Both are read from one frame.
+      const frame = () =>
+        sync.evaluate((el) => ({
+          tenth: el.getAttribute('data-tenth'),
+          beat: el.querySelector('.beat')!.getAttribute('data-on'),
+        }));
+      let when = NOW + 1_234;
+      let seen = await frame();
+      for (let step = 0; step < 20 && seen.tenth !== '0'; step++) {
+        when += 100;
+        await page.clock.setFixedTime(when);
+        await page.clock.runFor(50);
+        seen = await frame();
+      }
+      expect(seen).toEqual({ tenth: '0', beat: 'true' });
+
+      pattern = 'motion';
+      version = 4;
+      await page.clock.runFor(1_500);
+      const motion = page.locator('[data-pattern="motion"]');
+      await expect(motion).toBeVisible();
+      await page.clock.runFor(1_000);
+      // The page draws a frame about every 16 ms, so near 60 a second.
+      const fps = Number(await motion.getAttribute('data-fps'));
+      expect(fps).toBeGreaterThan(50);
+      expect(fps).toBeLessThan(70);
+      await expect(motion.locator('.cells i[data-lit="true"]')).toHaveCount(1);
+      await settled(page);
+      await page.screenshot({ path: info.outputPath(`motion-${locale}.png`) });
+    });
+
+    test(`a countdown shows its time apart in units, or in a ring that empties to the start (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const template = TEMPLATES.find((t) => t.id === 'countdown')!;
+      const made = instantiate(template, words(locale))!;
+      let style: Record<string, unknown> = {
+        mode: 'to_start',
+        style: 'units',
+      };
+      let version = 2;
+      const slate = () => ({
+        ...made,
+        blocks: made.blocks.map((b) =>
+          b.id === 'clock' ? { ...b, props: { ...b.props, ...style } } : b,
+        ),
+      });
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version })],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'countdown', version, slate: slate() }),
+          ],
+        ],
+        PAGE,
+        new Set(),
+        {},
+        true,
+      );
+      // The contest started an hour before NOW; this is 1:23:45 before it.
+      const start = NOW - 60 * 60_000;
+      await page.clock.setFixedTime(start - (83 * 60 + 45) * 1000);
+      await page.clock.runFor(1_500);
+      const units = page.locator('.bc-slate-units > div');
+      await expect(units).toHaveCount(3);
+      await expect(units.locator('b')).toHaveText(['1', '23', '45']);
+      await expect(units.locator('span')).toHaveText(
+        locale === 'en' ? ['hours', 'minutes', 'seconds'] : ['时', '分', '秒'],
+      );
+      // An hour of one figure leaves the same gaps: every group is as wide.
+      const widths = await units.evaluateAll((all) =>
+        all.map((el) => Math.round(el.getBoundingClientRect().width)),
+      );
+      expect(new Set(widths).size).toBe(1);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-units-${locale}.png`),
+      });
+
+      // Six minutes before the start, a ring over the last fifteen is
+      // two fifths full.
+      style = { mode: 'to_start', style: 'ring', span: 15 };
+      version = 3;
+      await page.clock.setFixedTime(start - 6 * 60_000);
+      await page.clock.runFor(1_500);
+      const ring = page.locator('.bc-slate-ring svg');
+      await expect
+        .poll(async () => Number(await ring.getAttribute('data-share')))
+        .toBeCloseTo(0.4, 2);
+      await expect(ring.locator('text')).toHaveText('06:00');
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-ring-${locale}.png`),
+      });
+      // From the start the count says the contest is under way, in place
+      // of a dead 00:00, and its label has left.
+      const kicker = made.blocks.find((b) => b.id === 'kicker')!;
+      const label = kicker.kind === 'text' ? kicker.props.text : '';
+      await expect(page.getByText(label, { exact: true })).toBeVisible();
+      await page.clock.setFixedTime(start);
+      await page.clock.runFor(500);
+      await expect(ring).toHaveCount(0);
+      const under = locale === 'en' ? 'The contest is under way' : '比赛进行中';
+      await expect(page.getByText(under, { exact: true })).toBeVisible();
+      await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+      await expect(page.getByText('00:00')).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`countdown-after-start-${locale}.png`),
+      });
+
+      // A count to the end says the contest is over once it is, or the
+      // words the slate gives it.
+      style = { mode: 'to_end', style: 'digits' };
+      version = 4;
+      await page.clock.setFixedTime(start + 5 * 60 * 60_000 + 60_000);
+      await page.clock.runFor(1_500);
+      const over = locale === 'en' ? 'The contest is over' : '比赛已结束';
+      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      // So does a count to the start, once the contest is over too.
+      style = { mode: 'to_start', style: 'digits' };
+      version = 5;
+      await page.clock.runFor(1_500);
+      await expect(page.locator('.bc-slate-units')).toHaveCount(0);
+      await expect(page.getByText(over, { exact: true })).toBeVisible();
+      style = {
+        mode: 'to_end',
+        style: 'units',
+        after: 'See you at the awards',
+      };
+      version = 6;
+      await page.clock.runFor(1_500);
+      await expect(
+        page.getByText('See you at the awards', { exact: true }),
+      ).toBeVisible();
+      await expect(page.locator('.bc-slate-units')).toHaveCount(0);
+    });
+
+    for (const withScores of [false, true]) {
+      test(`the leaders chart follows the board's first four${withScores ? ', by score in a scored contest' : ' up to the freeze'} (${locale})`, async ({
+        page,
+      }, info) => {
+        await page.addInitScript((lang) => {
+          if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+        }, locale);
+        const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+        const made = instantiate(template, words(locale))!;
+        const slate = {
+          ...made,
+          blocks: made.blocks.map((b) =>
+            b.id === 'solves'
+              ? { ...b, props: { chart: 'leaders' as const } }
+              : b,
+          ),
+        };
+        const feed = withScores ? board(false, { scored: true }) : board(true);
+        if (withScores) {
+          feed.problems = feed.problems.map((p) => ({ ...p, max_score: 100 }));
+        }
+        // One leader's name is longer than its row of the key has room for.
+        feed.rows[1]!.display_name =
+          locale === 'en'
+            ? 'The Exceptionally Long Named University of Science and Technology Programming Team'
+            : '一支名字特别特别特别长的大学计算机科学与技术学院程序设计竞赛代表队伍';
+        await open(page, [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => feed],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'so-far', version: 2, slate }),
+          ],
+        ]);
+        const want = leaderLines(feed, 4)!;
+        if (withScores) {
+          const chart = page.locator('[data-chart="leader-scores"]');
+          await expect(chart.locator('[data-leader] .value')).toHaveText(
+            want.map((line) => String(line.total)),
+          );
+          // The names take the room they need before any is cut: only the
+          // long one ends in an ellipsis.
+          await expect(chart.locator('[data-leader] .label')).toHaveText(
+            want.map((line, i) => (i === 1 ? /…$/ : line.name)),
+          );
+          // The bars start a fixed gap after the longest name as set.
+          const gap = () =>
+            chart.evaluate((svg) => {
+              const right = Math.max(
+                ...Array.from(svg.querySelectorAll('[data-leader] .label')).map(
+                  (el) => el.getBoundingClientRect().right,
+                ),
+              );
+              const bar = svg
+                .querySelector('[data-leader] .track')!
+                .getBoundingClientRect().left;
+              return Math.round(bar - right);
+            });
+          await expect.poll(gap).toBeGreaterThanOrEqual(23);
+          expect(await gap()).toBeLessThanOrEqual(26);
+          await expect(page.locator('[data-chart="leaders"]')).toHaveCount(0);
+        } else {
+          const chart = page.locator('[data-chart="leaders"]');
+          await expect(chart.locator('path[data-leader]')).toHaveCount(4);
+          // Each line ends at what the board shows, a held try nowhere.
+          // Each line ends in its board rank, which ties cannot blur.
+          const labels = chart.locator('[data-leader-label] text');
+          await expect(labels).toHaveText(
+            want.map((line) => String(line.rank)),
+          );
+          await expect(chart.locator('.held')).toHaveCount(1);
+          // No two counts overlap.
+          const boxes = await labels.evaluateAll((all) =>
+            all.map((el) => el.getBoundingClientRect().toJSON() as DOMRect),
+          );
+          for (const [i, a] of boxes.entries()) {
+            for (const b of boxes.slice(i + 1)) {
+              expect(a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5).toBe(
+                true,
+              );
+            }
+          }
+          // The key names the four in board order; a long name is cut
+          // short with an ellipsis.
+          const key = page.locator('[data-leader-key] b');
+          await expect(key).toHaveText(want.map((line) => line.name));
+          await expect(page.locator('[data-leader-key] em')).toHaveText(
+            want.map((line) => String(line.rank)),
+          );
+          // The key gives each team's solved count and penalty.
+          await expect(page.locator('[data-leader-key] small')).toHaveText(
+            want.map((line) =>
+              locale === 'en'
+                ? `${line.total} solved, ${line.penalty} min`
+                : `${line.total} 题，罚时 ${line.penalty}`,
+            ),
+          );
+          const cut = await key.evaluateAll((all) =>
+            all.flatMap((el, i) =>
+              el.scrollWidth > el.clientWidth + 0.5 ? [i] : [],
+            ),
+          );
+          expect(cut).toEqual([1]);
+        }
+        if (withScores) {
+          // A long name is cut short with an ellipsis, inside the block.
+          await expect(
+            page.locator('[data-chart="leader-scores"]').getByText(/…$/),
+          ).toHaveCount(1);
+        }
+        const block = await page
+          .locator('[data-chart^="leader"]')
+          .evaluate((el) => el.getBoundingClientRect().toJSON() as DOMRect);
+        const right = await page
+          .locator('[data-chart^="leader"] text')
+          .evaluateAll((all) =>
+            Math.max(...all.map((el) => el.getBoundingClientRect().right)),
+          );
+        expect(right).toBeLessThanOrEqual(block.right + 1);
+        await settled(page);
+        await page.screenshot({
+          path: info.outputPath(
+            `leaders-${withScores ? 'scored' : 'frozen'}-${locale}.png`,
+          ),
+        });
+      });
+    }
+  }
+
+  test('four teams tied for first draw no end labels, the key giving the rank', async ({
+    page,
+  }) => {
+    const template = TEMPLATES.find((t) => t.id === 'so-far')!;
+    const made = instantiate(template, words('en'))!;
+    const slate = {
+      ...made,
+      blocks: made.blocks.map((b) =>
+        b.id === 'solves' ? { ...b, props: { chart: 'leaders' as const } } : b,
+      ),
+    };
+    const feed = board(true);
+    const top = feed.rows[0]!;
+    for (const row of feed.rows.slice(0, 4)) {
+      row.rank = 1;
+      row.solved = top.solved;
+      row.penalty_minutes = top.penalty_minutes;
+    }
+    await open(page, [
+      ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+      ['GET', at(`${FEED}/board`), () => feed],
+      [
+        'GET',
+        at(SHOW.replace(/\/show$/, '/slates/7')),
+        () => ({ id: 7, name: 'so-far', version: 2, slate }),
+      ],
+    ]);
+    const chart = page.locator('[data-chart="leaders"]');
+    await expect(chart.locator('path[data-leader]')).toHaveCount(4);
+    await expect(chart.locator('[data-leader-label]')).toHaveCount(0);
+    await expect(page.locator('[data-leader-key] em')).toHaveText([
+      '1',
+      '1',
+      '1',
+      '1',
+    ]);
+    // The swatch sits as close to the rank as the rank to the name.
+    const gaps = await page
+      .locator('[data-leader-key]')
+      .first()
+      .evaluate((el) => {
+        const [i, em, b] = ['i', 'em', 'b'].map((tag) =>
+          el.querySelector(tag)!.getBoundingClientRect(),
+        );
+        return [em!.left - i!.right, b!.left - em!.right];
+      });
+    expect(Math.abs(gaps[0]! - gaps[1]!)).toBeLessThanOrEqual(1);
+  });
 
   test('the audio check plays on air in step with its meter, and stops when the slate leaves', async ({
     page,

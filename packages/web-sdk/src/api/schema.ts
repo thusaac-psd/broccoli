@@ -1384,7 +1384,7 @@ export interface paths {
     put?: never;
     /**
      * Make a broadcast key
-     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, and take a relay key for what only that machine does. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room, `director` for a program that proposes what goes on air. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, take a relay key for what only that machine does, and take a director key's proposals. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
      */
     post: operations['createBroadcastKey'];
     delete?: never;
@@ -3800,7 +3800,7 @@ export interface paths {
     put?: never;
     /**
      * Report a client-side error
-     * @description Public endpoint for the web frontend to report uncaught client errors. No authentication required. Bodies are capped at 16 KiB; rate limiting is intentionally deferred (see handler docs). Always returns 204 on success.
+     * @description Public endpoint for the web frontend to report uncaught client errors. No authentication required. Bodies are capped at 16 KiB. One client address sends at most 300 a minute (429 `RATE_LIMITED` past that). The same message is logged at most 20 times a minute across all clients; past that, repeats are dropped with 204. Returns 204 when recorded or dropped.
      */
     post: operations['reportError'];
     delete?: never;
@@ -3840,7 +3840,7 @@ export interface paths {
     put?: never;
     /**
      * Report web-vitals measurements
-     * @description Public endpoint for the web frontend to report web-vitals (LCP, CLS, INP, etc.). No authentication required. Bodies are capped at 16 KiB and at most 50 vitals are processed per request; rate limiting is intentionally deferred (see handler docs). Always returns 204 on success.
+     * @description Public endpoint for the web frontend to report web-vitals (LCP, CLS, INP, etc.). No authentication required. Bodies are capped at 16 KiB and at most 50 vitals are processed per request. One client address sends at most 300 batches a minute (429 `RATE_LIMITED` past that). Returns 204 on success.
      */
     post: operations['reportVitals'];
     delete?: never;
@@ -4621,10 +4621,12 @@ export interface components {
      *     relay key, held by the machine that serves the broadcast's media, for
      *     what only that machine does. A display key is held by a screen in
      *     public view, where anyone in the room reads it: a route shows it what it
-     *     shows an overlay key at most, and may show it less.
+     *     shows an overlay key at most, and may show it less. A director key is
+     *     held by a program that proposes what goes on air: it reads what an
+     *     overlay key reads, draws nothing, and a route may take its proposals.
      * @enum {string}
      */
-    BroadcastScope: 'overlay' | 'desk' | 'relay' | 'display';
+    BroadcastScope: 'overlay' | 'desk' | 'relay' | 'display' | 'director';
     /**
      * @description How a source stands by its reports alone. A source that reports on time
      *     with fresh data but follows an older show version than the show's is
@@ -5088,6 +5090,14 @@ export interface components {
     ClientError: {
       /** @example TypeError: Cannot read properties of undefined */
       message: string;
+      /**
+       * Format: int32
+       * @description Times the same error happened again in this page since it was last
+       *     sent: a page reports each error at most once a minute and counts the
+       *     rest here.
+       * @example 0
+       */
+      repeats?: number;
       /** @example req-7f3c9a */
       request_id?: string | null;
       /** @example at fn (https://app.example.com/assets/main.js:1:42) */
@@ -24355,6 +24365,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorBody'];
         };
       };
+      /** @description Too many reports from this address this minute (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
       /** @description Internal error (INTERNAL_ERROR) */
       500: {
         headers: {
@@ -24455,6 +24474,15 @@ export interface operations {
       };
       /** @description Payload too large (PAYLOAD_TOO_LARGE) */
       413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description Too many batches from this address this minute (RATE_LIMITED) */
+      429: {
         headers: {
           [name: string]: unknown;
         };

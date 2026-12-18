@@ -2,6 +2,7 @@
 // of its screen and webcam, so the director sees who to cut to before
 // cutting. Kept apart from React so it unit-tests: which teams a filter
 // shows, which tiles play, and what a tile that does not play says.
+import { BOARD_ROWS } from '../cells.ts';
 import type { BoardRow, RelayFeed, RelayTeam } from './types.ts';
 
 /** Which teams the wall shows. */
@@ -20,8 +21,8 @@ export type WallView = 'both' | 'screen' | 'cam';
 
 export const WALL_VIEWS: readonly WallView[] = ['both', 'screen', 'cam'];
 
-/** The teams the `top` filter shows. */
-export const WALL_TOP = 12;
+/** The teams the `top` filter shows: the board's first page. */
+export const WALL_TOP = BOARD_ROWS;
 /** The teams on each side of the chosen one that `around` shows. */
 export const WALL_AROUND = 6;
 /**
@@ -131,8 +132,38 @@ export function wallTeams(
 }
 
 /**
- * The tiles that play: those on screen, in wall order, up to `cap`. A
- * hidden page plays none.
+ * The teams of `rows`, in wall order, whose tiles can play: a tile whose
+ * team sends nothing would only hold a play slot it cannot use.
+ */
+export function playOrder(
+  rows: readonly BoardRow[],
+  {
+    thumbs,
+    teams,
+    view,
+  }: {
+    thumbs: boolean;
+    teams: ReadonlyMap<number, RelayTeam>;
+    view: WallView;
+  },
+): number[] {
+  return rows
+    .filter(
+      (row) =>
+        tileWhy({
+          relay: true,
+          thumbs,
+          team: teams.get(row.user_id),
+          view,
+          live: true,
+        }) === null,
+    )
+    .map((row) => row.user_id);
+}
+
+/**
+ * The tiles that play: of the tiles that can, in wall order (`order`),
+ * those on screen, up to `cap`. A hidden page plays none.
  */
 export function liveTiles(
   order: readonly number[],

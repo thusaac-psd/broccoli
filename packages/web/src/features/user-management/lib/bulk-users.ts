@@ -14,7 +14,6 @@ export type BulkUsersProblem =
   | 'admin.bulkParticipantsDuplicate'
   | 'admin.bulkParticipantsEmpty'
   | 'users.create.tooMany'
-  | 'users.create.csvUnknownColumn'
   | 'users.create.csvTooManyFields'
   | 'users.create.csvUnclosedQuote';
 
@@ -86,11 +85,7 @@ export function normalizeBulkUsers(input: unknown): ParsedBulkUser[] {
       throw new BulkUsersError('admin.bulkParticipantsInvalidUsername');
     }
 
-    if (
-      password !== undefined &&
-      (new TextEncoder().encode(password).length < 8 ||
-        new TextEncoder().encode(password).length > 128)
-    ) {
+    if (password !== undefined && !isValidPassword(password)) {
       throw new BulkUsersError('admin.bulkParticipantsInvalidPassword');
     }
 
@@ -161,17 +156,52 @@ export function isValidProfileField(
 const CSV_COLUMNS = ['username', 'display_name', 'password'] as const;
 
 /**
- * The columns a CSV roster enrolled in a contest may name: an account's, and
- * where the contestant sits. The user import refuses the seat columns, since
- * a seat belongs to a contest, not to an account.
+ * The columns a roster of teams in a contest may name: an account's, where
+ * the team sits, the hostname of its machine, and who it is. The user import
+ * reads only the account's, since the rest belong to a contest.
  */
-const ENROLL_COLUMNS = [
+export const TEAM_COLUMNS = [
   ...CSV_COLUMNS,
   'room',
   'seat',
+  'machine',
   'members',
   ...PROFILE_FIELDS,
 ] as const;
+
+/** Other names a header may give a column: a venue's sheet says `hostname`. */
+const COLUMN_ALIASES: Record<string, string> = { hostname: 'machine' };
+
+/** A header cell as the column it names: case, spaces and hyphens aside. */
+function columnName(header: string): string {
+  const name = header
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return COLUMN_ALIASES[name] ?? name;
+}
+
+/** The longest a room, a seat or a machine's hostname may be, as the server
+    limits them. */
+export const SEAT_FIELD_MAX_CHARS = 64;
+
+/** Whether `value` is a room or a seat a contestant can have. */
+function isValidSeatField(value: string): boolean {
+  return [...value].length <= SEAT_FIELD_MAX_CHARS && !/\p{Cc}/u.test(value);
+}
+
+/** Whether `value` is a hostname a machine can have. */
+function isValidMachine(value: string): boolean {
+  return (
+    value.length <= SEAT_FIELD_MAX_CHARS && /^[A-Za-z0-9._-]+$/.test(value)
+  );
+}
+
+/** Whether `password` is one an account can have: 8 to 128 bytes. */
+function isValidPassword(password: string): boolean {
+  const bytes = new TextEncoder().encode(password).length;
+  return bytes >= 8 && bytes <= 128;
+}
 
 /** The most members one contestant may list (`MEMBERS_MAX` on the server). */
 export const MEMBERS_MAX = 10;
@@ -204,9 +234,6 @@ export function joinMembers(names: readonly string[]): string {
 function isValidMembers(names: readonly string[]): boolean {
   return names.length <= MEMBERS_MAX && names.every(isValidDisplayName);
 }
-
-/** The columns of a seat plan without a header, in order. */
-const SEAT_PLAN_COLUMNS = ['username', 'room', 'seat'] as const;
 
 /**
  * The records of RFC 4180 CSV `text`: fields split on commas, a quoted field
@@ -245,68 +272,147 @@ function csvRecords(text: string): string[][] {
   return records;
 }
 
+/** A roster as its columns and rows, whatever it was written in. */
+interface RosterTable {
+  columns: readonly string[];
+  rows: { row: number; fields: string[] }[];
+  /** The header's columns that are not read, as the header writes them. */
+  ignoredColumns: string[];
+}
+
 /**
  * A CSV roster's columns and data records, each with its spreadsheet row
- * number. A first row whose first field is `username` is a header naming the
- * columns, in any order and case, from `allowed` (by default `username`,
- * `display_name` and `password`); without one the columns are `defaults` in
- * that order.
+ * number. A first row with a `username` field is a header naming the
+ * columns in any order and case; without one the columns are `defaults` in
+ * that order. A column not in
+ * `allowed` is not read and is named in `ignoredColumns`, so a venue's own
+ * sheet imports as it is and whoever imports it sees what was left out.
  */
 function csvRoster(
   text: string,
   allowed: readonly string[] = CSV_COLUMNS,
   defaults: readonly string[] = CSV_COLUMNS,
-): {
-  columns: readonly string[];
-  rows: { row: number; fields: string[] }[];
-} {
+): RosterTable {
   const records = csvRecords(text);
   let columns: readonly string[] = defaults;
   let first = 1;
-  if (records[0]?.[0]?.trim().toLowerCase() === 'username') {
-    columns = records.shift()!.map((name) => name.trim().toLowerCase());
+  const ignoredColumns: string[] = [];
+  if (records[0]?.some((cell) => columnName(cell) === 'username')) {
+    const header = records.shift()!;
     first = 2;
-    if (columns.some((name) => !allowed.includes(name))) {
-      throw new BulkUsersError('users.create.csvUnknownColumn');
-    }
+    columns = header.map((cell) => {
+      const name = columnName(cell);
+      if (allowed.includes(name)) return name;
+      if (cell.trim()) ignoredColumns.push(cell.trim());
+      return '';
+    });
   }
   return {
     columns,
     rows: records.map((fields, index) => ({ row: first + index, fields })),
+    ignoredColumns,
   };
+}
+
+/**
+ * A JSON roster as a table: an array of usernames or of objects whose keys
+ * are the columns. A `members` array reads as the cell that lists them.
+ */
+function jsonRoster(text: string, allowed: readonly string[]): RosterTable {
+  let input: unknown;
+  try {
+    input = JSON.parse(text);
+  } catch {
+    throw new BulkUsersError('admin.bulkParticipantsInvalidJson');
+  }
+  if (!Array.isArray(input)) {
+    throw new BulkUsersError('admin.bulkParticipantsInvalidJson');
+  }
+  const columns: string[] = ['username'];
+  const ignored = new Set<string>();
+  const rows = input.map((item: unknown, index) => {
+    const fields: string[] = [];
+    const record: Record<string, unknown> =
+      typeof item === 'string'
+        ? { username: item }
+        : item && typeof item === 'object'
+          ? (item as Record<string, unknown>)
+          : {};
+    for (const [key, value] of Object.entries(record)) {
+      const name = columnName(key);
+      if (!allowed.includes(name)) {
+        ignored.add(key);
+        continue;
+      }
+      let at = columns.indexOf(name);
+      if (at < 0) at = columns.push(name) - 1;
+      fields[at] = Array.isArray(value)
+        ? joinMembers(value.map(String))
+        : value == null
+          ? ''
+          : String(value);
+    }
+    return { row: index + 1, fields: Array.from(fields, (f) => f ?? '') };
+  });
+  return { columns, rows, ignoredColumns: [...ignored] };
 }
 
 /**
  * A CSV roster as the records `normalizeBulkUsers` reads (see `csvRoster`
  * for its columns). An empty field is left out.
  */
-function csvUsers(text: string): unknown[] {
-  const { columns, rows } = csvRoster(text);
-  return rows.map(({ fields }) => {
+function csvUsers(text: string): {
+  users: unknown[];
+  ignoredColumns: string[];
+} {
+  const { columns, rows, ignoredColumns } = csvRoster(text);
+  const users = rows.map(({ fields }) => {
     if (fields.length > columns.length) {
       throw new BulkUsersError('users.create.csvTooManyFields');
     }
     const user: Record<string, string> = {};
     fields.forEach((value, index) => {
-      if (value !== '') user[columns[index]] = value;
+      const column = columns[index];
+      if (value !== '' && column) user[column] = value;
     });
     return user;
   });
+  return { users, ignoredColumns };
+}
+
+/** Whether roster text is JSON: it starts with `[`, a byte-order mark aside. */
+function isJsonRoster(text: string): boolean {
+  return text
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .startsWith('[');
 }
 
 /**
- * A roster as typed or read from a file: JSON when it starts with `[`,
- * otherwise CSV. At most `IMPORT_MAX_USERS` users.
+ * A roster of accounts as typed or read from a file: JSON when it starts
+ * with `[`, otherwise CSV. At most `IMPORT_MAX_USERS` users. A CSV column
+ * that is not an account's (a room, a seat, a team's members) is left out
+ * and named, so the sheet that sets up a contest also creates its accounts.
  */
-export function parseUserList(text: string): ParsedBulkUser[] {
-  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
-  const input: unknown = trimmed.startsWith('[')
-    ? JSON.parse(trimmed)
+export function readUserList(text: string): {
+  users: ParsedBulkUser[];
+  ignoredColumns: string[];
+} {
+  const { users: input, ignoredColumns } = isJsonRoster(text)
+    ? {
+        users: JSON.parse(text.replace(/^\uFEFF/, '')) as unknown,
+        ignoredColumns: [],
+      }
     : csvUsers(text);
   if (Array.isArray(input) && input.length > IMPORT_MAX_USERS) {
     throw new BulkUsersError('users.create.tooMany');
   }
-  return normalizeBulkUsers(input);
+  return { users: normalizeBulkUsers(input), ignoredColumns };
+}
+
+/** The accounts of `readUserList`. */
+export function parseUserList(text: string): ParsedBulkUser[] {
+  return readUserList(text).users;
 }
 
 /** `users` in the batches an import sends, one request each, in order. */
@@ -328,9 +434,13 @@ export interface RosterEntry {
   username: string;
   /** Trimmed; left out when the roster has no such column or it is blank. */
   display_name?: string;
+  /** The password a new account takes; left out when the roster gives none. */
+  password?: string;
   /** Blank as null; left out (undefined) when the roster has no such column. */
   room?: string | null;
   seat?: string | null;
+  /** The hostname of the team's machine, as `room` and `seat` are read. */
+  machine?: string | null;
   /** The team's members (`splitMembers`); left out when the roster has no such column. */
   members?: string[];
   /** The team's profile, blank as null; each left out when the roster has no such column. */
@@ -344,6 +454,9 @@ export interface SkippedRosterRow extends RosterEntry {
   reason:
     | 'invalid'
     | 'invalidName'
+    | 'invalidPassword'
+    | 'invalidSeat'
+    | 'invalidMachine'
     | 'invalidMembers'
     | 'invalidProfile'
     | 'duplicate';
@@ -353,39 +466,33 @@ export interface SkippedRosterRow extends RosterEntry {
 export interface EnrollmentRoster {
   entries: RosterEntry[];
   skipped: SkippedRosterRow[];
-  /** Whether the roster names a `room`, `seat`, `members` or profile column. */
+  /** Whether the roster names a `room`, `seat`, `machine`, `members` or
+      profile column. */
   hasSeats: boolean;
+  /** The header's columns that were not read, as it writes them. */
+  ignoredColumns: string[];
 }
 
 /**
- * The usernames of a CSV roster, the one the user import reads, to enrol
- * in a contest, with the display names it gives them and the `room` and
- * `seat` columns it may add. Passwords are not read: they belong to the
- * accounts, which already exist. A row whose username no account can have,
- * whose display name no account can have, or that repeats an earlier row's,
- * is skipped and named rather than refusing the roster. At most
- * `IMPORT_MAX_USERS` rows.
+ * A roster of teams, the one file that sets a contest up: each row an
+ * account by username, the name and password it takes if it is new, where
+ * the team sits, its machine, its members and its profile. CSV, or JSON
+ * when it starts with `[`. A row whose username, display name, password,
+ * seat, machine, members or profile no account or contestant can have, or
+ * that repeats an earlier row's username, is skipped and named rather than
+ * refusing the roster. At most `IMPORT_MAX_USERS` rows.
  */
-export function parseEnrollmentRoster(text: string): EnrollmentRoster {
-  return readRoster(text, CSV_COLUMNS, true);
-}
-
-/**
- * A seat plan: the contestants of a contest, by username, and the room and
- * seat of each. Without a header its columns are `username`, `room`,
- * `seat`; with one, any roster column may come too and only these three are
- * read. Rows are skipped as `parseEnrollmentRoster` skips them.
- */
-export function parseSeatPlan(text: string): EnrollmentRoster {
-  return readRoster(text, SEAT_PLAN_COLUMNS, false);
+export function parseTeamRoster(text: string): EnrollmentRoster {
+  const table = isJsonRoster(text)
+    ? jsonRoster(text.replace(/^\uFEFF/, ''), TEAM_COLUMNS)
+    : csvRoster(text, TEAM_COLUMNS, CSV_COLUMNS);
+  return readRoster(table, { names: true, passwords: true });
 }
 
 function readRoster(
-  text: string,
-  defaults: readonly string[],
-  readNames: boolean,
+  { columns, rows, ignoredColumns }: RosterTable,
+  read: { names: boolean; passwords: boolean },
 ): EnrollmentRoster {
-  const { columns, rows } = csvRoster(text, ENROLL_COLUMNS, defaults);
   if (rows.length > IMPORT_MAX_USERS) {
     throw new BulkUsersError('users.create.tooMany');
   }
@@ -393,9 +500,11 @@ function readRoster(
     throw new BulkUsersError('admin.bulkParticipantsEmpty');
   }
   const column = columns.indexOf('username');
-  const nameColumn = readNames ? columns.indexOf('display_name') : -1;
+  const nameColumn = read.names ? columns.indexOf('display_name') : -1;
+  const passwordColumn = read.passwords ? columns.indexOf('password') : -1;
   const roomColumn = columns.indexOf('room');
   const seatColumn = columns.indexOf('seat');
+  const machineColumn = columns.indexOf('machine');
   const membersColumn = columns.indexOf('members');
   const profileColumns = PROFILE_FIELDS.map(
     (field) => [field, columns.indexOf(field)] as const,
@@ -403,6 +512,7 @@ function readRoster(
   const hasSeats =
     roomColumn >= 0 ||
     seatColumn >= 0 ||
+    machineColumn >= 0 ||
     membersColumn >= 0 ||
     profileColumns.length > 0;
   const cell = (fields: string[], index: number) =>
@@ -414,6 +524,11 @@ function readRoster(
     const username = (fields[column] ?? '').trim();
     const key = username.toLowerCase();
     const displayName = nameColumn >= 0 ? cell(fields, nameColumn) : null;
+    // A password is taken character for character, never trimmed.
+    const password = (passwordColumn >= 0 && fields[passwordColumn]) || null;
+    const room = cell(fields, roomColumn);
+    const seat = cell(fields, seatColumn);
+    const machine = cell(fields, machineColumn);
     const members =
       membersColumn >= 0 ? splitMembers(fields[membersColumn] ?? '') : null;
     const profile = Object.fromEntries(
@@ -427,6 +542,15 @@ function readRoster(
       skipped.push({ row, username, reason: 'invalid' });
     } else if (displayName !== null && !isValidDisplayName(displayName)) {
       skipped.push({ row, username, reason: 'invalidName' });
+    } else if (password !== null && !isValidPassword(password)) {
+      skipped.push({ row, username, reason: 'invalidPassword' });
+    } else if (
+      (room !== null && !isValidSeatField(room)) ||
+      (seat !== null && !isValidSeatField(seat))
+    ) {
+      skipped.push({ row, username, reason: 'invalidSeat' });
+    } else if (machine !== null && !isValidMachine(machine)) {
+      skipped.push({ row, username, reason: 'invalidMachine' });
     } else if (members !== null && !isValidMembers(members)) {
       skipped.push({ row, username, reason: 'invalidMembers' });
     } else if (!profileValid) {
@@ -439,18 +563,20 @@ function readRoster(
         row,
         username,
         ...(displayName !== null && { display_name: displayName }),
-        ...(roomColumn >= 0 && { room: cell(fields, roomColumn) }),
-        ...(seatColumn >= 0 && { seat: cell(fields, seatColumn) }),
+        ...(password !== null && { password }),
+        ...(roomColumn >= 0 && { room }),
+        ...(seatColumn >= 0 && { seat }),
+        ...(machineColumn >= 0 && { machine }),
         ...(members !== null && { members }),
         ...profile,
       });
     }
   }
-  return { entries, skipped, hasSeats };
+  return { entries, skipped, hasSeats, ignoredColumns };
 }
 
 /**
- * The seats to send for `entries`: a room, seat, members or profile field
+ * The seats to send for `entries`: a room, seat, machine, members or profile field
  * the roster has no column for keeps what the contestant has in `current`
  * (none for one not yet enrolled), so a plan of only seats leaves the rest
  * alone.
@@ -461,6 +587,7 @@ export function seatsToAssign(
     username: string;
     room?: string | null;
     seat?: string | null;
+    machine?: string | null;
     members?: readonly string[];
     organization?: string | null;
     short_name?: string | null;
@@ -470,6 +597,7 @@ export function seatsToAssign(
   username: string;
   room: string | null;
   seat: string | null;
+  machine: string | null;
   members: string[];
   organization: string | null;
   short_name: string | null;
@@ -482,6 +610,8 @@ export function seatsToAssign(
       username: entry.username,
       room: entry.room === undefined ? (had?.room ?? null) : entry.room,
       seat: entry.seat === undefined ? (had?.seat ?? null) : entry.seat,
+      machine:
+        entry.machine === undefined ? (had?.machine ?? null) : entry.machine,
       members: entry.members ?? [...(had?.members ?? [])],
       organization:
         entry.organization === undefined
@@ -532,18 +662,4 @@ export function rosterRenames(
     });
   }
   return renames;
-}
-
-/**
- * The roster rows of the usernames an enrolment found no account for, in
- * roster order. Usernames match without regard to case, as accounts do.
- */
-export function notFoundRows(
-  roster: EnrollmentRoster,
-  notFound: readonly string[],
-): RosterEntry[] {
-  const missing = new Set(notFound.map((name) => name.toLowerCase()));
-  return roster.entries.filter((entry) =>
-    missing.has(entry.username.toLowerCase()),
-  );
 }

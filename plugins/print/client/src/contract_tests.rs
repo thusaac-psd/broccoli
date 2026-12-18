@@ -241,13 +241,64 @@ fn run_station(host: Host, server: ServerCfg) -> (String, Host) {
         ..server
     });
 
-    let name = client.heartbeat(&["main".to_string()], 0).unwrap();
+    let main = crate::health::PrinterHealth {
+        name: "main".into(),
+        state: crate::health::State::Ready,
+        reason: None,
+        os_queue: Some(0),
+    };
+    let name = client.heartbeat(&[main], 0).unwrap();
     let jobs = client.fetch_jobs(4).unwrap();
     assert_eq!(jobs.iter().map(|j| j.id).collect::<Vec<_>>(), [1]);
     assert_eq!(client.claim(1, "main").unwrap(), ClaimOutcome::Claimed);
     client.report(1, "printing", None, None).unwrap();
     client.report(1, "done", Some(1), None).unwrap();
     (name, plugin.finish())
+}
+
+#[test]
+fn a_station_reports_printer_health_and_hands_a_job_back() {
+    let host = host_with_stations(json!([{ "name": "hall", "token": "G" }]), json!([]));
+    for _ in 0..2 {
+        host.db.queue_execute_result(1);
+    }
+    let plugin = Plugin::serve(host, 2);
+    let client = ServerClient::new(&ServerCfg {
+        url: plugin.url.clone(),
+        token: "G".into(),
+        contest: None,
+    });
+    let jammed = crate::health::PrinterHealth {
+        name: "main".into(),
+        state: crate::health::State::Error,
+        reason: Some("media-jam-error".into()),
+        os_queue: Some(2),
+    };
+    client.heartbeat(&[jammed], 0).unwrap();
+    client
+        .report(
+            1,
+            "returned",
+            None,
+            Some("printer 'main' in trouble: media-jam-error"),
+        )
+        .unwrap();
+    let host = plugin.finish();
+    let executions = host.db.executions();
+    let printers = executions[0]
+        .args
+        .iter()
+        .find(|a| a.as_str().is_some_and(|s| s.contains("media-jam")));
+    assert!(
+        printers.is_some(),
+        "the heartbeat stores the printer's state: {:?}",
+        executions[0].args
+    );
+    assert!(
+        executions[1].sql.contains("status = $"),
+        "{}",
+        executions[1].sql
+    );
 }
 
 #[test]

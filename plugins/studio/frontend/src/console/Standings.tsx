@@ -13,9 +13,10 @@ import {
 } from 'react';
 
 import { boardCell, type CellLook, scoreText } from '../cells.ts';
+import { BOARD_ROWS } from '../cells.ts';
 import type { BoardFeed, BoardRow } from '../feed/types.ts';
-import { BOARD_ROWS, boardWindow } from '../scenes/Board.tsx';
-import { isScored } from '../standing.ts';
+import { boardWindow } from '../scenes/Board.tsx';
+import { isScored, placeOf } from '../standing.ts';
 import { scrollWithin } from './FeedWall.tsx';
 import { findTeams } from './model.ts';
 
@@ -207,7 +208,7 @@ export const Standings = memo(function Standings({
                 onClick={() => onTeam(row)}
               >
                 <td className="border-b px-2 py-1 text-right tabular-nums text-muted-foreground">
-                  {row.rank ?? '–'}
+                  {placeOf(row) ?? '–'}
                 </td>
                 <td className="max-w-0 border-b px-2 py-1">
                   <button

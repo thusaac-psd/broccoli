@@ -7,6 +7,7 @@ use broccoli_server_sdk::prelude::Params;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::auth::RoomRoute;
 use crate::lifecycle::{self, Change, JobStatus, bind_opt};
 use crate::models::{JobRow, StationJob};
 
@@ -353,15 +354,16 @@ pub fn list_admin_jobs(host: &Host, f: &JobFilters) -> Result<(Vec<JobRow>, i64)
     // page's rows its own.
     let direction = sort_direction(&f.sort_order);
     let lease_expired = lifecycle::lease_expired_sql(&mut pp);
+    let stalled = lifecycle::stalled_sql(&mut pp);
     let page_sql = format!(
-        "SELECT {JOB_COLS}, {lease_expired} AS lease_expired FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
+        "SELECT {JOB_COLS}, {lease_expired} AS lease_expired, {stalled} AS stalled FROM print_job {where_clause} ORDER BY {} {direction}, id {direction} LIMIT {limit_ph} OFFSET {offset_ph}",
         sort_column(&f.sort_by),
     );
     let mut rows = host
         .db
         .query_with_args::<JobRow>(&page_sql, &pp.into_args())?;
     for row in &mut rows {
-        row.actions = lifecycle::staff_moves(row.status, row.lease_expired);
+        row.actions = lifecycle::staff_moves(row.status, row.lease_expired, row.stalled);
     }
     Ok((rows, total))
 }
@@ -370,13 +372,14 @@ pub fn list_admin_jobs(host: &Host, f: &JobFilters) -> Result<(Vec<JobRow>, i64)
 pub fn list_station_jobs(
     host: &Host,
     station: &str,
+    route: &RoomRoute,
     contest_filter: Option<i32>,
     limit: i64,
 ) -> Result<Vec<StationJob>, SdkError> {
     let mut p = Params::new();
     let mut sql = format!(
         "SELECT {STATION_JOB_COLS} FROM print_job WHERE {}",
-        lifecycle::claimable(&mut p, station)
+        lifecycle::claimable(&mut p, station, route)
     );
     if let Some(cid) = contest_filter {
         sql.push_str(&format!(" AND contest_id = {}", p.bind(cid)));
@@ -525,6 +528,7 @@ mod tests {
         let claim = Change::Claim {
             station: "st-1",
             printer: "main",
+            route: &RoomRoute::default(),
         };
         assert!(apply(&host, 7, &claim, None).unwrap());
         assert!(!apply(&host, 7, &claim, None).unwrap());
@@ -534,21 +538,22 @@ mod tests {
     #[test]
     fn station_listing_offers_exactly_the_claimable_jobs() {
         let host = Host::mock();
-        list_station_jobs(&host, "global/hall", None, 10).unwrap();
+        list_station_jobs(&host, "global/hall", &RoomRoute::default(), None, 10).unwrap();
         let mut p = Params::new();
-        let claimable = lifecycle::claimable(&mut p, "global/hall");
+        let claimable = lifecycle::claimable(&mut p, "global/hall", &RoomRoute::default());
         assert!(host.db.queries()[0].sql.contains(&claimable));
     }
 
     #[test]
     fn a_station_is_offered_only_jobs_its_printers_take_before_the_limit() {
         let host = Host::mock();
-        list_station_jobs(&host, "global/hall", None, 10).unwrap();
+        list_station_jobs(&host, "global/hall", &RoomRoute::default(), None, 10).unwrap();
         let sql = &host.db.queries()[0].sql;
         let fits = sql
             .find(
                 "(target_printer IS NULL OR target_printer IN \
-                 (SELECT jsonb_array_elements_text(printers) FROM print_station WHERE name = $",
+                 (SELECT e->>'name' FROM print_station s, jsonb_array_elements(s.printers) e \
+                 WHERE s.name = $",
             )
             .unwrap_or_else(|| panic!("no printer filter: {sql}"));
         assert!(fits < sql.find("LIMIT").unwrap(), "{sql}");

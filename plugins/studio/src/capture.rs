@@ -32,9 +32,6 @@ pub const BEAT_SECS: u32 = 10;
 /// An agent silent this long is listed silent.
 pub const SILENT_SECS: f64 = 30.0;
 
-/// The most lines a seat map holds.
-pub const SEATS_MAX: usize = 2_000;
-
 /// The letters an enrolment code is written in: Crockford's base 32, with
 /// no I, L, O or U to misread.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -505,6 +502,7 @@ pub fn enrol(
     if taken == 0 {
         return Ok(Err(EnrolRefused::Active));
     }
+    assign_from_plan(host, contest_id, hostname)?;
     Ok(Ok(Enrolled { contest_id, secret }))
 }
 
@@ -785,84 +783,94 @@ pub fn confirm(host: &Host, contest_id: i32, agent_id: i64) -> Result<bool, SdkE
     Ok(confirmed > 0)
 }
 
-/// One line of a seat map: a machine and the team that sits at it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Seat<'a> {
-    pub hostname: &'a str,
-    pub username: &'a str,
-}
-
-/// The seats of a seat map, `hostname,username` a line. A header line, a
-/// blank line or one without both fields is skipped; so is a line whose
-/// hostname is not one a machine could enrol with.
-pub fn seats(text: &str) -> Vec<Seat<'_>> {
-    text.lines()
-        .filter_map(|line| {
-            let (hostname, username) = line.split_once([',', '\t', ';'])?;
-            let (hostname, username) = (hostname.trim(), username.trim());
-            let username = username.split([',', '\t', ';']).next()?.trim();
-            (valid_hostname(hostname)
-                && !username.is_empty()
-                && !hostname.eq_ignore_ascii_case("hostname"))
-            .then_some(Seat { hostname, username })
-        })
-        .collect()
-}
-
-/// What a seat map did.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+/// What assigning machines from the seat plan did.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SeatsApplied {
+    /// Machines now capturing for the team the seat plan seats at them.
     pub assigned: usize,
-    /// Machines the map names that have not enrolled.
+    /// Machines the seat plan names that have not enrolled, as it spells
+    /// them.
     pub unknown_hosts: Vec<String>,
-    /// Usernames the map names that are no team of the contest.
-    pub unknown_teams: Vec<String>,
 }
+
+/// The seat plan's machines: each team's `machine` (the hostname the host's
+/// seat plan gives it), trimmed and case-folded, with the team at it; two
+/// teams named at one machine give it to the lower id. As SQL, a relation
+/// of `(host, machine, user_id)` for the contest bound at `$1`.
+const PLAN_SQL: &str = "SELECT DISTINCT ON (lower(btrim(cu.machine))) \
+        lower(btrim(cu.machine)) AS host, btrim(cu.machine) AS machine, cu.user_id \
+     FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id AND u.deleted_at IS NULL \
+     WHERE cu.contest_id = $1 AND COALESCE(btrim(cu.machine), '') <> '' \
+     ORDER BY lower(btrim(cu.machine)), cu.user_id";
 
 #[derive(Debug, Deserialize)]
-struct Id {
-    id: i64,
+struct Machine {
+    machine: String,
 }
 
-#[derive(Debug, Deserialize)]
-struct UserId {
-    user_id: i32,
+/// Assigns every enrolled machine the seat plan names the team seated at
+/// it, and starts it. A team has one machine, so one that held the team
+/// elsewhere loses it. Machines the plan does not name keep their team.
+pub fn apply_seats(host: &Host, contest_id: i32) -> Result<SeatsApplied, SdkError> {
+    let args = [Value::from(contest_id)];
+    host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent a SET user_id = NULL \
+             FROM ({PLAN_SQL}) p \
+             WHERE a.contest_id = $1 AND a.user_id = p.user_id AND lower(a.hostname) <> p.host \
+               AND EXISTS (SELECT 1 FROM studio_capture_agent b \
+                           WHERE b.contest_id = $1 AND lower(b.hostname) = p.host)"
+        ),
+        &args,
+    )?;
+    host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent a SET user_id = p.user_id, stopped = false \
+             FROM ({PLAN_SQL}) p \
+             WHERE a.contest_id = $1 AND lower(a.hostname) = p.host \
+               AND (a.user_id IS DISTINCT FROM p.user_id OR a.stopped)"
+        ),
+        &args,
+    )?;
+    let assigned: Option<Count> = host.db.query_one_with_args(
+        &format!(
+            "SELECT count(*) AS n FROM studio_capture_agent a JOIN ({PLAN_SQL}) p \
+               ON lower(a.hostname) = p.host AND a.user_id = p.user_id \
+             WHERE a.contest_id = $1"
+        ),
+        &args,
+    )?;
+    let unknown: Vec<Machine> = host.db.query_with_args(
+        &format!(
+            "SELECT p.machine FROM ({PLAN_SQL}) p \
+             WHERE NOT EXISTS (SELECT 1 FROM studio_capture_agent a \
+                               WHERE a.contest_id = $1 AND lower(a.hostname) = p.host) \
+             ORDER BY p.host"
+        ),
+        &args,
+    )?;
+    Ok(SeatsApplied {
+        assigned: assigned.map_or(0, |c| usize::try_from(c.n).unwrap_or(0)),
+        unknown_hosts: unknown.into_iter().map(|m| m.machine).collect(),
+    })
 }
 
-/// Assigns each machine of a seat map its team.
-pub fn apply_seats(host: &Host, contest_id: i32, text: &str) -> Result<SeatsApplied, SdkError> {
-    let mut applied = SeatsApplied::default();
-    for seat in seats(text).into_iter().take(SEATS_MAX) {
-        let agent: Option<Id> = host.db.query_one_with_args(
-            "SELECT id FROM studio_capture_agent WHERE contest_id = $1 AND lower(hostname) = lower($2)",
-            &[Value::from(contest_id), Value::from(seat.hostname)],
-        )?;
-        let team: Option<UserId> = host.db.query_one_with_args(
-            "SELECT cu.user_id FROM contest_user cu JOIN \"user\" u ON u.id = cu.user_id \
-             WHERE cu.contest_id = $1 AND lower(u.username) = lower($2) AND u.deleted_at IS NULL",
-            &[Value::from(contest_id), Value::from(seat.username)],
-        )?;
-        match (agent, team) {
-            (Some(agent), Some(team)) => {
-                let assignment = Assignment {
-                    user_id: Some(team.user_id),
-                    stopped: false,
-                };
-                if assign(host, contest_id, agent.id, assignment)?.is_ok() {
-                    applied.assigned += 1;
-                }
-            }
-            (agent, team) => {
-                if agent.is_none() {
-                    applied.unknown_hosts.push(seat.hostname.to_owned());
-                }
-                if team.is_none() {
-                    applied.unknown_teams.push(seat.username.to_owned());
-                }
-            }
-        }
-    }
-    Ok(applied)
+/// Gives the machine `hostname`, just enrolled in `contest_id` with no team,
+/// the team the seat plan seats at it, unless another machine captures for
+/// that team.
+fn assign_from_plan(host: &Host, contest_id: i32, hostname: &str) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        &format!(
+            "UPDATE studio_capture_agent a SET user_id = p.user_id \
+             FROM ({PLAN_SQL}) p \
+             WHERE a.contest_id = $1 AND a.hostname = $2 AND a.user_id IS NULL \
+               AND p.host = lower($2) \
+               AND NOT EXISTS (SELECT 1 FROM studio_capture_agent b \
+                               WHERE b.contest_id = $1 AND b.user_id = p.user_id)"
+        ),
+        &[Value::from(contest_id), Value::from(hostname)],
+    )?;
+    Ok(())
 }
 
 /// A machine as the setup page lists it.
@@ -1201,33 +1209,5 @@ mod tests {
             ..AgentReport::default()
         };
         assert_eq!(blank.trimmed().last_error, None);
-    }
-
-    #[test]
-    fn a_seat_map_is_hostname_then_username_a_line() {
-        let text = "hostname,username\n\
-                    lab-01,team001\n\
-                    \n\
-                    lab-02 ; team002\n\
-                    lab-03\tteam003\textra\n\
-                    lab 04,team004\n\
-                    lab-05,\n";
-        assert_eq!(
-            seats(text),
-            [
-                Seat {
-                    hostname: "lab-01",
-                    username: "team001"
-                },
-                Seat {
-                    hostname: "lab-02",
-                    username: "team002"
-                },
-                Seat {
-                    hostname: "lab-03",
-                    username: "team003"
-                },
-            ]
-        );
     }
 }

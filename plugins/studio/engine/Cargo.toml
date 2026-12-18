@@ -1,0 +1,15 @@
+# What studio's broadcast is worth cutting to: a pure function of the public
+# board and run feeds, the show and the clock. `broccoli-feeds` runs it; the
+# replay harness runs it against a feed tape.
+[package]
+name = "broccoli-studio-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Ranks the moments worth cutting to on a Broccoli studio broadcast"
+workspace = "../../.."
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+broccoli-server-sdk.workspace = true

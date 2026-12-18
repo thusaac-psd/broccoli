@@ -20,6 +20,9 @@ members = [
   "plugins/*/e2e",
   # Studio's native tool: the media relay for team feeds.
   "plugins/studio/feeds",
+  # What the broadcast is worth cutting to, from the public feeds; run by
+  # the native tool.
+  "plugins/studio/engine",
 ]
 # All members EXCEPT packages/stress-test (test harness),
 # packages/broccoli-compare and packages/source-guard (the worker's platform

@@ -1,12 +1,10 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { useEffect, useRef } from 'react';
 
-import { boardCell, boardColumns } from '../cells.ts';
+import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
-import { isScored } from '../standing.ts';
+import { figuresOf, isScored, placeOf } from '../standing.ts';
 
-/** Rows the board shows at once: at most 12 on air, for a phone to read. */
-export const BOARD_ROWS = 12;
 const ROW_PX = 64;
 /** The board's width less its fixed columns: what the team name and the
     cells share. */
@@ -16,7 +14,8 @@ const TEAM_MIN_PX = 240;
 
 /**
  * Which rows the board shows: the `BOARD_ROWS` from `page` (0-based), or
- * the rows around `around` (a user id) when it is on the board.
+ * the rows around `around` (a user id) when it is on the board, with it in
+ * the middle.
  */
 export function boardWindow(
   rows: BoardRow[],
@@ -28,7 +27,10 @@ export function boardWindow(
     if (at >= 0) {
       from = Math.max(
         0,
-        Math.min(at - Math.floor(BOARD_ROWS / 2) + 1, rows.length - BOARD_ROWS),
+        Math.min(
+          at - Math.floor((BOARD_ROWS - 1) / 2),
+          rows.length - BOARD_ROWS,
+        ),
       );
     }
   }
@@ -125,14 +127,14 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
               transform: `translateY(${i * ROW_PX}px)`,
             }}
           >
-            <div className="rank">{row.rank ?? ''}</div>
+            <div className="rank">{placeOf(row) ?? ''}</div>
             <div className="team">{row.display_name}</div>
             {scored ? (
-              <div className="num">{row.score ?? ''}</div>
+              <div className="num">{figuresOf(row).score ?? ''}</div>
             ) : (
               <>
-                <div className="num">{row.solved ?? ''}</div>
-                <div className="pen">{row.penalty_minutes ?? ''}</div>
+                <div className="num">{figuresOf(row).solved ?? ''}</div>
+                <div className="pen">{figuresOf(row).penalty ?? ''}</div>
               </>
             )}
             {row.cells.map((cell, j) => {

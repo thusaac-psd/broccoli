@@ -1,13 +1,19 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { contestClock, contestLength } from '../clock.ts';
 import {
+  clipped,
+  type LeaderLine,
+  leaderLines,
   niceScale,
   problemBars,
   scored,
   scoreSpread,
   solveLine,
+  spreadLabels,
 } from './charts.ts';
+import { textEms } from './floor.ts';
 import type { ChartKind } from './model.ts';
 import type { SlateData } from './SlateCanvas.tsx';
 
@@ -17,9 +23,15 @@ const SOLVED = '#25a893';
 const PARTIAL = '#c98f2a';
 const TRIED = '#9d82ff';
 
+/** The leaders' colours, first to fourth, in a fixed order checked apart
+    for colour-blind viewers; each line is also named at its end. */
+const LEADERS = ['#338ced', '#e76624', '#00a888', '#d28e05'] as const;
+
 /** A chart's heading row, and the room its axis labels take. */
 const HEAD = 72;
 const TYPE = 28;
+/** The gap between the longest name and the bars. */
+const NAME_GAP = 24;
 
 /**
  * A chart of the contest so far, from the public board alone. One the
@@ -48,6 +60,14 @@ export function ChartBlock({
       );
     case 'problems':
       return <Problems w={w} h={h} data={data} />;
+    case 'leaders':
+      // A score carries no minute, so a scored contest's leaders show as
+      // bars of where they stand now.
+      return data.board && scored(data.board) ? (
+        <LeaderScores w={w} h={h} data={data} />
+      ) : (
+        <Leaders w={w} h={h} data={data} />
+      );
     default:
       return chart satisfies never;
   }
@@ -77,12 +97,7 @@ function Solves({ w, h, data }: { w: number; h: number; data: SlateData }) {
   const x = (minute: number) => left + (minute / length) * plotW;
   const y = (count: number) => HEAD + plotH - (count / top) * plotH;
 
-  let path = `M ${x(0)} ${y(0)}`;
-  for (const [minute, count] of line.steps) {
-    if (minute > until) break;
-    path += ` H ${x(minute)} V ${y(count)}`;
-  }
-  path += ` H ${x(until)}`;
+  const path = stepPath(line.steps, until, x, y);
   const hourStep = length <= 120 ? 30 : 60;
   const ticks: number[] = [];
   for (let m = 0; m <= length; m += hourStep) ticks.push(m);
@@ -160,6 +175,282 @@ function Solves({ w, h, data }: { w: number; h: number; data: SlateData }) {
       >
         {lastCount(line.steps, until)}
       </text>
+    </svg>
+  );
+}
+
+/** What the board says of a leader: solved, and penalty where it has one. */
+function standing(
+  t: ReturnType<typeof useTranslation>['t'],
+  line: LeaderLine,
+): string {
+  return line.penalty === undefined
+    ? t('studio.slate.chart.leaderSolved', { solved: line.total })
+    : t('studio.slate.chart.leaderStanding', {
+        solved: line.total,
+        penalty: line.penalty,
+      });
+}
+
+/** The board's first four teams' solves over contest time, up to now or
+    to the freeze. Each line ends in the team's board rank, which the key
+    below repeats with the name, solved count and penalty, so tied lines
+    still tell apart. */
+function Leaders({ w, h, data }: { w: number; h: number; data: SlateData }) {
+  const { t } = useTranslation();
+  const board = data.board;
+  const lines = board ? leaderLines(board, LEADERS.length) : null;
+  const length = contestLength(data.contest) / 60;
+  if (!board || !lines || length <= 0) return null;
+  const clock = contestClock(data.contest, data.now, board.holds_from_seconds);
+  const freeze =
+    board.holds_from_seconds !== undefined
+      ? Math.min(length, board.holds_from_seconds / 60)
+      : null;
+  const now = Math.min(length, clock.elapsedMs / 60_000);
+  const until = board.held_back && freeze !== null ? freeze : now;
+  const reached = lines.map((line) => lastCount(line.steps, until));
+  const { top, step } = niceScale(Math.max(1, ...reached));
+
+  // The key below names the teams, one to a row with its standing; each
+  // line ends in its rank.
+  const legend = 176;
+  const left = 96;
+  const right = 128;
+  const bottom = 56;
+  const plotW = w - left - right;
+  const plotH = h - legend - HEAD - bottom;
+  const x = (minute: number) => left + (minute / length) * plotW;
+  const y = (count: number) => HEAD + plotH - (count / top) * plotH;
+  const ends = spreadLabels(
+    reached.map((count) => y(count)),
+    48,
+  );
+  const hourStep = length <= 120 ? 30 : 60;
+  const ticks: number[] = [];
+  for (let m = 0; m <= length; m += hourStep) ticks.push(m);
+  const counts: number[] = [];
+  for (let c = 0; c <= top; c += step) counts.push(c);
+
+  return (
+    <div className="bc-chart-box">
+      <svg
+        className="bc-chart"
+        data-chart="leaders"
+        width={w}
+        height={h - legend}
+        viewBox={`0 0 ${w} ${h - legend}`}
+      >
+        <text className="head" x={0} y={40}>
+          {t('studio.slate.chart.leaders', { count: lines.length })}
+        </text>
+        {freeze !== null && board.held_back ? (
+          <text className="note" x={w} y={40} textAnchor="end">
+            {t('studio.slate.chart.frozenFrom', {
+              time: minuteText(t, freeze),
+            })}
+          </text>
+        ) : null}
+        {counts.map((c) => (
+          <g key={c}>
+            <line
+              className="grid"
+              x1={left}
+              x2={left + plotW}
+              y1={y(c)}
+              y2={y(c)}
+            />
+            <text className="tick" x={left - 16} y={y(c) + 10} textAnchor="end">
+              {c}
+            </text>
+          </g>
+        ))}
+        {ticks.map((m) => (
+          <text
+            key={m}
+            className="tick"
+            x={x(m)}
+            y={HEAD + plotH + 40}
+            textAnchor="middle"
+          >
+            {minuteText(t, m)}
+          </text>
+        ))}
+        {freeze !== null ? (
+          <>
+            {board.held_back ? (
+              <rect
+                className="held"
+                x={x(freeze)}
+                y={HEAD}
+                width={x(length) - x(freeze)}
+                height={plotH}
+              />
+            ) : null}
+            <line
+              className="freeze"
+              x1={x(freeze)}
+              x2={x(freeze)}
+              y1={HEAD}
+              y2={HEAD + plotH}
+            />
+          </>
+        ) : null}
+        {/* The leader draws last, on top where lines run together. */}
+        {lines
+          .map((line, i) => {
+            const path = stepPath(line.steps, until, x, y);
+            return (
+              <path
+                key={line.id}
+                className="line"
+                data-leader={i}
+                d={path}
+                stroke={LEADERS[i]}
+              />
+            );
+          })
+          .reverse()}
+        {/* Ranks all alike (a tie for first) say nothing the key does not. */}
+        {new Set(lines.map((line) => line.rank)).size > 1
+          ? lines.map((line, i) => (
+              <g key={line.id} data-leader-label={i}>
+                <rect
+                  x={x(until) + 16}
+                  y={ends[i]! - 8}
+                  width={16}
+                  height={16}
+                  rx={4}
+                  fill={LEADERS[i]}
+                />
+                <text className="value" x={x(until) + 44} y={ends[i]! + 14}>
+                  {line.rank}
+                </text>
+              </g>
+            ))
+          : null}
+      </svg>
+      <div className="bc-chart-legend bc-chart-key">
+        {lines.map((line, i) => (
+          <span key={line.id} data-leader-key={i}>
+            <i style={{ background: LEADERS[i] }} />
+            <em>{line.rank}</em>
+            <b>{line.name}</b>
+            <small>{standing(t, line)}</small>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The board's first four teams in a scored contest, as bars of their
+    score over the most a team can score. */
+function LeaderScores({
+  w,
+  h,
+  data,
+}: {
+  w: number;
+  h: number;
+  data: SlateData;
+}) {
+  const { t } = useTranslation();
+  // The names' width as the page sets them, measured once they are drawn:
+  // the bars start a fixed gap after the longest.
+  const labels = useRef<(SVGTextElement | null)[]>([]);
+  const [namesPx, setNamesPx] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const widths = labels.current.map((el) => el?.getComputedTextLength() ?? 0);
+    const measured = Math.ceil(Math.max(0, ...widths));
+    if (measured !== namesPx) setNamesPx(measured);
+  });
+  // A web font that loads after the first draw sets the names again.
+  const [, setFontsLoaded] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void document.fonts.ready.then(() => {
+      if (live) setFontsLoaded(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const board = data.board;
+  const lines = board ? leaderLines(board, LEADERS.length) : null;
+  if (!board || !lines) return null;
+  const maxima = board.problems.map((problem) => problem.max_score);
+  const most = maxima.every((m) => m !== undefined)
+    ? maxima.reduce<number>((sum, m) => sum + (m ?? 0), 0)
+    : 0;
+  const full = Math.max(1, most, ...lines.map((line) => line.total));
+  // The names take what the longest needs, up to half the block; only
+  // past that is a name cut. Until they are measured, an estimate.
+  const nameCap = w * 0.5;
+  const estimate = Math.max(...lines.map((line) => textEms(line.name) * TYPE));
+  const nameW = Math.round(Math.min(nameCap, (namesPx ?? estimate) + NAME_GAP));
+  const numbersW = 120;
+  const barW = w - nameW - numbersW;
+  const row = Math.min(120, (h - HEAD) / LEADERS.length);
+  const bar = Math.round(row * 0.5);
+  const nameEms = (nameCap - NAME_GAP) / TYPE;
+
+  return (
+    <svg
+      className="bc-chart"
+      data-chart="leader-scores"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${w} ${h}`}
+    >
+      <text className="head" x={0} y={40}>
+        {t('studio.slate.chart.leadersScored', { count: lines.length })}
+      </text>
+      {lines.map((line, i) => {
+        const top = HEAD + i * row + (row - bar) / 2;
+        return (
+          <g key={line.id} data-leader={i}>
+            <text
+              ref={(el) => {
+                labels.current[i] = el;
+              }}
+              className="label"
+              x={0}
+              y={top + bar / 2}
+              dominantBaseline="central"
+            >
+              {clipped(line.name, nameEms)}
+            </text>
+            <rect
+              className="track"
+              x={nameW}
+              y={top}
+              width={barW}
+              height={bar}
+              rx={4}
+            />
+            {line.total > 0 ? (
+              <rect
+                x={nameW}
+                y={top}
+                width={Math.max(4, (line.total / full) * barW)}
+                height={bar}
+                rx={4}
+                fill={SOLVED}
+              />
+            ) : null}
+            <text
+              className="value"
+              x={w}
+              y={top + bar / 2}
+              textAnchor="end"
+              dominantBaseline="central"
+            >
+              {line.total}
+            </text>
+          </g>
+        );
+      })}
     </svg>
   );
 }
@@ -254,6 +545,21 @@ function Spread({ w, h, data }: { w: number; h: number; data: SlateData }) {
         ))}
     </svg>
   );
+}
+
+/** A step line's path, from 0 up to `until`. */
+function stepPath(
+  steps: [number, number][],
+  until: number,
+  x: (minute: number) => number,
+  y: (count: number) => number,
+): string {
+  let path = `M ${x(0)} ${y(0)}`;
+  for (const [minute, count] of steps) {
+    if (minute > until) break;
+    path += ` H ${x(minute)} V ${y(count)}`;
+  }
+  return `${path} H ${x(until)}`;
 }
 
 /** The count a step line has reached by `minute`. */

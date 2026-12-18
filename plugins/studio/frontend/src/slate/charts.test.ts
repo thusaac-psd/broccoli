@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
-import { niceScale, problemBars, scoreSpread, solveLine } from './charts.ts';
+import {
+  leaderLines,
+  niceScale,
+  problemBars,
+  scoreSpread,
+  solveLine,
+  spreadLabels,
+} from './charts.ts';
 
 const row = (id: number, cells: BoardCell[]): BoardRow => ({
   user_id: id,
@@ -129,4 +136,97 @@ test('a scored board spreads its teams over the scores a team can reach', () => 
     scoreSpread(board([scoredRow(1, 50)], { problems, full: false })),
     null,
   );
+});
+
+test('the leaders are the board’s first rows, each with its solves by minute, and a held try counts nowhere', () => {
+  const lines = leaderLines(
+    board([
+      row(1, [
+        { status: 'solved', solved_minute: 40 },
+        { status: 'solved', solved_minute: 12 },
+      ]),
+      row(2, [{ status: 'solved', solved_minute: 12 }, { status: 'pending' }]),
+      row(3, [untried, untried]),
+    ]),
+    2,
+  )!;
+  assert.deepEqual(
+    lines.map((line) => [line.id, line.name, line.total, line.steps]),
+    [
+      [
+        1,
+        'Team 1',
+        2,
+        [
+          [0, 0],
+          [12, 1],
+          [40, 2],
+        ],
+      ],
+      [
+        2,
+        'Team 2',
+        1,
+        [
+          [0, 0],
+          [12, 1],
+        ],
+      ],
+    ],
+  );
+  assert.equal(
+    leaderLines(board([row(1, [{ status: 'solved' }, untried])]), 4),
+    null,
+  );
+  assert.equal(leaderLines(board([]), 4), null);
+});
+
+test('leaders carry the board’s rank, shared on a tie, and its penalty', () => {
+  const tied = (id: number, penalty: number): BoardRow => ({
+    ...row(id, [{ status: 'solved', solved_minute: 30 }]),
+    rank: 1,
+    solved: 1,
+    penalty_minutes: penalty,
+  });
+  const lines = leaderLines(
+    board([
+      tied(1, 30),
+      tied(2, 30),
+      { ...row(3, [untried]), rank: 3, penalty_minutes: 0 },
+      row(4, [untried]),
+    ]),
+    4,
+  )!;
+  assert.deepEqual(
+    lines.map((line) => [line.rank, line.penalty]),
+    [
+      [1, 30],
+      [1, 30],
+      [3, 0],
+      [4, undefined],
+    ],
+  );
+});
+
+test('a scored contest’s leaders carry their score and no steps', () => {
+  const lines = leaderLines(
+    board([{ ...row(1, [untried, untried]), score: 170 }], {
+      problems: [
+        { id: 1, label: 'A', max_score: 100 },
+        { id: 2, label: 'B', max_score: 100 },
+      ],
+    }),
+    4,
+  )!;
+  assert.deepEqual(lines, [
+    { id: 1, name: 'Team 1', rank: 1, steps: [], total: 170 },
+  ]);
+});
+
+test('end labels move apart just enough, keeping their order', () => {
+  assert.deepEqual(
+    spreadLabels([100, 100, 300, 110], 30),
+    [100, 130, 300, 160],
+  );
+  assert.deepEqual(spreadLabels([0, 50], 30), [0, 50]);
 });

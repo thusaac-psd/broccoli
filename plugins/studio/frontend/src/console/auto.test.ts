@@ -89,6 +89,22 @@ test('only the driving console acts, and never while held or kept', () => {
   assert.equal(step(showOf({}, { paused: true }), moments), null);
 });
 
+test('a step decided on a show older than its last answer waits for the answer', () => {
+  // The cut answered version 4, but an effect of a render from before the
+  // answer still holds version 3: deciding on it would cut to the same
+  // moment again.
+  const moments = [moment(7)];
+  assert.equal(step(showOf({ version: 3 }), moments, { answered: 4 }), null);
+  assert.equal(
+    step(showOf({ version: 4 }), moments, { answered: 4 })?.kind,
+    'cut',
+  );
+  assert.equal(
+    step(showOf({ version: 5 }), moments, { answered: 4 })?.kind,
+    'cut',
+  );
+});
+
 test('it waits after a move by hand and for the shot on air to run', () => {
   const moments = [moment(7)];
   const handMoved = showOf({ manual_at_ms: NOW - MANUAL_QUIET_MS + 1 });

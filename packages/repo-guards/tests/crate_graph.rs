@@ -95,6 +95,9 @@ const ALLOWED: &[(&str, &[&str])] = &[
         "broccoli-feeds",
         &["broccoli-server-sdk", "broccoli-cli-core"],
     ),
+    // A broadcast engine ranks the moments worth a cut from the feeds in
+    // their SDK shapes; the feeds tool runs it.
+    ("broccoli-studio-engine", &["broccoli-server-sdk"]),
 ];
 
 /// What a plugin's host-side test crate (`plugins/<plugin>/e2e`) may depend

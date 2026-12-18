@@ -6,6 +6,11 @@ export interface CellLook {
   sign: string;
 }
 
+/** Rows the board shows at once. A row is 64 px, as tall as a phone
+    still reads; 13 fill the frame below the head (1080 less the 48 px safe
+    margins, the 48 px head, the 64 px bar and a 24 px gap over it). */
+export const BOARD_ROWS = 13;
+
 export const MINUS = '−';
 
 /** A score as the broadcast writes it: whole, else to one decimal. */

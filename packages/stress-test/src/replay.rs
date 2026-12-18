@@ -9,6 +9,11 @@
 //! by `--speed`. Judging, the boards, the live updates and the overlays all
 //! run as they would on the day; only the contest's length shrinks.
 //!
+//! With `--export` the replay plays a contest export instead (see
+//! [`crate::export`]): one user per team under its pseudonym, and a stand-in
+//! problem per label whose stand-in programs reach each submission's
+//! recorded verdict after its recorded judging time.
+//!
 //! A config that counts contest time (a freeze in minutes) is copied as it
 //! is: at 20× a one-hour freeze covers the whole replay, so give the scaled
 //! value with `--config`. The past contest's pauses are not replayed: a
@@ -43,11 +48,30 @@ pub struct ReplayArgs {
     #[command(flatten)]
     pub admin: AdminCreds,
     /// The past contest to play again.
-    #[arg(long, value_name = "ID", required_unless_present = "remove")]
+    #[arg(long, value_name = "ID", required_unless_present_any = ["remove", "export"])]
     pub contest: Option<i32>,
-    /// Remove a finished replay instead: its contest and the users the
-    /// replay made for it.
-    #[arg(long, value_name = "REPLAY_ID", conflicts_with = "contest")]
+    /// A contest export to play instead: a directory with `manifest.tsv`.
+    /// Its submissions are judged as stand-ins that reach the recorded
+    /// verdicts after the recorded judging times.
+    #[arg(long, value_name = "DIR", conflicts_with = "contest")]
+    pub export: Option<std::path::PathBuf>,
+    /// The contest type of an export's contest.
+    #[arg(long, value_name = "TYPE", requires = "export")]
+    pub contest_type: Option<String>,
+    /// An export's contest length in minutes.
+    #[arg(long, value_name = "MINUTES", requires = "export")]
+    pub minutes: Option<u32>,
+    /// The problem type of an export's stand-in problems, when the server
+    /// has more than one.
+    #[arg(long, value_name = "TYPE", requires = "export")]
+    pub problem_type: Option<String>,
+    /// Play only the export's top N teams in their final order (most solved,
+    /// then least penalty time), with all their submissions.
+    #[arg(long, value_name = "N", requires = "export")]
+    pub top: Option<usize>,
+    /// Remove a finished replay instead: its contest, the users the replay
+    /// made for it, and an export's stand-in problems.
+    #[arg(long, value_name = "REPLAY_ID", conflicts_with_all = ["contest", "export"])]
     pub remove: Option<i32>,
     /// How many times faster than the past contest, from 1 to 20.
     #[arg(long, default_value_t = 1.0, value_parser = parse_speed)]
@@ -188,6 +212,21 @@ pub fn schedule(
     due
 }
 
+/// How long before the end a submission due in the contest's last moment
+/// goes out, so that the clocks of client and server, a step apart, still
+/// both place it inside the contest.
+pub const END_MARGIN: Duration = Duration::from_secs(1);
+
+/// When a submission due `at` goes out in a replay `length` long: on time,
+/// or [`END_MARGIN`] before the end if it is due later than that.
+pub fn in_time(at: Duration, length: chrono::Duration) -> Duration {
+    let last = length
+        .to_std()
+        .unwrap_or_default()
+        .saturating_sub(END_MARGIN);
+    at.min(last)
+}
+
 /// What a replay did.
 #[derive(Debug, Default, Serialize)]
 pub struct Summary {
@@ -273,9 +312,10 @@ fn replay_run(description: &str) -> Option<&str> {
         .filter(|run| !run.is_empty())
 }
 
-/// Removes replay contest `replay`, then the users its run made: every user
-/// named as that run names its contestants, never another. The contest goes
-/// first, since a user taking part in an active contest cannot be deleted.
+/// Removes replay contest `replay` and the stand-in problems its run made,
+/// then the users its run made: every user named as that run names its
+/// contestants, never another. The contest goes first, since a user taking
+/// part in an active contest cannot be deleted.
 /// Returns how many users went and what the server refused.
 async fn remove(args: &ReplayArgs, replay: i32) -> anyhow::Result<(usize, Vec<String>)> {
     let admin = Client::new(args.url.clone(), args.admin.auth().map_err(|e| anyhow!(e))?).await?;
@@ -283,7 +323,19 @@ async fn remove(args: &ReplayArgs, replay: i32) -> anyhow::Result<(usize, Vec<St
     let run = replay_run(&contest.description)
         .ok_or_else(|| anyhow!("contest {replay} is not a replay"))?
         .to_owned();
+    // The stand-ins an export's replay made: its problems whose statement
+    // names its run. They go once the contest no longer holds them.
+    let mut stand_ins = Vec::new();
+    for problem in admin.list_contest_problems(replay).await? {
+        let full = admin.get_problem(problem.problem_id).await?;
+        if replay_run(&full.content) == Some(run.as_str()) {
+            stand_ins.push(problem.problem_id);
+        }
+    }
     admin.delete_contest(replay).await?;
+    for id in stand_ins {
+        admin.delete_problem(id).await?;
+    }
 
     let prefix = contestant_prefix(&run);
     let mut ours = Vec::new();
@@ -362,11 +414,43 @@ async fn list_submissions(
     }
 }
 
-pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
-    let admin = Client::new(args.url.clone(), args.admin.auth().map_err(|e| anyhow!(e))?).await?;
-    let past_id = args
-        .contest
-        .ok_or_else(|| anyhow!("--contest names the past contest"))?;
+/// What a replay plays: the contest to make and the submissions to make in
+/// it again.
+struct Plan {
+    title: String,
+    description: String,
+    contest_type: String,
+    length: chrono::Duration,
+    submissions_visible: Option<bool>,
+    show_compile_output: Option<bool>,
+    show_participants_list: Option<bool>,
+    participants: Vec<Participant>,
+    due: Vec<Replayed>,
+    originals: HashMap<i32, Original>,
+    problems: Problems,
+    /// The past contest whose configs the replay copies.
+    copy_from: Option<i32>,
+}
+
+/// A submission as it was made: its files, language, problem label and
+/// verdict.
+#[derive(Clone)]
+struct Original {
+    request: CreateSubmissionRequest,
+    label: String,
+    verdict: Option<Verdict>,
+}
+
+/// The problems the replay contest holds.
+enum Problems {
+    /// The past contest's own.
+    Past(Vec<crate::dto::ContestProblemResponse>),
+    /// One stand-in per label, made for the replay.
+    StandIns(Vec<String>),
+}
+
+/// The plan for playing past contest `past_id` again.
+async fn plan_past(admin: &Client, past_id: i32, speed: f64) -> anyhow::Result<Plan> {
     let past: ContestResponse = admin.get_contest(past_id).await?;
     let contest_type = past
         .contest_type
@@ -382,8 +466,8 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
         .get_json_path(&format!("/api/v1/contests/{past_id}/participants"))
         .await?;
     let user_ids: Vec<i32> = participants.iter().map(|p| p.user_id).collect();
-    let listed = list_submissions(&admin, past_id).await?;
-    let due = schedule(&listed, &user_ids, past.start_time, length, args.speed);
+    let listed = list_submissions(admin, past_id).await?;
+    let due = schedule(&listed, &user_ids, past.start_time, length, speed);
     println!(
         "replay: {} participants, {} of {} submissions in the contest window",
         participants.len(),
@@ -391,35 +475,271 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
         listed.len()
     );
 
-    // What each submission was: its files, language and verdict.
-    let originals: HashMap<i32, (CreateSubmissionRequest, i32, Option<Verdict>)> =
-        futures::stream::iter(due.iter().map(|replayed| {
-            let admin = admin.clone();
-            let id = replayed.id;
-            async move {
-                let past = admin.get_submission(id).await?;
-                let verdict = past.result.as_ref().and_then(|r| r.verdict.clone());
-                anyhow::Ok((
-                    id,
-                    (
-                        CreateSubmissionRequest {
-                            files: past.files,
-                            language: past.language,
-                            contest_type: None,
-                        },
-                        past.problem_id,
-                        verdict,
-                    ),
-                ))
-            }
-        }))
-        .buffer_unordered(16)
-        .try_collect()
-        .await?;
-
     let problems = admin.list_contest_problems(past_id).await?;
+    let labels: HashMap<i32, String> = problems
+        .iter()
+        .map(|p| (p.problem_id, p.label.clone()))
+        .collect();
+
+    // What each submission was: its files, language and verdict.
+    let originals: HashMap<i32, Original> = futures::stream::iter(due.iter().map(|replayed| {
+        let admin = admin.clone();
+        let id = replayed.id;
+        let labels = &labels;
+        async move {
+            let past = admin.get_submission(id).await?;
+            let verdict = past.result.as_ref().and_then(|r| r.verdict.clone());
+            let label = labels.get(&past.problem_id).cloned().ok_or_else(|| {
+                anyhow!("submission {id} is to a problem the contest no longer holds")
+            })?;
+            anyhow::Ok((
+                id,
+                Original {
+                    request: CreateSubmissionRequest {
+                        files: past.files,
+                        language: past.language,
+                        contest_type: None,
+                    },
+                    label,
+                    verdict,
+                },
+            ))
+        }
+    }))
+    .buffer_unordered(16)
+    .try_collect()
+    .await?;
+
+    Ok(Plan {
+        title: past.title,
+        description: past.description,
+        contest_type,
+        length,
+        submissions_visible: Some(past.submissions_visible),
+        show_compile_output: Some(past.show_compile_output),
+        show_participants_list: Some(past.show_participants_list),
+        participants,
+        due,
+        originals,
+        problems: Problems::Past(problems),
+        copy_from: Some(past_id),
+    })
+}
+
+/// The plan for playing the export in `dir`.
+fn plan_export(args: &ReplayArgs, dir: &std::path::Path) -> anyhow::Result<Plan> {
+    let contest_type = args
+        .contest_type
+        .clone()
+        .ok_or_else(|| anyhow!("--contest-type names the export's contest type"))?;
+    let minutes = args
+        .minutes
+        .ok_or_else(|| anyhow!("--minutes gives the export's contest length"))?;
+    let rows = crate::export::read(dir)?;
+    let order = crate::export::final_order(&rows);
+    let teams: Vec<String> = match args.top {
+        Some(n) => order.into_iter().take(n).collect(),
+        None => order,
+    };
+    let team_ids: HashMap<&str, i32> = teams
+        .iter()
+        .enumerate()
+        .map(|(i, team)| (team.as_str(), i as i32))
+        .collect();
+    let length = chrono::Duration::minutes(i64::from(minutes));
+    let mut labels: Vec<String> = rows.iter().map(|r| r.problem.clone()).collect();
+    labels.sort();
+    labels.dedup();
+
+    let mut due = Vec::new();
+    let mut originals = HashMap::new();
+    let mut never_judged = 0;
+    for (index, row) in rows.iter().enumerate() {
+        let Some(&user_id) = team_ids.get(row.team.as_str()) else {
+            continue;
+        };
+        let Some(verdict) = &row.verdict else {
+            never_judged += 1;
+            continue;
+        };
+        let at = Duration::from_secs_f64(row.minute * 60.0);
+        if at > length.to_std()? {
+            continue;
+        }
+        let id = index as i32;
+        let wait = crate::export::latency(index as u64).div_f64(args.speed);
+        due.push(Replayed {
+            id,
+            user_id,
+            at: at.div_f64(args.speed),
+        });
+        originals.insert(
+            id,
+            Original {
+                request: CreateSubmissionRequest {
+                    files: vec![crate::dto::SubmissionFileDto {
+                        filename: crate::export::FILENAME.into(),
+                        content: crate::export::stand_in(&row.submission, verdict, wait),
+                    }],
+                    language: crate::export::LANGUAGE.into(),
+                    contest_type: None,
+                },
+                label: row.problem.clone(),
+                verdict: Some(verdict.clone()),
+            },
+        );
+    }
+    due.sort_by_key(|replayed| (replayed.at, replayed.id));
+    println!(
+        "replay: {} teams, {} submissions, {} never judged left out",
+        teams.len(),
+        due.len(),
+        never_judged
+    );
+    let name = dir
+        .file_name()
+        .map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into());
+    Ok(Plan {
+        title: name.clone(),
+        description: format!("Replay of the contest export {name}."),
+        contest_type,
+        length,
+        submissions_visible: None,
+        show_compile_output: None,
+        show_participants_list: None,
+        participants: teams
+            .iter()
+            .enumerate()
+            .map(|(i, team)| Participant {
+                user_id: i as i32,
+                display_name: team.clone(),
+                members: Vec::new(),
+                organization: None,
+                short_name: None,
+                pronunciation: None,
+            })
+            .collect(),
+        due,
+        originals,
+        problems: Problems::StandIns(labels),
+        copy_from: None,
+    })
+}
+
+/// Makes the stand-in problems for `labels`: each with one test the
+/// stand-ins answer, under the time limit their waits fit at `speed`, its
+/// statement marked with run `run_id` so `--remove` finds it. Returns each
+/// label's problem id.
+async fn make_stand_ins(
+    admin: &Client,
+    args: &ReplayArgs,
+    contest_type: &str,
+    labels: &[String],
+    run_id: &str,
+) -> anyhow::Result<Vec<(String, i32)>> {
+    let registries = admin.list_registries().await?;
+    let problem_type =
+        crate::bootstrap::resolve_problem_type(&registries, args.problem_type.as_deref())?;
+    let practice_type = crate::bootstrap::resolve_practice_type(&registries, contest_type)?;
+    let mut made: Vec<(String, i32)> = Vec::new();
+    let outcome = async {
+        for label in labels {
+            let problem = admin
+                .create_problem(&crate::dto::CreateProblemRequest {
+                    title: label.clone(),
+                    content: format!("{REPLAY_MARK}{run_id}\n\nA stand-in problem of the replay."),
+                    time_limit: crate::export::time_limit_ms(args.speed),
+                    memory_limit: crate::export::MEMORY_LIMIT_KB,
+                    problem_type: problem_type.clone(),
+                    checker_format: Some("lines".into()),
+                    default_contest_type: practice_type.clone(),
+                    show_test_details: None,
+                    is_public: None,
+                    submission_format: None,
+                })
+                .await?;
+            made.push((label.clone(), problem.id));
+            admin
+                .create_test_case(
+                    problem.id,
+                    &crate::dto::CreateTestCaseRequest {
+                        input: String::new(),
+                        expected_output: crate::export::EXPECTED.into(),
+                        score: 100,
+                        is_sample: false,
+                        position: None,
+                        description: None,
+                        label: None,
+                    },
+                )
+                .await?;
+        }
+        anyhow::Ok(())
+    }
+    .await;
+    if let Err(e) = outcome {
+        for (_, id) in &made {
+            if let Err(cleanup) = admin.delete_problem(*id).await {
+                eprintln!("replay: stand-in problem {id} is left behind: {cleanup}");
+            }
+        }
+        return Err(e);
+    }
+    Ok(made)
+}
+
+pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
+    let admin = Client::new(args.url.clone(), args.admin.auth().map_err(|e| anyhow!(e))?).await?;
+    let plan = match (&args.export, args.contest) {
+        (Some(dir), _) => plan_export(&args, dir)?,
+        (None, Some(past_id)) => plan_past(&admin, past_id, args.speed).await?,
+        (None, None) => bail!("--contest or --export names what to replay"),
+    };
+    let Plan {
+        title,
+        description,
+        contest_type,
+        length,
+        participants,
+        due,
+        originals,
+        problems,
+        copy_from,
+        ..
+    } = &plan;
+    let user_ids: Vec<i32> = participants.iter().map(|p| p.user_id).collect();
 
     let run_id = admin.run_id().to_string();
+
+    // A replay of an export judges stand-ins on problems of its own.
+    let stand_ins = match problems {
+        Problems::StandIns(labels) => {
+            make_stand_ins(&admin, &args, contest_type, labels, &run_id).await?
+        }
+        Problems::Past(_) => Vec::new(),
+    };
+    let delete_stand_ins = || async {
+        for (_, id) in &stand_ins {
+            if let Err(cleanup) = admin.delete_problem(*id).await {
+                eprintln!("replay: stand-in problem {id} is left behind: {cleanup}");
+            }
+        }
+    };
+    let contest_problems: Vec<(String, i32, i32)> = match problems {
+        Problems::Past(problems) => problems
+            .iter()
+            .map(|p| (p.label.clone(), p.problem_id, p.position))
+            .collect(),
+        Problems::StandIns(_) => stand_ins
+            .iter()
+            .enumerate()
+            .map(|(position, (label, id))| (label.clone(), *id, position as i32))
+            .collect(),
+    };
+    let problem_ids: HashMap<String, i32> = contest_problems
+        .iter()
+        .map(|(label, id, _)| (label.clone(), *id))
+        .collect();
 
     // The new contest, starting `start_in` from the server's now.
     let now = admin.server_now().await?;
@@ -430,34 +750,41 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
             .context("the contest's length")?
             .div_f64(args.speed),
     )?;
-    let contest = admin
+    let created = admin
         .create_contest(&CreateContestRequest {
-            title: format!("{} (replay {}x)", past.title, args.speed),
-            description: format!("{REPLAY_MARK}{run_id}\n\n{}", past.description),
+            title: format!("{title} (replay {}x)", args.speed),
+            description: format!("{REPLAY_MARK}{run_id}\n\n{description}"),
             activate_time: Some(Some(now)),
             start_time: start,
             end_time: start + replay_length,
             deactivate_time: Some(None),
             is_public: false,
-            submissions_visible: Some(past.submissions_visible),
-            show_compile_output: Some(past.show_compile_output),
-            show_participants_list: Some(past.show_participants_list),
+            submissions_visible: plan.submissions_visible,
+            show_compile_output: plan.show_compile_output,
+            show_participants_list: plan.show_participants_list,
             // Off whatever the past contest did: the overlays read with a
             // key, and a replay must not publish real names a second time.
             public_results: Some(false),
             contest_type: contest_type.clone(),
         })
-        .await?;
+        .await;
+    let contest = match created {
+        Ok(contest) => contest,
+        Err(e) => {
+            delete_stand_ins().await;
+            return Err(e.into());
+        }
+    };
     // A contest the replay cannot finish setting up is deleted again.
     let prepared = async {
-        for problem in &problems {
+        for (label, problem_id, position) in &contest_problems {
             admin
                 .add_problem_to_contest(
                     contest.id,
                     &AddContestProblemRequest {
-                        problem_id: problem.problem_id,
-                        label: problem.label.clone(),
-                        position: Some(problem.position),
+                        problem_id: *problem_id,
+                        label: label.clone(),
+                        position: Some(*position),
                     },
                 )
                 .await?;
@@ -468,11 +795,15 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
             speed: args.speed,
             ..Summary::default()
         };
+        let past_problems = match problems {
+            Problems::Past(problems) => problems.as_slice(),
+            Problems::StandIns(_) => &[],
+        };
         copy_configs(
             &admin,
-            past_id,
+            *copy_from,
             contest.id,
-            &problems,
+            past_problems,
             &args.configs,
             &mut summary,
         )
@@ -512,7 +843,7 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
                 response.not_found.join(", ")
             );
         }
-        let details = team_details(&run_id, &participants);
+        let details = team_details(&run_id, participants);
         for chunk in details.chunks(1_000) {
             let response = admin
                 .assign_seats(
@@ -540,6 +871,7 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
                     contest.id
                 );
             }
+            delete_stand_ins().await;
             return Err(e);
         }
     };
@@ -578,13 +910,19 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
     let timeout = Duration::from_secs(args.per_job_timeout);
     let results = Arc::new(Mutex::new(Outcomes::default()));
     let mut tasks = tokio::task::JoinSet::new();
-    for replayed in due {
-        let Some((request, problem_id, verdict)) = originals.get(&replayed.id).cloned() else {
+    for replayed in due.iter().cloned() {
+        let Some(Original {
+            request,
+            label,
+            verdict,
+        }) = originals.get(&replayed.id).cloned()
+        else {
             bail!("submission {} was not read", replayed.id);
         };
+        let problem_id = problem_ids[&label];
         let client = signed_in[&index_of[&replayed.user_id]].clone();
         let (slots, results, contest_id) = (slots.clone(), results.clone(), contest.id);
-        let due_at = base + replayed.at;
+        let due_at = base + in_time(replayed.at, replay_length);
         tasks.spawn(async move {
             tokio::time::sleep_until(due_at.into()).await;
             let outcome = async {
@@ -617,21 +955,24 @@ pub async fn execute(args: ReplayArgs) -> anyhow::Result<Summary> {
 /// `overrides` name written in their place.
 async fn copy_configs(
     admin: &Client,
-    from: i32,
+    from: Option<i32>,
     to: i32,
     problems: &[crate::dto::ContestProblemResponse],
     overrides: &[ConfigOverride],
     summary: &mut Summary,
 ) -> anyhow::Result<()> {
-    let mut scopes = vec![(
-        format!("/api/v1/contests/{from}"),
-        format!("/api/v1/contests/{to}"),
-    )];
-    for problem in problems {
+    let mut scopes = Vec::new();
+    if let Some(from) = from {
         scopes.push((
-            format!("/api/v1/contests/{from}/problems/{}", problem.problem_id),
-            format!("/api/v1/contests/{to}/problems/{}", problem.problem_id),
+            format!("/api/v1/contests/{from}"),
+            format!("/api/v1/contests/{to}"),
         ));
+        for problem in problems {
+            scopes.push((
+                format!("/api/v1/contests/{from}/problems/{}", problem.problem_id),
+                format!("/api/v1/contests/{to}/problems/{}", problem.problem_id),
+            ));
+        }
     }
     for (index, (source, target)) in scopes.iter().enumerate() {
         let stored: Vec<StoredConfig> = admin.get_json_path(&format!("{source}/config")).await?;
@@ -734,6 +1075,21 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc)
             + chrono::Duration::minutes(minutes)
+    }
+
+    #[test]
+    fn a_submission_due_in_the_last_moment_goes_out_inside_the_contest() {
+        let length = chrono::Duration::seconds(3600);
+        let on_time = Duration::from_secs(1800);
+        assert_eq!(in_time(on_time, length), on_time);
+        assert_eq!(
+            in_time(Duration::from_secs(3600), length),
+            Duration::from_secs(3599)
+        );
+        assert_eq!(
+            in_time(Duration::from_millis(3_599_500), length),
+            Duration::from_secs(3599)
+        );
     }
 
     #[test]

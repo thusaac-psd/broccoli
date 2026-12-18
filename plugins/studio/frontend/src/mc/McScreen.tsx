@@ -248,6 +248,7 @@ export function McScreen() {
           ) : shown?.kind === 'problem' ? (
             <ProblemCribView
               problem={problems.find((p) => p.label === shown.label)}
+              before={clock?.state === 'before'}
             />
           ) : (
             <p className="text-muted-foreground">{t('studio.mc.pick')}</p>
@@ -607,7 +608,15 @@ function TeamCrib({
   );
 }
 
-function ProblemCribView({ problem }: { problem: ProblemCrib | undefined }) {
+function ProblemCribView({
+  problem,
+  before,
+}: {
+  problem: ProblemCrib | undefined;
+  /** Before the start the server keeps titles and notes back from the
+      desk: none is shown, and none is missing. */
+  before: boolean;
+}) {
   const { t } = useTranslation();
   if (!problem) {
     return <p className="text-muted-foreground">{t('studio.mc.noProblem')}</p>;
@@ -621,7 +630,9 @@ function ProblemCribView({ problem }: { problem: ProblemCrib | undefined }) {
       {problem.idea ? (
         <p className="text-2xl text-amber-300">{problem.idea}</p>
       ) : (
-        <p className="text-muted-foreground">{t('studio.mc.noIdea')}</p>
+        <p className="text-muted-foreground">
+          {t(before ? 'studio.mc.notesAtStart' : 'studio.mc.noIdea')}
+        </p>
       )}
       {problem.note ? (
         <p className="whitespace-pre-wrap text-lg">{problem.note}</p>

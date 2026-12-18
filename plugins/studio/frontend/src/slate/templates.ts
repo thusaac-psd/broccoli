@@ -16,6 +16,7 @@ import floor from './templates/floor.json' with { type: 'json' };
 import safeArea from './templates/safe-area.json' with { type: 'json' };
 import soFar from './templates/so-far.json' with { type: 'json' };
 import sponsors from './templates/sponsors.json' with { type: 'json' };
+import standings from './templates/standings.json' with { type: 'json' };
 import startingSoon from './templates/starting-soon.json' with { type: 'json' };
 import technicalPause from './templates/technical-pause.json' with { type: 'json' };
 import testBars from './templates/test-bars.json' with { type: 'json' };
@@ -37,6 +38,7 @@ export const TEMPLATES: readonly Template[] = [
   technicalPause,
   sponsors,
   soFar,
+  standings,
   floor,
   awardTitle,
   thankYou,

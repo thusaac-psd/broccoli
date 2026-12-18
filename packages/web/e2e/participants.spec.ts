@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { mockApi, NOW, pageOf } from './api';
+import { mockApi, NOW, openFilters, pageOf } from './api';
 
 const people = Array.from({ length: 3 }, (_, i) => ({
   user_id: 100 + i,
@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
   );
 });
 
-test('the list, the time log and the batch changes are the views, and adding or seating opens from the list with a way back', async ({
+test('the list, the seating and the two logs are the views, and adding or importing opens from the list with a way back', async ({
   page,
 }) => {
   await page.goto('/contests/1?manage=participants');
@@ -35,17 +35,15 @@ test('the list, the time log and the batch changes are the views, and adding or 
   ).toBeVisible();
   await expect(dialog.getByRole('tab')).toHaveText([
     'Contestants',
+    'Seating',
     'Time log',
     'Batch changes',
   ]);
   await expect(dialog.getByText('team_0')).toBeVisible();
 
-  await dialog.getByRole('button', { name: 'Add contestants' }).click();
-  const items = page.getByRole('menuitem');
-  await expect(items).toHaveCount(3);
-  await items.filter({ hasText: 'Enroll from a CSV roster' }).click();
+  await dialog.getByRole('button', { name: 'Import teams' }).click();
   await expect(
-    dialog.getByRole('heading', { name: 'Enroll from a CSV roster' }),
+    dialog.getByRole('heading', { name: 'Import teams' }),
   ).toBeVisible();
   // An open action leaves the views behind.
   await expect(dialog.getByRole('tab')).toHaveCount(0);
@@ -53,9 +51,9 @@ test('the list, the time log and the batch changes are the views, and adding or 
   await dialog.getByRole('button', { name: 'Back to contestants' }).click();
   await expect(dialog.getByText('team_0')).toBeVisible();
 
-  await dialog.getByRole('button', { name: 'Import seat plan' }).click();
+  await dialog.getByRole('button', { name: 'Add existing accounts' }).click();
   await expect(
-    dialog.getByRole('heading', { name: 'Import seat plan' }),
+    dialog.getByRole('heading', { name: 'Add existing accounts' }),
   ).toBeVisible();
 });
 
@@ -133,63 +131,14 @@ test('contestants picked from a pasted list are removed after a preview, and the
   ]);
 });
 
-test('a link to the seats opens the seat plan import', async ({ page }) => {
+test('a link to the seats opens the seating', async ({ page }) => {
   await page.goto('/contests/1?manage=seats');
-  await expect(
-    page.getByRole('dialog').getByRole('heading', { name: 'Import seat plan' }),
-  ).toBeVisible();
-});
-
-test('a CSV roster gives enrolled teams the names it lists', async ({
-  page,
-}) => {
-  // The accounts were made with only a username, so each one's name is it.
-  const accounts = people.map((p) => ({
-    id: p.user_id,
-    username: p.username,
-    display_name: p.username,
-    roles: ['contestant'],
-    has_password: true,
-    created_at: new Date(NOW).toISOString(),
-  }));
-  await page.route('**/api/v1/users?**', (route) =>
-    route.fulfill({ json: pageOf(accounts, new URL(route.request().url())) }),
-  );
-  const renamed: { id: string; body: unknown }[] = [];
-  await page.route(/\/api\/v1\/users\/\d+$/, async (route) => {
-    const request = route.request();
-    if (request.method() !== 'PATCH') return route.fallback();
-    const id = new URL(request.url()).pathname.split('/').pop()!;
-    renamed.push({ id, body: request.postDataJSON() });
-    await route.fulfill({ json: { ...accounts[0], id: Number(id) } });
-  });
-
-  await page.goto('/contests/1?manage=participants');
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('button', { name: 'Add contestants' }).click();
-  await page
-    .getByRole('menuitem')
-    .filter({ hasText: 'Enroll from a CSV roster' })
-    .click();
-  await dialog
-    .getByRole('textbox', { name: 'CSV roster' })
-    .fill(
-      'username,display_name\nteam_0,清华一队\nteam_1,team_1\nteam_2,Team Two\n',
-    );
-  await dialog.getByRole('button', { name: 'Preview' }).click();
-
-  const renames = dialog.getByText('Display names to update').locator('..');
-  await expect(renames.getByText('team_0 → 清华一队')).toBeVisible();
-  await expect(renames.getByText('team_2 → Team Two')).toBeVisible();
-  await expect(renames.getByText('team_1 →')).toHaveCount(0);
-
-  // Every team is enrolled already: confirming only renames them.
-  await dialog.getByRole('button', { name: 'Confirm' }).click();
-  await expect(dialog.getByText('Names updated')).toBeVisible();
-  expect(renamed.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
-    { id: '100', body: { display_name: '清华一队' } },
-    { id: '102', body: { display_name: 'Team Two' } },
-  ]);
+  await expect(dialog.getByRole('tab', { name: 'Seating' })).toHaveAttribute(
+    'data-state',
+    'active',
+  );
+  await expect(dialog.getByRole('tab', { name: 'Hall B' })).toBeVisible();
 });
 
 test('switching views keeps the dialog one height, and editing a seat moves no column', async ({
@@ -217,7 +166,7 @@ test('switching views keeps the dialog one height, and editing a seat moves no c
       );
   await expect.poll(height).toBeGreaterThan(0);
   const first = await height();
-  for (const tab of ['Time log', 'Batch changes', 'Contestants']) {
+  for (const tab of ['Seating', 'Time log', 'Batch changes', 'Contestants']) {
     await dialog.getByRole('tab', { name: tab }).click();
     await expect(dialog.getByRole('tab', { name: tab })).toHaveAttribute(
       'data-state',
@@ -233,10 +182,44 @@ test('switching views keeps the dialog one height, and editing a seat moves no c
   expect(await columns()).toEqual(before);
   await editor.fill('Hall C');
   await page.getByLabel('Seat', { exact: true }).fill('C3');
+  await page.getByLabel('Machine hostname').fill('lab-c-03');
   await page.keyboard.press('Enter');
   await expect(editor).toBeHidden();
-  expect(saved).toEqual({ room: 'Hall C', seat: 'C3' });
+  expect(saved).toEqual({ room: 'Hall C', seat: 'C3', machine: 'lab-c-03' });
   expect(await columns()).toEqual(before);
+});
+
+test('the list narrows to one room, or to the teams with no room', async ({
+  page,
+}) => {
+  const asked: (string | null)[] = [];
+  await page.route('**/api/v1/contests/1/participants/roster?**', (route) => {
+    const url = new URL(route.request().url());
+    const room = url.searchParams.get('room');
+    asked.push(room);
+    return route.fulfill({
+      json: pageOf(
+        people.filter((p) => room === null || (p.room ?? '') === room),
+        url,
+      ),
+    });
+  });
+  await page.goto('/contests/1?manage=participants');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('team_1')).toBeVisible();
+
+  await openFilters(page);
+  await dialog.getByRole('button', { name: 'Any room' }).click();
+  await page.getByRole('menuitem', { name: 'Hall B' }).click();
+  await expect(dialog.getByText('team_1')).toBeHidden();
+  await expect(dialog.getByText('team_0')).toBeVisible();
+  expect(asked.at(-1)).toBe('Hall B');
+
+  await dialog.getByRole('button', { name: 'Hall B' }).click();
+  await page.getByRole('menuitem', { name: 'No room' }).click();
+  await expect(dialog.getByText('team_1')).toBeVisible();
+  await expect(dialog.getByText('team_0')).toBeHidden();
+  expect(asked.at(-1)).toBe('');
 });
 
 test('a team’s school, short name and pronunciation are edited from the list', async ({

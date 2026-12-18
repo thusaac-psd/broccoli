@@ -184,12 +184,12 @@ export function useStudioApi(contestId: number) {
         send<Capture>('POST', `${base}/capture/agents/${machineId}/confirm`),
       forgetMachine: (machineId: number) =>
         send<Capture>('POST', `${base}/capture/agents/${machineId}/forget`),
-      /** Assigns machines from `hostname,username` lines. */
-      importSeats: (text: string) =>
+      /** Assigns enrolled machines the teams the seat plan names. */
+      assignFromSeatPlan: () =>
         send<{ applied: SeatsApplied; capture: Capture }>(
           'POST',
           `${base}/capture/seats`,
-          { text },
+          {},
         ),
       /** Bilibili danmaku: on or off, the agent, what arrived. */
       danmaku: () => api.get<Danmaku>(`${base}/danmaku`),
@@ -256,7 +256,12 @@ export interface LogEntry {
  * the broadcast, who alone read the desk's notes, the media relay, or a
  * screen in public view (a venue screen).
  */
-export type BroadcastScope = 'overlay' | 'desk' | 'relay' | 'display';
+export type BroadcastScope =
+  | 'overlay'
+  | 'desk'
+  | 'relay'
+  | 'display'
+  | 'director';
 
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {

@@ -39,8 +39,9 @@ not use, such as team feeds or danmaku.
      | sudo BROCCOLI_CAPTURE_CODE=<code> sh -s -- http://10.0.0.2:3000
    ```
 
-3. Choose **Import seat map** and paste one `hostname,username` line per
-   machine, so each machine captures its own team.
+3. Give each team its machine's hostname in the contest's seat plan, then
+   choose **Assign from seat plan**, so each machine captures its own team.
+   A machine that enrols after that gets its team as it enrols.
 4. Once every machine shows up in the list, choose **Revoke** on the code. A
    code left working during the contest lets anyone holding it enrol a machine.
 
@@ -85,6 +86,9 @@ Run it with the teams at their machines, before the contest starts.
 - [ ] **Preflight** in Broadcast setup shows no red checks.
 - [ ] Every venue screen shows **Live**.
 - [ ] A test take in the console reaches OBS and the venue screens.
+- [ ] On each slate, a line that belongs before the start (such as "Starting
+      soon") has **Shown: Until the contest starts** in the slate editor, so it
+      leaves at the start.
 - [ ] Put the audio check slate on air and hear its tone through OBS, stepping
       left, right and both, on OBS's meters at −18 dBFS. The program browser
       source has **Control audio via OBS** on; the scene collection from

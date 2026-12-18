@@ -657,6 +657,7 @@ dependencies = [
  "sea-orm",
  "serde_json",
  "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -1029,6 +1030,15 @@ name = "broccoli-source-guard"
 version = "0.1.0"
 dependencies = [
  "tempfile",
+]
+
+[[package]]
+name = "broccoli-studio-engine"
+version = "0.1.0"
+dependencies = [
+ "broccoli-server-sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

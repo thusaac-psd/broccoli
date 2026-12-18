@@ -316,7 +316,7 @@ test.describe('slate editor', () => {
     await page.getByTestId('slate-menu').click();
     await page.getByRole('menuitem', { name: 'New from a template' }).click();
     const picker = page.getByTestId('slate-templates');
-    await expect(picker.locator('[data-template]')).toHaveCount(12);
+    await expect(picker.locator('[data-template]')).toHaveCount(13);
     // Each is drawn with the contest's own data.
     await expect(
       picker.locator('[data-template="starting-soon"] .bc-slate'),
@@ -561,10 +561,13 @@ test.describe('brand kit', () => {
       canvas.locator('.bc-slate-plate[data-plate="dark"]'),
     ).toHaveCount(1);
     expect(await inkOf(page, 'a')).toBe('rgb(224, 180, 76)');
-    // The length reads in hours, never as a second clock.
-    await expect(
-      canvas.locator('[data-block="stats"] .bc-slate-figure b').nth(2),
-    ).toHaveText('5 h');
+    // The length reads in hours, never as a second clock, its unit set
+    // apart from the number.
+    const length = canvas
+      .locator('[data-block="stats"] .bc-slate-figure')
+      .nth(2);
+    await expect(length.locator('b')).toHaveText('5');
+    await expect(length.locator('.bc-slate-figure-unit')).toHaveText('h');
   });
 
   for (const [seconds, shown] of [
@@ -905,6 +908,34 @@ test.describe('slate editor layout', () => {
       0,
     );
   });
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`a line's Shown choice is in view as soon as the line is picked, on a 1280 screen (${locale})`, async ({
+      page,
+    }, info) => {
+      const state = new FakeSlates();
+      state.slate.slate = {
+        theme: 'default',
+        background: { source: 'theme', fit: 'cover' },
+        blocks: [
+          text(
+            'a',
+            96,
+            96,
+            'Starting soon\nThe contest starts at nine\nFollow along here',
+          ),
+        ],
+      };
+      await open(page, state, locale);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await page.locator('[data-edit-block="a"]').click();
+      const shown = page.getByTestId('inspector-block').getByRole('combobox', {
+        name: locale === 'en' ? 'Shown' : '显示时段',
+      });
+      await expect(shown).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath('shown.png') });
+    });
+  }
 
   test('resize handles sit outside the block', async ({ page }) => {
     await open(page);

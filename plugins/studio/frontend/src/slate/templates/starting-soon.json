@@ -20,7 +20,8 @@
           "align": "center",
           "weight": "bold",
           "colour": "accent",
-          "textKey": "startingSoon"
+          "textKey": "startingSoon",
+          "until": "start"
         }
       },
       {
@@ -56,15 +57,15 @@
       {
         "id": "stats",
         "kind": "stats",
-        "x": 460,
-        "y": 740,
-        "w": 1000,
-        "h": 72,
+        "x": 360,
+        "y": 730,
+        "w": 1200,
+        "h": 130,
         "props": {
-          "role": "body",
+          "role": "kicker",
           "align": "center",
-          "weight": "regular",
-          "colour": "muted",
+          "weight": "bold",
+          "colour": "paper",
           "items": ["teams", "problems", "length"]
         }
       },

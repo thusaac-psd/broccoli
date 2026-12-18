@@ -186,6 +186,13 @@ description = "Opaque secret, unique per station."
 min_length = 1
 secret = true
 
+[config.print.properties.stations.items.properties.rooms]
+type = "array"
+title = "Rooms"
+description = "The rooms whose printouts this station prints, spelled as on the seat plan. Leave empty for a station that prints for every room no other station names, the usual setup when one or two printers serve the whole venue."
+default = []
+items = { type = "string" }
+
 # -- Web UI --
 [web]
 root = "frontend/dist"

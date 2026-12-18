@@ -39,13 +39,40 @@ export interface PrintJob {
   printed_at: number | null;
 }
 
+export type PrinterState = 'ready' | 'busy' | 'error' | 'unknown';
+
+/** One printer of a station: its health and what it printed. */
+export interface StationPrinter {
+  name: string;
+  state: PrinterState;
+  reason: string | null;
+  os_queue: number | null;
+  pages_printed: number;
+  jobs_done: number;
+  jobs_in_printer: number;
+  last_printed_at: number | null;
+  stalled: boolean;
+  /** Since when it has been stalled (seconds since the epoch), while it is. */
+  stalled_since: number | null;
+}
+
 export interface PrintStation {
   name: string;
-  printers: string[];
-  version: string | null;
-  queue_seen: number | null;
-  last_seen: number | null;
   online: boolean;
+  version: string | null;
+  last_seen: number | null;
+  /** The rooms it prints; empty for every room no other station names. */
+  rooms: string[];
+  printers: StationPrinter[];
+}
+
+/** The stations with the contest's waiting jobs and unprinted rooms. */
+export interface StationsResponse {
+  data: PrintStation[];
+  /** Jobs queued and not yet taken by a printer. */
+  pending_jobs: number;
+  /** The contest's rooms no station prints for. */
+  unserved_rooms?: string[];
 }
 
 export interface SubmitResult {

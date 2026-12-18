@@ -173,6 +173,31 @@ enum ClockMode {
     Local,
 }
 
+/// The moment a text block leaves the slate at.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Until {
+    /// The contest's start: a countdown's label.
+    Start,
+    /// The contest's end.
+    End,
+}
+
+/// How a clock block draws its time.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClockStyle {
+    /// One line of digits.
+    Digits,
+    /// Hours, minutes and seconds apart, each named beneath.
+    Units,
+    /// Digits inside a ring that empties as the time runs out.
+    Ring,
+}
+
+/// The minutes a ring counting down to the start empties over.
+const RING_MINUTES: std::ops::RangeInclusive<u64> = 1..=240;
+
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Stat {
@@ -200,6 +225,9 @@ enum LiveFeed {
     Top,
 }
 
+/// How long a tile scoreboard shows each page, in seconds.
+const TILE_SECONDS: std::ops::RangeInclusive<u64> = 2..=60;
+
 /// A test pattern for checking the picture and the sound before going live.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -207,6 +235,9 @@ enum Pattern {
     Bars,
     Safe,
     Tone,
+    Grid,
+    Sync,
+    Motion,
 }
 
 /// A chart of the contest so far, drawn from the public board.
@@ -215,6 +246,7 @@ enum Pattern {
 enum Chart {
     Solves,
     Problems,
+    Leaders,
 }
 
 /// The longest a floor map's pasted grid is, in bytes: room for a few
@@ -256,13 +288,17 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
     }
     match kind {
         "text" => {
-            only(&with_type(&["text"]))?;
+            only(&with_type(&["text", "until"]))?;
             let text = props.get("text").and_then(Value::as_str).unwrap_or("");
             if text.trim().is_empty() {
                 return Err("a text block needs some text".into());
             }
             if text.chars().count() > TEXT_MAX {
                 return Err(format!("a text block holds at most {TEXT_MAX} characters"));
+            }
+            if let Some(until) = props.get("until") {
+                serde_json::from_value::<Until>(until.clone())
+                    .map_err(|e| format!("until: {e}"))?;
             }
             typed(&value)
         }
@@ -275,9 +311,31 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
             Ok(())
         }
         "clock" => {
-            only(&with_type(&["mode"]))?;
+            only(&with_type(&["mode", "style", "span", "after"]))?;
+            if let Some(after) = props.get("after") {
+                let words = after.as_str().ok_or("after: words")?;
+                if words.trim().is_empty() || words.chars().count() > TEXT_MAX {
+                    return Err(format!("after: 1 to {TEXT_MAX} characters"));
+                }
+            }
             let mode = props.get("mode").cloned().unwrap_or(Value::Null);
             serde_json::from_value::<ClockMode>(mode).map_err(|e| format!("mode: {e}"))?;
+            if let Some(style) = props.get("style") {
+                serde_json::from_value::<ClockStyle>(style.clone())
+                    .map_err(|e| format!("style: {e}"))?;
+            }
+            if let Some(span) = props.get("span") {
+                match span.as_u64() {
+                    Some(m) if RING_MINUTES.contains(&m) => {}
+                    _ => {
+                        return Err(format!(
+                            "span: a whole number of minutes from {} to {}",
+                            RING_MINUTES.start(),
+                            RING_MINUTES.end()
+                        ));
+                    }
+                }
+            }
             typed(&value)
         }
         "title" => {
@@ -346,6 +404,27 @@ fn check_props(kind: &str, props: &Map<String, Value>) -> Result<(), String> {
                 return Err(format!(
                     "floor: a pasted grid is at most {FLOOR_GRID_BYTES} bytes"
                 ));
+            }
+            Ok(())
+        }
+        "tiles" => {
+            only(&["seconds", "top_hold"])?;
+            if let Some(seconds) = props.get("seconds") {
+                match seconds.as_u64() {
+                    Some(s) if TILE_SECONDS.contains(&s) => {}
+                    _ => {
+                        return Err(format!(
+                            "seconds: a whole number from {} to {}",
+                            TILE_SECONDS.start(),
+                            TILE_SECONDS.end()
+                        ));
+                    }
+                }
+            }
+            if let Some(hold) = props.get("top_hold")
+                && !matches!(hold.as_u64(), Some(1 | 2))
+            {
+                return Err("top_hold: 1 or 2".into());
             }
             Ok(())
         }
@@ -531,10 +610,14 @@ mod tests {
               "props": { "feed": "ticker" } },
             { "id": "bars", "kind": "chart", "x": 0, "y": 0, "w": 960, "h": 540,
               "props": { "chart": "problems" } },
+            { "id": "leaders", "kind": "chart", "x": 0, "y": 540, "w": 960, "h": 540,
+              "props": { "chart": "leaders" } },
             { "id": "floor", "kind": "floor", "x": 0, "y": 0, "w": 1920, "h": 1080,
               "props": { "room": "Hall A", "rows": 8, "cols": 12, "aisles": [4, 8], "grid": "" } },
             { "id": "tone", "kind": "pattern", "x": 0, "y": 0, "w": 1920, "h": 1080,
               "props": { "pattern": "tone" } },
+            { "id": "tiles", "kind": "tiles", "x": 0, "y": 0, "w": 1920, "h": 1080,
+              "props": { "seconds": 10, "top_hold": 1 } },
         ]);
         let slate = slate(blocks).unwrap();
         assert_eq!(slate.pictures(), vec!["a".repeat(64)]);
@@ -558,6 +641,7 @@ mod tests {
             include_str!("../frontend/src/slate/templates/audio-check.json"),
             include_str!("../frontend/src/slate/templates/so-far.json"),
             include_str!("../frontend/src/slate/templates/floor.json"),
+            include_str!("../frontend/src/slate/templates/standings.json"),
         ];
         for raw in templates {
             let mut template: Value = serde_json::from_str(raw).unwrap();
@@ -609,6 +693,68 @@ mod tests {
         assert!(slate(turn(json!(5))).is_ok());
         assert!(slate(turn(json!(1))).unwrap_err().contains("seconds"));
         assert!(slate(turn(json!(2.5))).unwrap_err().contains("seconds"));
+        let clock = |extra: Value| {
+            let mut props = json!({ "mode": "to_start", "role": "display", "align": "center",
+                                    "weight": "bold", "colour": "paper" });
+            props
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!([{ "id": "a", "kind": "clock", "x": 0, "y": 0, "w": 10, "h": 10, "props": props }])
+        };
+        assert!(slate(clock(json!({ "style": "ring", "span": 15 }))).is_ok());
+        assert!(slate(clock(json!({ "style": "units" }))).is_ok());
+        assert!(slate(clock(json!({ "after": "Under way" }))).is_ok());
+        assert!(
+            slate(clock(json!({ "after": " " })))
+                .unwrap_err()
+                .contains("after")
+        );
+        assert!(
+            slate(clock(json!({ "after": 3 })))
+                .unwrap_err()
+                .contains("after")
+        );
+        let label = |until: Value| {
+            json!([{ "id": "a", "kind": "text", "x": 0, "y": 0, "w": 10, "h": 10,
+                     "props": { "text": "Starting soon", "role": "kicker", "align": "center",
+                                "weight": "bold", "colour": "paper", "until": until } }])
+        };
+        assert!(slate(label(json!("start"))).is_ok());
+        assert!(slate(label(json!("end"))).is_ok());
+        assert!(slate(label(json!("freeze"))).unwrap_err().contains("until"));
+        assert!(
+            slate(clock(json!({ "style": "flip" })))
+                .unwrap_err()
+                .contains("style")
+        );
+        assert!(
+            slate(clock(json!({ "span": 0 })))
+                .unwrap_err()
+                .contains("span")
+        );
+        assert!(
+            slate(clock(json!({ "span": 241 })))
+                .unwrap_err()
+                .contains("span")
+        );
+        let tiles = |props: Value| json!([{ "id": "a", "kind": "tiles", "x": 0, "y": 0, "w": 10, "h": 10, "props": props }]);
+        assert!(slate(tiles(json!({}))).is_ok());
+        assert!(
+            slate(tiles(json!({ "seconds": 61 })))
+                .unwrap_err()
+                .contains("seconds")
+        );
+        assert!(
+            slate(tiles(json!({ "top_hold": 3 })))
+                .unwrap_err()
+                .contains("top_hold")
+        );
+        assert!(
+            slate(tiles(json!({ "rows": 3 })))
+                .unwrap_err()
+                .contains("unknown field")
+        );
         let pie = json!([{ "id": "a", "kind": "chart", "x": 0, "y": 0, "w": 10, "h": 10,
                            "props": { "chart": "pie" } }]);
         assert!(slate(pie).unwrap_err().contains("chart"));

@@ -29,12 +29,14 @@ import type { FeedToken, Pictures } from '../feed/use-screen-feed.ts';
 import {
   liveTiles,
   nextCap,
+  playOrder,
   schools,
   seatLabel,
   type TileWhy,
   tileWhy,
   WALL_FILTERS,
   WALL_LIVE_MAX,
+  WALL_TOP,
   WALL_VIEWS,
   type WallFilter,
   wallTeams,
@@ -42,6 +44,7 @@ import {
 } from '../feed/wall.ts';
 import { type FeedState, feedUrl, playWhep } from '../feed/whep.ts';
 import { useRelayStatus } from '../setup/TeamFeeds.tsx';
+import { placeOf } from '../standing.ts';
 import { useStudioApi } from './api.ts';
 
 /** How often the wall reads whether machines send their small copies. */
@@ -209,30 +212,47 @@ export const FeedWall = memo(function FeedWall({
     if (list && tile) scrollWithin(list, tile);
   }, [beside, inPreview, shown]);
 
-  // Fewer tiles play while the console's own frames run long.
+  // Fewer tiles play while the console's own frames run long. The first
+  // window after the wall opens lays out every tile, and a hidden tab draws
+  // no frames at all: neither says the console stutters, so neither counts.
   const [cap, setCap] = useState(WALL_LIVE_MAX);
   useEffect(() => {
     let frame = 0;
     let last = performance.now();
     let longest = 0;
     let windowStart = last;
+    let counts = false;
+    const restart = () => {
+      last = performance.now();
+      longest = 0;
+      windowStart = last;
+      counts = false;
+    };
     const tick = (at: number) => {
       longest = Math.max(longest, at - last);
       last = at;
       if (at - windowStart >= LAG_WINDOW_MS) {
         const worst = longest;
-        setCap((current) => nextCap(current, worst));
+        if (counts) setCap((current) => nextCap(current, worst));
         longest = 0;
         windowStart = at;
+        counts = true;
       }
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    document.addEventListener('visibilitychange', restart);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', restart);
+    };
   }, []);
 
   const hidden = useSyncExternalStore(onVisibility, hiddenNow);
-  const order = useMemo(() => shown.map((row) => row.user_id), [shown]);
+  const order = useMemo(
+    () => playOrder(shown, { thumbs, teams: relayTeams, view }),
+    [relayTeams, shown, thumbs, view],
+  );
   const live = useMemo(
     () => liveTiles(order, visible, cap, hidden),
     [cap, hidden, order, visible],
@@ -329,7 +349,9 @@ export const FeedWall = memo(function FeedWall({
           value={filter}
           options={WALL_FILTERS.map((value) => ({
             value,
-            label: t(`studio.console.wall.filters.${value}`),
+            label: t(`studio.console.wall.filters.${value}`, {
+              count: WALL_TOP,
+            }),
           }))}
           onChange={setFilter}
           testId="wall-filter"
@@ -582,7 +604,7 @@ const Tile = memo(function Tile({
       />
       <span className="pointer-events-none absolute left-1 top-1 flex max-w-[70%] gap-1 text-xs">
         <span className="rounded bg-black/70 px-1.5 tabular-nums">
-          {row.rank ?? '–'}
+          {placeOf(row) ?? '–'}
         </span>
         {reason ? (
           <span

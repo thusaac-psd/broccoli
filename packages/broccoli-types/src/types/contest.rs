@@ -85,7 +85,9 @@ pub struct RouteContest {
 /// relay key, held by the machine that serves the broadcast's media, for
 /// what only that machine does. A display key is held by a screen in
 /// public view, where anyone in the room reads it: a route shows it what it
-/// shows an overlay key at most, and may show it less.
+/// shows an overlay key at most, and may show it less. A director key is
+/// held by a program that proposes what goes on air: it reads what an
+/// overlay key reads, draws nothing, and a route may take its proposals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
@@ -105,6 +107,8 @@ pub enum BroadcastScope {
     /// A screen in public view: a projector in the hall, a lobby TV, a
     /// contestant's own machine.
     Display,
+    /// A program that proposes what goes on air.
+    Director,
 }
 
 impl BroadcastScope {
@@ -114,6 +118,7 @@ impl BroadcastScope {
             Self::Desk => "desk",
             Self::Relay => "relay",
             Self::Display => "display",
+            Self::Director => "director",
         }
     }
 }
@@ -124,7 +129,8 @@ impl std::fmt::Display for BroadcastScope {
     }
 }
 
-/// A scope name that is not `overlay`, `desk`, `relay` or `display`.
+/// A scope name that is not `overlay`, `desk`, `relay`, `display` or
+/// `director`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownBroadcastScope(pub String);
 
@@ -145,6 +151,7 @@ impl std::str::FromStr for BroadcastScope {
             "desk" => Ok(Self::Desk),
             "relay" => Ok(Self::Relay),
             "display" => Ok(Self::Display),
+            "director" => Ok(Self::Director),
             _ => Err(UnknownBroadcastScope(s.to_string())),
         }
     }
@@ -161,6 +168,7 @@ mod tests {
             BroadcastScope::Desk,
             BroadcastScope::Relay,
             BroadcastScope::Display,
+            BroadcastScope::Director,
         ] {
             assert_eq!(scope.as_str().parse::<BroadcastScope>(), Ok(scope));
             assert_eq!(

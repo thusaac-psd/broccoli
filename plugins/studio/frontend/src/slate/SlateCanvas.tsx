@@ -1,6 +1,7 @@
 import { useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   type CSSProperties,
+  Fragment,
   type ReactNode,
   useLayoutEffect,
   useRef,
@@ -17,7 +18,16 @@ import {
 import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
+import { figuresOf, placeOf, podium } from '../standing.ts';
 import { ChartBlock } from './Chart.tsx';
+import {
+  countParts,
+  countPassed,
+  dayParts,
+  gone,
+  ringShare,
+} from './countdown.ts';
+import { Ring, Units } from './Countdown.tsx';
 import { fitText, LEADING, roleSize } from './fit.ts';
 import type { Place } from './floor.ts';
 import { FloorBlock } from './FloorBlock.tsx';
@@ -33,14 +43,17 @@ import { lookOfImage } from './look.ts';
 import {
   type Block,
   CANVAS,
+  type ClockMode,
   type Colour,
   isHash,
+  RING_MINUTES,
   type Slate,
   SPONSOR_SECONDS,
   type SponsorLayout,
   type TypeSet,
 } from './model.ts';
 import { PatternBlock } from './Pattern.tsx';
+import { TilesBlock } from './TilesBlock.tsx';
 
 /** What a slate's live blocks draw from: the public feeds the overlays
     already read, under the same freeze. */
@@ -149,6 +162,9 @@ function BlockBody({
   const { t } = useTranslation();
   switch (block.kind) {
     case 'text':
+      if (gone(block.props.until, contestClock(data.contest, data.now))) {
+        return null;
+      }
       return (
         <FitText set={block.props} text={block.props.text} block={block} />
       );
@@ -157,15 +173,67 @@ function BlockBody({
         <FitText set={block.props} text={data.contest.title} block={block} />
       );
     case 'clock': {
+      const { mode, style = 'digits', span, after } = block.props;
       const clock = contestClock(data.contest, data.now);
-      return (
-        <FitText
-          set={block.props}
-          text={clockText(block.props.mode, clock, data)}
-          block={block}
-          figures
-        />
+      // Past its moment a count says so, in place of a dead 00:00.
+      if (countPassed(mode, clock)) {
+        const words =
+          after?.trim() ||
+          t(
+            clock.state === 'ended'
+              ? 'studio.slate.clock.over'
+              : 'studio.slate.clock.underWay',
+          );
+        return <FitText set={block.props} text={words} block={block} />;
+      }
+      const text = clockText(mode, clock, data);
+      const colour = COLOUR[block.props.colour];
+      const justify = JUSTIFY[block.props.align];
+      const share = ringShare(
+        mode,
+        clock,
+        contestLength(data.contest),
+        span ?? RING_MINUTES.start,
       );
+      if (style === 'ring' && share !== null) {
+        return (
+          <Ring
+            text={text}
+            share={share}
+            w={block.w}
+            h={block.h}
+            colour={colour}
+            justify={justify}
+          />
+        );
+      }
+      if (style === 'units') {
+        const ms = clockMs(mode, clock, data);
+        const now = new Intl.DateTimeFormat('en-GB', {
+          hour: 'numeric',
+          minute: 'numeric',
+          hourCycle: 'h23',
+        })
+          .formatToParts(data.now)
+          .reduce<Record<string, number>>((all, part) => {
+            all[part.type] = Number(part.value);
+            return all;
+          }, {});
+        return (
+          <Units
+            parts={
+              ms === null
+                ? dayParts(now.hour ?? 0, now.minute ?? 0)
+                : countParts(ms)
+            }
+            w={block.w}
+            h={block.h}
+            colour={colour}
+            justify={justify}
+          />
+        );
+      }
+      return <FitText set={block.props} text={text} block={block} figures />;
     }
     case 'image': {
       const slot = kitSlot(block.props.asset);
@@ -197,19 +265,19 @@ function BlockBody({
           case 'teams':
             return {
               item,
-              value: data.board ? String(data.board.rows.length) : '',
+              value: count(data.board?.rows.length),
               label: t('studio.slate.stats.teams'),
             };
           case 'problems':
             return {
               item,
-              value: data.board ? String(data.board.problems.length) : '',
+              value: count(data.board?.problems.length),
               label: t('studio.slate.stats.problems'),
             };
           case 'length':
             return {
               item,
-              value: lengthText(t, contestLength(data.contest)),
+              value: lengthFigure(contestLength(data.contest)),
               label: t('studio.slate.stats.length'),
             };
           default:
@@ -227,8 +295,19 @@ function BlockBody({
         >
           {figures.map((figure) => (
             <div key={figure.item} className="bc-slate-figure">
-              <b style={{ fontSize: size }}>{figure.value}</b>
-              <span>{figure.label}</span>
+              <div className="bc-slate-figure-value" style={{ fontSize: size }}>
+                {figure.value.map(([number, unit]) => (
+                  <Fragment key={unit ?? 'count'}>
+                    <b>{number}</b>
+                    {unit && (
+                      <span className="bc-slate-figure-unit">
+                        {t(`studio.slate.stats.unit.${unit}`)}
+                      </span>
+                    )}
+                  </Fragment>
+                ))}
+              </div>
+              <span className="bc-slate-figure-label">{figure.label}</span>
             </div>
           ))}
         </div>
@@ -260,6 +339,10 @@ function BlockBody({
     case 'floor':
       return (
         <FloorBlock props={block.props} w={block.w} h={block.h} data={data} />
+      );
+    case 'tiles':
+      return (
+        <TilesBlock props={block.props} w={block.w} h={block.h} data={data} />
       );
     case 'chart':
       return (
@@ -430,31 +513,37 @@ function Sponsors({
 }
 
 /** The text a clock block shows. */
-function clockText(
-  mode: 'contest' | 'to_start' | 'to_end' | 'local',
+/** The time a counting clock shows, or null for the time of day. */
+function clockMs(
+  mode: ClockMode,
   clock: ClockView,
   data: SlateData,
-): string {
+): number | null {
   switch (mode) {
     case 'contest':
-      return formatClock(clock.leftMs);
+      return clock.leftMs;
     case 'to_start':
-      return formatClock(clock.state === 'before' ? clock.leftMs : 0);
+      return clock.state === 'before' ? clock.leftMs : 0;
     case 'to_end':
-      return formatClock(
-        clock.state === 'before'
-          ? clock.leftMs + contestLength(data.contest) * 1000
-          : clock.leftMs,
-      );
+      return clock.state === 'before'
+        ? clock.leftMs + contestLength(data.contest) * 1000
+        : clock.leftMs;
     case 'local':
-      return new Intl.DateTimeFormat(undefined, {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(data.now);
+      return null;
     default:
       return mode satisfies never;
   }
+}
+
+function clockText(mode: ClockMode, clock: ClockView, data: SlateData): string {
+  const ms = clockMs(mode, clock, data);
+  return ms === null
+    ? new Intl.DateTimeFormat(undefined, {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(data.now)
+    : formatClock(ms);
 }
 
 /**
@@ -555,15 +644,10 @@ function LiveBlock({
       return (
         <ol className="bc-slate-live">
           {board.rows.slice(0, rows).map((row) => (
-            <li
-              key={row.user_id}
-              data-top={
-                row.rank !== undefined && row.rank <= 3 ? row.rank : undefined
-              }
-            >
-              <span className="rank">{row.rank ?? ''}</span>
+            <li key={row.user_id} data-top={podium(row)}>
+              <span className="rank">{placeOf(row) ?? ''}</span>
               <span className="name">{row.display_name}</span>
-              <b>{row.score ?? row.solved ?? ''}</b>
+              <b>{figuresOf(row).score ?? figuresOf(row).solved ?? ''}</b>
             </li>
           ))}
         </ol>
@@ -612,12 +696,19 @@ function LiveBlock({
 }
 
 /** A contest length as "5 h" or "4 h 30 min", so it never reads as a clock. */
-function lengthText(
-  t: ReturnType<typeof useTranslation>['t'],
-  seconds: number,
-): string {
+/** A figure's value as numbers, each with the unit it counts in, if any. */
+type FigureValue = [number: string, unit: 'hours' | 'minutes' | null][];
+
+function count(n: number | undefined): FigureValue {
+  return n === undefined ? [] : [[String(n), null]];
+}
+
+/** A contest's length as hours and minutes, leaving out a part that is
+    zero. */
+function lengthFigure(seconds: number): FigureValue {
   const { hours, minutes } = lengthParts(seconds);
-  if (hours === 0) return t('studio.slate.stats.minutes', { minutes });
-  if (minutes === 0) return t('studio.slate.stats.hours', { hours });
-  return t('studio.slate.stats.hoursMinutes', { hours, minutes });
+  const parts: FigureValue = [];
+  if (hours > 0) parts.push([String(hours), 'hours']);
+  if (minutes > 0 || hours === 0) parts.push([String(minutes), 'minutes']);
+  return parts;
 }

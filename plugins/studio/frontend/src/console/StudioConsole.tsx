@@ -201,7 +201,9 @@ function Desk({
 }) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const feed = useScreenFeed(contestId, consoleKey);
+  // The board and runs are read with the key, as the overlays read them;
+  // the show is the desk's own, read as staff.
+  const feed = useScreenFeed(contestId, consoleKey, { staffShow: true });
   // The ceremony is offered only where the contest's plugin serves it.
   const offersCeremony = ceremonyOffered(feed) === true;
   const scenes = useMemo(

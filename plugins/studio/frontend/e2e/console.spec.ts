@@ -199,6 +199,18 @@ async function open(
       ],
     ],
   });
+  // The server serves who drives auto-cut and who moved last to staff
+  // alone: a read of the show with a broadcast key gets neither.
+  await page.route(
+    /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/show$/,
+    (route, request) => {
+      if (request.method() !== 'GET' || !request.headers()['x-broadcast-key']) {
+        return route.fallback();
+      }
+      const { auto: _auto, changed_by: _by, ...keyed } = state.body();
+      return route.fulfill({ json: keyed });
+    },
+  );
   // The moves, answered from the fake show, refusing a stale version as
   // the server does.
   await page.route(
@@ -262,8 +274,9 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
-  // Auto-cut's moves: the fake takes every one, so the check sees what the
-  // console asks; the server's rules are the server's own tests.
+  // Auto-cut's moves: the fake takes every one on the current show, so the
+  // check sees what the console asks; the server's rules are the server's
+  // own tests. A move on an older show is refused, as the server does.
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/auto\/(on|off|pause|cut|return|beat)$/,
     (route, request) => {
@@ -273,6 +286,12 @@ async function open(
       if (action === 'beat') {
         return route.fulfill({
           json: { driving: state.auto.driver?.console === body.console },
+        });
+      }
+      if (body.version !== state.version) {
+        return route.fulfill({
+          status: 409,
+          json: { code: 'SHOW_CHANGED', message: 'changed' },
         });
       }
       state.version += 1;
@@ -354,14 +373,16 @@ test.describe('director console', () => {
     'a desk at laptop width',
   );
 
-  test('reads the contest with its own broadcast key and draws both monitors', async ({
+  test('reads the contest with its own broadcast key, the show as staff, and draws both monitors', async ({
     page,
   }) => {
     const { unanswered, keyed } = await open(page);
-    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(12);
-    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(12);
+    await expect(pane(page, 'program').locator('.board .row')).toHaveCount(13);
+    await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
-    expect(keyed.some((url) => url.endsWith('/show'))).toBe(true);
+    // The show is the desk's own, read as staff: a keyed read would leave
+    // out who drives auto-cut.
+    expect(keyed.some((url) => url.endsWith('/show'))).toBe(false);
     expect(
       await page.evaluate(() => localStorage.getItem('studio.console.key.1')),
     ).toBe(KEY);
@@ -804,7 +825,7 @@ test.describe('director console', () => {
           return box.top >= list.top && box.bottom <= list.bottom;
         }).length;
       });
-    await expect.poll(visibleRows).toBeGreaterThanOrEqual(12);
+    await expect.poll(visibleRows).toBeGreaterThanOrEqual(13);
     const top = async () => (await table.boundingBox())!.y;
     const before = await top();
     // Each scene has its own fields; none of them moves the standings.
@@ -858,15 +879,15 @@ test.describe('director console', () => {
     await page.locator('[role="radio"][data-scene="board"]').click();
     const standings = page.getByTestId('standings');
     const pager = page.getByRole('navigation', { name: 'Pagination' });
-    await expect(pager).toContainText('On the board: 1–12 of');
+    await expect(pager).toContainText('On the board: 1–13 of');
     await pager.getByRole('button', { name: 'Next page' }).click();
-    await expect(pager).toContainText('On the board: 13–24 of');
+    await expect(pager).toContainText('On the board: 14–26 of');
     await expect(
       pane(page, 'preview').locator('.board .row .rank').first(),
-    ).toHaveText('13');
+    ).toHaveText('14');
     // The rows on the board are the ones marked in the standings.
     await expect(standings.locator('tbody tr.bg-emerald-500\\/10')).toHaveCount(
-      12,
+      13,
     );
   });
 
@@ -1540,14 +1561,22 @@ test.describe('feed wall', () => {
     await expect(
       tile(page, 1010).locator('video[data-state="playing"]'),
     ).toHaveCount(2);
-    // A team far down the wall rests until it is scrolled to.
-    const last = tile(page, 1199);
-    await expect(last).toHaveAttribute('data-state', 'resting');
-    expect(paths.some((path) => path.includes('/u1199/'))).toBe(false);
-    await last.scrollIntoViewIfNeeded();
-    await expect(last).toHaveAttribute('data-state', 'live');
+    // The teams far down the wall rest until they are scrolled to; then the
+    // first of them on screen plays.
+    await expect(tile(page, 1199)).toHaveAttribute('data-state', 'resting');
+    await tile(page, 1199).scrollIntoViewIfNeeded();
+    const firstLive = async () =>
+      Number(
+        await wall(page)
+          .locator('li[data-state="live"]')
+          .first()
+          .getAttribute('data-team'),
+      );
+    await expect.poll(firstLive).toBeGreaterThan(1100);
+    const first = await firstLive();
+    expect(paths.some((path) => path.includes(`/u${first}/`))).toBe(false);
     await expect
-      .poll(() => offers().some((offer) => offer.path.includes('/u1199/')))
+      .poll(() => offers().some((offer) => offer.path.includes(`/u${first}/`)))
       .toBe(true);
     await expect(page.getByTestId('wall-live')).toContainText('of 200');
   });
@@ -1661,7 +1690,7 @@ test.describe('feed wall', () => {
     const lower = page.getByTestId('lower-switch');
     await page
       .getByTestId('wall-filter')
-      .getByRole('radio', { name: 'Top 12' })
+      .getByRole('radio', { name: 'Top 13' })
       .click();
     await page.getByPlaceholder('Team, school or seat').fill('Zhejiang');
     const shown = await wall(page).locator('li[data-team]').count();
@@ -1672,7 +1701,7 @@ test.describe('feed wall', () => {
     );
     await lower.getByRole('radio', { name: 'Feed wall' }).click();
     await expect(
-      page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 12' }),
+      page.getByTestId('wall-filter').getByRole('radio', { name: 'Top 13' }),
     ).toBeChecked();
     await expect(wall(page).locator('li[data-team]')).toHaveCount(shown);
   });
@@ -1682,8 +1711,8 @@ test.describe('feed wall', () => {
   }) => {
     await openWall(page);
     const filter = page.getByTestId('wall-filter');
-    await filter.getByRole('radio', { name: 'Top 12' }).click();
-    await expect(wall(page).locator('li[data-team]')).toHaveCount(12);
+    await filter.getByRole('radio', { name: 'Top 13' }).click();
+    await expect(wall(page).locator('li[data-team]')).toHaveCount(13);
     await filter.getByRole('radio', { name: 'Around' }).click();
     await expect(
       page.getByText('Put a team in preview to see the teams around it.'),
