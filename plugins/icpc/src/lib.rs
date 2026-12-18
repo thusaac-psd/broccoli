@@ -1011,6 +1011,45 @@ pub fn decide_visibility(input: String) -> FnResult<String> {
     Ok(serde_json::to_string(&VisibilityQueryOutput { decisions })?)
 }
 
+/// The host's `results_hold` query: the board's own freeze as a rule. A
+/// window the query finds open is recorded where it opened, as the first
+/// board inside it would record it, so the rule and the board agree even
+/// when nobody reads the board. A storage error reads no reveal and no cut:
+/// the rule then holds at least what the board holds.
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn results_hold(input: String) -> FnResult<String> {
+    let host = Host::new();
+    let query: broccoli_server_sdk::types::ResultsHoldQuery = serde_json::from_str(&input)?;
+    let contest_id = query.contest_id;
+    let config = ContestConfig::load(&host, contest_id)?;
+    let time = contest::clock(&host, contest_id)?;
+    let duration_ms = time.clock.duration_ms();
+    let (reveal, cut) = (reveal_key(contest_id), freeze_cut_key(contest_id));
+    let mut records = host
+        .storage
+        .get(&[reveal.as_str(), cut.as_str()])
+        .ok()
+        .unwrap_or_default();
+    let (rule, new_cut) = crate::config::hold_rule(
+        config.public_standings,
+        config.freeze_minutes_for(duration_ms),
+        time.clock.start_ms,
+        duration_ms,
+        time.now_elapsed_ms(),
+        records.remove(&reveal).as_deref(),
+        records.remove(&cut).as_deref(),
+    );
+    if let Some(new_cut) = new_cut
+        && let Err(error) = host.storage.set(&[(cut.as_str(), new_cut.as_str())])
+    {
+        let _ = host.log.info(&format!(
+            "Could not record where the freeze opened: {error}"
+        ));
+    }
+    Ok(serde_json::to_string(&rule)?)
+}
+
 /// Core decision logic. Exercised directly by tests via `Host::mock()` (no
 /// wasm32 target required); the freeze-redaction branch is additionally
 /// pinned end-to-end by
@@ -1418,6 +1457,12 @@ fn handle_reveal(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRespo
         let _ = host
             .log
             .info(&format!("Could not announce the revealed board: {error}"));
+    }
+    // The hold rule reads the reveal: every server asks for it again.
+    if let Err(error) = host.live.hold_changed(contest_id) {
+        let _ = host
+            .log
+            .info(&format!("Could not announce the revealed results: {error}"));
     }
     Ok(PluginHttpResponse {
         status: 200,

@@ -3081,3 +3081,68 @@ async fn a_config_write_is_checked_against_test_data_a_concurrent_change_commits
     );
     assert!(app.config_issues_flag(problem_id).await);
 }
+
+/// Whether a contest's results are held, as a route that asks reads it: a
+/// level that hides the board's per-problem scores holds them while the
+/// contest runs, an end moved later holds them again, a level that shows
+/// them holds nothing, and a board only staff read holds them until the
+/// end. Each saved setting reads at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_results_hold_follows_the_feedback_level_and_the_end() {
+    use broccoli_server_sdk::types::ResultsHeld;
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("ioi_hold_admin", "password", "admin")
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "IOI Hold", "ioi", true, true)
+        .await;
+    let held = || server::services::results_hold::results_held(app.state(), contest_id);
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "feedback_level": "total_only", "scoreboard_visibility": "all_contest_viewers" }),
+    )
+    .await;
+    assert_eq!(held().await, ResultsHeld::Held, "running");
+
+    let contest_path = format!("/api/v1/contests/{contest_id}");
+    let set_end = |end: chrono::DateTime<Utc>| {
+        let (app, admin, path) = (&app, &admin, &contest_path);
+        async move {
+            let res = app
+                .patch_with_token(path, &json!({ "end_time": end.to_rfc3339() }), admin)
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+        }
+    };
+    set_end(Utc::now() - Duration::minutes(1)).await;
+    assert_eq!(held().await, ResultsHeld::Open, "ended");
+    set_end(Utc::now() + Duration::hours(1)).await;
+    assert_eq!(held().await, ResultsHeld::Held, "an end moved later");
+
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "feedback_level": "full", "scoreboard_visibility": "all_contest_viewers" }),
+    )
+    .await;
+    assert_eq!(held().await, ResultsHeld::Open, "full feedback");
+    set_ioi_contest_config(
+        &app,
+        contest_id,
+        &admin,
+        json!({ "scoreboard_visibility": "admins_only" }),
+    )
+    .await;
+    assert_eq!(held().await, ResultsHeld::Held, "a board only staff read");
+    // After the end every viewer reads the full board, whoever read it before.
+    set_end(Utc::now() - Duration::minutes(1)).await;
+    assert_eq!(
+        held().await,
+        ResultsHeld::Open,
+        "a staff board, after the end"
+    );
+}
