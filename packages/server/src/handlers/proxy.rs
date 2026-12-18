@@ -199,6 +199,7 @@ async fn handle_plugin_request_impl(
     let mut params = params;
     let mut normalized_path = normalized_path;
     canonical_ids(&access, &resolved, &mut params, &mut normalized_path);
+    let row = resolved.row;
 
     let request = PluginHttpRequest {
         method: method.to_string(),
@@ -223,8 +224,10 @@ async fn handle_plugin_request_impl(
     };
     let mut request = request;
     if results_held && let Some(contest) = request.contest.as_mut() {
-        contest.results_held =
-            Some(crate::services::results_hold::results_held(&state, contest.id).await);
+        contest.results_held = Some(match &row {
+            Some(row) => crate::services::results_hold::results_held_of(&state, row).await,
+            None => crate::services::results_hold::results_held(&state, contest.id).await,
+        });
     }
 
     info!("Forwarding request to plugin handler: {}", handler_name);

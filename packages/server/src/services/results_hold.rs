@@ -203,14 +203,19 @@ async fn rule(state: &AppState, contest_id: i32, contest_type: &str) -> Option<R
 
 /// Whether `contest_id`'s results are held now.
 pub async fn results_held(state: &AppState, contest_id: i32) -> ResultsHeld {
-    let contest = match contest::Entity::find_by_id(contest_id).one(&state.db).await {
-        Ok(Some(contest)) => contest,
-        Ok(None) => return ResultsHeld::Unknown,
+    match contest::Entity::find_by_id(contest_id).one(&state.db).await {
+        Ok(Some(contest)) => results_held_of(state, &contest).await,
+        Ok(None) => ResultsHeld::Unknown,
         Err(error) => {
             tracing::warn!(%error, contest_id, "could not read the contest for its results hold");
-            return ResultsHeld::Unknown;
+            ResultsHeld::Unknown
         }
-    };
+    }
+}
+
+/// [`results_held`] of a contest row already read.
+pub async fn results_held_of(state: &AppState, contest: &contest::Model) -> ResultsHeld {
+    let contest_id = contest.id;
     let Some(contest_type) = contest.contest_type.as_deref() else {
         return ResultsHeld::Unknown;
     };
