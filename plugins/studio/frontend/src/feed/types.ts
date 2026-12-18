@@ -161,8 +161,12 @@ export interface FeedSettings {
   /** Whether the contest's results are public now, by its type's rule:
       `unknown` when the type declares none or could not answer. */
   results: 'held' | 'open' | 'unknown';
-  /** The contest has started. */
-  started: boolean;
+  /** How the type's rule holds results while the contest runs:
+      `until_reveal` from the start, through the end until staff reveal
+      them; `late` only for a last stretch (a freeze). */
+  hold: 'always' | 'until_end' | 'until_reveal' | 'late' | 'never' | 'unknown';
+  /** The contest has ended. */
+  ended: boolean;
 }
 
 /** How one team feed stands on the relay. */

@@ -169,7 +169,7 @@ test.describe('broadcast setup', () => {
     await expect(check(page, 'release')).toContainText('Refresh its browser');
   });
 
-  test('says when the contest keeps its results from the public', async ({
+  test('says when the contest holds its results until it ends', async ({
     page,
   }) => {
     await open(page, {
@@ -183,15 +183,16 @@ test.describe('broadcast setup', () => {
             relay_url: null,
             tokens_enforced: false,
             screens_while_held: false,
-            results: 'held',
-            started: false,
+            results: 'open',
+            hold: 'until_end',
+            ended: false,
           }),
         ],
       ],
     });
     await expect(check(page, 'results')).toHaveAttribute('data-state', 'warn');
     await expect(check(page, 'results')).toContainText(
-      'This contest keeps results from the public, so the broadcast shows no results and no team screens.',
+      'This contest holds its results until it ends, so the broadcast keeps team screens off until then.',
     );
     await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
       'data-state',

@@ -2,7 +2,7 @@
 // its state and what to do about it. Decided here, apart from React, so the
 // rules unit-test.
 import type { Standing } from '../console/model.ts';
-import type { Show } from '../feed/types.ts';
+import type { FeedSettings, Show } from '../feed/types.ts';
 
 export type CheckState = 'ok' | 'warn' | 'fail' | 'unknown';
 
@@ -51,12 +51,13 @@ export interface PreflightInput {
   /** The contest has started and the capture machines' enrolment code
       still works, so anyone holding it can enrol a machine. */
   codeLiveWhileRunning?: boolean;
-  /** Whether the contest's results are public now, whether it has
-      started, and whether staff let screens on air while results are held;
-      null while not read. */
+  /** Whether the contest's results are public now, how its type holds
+      them while it runs, whether it has ended, and whether staff let
+      screens on air while results are held; null while not read. */
   results?: {
-    results: 'held' | 'open' | 'unknown';
-    started: boolean;
+    results: FeedSettings['results'];
+    hold: FeedSettings['hold'];
+    ended: boolean;
     whileHeld: boolean;
   } | null;
   /** The capture machines, when any enrolled: how many need someone, and
@@ -150,21 +151,27 @@ function relayLine(
 }
 
 /**
- * The results line, only when the contest keeps its results from the
- * public as a rule: held before it starts (only a rule that holds them
- * throughout does), or a type that cannot say. A freeze holds them only
- * late in the contest, which the board already shows.
+ * The results line, while the contest has not ended, when its type holds
+ * results for the whole of it (always, until the end, or until the reveal
+ * after it), or cannot say. A freeze holds them only for a last stretch,
+ * which the board already shows.
  */
 function resultsLine(results: PreflightInput['results']): Check | null {
-  if (!results) return null;
+  if (!results || results.ended) return null;
   const screens = results.whileHeld ? 'Screens' : '';
-  if (results.results === 'unknown') {
-    return { id: 'results', state: 'warn', reason: `unknown${screens}` };
-  }
-  if (results.results === 'held' && !results.started) {
-    return { id: 'results', state: 'warn', reason: `kept${screens}` };
-  }
-  return null;
+  const reason =
+    results.results === 'unknown' || results.hold === 'unknown'
+      ? 'unknown'
+      : results.hold === 'always'
+        ? 'always'
+        : results.hold === 'until_end'
+          ? 'untilEnd'
+          : results.hold === 'until_reveal'
+            ? 'untilReveal'
+            : null;
+  return reason
+    ? { id: 'results', state: 'warn', reason: `${reason}${screens}` }
+    : null;
 }
 
 /** A feed line: unknown while reading, its failure, or ok. A 404 is the

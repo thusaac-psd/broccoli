@@ -731,7 +731,8 @@ function Preflight({
       feedsState.status === 'data'
         ? {
             results: feedsState.data.results,
-            started: feedsState.data.started,
+            hold: feedsState.data.hold,
+            ended: feedsState.data.ended,
             whileHeld: feedsState.data.screens_while_held,
           }
         : null,

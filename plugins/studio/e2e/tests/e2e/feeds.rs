@@ -1,9 +1,20 @@
 //! Where team feeds play from: staff set the media relay; overlays read it
 //! with a broadcast key; a team neither reads nor sets it.
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::common::E2eTestApp;
+
+/// A read of the feed settings `saved`: with whether the contest's results
+/// are held now and how its type holds them while it runs. An IOI contest
+/// running with the default board, which only staff read, holds them until
+/// the end.
+fn read(mut saved: Value) -> Value {
+    saved["results"] = json!("held");
+    saved["hold"] = json!("until_end");
+    saved["ended"] = json!(false);
+    saved
+}
 
 fn route(contest: i32) -> String {
     format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/feeds")
@@ -45,7 +56,7 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
 
     assert_eq!(
         read_with_key().await,
-        json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false })
+        read(json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false }))
     );
 
     // Saved trimmed, without its trailing slash.
@@ -63,9 +74,9 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         "screens_while_held": false
     });
     assert_eq!(res.body, saved);
-    assert_eq!(read_with_key().await, saved);
+    assert_eq!(read_with_key().await, read(saved.clone()));
     let res = app.get_with_token(&route(contest), &admin).await;
-    assert_eq!(res.body, saved);
+    assert_eq!(res.body, read(saved.clone()));
 
     // An address that is not http, or that carries credentials, is refused,
     // and the saved one stays.
@@ -76,7 +87,7 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
         assert_eq!(res.status, 400, "{bad}: {}", res.text);
         assert_eq!(res.body["code"], "studio.INVALID_RELAY", "{}", res.text);
     }
-    assert_eq!(read_with_key().await, saved);
+    assert_eq!(read_with_key().await, read(saved.clone()));
 
     // A team reads and sets none of it.
     let res = app.get_with_token(&route(contest), &contestant).await;
@@ -99,7 +110,7 @@ async fn staff_set_the_relay_and_overlays_read_it_with_a_key() {
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         read_with_key().await,
-        json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false })
+        read(json!({ "relay_url": null, "tokens_enforced": false, "screens_while_held": false }))
     );
 }
 

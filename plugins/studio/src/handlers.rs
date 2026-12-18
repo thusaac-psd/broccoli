@@ -3,7 +3,7 @@
 
 use broccoli_server_sdk::prelude::*;
 use broccoli_server_sdk::types::host_io::LiveAudience;
-use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld};
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld, ResultsHold};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -541,13 +541,33 @@ pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRe
     let (info, _) = broadcast_reader(req)?;
     let feeds = feeds::read(host, info.id)?;
     let mut body = serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?;
-    // Whether the contest's results are public now, as the host reads its
-    // type's rule, so the setup page can say when they never are.
+    // Whether the contest's results are public now, and how its type holds
+    // them while it runs, so the setup page can say when they stay held.
     let results = info.results_held.unwrap_or(ResultsHeld::Unknown);
     body["results"] =
         serde_json::to_value(results).map_err(|e| ApiError::internal(e.to_string()))?;
-    body["started"] = serde_json::Value::from(info.phase.has_started());
+    body["hold"] = serde_json::Value::from(hold_while_running(info.results_hold));
+    body["ended"] = serde_json::Value::from(info.phase.has_ended());
     ok(body)
+}
+
+/// How a contest type's rule holds results while the contest runs, as the
+/// setup page names it: `always`, `until_end`, `until_reveal` (from the
+/// start, through the end until staff reveal them), `late` (only a last
+/// stretch, which the board shows as a freeze), `never`, or `unknown` with
+/// no rule.
+fn hold_while_running(rule: Option<ResultsHold>) -> &'static str {
+    match rule {
+        None => "unknown",
+        Some(ResultsHold::Never) => "never",
+        Some(ResultsHold::Always) => "always",
+        Some(ResultsHold::UntilEnd) => "until_end",
+        Some(ResultsHold::LastMinutes { minutes, .. }) if minutes <= 0 => "never",
+        Some(ResultsHold::LastMinutes {
+            opened_ms: Some(0), ..
+        }) => "until_reveal",
+        Some(ResultsHold::LastMinutes { .. }) => "late",
+    }
 }
 
 /// Sets where the overlays play team feeds from; announces `studio.feeds`.
@@ -1833,7 +1853,32 @@ pub fn handle_suggestions(
 
 #[cfg(test)]
 mod tests {
-    use super::screens_allowed;
+    use broccoli_server_sdk::types::ResultsHold;
+
+    use super::{hold_while_running, screens_allowed};
+
+    /// Each rule names how it holds results while the contest runs; a
+    /// window opened at the start holds the whole contest.
+    #[test]
+    fn a_rule_names_how_it_holds_results_while_the_contest_runs() {
+        let last = |minutes, opened_ms| ResultsHold::LastMinutes {
+            minutes,
+            revealed: false,
+            opened_ms,
+        };
+        for (rule, named) in [
+            (None, "unknown"),
+            (Some(ResultsHold::Never), "never"),
+            (Some(ResultsHold::Always), "always"),
+            (Some(ResultsHold::UntilEnd), "until_end"),
+            (Some(last(60, None)), "late"),
+            (Some(last(60, Some(240 * 60_000))), "late"),
+            (Some(last(60, Some(0))), "until_reveal"),
+            (Some(last(0, Some(0))), "never"),
+        ] {
+            assert_eq!(hold_while_running(rule), named, "{rule:?}");
+        }
+    }
 
     /// A screen goes on air only while results are public and the caller
     /// asks for it, or while staff let screens on air though results are
