@@ -4,6 +4,11 @@
 /** How long a page may go without news before it says so. */
 export const STALE_MS = 5_000;
 
+/** How long one read may take before it is cut and counted failed: a read
+    that hangs would otherwise hold every later read of its kind, and the
+    page would keep its last frame without ever failing. */
+export const READ_TIMEOUT_MS = 10_000;
+
 /** A read as the staleness check needs it (`Source` in the feed). */
 interface Read {
   okAt: number | null;

@@ -1940,6 +1940,40 @@ test.describe('feed wall', () => {
     await expect(line).toHaveClass(/text-amber-700/);
   });
 
+  test('reads the server stops answering are told in red, and clear once it answers', async ({
+    page,
+  }) => {
+    await open(page, {
+      before: (p) =>
+        p.route(/\/api\/v1\/contests\/1\/events$/, (route) =>
+          route.fulfill({
+            status: 500,
+            json: { code: 'INTERNAL', message: 'down' },
+          }),
+        ),
+    });
+    await expect(page.getByTestId('console-stale')).toHaveCount(0);
+    let failing = true;
+    await page.route(
+      /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/show$/,
+      (route, request) =>
+        failing && request.method() === 'GET'
+          ? route.fulfill({
+              status: 503,
+              json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
+            })
+          : route.fallback(),
+    );
+    const stale = page.getByTestId('console-stale');
+    await expect(stale).toContainText('This console', { timeout: 15_000 });
+    await expect(stale).toContainText(
+      /Not updating for \d+ s: check this computer’s network/,
+    );
+    await expect(stale).toHaveAttribute('data-tone', 'alarm');
+    failing = false;
+    await expect(stale).toHaveCount(0);
+  });
+
   test('without a relay, the console shows only the standings', async ({
     page,
   }) => {

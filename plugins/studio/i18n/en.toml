@@ -655,6 +655,8 @@
 'studio.console.status.liveDown' = 'No live connection, reading every {seconds} s'
 'studio.console.status.sources' = 'Overlays'
 'studio.console.status.frame' = 'Frame'
+'studio.console.status.console' = 'This console'
+'studio.console.status.notUpdating' = 'Not updating for {seconds} s: check this computer’s network'
 'studio.console.status.allLive' = '{count, plural, =0 {None reporting} one {# live} other {# live}}'
 'studio.console.status.silent' = '{count} silent'
 'studio.console.status.behind' = '{count} behind'

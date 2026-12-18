@@ -79,6 +79,11 @@ fn contest_id(req: &PluginHttpRequest) -> Result<i32, ApiError> {
 /// The show as a viewer reads it: who moved it last for staff only.
 fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError> {
     let mut value = serde_json::to_value(&stored).map_err(|e| ApiError::internal(e.to_string()))?;
+    // When each team was last on air is Auto's own, one entry a team: no
+    // reader needs it, and every read would carry it.
+    if let Some(auto) = value.get_mut("auto").and_then(|auto| auto.as_object_mut()) {
+        auto.remove("shown");
+    }
     if !staff && let Some(object) = value.as_object_mut() {
         object.remove("changed_by");
         // Who turned Auto on is the desk's.
@@ -1824,7 +1829,30 @@ pub fn handle_suggestions(
 mod tests {
     use broccoli_server_sdk::types::ResultsHold;
 
-    use super::{hold_while_running, screens_allowed};
+    use super::{hold_while_running, screens_allowed, show_body};
+    use crate::show::{Recent, Show};
+    use crate::store::Stored;
+
+    /// Staff read Auto's state but not the teams it showed; a key reads
+    /// neither.
+    #[test]
+    fn the_show_body_carries_no_list_of_teams_shown() {
+        let mut show = Show::default();
+        show.auto.shown = vec![Recent { team: 7, at_ms: 1 }];
+        let stored = Stored {
+            show,
+            changed_at_ms: None,
+            changed_by: Some("dana".into()),
+            heard_at_ms: None,
+            now_ms: 0,
+        };
+        let staff = show_body(stored.clone(), true).unwrap();
+        assert!(staff["auto"].get("shown").is_none(), "{staff}");
+        assert!(staff["auto"].get("paused").is_some(), "{staff}");
+        let key = show_body(stored, false).unwrap();
+        assert!(key.get("auto").is_none(), "{key}");
+        assert!(key.get("changed_by").is_none(), "{key}");
+    }
 
     /// Each rule names how it holds results while the contest runs; a
     /// window opened at the start holds the whole contest.

@@ -655,6 +655,8 @@
 'studio.console.status.liveDown' = '实时连接不可用，每 {seconds} 秒刷新'
 'studio.console.status.sources' = '直播画面'
 'studio.console.status.frame' = '画面'
+'studio.console.status.console' = '本导播台'
+'studio.console.status.notUpdating' = '已 {seconds} 秒没有更新：请检查这台电脑的网络'
 'studio.console.status.allLive' = '{count, plural, =0 {无上报} other {# 个在线}}'
 'studio.console.status.silent' = '{count} 个失联'
 'studio.console.status.behind' = '{count} 个延迟'
