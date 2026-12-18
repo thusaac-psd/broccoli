@@ -3820,3 +3820,53 @@ async fn the_results_hold_follows_the_freeze_through_an_extension_and_the_reveal
     assert_eq!(revealed.status, 200, "{}", revealed.text);
     assert_eq!(held().await, ResultsHeld::Open, "revealed");
 }
+
+/// Private standings keep every other team's results from contestants while
+/// the contest runs, so the results hold follows them: held while it runs,
+/// open the moment public standings are saved, held again once they are
+/// saved private, and open after the end.
+#[tokio::test]
+async fn the_results_hold_follows_private_standings() {
+    use broccoli_server_sdk::types::ResultsHeld;
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let admin = app
+        .create_user_with_role("icpc_private_hold_admin", "password", "admin")
+        .await;
+    let contest_id = app
+        .create_typed_contest(&admin, "ICPC Private Hold", "icpc", true, true)
+        .await;
+    let config_path = format!("/api/v1/contests/{contest_id}/config/icpc/contest");
+    let save = |public: bool| {
+        let (app, admin, path) = (&app, &admin, &config_path);
+        async move {
+            let res = app
+                .put_with_token(
+                    path,
+                    &json!({ "config": { "public_standings": public, "freeze_minutes": 0 } }),
+                    admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            app.set_enablement(path, Some(true), admin).await;
+        }
+    };
+    let held = || server::services::results_hold::results_held(app.state(), contest_id);
+
+    save(false).await;
+    assert_eq!(held().await, ResultsHeld::Held, "private, running");
+    // Each save drops the rule every server keeps: the next read has it.
+    save(true).await;
+    assert_eq!(held().await, ResultsHeld::Open, "public, running");
+    save(false).await;
+    assert_eq!(held().await, ResultsHeld::Held, "private again");
+
+    let ended = app
+        .patch_with_token(
+            &format!("/api/v1/contests/{contest_id}"),
+            &json!({ "end_time": (Utc::now() - Duration::minutes(1)).to_rfc3339() }),
+            &admin,
+        )
+        .await;
+    assert_eq!(ended.status, 200, "{}", ended.text);
+    assert_eq!(held().await, ResultsHeld::Open, "private, after the end");
+}

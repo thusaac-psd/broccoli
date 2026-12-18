@@ -1032,6 +1032,7 @@ pub fn results_hold(input: String) -> FnResult<String> {
         .ok()
         .unwrap_or_default();
     let (rule, new_cut) = crate::config::hold_rule(
+        config.public_standings,
         config.freeze_minutes_for(duration_ms),
         time.clock.start_ms,
         duration_ms,
