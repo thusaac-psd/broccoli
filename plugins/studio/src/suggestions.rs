@@ -408,6 +408,66 @@ fn parse_list(list: Value) -> Result<Vec<Suggestion>, SdkError> {
 /// and logs each suggestion first shown and each one gone (expired or
 /// dropped), with the engine that made the list. A post of the same list
 /// logs nothing. The host caps each key's posts (the route's `limits`).
+/// How often the platform log tells of refused posts, at most: a director
+/// program that keeps sending a bad list writes one line a minute, not one
+/// a post.
+pub const REFUSAL_LOG_SECS: i64 = 60;
+
+/// The longest a refusal's reason runs in the platform log.
+const REFUSAL_REASON_MAX: usize = 200;
+
+/// Counts a refused post. Some, with how many were refused since the last
+/// line without one, when the platform log is due a line for it.
+pub fn note_refusal(host: &Host, contest_id: i32) -> Result<Option<i64>, SdkError> {
+    #[derive(Deserialize)]
+    struct Due {
+        held: i64,
+        due: bool,
+    }
+    let txn = host.db.begin()?;
+    // A contest's first refusal is due a line at once.
+    txn.execute_with_args(
+        "INSERT INTO studio_suggestion_refusal (contest_id, logged_at, held) \
+         VALUES ($1, now() - make_interval(secs => $2::float8), 0) \
+         ON CONFLICT (contest_id) DO NOTHING",
+        &[Value::from(contest_id), Value::from(REFUSAL_LOG_SECS)],
+    )?;
+    let row: Due = txn
+        .query_one_with_args(
+            "SELECT held, logged_at <= now() - make_interval(secs => $2::float8) AS due \
+           FROM studio_suggestion_refusal WHERE contest_id = $1 FOR UPDATE",
+            &[Value::from(contest_id), Value::from(REFUSAL_LOG_SECS)],
+        )?
+        .ok_or_else(|| SdkError::Other("the refusal count is gone".into()))?;
+    let sql = if row.due {
+        "UPDATE studio_suggestion_refusal SET logged_at = now(), held = 0 WHERE contest_id = $1"
+    } else {
+        "UPDATE studio_suggestion_refusal SET held = held + 1 WHERE contest_id = $1"
+    };
+    txn.execute_with_args(sql, &[Value::from(contest_id)])?;
+    txn.commit()?;
+    Ok(row.due.then_some(row.held))
+}
+
+/// The platform log's line for a refused post: the contest, the reason cut
+/// to `REFUSAL_REASON_MAX` characters, and how many went without a line.
+pub fn refusal_line(contest_id: i32, reason: &str, held: i64) -> String {
+    let mut reason: String = reason
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(REFUSAL_REASON_MAX)
+        .collect();
+    if reason.chars().count() == REFUSAL_REASON_MAX {
+        reason.push('…');
+    }
+    let since = if held > 0 {
+        format!(" ({held} more refused since the last line)")
+    } else {
+        String::new()
+    };
+    format!("Refused the director's suggestions for contest {contest_id}: {reason}{since}")
+}
+
 pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkError> {
     let txn = host.db.begin()?;
     txn.execute_with_args(
@@ -629,6 +689,21 @@ mod tests {
         };
         assert_eq!(check(&named, &teams()), Ok(()));
         assert_eq!(post.list[1].team(), None);
+    }
+
+    #[test]
+    fn a_refusal_line_names_the_contest_the_reason_and_what_went_unsaid() {
+        assert_eq!(
+            refusal_line(4, "A suggestion names team 9, not in the contest", 0),
+            "Refused the director's suggestions for contest 4: \
+             A suggestion names team 9, not in the contest"
+        );
+        assert!(refusal_line(4, "bad", 12).ends_with("bad (12 more refused since the last line)"));
+        // A reason that quotes the post stays one line, and short.
+        let long = refusal_line(4, &format!("line\nbreak{}", "x".repeat(500)), 0);
+        assert!(!long.contains('\n'));
+        assert!(long.ends_with('…'));
+        assert!(long.chars().count() < 300);
     }
 
     #[test]
