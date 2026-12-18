@@ -2627,6 +2627,40 @@ test.describe('program overlay replay', () => {
     });
   }
 
+  test('a relay that does not answer makes the replay unavailable within seconds', async ({
+    page,
+  }) => {
+    // The playback server takes the request and never answers.
+    let listed = false;
+    await page.route(`${PLAYBACK}/**`, (route, request) => {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Authorization',
+          },
+        });
+      }
+      listed = true;
+      return new Promise<void>(() => {});
+    });
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(NOW - 10_000));
+    await expect.poll(() => listed).toBe(true);
+    await page.clock.runFor(3_500);
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: true,
+    });
+    await expect(page.getByTestId('replay-clip')).toHaveAttribute(
+      'data-state',
+      'failed',
+    );
+  });
+
   test('a clip the relay did not record whole is reported unavailable, and the photo stays', async ({
     page,
   }) => {

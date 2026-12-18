@@ -22,6 +22,30 @@ interface ReplayToken {
 
 type State = 'waiting' | 'loading' | 'playing' | 'failed';
 
+/** How long the server has to issue the token and the relay to list the
+    recording, and how long the relay has to serve the clip: one that hangs
+    makes the replay unavailable at once, and the server puts back what it
+    replaced, rather than the photo standing until the server's own clock
+    ends the replay. */
+export const ASK_TIMEOUT_MS = 3_000;
+export const CLIP_TIMEOUT_MS = 6_000;
+
+/** A signal that aborts with `outer`, or `ms` from now. */
+function within(outer: AbortSignal, ms: number): AbortSignal {
+  const inner = new AbortController();
+  const timer = setTimeout(() => inner.abort(), ms);
+  const stop = () => {
+    clearTimeout(timer);
+    inner.abort();
+  };
+  if (outer.aborted) stop();
+  else outer.addEventListener('abort', stop, { once: true });
+  inner.signal.addEventListener('abort', () => clearTimeout(timer), {
+    once: true,
+  });
+  return inner.signal;
+}
+
 /**
  * The replay on air, played in the program overlay: the team's webcam from
  * 3 s before the verdict to 7 s after, fetched from the relay's recording
@@ -85,7 +109,7 @@ export function ReplayClip({
     setState('loading');
     void (async () => {
       const issued = await callRef.current('replay/token', {
-        signal: abort.signal,
+        signal: within(abort.signal, ASK_TIMEOUT_MS),
       });
       if (!issued.ok) return fail();
       const { token, base, path } = (await issued.json()) as ReplayToken;
@@ -93,7 +117,7 @@ export function ReplayClip({
       const query = new URLSearchParams({ path });
       const listed = await fetch(`${base}/list?${query}`, {
         headers,
-        signal: abort.signal,
+        signal: within(abort.signal, ASK_TIMEOUT_MS),
         cache: 'no-store',
       });
       if (!listed.ok) return fail();
@@ -105,9 +129,10 @@ export function ReplayClip({
       query.set('start', rfc3339(start));
       query.set('duration', String(REPLAY_LENGTH_MS / 1000));
       query.set('format', 'fmp4');
+      // The clip's own signal also bounds reading its body.
       const clip = await fetch(`${base}/get?${query}`, {
         headers,
-        signal: abort.signal,
+        signal: within(abort.signal, CLIP_TIMEOUT_MS),
         cache: 'no-store',
       });
       if (!clip.ok) return fail();

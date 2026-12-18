@@ -41,20 +41,20 @@ export function ReplayButton({
   const { t } = useTranslation();
   const why = useReasonText(board);
   if (!offer || now > offer.until_ms) {
-    const why = offer ? 'expired' : unoffered;
-    if (!why) return null;
+    const reason = offer ? 'expired' : unoffered;
+    if (!reason) return null;
     return (
       <div
         className="flex min-w-0 items-center gap-2 rounded-md border px-3 py-1.5 text-sm text-muted-foreground"
         data-testid="replay-unoffered"
-        data-why={why}
+        data-why={reason}
       >
         <Rewind className="size-4 shrink-0" />
         <span className="shrink-0 font-medium">
           {t('studio.console.replay.label')}
         </span>
         <span className="min-w-0 truncate text-xs">
-          {t(`studio.console.replay.none.${why}`)}
+          {t(`studio.console.replay.none.${reason}`)}
         </span>
       </div>
     );
