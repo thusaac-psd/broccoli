@@ -8978,6 +8978,13 @@ export interface components {
        */
       problem?: string | null;
       /**
+       * @description The route reads whether its contest's results are held now
+       *     ([`crate::types::RouteContest::results_held`]). Only a route that
+       *     names a contest and shares no answer may ask: the host asks the
+       *     contest's type on each request, so no other route pays for it.
+       */
+      results_held?: boolean;
+      /**
        * @description The broadcast key scopes a `broadcast` route takes. A key of any
        *     other scope is refused with 403 before the plugin runs. A broadcast
        *     route must name at least one, and no other route may.
