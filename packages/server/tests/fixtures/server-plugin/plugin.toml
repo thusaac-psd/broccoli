@@ -128,6 +128,15 @@ access = "spectator"
 contest = "{contest_id}"
 
 [[server.routes]]
+path = "/contests/{contest_id}/propose"
+method = "POST"
+handler = "reflect"
+access = "broadcast"
+contest = "{contest_id}"
+scopes = ["director"]
+limits = { max_body_bytes = 256, per_second = 1 }
+
+[[server.routes]]
 path = "/contests/{contest_id}/typed"
 method = "GET"
 handler = "reflect"

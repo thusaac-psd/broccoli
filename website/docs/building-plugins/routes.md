@@ -31,17 +31,21 @@ contest_type = "ioi"
 | Key | Meaning |
 | --- | --- |
 | `method`, `path`, `handler` | The HTTP method, the path pattern and the exported function that answers it. |
-| `access` | Who may call the route: `public`, `user` (the default), `participant` or `spectator`. |
+| `access` | Who may call the route: `public`, `user` (the default), `participant`, `spectator` or `broadcast`. |
 | `permission` | A permission the caller must hold, such as `contest:manage`. |
 | `contest` | The path parameter that names the contest the route acts on, written as it appears in `path`. |
 | `problem` | The path parameter that names a problem: one of the route's contest when it declares `contest`, else a standalone problem. |
 | `contest_type` | The only contest type the route serves. Needs `contest`. |
+| `scopes` | The broadcast key scopes a `broadcast` route takes, such as `["director"]`. |
+| `limits` | A `broadcast` route's `max_body_bytes` (at most 1 MiB) and `per_second`, the most requests one key sends it in a second (at most 100). |
 
 A manifest that combines these keys in a way the server cannot enforce does not
 load, and `broccoli-dev plugin build` reports it: a `public` route that names a
 contest, a problem or a permission, `participant` without `contest`, a
 `spectator` route that is not a `GET`, names no contest, or names a problem or
-a permission,
+a permission, a `broadcast` route that names no contest, names a problem or
+a permission, or lacks `scopes` or `limits`, `scopes` or `limits` on any other
+route,
 `contest_type` without `contest`, a parameter missing from `path`, or an unknown
 key. A manifest that declares the same `method` and `path` twice does not load
 either, so a route's access is never replaced by a later declaration.
@@ -54,6 +58,7 @@ either, so a route's access is never replaced by a later declaration.
 | `user` | A signed-in user. |
 | `participant` | A signed-in user registered in the route's contest, or one holding `contest:manage`. |
 | `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. A broadcast key for the contest reads it either way. Only a `GET` route that names a contest and no problem or permission. |
+| `broadcast` | A broadcast key for the route's contest, of a scope the route names in `scopes`, and nobody else, signed in or not. Any method. A route that names a contest and no problem or permission, and declares its `limits`. |
 
 A request with an invalid, expired or stale access token is answered `401` on
 every route, `public` ones included, so the web client refreshes the token. A
@@ -81,7 +86,7 @@ that is hidden during the contest or frozen near its end stays hidden or frozen
 for spectators too. Only declare `spectator` on a route whose answer you would
 show anyone who reads the contest; never on one that reads its problems.
 
-A broadcast key is a read-only key an organizer makes for one contest's
+A broadcast key is a key an organizer makes for one contest's
 broadcast: overlays send it in the `X-Broadcast-Key` header and read the
 contest's spectator routes whether or not its results are public, and no other
 route. Your handler sees such a caller as a spectator with no `auth`, and
@@ -105,6 +110,38 @@ handler = "api_standings"
 access = "spectator"
 contest = "{contest_id}"
 contest_type = "icpc"
+```
+
+### Programs that send
+
+A key reads, except on a `broadcast` route. That is how a program holding a
+key sends to your plugin, such as a director that proposes the next shot.
+The server checks the route's rules before your handler runs:
+
+- Only a key for the route's contest, of a scope in `scopes`, reaches it, with
+  any method. A request without a key gets `401`, even beside an organizer's
+  token. A key of another scope gets `403`, and a key for another contest
+  gets `404`. The key is read from its header only, never from the query.
+- A body larger than `limits.max_body_bytes` gets `413`. More than
+  `limits.per_second` requests from one key in a second get `429`, counted
+  across every server.
+- A revoked key stops working at its next request.
+
+Your handler sees the caller as it would on a spectator route, with no `auth`
+and with `contest.broadcast` set. Still check the body: the key's holder is a
+program, and whoever holds a leaked key can send anything your route accepts
+for that one contest. Keep what a broadcast route can change to what its
+scopes are for.
+
+```toml
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/suggestions"
+handler = "api_post_suggestions"
+access = "broadcast"
+contest = "{contest_id}"
+scopes = ["director"]
+limits = { max_body_bytes = 8192, per_second = 10 }
 ```
 
 ## What the server checks

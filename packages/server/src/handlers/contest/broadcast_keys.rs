@@ -1,6 +1,6 @@
-//! Broadcast keys: organizers make, list and revoke the read-only keys a
-//! contest's broadcast overlays and MC screen read its spectator view with
-//! (`services::broadcast_key`).
+//! Broadcast keys: organizers make, list and revoke the keys a contest's
+//! broadcast overlays and MC screen read its spectator view with, and a
+//! director sends its proposals with (`services::broadcast_key`).
 
 use std::collections::HashMap;
 
@@ -54,7 +54,7 @@ fn respond(key: broadcast_key::Model, names: &HashMap<i32, String>) -> Broadcast
     tag = "Broadcast Keys",
     operation_id = "createBroadcastKey",
     summary = "Make a broadcast key",
-    description = "Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = \"spectator\"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room, `director` for a program that proposes what goes on air. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, take a relay key for what only that machine does, and take a director key's proposals. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.",
+    description = "Makes a key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = \"spectator\"`), whether or not the contest publishes its results; a program holding one also sends to the contest's plugin routes declared with `access = \"broadcast\"` that take its scope, which nothing else reaches. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room, `director` for a program that proposes what goes on air. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, take a relay key for what only that machine does, and take a director key's proposals. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.",
     params(("id" = i32, Path, description = "Contest ID")),
     request_body = CreateBroadcastKeyRequest,
     responses(

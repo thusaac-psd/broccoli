@@ -171,7 +171,25 @@ async fn handle_plugin_request_impl(
         )
     };
 
-    let resolved = authorize(&state, auth_user.as_ref(), pass, &access, &params).await?;
+    // A broadcast route's body cap, before any work on the request.
+    if let plugin_core::manifest::RouteAccess::Broadcast { limits, .. } = &access
+        && body.len() > limits.max_body_bytes
+    {
+        return Err(AppError::PayloadTooLarge(format!(
+            "The body is larger than {} bytes",
+            limits.max_body_bytes
+        )));
+    }
+    let route_key = format!("{plugin_id}:{handler_name}");
+    let resolved = authorize(
+        &state,
+        auth_user.as_ref(),
+        pass,
+        &access,
+        &params,
+        &route_key,
+    )
+    .await?;
     // A listed route's handler computes the whole list; the host pages it.
     let mut query = query;
     let list = list

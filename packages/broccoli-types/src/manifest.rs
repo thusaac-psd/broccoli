@@ -489,6 +489,36 @@ pub struct ServerRouteConfig {
     /// [`RouteList`]. Only a `GET` route may declare it.
     #[serde(default)]
     pub list: Option<RouteList>,
+
+    /// The broadcast key scopes a `broadcast` route takes. A key of any
+    /// other scope is refused with 403 before the plugin runs. A broadcast
+    /// route must name at least one, and no other route may.
+    #[serde(default)]
+    pub scopes: Vec<crate::types::BroadcastScope>,
+
+    /// A `broadcast` route's limits, which the host applies before the
+    /// plugin runs. A broadcast route must declare them, and no other route
+    /// may.
+    #[serde(default)]
+    pub limits: Option<RouteLimits>,
+}
+
+/// A `[server.routes.limits]` table: the largest body a `broadcast` route
+/// takes (413 past it) and the most requests one key sends it in a second
+/// (429 past it, counted across every replica).
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RouteLimits {
+    pub max_body_bytes: usize,
+    pub per_second: u32,
+}
+
+impl RouteLimits {
+    /// The largest `max_body_bytes` a route may declare.
+    pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+    /// The largest `per_second` a route may declare.
+    pub const MAX_PER_SECOND: u32 = 100;
 }
 
 /// A `[server.routes.list]` table: the route's answer is a JSON object whose
@@ -583,6 +613,11 @@ pub enum RouteAccessLevel {
     /// signed in or not. A `GET` route that names a contest and no problem
     /// or permission: it reads results, never a contest's problems.
     Spectator,
+    /// A broadcast key for the route's contest, and nothing else: the
+    /// program holding the key sends to it, with any method, such as a
+    /// director's proposals. No person reaches it, signed in or not. A route
+    /// that names a contest and no problem or permission.
+    Broadcast,
 }
 
 /// Who may call a route and what it addresses, checked by the host before
@@ -604,6 +639,16 @@ pub enum RouteAccess {
         contest: String,
         /// The only contest type the route serves.
         contest_type: Option<String>,
+    },
+    /// A broadcast key for the contest named by the path parameter
+    /// `contest`, and only that; see [`RouteAccessLevel::Broadcast`].
+    Broadcast {
+        contest: String,
+        /// The only contest type the route serves.
+        contest_type: Option<String>,
+        /// The key scopes it takes; any other is refused.
+        scopes: Vec<crate::types::BroadcastScope>,
+        limits: RouteLimits,
     },
 }
 
@@ -714,6 +759,11 @@ impl ServerRouteConfig {
         if self.contest_type.is_some() && contest.is_none() {
             return Err("contest_type needs contest".into());
         }
+        if self.access != RouteAccessLevel::Broadcast
+            && (!self.scopes.is_empty() || self.limits.is_some())
+        {
+            return Err("only a broadcast route declares `scopes` and `limits`".into());
+        }
         match self.access {
             RouteAccessLevel::Spectator => {
                 if !self.method.eq_ignore_ascii_case("GET") {
@@ -726,6 +776,38 @@ impl ServerRouteConfig {
                 Ok(RouteAccess::Spectator {
                     contest,
                     contest_type: self.contest_type.clone(),
+                })
+            }
+            RouteAccessLevel::Broadcast => {
+                if problem.is_some() || self.permission.is_some() {
+                    return Err("a broadcast route cannot name a problem or a permission".into());
+                }
+                let contest = contest.ok_or("broadcast access needs contest")?;
+                if self.scopes.is_empty() {
+                    return Err(
+                        "a broadcast route names the key scopes it takes in `scopes`".into(),
+                    );
+                }
+                let limits = self
+                    .limits
+                    .ok_or("a broadcast route declares its `limits`")?;
+                if !(1..=RouteLimits::MAX_BODY_BYTES).contains(&limits.max_body_bytes) {
+                    return Err(format!(
+                        "`limits.max_body_bytes` is 1 to {}",
+                        RouteLimits::MAX_BODY_BYTES
+                    ));
+                }
+                if !(1..=RouteLimits::MAX_PER_SECOND).contains(&limits.per_second) {
+                    return Err(format!(
+                        "`limits.per_second` is 1 to {}",
+                        RouteLimits::MAX_PER_SECOND
+                    ));
+                }
+                Ok(RouteAccess::Broadcast {
+                    contest,
+                    contest_type: self.contest_type.clone(),
+                    scopes: self.scopes.clone(),
+                    limits,
                 })
             }
             RouteAccessLevel::Public => {
@@ -2251,6 +2333,65 @@ mod tests {
         )
         .unwrap();
         assert!(post.access().is_err(), "a spectator route only reads");
+    }
+
+    #[test]
+    fn broadcast_route_names_one_contest_its_scopes_and_limits() {
+        use crate::types::BroadcastScope;
+        let broadcast = |extra: &str| {
+            let route: ServerRouteConfig = toml::from_str(&format!(
+                "method = \"POST\"\npath = \"/contests/{{contest_id}}/x\"\nhandler = \"h\"\n\
+                 access = \"broadcast\"\ncontest = \"{{contest_id}}\"\n{extra}"
+            ))
+            .map_err(|e| e.to_string())?;
+            route.access()
+        };
+        let limits = "limits = { max_body_bytes = 8192, per_second = 10 }";
+        assert_eq!(
+            broadcast(&format!("scopes = [\"director\"]\n{limits}")),
+            Ok(RouteAccess::Broadcast {
+                contest: "contest_id".into(),
+                contest_type: None,
+                scopes: vec![BroadcastScope::Director],
+                limits: RouteLimits {
+                    max_body_bytes: 8192,
+                    per_second: 10,
+                },
+            })
+        );
+        for extra in [
+            // No scopes, or none named.
+            limits.to_string(),
+            format!("scopes = []\n{limits}"),
+            // No limits, or limits out of range.
+            "scopes = [\"director\"]".to_string(),
+            "scopes = [\"director\"]\nlimits = { max_body_bytes = 0, per_second = 10 }".to_string(),
+            "scopes = [\"director\"]\nlimits = { max_body_bytes = 2000000, per_second = 10 }"
+                .to_string(),
+            "scopes = [\"director\"]\nlimits = { max_body_bytes = 8192, per_second = 0 }"
+                .to_string(),
+            "scopes = [\"director\"]\nlimits = { max_body_bytes = 8192, per_second = 101 }"
+                .to_string(),
+            "scopes = [\"staff\"]\nlimits = { max_body_bytes = 8192, per_second = 10 }".to_string(),
+            // A problem or a permission.
+            format!("scopes = [\"director\"]\n{limits}\nproblem = \"{{contest_id}}\""),
+            format!("scopes = [\"director\"]\n{limits}\npermission = \"contest:manage\""),
+        ] {
+            assert!(broadcast(&extra).is_err(), "accepted: {extra}");
+        }
+        let no_contest: ServerRouteConfig = toml::from_str(&format!(
+            "method = \"POST\"\npath = \"/x\"\nhandler = \"h\"\naccess = \"broadcast\"\n\
+             scopes = [\"director\"]\n{limits}"
+        ))
+        .unwrap();
+        assert!(no_contest.access().is_err());
+        // Only a broadcast route declares scopes or limits.
+        for extra in [
+            "access = \"spectator\"\ncontest = \"{contest_id}\"\nscopes = [\"director\"]",
+            "access = \"public\"\nlimits = { max_body_bytes = 8192, per_second = 10 }",
+        ] {
+            assert!(route(extra).is_err(), "accepted: {extra}");
+        }
     }
 
     #[test]
