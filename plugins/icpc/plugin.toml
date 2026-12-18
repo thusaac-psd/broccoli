@@ -150,6 +150,10 @@ function = "decide_visibility"
 # rules, so the host never asks it about one.
 decides = ["submission"]
 
+[[server.queries]]
+topic = "results_hold"
+function = "results_hold"
+
 [config.contest]
 title = "ICPC rules"
 description = "Penalties, feedback and the scoreboard"
