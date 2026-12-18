@@ -204,12 +204,21 @@ export const FeedWall = memo(function FeedWall({
     };
   }, [shown]);
 
-  // Beside the standings, the team picked there comes into view here.
+  // Beside the standings, the team picked there comes into view here, once
+  // for each pick: a board that refreshes never moves a wall the director
+  // scrolled. A pick whose tile a filter hides is shown when it appears.
+  const toShow = useRef<number | null>(null);
   useEffect(() => {
-    if (!beside || inPreview === null) return;
+    toShow.current = beside ? inPreview : null;
+  }, [beside, inPreview]);
+  useEffect(() => {
+    const team = toShow.current;
+    if (team === null) return;
     const list = listRef.current;
-    const tile = list?.querySelector<HTMLElement>(`[data-team="${inPreview}"]`);
-    if (list && tile) scrollWithin(list, tile);
+    const tile = list?.querySelector<HTMLElement>(`[data-team="${team}"]`);
+    if (!list || !tile) return;
+    toShow.current = null;
+    scrollWithin(list, tile);
   }, [beside, inPreview, shown]);
 
   // Fewer tiles play while the console's own frames run long. The first

@@ -1683,6 +1683,51 @@ test.describe('feed wall', () => {
     await expect(standings.locator('tr[data-team="1003"]')).toBeInViewport();
   });
 
+  test('side by side, a refresh of the board leaves a wall the director scrolled where it is', async ({
+    page,
+  }) => {
+    // Every read of the board differs, as a contest's does: the wall's
+    // tiles are new each time.
+    let reads = 0;
+    const { state } = await openWall(page, {
+      extra: [
+        [
+          'GET',
+          at(`${FEED}/board`),
+          () => {
+            const feed = board(false);
+            reads += 1;
+            feed.rows[199]!.penalty_minutes = 9_000 + reads;
+            return feed;
+          },
+        ],
+      ],
+    });
+    await page
+      .getByTestId('lower-switch')
+      .getByRole('radio', { name: 'Side by side' })
+      .click();
+    const team = board(false).rows[149]!;
+    await page
+      .getByTestId('standings')
+      .locator(`tr[data-team="${team.user_id}"]`)
+      .click();
+    await expect.poll(() => state.preview.params.team).toBe(team.user_id);
+    await expect(tile(page, team.user_id)).toBeInViewport();
+    const list = wall(page).locator('ul');
+    await list.evaluate((el) => (el.scrollTop = 0));
+    // Two more boards are read and drawn; the wall stays at the top.
+    const before = reads;
+    await expect
+      .poll(() => reads, { timeout: 15_000 })
+      .toBeGreaterThan(before + 1);
+    await expect(
+      page.getByTestId('standings').locator('tr[data-team]').last(),
+    ).toContainText(String(9_000 + reads));
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(tile(page, 1001)).toBeInViewport();
+  });
+
   test('the wall keeps its filter and the search while the standings are shown instead', async ({
     page,
   }) => {
