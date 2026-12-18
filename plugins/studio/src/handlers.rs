@@ -1933,6 +1933,16 @@ pub fn handle_post_suggestions(
     let post: Post = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
     let roster = suggestions::contest_roster(host, info.id)?;
     suggestions::check(&post, &roster).map_err(invalid)?;
+    #[derive(Deserialize)]
+    struct Now {
+        now_ms: i64,
+    }
+    let now: Option<Now> = host.db.query_one_with_args(
+        "SELECT (extract(epoch FROM now()) * 1000)::bigint AS now_ms",
+        &[] as &[serde_json::Value],
+    )?;
+    let now_ms = now.map_or(0, |now| now.now_ms);
+    suggestions::check_verdicts(&post, now_ms).map_err(invalid)?;
     // A post after Auto went a minute unheard finds it off, and leaves it
     // off: the off is settled before this post counts as heard.
     if store::settle_now(host, info.id)? {

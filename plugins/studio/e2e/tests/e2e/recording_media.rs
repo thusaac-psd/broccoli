@@ -633,6 +633,12 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
     assert_eq!(ask(screen.clone(), start.clone(), "10").await, 401);
     let other = format!("c{contest}/u{}/cam", user + 1000);
     assert_eq!(ask(other, start.clone(), "10").await, 401);
+    // A start that is no time is refused before any database reads it, and
+    // the token still plays its clip after.
+    for odd in ["yesterday", "2026-02-30T20:00:00Z", "1' OR '1'='1"] {
+        assert_eq!(ask(cam.clone(), odd.into(), "10").await, 401, "{odd}");
+    }
+    assert_eq!(ask(cam.clone(), start.clone(), "10").await, 200);
     assert!(!reads(&ffmpeg, &cam, &replay_token).await);
     assert_eq!(
         play("list", &[("path", screen.as_str())], &replay_token)

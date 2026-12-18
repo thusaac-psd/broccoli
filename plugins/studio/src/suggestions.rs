@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::contest::elapsed_ms_sql;
 use broccoli_server_sdk::error::SdkError;
-use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes};
+use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes, VERDICT_MAX_AGE_MS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -262,6 +262,30 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
             .is_some_and(|at| !(0..=VERDICT_AT_MAX_MS).contains(&at))
         {
             return bad("A verdict's time is out of range");
+        }
+    }
+    Ok(())
+}
+
+/// How far ahead of the server's clock a verdict's time may be: none was
+/// given in the future, and the engine reads it off the server's own feed.
+pub const VERDICT_AHEAD_MS: i64 = 2_000;
+
+/// Checks each suggestion's verdict time against the server's clock at
+/// `now_ms`: it places a replay's clip, so one in the future, or older than
+/// any story the engine tells ([`VERDICT_MAX_AGE_MS`]), refuses the post.
+pub fn check_verdicts(post: &Post, now_ms: i64) -> Result<(), String> {
+    for suggestion in &post.list {
+        if let Some(at) = suggestion.verdict_at_ms {
+            if at > now_ms + VERDICT_AHEAD_MS {
+                return bad(format!("The verdict of {} is in the future", suggestion.id));
+            }
+            if at < now_ms - VERDICT_MAX_AGE_MS {
+                return bad(format!(
+                    "The verdict of {} is older than any story",
+                    suggestion.id
+                ));
+            }
         }
     }
     Ok(())
@@ -873,6 +897,26 @@ mod tests {
         let mut timed = first_solve("a", 7);
         timed["verdict_at_ms"] = json!(1_800_000_000_000_i64);
         assert!(!refused(json!([timed])));
+    }
+
+    #[test]
+    fn a_verdict_time_is_never_ahead_of_the_server_or_older_than_any_story() {
+        let now = 1_800_000_000_000_i64;
+        let at = |verdict: i64| {
+            let mut timed = first_solve("a", 7);
+            timed["verdict_at_ms"] = json!(verdict);
+            check_verdicts(&post(json!([timed])).unwrap(), now)
+        };
+        assert_eq!(at(now), Ok(()));
+        assert_eq!(at(now + VERDICT_AHEAD_MS), Ok(()));
+        assert!(at(now + VERDICT_AHEAD_MS + 1).is_err());
+        assert_eq!(at(now - VERDICT_MAX_AGE_MS), Ok(()));
+        assert!(at(now - VERDICT_MAX_AGE_MS - 1).is_err());
+        // A story with no verdict is not checked.
+        assert_eq!(
+            check_verdicts(&post(json!([first_solve("a", 7)])).unwrap(), now),
+            Ok(())
+        );
     }
 
     fn relay(heard: Option<f64>, cam: FeedState, screen: FeedState) -> RelayStatus {

@@ -164,13 +164,14 @@ pub fn issue_replay_token(host: &Host, contest_id: i32, user_id: i32) -> Result<
 }
 
 /// What a playback request asks for, from its query: a listing of the
-/// recording (`/list`, no start), or a clip from `start` (RFC 3339 text,
-/// as the relay's clock reads) for `duration` seconds (`/get`). None for a
-/// query that names one without the other, or a duration that is no number.
+/// recording (`/list`, no start), or a clip from `start_ms` (epoch
+/// milliseconds, from the RFC 3339 time the relay's clock reads) for
+/// `duration` seconds (`/get`). None for a query that names one without the
+/// other, a start that is no RFC 3339 time, or a duration that is no number.
 #[derive(Debug, PartialEq)]
 pub enum PlaybackAsk {
     List,
-    Clip { start: String, duration: f64 },
+    Clip { start_ms: i64, duration: f64 },
 }
 
 pub fn playback_ask(query: &str) -> Option<PlaybackAsk> {
@@ -184,10 +185,96 @@ pub fn playback_ask(query: &str) -> Option<PlaybackAsk> {
         (None, None) => Some(PlaybackAsk::List),
         (Some(Some(start)), Some(Some(duration))) => {
             let duration: f64 = duration.trim_end_matches('s').parse().ok()?;
-            Some(PlaybackAsk::Clip { start, duration })
+            let start_ms = rfc3339_ms(&start)?;
+            Some(PlaybackAsk::Clip { start_ms, duration })
         }
         _ => None,
     }
+}
+
+/// The RFC 3339 time `text` (`2026-12-18T20:00:01.5Z`, `...+08:00`) in
+/// epoch milliseconds; none for anything else, a day the month lacks
+/// included, so no such text reaches the database.
+pub fn rfc3339_ms(text: &str) -> Option<i64> {
+    let digits = |part: &str| -> Option<i64> {
+        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse().ok())
+            .flatten()
+    };
+    let (date, rest) = text.split_once(['T', 't', ' '])?;
+    let mut ymd = date.split('-');
+    let (year, month, day) = (ymd.next()?, ymd.next()?, ymd.next()?);
+    if ymd.next().is_some() || year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return None;
+    }
+    let (year, month, day) = (digits(year)?, digits(month)?, digits(day)?);
+    let (clock, offset_ms) = if let Some(clock) = rest.strip_suffix(['Z', 'z']) {
+        (clock, 0)
+    } else {
+        let at = rest.rfind(['+', '-'])?;
+        let (clock, offset) = rest.split_at(at);
+        let (sign, offset) = offset.split_at(1);
+        let (hours, minutes) = offset.split_once(':')?;
+        if hours.len() != 2 || minutes.len() != 2 {
+            return None;
+        }
+        let (hours, minutes) = (digits(hours)?, digits(minutes)?);
+        if hours > 23 || minutes > 59 {
+            return None;
+        }
+        let ms = (hours * 60 + minutes) * 60_000;
+        (clock, if sign == "-" { -ms } else { ms })
+    };
+    let (whole, fraction) = clock.split_once('.').unwrap_or((clock, ""));
+    let mut hms = whole.split(':');
+    let (hour, minute, second) = (hms.next()?, hms.next()?, hms.next()?);
+    if hms.next().is_some() || [hour, minute, second].iter().any(|part| part.len() != 2) {
+        return None;
+    }
+    let (hour, minute, second) = (digits(hour)?, digits(minute)?, digits(second)?);
+    let millis = match fraction {
+        "" if !clock.contains('.') => 0,
+        _ => {
+            let fraction = fraction.get(..fraction.len().min(3))?;
+            digits(fraction)? * 10_i64.pow(3 - fraction.len() as u32)
+        }
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in[(month - 1) as usize]
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    // Days from 1970-01-01 to the date, by the proleptic Gregorian calendar.
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let of_era = y - era * 400;
+    let of_year = (153 * m + 2) / 5 + day - 1;
+    let of_cycle = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
+    let days = era * 146_097 + of_cycle - 719_468;
+    Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis - offset_ms)
 }
 
 /// `text` with `%XX` escapes and `+` decoded; none when an escape is not
@@ -844,7 +931,7 @@ struct RelayContest {
 #[derive(Deserialize)]
 struct PlaybackToken {
     kind: String,
-    /// For a replay clip: whether its start is within the last
+    /// For a clip: whether its start is within the last
     /// [`REPLAY_BACK_SECS`] by the database's clock.
     recent: Option<bool>,
 }
@@ -860,15 +947,13 @@ fn playback_allowed(
 ) -> Result<bool, SdkError> {
     let ask = playback_ask(&request.query);
     let start = match &ask {
-        Some(PlaybackAsk::Clip { start, .. }) => Value::from(start.as_str()),
+        Some(PlaybackAsk::Clip { start_ms, .. }) => Value::from(*start_ms),
         _ => Value::Null,
     };
-    let found: Result<Option<PlaybackToken>, SdkError> = host.db.query_one_with_args(
+    let found: Option<PlaybackToken> = host.db.query_one_with_args(
         &format!(
             "SELECT t.kind, \
-               CASE WHEN $5::text IS NULL THEN NULL \
-                    ELSE $5::text::timestamptz >= now() - make_interval(secs => $6::double precision) \
-               END AS recent \
+               $5::bigint >= extract(epoch FROM now()) * 1000 - $6::bigint * 1000 AS recent \
              FROM studio_feed f \
              JOIN studio_feed_token t ON t.contest_id = f.contest_id \
              WHERE f.relay_secret_hash = {} AND f.contest_id = $3 \
@@ -885,13 +970,7 @@ fn playback_allowed(
             start,
             Value::from(REPLAY_BACK_SECS),
         ],
-    );
-    let found = match found {
-        Ok(found) => found,
-        // A start the database cannot read as a time plays nothing.
-        Err(_) if matches!(ask, Some(PlaybackAsk::Clip { .. })) => None,
-        Err(e) => return Err(e),
-    };
+    )?;
     Ok(match (found, ask) {
         (None, _) => false,
         (Some(t), _) if t.kind == "playback" => true,
@@ -1063,14 +1142,14 @@ mod tests {
         assert_eq!(
             playback_ask("path=c1/u2/cam&start=2026-12-18T20%3A00%3A01.5Z&duration=10&format=fmp4"),
             Some(PlaybackAsk::Clip {
-                start: "2026-12-18T20:00:01.5Z".into(),
+                start_ms: 1_797_624_001_500,
                 duration: 10.0
             })
         );
         assert_eq!(
             playback_ask("start=2026-12-18T20:00:00%2B08:00&duration=9.5s"),
             Some(PlaybackAsk::Clip {
-                start: "2026-12-18T20:00:00+08:00".into(),
+                start_ms: 1_797_624_000_000 - 8 * 3_600_000,
                 duration: 9.5
             })
         );
@@ -1080,12 +1159,54 @@ mod tests {
         assert_eq!(playback_ask("duration=10"), None);
         assert_eq!(playback_ask("start=x&duration=ten"), None);
         assert_eq!(playback_ask("start=%ZZ&duration=10"), None);
+        // A start that is no time asks for nothing the database would read.
+        assert_eq!(playback_ask("start=yesterday&duration=10"), None);
+        assert_eq!(playback_ask("start=2026-02-30T20:00:00Z&duration=10"), None);
+    }
+
+    #[test]
+    fn an_rfc_3339_time_reads_as_epoch_milliseconds_and_nothing_else_does() {
+        assert_eq!(rfc3339_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(rfc3339_ms("2026-12-18T20:00:00Z"), Some(1_797_624_000_000));
+        assert_eq!(
+            rfc3339_ms("2026-12-18T20:00:00.25Z"),
+            Some(1_797_624_000_250)
+        );
+        assert_eq!(
+            rfc3339_ms("2026-12-18T20:00:00.123456789Z"),
+            Some(1_797_624_000_123)
+        );
+        assert_eq!(
+            rfc3339_ms("2026-12-19T04:00:00+08:00"),
+            Some(1_797_624_000_000)
+        );
+        assert_eq!(
+            rfc3339_ms("2026-12-18T15:30:00-04:30"),
+            Some(1_797_624_000_000)
+        );
+        assert_eq!(rfc3339_ms("2024-02-29T00:00:00Z"), Some(1_709_164_800_000));
+        for odd in [
+            "",
+            "now",
+            "2026-12-18",
+            "2026-12-18T20:00:00",
+            "2025-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-12-18T24:00:00Z",
+            "2026-12-18T20:60:00Z",
+            "2026-12-18T20:00:00.Z",
+            "2026-12-18T20:00:00+8:00",
+            "26-12-18T20:00:00Z",
+            "2026-12-18T20:00:00Z'; DROP TABLE x; --",
+        ] {
+            assert_eq!(rfc3339_ms(odd), None, "{odd}");
+        }
     }
 
     #[test]
     fn a_replay_token_plays_a_short_clip_of_a_webcam_only() {
         let clip = |duration: f64| PlaybackAsk::Clip {
-            start: "2026-12-18T20:00:00Z".into(),
+            start_ms: 1_797_624_000_000,
             duration,
         };
         assert!(replay_asks_within("cam", &PlaybackAsk::List));

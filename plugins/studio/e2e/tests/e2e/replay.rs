@@ -120,6 +120,21 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     }
     later(&app, 30).await;
 
+    // A verdict time ahead of the server's clock, or older than any story,
+    // refuses the post: it would place a clip.
+    for odd in [now_ms() + 60_000, now_ms() - 3_600_000] {
+        let list = post(json!([first_solve(t1, odd)]));
+        let res = send(
+            &app,
+            "POST",
+            &studio(contest, "suggestions"),
+            &director,
+            &list,
+        )
+        .await;
+        assert_eq!(res.status, 400, "{}", res.text);
+    }
+
     // Auto cuts to the first solve, whose verdict came 2 s ago.
     let verdict = now_ms() - 2_000;
     let list = post(json!([first_solve(t1, verdict)]));

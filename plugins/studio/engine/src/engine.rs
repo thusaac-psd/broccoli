@@ -82,6 +82,11 @@ const KEEP_SECONDS: i64 = if FRESH_SECONDS > TRIES_RECENT_SECONDS {
     TRIES_RECENT_SECONDS
 };
 
+/// The oldest a story's verdict may be, in milliseconds: the engine keeps
+/// runs made in the last `KEEP_SECONDS`, and a run waits to be judged, at
+/// worst, as long again and more.
+pub const VERDICT_MAX_AGE_MS: i64 = 3 * KEEP_SECONDS * 1000;
+
 /// A team's move on the board that is news for a while.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Move {
