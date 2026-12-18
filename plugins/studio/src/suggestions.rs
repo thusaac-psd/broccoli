@@ -162,6 +162,7 @@ fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
     match reason {
         Reason::FirstSolve { problem: p, .. }
         | Reason::Solve { problem: p, .. }
+        | Reason::Working { problem: p, .. }
         | Reason::Waiting { problem: p, .. } => problem(p),
         Reason::NewLeader { .. } => Ok(()),
         Reason::Overtake { place, from, .. } => {

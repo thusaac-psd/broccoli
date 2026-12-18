@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use broccoli_server_sdk::board_feed::{BoardFeed, BoardRow, CellStatus};
-use broccoli_server_sdk::run_feed::{RunFeed, RunStatus};
+use broccoli_server_sdk::run_feed::{FeedRun, RunFeed, RunStatus};
 use serde::{Deserialize, Serialize};
 
 /// How long a first solve, a new leader or a long-awaited solve stays news,
@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 pub const FRESH_SECONDS: i64 = 10 * 60;
 /// How long a team's climb into the top ten stays news.
 pub const CLIMB_FRESH_SECONDS: i64 = 5 * 60;
-/// How long any accepted run stays news.
+/// How long any accepted run stays news, and how long any run says a team
+/// is working.
 pub const SOLVE_FRESH_SECONDS: i64 = 3 * 60;
 /// How far ahead the freeze is announced.
 pub const FREEZE_AHEAD_SECONDS: i64 = 5 * 60;
@@ -77,6 +78,8 @@ pub enum Reason {
         problem: String,
         tries: u32,
     },
+    /// `team` sent a run on `problem` lately, whatever its result.
+    Working { team: i32, problem: String },
 }
 
 impl Reason {
@@ -91,7 +94,8 @@ impl Reason {
             | Reason::Solve { team, .. }
             | Reason::AboutToPass { team, .. }
             | Reason::Waiting { team, .. }
-            | Reason::ManyTries { team, .. } => Some(*team),
+            | Reason::ManyTries { team, .. }
+            | Reason::Working { team, .. } => Some(*team),
             Reason::FreezeSoon { .. } => None,
         }
     }
@@ -110,6 +114,7 @@ impl Reason {
             Reason::AboutToPass { .. } => 7,
             Reason::Waiting { .. } => 8,
             Reason::ManyTries { .. } => 9,
+            Reason::Working { .. } => 10,
         }
     }
 }
@@ -154,8 +159,18 @@ pub fn place(row: &BoardRow) -> Option<u32> {
     if result { row.rank } else { None }
 }
 
-fn top(row: &BoardRow) -> bool {
-    place(row).is_some_and(|p| p <= TOP)
+/// Whether places at the top of the board mean anything yet: once at least
+/// `TOP` teams have a result. Before, a few teams share the first places
+/// and every other team is level.
+pub fn ranks(board: &BoardFeed) -> bool {
+    ranked(board)
+        .filter(|row| place(row).is_some())
+        .nth(TOP as usize - 1)
+        .is_some()
+}
+
+fn top(board: &BoardFeed, row: &BoardRow) -> bool {
+    place(row).is_some_and(|p| p <= TOP) && ranks(board)
 }
 
 /// The rows that rank: a disqualified team is no story.
@@ -250,13 +265,13 @@ pub fn solves_after_misses(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<S
                 problem: run.label.clone(),
                 misses: cell.rejected,
             },
-            stakes: if top(row) {
+            stakes: if top(board, row) {
                 Stakes::High
             } else {
                 Stakes::Normal
             },
             scene: Scene::Team(run.user_id),
-            weight: i64::from(cell.rejected.min(20)) + if top(row) { 20 } else { 0 },
+            weight: i64::from(cell.rejected.min(20)) + if top(board, row) { 20 } else { 0 },
             until_seconds: run.contest_seconds + FRESH_SECONDS,
         });
     }
@@ -297,17 +312,57 @@ pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
                 team: run.user_id,
                 problem: run.label.clone(),
             },
-            stakes: if top(row) {
+            stakes: if top(board, row) {
                 Stakes::Normal
             } else {
                 Stakes::Filler
             },
             scene: Scene::Team(run.user_id),
             // A team in the top ten first, then the newer.
-            weight: run.contest_seconds - now + if top(row) { 2 * SOLVE_FRESH_SECONDS } else { 0 },
+            weight: run.contest_seconds - now
+                + if top(board, row) {
+                    2 * SOLVE_FRESH_SECONDS
+                } else {
+                    0
+                },
             until_seconds: run.contest_seconds + SOLVE_FRESH_SECONDS,
         });
     }
+    found
+}
+
+/// Every team with a run in the last `SOLVE_FRESH_SECONDS`, judged or
+/// not, by its newest run: filler, and never a result. The engine picks
+/// which of them to list, in turn.
+pub fn working(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
+    let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
+    let mut newest: HashMap<i32, &FeedRun> = HashMap::new();
+    for run in &runs.runs {
+        if run.disqualified
+            || now - run.contest_seconds > SOLVE_FRESH_SECONDS
+            || !rows.contains_key(&run.user_id)
+        {
+            continue;
+        }
+        let entry = newest.entry(run.user_id).or_insert(run);
+        if (run.contest_seconds, run.id) > (entry.contest_seconds, entry.id) {
+            *entry = run;
+        }
+    }
+    let mut found: Vec<Story> = newest
+        .into_values()
+        .map(|run| Story {
+            reason: Reason::Working {
+                team: run.user_id,
+                problem: run.label.clone(),
+            },
+            stakes: Stakes::Filler,
+            scene: Scene::Team(run.user_id),
+            weight: run.contest_seconds,
+            until_seconds: run.contest_seconds + SOLVE_FRESH_SECONDS,
+        })
+        .collect();
+    found.sort_by_key(|s| (std::cmp::Reverse(s.weight), s.reason.team()));
     found
 }
 
@@ -379,7 +434,7 @@ pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> 
             },
             stakes: Stakes::Normal,
             scene: Scene::Team(row.user_id),
-            weight: if top(row) { 20 } else { 0 }
+            weight: if top(board, row) { 20 } else { 0 }
                 - i64::from(place(row).unwrap_or(u32::MAX).min(1000)) / 100,
             until_seconds: run.contest_seconds + WAITING_FRESH_SECONDS,
         });
@@ -409,7 +464,7 @@ pub fn waiting(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
         let Some(row) = rows.get(&run.user_id) else {
             continue;
         };
-        if !top(row) {
+        if !top(board, row) {
             continue;
         }
         let solved = board
@@ -472,13 +527,13 @@ pub fn many_tries(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
                 problem: problem.to_string(),
                 tries,
             },
-            stakes: if top(row) {
+            stakes: if top(board, row) {
                 Stakes::Normal
             } else {
                 Stakes::Filler
             },
             scene: Scene::Team(row.user_id),
-            weight: i64::from(tries.min(20)) + if top(row) { 20 } else { 0 },
+            weight: i64::from(tries.min(20)) + if top(board, row) { 20 } else { 0 },
             until_seconds: last + TRIES_RECENT_SECONDS,
         });
     }
@@ -496,8 +551,33 @@ pub(crate) mod tests {
     pub type Row<'a> = (u32, u32, &'a [Cell<'a>]);
 
     /// A board from rows of `(rank, solved, cells)`, each cell
-    /// `(status, rejected, pending)`, on problems A, B, C.
+    /// `(status, rejected, pending)`, on problems A, B, C, with ten more
+    /// teams far below, each with a solve, so places at the top count.
     pub fn board(held_back: bool, rows: &[Row]) -> BoardFeed {
+        let mut b = few(held_back, rows);
+        let below: Vec<BoardRow> = (0..TOP as i32)
+            .map(|i| {
+                serde_json::from_value(json!({
+                    "rank": 500 + i,
+                    "user_id": 900 + i,
+                    "username": format!("below{i}"),
+                    "display_name": format!("Below {i}"),
+                    "solved": 1,
+                    "cells": [
+                        { "status": "solved", "rejected": 0, "pending": 0 },
+                        { "status": "untried", "rejected": 0, "pending": 0 },
+                        { "status": "untried", "rejected": 0, "pending": 0 },
+                    ],
+                }))
+                .unwrap()
+            })
+            .collect();
+        b.rows.extend(below);
+        b
+    }
+
+    /// The board of `rows` alone.
+    pub fn few(held_back: bool, rows: &[Row]) -> BoardFeed {
         serde_json::from_value(json!({
             "held_back": held_back,
             "full": true,

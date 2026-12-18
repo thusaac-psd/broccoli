@@ -197,6 +197,7 @@
 'studio.suggestions.reason.aboutToPass' = '{team} 若通过 {problem} 题将超过 {other}'
 'studio.suggestions.reason.waiting' = '{team} 的 {problem} 题提交正在评测'
 'studio.suggestions.reason.manyTries' = '{team} 在 {problem} 题已错 {tries} 次'
+'studio.suggestions.reason.working' = '{team} 正在攻 {problem} 题'
 'studio.screen.bar.paused' = '暂停'
 'studio.screen.bar.toStart' = '距开始'
 'studio.screen.bar.ended' = '比赛结束'

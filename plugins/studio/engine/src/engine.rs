@@ -17,6 +17,10 @@ use crate::stories::{
 /// still runs.
 pub const HEARTBEAT_MS: i64 = 2_000;
 
+/// How long a team listed as working keeps its place before others with a
+/// run get their turn: about the length of a filler shot.
+pub const WORKING_TURN_SECONDS: i64 = 30;
+
 /// How long a list stands without a post: three heartbeats. Past it, readers
 /// get no list and are told the suggestions stopped; one late or lost post
 /// is not enough.
@@ -99,6 +103,10 @@ pub struct Engine {
     places: HashMap<i32, u32>,
     /// Teams that moved into the top ten or up inside it.
     moves: HashMap<i32, Move>,
+    /// When each team that was listed as working last came onto the list.
+    working_since: HashMap<i32, i64>,
+    /// The teams listed as working at the last read.
+    working: Vec<i32>,
 }
 
 impl Engine {
@@ -137,8 +145,54 @@ impl Engine {
             .filter(|s| s.reason.team().is_none_or(|team| !told.contains(&team)))
             .collect();
         found.extend(stories::best(solves));
+        found.extend(self.working(board, &runs, now, &found));
         self.read = true;
-        rank(found)
+        let list = rank(found);
+        let listed: Vec<i32> = list
+            .iter()
+            .filter(|s| matches!(s.reason, Reason::Working { .. }))
+            .filter_map(|s| s.reason.team())
+            .collect();
+        for &team in &listed {
+            if !self.working.contains(&team) {
+                self.working_since.insert(team, now);
+            }
+        }
+        self.working = listed;
+        list
+    }
+
+    /// Teams at work, `PER_KIND` at a time and in turn: a team with any
+    /// other story is not listed as working; a team listed stays for
+    /// `WORKING_TURN_SECONDS`, then gives way to those listed least
+    /// recently, a team never listed first. Among equals, the newer run.
+    fn working(&self, board: &BoardFeed, runs: &RunFeed, now: i64, told: &[Story]) -> Vec<Story> {
+        let mut found: Vec<Story> = stories::working(board, runs, now)
+            .into_iter()
+            .filter(|s| {
+                let team = s.reason.team();
+                !told.iter().any(|t| t.reason.team() == team)
+            })
+            .collect();
+        found.sort_by_key(|s| {
+            let team = s.reason.team().unwrap_or_default();
+            let since = self.working_since.get(&team).copied();
+            let held = self.working.contains(&team)
+                && since.is_some_and(|at| now - at < WORKING_TURN_SECONDS);
+            (
+                !held,
+                since.unwrap_or(i64::MIN),
+                std::cmp::Reverse(s.weight),
+                team,
+            )
+        });
+        found.truncate(stories::PER_KIND);
+        let n = found.len() as i64;
+        for (i, story) in found.iter_mut().enumerate() {
+            // The turn's order, which `rank` keeps.
+            story.weight = n - i as i64;
+        }
+        found
     }
 
     /// The runs of the last `KEEP_SECONDS`: those just read, which replace
@@ -190,7 +244,8 @@ impl Engine {
         let places: HashMap<i32, u32> = stories::ranked(board)
             .filter_map(|row| stories::place(row).map(|p| (row.user_id, p)))
             .collect();
-        if self.read {
+        let ranks = stories::ranks(board);
+        if self.read && ranks {
             for (&team, &place) in &places {
                 let Some(&was) = self.places.get(&team) else {
                     continue;
@@ -208,6 +263,7 @@ impl Engine {
         }
         self.moves.retain(|team, step| {
             now - step.since <= CLIMB_FRESH_SECONDS
+                && ranks
                 && places
                     .get(team)
                     .is_some_and(|&p| p <= TOP && step.from.is_none_or(|from| p < from))
@@ -258,24 +314,31 @@ impl Engine {
 }
 
 /// A story's id: its kind and what it is about, which hold while it lasts.
-/// A problem's label goes in escaped, so the id has no space in it and its
+/// A story that is one event of a kind a team can have again (a lead, a
+/// move, a run) ends with when it stops being news, `until`, so the next
+/// such event is a new story. A problem's label goes in escaped, so the id has no space in it and its
 /// parts stay apart; one past `ID_MAX` keeps its start and a hash of all of
 /// it.
-fn id(reason: &Reason) -> String {
+fn id(reason: &Reason, until: i64) -> String {
     let full = match reason {
         Reason::FirstSolve { problem, .. } => format!("first-solve:{}", label(problem)),
-        Reason::NewLeader { team } => format!("new-leader:{team}"),
-        Reason::Overtake { team, .. } => format!("overtake:{team}"),
+        Reason::NewLeader { team } => format!("new-leader:{team}:{until}"),
+        Reason::Overtake { team, .. } => format!("overtake:{team}:{until}"),
         Reason::SolveAfterMisses { team, problem, .. } => {
             format!("solve-after-misses:{team}:{}", label(problem))
         }
-        Reason::TopTen { team, .. } => format!("top-ten:{team}"),
+        Reason::TopTen { team, .. } => format!("top-ten:{team}:{until}"),
         Reason::Solve { team, problem } => format!("solve:{team}:{}", label(problem)),
         Reason::FreezeSoon { .. } => "freeze-soon".to_string(),
         Reason::AboutToPass { team, problem, .. } => {
-            format!("about-to-pass:{team}:{}", label(problem))
+            format!("about-to-pass:{team}:{}:{until}", label(problem))
         }
-        Reason::Waiting { team, problem } => format!("waiting:{team}:{}", label(problem)),
+        Reason::Waiting { team, problem } => {
+            format!("waiting:{team}:{}:{until}", label(problem))
+        }
+        Reason::Working { team, problem } => {
+            format!("working:{team}:{}:{until}", label(problem))
+        }
         Reason::ManyTries { team, problem, .. } => {
             format!("many-tries:{team}:{}", label(problem))
         }
@@ -313,7 +376,10 @@ fn label(text: &str) -> String {
 /// story; a first solve shows the problem, so it stands beside its team's
 /// own story. At most `MAX_SUGGESTIONS`.
 fn rank(found: Vec<Story>) -> Vec<Suggestion> {
-    let mut found: Vec<(String, Story)> = found.into_iter().map(|s| (id(&s.reason), s)).collect();
+    let mut found: Vec<(String, Story)> = found
+        .into_iter()
+        .map(|s| (id(&s.reason, s.until_seconds), s))
+        .collect();
     found.sort_by(|(a_id, a), (b_id, b)| {
         a.stakes
             .cmp(&b.stakes)
@@ -369,15 +435,15 @@ mod tests {
             team: 7,
             problem: problem.to_string(),
         };
-        assert_eq!(id(&waiting("A")), "waiting:7:A");
-        assert_eq!(id(&waiting("甲")), "waiting:7:甲");
-        assert_eq!(id(&waiting("A 1")), "waiting:7:A%201");
-        assert_eq!(id(&waiting("A:1")), "waiting:7:A%3A1");
+        assert_eq!(id(&waiting("A"), 9), "waiting:7:A:9");
+        assert_eq!(id(&waiting("甲"), 9), "waiting:7:甲:9");
+        assert_eq!(id(&waiting("A 1"), 9), "waiting:7:A%201:9");
+        assert_eq!(id(&waiting("A:1"), 9), "waiting:7:A%3A1:9");
         // `%` itself is escaped, so no label reads as another's escape.
-        assert_eq!(id(&waiting("A%201")), "waiting:7:A%25201");
-        assert_eq!(id(&waiting("甲\u{3000}乙")), "waiting:7:甲%E3%80%80乙");
+        assert_eq!(id(&waiting("A%201"), 9), "waiting:7:A%25201:9");
+        assert_eq!(id(&waiting("甲\u{3000}乙"), 9), "waiting:7:甲%E3%80%80乙:9");
         for problem in ["A 1", "B\t2", "A:1", "A%201", "甲\u{3000}乙"] {
-            assert!(takes(&id(&waiting(problem))), "{problem:?}");
+            assert!(takes(&id(&waiting(problem), 9)), "{problem:?}");
         }
     }
 
@@ -390,12 +456,12 @@ mod tests {
             problem: format!("A{}{last}", "\u{3000}".repeat(8)),
             misses: 3,
         };
-        let (one, two) = (id(&wide("B")), id(&wide("C")));
+        let (one, two) = (id(&wide("B"), 9), id(&wide("C"), 9));
         assert!(takes(&one) && takes(&two), "{one} {two}");
         assert_eq!(one.chars().count(), ID_MAX);
         assert!(one.starts_with("solve-after-misses:-2147483648:A%E3%80%80"));
         assert_ne!(one, two, "the hash tells them apart");
-        assert_eq!(one, id(&wide("B")), "the same on every read");
+        assert_eq!(one, id(&wide("B"), 9), "the same on every read");
     }
 
     #[test]
@@ -435,7 +501,7 @@ mod tests {
         };
         let list = engine.read(&after, &none(), 3100);
         assert_eq!(list[0].reason, Reason::NewLeader { team: 101 });
-        assert_eq!(list[0].id, "new-leader:101");
+        assert_eq!(list[0].id, "new-leader:101:3700");
         assert_eq!(list[0].shot.scene, "team");
         assert_eq!(list[0].shot.params.get("team"), Some(&json!(101)));
         assert_eq!(list[0].expires_at_seconds, 3100 + FRESH_SECONDS);
@@ -472,7 +538,7 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["overtake:101"],
+            ["overtake:101:3400"],
             "drawing level is a move up, not a lead"
         );
         let list = engine.read(&tied, &none(), 3110);
@@ -643,7 +709,10 @@ mod tests {
         );
         let mut engine = Engine::new();
         let pending = runs(true, &[(9, 101, "B", 3000, "pending", false, false)]);
-        assert_eq!(engine.read(&frozen, &pending, 3010)[0].id, "waiting:101:B");
+        assert_eq!(
+            engine.read(&frozen, &pending, 3010)[0].id,
+            "waiting:101:B:3120"
+        );
         let judged = board(
             false,
             &[
@@ -652,7 +721,71 @@ mod tests {
             ],
         );
         let result = runs(false, &[(9, 101, "B", 3000, "judged", false, false)]);
-        assert!(engine.read(&judged, &result, 3020).is_empty());
+        let ids: Vec<String> = engine
+            .read(&judged, &result, 3020)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(ids, ["working:101:B:3180"], "no wait, only the work");
+    }
+
+    #[test]
+    fn teams_at_work_take_turns_three_at_a_time() {
+        let b = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
+        // Five teams below, each with a rejected run in the last minutes.
+        let feed = runs(
+            false,
+            &[
+                (1, 900, "B", 590, "judged", false, false),
+                (2, 901, "B", 580, "judged", false, false),
+                (3, 902, "B", 570, "judged", false, false),
+                (4, 903, "C", 560, "pending", false, false),
+                (5, 904, "C", 550, "judged", false, false),
+            ],
+        );
+        let teams = |list: Vec<Suggestion>| -> Vec<i32> {
+            list.iter().filter_map(|s| s.reason.team()).collect()
+        };
+        let mut engine = Engine::new();
+        assert_eq!(
+            teams(engine.read(&b, &feed, 600)),
+            [900, 901, 902],
+            "newest first"
+        );
+        assert_eq!(
+            teams(engine.read(&b, &feed, 600 + WORKING_TURN_SECONDS - 1)),
+            [900, 901, 902],
+            "held for their turn"
+        );
+        assert_eq!(
+            teams(engine.read(&b, &feed, 600 + WORKING_TURN_SECONDS)),
+            [903, 904, 900],
+            "those never listed first, then the longest ago"
+        );
+        let list = engine.read(&b, &feed, 600 + WORKING_TURN_SECONDS);
+        assert!(list.iter().all(|s| s.stakes == Stakes::Filler));
+        assert_eq!(
+            list[0].reason,
+            Reason::Working {
+                team: 903,
+                problem: "C".into()
+            },
+            "a run still waiting counts"
+        );
+    }
+
+    #[test]
+    fn places_at_the_top_count_once_ten_teams_have_a_result() {
+        let b = crate::stories::tests::few(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
+        let feed = runs(false, &[(1, 100, "A", 590, "judged", true, false)]);
+        let list = Engine::new().read(&b, &feed, 600);
+        assert_eq!(list[0].reason.team(), Some(100));
+        assert_eq!(list[0].stakes, Stakes::Filler, "first of one is no top ten");
+        let full = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
+        assert_eq!(
+            Engine::new().read(&full, &feed, 600)[0].stakes,
+            Stakes::Normal
+        );
     }
 
     #[test]
@@ -692,7 +825,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(list[0].id, "overtake:101");
+        assert_eq!(list[0].id, "overtake:101:3360");
         // Falling back to where it came from ends the story.
         let list = engine.read(&at(&[1, 5, 4]), &none(), 3120);
         assert_eq!(list.len(), 1);
@@ -740,7 +873,7 @@ mod tests {
         let ids: Vec<&str> = list.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
             ids,
-            ["new-leader:101"],
+            ["new-leader:101:3700"],
             "its overtake from second is the same shot"
         );
     }

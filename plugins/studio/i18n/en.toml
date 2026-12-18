@@ -197,6 +197,7 @@
 'studio.suggestions.reason.aboutToPass' = '{team} could pass {other} with {problem}'
 'studio.suggestions.reason.waiting' = '{team} has a run on {problem} being judged'
 'studio.suggestions.reason.manyTries' = '{team}: {tries} tries on {problem}'
+'studio.suggestions.reason.working' = '{team} is working on {problem}'
 'studio.screen.bar.paused' = 'Paused'
 'studio.screen.bar.toStart' = 'Starts in'
 'studio.screen.bar.ended' = 'Contest over'

@@ -80,6 +80,11 @@ export function useReasonText(
             problem: reason.problem,
             tries: reason.tries,
           });
+        case 'working':
+          return t('studio.suggestions.reason.working', {
+            team: name(reason.team),
+            problem: reason.problem,
+          });
         default:
           return reason satisfies never;
       }

@@ -29,7 +29,8 @@ export type Reason =
   | { key: 'freeze-soon'; minutes: number }
   | { key: 'about-to-pass'; team: number; problem: string; passes: number }
   | { key: 'waiting'; team: number; problem: string }
-  | { key: 'many-tries'; team: number; problem: string; tries: number };
+  | { key: 'many-tries'; team: number; problem: string; tries: number }
+  | { key: 'working'; team: number; problem: string };
 
 /** One suggestion, best first in its list. */
 export interface Suggestion {
