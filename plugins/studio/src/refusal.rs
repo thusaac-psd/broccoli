@@ -27,6 +27,9 @@ broccoli_server_sdk::refusal_codes! {
         /// A relay key asked for what only overlays, the desk and staff
         /// read.
         RelayKey = "RELAY_KEY",
+        /// A director key asked for a feed: it proposes shots and plays
+        /// nothing.
+        DirectorKey = "DIRECTOR_KEY",
         /// A route only the relay calls was called with another key, or
         /// none.
         NotRelay = "NOT_RELAY",

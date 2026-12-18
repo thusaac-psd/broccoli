@@ -218,6 +218,21 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
     let res = get_with_key(&app, &routes::contest(contest), &display, None).await;
     assert_eq!(res.status, 401, "{}", res.text);
+    // And a director key, for a program that proposes what goes on air.
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": "Director", "scope": "director" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["broadcast_key"]["scope"], "director");
+    let director = res.body["key"].as_str().unwrap().to_string();
+    let res = get_with_key(&app, &route, &director, None).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["broadcast"], "director");
+    assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
     let res = app
         .post_with_token(
             &keys(contest),

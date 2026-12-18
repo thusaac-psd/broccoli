@@ -320,8 +320,8 @@ pub async fn get_broadcast_asset(
     let not_found = || AppError::NotFound("Broadcast picture not found".into());
     let pass = broadcast_key::authenticate(&state.db, &headers, state.clock.now()).await?;
     // A request with a key is the key's, as on every route that reads one.
-    // Only the scopes that draw read artwork: the relay serves media and
-    // never shows a picture.
+    // Only the scopes that draw read artwork: the relay serves media and a
+    // director proposes shots, and neither shows a picture.
     let readable = match (pass, &auth_user) {
         (Some(pass), _) => {
             pass.contest_id == contest_id
@@ -329,7 +329,7 @@ pub async fn get_broadcast_asset(
                     BroadcastScope::Overlay | BroadcastScope::Desk | BroadcastScope::Display => {
                         true
                     }
-                    BroadcastScope::Relay => false,
+                    BroadcastScope::Relay | BroadcastScope::Director => false,
                 }
         }
         (None, Some(user)) => user.has_permission(perm::CONTEST_MANAGE),

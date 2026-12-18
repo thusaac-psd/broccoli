@@ -256,7 +256,12 @@ export interface LogEntry {
  * the broadcast, who alone read the desk's notes, the media relay, or a
  * screen in public view (a venue screen).
  */
-export type BroadcastScope = 'overlay' | 'desk' | 'relay' | 'display';
+export type BroadcastScope =
+  | 'overlay'
+  | 'desk'
+  | 'relay'
+  | 'display'
+  | 'director';
 
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {

@@ -594,6 +594,14 @@ pub fn handle_feed_token(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let (info, _) = broadcast_reader(req)?;
+    if info.broadcast == Some(BroadcastScope::Director) {
+        return Err(PluginHttpResponse::refuse(
+            403,
+            Refusal::DirectorKey,
+            "A director key proposes shots and plays no feed",
+        )
+        .into());
+    }
     // A screen in public view is in contestants' sight: it plays webcams
     // only, unless the contest has ended and staff let teams' screens on
     // air while results are hidden.

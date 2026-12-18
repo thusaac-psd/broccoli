@@ -99,6 +99,7 @@ mod m0064_contest_broadcast_asset;
 mod m0065_broadcast_key_display_scope;
 mod m0066_live_dlq_notify;
 mod m0067_participant_machine;
+mod m0068_broadcast_key_director_scope;
 
 pub use m0001_baseline::{PLUGIN_READABLE, PLUGIN_READABLE_COLUMNS};
 
@@ -339,6 +340,7 @@ impl MigratorTrait for Migrator {
             Box::new(m0065_broadcast_key_display_scope::Migration),
             Box::new(m0066_live_dlq_notify::Migration),
             Box::new(m0067_participant_machine::Migration),
+            Box::new(m0068_broadcast_key_director_scope::Migration),
         ]
     }
 }
