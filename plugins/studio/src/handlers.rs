@@ -618,7 +618,7 @@ pub fn handle_feed_token(
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::DirectorKey,
-            "A director key proposes shots and plays no feed",
+            "A Suggestions key proposes shots and plays no feed",
         )
         .into());
     }
@@ -1742,7 +1742,7 @@ pub fn handle_post_suggestions(
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::NotDirector,
-            "Suggestions are posted with a director key",
+            "Suggestions are posted with a Suggestions key",
         )
         .into());
     }
