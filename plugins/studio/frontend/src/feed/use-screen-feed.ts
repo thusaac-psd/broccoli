@@ -17,7 +17,7 @@ import { Coalescer } from './coalesce.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
-import { notUpdatingFor } from './stale.ts';
+import { notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
 import type {
   BoardFeed,
   CeremonyFeed,
@@ -364,9 +364,11 @@ export function useScreenFeed(
         if (!url) return;
         const startedAt = performance.now();
         try {
+          // A read that hangs is cut, so it fails and is asked again.
+          const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
           const response = await (name === 'show' && staffShow
-            ? apiFetch(url, { cache: 'no-store' })
-            : keyedFetch(url));
+            ? apiFetch(url, { cache: 'no-store', signal })
+            : keyedFetch(url, { signal }));
           if (!response.ok) throw new ReadFailed(response.status);
           const data: unknown = await response.json();
           update(name, (source) => ({

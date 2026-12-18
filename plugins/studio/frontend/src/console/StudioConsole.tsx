@@ -37,6 +37,7 @@ import { Link, useLocation } from 'react-router';
 import { contestClock } from '../clock.ts';
 import { chatOf, DanmakuPanel } from '../danmaku/DanmakuPanel.tsx';
 import { useDanmaku } from '../danmaku/use-danmaku.ts';
+import { notUpdatingFor } from '../feed/stale.ts';
 import type {
   BoardFeed,
   BoardRow,
@@ -223,6 +224,9 @@ function Desk({
   const scenesRef = useRef(scenes);
   scenesRef.current = scenes;
   const now = useServerNow(250);
+  // When the console opened, for reads never answered: it renders four
+  // times a second with the clock, so the age below stays current.
+  const [openedAt] = useState(() => performance.now());
   // When the console opened, for reads never answered.
   const studio = useStudioApi(contestId);
   const broadcast = useBroadcastApi(contestId);
@@ -705,6 +709,12 @@ function Desk({
         pollMs={POLL_MS.show}
         counts={counts}
         held={held}
+        notUpdatingMs={notUpdatingFor(
+          [feed.show, feed.board, feed.runs],
+          feed.live === 'live',
+          performance.now(),
+          openedAt,
+        )}
         screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
         actions={
           <>

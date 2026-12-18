@@ -16,6 +16,9 @@ interface Props {
   pollMs: number;
   counts: Record<Standing, number>;
   held: boolean;
+  /** How long this console's own reads (the show, the board, the runs)
+      have gone without news they should have had, past the limit. */
+  notUpdatingMs?: number | null;
   /** Staff let team screens on air while results are hidden. */
   screensWhileHeld?: boolean;
   /** Controls at the line's end, such as the way to setup. */
@@ -37,6 +40,7 @@ export function StatusStrip({
   pollMs,
   counts,
   held,
+  notUpdatingMs = null,
   screensWhileHeld = false,
   actions,
 }: Props) {
@@ -77,6 +81,17 @@ export function StatusStrip({
             ? formatClock(clock.toHoldMs)
             : t('studio.console.status.noFreeze')}
       </Cell>
+      {notUpdatingMs !== null ? (
+        <Cell
+          label={t('studio.console.status.console')}
+          tone="alarm"
+          testId="console-stale"
+        >
+          {t('studio.console.status.notUpdating', {
+            seconds: Math.floor(notUpdatingMs / 1000),
+          })}
+        </Cell>
+      ) : null}
       {screensWhileHeld ? (
         <span
           className="font-semibold text-amber-700 dark:text-amber-400"
