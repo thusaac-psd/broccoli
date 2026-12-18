@@ -103,6 +103,67 @@ fn checked_why(why: Why) -> Result<Why, (Refusal, String)> {
     Ok(why)
 }
 
+/// A reason as stored: the engine's, or the shape studio stored before the
+/// engine named reasons (`kind`, the team by id and by name, the problem),
+/// read as the engine's nearest reason so an older show and its log still
+/// read. A run being judged, or submitted while results were held, reads as
+/// a team waiting for that run.
+fn stored_why<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<Why, D::Error> {
+    use serde::de::Error;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "kebab-case")]
+    enum OldKind {
+        FirstSolve,
+        NewLeader,
+        FreezeSoon,
+        AboutToPass,
+        ManyTries,
+        Judging,
+        Submitted,
+    }
+    #[derive(Deserialize)]
+    struct Old {
+        kind: OldKind,
+        team: Option<i64>,
+        problem: Option<String>,
+        tries: Option<u32>,
+        minutes: Option<u32>,
+    }
+
+    let value = Value::deserialize(reader)?;
+    if value.get("key").is_some() {
+        return serde_json::from_value(value).map_err(D::Error::custom);
+    }
+    let old: Old = serde_json::from_value(value).map_err(D::Error::custom)?;
+    let missing = |field: &str| D::Error::custom(format!("an older reason without its {field}"));
+    let team = || {
+        old.team
+            .and_then(|team| i32::try_from(team).ok())
+            .ok_or_else(|| missing("team"))
+    };
+    let problem = || old.problem.clone().ok_or_else(|| missing("problem"));
+    Ok(match old.kind {
+        OldKind::FirstSolve => Why::FirstSolve {
+            team: team()?,
+            problem: problem()?,
+        },
+        OldKind::NewLeader => Why::NewLeader { team: team()? },
+        OldKind::FreezeSoon => Why::FreezeSoon {
+            minutes: i64::from(old.minutes.ok_or_else(|| missing("minutes"))?),
+        },
+        OldKind::ManyTries => Why::ManyTries {
+            team: team()?,
+            problem: problem()?,
+            tries: old.tries.ok_or_else(|| missing("tries"))?,
+        },
+        OldKind::AboutToPass | OldKind::Judging | OldKind::Submitted => Why::Waiting {
+            team: team()?,
+            problem: problem()?,
+        },
+    })
+}
+
 /// The console that drives auto-cut: the one that turned it on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Driver {
@@ -140,13 +201,12 @@ pub enum OffReason {
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Note {
     Cut {
+        #[serde(deserialize_with = "stored_why")]
         why: Why,
         at_ms: i64,
     },
     /// It went back to the shot it cut away from.
-    Return {
-        at_ms: i64,
-    },
+    Return { at_ms: i64 },
     Off {
         reason: OffReason,
         by: String,
@@ -534,6 +594,82 @@ pub fn apply(
 
 #[cfg(test)]
 mod tests {
+
+    /// A show and log stored before the engine named reasons still read,
+    /// each older reason as the engine's nearest.
+    #[test]
+    fn an_older_reason_reads_as_the_engines_nearest() {
+        let read = |why: Value| {
+            let note: Note =
+                serde_json::from_value(json!({ "kind": "cut", "why": why, "at_ms": 1 })).unwrap();
+            match note {
+                Note::Cut { why, .. } => why,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            read(json!({ "kind": "first-solve", "team": 7, "name": "Seven", "problem": "C" })),
+            Why::FirstSolve {
+                team: 7,
+                problem: "C".into()
+            }
+        );
+        assert_eq!(
+            read(json!({ "kind": "new-leader", "team": 7, "name": "Seven" })),
+            Why::NewLeader { team: 7 }
+        );
+        assert_eq!(
+            read(json!({ "kind": "freeze-soon", "minutes": 4 })),
+            Why::FreezeSoon { minutes: 4 }
+        );
+        assert_eq!(
+            read(
+                json!({ "kind": "many-tries", "team": 7, "name": "Seven", "problem": "B", "tries": 3 })
+            ),
+            Why::ManyTries {
+                team: 7,
+                problem: "B".into(),
+                tries: 3
+            }
+        );
+        for kind in ["about-to-pass", "judging", "submitted"] {
+            assert_eq!(
+                read(
+                    json!({ "kind": kind, "team": 7, "name": "Seven", "problem": "D", "passes": "Six" })
+                ),
+                Why::Waiting {
+                    team: 7,
+                    problem: "D".into()
+                },
+                "{kind}"
+            );
+        }
+        // The engine's own shape reads as it is.
+        assert_eq!(
+            read(json!({ "key": "waiting", "team": 7, "problem": "C" })),
+            Why::Waiting {
+                team: 7,
+                problem: "C".into()
+            }
+        );
+        // A stored show with such a note still reads whole.
+        let show: Show = serde_json::from_value(json!({
+            "version": 3, "program": { "scene": "board", "params": {} },
+            "preview": { "scene": "board", "params": {} }, "previous": null,
+            "held": false, "pinned_run": null,
+            "auto": { "driver": null, "returns_to": null, "own": null,
+                      "last": { "kind": "cut", "at_ms": 1,
+                                "why": { "kind": "judging", "team": 7, "name": "Seven", "problem": "C" } } },
+        }))
+        .unwrap();
+        assert!(matches!(
+            show.auto.last,
+            Some(Note::Cut {
+                why: Why::Waiting { team: 7, .. },
+                ..
+            })
+        ));
+    }
     use super::*;
     use serde_json::json;
 

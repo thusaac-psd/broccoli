@@ -118,6 +118,9 @@ const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
  */
 /** No suggestions, kept one identity across renders. */
 const NO_SUGGESTIONS: readonly Suggestion[] = [];
+/** The scenes that play a team's feed: its webcam alone while screens may
+    not go on air. */
+const CAM_ONLY_SCENES: ReadonlySet<string> = new Set(['team', 'split']);
 
 export function StudioConsole() {
   const { t } = useTranslation();
@@ -986,9 +989,19 @@ function Desk({
                   board={feed.board.data}
                   setupHref={`/contests/${contestId}/studio/setup`}
                   onPick={(suggestion) => setDraft(suggestion.shot)}
-                  shotName={(suggestion) =>
-                    t(`studio.console.scenes.${suggestion.shot.scene}`)
-                  }
+                  shotName={(suggestion) => {
+                    const shot = t(
+                      `studio.console.scenes.${suggestion.shot.scene}`,
+                    );
+                    // A team's feed plays its webcam alone while screens
+                    // may not go on air: said here, so a pick never
+                    // surprises.
+                    return hasFeeds &&
+                      !screens &&
+                      CAM_ONLY_SCENES.has(suggestion.shot.scene)
+                      ? t('studio.suggestions.webcamOnly', { shot })
+                      : shot;
+                  }}
                 />
               </TabsContent>
               <TabsContent value="runs" className="flex min-h-0 flex-col">

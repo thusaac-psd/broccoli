@@ -116,8 +116,9 @@ broccoli_server_sdk::refusal_codes! {
         /// A post of suggestions is malformed, or names what the contest has
         /// not.
         InvalidSuggestions = "INVALID_SUGGESTIONS",
-        /// Suggestions are read by the contest's staff only: a reason can
-        /// name a run still being judged.
+        /// Suggestions are read by the contest's staff and the desk only:
+        /// their reasons hold only what the public feeds show, but they are
+        /// the desk's working list, not something to put on screen.
         SuggestionsHidden = "SUGGESTIONS_HIDDEN",
     }
 }
