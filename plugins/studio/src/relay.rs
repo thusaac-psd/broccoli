@@ -296,6 +296,10 @@ pub struct FeedReport {
     pub readers: u32,
     /// Bytes received since it was published.
     pub bytes_received: u64,
+    /// How long it has been up without a break, in seconds by the relay's
+    /// clock; none from a relay older than replays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ready_secs: Option<f64>,
 }
 
 /// What the relay reports every 2 seconds.
@@ -400,7 +404,9 @@ pub fn record_report(
         .map_err(|e| SdkError::Other(format!("the relay report: {e}")))?;
     let addresses = Value::from(relay_urls(&report.addresses)).to_string();
     // Each feed keeps its bitrate since the last report, from the bytes it
-    // received in between, on the database clock. A feed published once
+    // received in between, on the database clock, and since when it has
+    // been up: the relay's word for how long, or else since the first
+    // report that found it up after one that did not. A feed published once
     // stays listed, as down, after the relay stops listing it: MediaMTX
     // forgets a path its publisher left, and a restarted relay never knew
     // it, yet staff must still see that it went down.
@@ -413,12 +419,21 @@ pub fn record_report(
                    CASE WHEN o.v IS NOT NULL AND f.relay_seen_at < now() \
                          AND (n.v->>'bytes_received')::numeric >= (o.v->>'bytes_received')::numeric \
                    THEN round(((n.v->>'bytes_received')::numeric - (o.v->>'bytes_received')::numeric) \
-                              * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END) AS feed \
+                              * 8 / 1000 / extract(epoch FROM now() - f.relay_seen_at)) END, \
+                   'up_since_ms', CASE WHEN (n.v->>'ready')::boolean THEN \
+                     CASE WHEN n.v->>'ready_secs' IS NOT NULL \
+                          THEN round(extract(epoch FROM now()) * 1000 \
+                                     - (n.v->>'ready_secs')::float8 * 1000)::bigint \
+                          WHEN (o.v->>'ready')::boolean AND o.v->>'up_since_ms' IS NOT NULL \
+                          THEN (o.v->>'up_since_ms')::bigint \
+                          ELSE round(extract(epoch FROM now()) * 1000)::bigint END \
+                   END) AS feed \
                  FROM jsonb_array_elements($2::jsonb) n(v) \
                  LEFT JOIN jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
                    ON o.v->>'path' = n.v->>'path' \
                  UNION ALL \
-                 SELECT o.v || jsonb_build_object('ready', false, 'readers', 0, 'kbps', NULL) \
+                 SELECT o.v || jsonb_build_object('ready', false, 'readers', 0, 'kbps', NULL, \
+                                                  'up_since_ms', NULL) \
                  FROM jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) o(v) \
                  WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) n(v) \
                                    WHERE n.v->>'path' = o.v->>'path') \
@@ -583,6 +598,10 @@ pub struct StoredFeed {
     pub readers: u32,
     #[serde(default)]
     pub kbps: Option<u64>,
+    /// Since when it has been up without a break, epoch milliseconds on
+    /// the server's clock, while it is up.
+    #[serde(default)]
+    pub up_since_ms: Option<i64>,
 }
 
 /// Contest `contest_id`'s teams with their feeds as `feeds` last reported
@@ -973,6 +992,7 @@ mod tests {
             ready,
             readers: 0,
             bytes_received: 0,
+            ready_secs: None,
         };
         let feeds = [
             feed("c7/u3/cam", true),
@@ -1130,6 +1150,7 @@ mod tests {
             ready,
             readers: 1,
             kbps,
+            up_since_ms: None,
         }
     }
 

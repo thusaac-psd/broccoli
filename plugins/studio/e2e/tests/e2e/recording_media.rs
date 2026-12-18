@@ -509,17 +509,20 @@ async fn a_replay_token_plays_a_short_recent_clip_of_one_teams_webcam_and_nothin
         "{body}"
     );
 
-    // A replay readied in preview: the overlay key gets a token for that
-    // team's webcam; the desk's key gets none.
+    // A replay in preview (readied as the console readies an offered one,
+    // which `replay` tests): the overlay key gets a token for that team's
+    // webcam; the desk's key gets none.
     let replay = json!({ "scene": "replay", "params": { "team": user } });
-    let res = app
-        .post_with_token(
-            &studio(contest, "preview"),
-            &json!({ "version": 0, "shot": replay }),
-            &admin,
-        )
-        .await;
-    assert_eq!(res.status, 200, "{}", res.text);
+    crate::suggestions::as_owner(
+        &app,
+        &format!(
+            "INSERT INTO studio_show \
+               (contest_id, version, program, preview, previous, held, changed_at, changed_by) \
+             VALUES ({contest}, 1, '{{\"scene\":\"blank\",\"params\":{{}}}}', '{replay}', \
+                     NULL, false, now(), 'test');"
+        ),
+    )
+    .await;
     let (status, body) = token(desk).await;
     assert_eq!(
         (status, &body["code"]),

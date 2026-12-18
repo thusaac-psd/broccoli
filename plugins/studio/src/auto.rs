@@ -54,7 +54,7 @@ fn on_air_stakes(show: &Show) -> Option<Stakes> {
 
 /// Whether `shot` is on air as `program`: the same scene, with `program`
 /// holding all of `shot`'s params (a team's view added on air still counts).
-fn on_air(shot: &Shot, program: &Shot) -> bool {
+pub fn on_air(shot: &Shot, program: &Shot) -> bool {
     shot.scene == program.scene
         && shot
             .params
@@ -88,6 +88,7 @@ pub fn step(show: &Show, served: &[Suggestion], pages: u32, now_ms: i64) -> Opti
         shot: s.shot.clone(),
         why: s.reason.clone(),
         stakes: s.stakes,
+        verdict_at_ms: s.verdict_at_ms,
         screens: true,
     };
     // R5: a high story, after the standings, a normal or a filler shot has
@@ -187,6 +188,7 @@ mod tests {
             },
             stakes,
             expires_at_seconds: 10_000,
+            verdict_at_ms: None,
         }
     }
 
@@ -454,6 +456,7 @@ mod tests {
             reason: Reason::FreezeSoon { minutes: 5 },
             stakes: Stakes::Normal,
             expires_at_seconds: 10_000,
+            verdict_at_ms: None,
         };
         assert_eq!(run(&on(), std::slice::from_ref(&board), 40 * S).1, None);
         // From a filler shot, it is a way back that tells the story.
@@ -480,10 +483,10 @@ mod tests {
         let show = on();
         // Heard at 10 s: on until 70 s.
         let (same, off) = show::settle(&show, 70 * S, Some(10 * S));
-        assert!(!off);
+        assert!(!off.lapsed);
         assert_eq!(same, show);
         let (settled, off) = show::settle(&show, 70 * S + 1, Some(10 * S));
-        assert!(off);
+        assert!(off.lapsed && !off.replay_ended);
         assert_eq!(settled.auto.driver, None);
         assert_eq!(
             settled.auto.last,
@@ -494,10 +497,10 @@ mod tests {
             })
         );
         // Settled again, it is already off: nothing more to write.
-        assert!(!show::settle(&settled, 90 * S, Some(80 * S)).1);
+        assert!(!show::settle(&settled, 90 * S, Some(80 * S)).1.any());
         assert_eq!(step(&settled, &[high(7)], 4, 90 * S), None);
         // Never heard since it turned on: a minute from turning on.
-        assert!(!show::settle(&show, 60 * S, None).1);
-        assert!(show::settle(&show, 60 * S + 1, None).1);
+        assert!(!show::settle(&show, 60 * S, None).1.any());
+        assert!(show::settle(&show, 60 * S + 1, None).1.lapsed);
     }
 }

@@ -448,6 +448,7 @@ mod tests {
             reason: Reason::FreezeSoon { minutes: 5 },
             stakes: Stakes::Normal,
             expires_at_seconds: 600,
+            verdict_at_ms: None,
         }
     }
 

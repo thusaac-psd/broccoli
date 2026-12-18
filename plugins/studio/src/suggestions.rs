@@ -43,6 +43,8 @@ const COUNT_MAX: u32 = 100_000;
 /// A contest lasts at most this long, in seconds: an expiry or a minute
 /// count past it is not a contest's.
 const CONTEST_MAX_SECONDS: i64 = 7 * 24 * 3600;
+/// The latest epoch millisecond a verdict's time may name: the year 3000.
+const VERDICT_AT_MAX_MS: i64 = 32_503_680_000_000;
 
 /// One suggestion as the engine writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +57,11 @@ pub struct Suggestion {
     pub stakes: Stakes,
     /// Contest seconds after which the story is no news.
     pub expires_at_seconds: i64,
+    /// When the verdict that made the story was given, epoch milliseconds
+    /// on the server's clock, as the run feed told the engine. A replay is
+    /// cut around it; an engine older than replays sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict_at_ms: Option<i64>,
 }
 
 impl Suggestion {
@@ -249,6 +256,12 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
         check_reason(&suggestion.reason, roster)?;
         if !(0..=CONTEST_MAX_SECONDS).contains(&suggestion.expires_at_seconds) {
             return bad("An expiry is out of range");
+        }
+        if suggestion
+            .verdict_at_ms
+            .is_some_and(|at| !(0..=VERDICT_AT_MAX_MS).contains(&at))
+        {
+            return bad("A verdict's time is out of range");
         }
     }
     Ok(())
@@ -476,6 +489,16 @@ pub fn refusal_line(contest_id: i32, reason: &str, held: i64) -> String {
         String::new()
     };
     format!("Refused the director's suggestions for contest {contest_id}: {reason}{since}")
+}
+
+/// Notes that a post found contest `contest_id`'s results held: a verdict
+/// given before now is never replayed.
+pub fn note_held(host: &Host, contest_id: i32) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "UPDATE studio_suggestion SET results_held_at = now() WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(())
 }
 
 pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkError> {
@@ -840,6 +863,16 @@ mod tests {
         let mut late = first_solve("a", 7);
         late["expires_at_seconds"] = json!(CONTEST_MAX_SECONDS + 1);
         assert!(refused(json!([late])));
+        // A verdict's time before the epoch or past the year 3000; one in
+        // range is taken.
+        for at in [-1, VERDICT_AT_MAX_MS + 1] {
+            let mut odd = first_solve("a", 7);
+            odd["verdict_at_ms"] = json!(at);
+            assert!(refused(json!([odd])), "{at}");
+        }
+        let mut timed = first_solve("a", 7);
+        timed["verdict_at_ms"] = json!(1_800_000_000_000_i64);
+        assert!(!refused(json!([timed])));
     }
 
     fn relay(heard: Option<f64>, cam: FeedState, screen: FeedState) -> RelayStatus {

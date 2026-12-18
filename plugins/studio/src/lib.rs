@@ -91,6 +91,7 @@ mod entry {
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
     http_entry!(api_playback => handlers::handle_playback);
     http_entry!(api_replay_token => handlers::handle_replay_token);
+    http_entry!(api_replay_end => handlers::handle_replay_end);
     http_entry!(api_slates => handlers::handle_slates);
     http_entry!(api_venue => handlers::handle_venue);
     http_entry!(api_save_venue => handlers::handle_save_venue);

@@ -35,6 +35,8 @@ struct Row {
     auto: Option<Auto>,
     on_air_at_ms: Option<i64>,
     manual_at_ms: Option<i64>,
+    aired: Option<show::Aired>,
+    replay: Option<show::Replaying>,
     changed_at_ms: i64,
     changed_by: String,
     heard_at_ms: Option<i64>,
@@ -54,6 +56,8 @@ impl From<Row> for Stored {
                 auto: row.auto.unwrap_or_default(),
                 on_air_at_ms: row.on_air_at_ms,
                 manual_at_ms: row.manual_at_ms,
+                aired: row.aired,
+                replay: row.replay,
             },
             changed_at_ms: Some(row.changed_at_ms),
             changed_by: Some(row.changed_by),
@@ -64,15 +68,16 @@ impl From<Row> for Stored {
 }
 
 const COLUMNS: &str = "version, program, preview, previous, held, pinned_run, auto, \
-     on_air_at_ms, manual_at_ms, \
+     on_air_at_ms, manual_at_ms, aired, replay, \
      (extract(epoch FROM changed_at) * 1000)::bigint AS changed_at_ms, changed_by, \
      (SELECT (extract(epoch FROM g.received_at) * 1000)::bigint FROM studio_suggestion g \
        WHERE g.contest_id = studio_show.contest_id) AS heard_at_ms, \
      (extract(epoch FROM clock_timestamp()) * 1000)::bigint AS now_ms";
 
-/// `contest_id`'s show as it stands now, and whether reading it found Auto
-/// unheard past [`show::UNHEARD_MS`]: the read then turns Auto off for good
-/// (`stop_lapsed`) and tells the pages, so every console hears it at once.
+/// `contest_id`'s show as it stands now, and whether reading it found the
+/// clock had moved it ([`show::settle`]): a replay past its length, or Auto
+/// unheard past [`show::UNHEARD_MS`]. The reader then writes that for good
+/// (`settle_now`) and tells the pages, so every console hears it at once.
 /// The blank show while nothing was ever moved.
 pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
@@ -91,9 +96,9 @@ pub fn read(host: &Host, contest_id: i32) -> Result<(Stored, bool), SdkError> {
     };
     let now_ms = row.now_ms;
     let mut stored = Stored::from(row);
-    let (show, lapsed) = show::settle(&stored.show, now_ms, stored.heard_at_ms);
+    let (show, settled) = show::settle(&stored.show, now_ms, stored.heard_at_ms);
     stored.show = show;
-    Ok((stored, lapsed))
+    Ok((stored, settled.any()))
 }
 
 /// Who makes a move.
@@ -131,20 +136,10 @@ pub fn make_move<R>(
     };
     let now_ms = row.now_ms;
     let heard_at_ms = row.heard_at_ms;
-    let (current, lapsed) = show::settle(&Stored::from(row).show, now_ms, heard_at_ms);
-    if lapsed {
-        // The suggestions stopped before this move: the log says so before
-        // the move, which writes Auto off with it.
-        insert_log(
-            &txn,
-            contest_id,
-            &current,
-            "auto-lapsed",
-            None,
-            current.auto.last.as_ref(),
-            (None, ""),
-        )?;
-    }
+    let (current, settled) = show::settle(&Stored::from(row).show, now_ms, heard_at_ms);
+    // The clock moved the show before this move: the log says so before the
+    // move, which writes it with it.
+    log_settled(&txn, contest_id, &current, settled)?;
     let next = match decide(&current, now_ms) {
         Ok(next) => next,
         Err(refused) => {
@@ -154,26 +149,7 @@ pub fn make_move<R>(
     };
     let json = |shot: &Shot| serde_json::to_value(shot).unwrap_or(Value::Null);
     // A read answers SELECTs only: write, then read the row back.
-    txn.execute_with_args(
-        "UPDATE studio_show SET version = $2, program = $3::jsonb, preview = $4::jsonb, \
-           previous = $5::jsonb, held = $6, changed_at = now(), changed_by = $7, \
-           pinned_run = $8::bigint, auto = $9::jsonb, on_air_at_ms = $10::bigint, \
-           manual_at_ms = $11::bigint \
-         WHERE contest_id = $1",
-        &[
-            Value::from(contest_id),
-            Value::from(next.version),
-            json(&next.program),
-            json(&next.preview),
-            next.previous.as_ref().map_or(Value::Null, json),
-            Value::from(next.held),
-            Value::from(by.name),
-            next.pinned_run.map_or(Value::Null, Value::from),
-            serde_json::to_value(&next.auto).unwrap_or(Value::Null),
-            next.on_air_at_ms.map_or(Value::Null, Value::from),
-            next.manual_at_ms.map_or(Value::Null, Value::from),
-        ],
-    )?;
+    write_show(&txn, contest_id, &next, by.name)?;
     let updated: Option<Row> = txn.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1"),
         &[Value::from(contest_id)],
@@ -186,7 +162,8 @@ pub fn make_move<R>(
         | Move::AutoReturn
         | Move::AutoPage(_)
         | Move::UpdateSlate { .. }
-        | Move::ChatOff => Some(json(&next.program)),
+        | Move::ChatOff
+        | Move::ReplayEnd { .. } => Some(json(&next.program)),
         Move::Hold(_) | Move::Pin(_) | Move::AutoOn | Move::AutoOff | Move::AutoPause(_) => None,
     };
     // Auto's cuts and returns say why; a move that turned it off says that.
@@ -221,11 +198,11 @@ pub fn make_move<R>(
     })))
 }
 
-/// Turns Auto off on `contest_id`'s show, with the row locked, if no
-/// suggestions came for [`show::UNHEARD_MS`]: answers whether this call
-/// turned it off. Of the reads and posts that find it so, the first writes
-/// the off and its log row; the rest find Auto already off.
-pub fn stop_lapsed(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
+/// Writes what the clock did to `contest_id`'s show ([`show::settle`]),
+/// with the row locked: answers whether this call wrote anything. Of the
+/// reads and posts that find the show so, the first writes it and its log
+/// rows; the rest find it already settled.
+pub fn settle_now(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
     let txn = host.db.begin()?;
     let row: Option<Row> = txn.query_one_with_args(
         &format!("SELECT {COLUMNS} FROM studio_show WHERE contest_id = $1 FOR UPDATE"),
@@ -235,32 +212,87 @@ pub fn stop_lapsed(host: &Host, contest_id: i32) -> Result<bool, SdkError> {
         txn.rollback()?;
         return Ok(false);
     };
-    let (now_ms, heard_at_ms) = (row.now_ms, row.heard_at_ms);
-    let (mut current, lapsed) = show::settle(&Stored::from(row).show, now_ms, heard_at_ms);
-    if !lapsed {
+    let (now_ms, heard_at_ms, by) = (row.now_ms, row.heard_at_ms, row.changed_by.clone());
+    let (mut current, settled) = show::settle(&Stored::from(row).show, now_ms, heard_at_ms);
+    if !settled.any() {
         txn.rollback()?;
         return Ok(false);
     }
     current.version += 1;
-    insert_log(
-        &txn,
-        contest_id,
-        &current,
-        "auto-lapsed",
-        None,
-        current.auto.last.as_ref(),
-        (None, ""),
-    )?;
-    txn.execute_with_args(
-        "UPDATE studio_show SET auto = $2::jsonb, version = $3 WHERE contest_id = $1",
-        &[
-            Value::from(contest_id),
-            serde_json::to_value(&current.auto).unwrap_or(Value::Null),
-            Value::from(current.version),
-        ],
-    )?;
+    log_settled(&txn, contest_id, &current, settled)?;
+    write_show(&txn, contest_id, &current, &by)?;
     txn.commit()?;
     Ok(true)
+}
+
+/// Logs what the clock did to the show, as the server's own moves.
+fn log_settled(
+    txn: &broccoli_server_sdk::Transaction,
+    contest_id: i32,
+    show: &Show,
+    settled: show::Settled,
+) -> Result<(), SdkError> {
+    if settled.replay_ended {
+        let shot = serde_json::to_value(&show.program).unwrap_or(Value::Null);
+        insert_log(
+            txn,
+            contest_id,
+            show,
+            "replay-end",
+            Some(shot),
+            None,
+            (None, ""),
+        )?;
+    }
+    if settled.lapsed {
+        insert_log(
+            txn,
+            contest_id,
+            show,
+            "auto-lapsed",
+            None,
+            show.auto.last.as_ref(),
+            (None, ""),
+        )?;
+    }
+    Ok(())
+}
+
+/// `value` as a JSONB parameter: none as SQL NULL.
+fn jsonb<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// Writes `show` over `contest_id`'s row, changed by `by`.
+fn write_show(
+    txn: &broccoli_server_sdk::Transaction,
+    contest_id: i32,
+    show: &Show,
+    by: &str,
+) -> Result<(), SdkError> {
+    txn.execute_with_args(
+        "UPDATE studio_show SET version = $2, program = $3::jsonb, preview = $4::jsonb, \
+           previous = $5::jsonb, held = $6, changed_at = now(), changed_by = $7, \
+           pinned_run = $8::bigint, auto = $9::jsonb, on_air_at_ms = $10::bigint, \
+           manual_at_ms = $11::bigint, aired = $12::jsonb, replay = $13::jsonb \
+         WHERE contest_id = $1",
+        &[
+            Value::from(contest_id),
+            Value::from(show.version),
+            jsonb(&show.program),
+            jsonb(&show.preview),
+            jsonb(&show.previous),
+            Value::from(show.held),
+            Value::from(by),
+            show.pinned_run.map_or(Value::Null, Value::from),
+            jsonb(&show.auto),
+            show.on_air_at_ms.map_or(Value::Null, Value::from),
+            show.manual_at_ms.map_or(Value::Null, Value::from),
+            jsonb(&show.aired),
+            jsonb(&show.replay),
+        ],
+    )?;
+    Ok(())
 }
 
 /// Logs `action` on `show`, as it stands after the move.

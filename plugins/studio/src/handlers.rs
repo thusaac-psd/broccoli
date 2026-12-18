@@ -92,6 +92,83 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
     Ok(value)
 }
 
+/// What a replay of `team` needs that the show does not hold: when the
+/// results were last held, whether the relay records webcams now and said
+/// so lately, and since when the team's webcam has been up.
+fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayNeeds, ApiError> {
+    #[derive(Deserialize)]
+    struct Row {
+        results_held_at_ms: Option<i64>,
+        cam_up_since_ms: Option<i64>,
+    }
+    let row: Option<Row> = host.db.query_one_with_args(
+        "SELECT (SELECT (extract(epoch FROM s.results_held_at) * 1000)::bigint \
+                 FROM studio_suggestion s WHERE s.contest_id = $1) AS results_held_at_ms, \
+                (SELECT (e.v->>'up_since_ms')::bigint \
+                 FROM studio_feed f, jsonb_array_elements(COALESCE(f.relay_feeds, '[]'::jsonb)) e(v) \
+                 WHERE f.contest_id = $1 AND e.v->>'path' = $2 \
+                   AND (e.v->>'ready')::boolean LIMIT 1) AS cam_up_since_ms",
+        &[
+            serde_json::Value::from(contest_id),
+            serde_json::Value::from(format!("c{contest_id}/u{team}/cam")),
+        ],
+    )?;
+    let recording = recording::read(host, contest_id)?;
+    let heard = recording
+        .relay_heard_secs_ago
+        .is_some_and(|secs| secs <= suggestions::RELAY_FRESH_SECS);
+    Ok(show::ReplayNeeds {
+        results_held_at_ms: row.as_ref().and_then(|row| row.results_held_at_ms),
+        webcams_recorded: recording.recording_webcams && heard,
+        cam_up_since_ms: row.and_then(|row| row.cam_up_since_ms),
+    })
+}
+
+/// The replay contest `contest_id`'s show offers now, if any.
+fn replay_offer(
+    host: &Host,
+    contest_id: i32,
+    stored: &Stored,
+) -> Result<Option<show::Offer>, ApiError> {
+    let Some(aired) = &stored.show.aired else {
+        return Ok(None);
+    };
+    // Past its offer, nothing more is read.
+    if stored.now_ms - aired.verdict_at_ms > show::REPLAY_OFFER_MS {
+        return Ok(None);
+    }
+    let needs = replay_needs(host, contest_id, aired.team)?;
+    Ok(show::replay_offer(&stored.show, stored.now_ms, &needs))
+}
+
+/// The show as `staff` or a key reads it, with the replay it offers for
+/// staff.
+fn show_reply(
+    host: &Host,
+    contest_id: i32,
+    stored: Stored,
+    staff: bool,
+) -> Result<serde_json::Value, ApiError> {
+    let offer = if staff {
+        replay_offer(host, contest_id, &stored)?
+    } else {
+        None
+    };
+    let mut value = show_body(stored, staff)?;
+    if staff && let Some(object) = value.as_object_mut() {
+        object.insert(
+            "replay_offer".into(),
+            serde_json::to_value(offer).map_err(|e| ApiError::internal(e.to_string()))?,
+        );
+    }
+    Ok(value)
+}
+
+/// No replay can be played: the refusal.
+fn no_replay(message: &str) -> ApiError {
+    PluginHttpResponse::refuse(409, Refusal::NoReplay, message).into()
+}
+
 /// The show, for a broadcast key or the contest's staff only. Preview and
 /// a shot's params are typed by a director who sees the live results (a
 /// medal card readied during the freeze), so no contestant or spectator reads
@@ -99,13 +176,14 @@ fn show_body(stored: Stored, staff: bool) -> Result<serde_json::Value, ApiError>
 pub fn handle_show(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
     let (mut stored, lapsed) = store::read(host, info.id)?;
-    // This read found Auto's suggestions gone for a minute: turn it off for
-    // good and tell every page, so each console says so without asking again.
-    if lapsed && store::stop_lapsed(host, info.id)? {
+    // This read found the clock moved the show (a replay past its length,
+    // or Auto's suggestions gone for a minute): write it for good and tell
+    // every page, so each console says so without asking again.
+    if lapsed && store::settle_now(host, info.id)? {
         stored = store::read(host, info.id)?.0;
         announce(host, info.id, ON_AIR_TOPIC);
     }
-    ok(show_body(stored, staff)?)
+    ok(show_reply(host, info.id, stored, staff)?)
 }
 
 /// Tells the contest's pages `topic` changed. The change stands whether or
@@ -269,6 +347,17 @@ fn moved(
     expected: i64,
     mv: Move,
 ) -> Result<PluginHttpResponse, ApiError> {
+    moved_then(host, req, expected, mv, |_, _| {})
+}
+
+/// [`moved`], with `then` making its part of the move on the show after it.
+fn moved_then(
+    host: &Host,
+    req: &PluginHttpRequest,
+    expected: i64,
+    mv: Move,
+    then: impl FnOnce(&mut show::Show, i64),
+) -> Result<PluginHttpResponse, ApiError> {
     let contest_id = contest_id(req)?;
     let mv_kind = if matches!(mv, Move::Preview(_)) {
         MoveKind::Preview
@@ -281,7 +370,9 @@ fn moved(
         name,
     };
     let decided = store::make_move(host, contest_id, &mv.clone(), by, |current, now_ms| {
-        show::apply(current, expected, mv, now_ms, name)
+        let mut next = show::apply(current, expected, mv, now_ms, name)?;
+        then(&mut next, now_ms);
+        Ok(next)
     })?;
     let stored = decided.map_err(|(code, message)| {
         let status = if matches!(
@@ -319,7 +410,7 @@ fn moved(
             .log
             .info(&format!("Could not announce the show's move: {error}"));
     }
-    ok(show_body(stored, true)?)
+    ok(show_reply(host, contest_id, stored, true)?)
 }
 
 /// Readies a shot. A slate is readied at its latest version, which the
@@ -352,12 +443,42 @@ pub fn handle_preview(
             .params
             .insert("version".into(), stored.version.into());
     }
+    if body.shot.scene == show::REPLAY {
+        let contest_id = contest_id(req)?;
+        let (stored, _) = store::read(host, contest_id)?;
+        replay_offer(host, contest_id, &stored)?
+            .filter(|offer| show::replays(&body.shot, offer))
+            .ok_or_else(|| no_replay("That replay is not offered now"))?;
+        // Readied as the server writes it, with nothing else in it.
+        body.shot = stored.show.aired.map_or(body.shot, |aired| aired.replay());
+    }
     moved(host, req, body.version, Move::Preview(body.shot))
 }
 
+/// Takes preview to air. A replay is taken only while it is offered; a
+/// shot taken from the director's suggestions for a high story made by a
+/// verdict is noted, so the console offers to replay it.
 pub fn handle_take(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let body: Versioned = parse_body(req)?;
-    moved(host, req, body.version, Move::Take)
+    let contest_id = contest_id(req)?;
+    let (stored, _) = store::read(host, contest_id)?;
+    let preview = &stored.show.preview;
+    if preview.scene == show::REPLAY {
+        replay_offer(host, contest_id, &stored)?
+            .filter(|offer| show::replays(preview, offer))
+            .ok_or_else(|| no_replay("That replay can no longer be played"))?;
+        return moved(host, req, body.version, Move::Take);
+    }
+    let served = suggestions::read(host, contest_id, |_, _| true)?;
+    let story = served
+        .list
+        .iter()
+        .filter(|each| each.stakes == broccoli_studio_engine::Stakes::High)
+        .find(|each| auto::on_air(&each.shot, preview))
+        .and_then(|each| Some((each.reason.clone(), each.verdict_at_ms?)));
+    moved_then(host, req, body.version, Move::Take, |next, now_ms| {
+        show::note_aired(next, story, now_ms)
+    })
 }
 
 pub fn handle_undo(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
@@ -982,10 +1103,6 @@ pub fn handle_playback(
     }))
 }
 
-/// The scene that replays a team's webcam around a verdict, named by the
-/// team (`team`).
-pub const REPLAY_SCENE: &str = "replay";
-
 /// A replay token for the team of the replay on air, or else in preview,
 /// for an overlay key or the contest's staff, and where to play it from.
 /// Logged among who opened which team's recordings.
@@ -994,9 +1111,6 @@ pub fn handle_replay_token(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let (info, staff) = broadcast_reader(req)?;
-    let no_replay = |text: &str| -> ApiError {
-        PluginHttpResponse::refuse(409, Refusal::NoReplay, text).into()
-    };
     if !staff && info.broadcast != Some(BroadcastScope::Overlay) {
         return Err(no_replay("Only an overlay key plays a replay"));
     }
@@ -1004,7 +1118,7 @@ pub fn handle_replay_token(
     let show = &stored.show;
     let team = [&show.program, &show.preview]
         .into_iter()
-        .find(|shot| shot.scene == REPLAY_SCENE)
+        .find(|shot| shot.scene == show::REPLAY)
         .and_then(|shot| shot.params.get("team"))
         .and_then(serde_json::Value::as_i64)
         .and_then(|team| i32::try_from(team).ok())
@@ -1028,6 +1142,46 @@ pub fn handle_replay_token(
         "base": base,
         "path": format!("c{}/u{team}/cam", info.id),
     }))
+}
+
+#[derive(Deserialize)]
+struct ReplayEndRequest {
+    /// When the replay went on air: its name in the show (`replay.at_ms`).
+    at_ms: i64,
+    /// The overlay could not play it.
+    #[serde(default)]
+    unavailable: bool,
+}
+
+/// An overlay reports the replay it played has ended, or that it could not
+/// play it: what the replay replaced goes back on air. Of the overlays that
+/// report one replay (the main OBS and its backup), the first ends it and
+/// the rest are told it already ended.
+pub fn handle_replay_end(
+    host: &Host,
+    req: &PluginHttpRequest,
+) -> Result<PluginHttpResponse, ApiError> {
+    let info = req.contest().map_err(ApiError::internal)?;
+    if info.broadcast != Some(BroadcastScope::Overlay) {
+        return Err(no_replay("Only an overlay key ends a replay"));
+    }
+    let body: ReplayEndRequest = parse_body(req)?;
+    let mv = Move::ReplayEnd {
+        at_ms: body.at_ms,
+        unavailable: body.unavailable,
+    };
+    let by = Mover {
+        user_id: None,
+        name: "overlay",
+    };
+    let made = store::make_move(host, info.id, &mv.clone(), by, |current, now_ms| {
+        show::apply(current, current.version, mv, now_ms, "overlay")
+    })?;
+    let ended = made.is_ok();
+    if ended {
+        announce(host, info.id, ON_AIR_TOPIC);
+    }
+    ok(serde_json::json!({ "ended": ended }))
 }
 
 fn no_such_slate() -> ApiError {
@@ -1781,10 +1935,14 @@ pub fn handle_post_suggestions(
     suggestions::check(&post, &roster).map_err(invalid)?;
     // A post after Auto went a minute unheard finds it off, and leaves it
     // off: the off is settled before this post counts as heard.
-    if store::stop_lapsed(host, info.id)? {
+    if store::settle_now(host, info.id)? {
         announce(host, info.id, ON_AIR_TOPIC);
     }
     let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
+    let results_open = info.results_held.is_some_and(|held| held.is_open());
+    if !results_open {
+        suggestions::note_held(host, info.id)?;
+    }
     if changed
         && let Err(error) = host
             .live

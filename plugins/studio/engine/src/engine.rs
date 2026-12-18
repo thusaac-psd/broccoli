@@ -67,6 +67,11 @@ pub struct Suggestion {
     pub stakes: Stakes,
     /// Contest seconds after which the story is no news.
     pub expires_at_seconds: i64,
+    /// When the verdict that made the story was given, epoch milliseconds
+    /// on the server's clock, as the run feed says: what a replay of the
+    /// team's reaction is cut around. None for a story no verdict made.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict_at_ms: Option<i64>,
 }
 
 /// How long the engine remembers a run: the longest any story drawn from
@@ -146,7 +151,11 @@ impl Engine {
             .collect();
         found.extend(stories::best(working));
         self.read = true;
-        rank(found)
+        let mut list = rank(found);
+        for suggestion in &mut list {
+            suggestion.verdict_at_ms = stories::verdict_at_ms(&suggestion.reason, &runs);
+        }
+        list
     }
 
     /// The runs of the last `KEEP_SECONDS`: those just read, which replace
@@ -356,6 +365,7 @@ fn rank(found: Vec<Story>) -> Vec<Suggestion> {
             reason: story.reason,
             stakes: story.stakes,
             expires_at_seconds: story.until_seconds,
+            verdict_at_ms: None,
         });
         if list.len() == MAX_SUGGESTIONS {
             break;
@@ -918,6 +928,7 @@ mod tests {
                 "reason": { "key": "first-solve", "team": 100, "problem": "A" },
                 "stakes": "high",
                 "expires_at_seconds": 1200,
+                "verdict_at_ms": 600_500,
             })
         );
     }

@@ -475,6 +475,18 @@ contest = "{contest_id}"
 handler = "api_replay_token"
 access = "spectator"
 
+# An overlay reports that the replay it played ended, or that it could not
+# play it: what the replay replaced goes back on air. The first of the
+# overlays reporting one replay ends it; the rest are no-ops.
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/replay/end"
+contest = "{contest_id}"
+handler = "api_replay_end"
+access = "broadcast"
+scopes = ["overlay"]
+limits = { max_body_bytes = 256, per_second = 10 }
+
 # What contestants are told: whether machines capture and what is
 # recorded. Anyone signed in who sees the contest asks; it answers people
 # registered in it, and null to everyone else, staff included.
