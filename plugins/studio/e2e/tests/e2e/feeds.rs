@@ -12,6 +12,7 @@ use crate::common::E2eTestApp;
 fn read(mut saved: Value) -> Value {
     saved["results"] = json!("held");
     saved["hold"] = json!("until_end");
+    saved["started"] = json!(true);
     saved["ended"] = json!(false);
     saved
 }

@@ -81,6 +81,16 @@ const source = (health: string, release = 'studio@0.1.0') => ({
   last_seen_at: '2026-06-01T10:00:00Z',
 });
 
+const SUGGESTIONS = '/p/studio/api/plugins/studio/contests/1/suggestions';
+// The director posting: an empty list, heard a moment ago.
+const DIRECTOR_LIVE = {
+  version: 1,
+  stale: false,
+  heard_ms_ago: 400,
+  engine: 'director@0.1.0',
+  list: [],
+};
+
 async function open(
   page: Page,
   {
@@ -118,6 +128,7 @@ async function open(
       ['GET', /^\/contests\/1\/broadcast\/sources$/, () => ({ sources })],
       ['GET', at(SHOW), () => show(onAir)],
       ['GET', at(`${FEED}/board`), () => board(true)],
+      ['GET', at(SUGGESTIONS), () => DIRECTOR_LIVE],
     ],
   });
   await before?.(page);
@@ -157,7 +168,8 @@ test.describe('broadcast setup', () => {
       'data-state',
       'ok',
     );
-    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(8);
+    await expect(check(page, 'director')).toHaveAttribute('data-state', 'ok');
+    await expect(page.locator('[data-check][data-state="ok"]')).toHaveCount(9);
   });
 
   test('warns of an overlay on an older release and flags a silent one', async ({
@@ -187,6 +199,7 @@ test.describe('broadcast setup', () => {
             screens_while_held: false,
             results: 'open',
             hold: 'until_end',
+            started: true,
             ended: false,
           }),
         ],
@@ -855,6 +868,61 @@ test.describe('broadcast setup', () => {
     await expect(page.getByTestId('preflight-verdict')).toHaveAttribute(
       'data-state',
       'fail',
+    );
+  });
+
+  test('reads the run feed hidden before the start as fine, and a 403 after it as a failure', async ({
+    page,
+  }) => {
+    const feeds = (started: boolean) => ({
+      relay_url: null,
+      tokens_enforced: false,
+      screens_while_held: false,
+      results: 'open',
+      hold: 'never',
+      started,
+      ended: false,
+    });
+    const hidden = (p: Page) =>
+      p.route(/\/contests\/1\/runs(\?.*)?$/, (route) =>
+        route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } }),
+      );
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [['GET', at(FEEDS), () => feeds(false)]],
+      before: hidden,
+    });
+    await expect(check(page, 'runFeed')).toHaveAttribute('data-state', 'ok');
+    await expect(check(page, 'runFeed')).toContainText(
+      'Hidden until the contest starts, as it should be.',
+    );
+
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [['GET', at(FEEDS), () => feeds(true)]],
+      before: hidden,
+    });
+    await expect(check(page, 'runFeed')).toHaveAttribute('data-state', 'fail');
+    await expect(check(page, 'runFeed')).toContainText('status 403');
+  });
+
+  test('says when the director has never posted', async ({ page }) => {
+    await open(page, {
+      keys: [key(2, 'OBS main')],
+      sources: [source('live')],
+      routes: [
+        [
+          'GET',
+          at(SUGGESTIONS),
+          () => ({ ...DIRECTOR_LIVE, version: 0, heard_ms_ago: null }),
+        ],
+      ],
+    });
+    await expect(check(page, 'director')).toHaveAttribute('data-state', 'warn');
+    await expect(check(page, 'director')).toContainText(
+      'The director is not posting.',
     );
   });
 

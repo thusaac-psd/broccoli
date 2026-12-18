@@ -66,16 +66,17 @@ to 2,000. Clear both fields to remove a problem's notes.
 **Preflight** checks what must hold before you go live and says how to fix
 whatever does not.
 
-| Check                          | What it wants                                                    |
-| ------------------------------ | ---------------------------------------------------------------- |
-| A broadcast key for OBS        | At least one live key made for OBS.                              |
-| Overlays connected             | At least one overlay open in OBS.                                |
-| Overlays live and on Program   | Every overlay reporting, up to date and showing what is on air.  |
-| Overlays on this release       | No overlay left on an older release. Refresh its browser source. |
-| Board feed for broadcast       | The contest's format serves a board the overlays can read.       |
-| Teams on the board             | The board is public and lists teams.                             |
-| Run feed for broadcast         | The contest's format serves the runs behind first solves.        |
-| Something on air               | Program is not blank.                                            |
+| Check                           | What it wants                                                                                                                                       |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A broadcast key for OBS         | At least one live key made for OBS.                                                                                                                 |
+| Overlays connected              | At least one overlay open in OBS.                                                                                                                   |
+| Overlays live and on Program    | Every overlay reporting, up to date and showing what is on air.                                                                                     |
+| Overlays on this release        | No overlay left on an older release. Refresh its browser source.                                                                                    |
+| Board feed for broadcast        | The contest's format serves a board the overlays can read.                                                                                          |
+| Teams on the board              | The board is public and lists teams.                                                                                                                |
+| Run feed for broadcast          | The contest's format serves the runs behind first solves. Before the start the feed is hidden, and the line says so as fine.                        |
+| Director (Auto and suggestions) | The director is posting. It posts from before the start, so this checks its key and machine in the pre-show; only Auto and the suggestions need it. |
+| Something on air                | Program is not blank.                                                                                                                               |
 
 The broadcast shows no standings while contestants see only their own row.
 For an ICPC contest, turn on **Public Live Scoreboard** in the contest's

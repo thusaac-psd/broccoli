@@ -49,6 +49,11 @@ struct Contest {
 /// An ICPC contest half an hour into five, with public standings and no
 /// freeze, and two teams.
 async fn contest(app: &E2eTestApp) -> Contest {
+    contest_from(app, Utc::now() - chrono::Duration::minutes(30)).await
+}
+
+/// The same contest, of five hours from `start`.
+async fn contest_from(app: &E2eTestApp, start: chrono::DateTime<Utc>) -> Contest {
     let admin = app
         .create_user_with_role("dir_admin", "pass1234", "admin")
         .await;
@@ -75,7 +80,6 @@ async fn contest(app: &E2eTestApp) -> Contest {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     app.set_enablement(&config, Some(true), &admin).await;
-    let start = Utc::now() - chrono::Duration::minutes(30);
     let res = app
         .patch_with_token(
             &format!("/api/v1/contests/{id}"),
@@ -201,6 +205,69 @@ async fn the_director_posts_what_the_board_and_runs_say_until_its_key_is_revoked
     let e = ended.expect_err("a revoked key is an error");
     assert!(e.downcast_ref::<Refused>().is_some(), "{e:#}");
     stop.cancel();
+}
+
+/// Before the start the run feed is hidden from a key, yet the director
+/// posts: an empty list as each heartbeat, so a director who turns Auto on
+/// in the pre-show sees it live, and it does not lapse for want of a post.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_director_posts_before_the_contest_starts() {
+    let app = E2eTestApp::start(plugin_e2e_support::stack_with(&["studio"])).await;
+    let c = contest_from(&app, Utc::now() + chrono::Duration::minutes(10)).await;
+    let (_, key) = c.director_key(&app).await;
+    let runs = app
+        .client
+        .get(format!(
+            "{}/api/v1/p/icpc/api/plugins/icpc/contests/{}/runs",
+            app.base_url, c.id
+        ))
+        .header("X-Broadcast-Key", &key)
+        .send()
+        .await
+        .unwrap();
+    let runs = crate::common::TestResponse::from_response(runs).await;
+    assert_eq!(runs.status, 403, "hidden before the start: {}", runs.text);
+    // The setup page reads that the contest has not started, so it shows
+    // the hidden run feed as expected, not as a failure.
+    let feeds = app
+        .get_with_token(
+            &format!(
+                "/api/v1/p/studio/api/plugins/studio/contests/{}/feeds",
+                c.id
+            ),
+            &c.admin,
+        )
+        .await;
+    assert_eq!(feeds.status, 200, "{}", feeds.text);
+    assert_eq!(feeds.body["started"], false, "{}", feeds.text);
+
+    let stop = CancellationToken::new();
+    let running = tokio::spawn(director::run(
+        DirectorOptions {
+            server: app.base_url.clone(),
+            contest_id: c.id,
+            key,
+            source: "director-prestart".into(),
+        },
+        stop.clone(),
+    ));
+    until("the director posts before the start", || async {
+        served(&app, &c.admin, c.id).await.1["stale"] == false
+    })
+    .await;
+    let (ids, body) = served(&app, &c.admin, c.id).await;
+    assert!(ids.is_empty(), "{body}");
+    // And it goes on posting, heartbeat by heartbeat: the list is still
+    // fresh after six heartbeats, twice the three a list stays fresh for
+    // without a post.
+    let first = std::time::Instant::now();
+    let fresh = director::HEARTBEAT * 6;
+    until("the director keeps posting", || async {
+        served(&app, &c.admin, c.id).await.1["stale"] == false && first.elapsed() > fresh
+    })
+    .await;
+    stop.cancel();
+    running.await.unwrap().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

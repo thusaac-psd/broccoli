@@ -45,6 +45,7 @@ import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
   CHECK_SOURCE,
@@ -772,6 +773,7 @@ function Preflight({
   });
   const capture = useQueryState(captureQuery);
   const board = feed.board.data;
+  const director = useSuggestions(contestId);
   const checks = preflight({
     overlayKeys: overlayKeys ?? 0,
     sources:
@@ -784,7 +786,9 @@ function Preflight({
       board ? { teams: board.rows.length, full: board.full } : null,
     ),
     runs: read(feed.runs, () => feed.runs.data),
+    started: feedsState.status === 'data' ? feedsState.data.started : null,
     show: read(feed.show, () => show),
+    director,
     relay:
       feedsQuery.data && relayStatus
         ? {
@@ -875,6 +879,13 @@ function Preflight({
                     `studio.setup.preflight.${check.id}.fix${
                       check.reason ? `.${check.reason}` : ''
                     }`,
+                    check.values,
+                  )}
+                </div>
+              ) : check.state === 'ok' && check.reason ? (
+                <div className="text-xs text-muted-foreground">
+                  {t(
+                    `studio.setup.preflight.${check.id}.note.${check.reason}`,
                     check.values,
                   )}
                 </div>

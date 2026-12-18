@@ -228,6 +228,20 @@ impl Source {
             bail!(NotStaff);
         }
         let at_ms = at.context("the server sent no Date header to time the reading by")?;
+        // Before the start, by the server's own clock, there are no runs and
+        // a key's run feed is hidden: the reading has none, so a reader
+        // keeps going (the director posts its empty list) instead of
+        // failing until the start.
+        if contest.contest_ms(at_ms) < 0 {
+            self.runs.clear();
+            self.swept_at = None;
+            return Ok(Reading {
+                contest,
+                board,
+                runs: Vec::new(),
+                at_ms,
+            });
+        }
         let sweep = self
             .swept_at
             .is_none_or(|t| now.duration_since(t) >= SWEEP_EVERY)
