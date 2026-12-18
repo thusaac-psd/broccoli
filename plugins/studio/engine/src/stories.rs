@@ -24,8 +24,6 @@ pub const WAITING_FRESH_SECONDS: i64 = 2 * 60;
 /// recently the team must have tried it again.
 pub const MANY_TRIES: u32 = 5;
 pub const TRIES_RECENT_SECONDS: i64 = 10 * 60;
-/// Rejected runs before an accepted one that make the solve a story.
-pub const MISSES_BEFORE_SOLVE: u32 = 4;
 /// Places that count as the top of the board.
 pub const TOP: u32 = 10;
 /// Places a move into which is high stakes.
@@ -51,7 +49,9 @@ pub enum Reason {
         from: u32,
         tied: bool,
     },
-    /// `team` solved `problem` after `misses` rejected runs.
+    /// `team` solved `problem` after `misses` rejected runs: what older
+    /// engines listed before every solve was a story, still read from the
+    /// show's log.
     SolveAfterMisses {
         team: i32,
         problem: String,
@@ -59,8 +59,12 @@ pub enum Reason {
     },
     /// `team` climbed into the top ten, now `place`.
     TopTen { team: i32, place: u32 },
-    /// `team` solved `problem`.
-    Solve { team: i32, problem: String },
+    /// `team` solved `problem` after `misses` rejected runs.
+    Solve {
+        team: i32,
+        problem: String,
+        misses: u32,
+    },
     /// The board holds results back in `minutes`.
     FreezeSoon { minutes: i64 },
     /// In the freeze, `team`, level with `passes` above it, waits for a run
@@ -233,55 +237,12 @@ pub fn first_solves(runs: &RunFeed, now: i64) -> Vec<Story> {
     found
 }
 
-/// Accepted runs that came after `MISSES_BEFORE_SOLVE` or more rejected
-/// ones on the problem, in the last `FRESH_SECONDS`. A first solve is its
-/// own story.
-pub fn solves_after_misses(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
-    let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
-    let mut found = Vec::new();
-    for run in &runs.runs {
-        if run.accepted != Some(true)
-            || run.first_solve
-            || run.disqualified
-            || now - run.contest_seconds > FRESH_SECONDS
-        {
-            continue;
-        }
-        let (Some(row), Some(j)) = (
-            rows.get(&run.user_id),
-            board.problems.iter().position(|p| p.label == run.label),
-        ) else {
-            continue;
-        };
-        let Some(cell) = row.cells.get(j) else {
-            continue;
-        };
-        if cell.status != CellStatus::Solved || cell.rejected < MISSES_BEFORE_SOLVE {
-            continue;
-        }
-        found.push(Story {
-            reason: Reason::SolveAfterMisses {
-                team: run.user_id,
-                problem: run.label.clone(),
-                misses: cell.rejected,
-            },
-            stakes: if top(board, row) {
-                Stakes::High
-            } else {
-                Stakes::Normal
-            },
-            scene: Scene::Team(run.user_id),
-            weight: i64::from(cell.rejected.min(20)) + if top(board, row) { 20 } else { 0 },
-            until_seconds: run.contest_seconds + FRESH_SECONDS,
-        });
-    }
-    best(found)
-}
-
 /// Accepted runs of the last `SOLVE_FRESH_SECONDS`, the newest a team,
-/// the top ten first: normal for a team in the top ten, filler for the
-/// rest. A team's bigger story outranks its solve, so the
-/// engine drops the solve of a team that has one, then keeps the best.
+/// the top ten first: high stakes for a team in the top ten, what viewers
+/// come for, and filler for the rest, after misses or not. Each says how
+/// many rejected runs came before it. A team's first solve, new lead or
+/// overtake outranks its solve, so the engine drops the solve of a team
+/// that has one, then keeps the best.
 pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
     let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
     let mut fresh: Vec<_> = runs
@@ -307,13 +268,20 @@ pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
         if found.iter().any(|s| s.reason.team() == Some(run.user_id)) {
             continue;
         }
+        let misses = board
+            .problems
+            .iter()
+            .position(|p| p.label == run.label)
+            .and_then(|j| row.cells.get(j))
+            .map_or(0, |cell| cell.rejected);
         found.push(Story {
             reason: Reason::Solve {
                 team: run.user_id,
                 problem: run.label.clone(),
+                misses,
             },
             stakes: if top(board, row) {
-                Stakes::Normal
+                Stakes::High
             } else {
                 Stakes::Filler
             },
@@ -649,34 +617,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_solve_after_four_misses_is_a_story_and_a_first_solve_is_not_twice() {
+    fn any_solve_is_news_for_three_minutes_one_a_team_high_in_the_top_ten() {
         let b = board(
             false,
             &[
-                (1, 2, &[("solved", 4, 0), SOLVED, UNTRIED]),
-                (15, 1, &[("solved", 3, 0), UNTRIED, UNTRIED]),
-            ],
-        );
-        let feed = runs(
-            false,
-            &[
-                (1, 100, "A", 500, "judged", true, false),
-                (2, 101, "A", 510, "judged", true, false),
-            ],
-        );
-        let found = solves_after_misses(&b, &feed, 600);
-        assert_eq!(found.len(), 1, "three misses are not enough");
-        assert_eq!(found[0].stakes, Stakes::High, "the team is in the top ten");
-        let first = runs(false, &[(1, 100, "A", 500, "judged", true, true)]);
-        assert!(solves_after_misses(&b, &first, 600).is_empty());
-    }
-
-    #[test]
-    fn any_solve_is_news_for_three_minutes_one_a_team_the_top_ten_first() {
-        let b = board(
-            false,
-            &[
-                (1, 2, &[SOLVED, SOLVED, UNTRIED]),
+                (1, 2, &[SOLVED, ("solved", 4, 0), UNTRIED]),
                 (20, 1, &[SOLVED, UNTRIED, UNTRIED]),
                 (21, 1, &[SOLVED, UNTRIED, UNTRIED]),
             ],
@@ -699,19 +644,21 @@ pub(crate) mod tests {
                 (
                     &Reason::Solve {
                         team: 100,
-                        problem: "B".into()
+                        problem: "B".into(),
+                        misses: 4
                     },
-                    Stakes::Normal
+                    Stakes::High
                 ),
                 (
                     &Reason::Solve {
                         team: 101,
-                        problem: "A".into()
+                        problem: "A".into(),
+                        misses: 0
                     },
                     Stakes::Filler
                 ),
             ],
-            "one a team, its newest; 102's solve is over three minutes old"
+            "one a team, its newest, with its misses; 102's solve is over three minutes old"
         );
         assert_eq!(found[0].until_seconds, 550 + SOLVE_FRESH_SECONDS);
         assert!(

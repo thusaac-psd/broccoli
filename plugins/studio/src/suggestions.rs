@@ -162,7 +162,6 @@ fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
     let problem = |problem: &str| roster.label(problem);
     match reason {
         Reason::FirstSolve { problem: p, .. }
-        | Reason::Solve { problem: p, .. }
         | Reason::Working { problem: p, .. }
         | Reason::Waiting { problem: p, .. } => problem(p),
         Reason::NewLeader { .. } => Ok(()),
@@ -171,6 +170,9 @@ fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
             count(*from, "A place")
         }
         Reason::SolveAfterMisses {
+            problem: p, misses, ..
+        }
+        | Reason::Solve {
             problem: p, misses, ..
         } => {
             problem(p)?;

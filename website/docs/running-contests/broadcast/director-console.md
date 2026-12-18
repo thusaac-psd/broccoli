@@ -74,12 +74,13 @@ the runs, and works beside the relay or on its own (see
   minutes.
 - A team in the top ten passes or draws level with the team above it, or climbs
   into the top ten.
-- A team solves a problem after four or more rejected runs.
 - The board freezes in five minutes or less.
 - In the freeze, a team at the top, or one level with the team above it, waits
   for a run that could change the order.
 - A team keeps trying a problem after five rejected runs.
-- Any solve in the last three minutes.
+- Any solve in the last three minutes. A top-ten team's solve is among the
+  biggest stories, and says how many rejected runs came first when there were
+  four or more.
 - A team that sent a run in the last three minutes is at work on a problem,
   whatever its result.
 

@@ -118,7 +118,6 @@ impl Engine {
         let mut found = Vec::new();
         found.extend(stories::first_solves(&runs, now));
         found.extend(self.new_leader(board, now));
-        found.extend(stories::solves_after_misses(board, &runs, now));
         found.extend(stories::freeze_soon(board, now));
         found.extend(self.moves(board, now));
         found.extend(stories::about_to_pass(board, &runs, now));
@@ -129,10 +128,7 @@ impl Engine {
             .filter(|s| {
                 matches!(
                     s.reason,
-                    Reason::FirstSolve { .. }
-                        | Reason::NewLeader { .. }
-                        | Reason::Overtake { .. }
-                        | Reason::SolveAfterMisses { .. }
+                    Reason::FirstSolve { .. } | Reason::NewLeader { .. } | Reason::Overtake { .. }
                 )
             })
             .filter_map(|s| s.reason.team())
@@ -286,7 +282,7 @@ fn id(reason: &Reason, until: i64) -> String {
             format!("solve-after-misses:{team}:{}", label(problem))
         }
         Reason::TopTen { team, .. } => format!("top-ten:{team}:{until}"),
-        Reason::Solve { team, problem } => format!("solve:{team}:{}", label(problem)),
+        Reason::Solve { team, problem, .. } => format!("solve:{team}:{}", label(problem)),
         Reason::FreezeSoon { .. } => "freeze-soon".to_string(),
         Reason::AboutToPass { team, problem, .. } => {
             format!("about-to-pass:{team}:{}:{until}", label(problem))
@@ -651,8 +647,9 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["first-solve:C", "solve-after-misses:100:B", "solve:101:A"],
-            "100's misses and 102's first solve tell more than their solves"
+            ["first-solve:C", "solve:101:A", "solve:100:B"],
+            "102's first solve tells more than its solve; in the top ten every \
+             solve is high, the newest first"
         );
     }
 
@@ -725,7 +722,7 @@ mod tests {
         let full = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
         assert_eq!(
             Engine::new().read(&full, &feed, 600)[0].stakes,
-            Stakes::Normal
+            Stakes::High
         );
     }
 
@@ -869,13 +866,13 @@ mod tests {
         assert_eq!(
             ids,
             [
-                // High: first solves, newest first; then team 100's solve
-                // after four misses, beside its first solve of B.
+                // High: first solves, newest first. Team 100's solve of A
+                // is told by its first solve of B.
                 "first-solve:B",
                 "first-solve:A",
-                "solve-after-misses:100:A",
-                // Filler: the most tried first. Team 100's many tries on C
-                // are left out: its shot is already on the list.
+                // Normal: team 100, in the top ten, keeps trying C.
+                "many-tries:100:C",
+                // Filler: the most tried first.
                 "many-tries:104:A",
                 "many-tries:103:A",
                 // Team 102's many tries are fourth of their kind, so it is

@@ -111,8 +111,10 @@ test('a disqualified team counts nowhere: not above, not on a problem', () => {
     },
   );
   assert.deepEqual(
-    contextOf(suggestion({ key: 'solve', team: 2, problem: 'B' }), board)
-      .problem,
+    contextOf(
+      suggestion({ key: 'solve', team: 2, problem: 'B', misses: 0 }),
+      board,
+    ).problem,
     { label: 'B', solved: 0, tried: 0, scored: false },
   );
 });

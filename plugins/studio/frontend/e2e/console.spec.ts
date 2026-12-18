@@ -690,6 +690,40 @@ test.describe('director console', () => {
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
+  test('a solve names its misses only from the fourth on, and a team at work names no result', async ({
+    page,
+  }) => {
+    const solve = (team: number, misses: number) => ({
+      id: `solve:${team}:B`,
+      shot: { scene: 'team', params: { team } },
+      reason: { key: 'solve', team, problem: 'B', misses },
+      stakes: 'high',
+      expires_at_seconds: 99_999,
+    });
+    const state = new FakeShow();
+    state.suggestions.list = [
+      solve(1003, 4),
+      solve(1001, 3),
+      {
+        id: 'working:1002:A:600',
+        shot: { scene: 'team', params: { team: 1002 } },
+        reason: { key: 'working', team: 1002, problem: 'A' },
+        stakes: 'filler',
+        expires_at_seconds: 99_999,
+      },
+    ];
+    await open(page, { state });
+    const rows = page
+      .getByRole('list', { name: 'Suggestions' })
+      .getByRole('button');
+    await expect(rows.nth(0)).toContainText(
+      '今天也要AC solves B after 4 misses',
+    );
+    await expect(rows.nth(1)).toContainText('solves B');
+    await expect(rows.nth(1)).not.toContainText('misses');
+    await expect(rows.nth(2)).toContainText(/ is working on A/);
+  });
+
   test('a team suggestion says its feed plays the webcam alone while screens may not go on air', async ({
     page,
   }) => {

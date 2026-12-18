@@ -57,10 +57,17 @@ export function useReasonText(
             place: reason.place,
           });
         case 'solve':
-          return t('studio.suggestions.reason.solve', {
-            team: name(reason.team),
-            problem: reason.problem,
-          });
+          // Four or more misses make the solve worth telling with them.
+          return reason.misses >= 4
+            ? t('studio.suggestions.reason.solveAfterMisses', {
+                team: name(reason.team),
+                problem: reason.problem,
+                misses: reason.misses,
+              })
+            : t('studio.suggestions.reason.solve', {
+                team: name(reason.team),
+                problem: reason.problem,
+              });
         case 'freeze-soon':
           return t('studio.suggestions.reason.freezeSoon', {
             minutes: reason.minutes,
