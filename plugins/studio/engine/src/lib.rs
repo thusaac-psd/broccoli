@@ -24,5 +24,6 @@ pub mod stories;
 
 pub use engine::{
     Engine, HEARTBEAT_MS, ID_MAX, MAX_SUGGESTIONS, SERVED, STALE_MS, Shot, Suggestion,
+    VERDICT_MAX_AGE_MS,
 };
 pub use stories::{Reason, Stakes};

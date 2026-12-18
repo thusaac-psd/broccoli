@@ -27,6 +27,10 @@ const STATEMENTS: &[&str] = &[
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS auto JSONB",
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS on_air_at_ms BIGINT",
     "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS manual_at_ms BIGINT",
+    // The last high story on air (`show::Aired`), and the replay on air
+    // with what it gives back (`show::Replaying`).
+    "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS aired JSONB",
+    "ALTER TABLE studio_show ADD COLUMN IF NOT EXISTS replay JSONB",
     // Every move, so the log answers what was on air when, and who put it
     // there. `shot` is what went on air (take, undo) or into preview.
     r#"
@@ -331,6 +335,9 @@ const STATEMENTS: &[&str] = &[
         received_at   TIMESTAMPTZ
     )
     "#,
+    // When a post last found the contest's results held: a verdict given
+    // before it is never replayed.
+    "ALTER TABLE studio_suggestion ADD COLUMN IF NOT EXISTS results_held_at TIMESTAMPTZ",
     // Each suggestion as it was first shown and as it went (expired, or
     // dropped from a later list), apart from the show's log so a director
     // re-ranking twice a second never pushes a move out of it.

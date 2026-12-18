@@ -13,7 +13,7 @@ fn studio(contest: i32, name: &str) -> String {
     format!("/api/v1/p/studio/api/plugins/studio/contests/{contest}/{name}")
 }
 
-async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> String {
+pub(crate) async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> String {
     let res = app
         .post_with_token(
             &format!("/api/v1/contests/{contest}/broadcast-keys"),
@@ -25,7 +25,13 @@ async fn make_key(app: &E2eTestApp, admin: &str, contest: i32, scope: &str) -> S
     res.body["key"].as_str().unwrap().to_string()
 }
 
-async fn send(app: &E2eTestApp, method: &str, path: &str, key: &str, body: &Value) -> TestResponse {
+pub(crate) async fn send(
+    app: &E2eTestApp,
+    method: &str,
+    path: &str,
+    key: &str,
+    body: &Value,
+) -> TestResponse {
     let url = format!("{}{path}", app.base_url);
     let request = match method {
         "POST" => app.client.post(url).json(body),
@@ -36,7 +42,7 @@ async fn send(app: &E2eTestApp, method: &str, path: &str, key: &str, body: &Valu
 }
 
 /// Runs `sql` on the plugin's tables, as their owner.
-async fn as_owner(app: &E2eTestApp, sql: &str) {
+pub(crate) async fn as_owner(app: &E2eTestApp, sql: &str) {
     use sea_orm::{DbBackend, FromQueryResult, Statement};
 
     #[derive(Debug, FromQueryResult)]
@@ -67,7 +73,7 @@ async fn as_owner(app: &E2eTestApp, sql: &str) {
 
 /// Sets who reads the IOI contest's scoreboard, which decides whether its
 /// results are public: `admins_only` holds them.
-async fn set_results(app: &E2eTestApp, admin: &str, contest: i32, visibility: &str) {
+pub(crate) async fn set_results(app: &E2eTestApp, admin: &str, contest: i32, visibility: &str) {
     let path = format!("/api/v1/contests/{contest}/config/ioi/contest");
     let res = app
         .put_with_token(
@@ -80,7 +86,7 @@ async fn set_results(app: &E2eTestApp, admin: &str, contest: i32, visibility: &s
     app.set_enablement(&path, Some(true), admin).await;
 }
 
-fn post(list: Value) -> Value {
+pub(crate) fn post(list: Value) -> Value {
     json!({
         "engine": "broccoli-studio-engine/0.1.0",
         "made_at_ms": 1,
@@ -424,7 +430,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
 /// Runs `sql` on the plugin's tables and the show's times moved back
 /// `seconds`: what is on air, the last move by hand and when Auto turned
 /// on, as if that long had passed.
-async fn later(app: &E2eTestApp, seconds: i64) {
+pub(crate) async fn later(app: &E2eTestApp, seconds: i64) {
     let ms = seconds * 1000;
     as_owner(
         app,

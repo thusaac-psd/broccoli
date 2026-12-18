@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::contest::elapsed_ms_sql;
 use broccoli_server_sdk::error::SdkError;
-use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes};
+use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes, VERDICT_MAX_AGE_MS};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -43,6 +43,8 @@ const COUNT_MAX: u32 = 100_000;
 /// A contest lasts at most this long, in seconds: an expiry or a minute
 /// count past it is not a contest's.
 const CONTEST_MAX_SECONDS: i64 = 7 * 24 * 3600;
+/// The latest epoch millisecond a verdict's time may name: the year 3000.
+const VERDICT_AT_MAX_MS: i64 = 32_503_680_000_000;
 
 /// One suggestion as the engine writes it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +57,11 @@ pub struct Suggestion {
     pub stakes: Stakes,
     /// Contest seconds after which the story is no news.
     pub expires_at_seconds: i64,
+    /// When the verdict that made the story was given, epoch milliseconds
+    /// on the server's clock, as the run feed told the engine. A replay is
+    /// cut around it; an engine older than replays sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict_at_ms: Option<i64>,
 }
 
 impl Suggestion {
@@ -249,6 +256,36 @@ pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
         check_reason(&suggestion.reason, roster)?;
         if !(0..=CONTEST_MAX_SECONDS).contains(&suggestion.expires_at_seconds) {
             return bad("An expiry is out of range");
+        }
+        if suggestion
+            .verdict_at_ms
+            .is_some_and(|at| !(0..=VERDICT_AT_MAX_MS).contains(&at))
+        {
+            return bad("A verdict's time is out of range");
+        }
+    }
+    Ok(())
+}
+
+/// How far ahead of the server's clock a verdict's time may be: none was
+/// given in the future, and the engine reads it off the server's own feed.
+pub const VERDICT_AHEAD_MS: i64 = 2_000;
+
+/// Checks each suggestion's verdict time against the server's clock at
+/// `now_ms`: it places a replay's clip, so one in the future, or older than
+/// any story the engine tells ([`VERDICT_MAX_AGE_MS`]), refuses the post.
+pub fn check_verdicts(post: &Post, now_ms: i64) -> Result<(), String> {
+    for suggestion in &post.list {
+        if let Some(at) = suggestion.verdict_at_ms {
+            if at > now_ms + VERDICT_AHEAD_MS {
+                return bad(format!("The verdict of {} is in the future", suggestion.id));
+            }
+            if at < now_ms - VERDICT_MAX_AGE_MS {
+                return bad(format!(
+                    "The verdict of {} is older than any story",
+                    suggestion.id
+                ));
+            }
         }
     }
     Ok(())
@@ -476,6 +513,16 @@ pub fn refusal_line(contest_id: i32, reason: &str, held: i64) -> String {
         String::new()
     };
     format!("Refused the director's suggestions for contest {contest_id}: {reason}{since}")
+}
+
+/// Notes that a post found contest `contest_id`'s results held: a verdict
+/// given before now is never replayed.
+pub fn note_held(host: &Host, contest_id: i32) -> Result<(), SdkError> {
+    host.db.execute_with_args(
+        "UPDATE studio_suggestion SET results_held_at = now() WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(())
 }
 
 pub fn store(host: &Host, contest_id: i32, post: &Post) -> Result<Taken, SdkError> {
@@ -840,6 +887,36 @@ mod tests {
         let mut late = first_solve("a", 7);
         late["expires_at_seconds"] = json!(CONTEST_MAX_SECONDS + 1);
         assert!(refused(json!([late])));
+        // A verdict's time before the epoch or past the year 3000; one in
+        // range is taken.
+        for at in [-1, VERDICT_AT_MAX_MS + 1] {
+            let mut odd = first_solve("a", 7);
+            odd["verdict_at_ms"] = json!(at);
+            assert!(refused(json!([odd])), "{at}");
+        }
+        let mut timed = first_solve("a", 7);
+        timed["verdict_at_ms"] = json!(1_800_000_000_000_i64);
+        assert!(!refused(json!([timed])));
+    }
+
+    #[test]
+    fn a_verdict_time_is_never_ahead_of_the_server_or_older_than_any_story() {
+        let now = 1_800_000_000_000_i64;
+        let at = |verdict: i64| {
+            let mut timed = first_solve("a", 7);
+            timed["verdict_at_ms"] = json!(verdict);
+            check_verdicts(&post(json!([timed])).unwrap(), now)
+        };
+        assert_eq!(at(now), Ok(()));
+        assert_eq!(at(now + VERDICT_AHEAD_MS), Ok(()));
+        assert!(at(now + VERDICT_AHEAD_MS + 1).is_err());
+        assert_eq!(at(now - VERDICT_MAX_AGE_MS), Ok(()));
+        assert!(at(now - VERDICT_MAX_AGE_MS - 1).is_err());
+        // A story with no verdict is not checked.
+        assert_eq!(
+            check_verdicts(&post(json!([first_solve("a", 7)])).unwrap(), now),
+            Ok(())
+        );
     }
 
     fn relay(heard: Option<f64>, cam: FeedState, screen: FeedState) -> RelayStatus {

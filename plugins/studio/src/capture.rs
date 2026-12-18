@@ -1065,6 +1065,7 @@ mod tests {
             ready,
             readers: 0,
             kbps: None,
+            up_since_ms: None,
         }
     }
 

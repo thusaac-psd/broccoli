@@ -237,6 +237,37 @@ pub fn first_solves(runs: &RunFeed, now: i64) -> Vec<Story> {
     found
 }
 
+/// When the verdict behind `reason` was given, epoch milliseconds on the
+/// server's clock: the team's latest judged run on the problem for a solve,
+/// or its latest judged run for a move on the board, leaving out runs
+/// rejected and runs of a disqualified team. None for a story no verdict
+/// made, or a verdict the feed holds back.
+pub fn verdict_at_ms(reason: &Reason, runs: &RunFeed) -> Option<i64> {
+    let (team, problem) = match reason {
+        Reason::FirstSolve { team, problem }
+        | Reason::SolveAfterMisses { team, problem, .. }
+        | Reason::Solve { team, problem, .. } => (*team, Some(problem)),
+        Reason::NewLeader { team }
+        | Reason::Overtake { team, .. }
+        | Reason::TopTen { team, .. } => (*team, None),
+        Reason::FreezeSoon { .. }
+        | Reason::AboutToPass { .. }
+        | Reason::Waiting { .. }
+        | Reason::ManyTries { .. }
+        | Reason::Working { .. } => return None,
+    };
+    runs.runs
+        .iter()
+        .filter(|run| {
+            run.user_id == team
+                && run.accepted != Some(false)
+                && !run.disqualified
+                && problem.is_none_or(|problem| run.label == *problem)
+        })
+        .filter_map(|run| run.judged_at_ms)
+        .max()
+}
+
 /// Accepted runs of the last `SOLVE_FRESH_SECONDS`, the newest a team,
 /// the top ten first: high stakes for a team in the top ten, what viewers
 /// come for, and filler for the rest, after misses or not. Each says how
@@ -584,6 +615,7 @@ pub(crate) mod tests {
                 "id": id, "user_id": team, "username": "t", "display_name": "T",
                 "problem_id": 1, "label": label, "contest_seconds": at,
                 "submitted_at_ms": 0, "status": status,
+                "judged_at_ms": if *status == "judged" { Some(at * 1000 + 500) } else { None },
                 "accepted": if *status == "judged" { Some(*accepted) } else { None },
                 "first_solve": first,
             })).collect::<Vec<_>>(),
@@ -593,6 +625,60 @@ pub(crate) mod tests {
 
     const UNTRIED: (&str, u32, u32) = ("untried", 0, 0);
     const SOLVED: (&str, u32, u32) = ("solved", 0, 0);
+
+    #[test]
+    fn a_story_a_verdict_made_names_when_it_was_given() {
+        let feed = runs(
+            false,
+            &[
+                (5, 100, "B", 900, "pending", false, false),
+                (4, 100, "A", 800, "judged", false, false),
+                (3, 100, "A", 700, "judged", true, false),
+                (2, 100, "B", 600, "judged", true, false),
+                (1, 101, "A", 650, "judged", true, true),
+            ],
+        );
+        let at = |reason: Reason| verdict_at_ms(&reason, &feed);
+        // A solve: the team's latest accepted run on the problem, never a
+        // rejected one after it.
+        assert_eq!(
+            at(Reason::Solve {
+                team: 100,
+                problem: "A".into(),
+                misses: 0
+            }),
+            Some(700_500)
+        );
+        assert_eq!(
+            at(Reason::FirstSolve {
+                team: 101,
+                problem: "A".into()
+            }),
+            Some(650_500)
+        );
+        // A move on the board: the team's latest accepted run; one still
+        // being judged tells no time.
+        assert_eq!(at(Reason::NewLeader { team: 100 }), Some(700_500));
+        assert_eq!(
+            at(Reason::Overtake {
+                team: 101,
+                place: 1,
+                from: 2,
+                tied: false
+            }),
+            Some(650_500)
+        );
+        // No verdict made these.
+        assert_eq!(at(Reason::FreezeSoon { minutes: 5 }), None);
+        assert_eq!(
+            at(Reason::Waiting {
+                team: 100,
+                problem: "B".into()
+            }),
+            None
+        );
+        assert_eq!(at(Reason::NewLeader { team: 102 }), None);
+    }
 
     #[test]
     fn a_first_solve_is_news_for_ten_minutes_one_a_problem() {
