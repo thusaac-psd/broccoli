@@ -235,3 +235,81 @@ async fn the_relay_runs_the_director_while_its_key_file_holds_a_key() {
     stop.cancel();
     watching.await.unwrap();
 }
+
+/// How long a verdict takes to reach the list staff read: from the moment a
+/// judged run lands to the moment studio serves the story it makes, for a
+/// first solve on each of ten problems in turn. Printed as p50, p90 and max
+/// for the scorecard; asserted only to arrive.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_verdict_reaches_the_list_within_the_directors_read_pace() {
+    let app = E2eTestApp::start(plugin_e2e_support::stack_with(&["studio"])).await;
+    let c = contest(&app).await;
+    let labels: Vec<String> = ('C'..='L').map(String::from).collect();
+    let mut problems = Vec::new();
+    for label in &labels {
+        let problem = app
+            .create_problem(&c.admin, &format!("Director {label}"))
+            .await;
+        app.add_problem_to_contest_with_label(c.id, problem, label, &c.admin)
+            .await;
+        problems.push(problem);
+    }
+    let (_, key) = c.director_key(&app).await;
+    let stop = CancellationToken::new();
+    let running = tokio::spawn(director::run(
+        DirectorOptions {
+            server: app.base_url.clone(),
+            contest_id: c.id,
+            key,
+            source: "director-latency".into(),
+        },
+        stop.clone(),
+    ));
+    until("the director posts its first list", || async {
+        served(&app, &c.admin, c.id).await.1["stale"] == false
+    })
+    .await;
+
+    let mut took = Vec::new();
+    for (i, (problem, label)) in problems.iter().zip(&labels).enumerate() {
+        // Each solve is the newest yet, so it is among the first solves the
+        // list keeps.
+        let seconds = 25 * 60 + 10 * i64::try_from(i).unwrap();
+        // Spread the verdicts over the director's read cycle: each lands a
+        // tenth of a cycle later after the last arrival than the one before.
+        tokio::time::sleep(director::READ_EVERY.mul_f64(i as f64 / 10.0)).await;
+        let landed = std::time::Instant::now();
+        app.seed_judged_submission(JudgedSeed {
+            user_id: if i % 2 == 0 { c.ana } else { c.ben },
+            problem_id: *problem,
+            contest_id: c.id,
+            contest_type: "icpc".into(),
+            status: SubmissionStatus::Judged,
+            verdict: Some(Verdict::Accepted),
+            score: 0.0,
+            created_at: c.start + chrono::Duration::seconds(seconds),
+        })
+        .await;
+        let id = format!("first-solve:{label}");
+        let deadline = landed + Duration::from_secs(30);
+        loop {
+            if served(&app, &c.admin, c.id).await.0.contains(&id) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "{id} never arrived");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        took.push(landed.elapsed());
+    }
+    took.sort();
+    let at = |q: f64| took[((took.len() as f64 * q).ceil() as usize).clamp(1, took.len()) - 1];
+    eprintln!(
+        "verdict to list: p50 {:?}, p90 {:?}, max {:?} over {} verdicts",
+        at(0.5),
+        at(0.9),
+        took[took.len() - 1],
+        took.len()
+    );
+    stop.cancel();
+    running.await.unwrap().unwrap();
+}

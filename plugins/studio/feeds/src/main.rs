@@ -346,6 +346,26 @@ fn director_key(file: Option<PathBuf>) -> anyhow::Result<String> {
     secret(file, "BROCCOLI_DIRECTOR_KEY", "director key")
 }
 
+/// The suggestions key the relay install takes beside the relay's own:
+/// `BROCCOLI_DIRECTOR_KEY`, else a prompt that does not echo it, which may
+/// be left empty to install the relay without suggestions.
+#[cfg(target_os = "linux")]
+fn optional_director_key() -> anyhow::Result<Option<String>> {
+    let key = if let Ok(key) = std::env::var("BROCCOLI_DIRECTOR_KEY") {
+        key
+    } else if std::io::stdin().is_terminal() {
+        dialoguer::Password::new()
+            .with_prompt("Suggestions key (from the broadcast setup page; Enter for none)")
+            .allow_empty_password(true)
+            .interact()
+            .context("reading the suggestions key")?
+    } else {
+        return Ok(None);
+    };
+    let key = key.trim();
+    Ok((!key.is_empty()).then(|| key.to_owned()))
+}
+
 /// Runs a `director` command.
 async fn director_command(command: DirectorCommand) -> ExitCode {
     use broccoli_feeds::director;
@@ -604,17 +624,30 @@ async fn run(
 fn install(target: Target) -> anyhow::Result<()> {
     use broccoli_feeds::install;
     let key = relay_key(None)?;
+    let director = optional_director_key()?;
     let exe = std::env::current_exe()
         .and_then(std::fs::canonicalize)
         .context("finding this program")?;
     let mediamtx = std::fs::canonicalize(default_mediamtx())
         .context("no mediamtx beside this program; keep the two together")?;
-    install::install(&exe, &mediamtx, &target.server, target.contest, &key)?;
+    install::install(
+        &exe,
+        &mediamtx,
+        &target.server,
+        target.contest,
+        &key,
+        director.as_deref(),
+    )?;
     println!(
         "The relay for contest {contest} runs as the service {service} and \
-         starts at boot.\nIts log: journalctl -u {service} -f",
+         starts at boot{suggestions}.\nIts log: journalctl -u {service} -f",
         contest = target.contest,
         service = install::service(target.contest),
+        suggestions = if director.is_some() {
+            ", with the suggestions"
+        } else {
+            ""
+        },
     );
     Ok(())
 }

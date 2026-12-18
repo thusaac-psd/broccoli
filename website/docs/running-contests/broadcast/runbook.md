@@ -48,8 +48,8 @@ not use, such as team feeds or danmaku.
 ### Media relay
 
 1. Under **Broadcast keys**, choose **New relay key**, then run the install
-   command it shows on the relay machine. The relay starts at boot and restarts
-   by itself.
+   command it shows on the relay machine and paste the two keys it asks for.
+   The relay starts at boot, restarts by itself and runs the suggestions.
 2. Under **Team feeds**, set the **Media relay address**, or choose the address
    the relay reports.
 3. Under **Recording**, turn recording on if you want it. The relay records from
