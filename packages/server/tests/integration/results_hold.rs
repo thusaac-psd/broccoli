@@ -98,6 +98,8 @@ async fn held(app: &TestApp, admin: &str, contest: i32) -> Value {
     res.body["contest"]["results_held"].clone()
 }
 
+const PLUGIN: &str = "hold-plugin";
+
 const FREEZE: fn(bool) -> Value =
     |revealed| json!({ "kind": "last_minutes", "minutes": 60, "revealed": revealed });
 
@@ -215,4 +217,34 @@ async fn an_edit_of_the_contest_drops_the_kept_rule() {
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(held(&app, &admin, contest).await, "open");
+}
+
+#[tokio::test]
+async fn a_saved_setting_drops_the_kept_rule() {
+    let (app, admin) = spawn().await;
+    set_rule(&app, FREEZE(false)).await;
+    let contest = contest_at(&app, &admin, 250.0).await;
+    assert_eq!(held(&app, &admin, contest).await, "held");
+
+    set_rule(&app, json!({ "kind": "never" })).await;
+    let res = app
+        .put_with_token(
+            &routes::contest_config_ns(contest, PLUGIN, "hold"),
+            &json!({ "config": { "minutes": 30 } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(held(&app, &admin, contest).await, "open");
+
+    set_rule(&app, FREEZE(false)).await;
+    let res = app
+        .put_with_token(
+            &routes::plugin_global_config_ns(PLUGIN, "hold"),
+            &json!({ "config": { "minutes": 45 } }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(held(&app, &admin, contest).await, "held");
 }

@@ -555,11 +555,12 @@ freezes on the rule agrees with it to the millisecond.
 
 The query answers within 200 milliseconds, or the route reads `unknown`. The
 host keeps a contest's rule for up to 10 seconds, and a failed answer for 2.
-Whenever anything your rule reads changes (a reveal, a new hold length, a
-setting saved), call `host.live.hold_changed(contest_id)`, which needs the
-`live` permission: every server drops the rule it keeps and asks again. The
-host reads the contest's times and pauses on every request, and drops the rule
-when the contest is edited, so neither needs a call.
+Whenever anything your rule reads in your own storage changes (a reveal, say),
+call `host.live.hold_changed(contest_id)`, which needs the `live` permission:
+every server drops the rule it keeps and asks again. The host reads the
+contest's times and pauses on every request, and drops the rule itself when the
+contest is edited or a plugin setting of the contest (or a plugin-wide one) is
+saved, so none of those needs a call.
 
 ## Place a submission on the contest's clock
 

@@ -100,8 +100,9 @@ impl HoldRules {
     pub fn on_live_signal(&self, signal: &Signal) {
         match signal {
             Signal::Event(delivered) if delivered.event.topic == CHANGED_TOPIC => {
-                if let Some(contest_id) = delivered.event.contest_id {
-                    self.forget(contest_id);
+                match delivered.event.contest_id {
+                    Some(contest_id) => self.forget(contest_id),
+                    None => self.clear(),
                 }
             }
             Signal::Reset => self.clear(),
@@ -115,9 +116,20 @@ impl HoldRules {
 /// topics are always `<plugin>.<name>`, so none can speak this one.
 pub fn changed(rules: &HoldRules, live: &LiveEvents, contest_id: i32) {
     rules.forget(contest_id);
+    announce(live, Some(contest_id));
+}
+
+/// Tell every replica that every contest's rule may have changed (a
+/// plugin-wide setting a rule reads was saved): each drops all it keeps.
+pub fn changed_everywhere(rules: &HoldRules, live: &LiveEvents) {
+    rules.clear();
+    announce(live, None);
+}
+
+fn announce(live: &LiveEvents, contest_id: Option<i32>) {
     live.publish(LiveEvent {
         topic: CHANGED_TOPIC.to_owned(),
-        contest_id: Some(contest_id),
+        contest_id,
         audience: Audience::Staff,
         subject: None,
     });
@@ -236,29 +248,32 @@ mod tests {
     }
 
     #[test]
-    fn a_changed_word_drops_its_contest_and_a_reset_drops_every_one() {
+    fn a_changed_word_drops_its_contest_and_a_word_for_all_or_a_reset_drops_every_one() {
         use crate::services::live_events::Delivered;
         let rules = HoldRules::default();
         let at = Instant::now();
         rules.remember(1, Some(RULE), at);
         rules.remember(2, Some(RULE), at);
-        let event = |topic: &str, contest_id| {
+        let event = |topic: &str, contest_id: Option<i32>| {
             Signal::Event(std::sync::Arc::new(Delivered {
                 id: crate::services::live_events::EntryId::parse("1-0").unwrap(),
                 event: LiveEvent {
                     topic: topic.to_owned(),
-                    contest_id: Some(contest_id),
+                    contest_id,
                     audience: Audience::Staff,
                     subject: None,
                 },
             }))
         };
-        rules.on_live_signal(&event("fixture.board", 1));
+        rules.on_live_signal(&event("fixture.board", Some(1)));
         assert!(rules.recall(1, at).is_some(), "another topic keeps it");
-        rules.on_live_signal(&event(CHANGED_TOPIC, 1));
+        rules.on_live_signal(&event(CHANGED_TOPIC, Some(1)));
         assert!(rules.recall(1, at).is_none());
         assert!(rules.recall(2, at).is_some());
-        rules.on_live_signal(&Signal::Reset);
+        rules.on_live_signal(&event(CHANGED_TOPIC, None));
         assert!(rules.recall(2, at).is_none());
+        rules.remember(3, Some(RULE), at);
+        rules.on_live_signal(&Signal::Reset);
+        assert!(rules.recall(3, at).is_none());
     }
 }

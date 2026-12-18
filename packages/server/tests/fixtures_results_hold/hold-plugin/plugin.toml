@@ -47,3 +47,17 @@ method = "POST"
 path = "/contests/{contest_id}/hold-changed"
 access = "public"
 handler = "hold_changed"
+
+# A setting the rule could read, so saving it drops the kept rule.
+[config.hold]
+title = "Hold"
+description = "What the hold rule reads"
+scopes = ["contest", "plugin"]
+
+[config.hold.properties.minutes]
+type = "integer"
+title = "Minutes"
+description = "Minutes held"
+default = 60
+min = 0
+max = 1440
