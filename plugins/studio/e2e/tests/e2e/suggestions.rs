@@ -126,6 +126,9 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         ))
         .await
         .unwrap();
+    let problem = app.create_problem(&admin, "Sums").await;
+    app.add_problem_to_contest_with_label(contest, problem, "C", &admin)
+        .await;
     app.register_for_contest(contest, &one).await;
     app.register_for_contest(contest, &two).await;
     let me = |token: &str| {
@@ -157,11 +160,17 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
     let res = send(&app, "POST", &route, &director, &list).await;
     assert_eq!(res.body, json!({ "version": 1, "changed": false }));
 
-    // Nothing in a post is trusted: a team not in the contest and free text
-    // are refused, and leave the list as it was; so is a post past the
+    // Nothing in a post is trusted: a team or problem not in the contest
+    // and free text are refused, and leave the list as it was; so is a post past the
     // route's size, by the host.
     let refused = [
         post(json!([first_solve(999_999)])),
+        post(json!([{
+            "id": "first-solve:x:Z",
+            "shot": { "scene": "board", "params": {} },
+            "reason": { "key": "waiting", "team": t1, "problem": "Z" },
+            "stakes": "normal", "expires_at_seconds": 14_400,
+        }])),
         post(json!([{
             "id": "x", "shot": { "scene": "board" },
             "reason": { "key": "anything", "text": "<b>hi</b>" },
@@ -328,11 +337,11 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
     let res = app.get_with_token(&route, &admin).await;
     assert_eq!(ids(&res), ["freeze-soon"], "{}", res.text);
 
-    // Without a post for 5 seconds, by the server's clock, the list is
+    // Without a post for three heartbeats, by the server's clock, the list is
     // stale: readers get none, and are told so.
     as_owner(
         &app,
-        "UPDATE studio_suggestion SET received_at = now() - interval '6 seconds';",
+        "UPDATE studio_suggestion SET received_at = now() - interval '7 seconds';",
     )
     .await;
     let res = app.get_with_token(&route, &admin).await;

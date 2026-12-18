@@ -1754,8 +1754,8 @@ pub fn handle_post_suggestions(
         .clone()
         .ok_or_else(|| invalid("Missing request body".into()))?;
     let post: Post = serde_json::from_value(value).map_err(|e| invalid(e.to_string()))?;
-    let teams = suggestions::contest_teams(host, info.id)?;
-    suggestions::check(&post, &teams).map_err(invalid)?;
+    let roster = suggestions::contest_roster(host, info.id)?;
+    suggestions::check(&post, &roster).map_err(invalid)?;
     let Taken { version, changed } = suggestions::store(host, info.id, &post)?;
     if changed
         && let Err(error) = host

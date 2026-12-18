@@ -25,10 +25,7 @@ use crate::show::Shot;
 /// every list changing, logs far fewer.
 pub const LOG_MAX: i64 = 50_000;
 
-/// How long a list stands without a post: after it, readers get none and
-/// are told the suggestions stopped. The engine posts at least every 5
-/// seconds when nothing changes.
-pub const STALE_MS: i64 = 5_000;
+pub use broccoli_studio_engine::{HEARTBEAT_MS, STALE_MS};
 
 /// How old the relay's last report may be for its word on a feed to count:
 /// three of its reports, which it sends every 2 seconds. Older, no feed is
@@ -109,6 +106,21 @@ fn word(text: &str, max: usize, what: &str) -> Result<(), String> {
     }
 }
 
+/// An id: it carries a problem's label, so any letters, but no space or
+/// control character.
+fn id(text: &str) -> Result<(), String> {
+    let ok = !text.is_empty()
+        && text.chars().count() <= ID_MAX
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control());
+    if ok {
+        Ok(())
+    } else {
+        bad(format!(
+            "A suggestion's id is 1 to {ID_MAX} characters with no space"
+        ))
+    }
+}
+
 fn count(value: u32, what: &str) -> Result<(), String> {
     if value <= COUNT_MAX {
         Ok(())
@@ -117,15 +129,37 @@ fn count(value: u32, what: &str) -> Result<(), String> {
     }
 }
 
-/// Checks a reason's values: its team is the contest's, its texts and
+/// What a post may name: the contest's teams, by user id, and its problems,
+/// by label.
+#[derive(Debug, Clone, Default)]
+pub struct Roster {
+    pub teams: HashSet<i32>,
+    pub labels: HashSet<String>,
+}
+
+impl Roster {
+    fn label(&self, label: &str) -> Result<(), String> {
+        if self.labels.contains(label) {
+            Ok(())
+        } else {
+            bad(format!(
+                "Problem {} is not in this contest",
+                label.chars().take(PROBLEM_MAX).collect::<String>()
+            ))
+        }
+    }
+}
+
+/// Checks a reason's values: its teams and problems are the contest's, its
 /// counts are bounded.
-fn check_reason(reason: &Reason, teams: &HashSet<i32>) -> Result<(), String> {
+fn check_reason(reason: &Reason, roster: &Roster) -> Result<(), String> {
+    let teams = &roster.teams;
     if let Some(team) = reason.team()
         && !teams.contains(&team)
     {
         return bad(format!("Team {team} is not in this contest"));
     }
-    let problem = |problem: &str| word(problem, PROBLEM_MAX, "A problem's label");
+    let problem = |problem: &str| roster.label(problem);
     match reason {
         Reason::FirstSolve { problem: p, .. } | Reason::Waiting { problem: p, .. } => problem(p),
         Reason::NewLeader { .. } => Ok(()),
@@ -166,10 +200,12 @@ fn check_reason(reason: &Reason, teams: &HashSet<i32>) -> Result<(), String> {
     }
 }
 
-/// Checks `post` against the contest's `teams`: at most
+/// Checks `post` against the contest's `roster`: at most
 /// [`MAX_SUGGESTIONS`], unique ids, known scenes with a well-formed shot,
-/// and only the contest's own teams. The message says what is wrong.
-pub fn check(post: &Post, teams: &HashSet<i32>) -> Result<(), String> {
+/// and only the contest's own teams and problems. The message says what is
+/// wrong.
+pub fn check(post: &Post, roster: &Roster) -> Result<(), String> {
+    let teams = &roster.teams;
     word(&post.engine, ENGINE_MAX, "The engine's name")?;
     if post.list.len() > MAX_SUGGESTIONS {
         return bad(format!(
@@ -178,7 +214,7 @@ pub fn check(post: &Post, teams: &HashSet<i32>) -> Result<(), String> {
     }
     let mut ids = HashSet::new();
     for suggestion in &post.list {
-        word(&suggestion.id, ID_MAX, "A suggestion's id")?;
+        id(&suggestion.id)?;
         if !ids.insert(suggestion.id.as_str()) {
             return bad(format!("The id {} is used twice", suggestion.id));
         }
@@ -202,7 +238,10 @@ pub fn check(post: &Post, teams: &HashSet<i32>) -> Result<(), String> {
                 return bad("A team shot shows the team its reason names");
             }
         }
-        check_reason(&suggestion.reason, teams)?;
+        if let Some(label) = suggestion.shot.params.get("problem") {
+            roster.label(label.as_str().unwrap_or_default())?;
+        }
+        check_reason(&suggestion.reason, roster)?;
         if !(0..=CONTEST_MAX_SECONDS).contains(&suggestion.expires_at_seconds) {
             return bad("An expiry is out of range");
         }
@@ -336,17 +375,28 @@ struct StoredRow {
     contest_seconds: Option<f64>,
 }
 
-/// The ids of contest `contest_id`'s teams.
-pub fn contest_teams(host: &Host, contest_id: i32) -> Result<HashSet<i32>, SdkError> {
+/// Contest `contest_id`'s teams and problem labels.
+pub fn contest_roster(host: &Host, contest_id: i32) -> Result<Roster, SdkError> {
     #[derive(Deserialize)]
-    struct Row {
+    struct Team {
         user_id: i32,
     }
-    let rows: Vec<Row> = host.db.query_with_args(
+    #[derive(Deserialize)]
+    struct Problem {
+        label: String,
+    }
+    let teams: Vec<Team> = host.db.query_with_args(
         "SELECT user_id FROM contest_user WHERE contest_id = $1",
         &[Value::from(contest_id)],
     )?;
-    Ok(rows.into_iter().map(|row| row.user_id).collect())
+    let problems: Vec<Problem> = host.db.query_with_args(
+        "SELECT label FROM contest_problem WHERE contest_id = $1",
+        &[Value::from(contest_id)],
+    )?;
+    Ok(Roster {
+        teams: teams.into_iter().map(|row| row.user_id).collect(),
+        labels: problems.into_iter().map(|row| row.label).collect(),
+    })
 }
 
 fn parse_list(list: Value) -> Result<Vec<Suggestion>, SdkError> {
@@ -526,8 +576,11 @@ mod tests {
     use crate::capture::AgentView;
     use crate::relay::{FeedStatus, TeamFeedStatus};
 
-    fn teams() -> HashSet<i32> {
-        [7, 8, 9].into_iter().collect()
+    fn teams() -> Roster {
+        Roster {
+            teams: [7, 8, 9].into_iter().collect(),
+            labels: ["A", "C", "甲"].into_iter().map(String::from).collect(),
+        }
     }
 
     fn post(list: serde_json::Value) -> Result<Post, serde_json::Error> {
@@ -561,6 +614,21 @@ mod tests {
         .unwrap();
         assert_eq!(check(&post, &teams()), Ok(()));
         assert_eq!(post.list[0].team(), Some(7));
+        // A label is the contest's own, whatever its letters.
+        let named = super::Post {
+            list: vec![
+                serde_json::from_value(json!({
+                    "id": "first-solve:7:甲",
+                    "shot": { "scene": "team", "params": { "team": 7 } },
+                    "reason": { "key": "first-solve", "team": 7, "problem": "甲" },
+                    "stakes": "high",
+                    "expires_at_seconds": 600,
+                }))
+                .unwrap(),
+            ],
+            ..post.clone()
+        };
+        assert_eq!(check(&named, &teams()), Ok(()));
         assert_eq!(post.list[1].team(), None);
     }
 
@@ -619,11 +687,16 @@ mod tests {
             "reason": { "key": "new-leader", "team": 7 },
             "stakes": "high", "expires_at_seconds": 1,
         }])));
-        // A problem label that is not a label.
+        // A problem the contest does not have, in the reason or the shot.
         assert!(refused(json!([{
             "id": "a", "shot": { "scene": "board" },
             "reason": { "key": "waiting", "team": 7, "problem": "<script>" },
             "stakes": "normal", "expires_at_seconds": 1,
+        }])));
+        assert!(refused(json!([{
+            "id": "a", "shot": { "scene": "first-solve", "params": { "problem": "Z" } },
+            "reason": { "key": "first-solve", "team": 7, "problem": "C" },
+            "stakes": "high", "expires_at_seconds": 1,
         }])));
         // An id with spaces, and an expiry past any contest.
         assert!(refused(json!([first_solve("two words", 7)])));
@@ -765,6 +838,10 @@ mod tests {
         assert!(stale.stale);
         assert!(stale.list.is_empty());
         assert_eq!(stale.heard_ms_ago, Some(STALE_MS + 1));
+        // A heartbeat a second late, or one lost, leaves the list standing.
+        for late in [HEARTBEAT_MS + 1_000, 2 * HEARTBEAT_MS + 500] {
+            assert!(!serve(Some((3, late, "e".into(), Vec::new())), 60, |_| true).stale);
+        }
         let never = serve(None, 60, |_| true);
         assert!(never.stale && never.heard_ms_ago.is_none() && never.list.is_empty());
     }
