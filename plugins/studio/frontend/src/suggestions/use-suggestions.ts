@@ -10,7 +10,7 @@ const POLL_MS = 2_000;
 
 /**
  * The director's suggestions for staff: read on each announced change and
- * every `POLL_MS`, and counted stopped on this page's own timer
+ * every `POLL_MS`, live or not, and counted stopped on this page's own timer
  * (`performance.now()`), so a list that stops arriving shows as stopped
  * even while reads fail. The caller renders at least once a second. Null
  * until the first answer.
@@ -25,6 +25,10 @@ export function useSuggestions(contestId: number): SuggestionsState | null {
       channel: contestChannel(contestId),
       topics: 'studio.suggestions',
       spreadMs: 0,
+      // How long ago the director posted moves with time, and a heartbeat
+      // that changes nothing is announced to no one: the pace holds while
+      // the stream is live, or the list reads as stopped between changes.
+      livePace: null,
     },
     placeholderData: (previous) => previous,
     structuralSharing: false,

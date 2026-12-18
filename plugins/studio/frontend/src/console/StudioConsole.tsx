@@ -227,7 +227,6 @@ function Desk({
   // When the console opened, for reads never answered: it renders four
   // times a second with the clock, so the age below stays current.
   const [openedAt] = useState(() => performance.now());
-  // When the console opened, for reads never answered.
   const studio = useStudioApi(contestId);
   const broadcast = useBroadcastApi(contestId);
   const searchRef = useRef<HTMLInputElement>(null);
