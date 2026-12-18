@@ -248,11 +248,9 @@ pub fn freeze_view(
 /// `reveal` and `cut` are the stored reveal record and freeze cut.
 ///
 /// Private standings (`public_standings` off) keep every other team's
-/// results from contestants until the end ([`standings_restriction`]), so
+/// results from contestants until the end (`standings_restriction`), so
 /// the rule holds from the start: until the end with no freeze, and with
 /// one, as a window opened at the start, through the end until the reveal.
-///
-/// [`standings_restriction`]: crate::standings_restriction
 pub fn hold_rule(
     public_standings: bool,
     freeze_minutes: i32,

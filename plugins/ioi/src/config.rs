@@ -182,7 +182,7 @@ impl ContestConfig {
     /// `results_hold` query asks. While it runs, a contestant reads other
     /// contestants' results only on a board every contest viewer reads, and
     /// there only per problem at a level that shows subtask scores
-    /// ([`crate::scoreboard::full_scoreboard_visible_for_phase`],
+    /// (`full_scoreboard_visible_for_phase`,
     /// [`FeedbackLevel::for_scores`]); after the end everyone reads the full
     /// board. So the rule holds until the end unless both show everything,
     /// and never otherwise.
