@@ -5,14 +5,15 @@
 //! Nothing in a post is trusted. Each suggestion is checked for its shape and
 //! bounds, names only the contest's own teams, and is served only while the
 //! team it shows may go on air by studio's own reading of the relay and the
-//! machines. The list goes stale by the server's clock, never the engine's.
+//! machines, and only until its shot goes on air. The list goes stale by the
+//! server's clock, never the engine's.
 
 use std::collections::HashSet;
 
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::contest::elapsed_ms_sql;
 use broccoli_server_sdk::error::SdkError;
-use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, Stakes};
+use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, SERVED, Stakes};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -306,12 +307,14 @@ pub struct Served {
     pub list: Vec<Suggestion>,
 }
 
-/// What a reader is served from the stored list: nothing when stale, and
-/// only suggestions that have not expired and whose team is showable now.
+/// What a reader is served from the stored list: nothing when stale, else
+/// the first [`SERVED`] suggestions that have not expired, whose team is
+/// showable now and that were not `taken` already.
 pub fn serve(
     stored: Option<(i64, i64, String, Vec<Suggestion>)>,
     contest_seconds: i64,
     showable: impl Fn(i32) -> bool,
+    taken: &HashSet<String>,
 ) -> Served {
     let Some((version, heard_ms_ago, engine, list)) = stored else {
         return Served {
@@ -329,6 +332,8 @@ pub fn serve(
         list.into_iter()
             .filter(|each| each.expires_at_seconds > contest_seconds)
             .filter(|each| each.team().is_none_or(&showable))
+            .filter(|each| !taken.contains(&each.id))
+            .take(SERVED)
             .collect()
     };
     Served {
@@ -612,22 +617,52 @@ pub fn read(
         &[Value::from(contest_id)],
     )?;
     let Some(row) = row else {
-        return Ok(serve(None, 0, |_| true));
+        return Ok(serve(None, 0, |_| true, &HashSet::new()));
     };
     let Some(heard) = row.heard_ms_ago else {
-        return Ok(serve(None, 0, |_| true));
+        return Ok(serve(None, 0, |_| true, &HashSet::new()));
     };
     let screens = row.screens;
+    let list = parse_list(row.list)?;
+    let taken = taken(host, contest_id, &list)?;
     Ok(serve(
-        Some((
-            row.version,
-            heard.round() as i64,
-            row.engine,
-            parse_list(row.list)?,
-        )),
+        Some((row.version, heard.round() as i64, row.engine, list)),
         row.contest_seconds.unwrap_or(0.0).floor() as i64,
         |team| showable(team, screens),
+        &taken,
     ))
+}
+
+/// The ids in `list` whose shot went on air, taken by hand or by Auto-cut,
+/// since the story was first shown: the director has told it, so it is not
+/// offered again. A shot taken with more params (a view of the team) counts.
+fn taken(host: &Host, contest_id: i32, list: &[Suggestion]) -> Result<HashSet<String>, SdkError> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+    if list.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<&str> = list.iter().map(|each| each.id.as_str()).collect();
+    let rows: Vec<Id> = host.db.query_with_args(
+        "SELECT s.suggestion_id AS id \
+         FROM (SELECT suggestion_id, shot, min(at) AS began FROM studio_suggestion_log \
+               WHERE contest_id = $1 AND action = 'shown' \
+                 AND suggestion_id IN (SELECT jsonb_array_elements_text($2::jsonb)) \
+               GROUP BY suggestion_id, shot) s \
+         WHERE EXISTS (SELECT 1 FROM studio_show_log m \
+                       WHERE m.contest_id = $1 AND m.action IN ('take', 'auto-cut') \
+                         AND m.at >= s.began \
+                         AND m.shot->>'scene' = s.shot->>'scene' \
+                         AND COALESCE(m.shot->'params', '{}'::jsonb) \
+                             @> COALESCE(s.shot->'params', '{}'::jsonb))",
+        &[
+            Value::from(contest_id),
+            Value::from(serde_json::to_string(&ids).map_err(|e| SdkError::Other(e.to_string()))?),
+        ],
+    )?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
 }
 
 #[cfg(test)]
@@ -760,9 +795,12 @@ mod tests {
     #[test]
     fn a_post_is_checked_against_the_contest_and_its_bounds() {
         let refused = |list: serde_json::Value| check(&post(list).unwrap(), &teams()).is_err();
-        // Six suggestions.
-        let six: Vec<_> = (0..6).map(|i| first_solve(&format!("s{i}"), 7)).collect();
-        assert!(refused(json!(six)));
+        // One suggestion past the most a list holds.
+        let over: Vec<_> = (0..=MAX_SUGGESTIONS)
+            .map(|i| first_solve(&format!("s{i}"), 7))
+            .collect();
+        assert!(refused(json!(over)));
+        assert!(!refused(json!(over[..MAX_SUGGESTIONS])));
         // An id used twice.
         assert!(refused(json!([first_solve("a", 7), first_solve("a", 8)])));
         // A team that is not the contest's, in the shot or the reason.
@@ -922,25 +960,57 @@ mod tests {
     #[test]
     fn readers_get_nothing_once_the_list_is_stale_and_only_showable_news() {
         let list = listed(&[("a", 7, 100), ("b", 8, 50), ("c", 9, 100)]);
-        let fresh = serve(Some((3, STALE_MS, "e".into(), list.clone())), 60, |team| {
-            team != 9
-        });
+        let none = HashSet::new();
+        let fresh = serve(
+            Some((3, STALE_MS, "e".into(), list.clone())),
+            60,
+            |team| team != 9,
+            &none,
+        );
         assert!(!fresh.stale);
         // b expired at 50; c's team may not go on air.
         assert_eq!(
             fresh.list.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
             ["a"]
         );
-        let stale = serve(Some((3, STALE_MS + 1, "e".into(), list)), 60, |_| true);
+        let stale = serve(
+            Some((3, STALE_MS + 1, "e".into(), list)),
+            60,
+            |_| true,
+            &none,
+        );
         assert!(stale.stale);
         assert!(stale.list.is_empty());
         assert_eq!(stale.heard_ms_ago, Some(STALE_MS + 1));
         // A heartbeat a second late, or one lost, leaves the list standing.
         for late in [HEARTBEAT_MS + 1_000, 2 * HEARTBEAT_MS + 500] {
-            assert!(!serve(Some((3, late, "e".into(), Vec::new())), 60, |_| true).stale);
+            assert!(!serve(Some((3, late, "e".into(), Vec::new())), 60, |_| true, &none).stale);
         }
-        let never = serve(None, 60, |_| true);
+        let never = serve(None, 60, |_| true, &none);
         assert!(never.stale && never.heard_ms_ago.is_none() && never.list.is_empty());
+    }
+
+    #[test]
+    fn readers_get_the_first_five_not_yet_taken() {
+        let list = listed(&[
+            ("a", 1, 100),
+            ("b", 2, 100),
+            ("c", 3, 100),
+            ("d", 4, 100),
+            ("e", 5, 100),
+            ("f", 6, 100),
+            ("g", 7, 100),
+        ]);
+        let taken: HashSet<String> = ["b".to_string()].into();
+        let served = serve(Some((3, 0, "e".into(), list)), 60, |_| true, &taken);
+        assert_eq!(
+            served
+                .list
+                .iter()
+                .map(|s| s.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "c", "d", "e", "f"]
+        );
     }
 
     #[test]

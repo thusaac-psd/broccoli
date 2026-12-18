@@ -22,5 +22,7 @@
 pub mod engine;
 pub mod stories;
 
-pub use engine::{Engine, HEARTBEAT_MS, ID_MAX, MAX_SUGGESTIONS, STALE_MS, Shot, Suggestion};
+pub use engine::{
+    Engine, HEARTBEAT_MS, ID_MAX, MAX_SUGGESTIONS, SERVED, STALE_MS, Shot, Suggestion,
+};
 pub use stories::{Reason, Stakes};

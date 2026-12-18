@@ -338,7 +338,8 @@ access = "spectator"
 
 # The director's suggestions. A director key posts the ranked list: a
 # `broadcast` route, so the host takes only a director key, a body of at most
-# 8 KiB and 10 posts a second from one key. The contest's staff read it: a
+# 16 KiB (twelve suggestions with the longest ids and labels) and 10 posts a
+# second from one key. The contest's staff read it: a
 # reason can name a run still being judged, so no key or contestant does.
 [[server.routes]]
 method = "POST"
@@ -347,7 +348,7 @@ contest = "{contest_id}"
 handler = "api_post_suggestions"
 access = "broadcast"
 scopes = ["director"]
-limits = { max_body_bytes = 8192, per_second = 10 }
+limits = { max_body_bytes = 16384, per_second = 10 }
 
 [[server.routes]]
 method = "GET"

@@ -79,10 +79,16 @@ the runs, and works beside the relay or on its own (see
 - In the freeze, a team at the top, or one level with the team above it, waits
   for a run that could change the order.
 - A team keeps trying a problem after five rejected runs.
+- Any solve in the last three minutes.
+- A team that sent a run in the last three minutes is at work on a problem,
+  whatever its result.
 
 Click a suggestion, or press its number, to put its shot in Preview, then take
 it with Space. An amber dot marks the biggest: a first solve, a new leader, or a
 move into the top three. Disqualified teams are never suggested.
+
+Once a suggestion's shot goes on air, whether you took it or **Auto** did, the
+suggestion leaves the list and the next one moves up.
 
 When the engine is not set up, the list says so and links to setup. When it
 stops answering, the list says how long ago it last did, and **Auto** stops
