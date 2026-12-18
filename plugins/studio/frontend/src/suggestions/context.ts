@@ -12,7 +12,7 @@ export interface SuggestionContext {
   above?: { name: string; gap: Gap };
   /**
    * The problem's teams solved (full marks, where the contest scores) and
-   * tried on the public board.
+   * tried on the public board, not counting a disqualified team.
    */
   problem?: { label: string; solved: number; tried: number; scored: boolean };
 }
@@ -54,7 +54,7 @@ export function contextOf(
   if (problem) {
     let solved = 0;
     let tried = 0;
-    for (const each of board.rows) {
+    for (const each of rows) {
       const cell = each.cells[j];
       if (!cell || cell.status === 'untried') continue;
       tried += 1;

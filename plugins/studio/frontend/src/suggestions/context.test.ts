@@ -99,7 +99,7 @@ test('on a scored board the facts are in points', () => {
   });
 });
 
-test('a disqualified team above is skipped', () => {
+test('a disqualified team counts nowhere: not above, not on a problem', () => {
   const board = boardOf([
     row(1, 1, 2, [solved, solved, untried], { disqualified: true }),
     row(2, 1, 1, [solved, untried, untried], { penalty_minutes: 30 }),
@@ -109,5 +109,12 @@ test('a disqualified team above is skipped', () => {
     {
       rank: 1,
     },
+  );
+  assert.deepEqual(
+    contextOf(
+      suggestion({ key: 'solve', team: 2, problem: 'B', misses: 0 }),
+      board,
+    ).problem,
+    { label: 'B', solved: 0, tried: 0, scored: false },
   );
 });

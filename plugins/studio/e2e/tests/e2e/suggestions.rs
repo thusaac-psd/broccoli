@@ -1,7 +1,8 @@
 //! The director's suggestions: only a director key posts them, every post is
 //! checked, the contest's staff read them, a team is served only while
-//! studio's own reading of the relay says its feed is up, and the list goes
-//! stale by the server's clock.
+//! studio's own reading of the relay says its feed is up, a story whose shot
+//! went on air is not offered again, and the list goes stale by the server's
+//! clock.
 
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -229,7 +230,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         assert!(refusals.recent, "{refusals:?}");
     }
     let large = json!({ "engine": "e", "made_at_ms": 1, "screens": true, "list": [],
-                        "padding": "x".repeat(9_000) });
+                        "padding": "x".repeat(17_000) });
     let res = send(&app, "POST", &route, &director, &large).await;
     assert_eq!(res.status, 413, "{}", res.text);
 
@@ -359,6 +360,10 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     let version = res.body["version"].as_i64().unwrap();
+    // The standings went on air since the freeze was first suggested: that
+    // story is told, so no reader is offered it again.
+    let res = app.get_with_token(&route, &admin).await;
+    assert_eq!(ids(&res), [format!("first-solve:{t1}:C")], "{}", res.text);
     // A minute later, as far as the show's quiet rules go.
     as_owner(
         &app,
@@ -395,6 +400,9 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         "{}",
         res.text
     );
+    // Cut to by Auto, the first solve is told too.
+    let res = app.get_with_token(&route, &admin).await;
+    assert!(ids(&res).is_empty(), "{}", res.text);
 
     // Once results are held, the console's word puts no screen on air: the
     // cut to the team whose screen is down plays its webcam.
@@ -425,6 +433,19 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
     assert_eq!(res.status, 200, "{}", res.text);
     set_results(&app, &admin, contest, "all_contest_viewers").await;
 
+    // A new story of the team is served while the relay's report is fresh.
+    let solve = json!({
+        "id": format!("solve:{t1}:C"),
+        "shot": { "scene": "team", "params": { "team": t1 } },
+        "reason": { "key": "solve", "team": t1, "problem": "C", "misses": 0 },
+        "stakes": "normal",
+        "expires_at_seconds": 14_400,
+    });
+    let res = send(&app, "POST", &route, &director, &post(json!([solve]))).await;
+    assert_eq!(res.body, json!({ "version": 2, "changed": true }));
+    let res = app.get_with_token(&route, &admin).await;
+    assert_eq!(ids(&res), [format!("solve:{t1}:C")], "{}", res.text);
+
     // A report older than three of the relay's says nothing: no team is
     // served, and auto-cut waits.
     as_owner(
@@ -433,7 +454,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
     )
     .await;
     let res = app.get_with_token(&route, &admin).await;
-    assert_eq!(ids(&res), ["freeze-soon"], "{}", res.text);
+    assert!(ids(&res).is_empty(), "{}", res.text);
 
     // Without a post for three heartbeats, by the server's clock, the list is
     // stale: readers get none, and are told so.
@@ -455,7 +476,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         &post(json!([freeze_soon()])),
     )
     .await;
-    assert_eq!(res.body, json!({ "version": 2, "changed": true }));
+    assert_eq!(res.body, json!({ "version": 3, "changed": true }));
     let res = app
         .get_with_token(&studio(contest, "log/export"), &admin)
         .await;
@@ -468,7 +489,11 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         .collect();
     assert_eq!(
         gone,
-        [(&json!("dropped"), &json!(format!("first-solve:{t1}:C")))],
+        [
+            (&json!("dropped"), &json!(format!("first-solve:{t1}:C"))),
+            (&json!("dropped"), &json!("freeze-soon")),
+            (&json!("dropped"), &json!(format!("solve:{t1}:C"))),
+        ],
         "{}",
         res.text
     );
