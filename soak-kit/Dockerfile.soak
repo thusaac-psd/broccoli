@@ -1,0 +1,41 @@
+# syntax=docker/dockerfile:1.7
+# The soak: server, mock workers, the web app's dev server, the replay, the
+# director engine, the relay stand-in, the recorder and the console and
+# overlay in headless Chromium, all in one container. Built from a checkout
+# of the repository. Every base image and download has an arm64 build, so it
+# builds natively on Apple silicon.
+FROM rust:bookworm
+
+ARG NODE_VERSION=24.14.0
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      g++ clang python3 jq curl procps psmisc xz-utils ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN arch=$(dpkg --print-architecture | sed 's/amd64/x64/') && \
+    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz" \
+      | tar -xJ -C /usr/local --strip-components=1
+
+# Playwright and its Chromium, for the console and the overlay.
+WORKDIR /tape
+RUN npm init -y > /dev/null && npm install playwright@1.63.0 && npx playwright install --with-deps chromium
+
+WORKDIR /src
+COPY . .
+RUN rustup toolchain install && rustup show active-toolchain
+# The pnpm the repository names, from npm.
+RUN npm install -g "$(node -p "require('./package.json').packageManager.split('+')[0]")"
+RUN [ -f config/config.toml ] || cp config/config.example.toml config/config.toml
+# Without debug info or incremental files the build needs a third of the
+# disk and links faster; the run needs neither.
+ENV CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+# One layer, emptied of build output at its end: the plugins' WASM is copied
+# into each plugin's own folder and the binaries stay in target/debug, so
+# the image keeps only what runs.
+RUN pnpm install --frozen-lockfile && pnpm --filter @broccoli/web-sdk build \
+    && ./scripts/build-plugins.sh \
+    && cargo build -p server -p worker -p stress-test -p broccoli-compare -p broccoli-source-guard \
+       -p broccoli-feeds \
+    && rm -rf target/debug/build target/debug/deps target/debug/incremental \
+       target/debug/.fingerprint target/wasm32-wasip1 target/plugins target/release
+
+COPY --from=kit . /tape/
+ENTRYPOINT ["bash", "/tape/soak.sh"]

@@ -1,0 +1,45 @@
+# The soak's own database, Redis and run, in a project of their own with no
+# ports on the host, so a local Broccoli keeps running. run-soak.sh sets
+# CHECKOUT, KIT, OUT, MINUTES and TEAMS.
+name: broccoli-soak
+services:
+  db:
+    image: postgres:17-alpine
+    command: ['postgres', '-c', 'max_connections=200']
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: broccoli_pg_secret
+      POSTGRES_DB: broccoli
+      BROCCOLI_DB_USER: broccoli
+      BROCCOLI_DB_PASSWORD: broccoli_app_secret
+    volumes:
+      - ${CHECKOUT:?}/config/postgres-init/20-broccoli-app-role.sh:/docker-entrypoint-initdb.d/20-broccoli-app-role.sh:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d broccoli']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--requirepass', 'broccoli_redis_secret']
+    healthcheck:
+      test: ['CMD', 'redis-cli', '-a', 'broccoli_redis_secret', 'ping']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  soak:
+    build:
+      context: ${CHECKOUT:?}
+      dockerfile: ${KIT:?}/Dockerfile.soak
+      additional_contexts:
+        kit: ${KIT:?}/tape
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    shm_size: 2gb
+    volumes:
+      - ${KIT:?}/manifest.tsv:/export/manifest.tsv:ro
+      - ${OUT:?}:/out
+    command: ['${MINUTES:-300}', '${TEAMS:-213}']
