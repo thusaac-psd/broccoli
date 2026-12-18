@@ -501,6 +501,13 @@ pub struct ServerRouteConfig {
     /// may.
     #[serde(default)]
     pub limits: Option<RouteLimits>,
+
+    /// The route reads whether its contest's results are held now
+    /// ([`crate::types::RouteContest::results_held`]). Only a route that
+    /// names a contest and shares no answer may ask: the host asks the
+    /// contest's type on each request, so no other route pays for it.
+    #[serde(default)]
+    pub results_held: bool,
 }
 
 /// A `[server.routes.limits]` table: the largest body a `broadcast` route
@@ -758,6 +765,14 @@ impl ServerRouteConfig {
         let problem = param("problem", &self.problem)?;
         if self.contest_type.is_some() && contest.is_none() {
             return Err("contest_type needs contest".into());
+        }
+        if self.results_held && contest.is_none() {
+            return Err("results_held needs contest".into());
+        }
+        if self.results_held && self.shared.is_some() {
+            return Err(
+                "a shared route cannot read results_held: its answer outlives the instant".into(),
+            );
         }
         if self.access != RouteAccessLevel::Broadcast
             && (!self.scopes.is_empty() || self.limits.is_some())
@@ -2333,6 +2348,30 @@ mod tests {
         )
         .unwrap();
         assert!(post.access().is_err(), "a spectator route only reads");
+    }
+
+    #[test]
+    fn a_route_reads_results_held_only_naming_a_contest_and_sharing_nothing() {
+        let route = |extra: &str| -> ServerRouteConfig {
+            toml::from_str(&format!(
+                "method = \"GET\"\npath = \"/contests/{{contest_id}}/x\"\nhandler = \"x\"\n{extra}"
+            ))
+            .unwrap()
+        };
+        assert!(
+            route("contest = \"{contest_id}\"\nresults_held = true")
+                .access()
+                .is_ok()
+        );
+        assert_eq!(
+            route("results_held = true").access().unwrap_err(),
+            "results_held needs contest"
+        );
+        let shared = route(
+            "contest = \"{contest_id}\"\nresults_held = true\nshared = { max_age_ms = 1000 }",
+        );
+        assert!(shared.access().unwrap_err().contains("shared route"));
+        assert!(!route("contest = \"{contest_id}\"").results_held);
     }
 
     #[test]

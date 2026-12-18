@@ -262,6 +262,21 @@ pub struct Delivered {
     pub event: LiveEvent,
 }
 
+/// Has `state`'s caches of what a live signal changes hear each signal before
+/// any stream does: the shared reads
+/// ([`crate::services::shared_reads::forget_on_live_signal`]) and the results
+/// hold rules ([`crate::services::results_hold::HoldRules::on_live_signal`]).
+pub fn retire_on_live_signals(state: &crate::state::AppState) {
+    let reads = state.shared_reads.clone();
+    state.live.observe(move |signal| {
+        crate::services::shared_reads::forget_on_live_signal(&reads, signal)
+    });
+    let rules = state.hold_rules.clone();
+    state
+        .live
+        .observe(move |signal| rules.on_live_signal(signal));
+}
+
 /// What a server hands its open streams.
 #[derive(Debug, Clone)]
 pub enum Signal {

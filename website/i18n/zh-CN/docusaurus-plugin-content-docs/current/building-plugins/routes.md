@@ -269,6 +269,81 @@ PluginHttpResponse::refuse(413, Refusal::TooManyPages, "too long")
 - `visibility::hide_outcome()` 是向查看者隐藏提交全部结果的可见性决定，与封榜或不显示任何信息的反馈级别一样。此后每个客户端都把该提交读作已隐藏，而不会读作已评测却没有结果。
 - 改变查看者能看到提交哪些内容的插件操作（例如解锁隐藏结果的令牌），在完成后调用 Web SDK 的 `announceSubmissionVisibilityChange(submissionId)`。宿主随后在应用的每个已打开标签页中重新读取该提交的每个视图，包括因结果被隐藏而停止刷新的视图。插件自己的查询若其结果取决于查看者能看到的内容（令牌数量、得分明细、按令牌提交计分的排行榜），其查询键取自 `submissionViewKeys.plugin(pluginId, ...)`，宿主会一并重新读取。请根据你的路由给出的信息决定为哪些提交提供此类操作，而不要根据提交的状态：查看者读到的可能是已隐藏的状态。
 
+## 查询比赛结果是否封存
+
+只在比赛结果公开时才展示内容的路由（直播的实时画面、首次通过的推送）声明
+`results_held`，请求里的比赛信息就会说明此刻结果是否封存：
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/contests/{contest_id}/feed"
+contest = "{contest_id}"
+results_held = true
+handler = "feed"
+```
+
+```rust
+let held = req.contest.as_ref().and_then(|c| c.results_held);
+if !held.is_some_and(|h| h.is_open()) {
+    // 封存中或无法确定：不要展示任何会泄露封存结果的内容。
+}
+```
+
+取值为 `held`、`open` 或 `unknown`。把 `unknown` 当作 `held` 处理：它表示比赛类型
+没有声明规则，或者它的回答出错、超时。主机只为声明了 `results_held` 的路由查询，
+不需要的路由不付出任何代价。`results_held` 路由必须指明比赛，且不能是 `shared`，
+因为它的回答只在读取的那一刻成立。
+
+### 声明比赛类型的规则
+
+比赛类型通过回答 `results_hold` 查询来说明如何封存结果，回答的是一条规则，而不是
+是或否。主机在每个请求中根据规则、比赛当前的时长和比赛时钟算出取值，所以封存一到
+时间，下一个请求就会读到封存，与主机缓存了什么无关：
+
+```toml
+[[server.queries]]
+topic = "results_hold"
+function = "results_hold"
+```
+
+```rust
+use broccoli_server_sdk::types::{ResultsHold, ResultsHoldQuery, hold_minutes};
+
+#[plugin_fn]
+pub fn results_hold(input: String) -> FnResult<String> {
+    let ResultsHoldQuery { contest_id } = serde_json::from_str(&input)?;
+    let host = Host::new();
+    let duration_ms = contest::clock(&host, contest_id)?.clock.duration_ms();
+    let rule = ResultsHold::LastMinutes {
+        minutes: hold_minutes(saved_minutes(&host, contest_id)?, duration_ms),
+        revealed: revealed(&host, contest_id)?,
+        opened_ms: None,
+    };
+    Ok(serde_json::to_string(&rule)?)
+}
+```
+
+规则如下：
+
+| 规则 | 开始前 | 进行中 | 结束后 |
+| --- | --- | --- | --- |
+| `never` | 公开 | 公开 | 公开 |
+| `always` | 封存 | 封存 | 封存 |
+| `until_end` | 公开 | 封存 | 公开 |
+| `last_minutes` | 公开 | 结束前 `minutes` 分钟起封存 | 封存，直到 `revealed` |
+
+已经开始的 `last_minutes` 封存不会撤回：把它开始时的比赛时间填入 `opened_ms`，
+封存期间比赛结束时间推后，只会让封存变长，而不会公开已封存的内容。
+`hold_minutes` 和 `hold_from_ms` 给出的分钟数和起点与主机相同，按规则封榜的榜单
+与它精确到毫秒一致。
+
+查询需在 200 毫秒内回答，否则路由读到 `unknown`。主机最多缓存一场比赛的规则
+10 秒，失败的回答缓存 2 秒。规则读取的、存在插件自己存储里的内容变化时（例如揭晓），
+调用 `host.live.hold_changed(contest_id)`（需要 `live` 权限）：每台服务器都会丢弃缓存的
+规则并重新查询。主机在每个请求中读取比赛的时间和暂停，并在比赛被修改、比赛的插件设置
+（或插件全局设置）保存时自行丢弃规则，这些情况都无需调用。
+
 ## 把提交放到比赛时钟上
 
 组织者可以暂停进行中的比赛。比赛暂停期间，比赛时钟停止走动，因此比赛的结束时间、封榜以及每个提交的已用时间都会顺延暂停的时长。不要自己减去 `start_time`，请通过 SDK 读取比赛时间：

@@ -250,6 +250,16 @@ pub fn init_host_functions(deps: HostFunctionDeps) -> HostFunctionRegistry {
             Waits::Returns,
             live::live_publish,
         );
+        let (live, rules) = (deps.system.live.clone(), deps.system.hold_rules.clone());
+        register_fn(
+            &mut hr,
+            "live",
+            "live_hold_changed",
+            (&[I64], &[]),
+            move |plugin_id| (plugin_id.to_string(), live.clone(), rules.clone()),
+            Waits::Returns,
+            live::live_hold_changed,
+        );
     }
     register_sql_functions(
         &mut hr,

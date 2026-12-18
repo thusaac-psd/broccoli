@@ -34,6 +34,8 @@ pub struct RouteMetaData {
     pub shared: Option<crate::manifest::SharedRead>,
     /// The list the host pages out of the route's answer.
     pub list: Option<crate::manifest::RouteList>,
+    /// The route reads whether its contest's results are held.
+    pub results_held: bool,
 }
 
 pub struct PluginEntry {
@@ -162,6 +164,7 @@ impl PluginEntry {
                         access,
                         shared,
                         list,
+                        results_held: route.results_held,
                     },
                 );
             }

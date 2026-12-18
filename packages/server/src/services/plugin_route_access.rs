@@ -174,6 +174,7 @@ async fn resolve_contest(
             phase,
             participant,
             broadcast: None,
+            results_held: None,
         }),
         problem_id,
     })
@@ -223,6 +224,7 @@ async fn spectate(
             phase,
             participant: false,
             broadcast,
+            results_held: None,
         }),
         problem_id: None,
     })
@@ -262,6 +264,7 @@ async fn send_with_key(
             phase,
             participant: false,
             broadcast: Some(pass.scope),
+            results_held: None,
         }),
         problem_id: None,
     })
@@ -374,6 +377,7 @@ mod tests {
                 phase: ContestPhase::Running,
                 participant: false,
                 broadcast: None,
+                results_held: None,
             }),
             problem_id: Some(problem),
         }

@@ -119,7 +119,7 @@ async fn handle_plugin_request_impl(
         None => authenticate(&state, &headers).await?,
     };
 
-    let (handler_name, access, shared, list, params) = {
+    let (handler_name, access, shared, list, results_held, params) = {
         let registry = state
             .plugins
             .get_registry()
@@ -163,6 +163,7 @@ async fn handle_plugin_request_impl(
             route_info.access.clone(),
             route_info.shared.clone(),
             route_info.list.clone(),
+            route_info.results_held,
             matched_route
                 .params
                 .iter()
@@ -220,6 +221,11 @@ async fn handle_plugin_request_impl(
         problem_id: resolved.problem_id,
         viewer: None,
     };
+    let mut request = request;
+    if results_held && let Some(contest) = request.contest.as_mut() {
+        contest.results_held =
+            Some(crate::services::results_hold::results_held(&state, contest.id).await);
+    }
 
     info!("Forwarding request to plugin handler: {}", handler_name);
 

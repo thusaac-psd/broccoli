@@ -775,6 +775,7 @@ mod tests {
             phase: broccoli_server_sdk::types::ContestPhase::Running,
             participant,
             broadcast: None,
+            results_held: None,
         });
         req.body = Some(body);
         req

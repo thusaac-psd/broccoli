@@ -48,6 +48,9 @@ pub struct HostFunctionSystemDeps {
     /// This server's live updates: `host.live.publish` and the submission
     /// events judging announces.
     pub live: crate::services::live_events::LiveEvents,
+    /// The contests' results hold rules this server keeps, which
+    /// `host.live.hold_changed` drops.
+    pub hold_rules: crate::services::results_hold::HoldRules,
 }
 
 /// The plugin manager as the host functions it owns hold it: weakly, so the

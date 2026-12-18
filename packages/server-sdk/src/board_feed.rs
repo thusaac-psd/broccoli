@@ -268,6 +268,7 @@ mod tests {
             phase,
             participant,
             broadcast,
+            results_held: None,
         };
         let running = ContestPhase::Running;
         // An anonymous spectator, or a signed-in non-participant.

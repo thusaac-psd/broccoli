@@ -36,6 +36,7 @@ pub mod problem_package;
 pub mod read_snapshot;
 pub(crate) mod readiness;
 pub mod registration;
+pub mod results_hold;
 pub mod shared_reads;
 pub mod submission_dispatch;
 pub mod submission_feedback;
