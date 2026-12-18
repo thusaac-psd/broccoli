@@ -64,6 +64,21 @@ async fn as_owner(app: &E2eTestApp, sql: &str) {
         .expect(sql);
 }
 
+/// Sets who reads the IOI contest's scoreboard, which decides whether its
+/// results are public: `admins_only` holds them.
+async fn set_results(app: &E2eTestApp, admin: &str, contest: i32, visibility: &str) {
+    let path = format!("/api/v1/contests/{contest}/config/ioi/contest");
+    let res = app
+        .put_with_token(
+            &path,
+            &json!({ "config": { "feedback_level": "full", "scoreboard_visibility": visibility } }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    app.set_enablement(&path, Some(true), admin).await;
+}
+
 fn post(list: Value) -> Value {
     json!({
         "engine": "broccoli-studio-engine/0.1.0",
@@ -126,6 +141,9 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         ))
         .await
         .unwrap();
+    // A board the public reads as it changes: results are public, so
+    // screens may go on air.
+    set_results(&app, &admin, contest, "all_contest_viewers").await;
     let problem = app.create_problem(&admin, "Sums").await;
     app.add_problem_to_contest_with_label(contest, problem, "C", &admin)
         .await;
@@ -350,6 +368,40 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         .post_with_token(&studio(contest, "auto/cut"), &cut(t1, version + 1), &admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    assert!(
+        res.body["program"]["params"].get("view").is_none(),
+        "{}",
+        res.text
+    );
+
+    // Once results are held, the console's word puts no screen on air: the
+    // cut to the team whose screen is down plays its webcam.
+    set_results(&app, &admin, contest, "admins_only").await;
+    let quiet = "UPDATE studio_show SET on_air_at_ms = on_air_at_ms - 60000, \
+                   manual_at_ms = manual_at_ms - 60000;";
+    as_owner(&app, quiet).await;
+    let res = app
+        .post_with_token(&studio(contest, "auto/cut"), &cut(t2, version + 2), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["program"]["params"]["view"], "cam", "{}", res.text);
+    // Staff letting screens on air while results are held puts them back:
+    // the team's screen is down, so auto-cut waits again.
+    let switch = studio(contest, "feeds/screens-while-held");
+    let res = app
+        .put_with_token(&switch, &json!({ "on": true }), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let res = app
+        .post_with_token(&studio(contest, "auto/cut"), &cut(t2, version + 3), &admin)
+        .await;
+    assert_eq!(res.status, 409, "{}", res.text);
+    assert!(res.text.contains("not known to be up"), "{}", res.text);
+    let res = app
+        .put_with_token(&switch, &json!({ "on": false }), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    set_results(&app, &admin, contest, "all_contest_viewers").await;
 
     // A report older than three of the relay's says nothing: no team is
     // served, and auto-cut waits.
