@@ -15,6 +15,7 @@ mod package;
 mod persistence;
 mod query;
 mod refusal;
+mod results_hold;
 mod start_failure;
 mod submission;
 mod submission_admission;
@@ -75,6 +76,9 @@ pub use persistence::{
 };
 pub use query::{ProblemCheckerInfo, TestCaseData, TestCaseRow};
 pub use refusal::{RefusalCode, SdkRefusal};
+pub use results_hold::{
+    DEFAULT_HOLD_MINUTES, ResultsHeld, ResultsHold, hold_from_ms, hold_minutes,
+};
 pub use start_failure::{StartFailureSigns, StartProbe};
 pub use submission::{OnSubmissionInput, OnSubmissionOutput, SourceFile};
 pub use submission_admission::*;
