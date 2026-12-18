@@ -96,6 +96,10 @@ export function ProgramScreen() {
       </div>
     );
   }
+  // The replay on air, by when it went on air: what this overlay reports
+  // the end of.
+  const replayAt =
+    shot.scene === 'replay' ? (feed.show.data?.replay?.at_ms ?? null) : null;
   // Nothing until both faces are in, so no face swaps on air.
   if (!fontsReady || !feed.contest.data) return <div className="bc-screen" />;
 
@@ -117,6 +121,7 @@ export function ProgramScreen() {
       feedToken={feed.feedToken}
       slates={feed.slates}
       chatSince={feed.show.data?.on_air_at_ms ?? null}
+      replay={replayAt === null ? null : { atMs: replayAt, call: feed.studio }}
     />
   );
 }

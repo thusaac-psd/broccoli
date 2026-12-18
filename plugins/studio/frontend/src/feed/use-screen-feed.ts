@@ -105,7 +105,15 @@ export interface ScreenFeed {
   feedToken: FeedToken;
   /** Slates by version, and the broadcast pictures they draw. */
   slates: SlateSource;
+  /** Calls one of studio's contest routes (`replay/token`) with the key. */
+  studio: StudioCall;
 }
+
+/** Calls studio's route `path` under the contest, with the screen's key. */
+export type StudioCall = (
+  path: string,
+  init?: RequestInit,
+) => Promise<Response>;
 
 /** Hands out the page's current feed token (`FeedTokens`). */
 export type FeedToken = () => Promise<string | null>;
@@ -182,7 +190,10 @@ export function useScreenFeed(
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   const [feed, setFeed] = useState<
-    Omit<ScreenFeed, 'pictures' | 'teamRuns' | 'feedToken' | 'slates'>
+    Omit<
+      ScreenFeed,
+      'pictures' | 'teamRuns' | 'feedToken' | 'slates' | 'studio'
+    >
   >(() => ({
     contest: empty(),
     show: empty(),
@@ -500,9 +511,17 @@ export function useScreenFeed(
     );
     return () => tokens.get();
   }, [keyedFetch, base, contestId]);
+  const studio = useCallback<StudioCall>(
+    (path, init) =>
+      keyedFetch(
+        `${base}/p/studio/api/plugins/studio/contests/${contestId}/${path}`,
+        init,
+      ),
+    [keyedFetch, base, contestId],
+  );
   return useMemo(
-    () => ({ ...feed, pictures, teamRuns, feedToken, slates }),
-    [feed, pictures, teamRuns, feedToken, slates],
+    () => ({ ...feed, pictures, teamRuns, feedToken, slates, studio }),
+    [feed, pictures, teamRuns, feedToken, slates, studio],
   );
 }
 

@@ -22,6 +22,7 @@ import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import {
   SuggestionList,
+  useReasonText,
   useSuggestionDetail,
 } from '../suggestions/SuggestionList.tsx';
 import { suggestionsState } from '../suggestions/suggestions.ts';
@@ -82,6 +83,13 @@ export function McScreen() {
     program?.scene === 'ceremony' && feed.ceremony.data
       ? stageLine(feed.ceremony.data)
       : null;
+  // A replay on air: the MC says what it shows, the story it replays.
+  const aired = feed.show.data?.aired;
+  const replaying =
+    program?.scene === 'replay' && aired && program.params.team === aired.team
+      ? aired
+      : null;
+  const why = useReasonText(feed.board.data);
   const next = subjectOf(preview);
   const [chosen, setChosen] = useState<Subject>(null);
   const [follow, setFollow] = useState(true);
@@ -144,6 +152,15 @@ export function McScreen() {
         <OnAirCell label={t('studio.mc.next')} shot={preview} tone="next" />
         <ClockCell clock={clock} heldBack={board?.held_back ?? false} />
       </header>
+      {replaying ? (
+        <p
+          data-testid="mc-replay"
+          className="border-b bg-muted/40 px-4 py-2 text-base"
+        >
+          <span className="text-muted-foreground">{t('studio.mc.replay')}</span>{' '}
+          <span className="font-semibold">{why(replaying.why)}</span>
+        </p>
+      ) : null}
       {onStage ? (
         <p
           data-testid="mc-stage"

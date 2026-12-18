@@ -782,6 +782,23 @@
 .bc-screen .focusbar .namebar {
   height: 56px;
 }
+/* Replay: the mark over the top left of the big slot, flat, so the clip
+   is never mistaken for live. */
+.bc-screen .replay-mark {
+  position: absolute;
+  left: var(--bc-safe-x);
+  top: var(--bc-safe-y);
+  height: 56px;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--bc-3);
+  border-left: var(--bc-1) solid var(--bc-brand);
+  background: var(--bc-ink);
+  color: var(--bc-paper);
+  font-size: var(--bc-size-m);
+  font-weight: var(--bc-weight-strong);
+  letter-spacing: 0.08em;
+}
 
 /* Problem stats: 1280 wide where the board stands. */
 .bc-screen .stats {

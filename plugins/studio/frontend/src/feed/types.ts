@@ -45,6 +45,41 @@ export interface Show {
   on_air_at_ms?: number | null;
   /** Epoch milliseconds the director last moved by hand. */
   manual_at_ms?: number | null;
+  /** The last high story that went on air: what a replay replays. */
+  aired?: Aired | null;
+  /** The replay on air, while it is. */
+  replay?: Replaying | null;
+  /** The replay the console may take now: read by staff only. */
+  replay_offer?: ReplayOffer | null;
+}
+
+/** A high story that went on air. */
+export interface Aired {
+  team: number;
+  /** When the verdict was given, epoch milliseconds on the server's clock. */
+  verdict_at_ms: number;
+  why: Why;
+  /** When it went on air, epoch milliseconds. */
+  at_ms: number;
+}
+
+/** A replay on air, and what goes back when it ends. */
+export interface Replaying {
+  /** When it went on air: its name, which an overlay gives back to end it. */
+  at_ms: number;
+  back: Shot;
+}
+
+/** A replay the console may take. */
+export interface ReplayOffer {
+  team: number;
+  verdict_at_ms: number;
+  why: Why;
+  /** How long until its end is recorded: it may be taken before, and the
+      overlay waits. */
+  ready_in_ms: number;
+  /** When the offer goes, epoch milliseconds. */
+  until_ms: number;
 }
 
 /** Why Auto took a shot: the reason of the suggestion it took. */

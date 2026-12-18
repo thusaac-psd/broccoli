@@ -103,6 +103,8 @@ class FakeShow {
   } = { heard_ms_ago: 500, stale: false, list: [] };
   /** Epoch milliseconds program last changed by Auto. */
   onAirAt: number | null = null;
+  /** The replay the server offers, if any. */
+  replayOffer: Record<string, unknown> | null = null;
   /** The Auto switches the console sent, with their bodies. */
   autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
@@ -117,6 +119,7 @@ class FakeShow {
       auto: this.auto,
       on_air_at_ms: this.onAirAt,
       manual_at_ms: null,
+      replay_offer: this.replayOffer,
     };
   }
 }
@@ -611,6 +614,74 @@ test.describe('director console', () => {
     await page.keyboard.press('h');
     await expect(pane(page, 'program')).toContainText('Frame held');
     expect(state.held).toBe(true);
+  });
+
+  for (const [locale, words] of [
+    ['en', { label: 'Replay', wait: 'Ready in 5 s', onAir: 'On air' }],
+    ['zh-CN', { label: '回放', wait: '5 秒后可播', onAir: '播出中' }],
+  ] as const) {
+    test(`offers the replay of the last story on air, counts down to it, and R readies it (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const state = new FakeShow();
+      const team = board(false).rows[2]!;
+      // The verdict was 3 s ago: the clip's end is recorded in 5 s.
+      state.replayOffer = {
+        team: team.user_id,
+        verdict_at_ms: NOW - 3_000,
+        why: { key: 'first-solve', team: team.user_id, problem: 'C' },
+        ready_in_ms: 5_000,
+        until_ms: NOW + 117_000,
+      };
+      await open(page, { state });
+      const offer = page.getByTestId('replay-offer');
+      await expect(offer).toContainText(words.label);
+      await expect(offer).toContainText(team.display_name);
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.wait,
+      );
+      await expect(async () => {
+        await page.keyboard.press('r');
+        await expect(
+          pane(page, 'preview').locator('.bc-screen'),
+        ).toHaveAttribute('data-scene', 'replay', { timeout: 1_000 });
+      }).toPass();
+      // Preview draws the team photo where the clip plays, under the mark.
+      await expect(
+        pane(page, 'preview').getByTestId('replay-mark'),
+      ).toBeVisible();
+      await page.keyboard.press('Space');
+      await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+        'data-scene',
+        'replay',
+      );
+      expect(state.program).toEqual({
+        scene: 'replay',
+        params: { team: team.user_id, verdict_at_ms: NOW - 3_000 },
+      });
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.onAir,
+      );
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath(`replay-${locale}.png`) });
+    });
+  }
+
+  test('offers no replay while the server offers none', async ({ page }) => {
+    await open(page);
+    await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'board',
+    );
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('replay-offer')).toHaveCount(0);
+    await expect(pane(page, 'preview').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'board',
+    );
   });
 
   test('a first solve the public board does not show yet is flagged', async ({

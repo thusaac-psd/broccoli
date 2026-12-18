@@ -23,14 +23,19 @@ const whole = (value: unknown): number | undefined =>
 
 /**
  * What `shot` is about, so the MC's page opens it: the team on a team card
- * or the one a board centres on, the problem of a first solve or the one
+ * or a replay or the one a board centres on, the problem of a first solve or the one
  * problem stats mark.
  */
 export function subjectOf(shot: Shot | null | undefined): Subject {
   if (!shot) return null;
   const params = shot.params ?? {};
   const team = whole(params.team) ?? whole(params.around);
-  if ((shot.scene === 'team' || shot.scene === 'board') && team !== undefined) {
+  if (
+    (shot.scene === 'team' ||
+      shot.scene === 'board' ||
+      shot.scene === 'replay') &&
+    team !== undefined
+  ) {
     return { kind: 'team', userId: team };
   }
   if (

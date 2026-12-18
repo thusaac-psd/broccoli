@@ -1,4 +1,8 @@
-import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
+import {
+  serverNow,
+  useErrorMessage,
+  useServerNow,
+} from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
@@ -89,6 +93,7 @@ import {
   tally,
 } from './model.ts';
 import { Pane } from './Pane.tsx';
+import { ReplayButton, replayShot } from './ReplayButton.tsx';
 import { RunsFeed } from './RunsFeed.tsx';
 import { ShowLog } from './ShowLog.tsx';
 import { Sources } from './Sources.tsx';
@@ -415,6 +420,10 @@ function Desk({
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
         hold();
+      } else if (event.key === 'r' || event.key === 'R') {
+        // R readies the replay the server offers, while it offers one.
+        const offer = latest.current?.replay_offer;
+        if (offer && serverNow() <= offer.until_ms) setDraft(replayShot(offer));
       } else if (event.key === '/') {
         event.preventDefault();
         searchRef.current?.focus();
@@ -910,6 +919,13 @@ function Desk({
                 </kbd>
               </Button>
             </div>
+            <ReplayButton
+              offer={show?.replay_offer}
+              board={feed.board.data}
+              now={now}
+              onAir={program.scene === 'replay'}
+              onReady={setDraft}
+            />
             <AutoSwitch
               auto={show?.auto}
               state={autoState(show, suggestionsState)}

@@ -99,3 +99,10 @@ test('on the ceremony, the MC follows the team the presenter is on', () => {
     { kind: 'team', userId: 3 },
   );
 });
+
+test('a replay is about its team', () => {
+  assert.deepEqual(
+    subjectOf({ scene: 'replay', params: { team: 7, verdict_at_ms: 1 } }),
+    { kind: 'team', userId: 7 },
+  );
+});

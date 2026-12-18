@@ -116,6 +116,31 @@ test.describe('MC tablet', () => {
     expect(unanswered).toEqual([]);
   });
 
+  test('during a replay, says which story it replays and opens its team', async ({
+    page,
+  }) => {
+    await open(page, [
+      [
+        'GET',
+        at(SHOW),
+        () => ({
+          ...show('replay', { team: 1003, verdict_at_ms: NOW - 10_000 }),
+          aired: {
+            team: 1003,
+            verdict_at_ms: NOW - 10_000,
+            why: { key: 'first-solve', team: 1003, problem: 'C' },
+            at_ms: NOW - 20_000,
+          },
+          replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
+        }),
+      ],
+    ]);
+    await expect(page.getByTestId('mc-replay')).toHaveText(
+      'Replay on air 今天也要AC solves C first',
+    );
+    await expect(page.getByTestId('mc-team')).toContainText('今天也要AC');
+  });
+
   test('stays on a picked problem until told to follow the air again', async ({
     page,
   }) => {
