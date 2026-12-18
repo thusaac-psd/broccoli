@@ -643,8 +643,8 @@ test.describe('director console', () => {
   const settled = (page: Page) =>
     page.evaluate(() =>
       Promise.all(
-        [...document.querySelectorAll('.bc-screen .scene')].flatMap((el) =>
-          el.getAnimations().map((a) => a.finished),
+        Array.from(document.querySelectorAll('.bc-screen .scene')).flatMap(
+          (el) => el.getAnimations().map((a) => a.finished),
         ),
       ).then(() => document.fonts.ready),
     );
