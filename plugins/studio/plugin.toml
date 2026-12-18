@@ -464,6 +464,17 @@ contest = "{contest_id}"
 permission = "contest:manage"
 handler = "api_playback"
 
+# A replay token for the replay on air or in preview: one team's webcam,
+# a short clip of the last minutes. A GET, as the feed token is, and
+# declared `spectator` so an overlay key reaches it; the handler answers
+# only an overlay key or the contest's staff.
+[[server.routes]]
+method = "GET"
+path = "/api/plugins/studio/contests/{contest_id}/replay/token"
+contest = "{contest_id}"
+handler = "api_replay_token"
+access = "spectator"
+
 # What contestants are told: whether machines capture and what is
 # recorded. Anyone signed in who sees the contest asks; it answers people
 # registered in it, and null to everyone else, staff included.

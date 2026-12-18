@@ -9,6 +9,7 @@ import { useState } from 'react';
 
 import type { RecordingNotice as Notice } from '../feed/types.ts';
 import { noticeKey } from './notice.ts';
+import { REPLAY_KEEP_MINUTES } from './recording.ts';
 
 /** How often the notice is read again: staff change it before a contest. */
 const NOTICE_STALE_MS = 60_000;
@@ -55,7 +56,10 @@ function NoticeLine({ contestId }: { contestId: number }) {
   if (state.status !== 'data' || state.data === null) return null;
   const key = noticeKey(state.data);
   if (!key) return null;
-  const text = t(key, { days: state.data.retention_days });
+  const text = t(key, {
+    days: state.data.retention_days,
+    minutes: REPLAY_KEEP_MINUTES,
+  });
   if (dismissed === text) return null;
   const dismiss = () => {
     try {

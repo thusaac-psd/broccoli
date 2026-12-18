@@ -321,7 +321,12 @@ export interface SeatsApplied {
 }
 
 /** Which feeds the relay records. */
-export type RecordingMode = 'off' | 'webcams' | 'screens' | 'both';
+/** What is recorded: `replays` keeps the last 10 minutes of webcams for the
+    broadcast's replays; the others keep what they name for the days set. */
+export type RecordingMode = 'off' | 'replays' | 'webcams' | 'screens' | 'both';
+
+/** The modes that keep recordings for days. */
+export type FullRecordingMode = 'webcams' | 'screens' | 'both';
 
 /** The relay's disk, as it last reported it. */
 export interface RelayDisk {
@@ -364,6 +369,9 @@ export interface Danmaku {
 /** Recording, for the setup page (`studio`'s `recording` route). */
 export interface Recording {
   mode: RecordingMode;
+  /** Staff saved a choice; until then `mode` is the default: replays once
+      a relay is set, else off. */
+  chosen: boolean;
   retention_days: number;
   /** From half an hour before the start to half an hour after the close. */
   window_start_ms: number;
@@ -375,8 +383,14 @@ export interface Recording {
   stopped_for_space: boolean;
   /** Machines assigned a team and not stopped. */
   machines: number;
-  /** What each mode takes over the window, in bytes. */
-  estimates: { webcams: number; screens: number; both: number };
+  /** What each mode takes over the window, in bytes; replays at any one
+      time, since they keep only the last minutes. */
+  estimates: {
+    replays: number;
+    webcams: number;
+    screens: number;
+    both: number;
+  };
   disk: RelayDisk | null;
   relay_heard_secs_ago: number | null;
   /** When the newest recordings are due for deletion. */

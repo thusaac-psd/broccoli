@@ -1,5 +1,7 @@
 //! Recording: the relay's MediaMTX writes the team feeds to its own disk,
-//! in fMP4 segments, while the contest runs. Off until staff turn it on.
+//! in fMP4 segments, while the contest runs. Until staff choose, a contest
+//! with a relay keeps the last [`REPLAY_KEEP_MINUTES`] of webcams for
+//! replays, and one without records nothing.
 //!
 //! Studio decides; the relay obeys through its report answer. Each report
 //! says what to record now: the feeds the setting names, within the
@@ -35,20 +37,27 @@ fn announce(host: &Host, contest_id: i32) {
     }
 }
 
-/// Which feeds are recorded.
+/// Which feeds are recorded: `Replays` keeps only the last
+/// [`REPLAY_KEEP_MINUTES`] of webcams, for the broadcast's replays; the
+/// others keep what they name for the retention's days.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
     Off,
+    Replays,
     Webcams,
     Screens,
     Both,
 }
 
+/// How long `Replays` keeps webcams, in minutes: a replay plays the moments
+/// after a verdict, never older footage.
+pub const REPLAY_KEEP_MINUTES: i32 = 10;
+
 impl Mode {
     pub fn webcams(self) -> bool {
-        matches!(self, Self::Webcams | Self::Both)
+        matches!(self, Self::Replays | Self::Webcams | Self::Both)
     }
 
     pub fn screens(self) -> bool {
@@ -58,6 +67,7 @@ impl Mode {
     fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",
+            Self::Replays => "replays",
             Self::Webcams => "webcams",
             Self::Screens => "screens",
             Self::Both => "both",
@@ -67,6 +77,7 @@ impl Mode {
     fn parse(text: &str) -> Result<Self, SdkError> {
         match text {
             "off" => Ok(Self::Off),
+            "replays" => Ok(Self::Replays),
             "webcams" => Ok(Self::Webcams),
             "screens" => Ok(Self::Screens),
             "both" => Ok(Self::Both),
@@ -130,6 +141,10 @@ pub struct RecordAnswer {
     pub screens: bool,
     /// MediaMTX deletes segments older than this.
     pub delete_after_days: i32,
+    /// For replays only, MediaMTX deletes segments older than this many
+    /// minutes instead; a relay that knows only days keeps a day.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delete_after_minutes: Option<i32>,
     /// Delete every recording now, then report this id back as deleted.
     pub delete: Option<String>,
     /// Seconds until the window closes, 0 once it has: a relay that stops
@@ -147,8 +162,14 @@ pub fn record_now(mode: Mode, in_window: bool, disk: Option<&DiskReport>) -> (bo
 }
 
 /// The bytes `machines` capturing machines record in `secs` under `mode`,
-/// at the bitrates the agents encode at.
+/// at the bitrates the agents encode at. Replays hold their minutes and one
+/// 60 s segment not yet deleted, however long the window.
 pub fn estimate_bytes(mode: Mode, machines: i64, secs: i64) -> u64 {
+    let secs = if mode == Mode::Replays {
+        secs.min(i64::from(REPLAY_KEEP_MINUTES) * 60 + 60)
+    } else {
+        secs
+    };
     let kbps = u64::from(if mode.webcams() { WEBCAM.kbps } else { 0 })
         + u64::from(if mode.screens() { SCREEN.kbps } else { 0 });
     kbps * 1000 / 8 * machines.max(0) as u64 * secs.max(0) as u64
@@ -157,6 +178,10 @@ pub fn estimate_bytes(mode: Mode, machines: i64, secs: i64) -> u64 {
 #[derive(Debug, Deserialize)]
 struct Row {
     mode: String,
+    /// Staff saved a choice, or asked for a delete; the relay's own reports
+    /// store a row with no one's name.
+    #[serde(default)]
+    chosen: bool,
     retention_days: i32,
     delete_id: Option<String>,
     disk: Option<Value>,
@@ -170,7 +195,7 @@ struct Row {
 fn row(host: &Host, contest_id: i32) -> Result<Row, SdkError> {
     let row: Option<Row> = host.db.query_one_with_args(
         &format!(
-            "SELECT mode, retention_days, delete_id, disk, \
+            "SELECT mode, changed_by <> '' AS chosen, retention_days, delete_id, disk, \
                     {} AS last_recorded_ms, {} AS deleted_ms, deleted_by \
              FROM studio_recording WHERE contest_id = $1",
             instant_ms_sql("last_recorded_at"),
@@ -180,6 +205,7 @@ fn row(host: &Host, contest_id: i32) -> Result<Row, SdkError> {
     )?;
     Ok(row.unwrap_or(Row {
         mode: Mode::Off.as_str().into(),
+        chosen: false,
         retention_days: RETENTION_DEFAULT_DAYS,
         delete_id: None,
         disk: None,
@@ -187,6 +213,22 @@ fn row(host: &Host, contest_id: i32) -> Result<Row, SdkError> {
         deleted_ms: None,
         deleted_by: None,
     }))
+}
+
+/// What contest `contest_id` records under `row`: staff's choice, or until
+/// they choose, replays once a relay is set and nothing before.
+fn mode_of(host: &Host, contest_id: i32, row: &Row) -> Result<Mode, SdkError> {
+    if row.chosen {
+        return Mode::parse(&row.mode);
+    }
+    Ok(default_mode(
+        crate::feeds::read(host, contest_id)?.relay_url.is_some(),
+    ))
+}
+
+/// The mode before staff choose: replays with a relay, else off.
+pub fn default_mode(relay_set: bool) -> Mode {
+    if relay_set { Mode::Replays } else { Mode::Off }
 }
 
 fn disk_of(row: &Row) -> Result<Option<DiskReport>, SdkError> {
@@ -320,13 +362,14 @@ pub fn on_report(
         )?;
     }
     let row = row(host, contest_id)?;
+    let mode = mode_of(host, contest_id, &row)?;
     let window = window(host, contest_id)?;
     let in_window = window.contains_now();
     // A delete pending stops recording until the relay says it is done.
     let (webcams, screens) = if row.delete_id.is_some() {
         (false, false)
     } else {
-        record_now(Mode::parse(&row.mode)?, in_window, disk_of(&row)?.as_ref())
+        record_now(mode, in_window, disk_of(&row)?.as_ref())
     };
     if webcams || screens {
         host.db.execute_with_args(
@@ -337,7 +380,12 @@ pub fn on_report(
     Ok(RecordAnswer {
         webcams,
         screens,
-        delete_after_days: row.retention_days,
+        delete_after_days: if mode == Mode::Replays {
+            1
+        } else {
+            row.retention_days
+        },
+        delete_after_minutes: (mode == Mode::Replays).then_some(REPLAY_KEEP_MINUTES),
         delete: row.delete_id,
         stop_in_secs: window.left_secs(),
     })
@@ -347,6 +395,8 @@ pub fn on_report(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecordingView {
     pub mode: Mode,
+    /// Staff chose the mode; until then it is the default.
+    pub chosen: bool,
     pub retention_days: i32,
     /// The window, in epoch milliseconds.
     pub window_start_ms: i64,
@@ -434,6 +484,8 @@ pub fn export_playbacks(
 /// What each mode takes over the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Estimates {
+    /// Steady, not over the window: the last minutes only.
+    pub replays: u64,
     pub webcams: u64,
     pub screens: u64,
     pub both: u64,
@@ -452,7 +504,7 @@ struct Heard {
 /// Contest `contest_id`'s recording, for the setup page.
 pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
     let row = row(host, contest_id)?;
-    let mode = Mode::parse(&row.mode)?;
+    let mode = mode_of(host, contest_id, &row)?;
     let disk = disk_of(&row)?;
     let window = window(host, contest_id)?;
     let in_window = window.contains_now();
@@ -474,14 +526,18 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
         &[Value::from(contest_id)],
     )?;
     let relay_heard_secs_ago = heard.and_then(|h| h.secs);
-    let due_ms = row
-        .last_recorded_ms
-        .map(|at| at + f64::from(row.retention_days) * 86_400_000.0);
+    let keep_ms = if mode == Mode::Replays {
+        f64::from(REPLAY_KEEP_MINUTES) * 60_000.0
+    } else {
+        f64::from(row.retention_days) * 86_400_000.0
+    };
+    let due_ms = row.last_recorded_ms.map(|at| at + keep_ms);
     let now_ms = window.now_ms as f64;
     let overdue = due_ms.is_some_and(|due| due < now_ms)
         && relay_heard_secs_ago.is_none_or(|secs| secs > RELAY_SILENT_SECS);
     Ok(RecordingView {
         mode,
+        chosen: row.chosen,
         retention_days: row.retention_days,
         window_start_ms: window.start_ms,
         window_end_ms: window.end_ms,
@@ -495,6 +551,7 @@ pub fn read(host: &Host, contest_id: i32) -> Result<RecordingView, SdkError> {
             && !recording_screens,
         machines,
         estimates: Estimates {
+            replays: estimate_bytes(Mode::Replays, machines, secs),
             webcams: estimate_bytes(Mode::Webcams, machines, secs),
             screens: estimate_bytes(Mode::Screens, machines, secs),
             both: estimate_bytes(Mode::Both, machines, secs),
@@ -530,7 +587,7 @@ pub fn notice(host: &Host, contest_id: i32) -> Result<Notice, SdkError> {
     )?;
     Ok(Notice {
         capture: machines.is_some_and(|c| c.n > 0),
-        mode: Mode::parse(&row.mode)?,
+        mode: mode_of(host, contest_id, &row)?,
         retention_days: row.retention_days,
     })
 }
@@ -545,7 +602,28 @@ mod tests {
         assert_eq!(record_now(Mode::Webcams, true, None), (true, false));
         assert_eq!(record_now(Mode::Screens, true, None), (false, true));
         assert_eq!(record_now(Mode::Off, true, None), (false, false));
+        assert_eq!(record_now(Mode::Replays, true, None), (true, false));
+        assert_eq!(record_now(Mode::Replays, false, None), (false, false));
         assert_eq!(record_now(Mode::Both, false, None), (false, false));
+    }
+
+    #[test]
+    fn until_staff_choose_a_contest_with_a_relay_keeps_replays() {
+        assert_eq!(default_mode(true), Mode::Replays);
+        assert_eq!(default_mode(false), Mode::Off);
+        assert_eq!(Mode::parse("replays").unwrap(), Mode::Replays);
+        assert_eq!(Mode::Replays.as_str(), "replays");
+        assert!(Mode::Replays.webcams() && !Mode::Replays.screens());
+    }
+
+    #[test]
+    fn replays_hold_their_last_minutes_however_long_the_window() {
+        // 200 webcams at 1 Mbps for 10 minutes and one segment: 16.5 GB.
+        assert_eq!(
+            estimate_bytes(Mode::Replays, 200, 6 * 3600),
+            1_000 * 125 * 200 * 660
+        );
+        assert_eq!(estimate_bytes(Mode::Replays, 1, 8), 1_000_000);
     }
 
     #[test]

@@ -24,7 +24,11 @@ import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { useStudioApi } from '../console/api.ts';
-import type { Recording, RecordingMode } from '../feed/types.ts';
+import type {
+  FullRecordingMode,
+  Recording,
+  RecordingMode,
+} from '../feed/types.ts';
 import { noticeKey } from './notice.ts';
 import {
   estimateOf,
@@ -32,6 +36,7 @@ import {
   freePercent,
   LOW_FREE_PERCENT,
   recordingState,
+  REPLAY_KEEP_MINUTES,
   tight,
 } from './recording.ts';
 
@@ -41,7 +46,14 @@ const RECORDING_POLL_MS = 10_000;
 const recordingKey = (contestId: number) =>
   ['studio', String(contestId), 'recording'] as const;
 
-const MODES: readonly RecordingMode[] = ['off', 'webcams', 'screens', 'both'];
+/** The choice the page offers first: nothing, replays, or keeping feeds
+    for days (`full`, then which feeds). */
+type Plan = 'off' | 'replays' | 'full';
+const PLANS: readonly Plan[] = ['off', 'replays', 'full'];
+const FULL: readonly FullRecordingMode[] = ['webcams', 'screens', 'both'];
+
+const planOf = (mode: RecordingMode): Plan =>
+  mode === 'off' || mode === 'replays' ? mode : 'full';
 
 /**
  * Recording on the relay: what it records, for how long, how it stands on
@@ -83,7 +95,7 @@ export function RecordingPanel({ contestId }: { contestId: number }) {
             <Warnings view={view} />
             <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
               <Setting
-                key={`${view.mode}:${view.retention_days}`}
+                key={`${view.mode}:${view.chosen}:${view.retention_days}`}
                 contestId={contestId}
                 view={view}
               />
@@ -155,7 +167,10 @@ function Status({ view }: { view: Recording }) {
         view.due_ms === null ? (
           '—'
         ) : (
-          <Timestamp value={view.due_ms} format="date" />
+          <Timestamp
+            value={view.due_ms}
+            format={view.mode === 'replays' ? 'time' : 'date'}
+          />
         ),
       testId: 'recording-due',
     },
@@ -220,7 +235,13 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
   const [days, setDays] = useState<number | undefined>(view.retention_days);
   const [confirm, confirmDialog] = useConfirmDialog();
   const labelId = useId();
+  const fullId = useId();
   const daysId = useId();
+  const plan = planOf(mode);
+  // Back to keeping feeds for days picks what was kept last, else webcams.
+  const lastFull: FullRecordingMode =
+    planOf(view.mode) === 'full' ? (view.mode as FullRecordingMode) : 'webcams';
+  const choosePlan = (next: Plan) => setMode(next === 'full' ? lastFull : next);
   const save = useMutation({
     mutationFn: () =>
       studio.saveRecording({
@@ -234,14 +255,20 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
     onError: (error) =>
       toast.error(errorMessage(error, t('studio.setup.recording.failed'))),
   });
-  const changed = mode !== view.mode || days !== view.retention_days;
+  // Until staff save, the default stands unsaved: saving it as it is
+  // makes it their choice.
+  const changed =
+    !view.chosen ||
+    mode !== view.mode ||
+    (plan === 'full' && days !== view.retention_days);
   const estimate = estimateOf(view, mode);
   const onSave = () => {
-    if (view.mode !== 'off' || mode === 'off') {
+    if (plan !== 'full' || planOf(view.mode) === 'full') {
       save.mutate();
       return;
     }
-    // Turning recording on puts terabytes on the relay: say how much first.
+    // Keeping feeds for days puts terabytes on the relay: say how much
+    // first.
     confirm({
       title: t('studio.setup.recording.turnOnTitle'),
       description: (
@@ -275,22 +302,60 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
       </h3>
       <ChoiceCards
         aria-labelledby={labelId}
-        columns={2}
-        value={mode}
-        onChange={setMode}
-        options={MODES.map((value) => ({
+        columns={3}
+        value={plan}
+        onChange={choosePlan}
+        options={PLANS.map((value) => ({
           value,
-          title: t(`studio.setup.recording.mode.${value}`),
+          title: t(`studio.setup.recording.plan.${value}`, {
+            minutes: REPLAY_KEEP_MINUTES,
+          }),
           note:
-            value === 'off' ? undefined : (
-              <span data-testid={`estimate-${value}`}>
+            value === 'replays' ? (
+              <span data-testid="estimate-replays">
                 {t('studio.setup.recording.about', {
-                  size: formatBytes(estimateOf(view, value)),
+                  size: formatBytes(estimateOf(view, 'replays')),
                 })}
               </span>
-            ),
+            ) : undefined,
         }))}
       />
+      {!view.chosen ? (
+        <p
+          className="text-xs text-muted-foreground"
+          data-testid="recording-default"
+        >
+          {t(
+            view.mode === 'replays'
+              ? 'studio.setup.recording.defaultReplays'
+              : 'studio.setup.recording.defaultOff',
+          )}
+        </p>
+      ) : null}
+      {plan === 'full' ? (
+        <>
+          <h4 id={fullId} className="text-xs font-semibold">
+            {t('studio.setup.recording.fullWhich')}
+          </h4>
+          <ChoiceCards
+            aria-labelledby={fullId}
+            columns={3}
+            value={mode as FullRecordingMode}
+            onChange={setMode}
+            options={FULL.map((value) => ({
+              value,
+              title: t(`studio.setup.recording.mode.${value}`),
+              note: (
+                <span data-testid={`estimate-${value}`}>
+                  {t('studio.setup.recording.about', {
+                    size: formatBytes(estimateOf(view, value)),
+                  })}
+                </span>
+              ),
+            }))}
+          />
+        </>
+      ) : null}
       <p
         className={
           tight(view, mode)
@@ -299,30 +364,38 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
         }
         data-testid="recording-estimate"
       >
-        {mode === 'off'
+        {plan === 'off'
           ? t('studio.setup.recording.offHint')
-          : t('studio.setup.recording.estimate', {
-              size: formatBytes(estimate),
-              machines: view.machines,
-              free: view.disk ? formatBytes(view.disk.free_bytes) : '—',
-            })}
+          : plan === 'replays'
+            ? t('studio.setup.recording.replaysHint', {
+                size: formatBytes(estimate),
+                machines: view.machines,
+                minutes: REPLAY_KEEP_MINUTES,
+              })
+            : t('studio.setup.recording.estimate', {
+                size: formatBytes(estimate),
+                machines: view.machines,
+                free: view.disk ? formatBytes(view.disk.free_bytes) : '—',
+              })}
       </p>
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <Label htmlFor={daysId} className="text-xs">
-            {t('studio.setup.recording.keep')}
-          </Label>
-          <NumberInput
-            id={daysId}
-            value={days}
-            onChange={setDays}
-            min={1}
-            max={365}
-            integer
-            unit={t('studio.setup.recording.days')}
-            className="w-32"
-          />
-        </div>
+        {plan === 'full' ? (
+          <div className="flex flex-col gap-1">
+            <Label htmlFor={daysId} className="text-xs">
+              {t('studio.setup.recording.keep')}
+            </Label>
+            <NumberInput
+              id={daysId}
+              value={days}
+              onChange={setDays}
+              min={1}
+              max={365}
+              integer
+              unit={t('studio.setup.recording.days')}
+              className="w-32"
+            />
+          </div>
+        ) : null}
         <Button
           type="button"
           disabled={!changed || days === undefined || save.isPending}
@@ -331,9 +404,11 @@ function Setting({ contestId, view }: { contestId: number; view: Recording }) {
           {t('studio.setup.recording.save')}
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">
-        {t('studio.setup.recording.keepHint')}
-      </p>
+      {plan === 'full' ? (
+        <p className="text-xs text-muted-foreground">
+          {t('studio.setup.recording.keepHint')}
+        </p>
+      ) : null}
       {confirmDialog}
     </div>
   );
@@ -345,7 +420,9 @@ function Notice({ view }: { view: Recording }) {
   const id = useId();
   const [copied, setCopied] = useState(false);
   const key = noticeKey({ capture: view.machines > 0, mode: view.mode });
-  const text = key ? t(key, { days: view.retention_days }) : '';
+  const text = key
+    ? t(key, { days: view.retention_days, minutes: REPLAY_KEEP_MINUTES })
+    : '';
   const copy = () => {
     const field = document.getElementById(id) as HTMLTextAreaElement | null;
     field?.select();
@@ -417,7 +494,11 @@ function Opened({ view }: { view: Recording }) {
               />
               <span className="min-w-0 truncate">
                 {t('studio.setup.recording.openedBy', {
-                  viewer: entry.viewer,
+                  // A replay on air is logged as `replay`, not a person.
+                  viewer:
+                    entry.viewer === 'replay'
+                      ? t('studio.setup.recording.replayViewer')
+                      : entry.viewer,
                   team:
                     entry.display_name ?? t('studio.setup.recording.goneTeam'),
                 })}

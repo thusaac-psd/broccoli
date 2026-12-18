@@ -1500,6 +1500,7 @@ test.describe('recording', () => {
                 : {
                     ...current,
                     mode: body.mode as string,
+                    chosen: true,
                     retention_days: body.retention_days as number,
                   };
             return route.fulfill({ json: current });
@@ -1518,11 +1519,17 @@ test.describe('recording', () => {
   }) => {
     const { writes, unanswered } = await recordingTab(page, recording());
     await expect(page.getByTestId('recording-state')).toHaveText('Off');
-    await expect(page.getByTestId('estimate-both')).toHaveText('About 1.4 TB');
+    await expect(page.getByTestId('estimate-replays')).toHaveText(
+      'About 16.5 GB',
+    );
     // Machines capture, so the notice says the feeds go live.
     await expect(page.getByTestId('recording-notice')).toHaveValue(
       'Your webcam and screen are shown on the contest broadcast. They are not recorded.',
     );
+    // Keeping feeds for days is chosen, then which feeds.
+    await expect(page.getByTestId('estimate-both')).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Full' }).click();
+    await expect(page.getByTestId('estimate-both')).toHaveText('About 1.4 TB');
     await page.getByRole('radio', { name: /Webcams and screens/ }).click();
     await expect(page.getByTestId('recording-estimate')).toContainText(
       'About 1.4 TB over the window for 200 machines, against 3.2 TB free',
@@ -1552,6 +1559,61 @@ test.describe('recording', () => {
     expect(unanswered).toEqual([]);
   });
 
+  test('keeps replays by default once a relay is set, says so, and saves it as chosen', async ({
+    page,
+  }) => {
+    const { writes, unanswered } = await recordingTab(
+      page,
+      recording({ mode: 'replays', chosen: false, recording_webcams: true }),
+    );
+    await expect(page.getByTestId('recording-state')).toHaveText('Recording');
+    await expect(
+      page.getByRole('radio', {
+        name: /Replays only \(last 10 minutes of webcams\)/,
+      }),
+    ).toBeChecked();
+    await expect(page.getByTestId('recording-default')).toContainText(
+      'Replays only is the default once a relay is set.',
+    );
+    await expect(page.getByTestId('recording-estimate')).toContainText(
+      'About 16.5 GB at any one time for 200 machines',
+    );
+    // No days to keep: replays keep minutes.
+    await expect(page.getByLabel('Keep for')).toHaveCount(0);
+    await expect(page.getByTestId('recording-notice')).toHaveValue(
+      'Your webcam and screen are shown on the contest broadcast. The last 10 minutes of your webcam are kept so the broadcast can replay a moment, then deleted. Nothing else is recorded.',
+    );
+    // Saving the default as it is makes it the staff's choice, with no
+    // terabytes to confirm.
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect
+      .poll(() => writes)
+      .toEqual([
+        {
+          method: 'PUT',
+          path: '',
+          body: { mode: 'replays', retention_days: 30 },
+        },
+      ]);
+    await expect(page.getByTestId('recording-default')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(unanswered).toEqual([]);
+  });
+
+  test('reads replays only in Chinese', async ({ page }) => {
+    await recordingTab(
+      page,
+      recording({ mode: 'replays', chosen: false }),
+      'zh-CN',
+    );
+    await expect(
+      page.getByRole('radio', { name: /仅回放（摄像头最近 10 分钟）/ }),
+    ).toBeChecked();
+    await expect(page.getByTestId('recording-default')).toContainText(
+      '填写中继地址后默认为“仅回放”',
+    );
+  });
+
   test('warns when the estimate does not fit the relay', async ({ page }) => {
     await recordingTab(
       page,
@@ -1559,6 +1621,7 @@ test.describe('recording', () => {
         disk: { free_bytes: 1e12, total_bytes: 4e12, recorded_bytes: 0 },
       }),
     );
+    await page.getByRole('radio', { name: 'Full' }).click();
     await page.getByRole('radio', { name: /Webcams and screens/ }).click();
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByRole('dialog')).toContainText(
@@ -1676,6 +1739,14 @@ test.describe('recording', () => {
         viewer: 'admin',
         at_ms: NOW - 3_600_000,
       },
+      // A replay on air is logged under `replay`, not a person.
+      {
+        user_id: 7,
+        username: 'tsinghua_1',
+        display_name: 'Tsinghua University: Three Body Problem',
+        viewer: 'replay',
+        at_ms: NOW - 7_200_000,
+      },
     ];
     await recordingTab(page, recording());
     await expect(page.getByTestId('recording')).toContainText(
@@ -1684,7 +1755,7 @@ test.describe('recording', () => {
     for (const locale of ['en', 'zh-CN']) {
       await recordingTab(page, recording({ playbacks }), locale);
       const opened = page.getByTestId('recording-opened').getByRole('listitem');
-      await expect(opened).toHaveCount(2);
+      await expect(opened).toHaveCount(3);
       await expect(opened.first()).toContainText(
         locale === 'en'
           ? 'judge_li opened Tsinghua University: Three Body Problem'
@@ -1694,6 +1765,11 @@ test.describe('recording', () => {
         locale === 'en'
           ? 'admin opened a removed team'
           : 'admin 查看了 已删除的队伍',
+      );
+      await expect(opened.nth(2)).toContainText(
+        locale === 'en'
+          ? 'A replay on air opened Tsinghua University: Three Body Problem'
+          : '直播回放 查看了 Tsinghua University: Three Body Problem',
       );
     }
   });
