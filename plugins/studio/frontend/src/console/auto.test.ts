@@ -9,7 +9,7 @@ import type {
   Shot,
   Show,
 } from '../feed/types.ts';
-import type { Moment } from '../moments/moments.ts';
+import type { Suggestion } from '../suggestions/suggestions.ts';
 import {
   autoStep,
   DWELL_MS,
@@ -18,7 +18,6 @@ import {
   MIN_SHOT_MS,
   REPEAT_MS,
   teamShowable,
-  whyOf,
 } from './auto.ts';
 
 const board: Shot = { scene: 'board', params: {} };
@@ -45,38 +44,36 @@ function showOf(patch: Partial<Show> = {}, auto: Partial<Auto> = {}): Show {
   };
 }
 
-const moment = (id: number, kind: Moment['kind'] = 'first-solve'): Moment => ({
-  id: `${kind}:${id}`,
-  kind,
-  weight: 100,
-  team: { userId: id, name: `Team ${id}`, rank: id },
-  problem: 'C',
+const moment = (id: number): Suggestion => ({
+  id: `first-solve:${id}`,
   shot: team(id),
+  reason: { key: 'first-solve', team: id, problem: 'C' },
+  stakes: 'high',
+  expires_at_seconds: 600,
 });
 
 const NOW = 100_000;
-const seen = (moments: Moment[], at = NOW) =>
+const seen = (moments: Suggestion[], at = NOW) =>
   new Map(moments.map((m) => [m.id, at]));
 
-function step(show: Show, moments: Moment[], extra = {}) {
+function step(show: Show, moments: Suggestion[], extra = {}) {
   return autoStep({
     show,
     console: 'a',
     nowMs: NOW,
-    moments,
+    suggestions: moments,
     firstSeen: seen(moments),
     showable: () => true,
     ...extra,
   });
 }
 
-test('the driving console cuts to the best fresh moment, with its reason', () => {
+test('the driving console cuts to the best fresh suggestion, with its reason', () => {
   const found = step(showOf(), [moment(7), moment(8)]);
   assert.equal(found?.kind, 'cut');
   assert.deepEqual(found?.kind === 'cut' && found.why, {
-    kind: 'first-solve',
+    key: 'first-solve',
     team: 7,
-    name: 'Team 7',
     problem: 'C',
   });
 });
@@ -120,7 +117,7 @@ test('it never cuts away from a shot the director chose', () => {
   assert.equal(step(split, [moment(7)]), null);
 });
 
-test('it skips stale moments, recent teams and feeds it may not show', () => {
+test('it skips stale suggestions, recent teams and feeds it may not show', () => {
   const moments = [moment(7), moment(8), moment(9)];
   const firstSeen = new Map([
     ['first-solve:7', NOW - FRESH_MS - 1],
@@ -135,7 +132,7 @@ test('it skips stale moments, recent teams and feeds it may not show', () => {
     show,
     console: 'a',
     nowMs: NOW,
-    moments,
+    suggestions: moments,
     firstSeen,
     showable: (id) => id !== 9,
   });
@@ -144,11 +141,16 @@ test('it skips stale moments, recent teams and feeds it may not show', () => {
     show,
     console: 'a',
     nowMs: NOW,
-    moments,
+    suggestions: moments,
     firstSeen,
     showable: () => true,
   });
-  assert.equal(later?.kind === 'cut' && later.moment.team?.userId, 9);
+  assert.equal(
+    later?.kind === 'cut' &&
+      later.suggestion.reason.key === 'first-solve' &&
+      later.suggestion.reason.team,
+    9,
+  );
 });
 
 test('with nothing new it goes back once its own shot has run its time', () => {
@@ -269,18 +271,4 @@ test('a team is shown only with the feed the shot plays up and its machine confi
     }),
     true,
   );
-});
-
-test('a reason carries what the moment says, and no more', () => {
-  const pass: Moment = {
-    ...moment(4, 'about-to-pass'),
-    passes: 'Team 3',
-  };
-  assert.deepEqual(whyOf(pass), {
-    kind: 'about-to-pass',
-    team: 4,
-    name: 'Team 4',
-    problem: 'C',
-    passes: 'Team 3',
-  });
 });

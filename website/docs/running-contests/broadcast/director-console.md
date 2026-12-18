@@ -54,30 +54,39 @@ never reaches the stream.
 
 The console works from the keyboard. Keys do nothing while you type in a field.
 
-| Key       | Does                                                 |
-| --------- | ---------------------------------------------------- |
-| Space     | Take. Holding it down takes once.                    |
-| U         | Undo.                                                |
-| H         | Hold frame, or release it.                           |
-| M         | Put the top suggested moment in Preview.             |
-| /         | Search for a team on the board or the team card.     |
-| 1 to 8    | Pick a scene, in the order of the table above.       |
+| Key                | Does                                             |
+| ------------------ | ------------------------------------------------ |
+| Space              | Take. Holding it down takes once.                |
+| U                  | Undo.                                            |
+| H                  | Hold frame, or release it.                       |
+| 1 to 5             | Put that suggestion's shot in Preview.           |
+| /                  | Search for a team on the board or the team card. |
+| Shift+1 to Shift+8 | Pick a scene, in the order of the table above.   |
 
-## Moments
+## Suggestions
 
-**Moments** suggests what is worth a cut right now, read from the public board
-and runs alone, with the most newsworthy first.
+**Suggestions** lists up to five shots worth taking right now, most newsworthy
+first. They come from the suggestions engine, which reads the public board and
+the runs, and works beside the relay or on its own (see
+[Setting up a broadcast](./setup.md)). Each one says why in a plain sentence:
 
-- A team solves a problem first. It stays a moment for ten minutes.
-- A team takes the lead. It also stays for ten minutes.
+- A team solves a problem first, or takes the lead. Either stays news for ten
+  minutes.
+- A team in the top ten passes or draws level with the team above it, or climbs
+  into the top ten.
+- A team solves a problem after four or more rejected runs.
 - The board freezes in five minutes or less.
-- A team level with the team above it has a run being judged that would put
-  it ahead.
-- A team has three or more rejected tries on one problem it has not solved.
+- In the freeze, a team at the top, or one level with the team above it, waits
+  for a run that could change the order.
+- A team keeps trying a problem after five rejected runs.
 
-Click a moment, or press M for the top one, to put its shot in Preview. When
-the board stops updating, the list dims and says its moments may be out of
-date. Disqualified teams never make a moment.
+Click a suggestion, or press its number, to put its shot in Preview, then take
+it with Space. An amber dot marks the biggest: a first solve, a new leader, or a
+move into the top three. Disqualified teams are never suggested.
+
+When the engine is not set up, the list says so and links to setup. When it
+stops answering, the list says how long ago it last did, and **Auto** stops
+following it until it is back.
 
 ## Overlay health
 

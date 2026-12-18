@@ -356,7 +356,7 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         json!({
             "version": version, "console": "a", "screens": true,
             "shot": { "scene": "team", "params": { "team": team } },
-            "why": { "kind": "first-solve", "team": team, "problem": "C" },
+            "why": { "key": "first-solve", "team": team, "problem": "C" },
         })
     };
     let res = app

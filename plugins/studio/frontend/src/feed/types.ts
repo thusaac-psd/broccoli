@@ -3,6 +3,8 @@
 // (`broccoli_server_sdk::board_feed`, `run_feed`). A screen never reads a
 // contest plugin's own JSON.
 
+import type { Reason } from '../suggestions/suggestions.ts';
+
 /** The contest as `spectateContest` answers it, the fields a screen uses. */
 export interface ScreenContest {
   id: number;
@@ -46,22 +48,8 @@ export interface Show {
 }
 
 /** What made auto-cut cut: a suggested moment, in the board's own words. */
-export interface Why {
-  kind:
-    | 'first-solve'
-    | 'new-leader'
-    | 'freeze-soon'
-    | 'about-to-pass'
-    | 'many-tries'
-    | 'judging'
-    | 'submitted';
-  team?: number;
-  name?: string;
-  problem?: string;
-  passes?: string;
-  tries?: number;
-  minutes?: number;
-}
+/** Why Auto took a shot: the reason of the suggestion it took. */
+export type Why = Reason;
 
 /** Why auto-cut stopped. */
 export type AutoOffReason = 'turned-off' | 'take' | 'undo' | 'lapsed';

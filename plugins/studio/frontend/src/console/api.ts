@@ -21,6 +21,7 @@ import type {
   Why,
 } from '../feed/types.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import type { Served } from '../suggestions/suggestions.ts';
 import type { LogExport } from './log-csv.ts';
 import type { Source } from './model.ts';
 
@@ -131,6 +132,8 @@ export function useStudioApi(contestId: number) {
       /** The whole log, oldest first, for its CSV file. */
       logExport: () => api.get<LogExport>(`${base}/log/export`),
       crib: () => api.get<Crib>(`${base}/crib`),
+      /** The director's suggestions, as studio serves them to staff. */
+      suggestions: () => api.get<Served>(`${base}/suggestions`),
       presets: () => api.get<Presets>(`${base}/presets`),
       /** The contest's slates, as the console lists them. */
       slates: () =>

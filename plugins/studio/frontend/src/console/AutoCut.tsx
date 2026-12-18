@@ -3,11 +3,11 @@ import { Button, Switch } from '@broccoli/web-sdk/ui';
 import { Undo2 } from 'lucide-react';
 import { useId } from 'react';
 
-import type { Auto, AutoNote, Why } from '../feed/types.ts';
-import { useMomentText } from '../moments/MomentList.tsx';
+import type { Auto, AutoNote, BoardFeed } from '../feed/types.ts';
+import { useReasonText } from '../suggestions/SuggestionList.tsx';
 import { NOTE_SHOWN_MS, OFF_SHOWN_MS } from './auto.ts';
 
-/** Auto-cut's switch, and who drives it. */
+/** Auto's switch, and who has it. */
 export function AutoSwitch({
   auto,
   driving,
@@ -51,30 +51,10 @@ export function AutoSwitch({
   );
 }
 
-/** A reason in the words the moment list uses. */
-function useWhyText() {
-  const text = useMomentText();
-  return (why: Why) =>
-    text({
-      id: '',
-      kind: why.kind,
-      weight: 0,
-      team:
-        why.name !== undefined
-          ? { userId: why.team ?? 0, name: why.name }
-          : undefined,
-      problem: why.problem,
-      passes: why.passes,
-      tries: why.tries,
-      minutes: why.minutes,
-      shot: { scene: 'board', params: {} },
-    });
-}
-
-/** What auto-cut did, and why, in a line. */
-export function useNoteText() {
+/** What Auto did, and why, in a line, naming teams as `board` does. */
+export function useNoteText(board: BoardFeed | null) {
   const { t } = useTranslation();
-  const why = useWhyText();
+  const why = useReasonText(board);
   return (note: AutoNote): string => {
     switch (note.kind) {
       case 'cut':
@@ -101,26 +81,29 @@ export function useNoteText() {
 }
 
 /**
- * The line that tells the director what auto-cut just did and why, with
- * Undo and Keep this shot at hand; and, when it stopped, why it stopped.
+ * The line that tells the director what Auto just did and why, with Undo
+ * and Pin this shot at hand; and, when it stopped, why it stopped.
  */
 export function AutoBanner({
   auto,
+  board,
   nowMs,
   ownOnAir,
   onUndo,
   onKeep,
 }: {
   auto: Auto | undefined;
+  /** Names the teams in Auto's reasons. */
+  board: BoardFeed | null;
   /** The server's clock. */
   nowMs: number;
-  /** Auto-cut's own shot is on air: Undo puts back what it replaced. */
+  /** Auto's own shot is on air: Undo puts back what it replaced. */
   ownOnAir: boolean;
   onUndo: () => void;
   onKeep: (kept: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const text = useNoteText();
+  const text = useNoteText(board);
   const note = auto?.last;
   if (!auto || !note) return null;
   const age = nowMs - note.at_ms;

@@ -31,7 +31,7 @@ import { serveRelay } from './relay';
 // health.
 
 const KEY = 'bk_console_e2e';
-/** The runs feed with 今天也要AC's first solve of C, a top moment. */
+/** The runs feed with 今天也要AC's first solve of C. */
 function firstSolveOfC() {
   const feed = runs(false);
   feed.runs[1] = {
@@ -46,6 +46,24 @@ function firstSolveOfC() {
   };
   return feed;
 }
+
+/** The engine's suggestion of 今天也要AC's first solve of C. */
+const FIRST_SOLVE_OF_C = {
+  id: 'first-solve:C',
+  shot: { scene: 'first-solve', params: { problem: 'C' } },
+  reason: { key: 'first-solve', team: 1003, problem: 'C' },
+  stakes: 'high',
+  expires_at_seconds: 99_999,
+};
+
+/** The engine's suggestion of a team card, at normal stakes. */
+const NEW_LEADER = {
+  id: 'new-leader:1001',
+  shot: { scene: 'team', params: { team: 1001 } },
+  reason: { key: 'new-leader', team: 1001 },
+  stakes: 'normal',
+  expires_at_seconds: 99_999,
+};
 
 const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
@@ -83,9 +101,18 @@ class FakeShow {
     recent: [],
     last: null,
   };
-  /** Epoch milliseconds program last changed by auto-cut. */
+  /**
+   * The engine's list as studio serves it: posted half a second ago and
+   * empty unless a check fills it; `heard_ms_ago` null before any post.
+   */
+  suggestions: {
+    heard_ms_ago: number | null;
+    stale: boolean;
+    list: unknown[];
+  } = { heard_ms_ago: 500, stale: false, list: [] };
+  /** Epoch milliseconds program last changed by Auto. */
   onAirAt: number | null = null;
-  /** The auto-cut moves the console sent, with their bodies. */
+  /** The Auto moves the console sent, with their bodies. */
   autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
   body() {
@@ -197,9 +224,18 @@ async function open(
         /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/log$/,
         () => ({ entries: [] }),
       ],
+      [
+        'GET',
+        /^\/p\/studio\/api\/plugins\/studio\/contests\/1\/suggestions$/,
+        () => ({
+          version: 1,
+          engine: 'director@0.1.0',
+          ...state.suggestions,
+        }),
+      ],
     ],
   });
-  // The server serves who drives auto-cut and who moved last to staff
+  // The server serves who drives Auto and who moved last to staff
   // alone: a read of the show with a broadcast key gets neither.
   await page.route(
     /\/api\/v1\/p\/studio\/api\/plugins\/studio\/contests\/1\/show$/,
@@ -274,7 +310,7 @@ async function open(
       return route.fulfill({ json: state.body() });
     },
   );
-  // Auto-cut's moves: the fake takes every one on the current show, so the
+  // Auto's moves: the fake takes every one on the current show, so the
   // check sees what the console asks; the server's rules are the server's
   // own tests. A move on an older show is refused, as the server does.
   await page.route(
@@ -381,7 +417,7 @@ test.describe('director console', () => {
     await expect(pane(page, 'preview').locator('.board .row')).toHaveCount(13);
     expect(keyed.some((url) => url.endsWith('/board'))).toBe(true);
     // The show is the desk's own, read as staff: a keyed read would leave
-    // out who drives auto-cut.
+    // out who drives Auto.
     expect(keyed.some((url) => url.endsWith('/show'))).toBe(false);
     expect(
       await page.evaluate(() => localStorage.getItem('studio.console.key.1')),
@@ -586,7 +622,7 @@ test.describe('director console', () => {
     // that is not heard, so press until it is (picking a scene twice is
     // picking it once).
     await expect(async () => {
-      await page.keyboard.press('8');
+      await page.keyboard.press('Shift+8');
       await expect(
         page.locator('[role="radio"][data-scene="hold"]'),
       ).toHaveAttribute('aria-checked', 'true', { timeout: 1_000 });
@@ -633,17 +669,19 @@ test.describe('director console', () => {
     await expect(pane(page, 'preview').locator('.board')).toBeVisible();
   });
 
-  test('suggests the moments worth a cut, and one click readies it in preview', async ({
+  test('lists the engine’s suggestions with why in a sentence, and one click readies it in preview', async ({
     page,
   }) => {
-    const { state } = await open(page, {
-      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
-    });
-    const list = page.getByRole('list', { name: 'Moments' });
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C, NEW_LEADER];
+    await open(page, { state });
+    const list = page.getByRole('list', { name: 'Suggestions' });
     const first = list.getByRole('button').first();
     await expect(first).toContainText('今天也要AC solves C first');
-    // Each suggestion names the shot it readies.
+    // Each suggestion names the shot it readies and its number key.
     await expect(first).toContainText('First solve');
+    await expect(first.locator('kbd')).toHaveText('1');
+    await expect(list.locator('li[data-stakes="high"]')).toHaveCount(1);
     await first.click();
     await expect
       .poll(() => state.preview)
@@ -652,66 +690,92 @@ test.describe('director console', () => {
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
-  test('M readies the top moment in preview, but never while typing', async ({
+  test('1 to 5 ready that suggestion in preview, Space takes it, and never while typing', async ({
     page,
   }) => {
-    const { state } = await open(page, {
-      routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
-    });
-    const list = page.getByRole('list', { name: 'Moments' });
-    await expect(list.getByRole('button').first()).toContainText(
-      '今天也要AC solves C first',
-    );
-    // The team search takes the focus: an M typed there stays in it.
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C, NEW_LEADER];
+    await open(page, { state });
+    const list = page.getByRole('list', { name: 'Suggestions' });
+    await expect(list.getByRole('button')).toHaveCount(2);
+    // The team search takes the focus: a 2 typed there stays in it.
     await page.keyboard.press('/');
     await page.clock.runFor(10);
-    await page.keyboard.type('m');
-    await expect(page.locator('input:focus')).toHaveValue('m');
+    await page.keyboard.type('2');
+    await expect(page.locator('input:focus')).toHaveValue('2');
     expect(state.preview).toEqual({ scene: 'board', params: {} });
     await page.locator('body').click({ position: { x: 5, y: 5 } });
 
-    await page.keyboard.press('m');
+    await page.keyboard.press('2');
+    await expect
+      .poll(() => state.preview)
+      .toEqual({ scene: 'team', params: { team: 1001 } });
+    // No third suggestion: 3 does nothing.
+    await page.keyboard.press('3');
+    await page.keyboard.press('1');
     await expect
       .poll(() => state.preview)
       .toEqual({ scene: 'first-solve', params: { problem: 'C' } });
     expect(state.moves.map((move) => move.action)).not.toContain('take');
+    await page.keyboard.press('Space');
+    await expect.poll(() => state.program.scene).toBe('first-solve');
   });
 
-  test('the moments dim while the board is not updating, until it is', async ({
+  test('without the engine it says suggestions are not running and links to setup', async ({
     page,
   }) => {
+    const state = new FakeShow();
+    state.suggestions.heard_ms_ago = null;
+    await open(page, { state });
+    const off = page.getByTestId('suggestions-off');
+    await expect(off).toContainText('Suggestions are not running');
+    await expect(off.getByRole('link')).toHaveAttribute(
+      'href',
+      /\/contests\/1\/studio\/setup/,
+    );
+    await expect(page.getByTestId('suggestions')).toHaveCount(0);
+  });
+
+  test('a list that stops arriving says so on its own timer, and comes back with the next post', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
     let down = false;
     await open(page, {
-      routes: [
-        ['GET', at(`${FEED}/runs`), firstSolveOfC],
-        [
-          'GET',
-          at(`${FEED}/board`),
-          () =>
-            down
-              ? new ErrorReply(503, {
-                  code: 'DATABASE_UNAVAILABLE',
-                  message: 'down',
-                })
-              : board(false),
-        ],
-      ],
+      state,
+      before: (p) =>
+        p.route(/\/contests\/1\/suggestions$/, (route) =>
+          down
+            ? route.fulfill({
+                status: 503,
+                json: { code: 'DATABASE_UNAVAILABLE', message: 'down' },
+              })
+            : route.fallback(),
+        ),
     });
-    const list = page.getByRole('list', { name: 'Moments' });
-    await expect(list.getByRole('button').first()).toContainText(
-      '今天也要AC solves C first',
-    );
-    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
+    const list = page.getByRole('list', { name: 'Suggestions' });
+    await expect(list.getByRole('button')).toHaveCount(1);
+    await expect(page.getByTestId('suggestions-stopped')).toHaveCount(0);
 
+    // Reads fail: the page counts on from the last answer it read.
     down = true;
-    await page.clock.runFor(20_000);
-    await expect(page.getByTestId('moments-stale')).toBeVisible();
-    await expect(list).toHaveAttribute('data-stale', 'true');
+    await page.clock.runFor(10_000);
+    await expect(page.getByTestId('suggestions-stopped')).toBeVisible();
+    await expect(page.getByTestId('suggestions')).toHaveCount(0);
 
+    // Failed reads back off, so the next one may be a while.
     down = false;
-    await page.clock.runFor(20_000);
-    await expect(page.getByTestId('moments-stale')).toHaveCount(0);
-    await expect(list).not.toHaveAttribute('data-stale');
+    await page.clock.runFor(30_000);
+    await expect(list.getByRole('button')).toHaveCount(1);
+    await expect(page.getByTestId('suggestions-stopped')).toHaveCount(0);
+
+    // The server says the engine went quiet: stopped at once.
+    state.suggestions = { heard_ms_ago: 9_000, stale: true, list: [] };
+    await page.clock.runFor(5_000);
+    await expect(page.getByTestId('suggestions-stopped')).toContainText(
+      'Suggestions stopped updating',
+    );
   });
 
   test('each slate is a card that draws it, one press readies it, and one on air with a later save offers to update it', async ({
@@ -817,9 +881,10 @@ test.describe('director console', () => {
     const table = page.getByTestId('standings');
     const visibleRows = () =>
       table.locator('tbody tr').evaluateAll((rows) => {
-        const list = rows[0]!
-          .closest('.overflow-auto')!
-          .getBoundingClientRect();
+        // Before the board's first answer there are no rows to count.
+        const scroller = rows[0]?.closest('.overflow-auto');
+        if (!scroller) return 0;
+        const list = scroller.getBoundingClientRect();
         return rows.filter((row) => {
           const box = row.getBoundingClientRect();
           return box.top >= list.top && box.bottom <= list.bottom;
@@ -1350,7 +1415,7 @@ test('the log downloads as one CSV of moves and openings of recordings, oldest f
   await expect(page.getByTestId('log-export-said')).toHaveCount(0);
 });
 
-test.describe('auto-cut', () => {
+test.describe('Auto', () => {
   test.skip(
     ({ viewport }) => (viewport?.width ?? 0) < 1000,
     'a desk at laptop width',
@@ -1359,7 +1424,10 @@ test.describe('auto-cut', () => {
   test('once on, it cuts straight to program, leaves preview alone, and says why', async ({
     page,
   }) => {
-    const { state } = await open(page, {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
+    await open(page, {
+      state,
       routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
     await page.getByTestId('auto-cut').click();
@@ -1374,21 +1442,21 @@ test.describe('auto-cut', () => {
       .toMatchObject({
         console,
         shot: { scene: 'first-solve', params: { problem: 'C' } },
-        why: { kind: 'first-solve', name: '今天也要AC', problem: 'C' },
+        why: { key: 'first-solve', team: 1003, problem: 'C' },
         screens: true,
       });
     expect(state.preview).toEqual({ scene: 'board', params: {} });
     const banner = page.getByTestId('auto-banner');
-    await expect(banner).toContainText('Auto-cut: 今天也要AC solves C first');
+    await expect(banner).toContainText('Auto: 今天也要AC solves C first');
     await expect(pane(page, 'program')).toContainText('今天也要AC');
 
-    // Keep this shot holds auto-cut on it; Undo puts back what it replaced.
+    // Pin this shot holds Auto on it; Undo puts back what it replaced.
     await banner.getByTestId('auto-keep').click();
     await expect
       .poll(() => state.autoMoves.find((m) => m.action === 'pause')?.body)
       .toMatchObject({ paused: true });
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
-      'Keeping this shot',
+      'Pinned to this shot',
     );
     await banner.getByTestId('auto-undo').click();
     await expect.poll(() => state.program.scene).toBe('board');
@@ -1397,7 +1465,10 @@ test.describe('auto-cut', () => {
   test('while results are held, its cuts say screens may not go on air', async ({
     page,
   }) => {
-    const { state } = await open(page, {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
+    await open(page, {
+      state,
       routes: [
         ['GET', at(`${FEED}/board`), () => board(true)],
         ['GET', at(`${FEED}/runs`), firstSolveOfC],
@@ -1420,7 +1491,7 @@ test.describe('auto-cut', () => {
     await page.getByTestId('auto-cut-state').click();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('auto-banner')).toContainText(
-      'Auto-cut off: admin turned it off',
+      'Auto off: admin turned it off',
     );
     expect(state.autoMoves.filter((m) => m.action === 'off')).toHaveLength(1);
     await expect(page.getByTestId('auto-cut-state')).toHaveText('Off');
@@ -1431,6 +1502,7 @@ test.describe('auto-cut', () => {
   }) => {
     const state = new FakeShow();
     state.auto.driver = { console: 'other', by: 'lee', beat_at_ms: 0 };
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
     await open(page, {
       state,
       routes: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
@@ -1438,14 +1510,14 @@ test.describe('auto-cut', () => {
     await expect(page.getByTestId('auto-cut-state')).toHaveText(
       'On, driven by lee on another console',
     );
-    // The show is read again while auto-cut is on; this console never cuts.
+    // The show is read again while Auto is on; this console never cuts.
     state.auto = {
       ...state.auto,
       driver: null,
       last: { kind: 'off', reason: 'lapsed', by: 'lee', at_ms: Date.now() },
     };
     await expect(page.getByTestId('auto-banner')).toContainText(
-      'Auto-cut off: the console driving it stopped answering',
+      'Auto off: the console driving it stopped answering',
     );
     expect(state.autoMoves).toEqual([]);
   });
@@ -1729,7 +1801,10 @@ test.describe('feed wall', () => {
   test('a suggested team’s tile says why it is worth a cut', async ({
     page,
   }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [FIRST_SOLVE_OF_C];
     await openWall(page, {
+      state,
       extra: [['GET', at(`${FEED}/runs`), firstSolveOfC]],
     });
     await expect(tile(page, 1003).getByTestId('wall-reason')).toHaveText(

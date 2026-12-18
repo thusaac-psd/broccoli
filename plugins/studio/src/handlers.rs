@@ -442,8 +442,7 @@ pub fn handle_auto_cut(
     // Whether the team may go on air is studio's own reading of the relay
     // and the machines, never the console's: a console whose reads stopped
     // would cut to a feed that went down.
-    let team = suggestions::shot_team(&body.shot)
-        .or_else(|| body.why.team.and_then(|team| i32::try_from(team).ok()));
+    let team = suggestions::shot_team(&body.shot).or_else(|| body.why.team());
     if let Some(team) = team
         && !showable_now(host, req, contest_id)?(team, screens)
     {
