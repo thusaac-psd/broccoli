@@ -129,6 +129,15 @@ function Setup({ contestId }: { contestId: number }) {
     ).length ?? 0;
 
   const [made, setMade] = useState<Made | null>(null);
+  // With a relay set, the relay's key brings the suggestions key with it;
+  // only a site with no relay makes one on its own.
+  const studio = useStudioApi(contestId);
+  const feedsQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'feeds'],
+    queryFn: studio.feeds,
+  });
+  const feedsState = useQueryState(feedsQuery);
+  const noRelay = feedsState.status === 'data' && !feedsState.data.relay_url;
 
   return (
     <PageLayout
@@ -141,11 +150,13 @@ function Setup({ contestId }: { contestId: number }) {
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
-          <NewKeyButton
-            contestId={contestId}
-            scope="director"
-            onMade={setMade}
-          />
+          {noRelay ? (
+            <NewKeyButton
+              contestId={contestId}
+              scope="director"
+              onMade={setMade}
+            />
+          ) : null}
           <NewKeyButton
             contestId={contestId}
             scope="overlay"
@@ -274,6 +285,8 @@ function Setup({ contestId }: { contestId: number }) {
 /** A key just made, with the name and scope it was made with. */
 interface Made {
   key: string;
+  /** The suggestions key made with a relay key, for the relay to run. */
+  directorKey?: string;
   label: string;
   scope: BroadcastScope;
 }
@@ -319,11 +332,19 @@ function NewKeyButton({
   const id = useId();
   const text = NEW_KEY_TEXT[scope];
   const create = useMutation({
-    mutationFn: (name: string) => broadcast.makeKey(name, scope),
-    onSuccess: (key, name) => {
+    // The relay runs the suggestions too: its install takes both keys, so
+    // setting up a relay is one step.
+    mutationFn: async (name: string) => ({
+      key: await broadcast.makeKey(name, scope),
+      directorKey:
+        scope === 'relay'
+          ? await broadcast.makeKey(name, 'director')
+          : undefined,
+    }),
+    onSuccess: ({ key, directorKey }, name) => {
       setOpen(false);
       setLabel('');
-      onMade({ key, label: name, scope });
+      onMade({ key, directorKey, label: name, scope });
       void queryClient.invalidateQueries({
         queryKey: ['studio', String(contestId), 'keys'],
       });
@@ -434,6 +455,12 @@ function MadeKeyDialog({
               value={relayInstallCommand(origin, contestId)}
             />
             <Address label={t('studio.setup.made.relayKey')} value={made.key} />
+            {made.directorKey ? (
+              <Address
+                label={t('studio.setup.made.relayDirectorKey')}
+                value={made.directorKey}
+              />
+            ) : null}
             <p className="text-xs text-muted-foreground">
               {t('studio.setup.made.relayHint')}
             </p>

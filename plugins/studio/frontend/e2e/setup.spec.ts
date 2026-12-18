@@ -573,6 +573,7 @@ test.describe('broadcast setup', () => {
   test('makes a relay key with the command that installs the relay as a service', async ({
     page,
   }) => {
+    const scopes: string[] = [];
     await open(page, {
       routes: [
         [
@@ -583,9 +584,18 @@ test.describe('broadcast setup', () => {
             broadcast_key: key(6, 'Media relay', false, 'relay'),
           }),
         ],
+        ['GET', at(FEEDS), () => ({ relay_url: 'http://10.0.0.5:8889' })],
       ],
     });
     await page.getByRole('tab', { name: 'Team feeds' }).click();
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys')
+      ) {
+        scopes.push((request.postDataJSON() as { scope: string }).scope);
+      }
+    });
     const made = page.waitForRequest(
       (request) =>
         request.method() === 'POST' &&
@@ -606,6 +616,15 @@ test.describe('broadcast setup', () => {
     await expect(
       dialog.getByRole('textbox', { name: 'Relay key' }),
     ).toHaveValue('bk_relay_e2e');
+    // The relay runs the suggestions: its install takes their key too.
+    expect(scopes).toEqual(['relay', 'director']);
+    await expect(
+      dialog.getByRole('textbox', { name: 'Suggestions key' }),
+    ).toHaveValue('bk_relay_e2e');
+    // With a relay set, there is no separate suggestions key to make.
+    await expect(
+      page.getByRole('button', { name: 'Key for suggestions' }),
+    ).toHaveCount(0);
     await expect(
       dialog.getByRole('textbox', { name: 'Remove the relay later' }),
     ).toHaveValue('sudo ./broccoli-feeds relay uninstall --contest 1');
@@ -625,6 +644,8 @@ test.describe('broadcast setup', () => {
             broadcast_key: key(7, 'Suggestions', false, 'director'),
           }),
         ],
+        // A site with no relay makes the suggestions key on its own.
+        ['GET', at(FEEDS), () => ({ relay_url: null })],
       ],
     });
     const made = page.waitForRequest(

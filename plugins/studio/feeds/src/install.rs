@@ -326,17 +326,23 @@ pub fn uninstall_danmaku(contest: i32) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Installs and starts contest `contest`'s relay as a service, with `key`.
+/// Installs and starts contest `contest`'s relay as a service, with `key`,
+/// and with `director` the director it runs: a director key already
+/// installed here stays when none is given.
 pub fn install(
     exe: &Path,
     mediamtx: &Path,
     server: &str,
     contest: i32,
     key: &str,
+    director: Option<&str>,
 ) -> anyhow::Result<()> {
     fs::create_dir_all(KEY_DIR)
         .with_context(|| format!("creating {KEY_DIR}; run the install with sudo"))?;
     write_key(&key_file(contest), key)?;
+    if let Some(director) = director {
+        write_key(&director_key_file(contest), director)?;
+    }
     // The relay runs the director from its key file: a director service of
     // the contest here would post a second list.
     remove_director_service(contest)?;
