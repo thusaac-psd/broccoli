@@ -120,6 +120,9 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     }
     later(&app, 30).await;
 
+    // No story has gone on air: the console says so.
+    assert_eq!(show().await.body["replay_unoffered"], "no-story");
+
     // A verdict time ahead of the server's clock, or older than any story,
     // refuses the post: it would place a clip.
     for odd in [now_ms() + 60_000, now_ms() - 3_600_000] {
@@ -154,12 +157,14 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     let offer = &res.body["replay_offer"];
     assert_eq!(offer["team"], t1, "{}", res.text);
     assert_eq!(offer["verdict_at_ms"], verdict, "{}", res.text);
+    assert_eq!(res.body["replay_unoffered"], Value::Null, "{}", res.text);
     let ready_in = offer["ready_in_ms"].as_i64().unwrap();
     assert!((1..=6_000).contains(&ready_in), "{}", res.text);
     // An overlay reads no offer.
     let res = send(&app, "GET", &show_route, &overlay, &Value::Null).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert!(res.body.get("replay_offer").is_none(), "{}", res.text);
+    assert!(res.body.get("replay_unoffered").is_none(), "{}", res.text);
 
     // A replay of another verdict is not offered; the one offered readies.
     let replay = |verdict: i64| json!({ "scene": "replay", "params": { "team": t1, "verdict_at_ms": verdict } });
@@ -259,6 +264,7 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     report_cam(true, 1.0).await;
     let res = show().await;
     assert_eq!(res.body["replay_offer"], Value::Null, "{}", res.text);
+    assert_eq!(res.body["replay_unoffered"], "feed-dropped", "{}", res.text);
     report_cam(true, 60.0).await;
     assert_eq!(show().await.body["replay_offer"]["team"], t1);
 
@@ -286,6 +292,7 @@ async fn a_high_story_on_air_is_replayed_while_it_can_play_and_ends_back_on_it()
     set_results(&app, &admin, contest, "all_contest_viewers").await;
     let res = show().await;
     assert_eq!(res.body["replay_offer"], Value::Null, "{}", res.text);
+    assert_eq!(res.body["replay_unoffered"], "results-held", "{}", res.text);
     let res = take(version + 1).await;
     assert_eq!(res.status, 409, "{}", res.text);
     assert_eq!(res.body["code"], "studio.NO_REPLAY", "{}", res.text);

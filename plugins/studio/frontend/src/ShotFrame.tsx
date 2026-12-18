@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 
-import { contestClock, contestLength } from './clock.ts';
+import { contestClock, contestLength, elapsedAtMs } from './clock.ts';
 import type {
+  Aired,
   BoardFeed,
   CeremonyFeed,
   FeedSettings,
@@ -16,6 +17,7 @@ import type {
 } from './feed/use-screen-feed.ts';
 import { feedUrl } from './feed/whep.ts';
 import { ReplayClip } from './replay/ReplayClip.tsx';
+import { ReplayStory } from './replay/ReplayStory.tsx';
 import { Bar } from './scenes/Bar.tsx';
 import { Board } from './scenes/Board.tsx';
 import {
@@ -79,6 +81,8 @@ interface Props {
   /** Plays the replay on air: the program overlay's alone. Elsewhere a
       replay draws the team's photo in the clip's place. */
   replay?: { atMs: number; call: StudioCall } | null;
+  /** The last high story on air: what a replay of it says it shows. */
+  aired?: Aired | null;
 }
 
 /** How long a danmaku stays on air once taken. Pinned to the server's
@@ -112,6 +116,7 @@ export function ShotFrame({
   chatSince,
   audible = false,
   replay = null,
+  aired = null,
 }: Props) {
   const relay = feeds?.relay_url ?? null;
   const address: FeedAddress = (row, kind) =>
@@ -338,6 +343,20 @@ export function ShotFrame({
           <div className="focusbar">
             <NameBar row={row} held={board.held_back} />
           </div>
+          <ReplayStory
+            why={
+              aired &&
+              aired.team === shot.team &&
+              aired.verdict_at_ms === shot.verdictAt
+                ? aired.why
+                : null
+            }
+            elapsedMs={
+              shot.verdictAt === undefined
+                ? null
+                : elapsedAtMs(contest, now, shot.verdictAt)
+            }
+          />
           <ReplayMark />
           <TeamCard
             board={board}
@@ -347,6 +366,7 @@ export function ShotFrame({
             teamRuns={teamRuns}
             lengthSeconds={contestLength(contest)}
             held={held}
+            bare
           />
           {bar}
         </>

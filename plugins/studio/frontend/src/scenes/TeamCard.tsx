@@ -58,6 +58,9 @@ interface Props {
   held?: boolean;
   /** The team's webcam, drawn where the photo stands. */
   webcam?: ReactNode;
+  /** Draws no picture at the top: beside a replay, where a second picture
+      of the team would read as a live camera. */
+  bare?: boolean;
 }
 
 /**
@@ -77,17 +80,18 @@ export function TeamCard({
   lengthSeconds,
   held = false,
   webcam,
+  bare = false,
 }: Props) {
   const { t } = useTranslation();
   const own = useTeamRuns(teamRuns, row.user_id, held);
   // Until the team's own runs are read, the latest runs stand in.
   const history = own ?? runs;
-  const photo = pictures(row.photo_hash);
+  const photo = bare ? null : pictures(row.photo_hash);
   const logo = pictures(row.logo_hash);
   const scored = row.score !== undefined;
   const fit = runsThatFit(
     board.problems.length,
-    photo !== null || webcam !== undefined,
+    photo !== null || (!bare && webcam !== undefined),
   );
   const mine = (history?.runs ?? []).filter(
     (run) => run.user_id === row.user_id,
@@ -99,7 +103,7 @@ export function TeamCard({
 
   return (
     <div className={`panel tc${row.disqualified ? ' out' : ''}`}>
-      {webcam ? (
+      {bare ? null : webcam ? (
         <div className="photo cam">{webcam}</div>
       ) : photo ? (
         <img className="photo" src={photo} alt="" />

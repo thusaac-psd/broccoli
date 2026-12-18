@@ -51,7 +51,17 @@ export interface Show {
   replay?: Replaying | null;
   /** The replay the console may take now: read by staff only. */
   replay_offer?: ReplayOffer | null;
+  /** Why none is offered, when none is: read by staff only. */
+  replay_unoffered?: Unoffered | null;
 }
+
+/** Why no replay is offered. */
+export type Unoffered =
+  | 'no-story'
+  | 'expired'
+  | 'results-held'
+  | 'not-recorded'
+  | 'feed-dropped';
 
 /** A high story that went on air. */
 export interface Aired {

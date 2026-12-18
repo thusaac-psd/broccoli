@@ -2,7 +2,7 @@ import { useTranslation } from '@broccoli/web-sdk/i18n';
 import { Button } from '@broccoli/web-sdk/ui';
 import { Rewind } from 'lucide-react';
 
-import type { BoardFeed, ReplayOffer, Shot } from '../feed/types.ts';
+import type { BoardFeed, ReplayOffer, Shot, Unoffered } from '../feed/types.ts';
 import { readyInMs } from '../replay/clip.ts';
 import { useReasonText } from '../suggestions/SuggestionList.tsx';
 
@@ -18,16 +18,19 @@ export function replayShot(offer: ReplayOffer): Shot {
  * The replay the server offers: the last high story that went on air, for
  * two minutes after its verdict. Pressing it (or R) readies the replay;
  * Take puts it on air, and it may be taken before its end is recorded, as
- * the overlay waits. Nothing shows while none is offered.
+ * the overlay waits. While none is offered, the row says why, since the
+ * director looks for it.
  */
 export function ReplayButton({
   offer,
+  unoffered,
   board,
   now,
   onAir,
   onReady,
 }: {
   offer: ReplayOffer | null | undefined;
+  unoffered: Unoffered | null | undefined;
   board: BoardFeed | null;
   /** Server time, epoch milliseconds. */
   now: number;
@@ -37,7 +40,25 @@ export function ReplayButton({
 }) {
   const { t } = useTranslation();
   const why = useReasonText(board);
-  if (!offer || now > offer.until_ms) return null;
+  if (!offer || now > offer.until_ms) {
+    const why = offer ? 'expired' : unoffered;
+    if (!why) return null;
+    return (
+      <div
+        className="flex min-w-0 items-center gap-2 rounded-md border px-3 py-1.5 text-sm text-muted-foreground"
+        data-testid="replay-unoffered"
+        data-why={why}
+      >
+        <Rewind className="size-4 shrink-0" />
+        <span className="shrink-0 font-medium">
+          {t('studio.console.replay.label')}
+        </span>
+        <span className="min-w-0 truncate text-xs">
+          {t(`studio.console.replay.none.${why}`)}
+        </span>
+      </div>
+    );
+  }
   const wait = readyInMs(offer.verdict_at_ms, now);
   const state = onAir
     ? t('studio.console.replay.onAir')

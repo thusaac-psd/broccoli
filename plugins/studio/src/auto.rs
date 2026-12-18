@@ -373,6 +373,39 @@ mod tests {
     }
 
     #[test]
+    fn auto_keeps_quiet_through_a_replay_by_hand_and_the_story_back_keeps_its_time() {
+        // Auto cuts to a first solve whose verdict came 5 s before.
+        let first_solve = Suggestion {
+            reason: Reason::FirstSolve {
+                team: 7,
+                problem: "C".into(),
+            },
+            verdict_at_ms: Some(10 * S),
+            ..high(7)
+        };
+        let (show, _) = run(&on(), &[first_solve], 15 * S);
+        assert_eq!(on_team(&show), Some(7));
+        // The director replays it by hand at 60 s.
+        let replay = show.aired.as_ref().unwrap().replay();
+        let show = show::apply(&show, show.version, Move::Preview(replay), 60 * S, "lee").unwrap();
+        let replaying = show::apply(&show, show.version, Move::Take, 60 * S, "lee").unwrap();
+        // Auto makes no move while it plays, a high story served included.
+        assert_eq!(run(&replaying, &[high(8)], 65 * S).1, None);
+        let mv = Move::ReplayEnd {
+            at_ms: 60 * S,
+            unavailable: false,
+        };
+        let back = show::apply(&replaying, replaying.version, mv, 70 * S, "overlay").unwrap();
+        assert_eq!(on_team(&back), Some(7));
+        assert_eq!(back.on_air_at_ms, Some(15 * S), "the story keeps its time");
+        // Nor in the quiet after the take; the first post after it finds
+        // the story over its minute and goes back to the standings.
+        assert_eq!(run(&back, &[], 79_999).1, None);
+        assert_eq!(run(&back, &[high(8)], 79_999).1, None);
+        assert_eq!(run(&back, &[], 80 * S).1, Some(Move::AutoReturn));
+    }
+
+    #[test]
     fn a_pin_holds_the_shot_until_it_is_let_go() {
         let (show, _) = run(&on(), &[normal(7)], 20 * S);
         let pinned =

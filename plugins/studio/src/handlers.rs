@@ -124,18 +124,18 @@ fn replay_needs(host: &Host, contest_id: i32, team: i64) -> Result<show::ReplayN
     })
 }
 
-/// The replay contest `contest_id`'s show offers now, if any.
+/// The replay contest `contest_id`'s show offers now, or why it offers none.
 fn replay_offer(
     host: &Host,
     contest_id: i32,
     stored: &Stored,
-) -> Result<Option<show::Offer>, ApiError> {
+) -> Result<Result<show::Offer, show::Unoffered>, ApiError> {
     let Some(aired) = &stored.show.aired else {
-        return Ok(None);
+        return Ok(Err(show::Unoffered::NoStory));
     };
     // Past its offer, nothing more is read.
     if stored.now_ms - aired.verdict_at_ms > show::REPLAY_OFFER_MS {
-        return Ok(None);
+        return Ok(Err(show::Unoffered::Expired));
     }
     let needs = replay_needs(host, contest_id, aired.team)?;
     Ok(show::replay_offer(&stored.show, stored.now_ms, &needs))
@@ -150,15 +150,24 @@ fn show_reply(
     staff: bool,
 ) -> Result<serde_json::Value, ApiError> {
     let offer = if staff {
-        replay_offer(host, contest_id, &stored)?
+        Some(replay_offer(host, contest_id, &stored)?)
     } else {
         None
     };
     let mut value = show_body(stored, staff)?;
-    if staff && let Some(object) = value.as_object_mut() {
+    if let Some(offer) = offer
+        && let Some(object) = value.as_object_mut()
+    {
+        let json = |v: serde_json::Result<serde_json::Value>| {
+            v.map_err(|e| ApiError::internal(e.to_string()))
+        };
         object.insert(
             "replay_offer".into(),
-            serde_json::to_value(offer).map_err(|e| ApiError::internal(e.to_string()))?,
+            json(serde_json::to_value(offer.as_ref().ok()))?,
+        );
+        object.insert(
+            "replay_unoffered".into(),
+            json(serde_json::to_value(offer.as_ref().err()))?,
         );
     }
     Ok(value)
@@ -447,6 +456,7 @@ pub fn handle_preview(
         let contest_id = contest_id(req)?;
         let (stored, _) = store::read(host, contest_id)?;
         replay_offer(host, contest_id, &stored)?
+            .ok()
             .filter(|offer| show::replays(&body.shot, offer))
             .ok_or_else(|| no_replay("That replay is not offered now"))?;
         // Readied as the server writes it, with nothing else in it.
@@ -465,6 +475,7 @@ pub fn handle_take(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
     let preview = &stored.show.preview;
     if preview.scene == show::REPLAY {
         replay_offer(host, contest_id, &stored)?
+            .ok()
             .filter(|offer| show::replays(preview, offer))
             .ok_or_else(|| no_replay("That replay can no longer be played"))?;
         return moved(host, req, body.version, Move::Take);

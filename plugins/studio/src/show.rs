@@ -348,21 +348,47 @@ pub struct Offer {
 /// results were last held (a reaction never tells a held verdict, even once
 /// the results are out), the relay records webcams, and the team's webcam
 /// has been up since [`REPLAY_BEFORE_MS`] before the verdict.
-pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Option<Offer> {
-    let aired = show.aired.as_ref()?;
+pub fn replay_offer(show: &Show, now_ms: i64, needs: &ReplayNeeds) -> Result<Offer, Unoffered> {
+    let aired = show.aired.as_ref().ok_or(Unoffered::NoStory)?;
     let verdict = aired.verdict_at_ms;
-    let fresh = verdict <= now_ms && now_ms - verdict <= REPLAY_OFFER_MS;
-    let public = needs.results_held_at_ms.is_none_or(|held| held < verdict);
+    if verdict > now_ms || now_ms - verdict > REPLAY_OFFER_MS {
+        return Err(Unoffered::Expired);
+    }
+    if needs.results_held_at_ms.is_some_and(|held| held >= verdict) {
+        return Err(Unoffered::ResultsHeld);
+    }
+    if !needs.webcams_recorded {
+        return Err(Unoffered::NotRecorded);
+    }
     let covered = needs
         .cam_up_since_ms
         .is_some_and(|up| up <= verdict - REPLAY_BEFORE_MS);
-    (fresh && public && needs.webcams_recorded && covered).then(|| Offer {
+    if !covered {
+        return Err(Unoffered::FeedDropped);
+    }
+    Ok(Offer {
         team: aired.team,
         verdict_at_ms: verdict,
         why: aired.why.clone(),
         ready_in_ms: (verdict + REPLAY_READY_MS - now_ms).max(0),
         until_ms: verdict + REPLAY_OFFER_MS,
     })
+}
+
+/// Why no replay is offered, for the console to say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Unoffered {
+    /// No high story has gone on air yet.
+    NoStory,
+    /// The last one's verdict is over [`REPLAY_OFFER_MS`] old.
+    Expired,
+    /// Its verdict was given while the results were held.
+    ResultsHeld,
+    /// The relay does not record webcams, or has not said so lately.
+    NotRecorded,
+    /// The team's webcam was not up through the clip.
+    FeedDropped,
 }
 
 /// Whether `shot` replays what `offer` offers.
@@ -1383,7 +1409,7 @@ mod tests {
     }
 
     #[test]
-    fn undo_or_another_take_during_a_replay_ends_it() {
+    fn undo_or_another_take_during_a_replay_ends_it_and_a_hold_does_not() {
         let replaying = take_replay(&on_a_high_story(), 20_000);
         let undone = apply(&replaying, replaying.version, Move::Undo, 22_000, "lee").unwrap();
         assert_eq!(undone.program, team(7));
@@ -1401,6 +1427,26 @@ mod tests {
         assert_eq!(taken.program, shot("stats"));
         assert_eq!(taken.replay, None);
         assert_eq!(end(&taken, 20_000, 30_000), Err(Refusal::NoReplay));
+        assert_eq!(end(&undone, 20_000, 30_000), Err(Refusal::NoReplay));
+        // Holding the frame leaves the replay to end as it would, back on
+        // what it replaced, still held.
+        let held = apply(
+            &replaying,
+            replaying.version,
+            Move::Hold(true),
+            21_000,
+            "lee",
+        )
+        .unwrap();
+        assert_eq!(held.replay, replaying.replay);
+        let ended = end(&held, 20_000, 30_000).unwrap();
+        assert_eq!(
+            (ended.program, ended.held, ended.replay),
+            (team(7), true, None)
+        );
+        let (ended, settled) = settle(&held, 20_001 + REPLAY_LONGEST_MS, Some(20_000));
+        assert!(settled.replay_ended);
+        assert_eq!(ended.program, team(7));
     }
 
     #[test]
@@ -1430,29 +1476,44 @@ mod tests {
         let ready = replay_offer(&show, 30_000, &needs).unwrap();
         assert_eq!(ready.ready_in_ms, 0);
         // Two minutes after the verdict, it is gone.
-        assert!(replay_offer(&show, 10_000 + REPLAY_OFFER_MS, &needs).is_some());
-        assert!(replay_offer(&show, 10_001 + REPLAY_OFFER_MS, &needs).is_none());
+        assert!(replay_offer(&show, 10_000 + REPLAY_OFFER_MS, &needs).is_ok());
+        assert_eq!(
+            replay_offer(&show, 10_001 + REPLAY_OFFER_MS, &needs),
+            Err(Unoffered::Expired)
+        );
         // A verdict given while the results were held, even once they are
         // out; no recording; a webcam that came up too late or is down.
-        for needs in [
-            ReplayNeeds {
-                results_held_at_ms: Some(10_000),
-                ..needs
-            },
-            ReplayNeeds {
-                webcams_recorded: false,
-                ..needs
-            },
-            ReplayNeeds {
-                cam_up_since_ms: Some(10_000 - REPLAY_BEFORE_MS + 1),
-                ..needs
-            },
-            ReplayNeeds {
-                cam_up_since_ms: None,
-                ..needs
-            },
+        for (needs, why) in [
+            (
+                ReplayNeeds {
+                    results_held_at_ms: Some(10_000),
+                    ..needs
+                },
+                Unoffered::ResultsHeld,
+            ),
+            (
+                ReplayNeeds {
+                    webcams_recorded: false,
+                    ..needs
+                },
+                Unoffered::NotRecorded,
+            ),
+            (
+                ReplayNeeds {
+                    cam_up_since_ms: Some(10_000 - REPLAY_BEFORE_MS + 1),
+                    ..needs
+                },
+                Unoffered::FeedDropped,
+            ),
+            (
+                ReplayNeeds {
+                    cam_up_since_ms: None,
+                    ..needs
+                },
+                Unoffered::FeedDropped,
+            ),
         ] {
-            assert!(replay_offer(&show, 15_000, &needs).is_none(), "{needs:?}");
+            assert_eq!(replay_offer(&show, 15_000, &needs), Err(why), "{needs:?}");
         }
         // Results never held, a webcam up since just in time: offered.
         let needs = ReplayNeeds {
@@ -1460,8 +1521,11 @@ mod tests {
             cam_up_since_ms: Some(10_000 - REPLAY_BEFORE_MS),
             ..needs
         };
-        assert!(replay_offer(&show, 15_000, &needs).is_some());
+        assert!(replay_offer(&show, 15_000, &needs).is_ok());
         // Nothing aired, nothing offered.
-        assert!(replay_offer(&auto_on(shot("board")), 15_000, &needs).is_none());
+        assert_eq!(
+            replay_offer(&auto_on(shot("board")), 15_000, &needs),
+            Err(Unoffered::NoStory)
+        );
     }
 }

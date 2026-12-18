@@ -2598,9 +2598,9 @@ test.describe('program overlay replay', () => {
     expect(unanswered).toEqual([]);
   });
 
-  for (const [locale, mark] of [
-    ['en', 'REPLAY'],
-    ['zh-CN', '回放'],
+  for (const [locale, mark, story] of [
+    ['en', 'REPLAY', 'First to solve C'],
+    ['zh-CN', '回放', 'C 题一血'],
   ] as const) {
     test(`waits for the end of the clip to be recorded, showing the team photo (${locale})`, async ({
       page,
@@ -2613,6 +2613,9 @@ test.describe('program overlay replay', () => {
       const { unanswered } = await open(page, routes(NOW - 2_000));
       const screen = page.locator('.bc-screen');
       await expect(screen.getByTestId('replay-mark')).toHaveText(mark);
+      await expect(screen.getByTestId('replay-story')).toContainText(story);
+      // The card beside the clip draws no second picture of the team.
+      await expect(screen.locator('.tc .photo')).toHaveCount(0);
       const clip = screen.getByTestId('replay-clip');
       await expect(clip).toHaveAttribute('data-state', 'waiting');
       await expect(clip.locator('.fallback img')).toBeVisible();

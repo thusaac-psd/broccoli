@@ -56,6 +56,7 @@ import {
   screensOnAir,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
+import { readyInMs } from '../replay/clip.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
@@ -770,6 +771,7 @@ function Desk({
               className={MONITOR}
               label={t('studio.console.preview')}
               tone="preview"
+              aired={show?.aired ?? null}
               shot={previewShown}
               contest={contest}
               board={feed.board.data}
@@ -817,6 +819,7 @@ function Desk({
               label={t('studio.console.program')}
               tone="program"
               chatSince={show?.on_air_at_ms ?? null}
+              aired={show?.aired ?? null}
               shot={program}
               contest={contest}
               board={onAir.board}
@@ -833,6 +836,20 @@ function Desk({
               pinnedRun={show?.pinned_run ?? null}
               flags={
                 <>
+                  {program.scene === 'replay' &&
+                  program.verdictAt !== undefined &&
+                  readyInMs(program.verdictAt, now) > 0 ? (
+                    <span
+                      className="text-xs text-muted-foreground tabular-nums"
+                      data-testid="replay-waiting"
+                    >
+                      {t('studio.console.replay.monitorWait', {
+                        seconds: Math.ceil(
+                          readyInMs(program.verdictAt, now) / 1000,
+                        ),
+                      })}
+                    </span>
+                  ) : null}
                   {laterSave ? (
                     <>
                       <span
@@ -919,13 +936,16 @@ function Desk({
                 </kbd>
               </Button>
             </div>
-            <ReplayButton
-              offer={show?.replay_offer}
-              board={feed.board.data}
-              now={now}
-              onAir={program.scene === 'replay'}
-              onReady={setDraft}
-            />
+            {hasFeeds ? (
+              <ReplayButton
+                offer={show?.replay_offer}
+                unoffered={show?.replay_unoffered}
+                board={feed.board.data}
+                now={now}
+                onAir={program.scene === 'replay'}
+                onReady={setDraft}
+              />
+            ) : null}
             <AutoSwitch
               auto={show?.auto}
               state={autoState(show, suggestionsState)}

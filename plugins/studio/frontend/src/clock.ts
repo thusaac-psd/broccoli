@@ -66,6 +66,25 @@ export function formatClock(ms: number): string {
   return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${two(m)}:${two(s)}`;
 }
 
+/**
+ * How far into the contest `atMs` was, read at `nowMs`: the contest time
+ * now less the time since, where a pause since `atMs` stopped no clock
+ * that time passed on. For a moment a few minutes back, as a replay's
+ * verdict is.
+ */
+export function elapsedAtMs(
+  contest: ScreenContest,
+  nowMs: number,
+  atMs: number,
+): number {
+  const view = contestClock(contest, nowMs);
+  const pausedSince = contest.timeline.paused_since
+    ? Date.parse(contest.timeline.paused_since)
+    : null;
+  const stoppedAt = Math.min(nowMs, pausedSince ?? nowMs);
+  return Math.max(0, view.elapsedMs - Math.max(0, stoppedAt - atMs));
+}
+
 /** `seconds` into the contest as `h:mm`. */
 export function contestTime(seconds: number): string {
   const minutes = Math.max(0, Math.floor(seconds / 60));

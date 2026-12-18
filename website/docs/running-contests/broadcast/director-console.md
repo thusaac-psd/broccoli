@@ -130,11 +130,14 @@ With **Replays only** or **Full** recording, the console offers a replay of the
 last big story that went on air, by Auto or by hand, for two minutes after its
 verdict. **Replay** appears beside Auto with the story; press it or **R** to put
 it in Preview, then Take. The replay plays the team's webcam from 3 s before the
-verdict to 7 s after, under a **REPLAY** mark, then the shot it replaced comes
-back by itself.
+verdict to 7 s after, under a **REPLAY** mark, with the moment and its contest
+time beneath, then the shot it replaced comes back by itself.
 
 - It may be taken before the clip's end is recorded: the button counts down
   (**Ready in 5 s**), and the stream shows the team photo until it plays.
+- When nothing can be replayed, the row says why: no story on air yet, the last
+  one is over 2 minutes old, results were hidden, webcams are not recorded, or
+  the webcam dropped.
 - A story is offered only when the team's webcam was up through the clip, and
   never for a verdict given while results were hidden.
 - If the clip cannot play (the webcam dropped inside it), the stream keeps the

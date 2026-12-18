@@ -122,6 +122,7 @@ export function ProgramScreen() {
       slates={feed.slates}
       chatSince={feed.show.data?.on_air_at_ms ?? null}
       replay={replayAt === null ? null : { atMs: replayAt, call: feed.studio }}
+      aired={feed.show.data?.aired ?? null}
     />
   );
 }
