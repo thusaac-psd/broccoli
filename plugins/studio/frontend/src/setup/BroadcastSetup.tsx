@@ -333,14 +333,22 @@ function NewKeyButton({
   const text = NEW_KEY_TEXT[scope];
   const create = useMutation({
     // The relay runs the suggestions too: its install takes both keys, so
-    // setting up a relay is one step.
-    mutationFn: async (name: string) => ({
-      key: await broadcast.makeKey(name, scope),
-      directorKey:
-        scope === 'relay'
-          ? await broadcast.makeKey(name, 'director')
-          : undefined,
-    }),
+    // setting up a relay is one step. The two are made as a pair or not at
+    // all: a relay key whose partner failed is revoked, since its text is
+    // shown nowhere.
+    mutationFn: async (name: string) => {
+      if (scope !== 'relay') {
+        return { key: await broadcast.makeKey(name, scope) };
+      }
+      const relay = await broadcast.makeKeyWithId(name, scope);
+      try {
+        const directorKey = await broadcast.makeKey(name, 'director');
+        return { key: relay.key, directorKey };
+      } catch (error) {
+        await broadcast.revokeKey(relay.id).catch(() => undefined);
+        throw error;
+      }
+    },
     onSuccess: ({ key, directorKey }, name) => {
       setOpen(false);
       setLabel('');

@@ -690,6 +690,29 @@ test.describe('director console', () => {
     expect(state.moves.map((move) => move.action)).not.toContain('take');
   });
 
+  test('a team suggestion says its feed plays the webcam alone while screens may not go on air', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.suggestions.list = [NEW_LEADER];
+    await open(page, {
+      state,
+      routes: [
+        ['GET', at(`${FEED}/board`), () => board(true)],
+        [
+          'GET',
+          at(FEEDS),
+          () => ({ relay_url: 'http://relay.test', tokens_enforced: true }),
+        ],
+      ],
+    });
+    const row = page
+      .getByRole('list', { name: 'Suggestions' })
+      .getByRole('button')
+      .first();
+    await expect(row).toContainText('Team card, webcam only');
+  });
+
   test('1 to 5 ready that suggestion in preview, Space takes it, and never while typing', async ({
     page,
   }) => {
@@ -775,6 +798,12 @@ test.describe('director console', () => {
     await page.clock.runFor(5_000);
     await expect(page.getByTestId('suggestions-stopped')).toContainText(
       'Suggestions stopped updating',
+    );
+    // Past a minute it says about how many minutes, not a count of seconds.
+    state.suggestions = { heard_ms_ago: 125_000, stale: true, list: [] };
+    await page.clock.runFor(5_000);
+    await expect(page.getByTestId('suggestions-stopped')).toContainText(
+      'Suggestions stopped updating about 2 min ago.',
     );
   });
 

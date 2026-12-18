@@ -1837,14 +1837,20 @@ pub fn handle_suggestions(
     req: &PluginHttpRequest,
 ) -> Result<PluginHttpResponse, ApiError> {
     let info = req.contest().map_err(ApiError::internal)?;
-    if info.broadcast.is_some() || !req.is_staff() {
+    let reader = match info.broadcast {
+        Some(BroadcastScope::Desk) => true,
+        Some(_) => false,
+        None => req.is_staff(),
+    };
+    if !reader {
         return Err(PluginHttpResponse::refuse(
             403,
             Refusal::SuggestionsHidden,
-            "Suggestions are read by the contest's staff",
+            "Suggestions are read by the contest's staff and the desk",
         )
         .into());
     }
+    // Staff and the desk get one list, served by one function.
     let showable = showable_now(host, req, info.id)?;
     let served = suggestions::read(host, info.id, showable)?;
     ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)

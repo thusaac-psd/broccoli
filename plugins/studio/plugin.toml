@@ -339,8 +339,10 @@ access = "spectator"
 # The director's suggestions. A director key posts the ranked list: a
 # `broadcast` route, so the host takes only a director key, a body of at most
 # 16 KiB (twelve suggestions with the longest ids and labels) and 10 posts a
-# second from one key. The contest's staff read it: a
-# reason can name a run still being judged, so no key or contestant does.
+# second from one key. The contest's staff and a desk key read it: the engine
+# reads only the public board and runs, so a reason holds nothing the public
+# feeds do not show. Declared `spectator` so a desk key reaches it; the
+# handler refuses every other key and every person but the contest's staff.
 [[server.routes]]
 method = "POST"
 path = "/api/plugins/studio/contests/{contest_id}/suggestions"
@@ -354,10 +356,10 @@ limits = { max_body_bytes = 16384, per_second = 10 }
 method = "GET"
 path = "/api/plugins/studio/contests/{contest_id}/suggestions"
 contest = "{contest_id}"
-permission = "contest:manage"
 # Screens go on air only while the contest's results are public.
 results_held = true
 handler = "api_suggestions"
+access = "spectator"
 
 # The relay's MediaMTX config. Declared `spectator` so a broadcast key
 # reaches it; the handler answers only the contest's relay key.

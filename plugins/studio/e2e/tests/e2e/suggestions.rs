@@ -234,8 +234,9 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
     let res = send(&app, "POST", &route, &director, &large).await;
     assert_eq!(res.status, 413, "{}", res.text);
 
-    // The contest's staff read the list; no key or contestant does. With no
-    // relay set, every team's card may go on air.
+    // The contest's staff and a desk key read the list, the same one; no
+    // other key, contestant or anonymous reader does. With no relay set,
+    // every team's card may go on air.
     let res = app.get_with_token(&route, &admin).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(res.body["stale"], false, "{}", res.text);
@@ -244,12 +245,33 @@ async fn a_director_key_posts_checked_suggestions_staff_read_only_showable_fresh
         ids(&res),
         [format!("first-solve:{t1}:C"), "freeze-soon".to_string()]
     );
-    for key in [&director, &overlay] {
+    let staff = res.body.clone();
+    let desk = make_key(&app, &admin, contest, "desk").await;
+    let res = send(&app, "GET", &route, &desk, &Value::Null).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    let strip = |mut body: Value| {
+        body.as_object_mut().unwrap().remove("heard_ms_ago");
+        body
+    };
+    assert_eq!(strip(res.body.clone()), strip(staff), "{}", res.text);
+    let display = make_key(&app, &admin, contest, "display").await;
+    let relay_key = make_key(&app, &admin, contest, "relay").await;
+    for key in [&director, &overlay, &display, &relay_key] {
         let res = send(&app, "GET", &route, key, &Value::Null).await;
-        assert_ne!(res.status, 200, "{}", res.text);
+        assert_eq!(res.status, 403, "{}", res.text);
     }
     let res = app.get_with_token(&route, &one).await;
     assert_eq!(res.status, 403, "{}", res.text);
+    let anonymous = app
+        .client
+        .get(format!("{}{route}", app.base_url))
+        .send()
+        .await
+        .unwrap();
+    // An anonymous reader is told of no such contest, as on every route a
+    // broadcast key reaches.
+    let res = TestResponse::from_response(anonymous).await;
+    assert_eq!(res.status, 404, "{}", res.text);
 
     // The log's export says what was first shown, why, and which engine
     // proposed it; the show's own log holds moves only.
