@@ -389,7 +389,8 @@ pub fn freeze_soon(board: &BoardFeed, now: i64) -> Option<Story> {
 /// In the freeze, teams level on solved problems with the team just above
 /// them that sent a run in the last `WAITING_FRESH_SECONDS`, still waiting
 /// for its result, on a problem they have not solved: accepted, it would put
-/// them ahead. The story ages with that run, though the cell stays pending
+/// them ahead. Normal stakes when either team is in the top ten, filler
+/// otherwise. The story ages with that run, though the cell stays pending
 /// for the rest of the freeze. Out of the freeze a run's result lands within
 /// seconds, before any cut could show the wait, so there is no story.
 pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
@@ -431,7 +432,13 @@ pub fn about_to_pass(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> 
                 problem: run.label.clone(),
                 passes: above.user_id,
             },
-            stakes: Stakes::Normal,
+            // Tension at the top: either team in the top ten. Lower down
+            // it is filler, or twenty level teams would fill the list.
+            stakes: if top(board, row) || top(board, above) {
+                Stakes::Normal
+            } else {
+                Stakes::Filler
+            },
             scene: Scene::Team(row.user_id),
             weight: if top(board, row) { 20 } else { 0 }
                 - i64::from(place(row).unwrap_or(u32::MAX).min(1000)) / 100,
@@ -710,6 +717,28 @@ pub(crate) mod tests {
         assert!(
             found[0].weight > found[1].weight,
             "the top ten before the newer"
+        );
+    }
+
+    #[test]
+    fn about_to_pass_is_normal_only_with_a_top_ten_team() {
+        let rows: &[Row] = &[
+            (10, 2, &[SOLVED, SOLVED, UNTRIED]),
+            (11, 2, &[SOLVED, ("pending", 0, 1), SOLVED]),
+            (30, 1, &[SOLVED, UNTRIED, UNTRIED]),
+            (31, 1, &[UNTRIED, ("pending", 0, 1), SOLVED]),
+        ];
+        let pending = &[
+            (1, 101, "B", 3000, "pending", false, false),
+            (2, 103, "B", 3000, "pending", false, false),
+        ];
+        let found = about_to_pass(&board(true, rows), &runs(true, pending), 3010);
+        let stakes: Vec<(Option<i32>, Stakes)> =
+            found.iter().map(|s| (s.reason.team(), s.stakes)).collect();
+        assert_eq!(
+            stakes,
+            [(Some(101), Stakes::Normal), (Some(103), Stakes::Filler)],
+            "eleventh could pass tenth; thirty-first could pass thirtieth"
         );
     }
 
