@@ -292,88 +292,48 @@ async fn as_owner(s: &Setup, sql: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_its_reason() {
+async fn auto_is_switched_from_any_console_cuts_only_on_the_server_and_goes_off_unheard() {
     let s = setup().await;
     let board = json!({ "scene": "board", "params": {} });
-    let stats = json!({ "scene": "stats", "params": {} });
     let res = director(&s, "preview", json!({ "version": 0, "shot": board })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     let res = director(&s, "take", json!({ "version": 1 })).await;
     assert_eq!(res.status, 200, "{}", res.text);
-    let res = director(&s, "preview", json!({ "version": 2, "shot": stats })).await;
-    assert_eq!(res.status, 200, "{}", res.text);
-    let res = director(&s, "auto/on", json!({ "version": 3, "console": "a" })).await;
+    let res = director(&s, "auto/on", json!({ "version": 2 })).await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
         res.body["auto"]["driver"]["by"], "show_admin",
         "{}",
         res.text
     );
-
-    let team = json!({ "scene": "team", "params": { "team": 7 } });
-    let why = json!({ "key": "waiting", "team": 7, "problem": "C" });
-    let cut = |console: &str| json!({ "version": 4, "console": console, "shot": team, "why": why, "screens": false });
-    // Another console may not cut.
-    let res = director(&s, "auto/cut", cut("b")).await;
-    assert_eq!(res.status, 409, "{}", res.text);
-    assert_eq!(res.body["code"], "studio.AUTO_NOT_DRIVER", "{}", res.text);
-    // The board went on air and preview changed just now.
-    let res = director(&s, "auto/cut", cut("a")).await;
-    assert_eq!(res.status, 409, "{}", res.text);
-    assert_eq!(res.body["code"], "studio.AUTO_WAITS", "{}", res.text);
-
-    as_owner(
-        &s,
-        "UPDATE studio_show SET on_air_at_ms = on_air_at_ms - 60000, \
-           manual_at_ms = manual_at_ms - 60000;",
-    )
-    .await;
-    let res = director(&s, "auto/cut", cut("a")).await;
-    assert_eq!(res.status, 200, "{}", res.text);
-    // Straight to program, the webcam while screens may not go on air, and
-    // preview as the director left it.
-    assert_eq!(res.body["program"]["params"]["view"], "cam", "{}", res.text);
-    assert_eq!(res.body["preview"], stats, "{}", res.text);
-    assert_eq!(
-        res.body["auto"]["last"]["why"]["key"], "waiting",
-        "{}",
-        res.text
-    );
-    // The key reads what is on air, never who drives auto-cut.
+    // No console cuts: the routes that let one are gone.
+    for gone in ["auto/cut", "auto/return", "auto/beat"] {
+        let res = director(&s, gone, json!({ "version": 3, "console": "a" })).await;
+        assert_eq!(res.status, 404, "{gone}: {}", res.text);
+    }
+    // The key reads what is on air, never who turned Auto on.
     let show = on_air(&s).await;
-    assert_eq!(show["program"]["params"]["team"], 7, "{show}");
     assert!(show.get("auto").is_none(), "{show}");
 
-    let res = director(&s, "auto/beat", json!({ "console": "a" })).await;
-    assert_eq!(res.body["driving"], true, "{}", res.text);
-    let res = director(&s, "auto/beat", json!({ "console": "b" })).await;
-    assert_eq!(res.body["driving"], false, "{}", res.text);
-
-    let res = s
-        .app
-        .get_with_token(&route(s.contest, "log?limit=2"), &s.admin)
-        .await;
-    let entries = res.body["entries"].as_array().unwrap();
-    assert_eq!(entries[0]["action"], "auto-cut", "{}", res.text);
-    assert_eq!(entries[0]["by"], "auto:show_admin", "{}", res.text);
-    assert_eq!(entries[0]["note"]["why"]["key"], "waiting", "{}", res.text);
-    assert_eq!(entries[1]["action"], "auto-on", "{}", res.text);
-
-    // A show and log stored before the engine named reasons still read:
-    // the older shape reads as the engine's nearest reason.
+    // An Auto cut stored with a reason of the older shape still reads, in
+    // the show and in its log, as the engine's nearest reason.
     let old = r#"'{"kind": "judging", "team": 7, "name": "Seven", "problem": "C"}'::jsonb"#;
     as_owner(
         &s,
         &format!(
-            "UPDATE studio_show_log SET note = jsonb_set(note, '{{why}}', {old}) \
-               WHERE action = 'auto-cut'; \
-             UPDATE studio_show SET auto = jsonb_set(auto, '{{last,why}}', {old});"
+            "INSERT INTO studio_show_log \
+               (contest_id, version, action, shot, held, at, by_user, by_name, note) \
+             SELECT contest_id, version, 'auto-cut', program, false, now(), NULL, 'auto:x', \
+                    jsonb_build_object('kind', 'cut', 'at_ms', 1, 'why', {old}) \
+               FROM studio_show; \
+             UPDATE studio_show SET auto = jsonb_set(auto, '{{last}}', \
+               jsonb_build_object('kind', 'cut', 'at_ms', 1, 'why', {old}));"
         ),
     )
     .await;
     let res = s
         .app
-        .get_with_token(&route(s.contest, "log?limit=2"), &s.admin)
+        .get_with_token(&route(s.contest, "log?limit=1"), &s.admin)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
     assert_eq!(
@@ -398,12 +358,13 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
         "{}",
         res.text
     );
+    let version = res.body["version"].as_i64().unwrap();
 
-    // The driving console goes unheard: every reader sees auto-cut off.
+    // A minute with no suggestions: every reader sees Auto off.
     as_owner(
         &s,
-        "UPDATE studio_show SET auto = jsonb_set(auto, '{driver,beat_at_ms}', \
-           to_jsonb((auto->'driver'->>'beat_at_ms')::bigint - 60000));",
+        "UPDATE studio_show SET auto = jsonb_set(auto, '{driver,on_at_ms}', \
+           to_jsonb((auto->'driver'->>'on_at_ms')::bigint - 60001));",
     )
     .await;
     let res = s
@@ -412,17 +373,25 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
         .await;
     assert!(res.body["auto"]["driver"].is_null(), "{}", res.text);
     assert_eq!(res.body["auto"]["last"]["reason"], "lapsed", "{}", res.text);
-    // The read that found it gone stopped it for good, as a move.
-    assert_eq!(res.body["version"], 6, "{}", res.text);
+    // The read that found it so turned it off for good, as a move, once.
+    assert_eq!(res.body["version"], version + 1, "{}", res.text);
     let res = s
         .app
-        .get_with_token(&route(s.contest, "log?limit=1"), &s.admin)
+        .get_with_token(&route(s.contest, "show"), &s.admin)
+        .await;
+    assert_eq!(res.body["version"], version + 1, "{}", res.text);
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log?limit=2"), &s.admin)
         .await;
     assert_eq!(
         res.body["entries"][0]["action"], "auto-lapsed",
         "{}",
         res.text
     );
-    let res = director(&s, "auto/beat", json!({ "console": "a" })).await;
-    assert_eq!(res.body["driving"], false, "{}", res.text);
+    assert_ne!(
+        res.body["entries"][1]["action"], "auto-lapsed",
+        "{}",
+        res.text
+    );
 }

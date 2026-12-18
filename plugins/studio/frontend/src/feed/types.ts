@@ -39,7 +39,7 @@ export interface Show {
   changed_at_ms?: number | null;
   /** Who made the last move: read by staff only. */
   changed_by?: string | null;
-  /** Auto-cut: read by staff only. */
+  /** Auto: read by staff only. */
   auto?: Auto;
   /** Epoch milliseconds program last changed. */
   on_air_at_ms?: number | null;
@@ -47,31 +47,27 @@ export interface Show {
   manual_at_ms?: number | null;
 }
 
-/** What made auto-cut cut: a suggested moment, in the board's own words. */
 /** Why Auto took a shot: the reason of the suggestion it took. */
 export type Why = Reason;
 
-/** Why auto-cut stopped. */
+/** Why Auto stopped. `take` and `undo` are an older show's reasons. */
 export type AutoOffReason = 'turned-off' | 'take' | 'undo' | 'lapsed';
 
-/** The last thing auto-cut did. */
+/** The last thing Auto did. */
 export type AutoNote =
   | { kind: 'cut'; why: Why; at_ms: number }
   | { kind: 'return'; at_ms: number }
   | { kind: 'off'; reason: AutoOffReason; by: string; at_ms: number };
 
-/** Auto-cut: off while it has no driver. */
+/** Auto: off while it has no driver. The server cuts; consoles only
+    turn it on or off and pin the shot on air. */
 export interface Auto {
-  /** The console that turned it on, which alone cuts. */
-  driver: { console: string; by: string; beat_at_ms: number } | null;
-  /** The director keeps the shot on air. */
+  /** Who turned it on, and when. */
+  driver: { by: string; on_at_ms: number } | null;
+  /** The director pinned the shot on air. */
   paused: boolean;
-  /** The shot it first cut away from, which it goes back to. */
-  returns_to: Shot | null;
   /** The shot it put on air, while that is on air. */
   own: Shot | null;
-  /** Teams it cut to in the last minute. */
-  recent: { team: number; at_ms: number }[];
   last: AutoNote | null;
 }
 

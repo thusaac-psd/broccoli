@@ -635,7 +635,7 @@ pub fn read(
     ))
 }
 
-/// The ids in `list` whose shot went on air, taken by hand or by Auto-cut,
+/// The ids in `list` whose shot went on air, taken by hand or by Auto,
 /// since the story was first shown: the director has told it, so it is not
 /// offered again. A shot taken with more params (a view of the team) counts.
 fn taken(host: &Host, contest_id: i32, list: &[Suggestion]) -> Result<HashSet<String>, SdkError> {

@@ -18,7 +18,6 @@ import type {
   SeatsApplied,
   Shot,
   Show,
-  Why,
 } from '../feed/types.ts';
 import type { SlateSummary } from '../slate/model.ts';
 import type { Served } from '../suggestions/suggestions.ts';
@@ -35,17 +34,9 @@ export type Move =
   | { kind: 'hold'; held: boolean }
   | { kind: 'pin'; run: number | null }
   | { kind: 'update-slate'; slate: number }
-  | { kind: 'auto-on'; console: string }
+  | { kind: 'auto-on' }
   | { kind: 'auto-off' }
   | { kind: 'auto-pause'; paused: boolean }
-  | {
-      kind: 'auto-cut';
-      console: string;
-      shot: Shot;
-      why: Why;
-      screens: boolean;
-    }
-  | { kind: 'auto-return'; console: string }
   | { kind: 'chat-preview'; msgId: string }
   | { kind: 'chat-off' };
 
@@ -64,24 +55,11 @@ function movePath(version: number, mv: Move): [string, object] {
     case 'undo':
       return [mv.kind, { version }];
     case 'auto-on':
-      return ['auto/on', { version, console: mv.console }];
+      return ['auto/on', { version }];
     case 'auto-off':
       return ['auto/off', { version }];
     case 'auto-pause':
       return ['auto/pause', { version, paused: mv.paused }];
-    case 'auto-cut':
-      return [
-        'auto/cut',
-        {
-          version,
-          console: mv.console,
-          shot: mv.shot,
-          why: mv.why,
-          screens: mv.screens,
-        },
-      ];
-    case 'auto-return':
-      return ['auto/return', { version, console: mv.console }];
     case 'chat-preview':
       return ['danmaku/preview', { version, msg_id: mv.msgId }];
     case 'chat-off':
@@ -124,9 +102,6 @@ export function useStudioApi(contestId: number) {
     return {
       move,
       show: () => api.get<Show>(`${base}/show`),
-      /** The driving console is still there; answers whether it drives. */
-      autoBeat: (console: string) =>
-        send<{ driving: boolean }>('POST', `${base}/auto/beat`, { console }),
       log: (limit = 50) =>
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
       /** The whole log, oldest first, for its CSV file. */
@@ -250,7 +225,7 @@ export interface LogEntry {
   held: boolean;
   at_ms: number;
   by: string;
-  /** Auto-cut's reason for its move, or why it stopped. */
+  /** Auto's reason for its move, or why it stopped. */
   note?: AutoNote | null;
 }
 
