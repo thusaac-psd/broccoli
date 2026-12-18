@@ -25,6 +25,7 @@ export type Reason =
       misses: number;
     }
   | { key: 'top-ten'; team: number; place: number }
+  | { key: 'solve'; team: number; problem: string }
   | { key: 'freeze-soon'; minutes: number }
   | { key: 'about-to-pass'; team: number; problem: string; passes: number }
   | { key: 'waiting'; team: number; problem: string }

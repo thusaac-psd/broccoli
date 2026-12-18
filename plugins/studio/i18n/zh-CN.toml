@@ -192,6 +192,7 @@
 'studio.suggestions.reason.drawsLevel' = '{team} 追平第 {place} 名'
 'studio.suggestions.reason.solveAfterMisses' = '{team} 错 {misses} 次后通过 {problem} 题'
 'studio.suggestions.reason.topTen' = '{team} 冲进前十，现第 {place} 名'
+'studio.suggestions.reason.solve' = '{team} 通过 {problem} 题'
 'studio.suggestions.reason.freezeSoon' = '{minutes} 分钟后封榜'
 'studio.suggestions.reason.aboutToPass' = '{team} 若通过 {problem} 题将超过 {other}'
 'studio.suggestions.reason.waiting' = '{team} 的 {problem} 题提交正在评测'

@@ -54,6 +54,11 @@ export function useReasonText(
             team: name(reason.team),
             place: reason.place,
           });
+        case 'solve':
+          return t('studio.suggestions.reason.solve', {
+            team: name(reason.team),
+            problem: reason.problem,
+          });
         case 'freeze-soon':
           return t('studio.suggestions.reason.freezeSoon', {
             minutes: reason.minutes,

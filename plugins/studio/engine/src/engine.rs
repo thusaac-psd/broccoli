@@ -119,6 +119,24 @@ impl Engine {
         found.extend(stories::about_to_pass(board, &runs, now));
         found.extend(stories::waiting(board, &runs, now));
         found.extend(stories::many_tries(board, &runs, now));
+        let told: Vec<i32> = found
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s.reason,
+                    Reason::FirstSolve { .. }
+                        | Reason::NewLeader { .. }
+                        | Reason::Overtake { .. }
+                        | Reason::SolveAfterMisses { .. }
+                )
+            })
+            .filter_map(|s| s.reason.team())
+            .collect();
+        let solves = stories::solves(board, &runs, now)
+            .into_iter()
+            .filter(|s| s.reason.team().is_none_or(|team| !told.contains(&team)))
+            .collect();
+        found.extend(stories::best(solves));
         self.read = true;
         rank(found)
     }
@@ -252,6 +270,7 @@ fn id(reason: &Reason) -> String {
             format!("solve-after-misses:{team}:{}", label(problem))
         }
         Reason::TopTen { team, .. } => format!("top-ten:{team}"),
+        Reason::Solve { team, problem } => format!("solve:{team}:{}", label(problem)),
         Reason::FreezeSoon { .. } => "freeze-soon".to_string(),
         Reason::AboutToPass { team, problem, .. } => {
             format!("about-to-pass:{team}:{}", label(problem))
@@ -579,6 +598,37 @@ mod tests {
                 .read(&b, &window(&all), 601 + FRESH_SECONDS)
                 .is_empty(),
             "forgotten once old"
+        );
+    }
+
+    #[test]
+    fn a_teams_bigger_story_outranks_its_solve() {
+        let b = board(
+            false,
+            &[
+                (1, 2, &[SOLVED, ("solved", 4, 0), UNTRIED]),
+                (2, 1, &[SOLVED, UNTRIED, UNTRIED]),
+                (3, 1, &[UNTRIED, UNTRIED, SOLVED]),
+            ],
+        );
+        let feed = runs(
+            false,
+            &[
+                (1, 100, "A", 500, "judged", true, false),
+                (2, 100, "B", 560, "judged", true, false),
+                (3, 101, "A", 570, "judged", true, false),
+                (4, 102, "C", 580, "judged", true, true),
+            ],
+        );
+        let ids: Vec<String> = Engine::new()
+            .read(&b, &feed, 600)
+            .into_iter()
+            .map(|s| s.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["first-solve:C", "solve-after-misses:100:B", "solve:101:A"],
+            "100's misses and 102's first solve tell more than their solves"
         );
     }
 

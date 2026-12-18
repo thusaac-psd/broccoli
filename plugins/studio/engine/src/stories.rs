@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 pub const FRESH_SECONDS: i64 = 10 * 60;
 /// How long a team's climb into the top ten stays news.
 pub const CLIMB_FRESH_SECONDS: i64 = 5 * 60;
+/// How long any accepted run stays news.
+pub const SOLVE_FRESH_SECONDS: i64 = 3 * 60;
 /// How far ahead the freeze is announced.
 pub const FREEZE_AHEAD_SECONDS: i64 = 5 * 60;
 /// How long a run waiting for its result in the freeze stays news.
@@ -56,6 +58,8 @@ pub enum Reason {
     },
     /// `team` climbed into the top ten, now `place`.
     TopTen { team: i32, place: u32 },
+    /// `team` solved `problem`.
+    Solve { team: i32, problem: String },
     /// The board holds results back in `minutes`.
     FreezeSoon { minutes: i64 },
     /// In the freeze, `team`, level with `passes` above it, waits for a run
@@ -84,6 +88,7 @@ impl Reason {
             | Reason::Overtake { team, .. }
             | Reason::SolveAfterMisses { team, .. }
             | Reason::TopTen { team, .. }
+            | Reason::Solve { team, .. }
             | Reason::AboutToPass { team, .. }
             | Reason::Waiting { team, .. }
             | Reason::ManyTries { team, .. } => Some(*team),
@@ -101,9 +106,10 @@ impl Reason {
             Reason::SolveAfterMisses { .. } => 3,
             Reason::FreezeSoon { .. } => 4,
             Reason::TopTen { .. } => 5,
-            Reason::AboutToPass { .. } => 6,
-            Reason::Waiting { .. } => 7,
-            Reason::ManyTries { .. } => 8,
+            Reason::Solve { .. } => 6,
+            Reason::AboutToPass { .. } => 7,
+            Reason::Waiting { .. } => 8,
+            Reason::ManyTries { .. } => 9,
         }
     }
 }
@@ -170,7 +176,7 @@ pub fn leader(board: &BoardFeed) -> Option<&BoardRow> {
     }
 }
 
-fn best(mut found: Vec<Story>) -> Vec<Story> {
+pub(crate) fn best(mut found: Vec<Story>) -> Vec<Story> {
     found.sort_by_key(|s| std::cmp::Reverse(s.weight));
     found.truncate(PER_KIND);
     found
@@ -255,6 +261,54 @@ pub fn solves_after_misses(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<S
         });
     }
     best(found)
+}
+
+/// Accepted runs of the last `SOLVE_FRESH_SECONDS`, the newest a team,
+/// the top ten first: normal for a team in the top ten, filler for the
+/// rest. A team's bigger story outranks its solve, so the
+/// engine drops the solve of a team that has one, then keeps the best.
+pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
+    let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
+    let mut fresh: Vec<_> = runs
+        .runs
+        .iter()
+        .filter(|run| {
+            run.accepted == Some(true)
+                && !run.disqualified
+                && now - run.contest_seconds <= SOLVE_FRESH_SECONDS
+        })
+        .collect();
+    fresh.sort_by_key(|run| {
+        (
+            std::cmp::Reverse(run.contest_seconds),
+            std::cmp::Reverse(run.id),
+        )
+    });
+    let mut found: Vec<Story> = Vec::new();
+    for run in fresh {
+        let Some(row) = rows.get(&run.user_id) else {
+            continue;
+        };
+        if found.iter().any(|s| s.reason.team() == Some(run.user_id)) {
+            continue;
+        }
+        found.push(Story {
+            reason: Reason::Solve {
+                team: run.user_id,
+                problem: run.label.clone(),
+            },
+            stakes: if top(row) {
+                Stakes::Normal
+            } else {
+                Stakes::Filler
+            },
+            scene: Scene::Team(run.user_id),
+            // A team in the top ten first, then the newer.
+            weight: run.contest_seconds - now + if top(row) { 2 * SOLVE_FRESH_SECONDS } else { 0 },
+            until_seconds: run.contest_seconds + SOLVE_FRESH_SECONDS,
+        });
+    }
+    found
 }
 
 /// The freeze, while it is no more than `FREEZE_AHEAD_SECONDS` away.
@@ -529,6 +583,55 @@ pub(crate) mod tests {
         assert_eq!(found[0].stakes, Stakes::High, "the team is in the top ten");
         let first = runs(false, &[(1, 100, "A", 500, "judged", true, true)]);
         assert!(solves_after_misses(&b, &first, 600).is_empty());
+    }
+
+    #[test]
+    fn any_solve_is_news_for_three_minutes_one_a_team_the_top_ten_first() {
+        let b = board(
+            false,
+            &[
+                (1, 2, &[SOLVED, SOLVED, UNTRIED]),
+                (20, 1, &[SOLVED, UNTRIED, UNTRIED]),
+                (21, 1, &[SOLVED, UNTRIED, UNTRIED]),
+            ],
+        );
+        let feed = runs(
+            false,
+            &[
+                (1, 100, "A", 500, "judged", true, false),
+                (2, 100, "B", 550, "judged", true, false),
+                (3, 101, "A", 590, "judged", true, false),
+                (4, 102, "A", 300, "judged", true, false),
+                (5, 102, "B", 595, "judged", false, false),
+            ],
+        );
+        let found = best(solves(&b, &feed, 600));
+        let told: Vec<_> = found.iter().map(|s| (&s.reason, s.stakes)).collect();
+        assert_eq!(
+            told,
+            [
+                (
+                    &Reason::Solve {
+                        team: 100,
+                        problem: "B".into()
+                    },
+                    Stakes::Normal
+                ),
+                (
+                    &Reason::Solve {
+                        team: 101,
+                        problem: "A".into()
+                    },
+                    Stakes::Filler
+                ),
+            ],
+            "one a team, its newest; 102's solve is over three minutes old"
+        );
+        assert_eq!(found[0].until_seconds, 550 + SOLVE_FRESH_SECONDS);
+        assert!(
+            found[0].weight > found[1].weight,
+            "the top ten before the newer"
+        );
     }
 
     #[test]
