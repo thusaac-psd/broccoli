@@ -80,57 +80,27 @@ pub const AUTO_FROM: &[&str] = &["board", "team"];
 pub const CONSOLE_MAX: usize = 64;
 pub const WHY_TEXT_MAX: usize = 120;
 
-/// What made auto-cut cut: one of the console's suggested moments, named in
-/// words the public board already shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WhyKind {
-    FirstSolve,
-    NewLeader,
-    FreezeSoon,
-    AboutToPass,
-    ManyTries,
-    /// A team's run is being judged.
-    Judging,
-    /// A team submitted while results are hidden: no verdict is named.
-    Submitted,
-}
+/// Why Auto took a shot: the reason of the suggestion it took, as the
+/// engine wrote it, with teams by id; each reader names them from the board.
+pub type Why = broccoli_studio_engine::Reason;
 
-/// Why auto-cut took a shot, as the console and the log tell it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Why {
-    pub kind: WhyKind,
-    /// The team's user id, which the repeat rule keys on.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub team: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub problem: Option<String>,
-    /// about-to-pass: the team it passes.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passes: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tries: Option<u32>,
-    /// freeze-soon: whole minutes to the freeze.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub minutes: Option<u32>,
-}
-
-impl Why {
-    fn checked(self) -> Result<Self, (Refusal, String)> {
-        let long = [&self.name, &self.problem, &self.passes]
-            .into_iter()
-            .flatten()
-            .any(|text| text.chars().count() > WHY_TEXT_MAX);
-        if long {
-            return Err((
-                Refusal::InvalidRequestBody,
-                format!("A reason's names are at most {WHY_TEXT_MAX} characters"),
-            ));
-        }
-        Ok(self)
+/// `why`, unless a name in it (a problem's label) runs past
+/// [`WHY_TEXT_MAX`].
+fn checked_why(why: Why) -> Result<Why, (Refusal, String)> {
+    let long = match serde_json::to_value(&why) {
+        Ok(Value::Object(fields)) => fields
+            .values()
+            .filter_map(Value::as_str)
+            .any(|text| text.chars().count() > WHY_TEXT_MAX),
+        _ => true,
+    };
+    if long {
+        return Err((
+            Refusal::InvalidRequestBody,
+            format!("A reason's names are at most {WHY_TEXT_MAX} characters"),
+        ));
     }
+    Ok(why)
 }
 
 /// The console that drives auto-cut: the one that turned it on.
@@ -501,7 +471,7 @@ pub fn apply(
                     "The director put this shot on air: auto-cut leaves it".into(),
                 ));
             }
-            let why = why.checked()?;
+            let why = checked_why(why)?;
             let recent: Vec<Recent> = show
                 .auto
                 .recent
@@ -509,7 +479,7 @@ pub fn apply(
                 .filter(|r| now_ms - r.at_ms < REPEAT_MS)
                 .cloned()
                 .collect();
-            let team = shot_team(&shot).or(why.team);
+            let team = shot_team(&shot).or(why.team().map(i64::from));
             if let Some(team) = team
                 && recent.iter().any(|r| r.team == team)
             {
@@ -729,14 +699,9 @@ mod tests {
     }
 
     fn why(team: i64) -> Why {
-        Why {
-            kind: WhyKind::FirstSolve,
-            team: Some(team),
-            name: Some(format!("Team {team}")),
-            problem: Some("C".into()),
-            passes: None,
-            tries: None,
-            minutes: None,
+        Why::FirstSolve {
+            team: i32::try_from(team).unwrap(),
+            problem: "C".into(),
         }
     }
 
@@ -906,10 +871,7 @@ mod tests {
             Move::AutoCut {
                 console: "a".into(),
                 shot: team(7),
-                why: Why {
-                    kind: WhyKind::Submitted,
-                    ..why(7)
-                },
+                why: why(7),
                 screens: false,
             },
             15_000,

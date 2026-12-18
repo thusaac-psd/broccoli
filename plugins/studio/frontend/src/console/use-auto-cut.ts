@@ -3,7 +3,7 @@ import { useLiveQuery } from '@broccoli/web-sdk/live';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Capture, RelayStatus, Show } from '../feed/types.ts';
-import type { Moment } from '../moments/moments.ts';
+import type { Suggestion } from '../suggestions/suggestions.ts';
 import { type Move, type Moved, useStudioApi } from './api.ts';
 import { autoStep, BEAT_MS, teamShowable } from './auto.ts';
 
@@ -15,15 +15,15 @@ function newConsoleId(): string {
 }
 
 /**
- * Auto-cut on this console: its id, whether it drives auto-cut, and, while
- * it does, the beat that keeps it driving and a step each second (a cut to
- * the best fresh moment, or the way back). A driver that went away is
+ * Auto on this console: its id, whether it drives Auto, and, while it
+ * does, the beat that keeps it driving and a step each second (a cut to
+ * the best fresh suggestion, or the way back). A driver that went away is
  * stopped by the server at the next read of the show, which every page then
  * hears.
  */
 export function useAutoCut({
   show,
-  moments,
+  suggestions,
   nowMs,
   screens,
   showable,
@@ -32,7 +32,7 @@ export function useAutoCut({
   reread,
 }: {
   show: Show | null;
-  moments: readonly Moment[];
+  suggestions: readonly Suggestion[];
   /** The server's clock. */
   nowMs: number;
   /** A team's screen may go on air now. */
@@ -48,16 +48,16 @@ export function useAutoCut({
   const driving = show?.auto?.driver?.console === consoleId;
   const on = Boolean(show?.auto?.driver);
 
-  // When this console first saw each moment, so only news is cut to.
+  // When this console first saw each suggestion, so only news is cut to.
   const firstSeen = useRef(new Map<string, number>());
   const nowRef = useRef(nowMs);
   nowRef.current = nowMs;
   useEffect(() => {
     const seen = firstSeen.current;
-    const ids = new Set(moments.map((moment) => moment.id));
+    const ids = new Set(suggestions.map((suggestion) => suggestion.id));
     for (const id of seen.keys()) if (!ids.has(id)) seen.delete(id);
     for (const id of ids) if (!seen.has(id)) seen.set(id, nowRef.current);
-  }, [moments]);
+  }, [suggestions]);
 
   useEffect(() => {
     if (!driving) return;
@@ -84,7 +84,7 @@ export function useAutoCut({
       show,
       console: consoleId,
       nowMs: second * 1000,
-      moments,
+      suggestions,
       firstSeen: firstSeen.current,
       showable,
       answered: answered.current,
@@ -96,7 +96,7 @@ export function useAutoCut({
         ? {
             kind: 'auto-cut',
             console: consoleId,
-            shot: next.moment.shot,
+            shot: next.suggestion.shot,
             why: next.why,
             screens,
           }
@@ -114,13 +114,13 @@ export function useAutoCut({
   }, [
     consoleId,
     driving,
-    moments,
     queue,
     reread,
     screens,
     second,
     show,
     showable,
+    suggestions,
   ]);
 
   return { consoleId, driving, on };

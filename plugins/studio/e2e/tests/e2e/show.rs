@@ -311,7 +311,7 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
     );
 
     let team = json!({ "scene": "team", "params": { "team": 7 } });
-    let why = json!({ "kind": "submitted", "team": 7, "name": "Seven", "problem": "C" });
+    let why = json!({ "key": "waiting", "team": 7, "problem": "C" });
     let cut = |console: &str| json!({ "version": 4, "console": console, "shot": team, "why": why, "screens": false });
     // Another console may not cut.
     let res = director(&s, "auto/cut", cut("b")).await;
@@ -335,7 +335,7 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
     assert_eq!(res.body["program"]["params"]["view"], "cam", "{}", res.text);
     assert_eq!(res.body["preview"], stats, "{}", res.text);
     assert_eq!(
-        res.body["auto"]["last"]["why"]["name"], "Seven",
+        res.body["auto"]["last"]["why"]["key"], "waiting",
         "{}",
         res.text
     );
@@ -356,11 +356,7 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
     let entries = res.body["entries"].as_array().unwrap();
     assert_eq!(entries[0]["action"], "auto-cut", "{}", res.text);
     assert_eq!(entries[0]["by"], "auto:show_admin", "{}", res.text);
-    assert_eq!(
-        entries[0]["note"]["why"]["kind"], "submitted",
-        "{}",
-        res.text
-    );
+    assert_eq!(entries[0]["note"]["why"]["key"], "waiting", "{}", res.text);
     assert_eq!(entries[1]["action"], "auto-on", "{}", res.text);
 
     // The driving console goes unheard: every reader sees auto-cut off.

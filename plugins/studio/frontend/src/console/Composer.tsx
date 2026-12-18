@@ -151,7 +151,7 @@ export function Composer({
               </span>
               {index < KEYED ? (
                 <kbd className="rounded border px-1 font-mono text-xs text-muted-foreground">
-                  {index + 1}
+                  {t('studio.console.sceneKbd', { key: index + 1 })}
                 </kbd>
               ) : null}
             </button>
