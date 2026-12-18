@@ -85,6 +85,8 @@ method = "POST"
 path = "/api/plugins/studio/contests/{contest_id}/auto/cut"
 contest = "{contest_id}"
 permission = "contest:manage"
+# Screens go on air only while the contest's results are public.
+results_held = true
 handler = "api_auto_cut"
 
 [[server.routes]]
@@ -351,6 +353,8 @@ method = "GET"
 path = "/api/plugins/studio/contests/{contest_id}/suggestions"
 contest = "{contest_id}"
 permission = "contest:manage"
+# Screens go on air only while the contest's results are public.
+results_held = true
 handler = "api_suggestions"
 
 # The relay's MediaMTX config. Declared `spectator` so a broadcast key

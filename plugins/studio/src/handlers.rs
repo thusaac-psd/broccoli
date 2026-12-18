@@ -438,16 +438,14 @@ pub fn handle_auto_cut(
 ) -> Result<PluginHttpResponse, ApiError> {
     let body: AutoCutRequest = parse_body(req)?;
     let contest_id = contest_id(req)?;
-    // The console reads the board, which says whether results are held;
-    // staff letting screens on air while they are is the studio's own word.
-    let screens = body.screens || feeds::read(host, contest_id)?.screens_while_held;
+    let screens = screens_on_air(host, req, contest_id)?(body.screens);
     // Whether the team may go on air is studio's own reading of the relay
     // and the machines, never the console's: a console whose reads stopped
     // would cut to a feed that went down.
     let team = suggestions::shot_team(&body.shot)
         .or_else(|| body.why.team.and_then(|team| i32::try_from(team).ok()));
     if let Some(team) = team
-        && !showable_now(host, contest_id)?(team, screens)
+        && !showable_now(host, req, contest_id)?(team, screens)
     {
         return Err(PluginHttpResponse::refuse(
             409,
@@ -1702,11 +1700,38 @@ fn announce_to_staff(host: &Host, contest_id: i32, topic: &str) {
     }
 }
 
+/// Whether teams' screens may go on air, given whether a console or the
+/// director's list asks for them: only while the contest's results are
+/// known to be public (the route asks the host, `results_held`), or while
+/// staff let screens on air though results are held. The caller's word
+/// only chooses the webcam over the screen; it never puts a screen on air.
+fn screens_on_air(
+    host: &Host,
+    req: &PluginHttpRequest,
+    contest_id: i32,
+) -> Result<impl Fn(bool) -> bool + use<>, ApiError> {
+    let open = req
+        .contest
+        .as_ref()
+        .and_then(|contest| contest.results_held)
+        .is_some_and(|held| held.is_open());
+    let while_held = feeds::read(host, contest_id)?.screens_while_held;
+    Ok(move |asked| screens_allowed(asked, open, while_held))
+}
+
+/// [`screens_on_air`]'s rule: staff's word stands; otherwise the asker's,
+/// only while results are public.
+fn screens_allowed(asked: bool, results_open: bool, while_held: bool) -> bool {
+    while_held || (asked && results_open)
+}
+
 /// Studio's own reading of which teams may go on air now, by team and
-/// whether screens may: the relay's latest report, when a relay is set, and
-/// the machines ([`suggestions::showable`]).
+/// whether screens are asked for: the relay's latest report, when a relay
+/// is set, and the machines ([`suggestions::showable`]), with screens as
+/// [`screens_on_air`] allows them.
 fn showable_now(
     host: &Host,
+    req: &PluginHttpRequest,
     contest_id: i32,
 ) -> Result<impl Fn(i32, bool) -> bool + use<>, ApiError> {
     let settings = feeds::read(host, contest_id)?;
@@ -1715,14 +1740,9 @@ fn showable_now(
         None => None,
     };
     let capture = capture::read(host, contest_id)?;
-    let held_screens = settings.screens_while_held;
+    let screens_on = screens_on_air(host, req, contest_id)?;
     Ok(move |team, screens| {
-        suggestions::showable(
-            team,
-            relay.as_ref(),
-            Some(&capture),
-            screens || held_screens,
-        )
+        suggestions::showable(team, relay.as_ref(), Some(&capture), screens_on(screens))
     })
 }
 
@@ -1784,7 +1804,34 @@ pub fn handle_suggestions(
         )
         .into());
     }
-    let showable = showable_now(host, info.id)?;
+    let showable = showable_now(host, req, info.id)?;
     let served = suggestions::read(host, info.id, showable)?;
     ok(serde_json::to_value(&served).map_err(|e| ApiError::internal(e.to_string()))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screens_allowed;
+
+    /// A screen goes on air only while results are public and the caller
+    /// asks for it, or while staff let screens on air though results are
+    /// held; held or unknown results (not open) never let one on.
+    #[test]
+    fn a_screen_goes_on_air_only_while_results_are_public_or_staff_let_it() {
+        for (asked, open, while_held, on_air) in [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, false, false, false),
+            (false, false, false, false),
+            (true, false, true, true),
+            (false, false, true, true),
+            (false, true, true, true),
+        ] {
+            assert_eq!(
+                screens_allowed(asked, open, while_held),
+                on_air,
+                "asked {asked}, open {open}, while held {while_held}"
+            );
+        }
+    }
 }
