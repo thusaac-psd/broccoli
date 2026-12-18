@@ -73,6 +73,10 @@ export function useAutoCut({
   }, [beat, consoleId, driving, reread]);
 
   const busy = useRef(false);
+  // The show the last auto move answered: a step decided on an older show,
+  // an effect of a render the answer had not reached yet, would make the
+  // same move again.
+  const answered = useRef(0);
   const second = Math.floor(nowMs / 1000);
   useEffect(() => {
     if (!driving || busy.current) return;
@@ -83,6 +87,7 @@ export function useAutoCut({
       moments,
       firstSeen: firstSeen.current,
       showable,
+      answered: answered.current,
     });
     if (!next) return;
     busy.current = true;
@@ -98,7 +103,9 @@ export function useAutoCut({
         : { kind: 'auto-return', console: consoleId };
     queue(mv)
       .then(
-        () => undefined,
+        (moved) => {
+          if ('show' in moved) answered.current = moved.show.version;
+        },
         () => reread(),
       )
       .finally(() => {

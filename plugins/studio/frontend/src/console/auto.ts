@@ -54,6 +54,7 @@ export function autoStep({
   moments,
   firstSeen,
   showable,
+  answered = 0,
 }: {
   show: Show | null;
   console: string;
@@ -64,9 +65,16 @@ export function autoStep({
   firstSeen: ReadonlyMap<string, number>;
   /** Whether a team's feed may go on air now. */
   showable: (team: number) => boolean;
+  /**
+   * The version of the show this console's last auto move answered. A step
+   * decided on an older show (a render the answer had not reached yet)
+   * would make that move again, so it waits for the answer.
+   */
+  answered?: number;
 }): AutoStep {
   const auto = show?.auto;
   if (!show || !auto || auto.driver?.console !== console) return null;
+  if (show.version < answered) return null;
   if (auto.paused || show.held) return null;
   const since = (at: number | null | undefined) =>
     at == null ? Infinity : nowMs - at;
