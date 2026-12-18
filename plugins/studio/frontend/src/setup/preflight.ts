@@ -19,6 +19,7 @@ export interface Check {
     | 'relay'
     | 'enrolCode'
     | 'machines'
+    | 'results'
     | 'onAir';
   state: CheckState;
   /** Which of the line's fixes applies, when it has more than one. */
@@ -50,6 +51,14 @@ export interface PreflightInput {
   /** The contest has started and the capture machines' enrolment code
       still works, so anyone holding it can enrol a machine. */
   codeLiveWhileRunning?: boolean;
+  /** Whether the contest's results are public now, whether it has
+      started, and whether staff let screens on air while results are held;
+      null while not read. */
+  results?: {
+    results: 'held' | 'open' | 'unknown';
+    started: boolean;
+    whileHeld: boolean;
+  } | null;
   /** The capture machines, when any enrolled: how many need someone, and
       how many cannot capture their screen because it runs on Wayland. */
   machines?: {
@@ -140,6 +149,24 @@ function relayLine(
   return { id: 'relay', state: 'ok' };
 }
 
+/**
+ * The results line, only when the contest keeps its results from the
+ * public as a rule: held before it starts (only a rule that holds them
+ * throughout does), or a type that cannot say. A freeze holds them only
+ * late in the contest, which the board already shows.
+ */
+function resultsLine(results: PreflightInput['results']): Check | null {
+  if (!results) return null;
+  const screens = results.whileHeld ? 'Screens' : '';
+  if (results.results === 'unknown') {
+    return { id: 'results', state: 'warn', reason: `unknown${screens}` };
+  }
+  if (results.results === 'held' && !results.started) {
+    return { id: 'results', state: 'warn', reason: `kept${screens}` };
+  }
+  return null;
+}
+
 /** A feed line: unknown while reading, its failure, or ok. A 404 is the
     contest type serving no such feed, which `missing` rates. */
 function feedLine(
@@ -226,6 +253,8 @@ export function preflight(input: PreflightInput): Check[] {
   checks.push(feedLine('runFeed', input.runs, 'warn'));
   const relay = relayLine(input.relay, input.sources);
   if (relay) checks.push(relay);
+  const results = resultsLine(input.results);
+  if (results) checks.push(results);
   if (input.codeLiveWhileRunning) {
     checks.push({ id: 'enrolCode', state: 'warn' });
   }

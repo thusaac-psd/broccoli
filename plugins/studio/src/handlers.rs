@@ -2,8 +2,8 @@
 //! to the WASM ABI.
 
 use broccoli_server_sdk::prelude::*;
-use broccoli_server_sdk::types::BroadcastScope;
 use broccoli_server_sdk::types::host_io::LiveAudience;
+use broccoli_server_sdk::types::{BroadcastScope, ResultsHeld};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -540,7 +540,14 @@ pub fn handle_log_export(
 pub fn handle_feeds(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpResponse, ApiError> {
     let (info, _) = broadcast_reader(req)?;
     let feeds = feeds::read(host, info.id)?;
-    ok(serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?)
+    let mut body = serde_json::to_value(&feeds).map_err(|e| ApiError::internal(e.to_string()))?;
+    // Whether the contest's results are public now, as the host reads its
+    // type's rule, so the setup page can say when they never are.
+    let results = info.results_held.unwrap_or(ResultsHeld::Unknown);
+    body["results"] =
+        serde_json::to_value(results).map_err(|e| ApiError::internal(e.to_string()))?;
+    body["started"] = serde_json::Value::from(info.phase.has_started());
+    ok(body)
 }
 
 /// Sets where the overlays play team feeds from; announces `studio.feeds`.

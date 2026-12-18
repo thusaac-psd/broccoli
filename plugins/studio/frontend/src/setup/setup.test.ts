@@ -352,6 +352,56 @@ test('a code machines still enrol with warns once the contest runs', () => {
   assert.equal(overall(lines(true)), 'warn');
 });
 
+test('a contest that keeps its results from the public says so, and a freeze does not', () => {
+  const line = (
+    results: {
+      results: 'held' | 'open' | 'unknown';
+      started: boolean;
+      whileHeld: boolean;
+    } | null,
+  ) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 200, full: true } },
+      runs: { data: {} },
+      show: { data: show('board') },
+      relay: noFeeds,
+      results,
+    }).find((c) => c.id === 'results');
+  const at = (
+    results: 'held' | 'open' | 'unknown',
+    started: boolean,
+    whileHeld = false,
+  ) => line({ results, started, whileHeld });
+  assert.equal(line(null), undefined, 'not read yet');
+  assert.equal(at('open', false), undefined);
+  assert.equal(at('open', true), undefined);
+  // Held once it runs is a freeze or the end, which the board shows.
+  assert.equal(at('held', true), undefined);
+  assert.deepEqual(at('held', false), {
+    id: 'results',
+    state: 'warn',
+    reason: 'kept',
+  });
+  assert.deepEqual(at('held', false, true), {
+    id: 'results',
+    state: 'warn',
+    reason: 'keptScreens',
+  });
+  assert.deepEqual(at('unknown', true), {
+    id: 'results',
+    state: 'warn',
+    reason: 'unknown',
+  });
+  assert.deepEqual(at('unknown', false, true), {
+    id: 'results',
+    state: 'warn',
+    reason: 'unknownScreens',
+  });
+});
+
 test('the machines line names Wayland desktops before other trouble', () => {
   const lines = (machines?: {
     attention: number;

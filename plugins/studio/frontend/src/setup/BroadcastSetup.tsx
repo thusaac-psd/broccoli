@@ -689,6 +689,7 @@ function Preflight({
     queryKey: ['studio', String(contestId), 'feeds'],
     queryFn: studio.feeds,
   });
+  const feedsState = useQueryState(feedsQuery);
   const relayStatus = useRelayStatus(contestId).data;
   const relayUrl = feedsQuery.data?.relay_url ?? null;
   const reachable = useRelayReach(relayUrl);
@@ -724,6 +725,14 @@ function Preflight({
             addresses: relayStatus.addresses,
             reachable,
             secure: window.location.protocol === 'https:',
+          }
+        : null,
+    results:
+      feedsState.status === 'data'
+        ? {
+            results: feedsState.data.results,
+            started: feedsState.data.started,
+            whileHeld: feedsState.data.screens_while_held,
           }
         : null,
     codeLiveWhileRunning:

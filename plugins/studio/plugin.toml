@@ -306,6 +306,7 @@ handler = "api_save_presets"
 method = "GET"
 path = "/api/plugins/studio/contests/{contest_id}/feeds"
 contest = "{contest_id}"
+results_held = true
 handler = "api_feeds"
 access = "spectator"
 

@@ -158,6 +158,11 @@ export interface FeedSettings {
   tokens_enforced: boolean;
   /** Staff let team screens on air while results are hidden. */
   screens_while_held: boolean;
+  /** Whether the contest's results are public now, by its type's rule:
+      `unknown` when the type declares none or could not answer. */
+  results: 'held' | 'open' | 'unknown';
+  /** The contest has started. */
+  started: boolean;
 }
 
 /** How one team feed stands on the relay. */

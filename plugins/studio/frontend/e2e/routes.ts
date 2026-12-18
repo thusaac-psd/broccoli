@@ -28,7 +28,17 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 
 export const ROUTES: MockRoute[] = [
   ['GET', at(SHOW), () => show('board')],
-  ['GET', at(FEEDS), () => ({ relay_url: null, tokens_enforced: false })],
+  [
+    'GET',
+    at(FEEDS),
+    () => ({
+      relay_url: null,
+      tokens_enforced: false,
+      screens_while_held: false,
+      results: 'open',
+      started: true,
+    }),
+  ],
   ['GET', at(SLATES), () => ({ slates: [], max: 100 })],
   ['GET', at(LOG), () => ({ entries: [] })],
   ['GET', at(KIT), () => ({ version: 0, kit: { sponsors: [], tone: 'dark' } })],
