@@ -1717,6 +1717,35 @@ test.describe('recording', () => {
     await expect(page.getByTestId('recording-notice-line')).toHaveCount(0);
   });
 
+  for (const [locale, text] of [
+    [
+      'en',
+      'Your webcam and screen are shown on the contest broadcast. The last 10 minutes of your webcam are kept so the broadcast can replay a moment, then deleted. Nothing else is recorded.',
+    ],
+    [
+      'zh-CN',
+      '你的摄像头和屏幕画面会出现在比赛直播中。摄像头最近 10 分钟的画面会暂存，供直播回放精彩瞬间，随后即被删除，其他内容不录制。',
+    ],
+  ] as const) {
+    test(`tells contestants what replays keep by default (${locale})`, async ({
+      page,
+    }) => {
+      // Once a relay is set and staff chose nothing, the server answers
+      // replays, whatever retention the row holds.
+      await open(page, {
+        locale,
+        routes: [
+          [
+            'GET',
+            at(NOTICE),
+            () => ({ capture: true, mode: 'replays', retention_days: 30 }),
+          ],
+        ],
+      });
+      await expect(page.getByTestId('recording-notice-line')).toHaveText(text);
+    });
+  }
+
   test('tells staff nothing on the contest pages', async ({ page }) => {
     await open(page, { routes: [['GET', at(NOTICE), () => null]] });
     await expect(page.getByTestId('studio-setup')).toBeVisible();
