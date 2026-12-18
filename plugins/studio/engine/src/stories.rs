@@ -332,8 +332,7 @@ pub fn solves(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
 }
 
 /// Every team with a run in the last `SOLVE_FRESH_SECONDS`, judged or
-/// not, by its newest run: filler, and never a result. The engine picks
-/// which of them to list, in turn.
+/// not, by its newest run, newest first: filler, and never a result.
 pub fn working(board: &BoardFeed, runs: &RunFeed, now: i64) -> Vec<Story> {
     let rows: HashMap<i32, &BoardRow> = ranked(board).map(|r| (r.user_id, r)).collect();
     let mut newest: HashMap<i32, &FeedRun> = HashMap::new();

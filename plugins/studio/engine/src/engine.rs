@@ -17,10 +17,6 @@ use crate::stories::{
 /// still runs.
 pub const HEARTBEAT_MS: i64 = 2_000;
 
-/// How long a team listed as working keeps its place before others with a
-/// run get their turn: about the length of a filler shot.
-pub const WORKING_TURN_SECONDS: i64 = 30;
-
 /// How long a list stands without a post: three heartbeats. Past it, readers
 /// get no list and are told the suggestions stopped; one late or lost post
 /// is not enough.
@@ -30,9 +26,14 @@ pub const STALE_MS: i64 = 3 * HEARTBEAT_MS;
 /// takes.
 pub const ID_MAX: usize = 64;
 
-/// The most suggestions a list holds: what a director can weigh at a glance
-/// and take with the keys 1 to 5.
-pub const MAX_SUGGESTIONS: usize = 5;
+/// The most suggestions a list holds, one a team. The studio drops what
+/// has expired, cannot be shown or was already taken, and serves the first
+/// `SERVED` of the rest.
+pub const MAX_SUGGESTIONS: usize = 12;
+
+/// The suggestions a reader is served: what a director can weigh at a
+/// glance and take with the keys 1 to 5.
+pub const SERVED: usize = 5;
 
 /// The shot a suggestion puts on air, in the show's own shape.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -103,10 +104,6 @@ pub struct Engine {
     places: HashMap<i32, u32>,
     /// Teams that moved into the top ten or up inside it.
     moves: HashMap<i32, Move>,
-    /// When each team that was listed as working last came onto the list.
-    working_since: HashMap<i32, i64>,
-    /// The teams listed as working at the last read.
-    working: Vec<i32>,
 }
 
 impl Engine {
@@ -145,54 +142,15 @@ impl Engine {
             .filter(|s| s.reason.team().is_none_or(|team| !told.contains(&team)))
             .collect();
         found.extend(stories::best(solves));
-        found.extend(self.working(board, &runs, now, &found));
-        self.read = true;
-        let list = rank(found);
-        let listed: Vec<i32> = list
-            .iter()
-            .filter(|s| matches!(s.reason, Reason::Working { .. }))
-            .filter_map(|s| s.reason.team())
-            .collect();
-        for &team in &listed {
-            if !self.working.contains(&team) {
-                self.working_since.insert(team, now);
-            }
-        }
-        self.working = listed;
-        list
-    }
-
-    /// Teams at work, `PER_KIND` at a time and in turn: a team with any
-    /// other story is not listed as working; a team listed stays for
-    /// `WORKING_TURN_SECONDS`, then gives way to those listed least
-    /// recently, a team never listed first. Among equals, the newer run.
-    fn working(&self, board: &BoardFeed, runs: &RunFeed, now: i64, told: &[Story]) -> Vec<Story> {
-        let mut found: Vec<Story> = stories::working(board, runs, now)
+        // Every other story of a team outranks its work.
+        let busy: Vec<i32> = found.iter().filter_map(|s| s.reason.team()).collect();
+        let working = stories::working(board, &runs, now)
             .into_iter()
-            .filter(|s| {
-                let team = s.reason.team();
-                !told.iter().any(|t| t.reason.team() == team)
-            })
+            .filter(|s| s.reason.team().is_none_or(|team| !busy.contains(&team)))
             .collect();
-        found.sort_by_key(|s| {
-            let team = s.reason.team().unwrap_or_default();
-            let since = self.working_since.get(&team).copied();
-            let held = self.working.contains(&team)
-                && since.is_some_and(|at| now - at < WORKING_TURN_SECONDS);
-            (
-                !held,
-                since.unwrap_or(i64::MIN),
-                std::cmp::Reverse(s.weight),
-                team,
-            )
-        });
-        found.truncate(stories::PER_KIND);
-        let n = found.len() as i64;
-        for (i, story) in found.iter_mut().enumerate() {
-            // The turn's order, which `rank` keeps.
-            story.weight = n - i as i64;
-        }
-        found
+        found.extend(stories::best(working));
+        self.read = true;
+        rank(found)
     }
 
     /// The runs of the last `KEEP_SECONDS`: those just read, which replace
@@ -730,44 +688,27 @@ mod tests {
     }
 
     #[test]
-    fn teams_at_work_take_turns_three_at_a_time() {
+    fn teams_at_work_are_listed_newest_first_three_at_a_time() {
         let b = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
-        // Five teams below, each with a rejected run in the last minutes.
+        // Five teams below, each with a run in the last minutes.
         let feed = runs(
             false,
             &[
-                (1, 900, "B", 590, "judged", false, false),
+                (1, 900, "B", 560, "judged", false, false),
                 (2, 901, "B", 580, "judged", false, false),
-                (3, 902, "B", 570, "judged", false, false),
-                (4, 903, "C", 560, "pending", false, false),
+                (3, 902, "C", 590, "pending", false, false),
+                (4, 903, "C", 570, "judged", false, false),
                 (5, 904, "C", 550, "judged", false, false),
             ],
         );
-        let teams = |list: Vec<Suggestion>| -> Vec<i32> {
-            list.iter().filter_map(|s| s.reason.team()).collect()
-        };
-        let mut engine = Engine::new();
-        assert_eq!(
-            teams(engine.read(&b, &feed, 600)),
-            [900, 901, 902],
-            "newest first"
-        );
-        assert_eq!(
-            teams(engine.read(&b, &feed, 600 + WORKING_TURN_SECONDS - 1)),
-            [900, 901, 902],
-            "held for their turn"
-        );
-        assert_eq!(
-            teams(engine.read(&b, &feed, 600 + WORKING_TURN_SECONDS)),
-            [903, 904, 900],
-            "those never listed first, then the longest ago"
-        );
-        let list = engine.read(&b, &feed, 600 + WORKING_TURN_SECONDS);
+        let list = Engine::new().read(&b, &feed, 600);
+        let teams: Vec<i32> = list.iter().filter_map(|s| s.reason.team()).collect();
+        assert_eq!(teams, [902, 901, 903]);
         assert!(list.iter().all(|s| s.stakes == Stakes::Filler));
         assert_eq!(
             list[0].reason,
             Reason::Working {
-                team: 903,
+                team: 902,
                 problem: "C".into()
             },
             "a run still waiting counts"
@@ -900,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn the_list_is_ordered_by_stakes_then_kind_one_shot_a_team_at_most_five() {
+    fn the_list_is_ordered_by_stakes_then_kind_one_shot_a_team() {
         let b = board(
             false,
             &[
@@ -937,6 +878,9 @@ mod tests {
                 // are left out: its shot is already on the list.
                 "many-tries:104:A",
                 "many-tries:103:A",
+                // Team 102's many tries are fourth of their kind, so it is
+                // listed at work.
+                "working:102:A:3330",
             ]
         );
         assert_eq!(list[0].shot.scene, "first-solve");
