@@ -174,6 +174,8 @@
 'studio.suggestions.notRunning' = '镜头推荐未运行。中继装好后会自动运行；没有中继时，可装在任意一台机器上。'
 'studio.suggestions.notRunningDesk' = '镜头推荐未运行，请联系导播设置。'
 'studio.suggestions.stopped' = '镜头推荐已 {seconds} 秒未更新。'
+'studio.suggestions.stoppedMinutes' = '镜头推荐已约 {minutes} 分钟未更新。'
+'studio.suggestions.webcamOnly' = '{shot}（仅摄像头）'
 'studio.suggestions.setUp' = '直播设置'
 'studio.suggestions.reason.firstSolve' = '{team} 拿下 {problem} 题一血'
 'studio.suggestions.reason.newLeader' = '{team} 登顶'

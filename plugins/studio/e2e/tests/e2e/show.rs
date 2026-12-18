@@ -359,6 +359,46 @@ async fn auto_cut_is_driven_by_one_console_checked_at_the_move_and_logged_with_i
     assert_eq!(entries[0]["note"]["why"]["key"], "waiting", "{}", res.text);
     assert_eq!(entries[1]["action"], "auto-on", "{}", res.text);
 
+    // A show and log stored before the engine named reasons still read:
+    // the older shape reads as the engine's nearest reason.
+    let old = r#"'{"kind": "judging", "team": 7, "name": "Seven", "problem": "C"}'::jsonb"#;
+    as_owner(
+        &s,
+        &format!(
+            "UPDATE studio_show_log SET note = jsonb_set(note, '{{why}}', {old}) \
+               WHERE action = 'auto-cut'; \
+             UPDATE studio_show SET auto = jsonb_set(auto, '{{last,why}}', {old});"
+        ),
+    )
+    .await;
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log?limit=2"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["entries"][0]["note"]["why"],
+        json!({ "key": "waiting", "team": 7, "problem": "C" }),
+        "{}",
+        res.text
+    );
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "log/export"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert!(res.text.contains(r#""key":"waiting""#), "{}", res.text);
+    let res = s
+        .app
+        .get_with_token(&route(s.contest, "show"), &s.admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(
+        res.body["auto"]["last"]["why"]["key"], "waiting",
+        "{}",
+        res.text
+    );
+
     // The driving console goes unheard: every reader sees auto-cut off.
     as_owner(
         &s,

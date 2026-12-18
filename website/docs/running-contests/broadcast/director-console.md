@@ -81,8 +81,9 @@ the runs, and works beside the relay or on its own (see
 - A team keeps trying a problem after five rejected runs.
 
 Click a suggestion, or press its number, to put its shot in Preview, then take
-it with Space. An amber dot marks the biggest: a first solve, a new leader, or a
-move into the top three. Disqualified teams are never suggested.
+it with Space. The biggest stories, such as a first solve, a new leader or a move into the top
+three, read a little bolder. When results are held and a team's feed would play
+its webcam alone, the suggestion says so. Disqualified teams are never suggested.
 
 When the engine is not set up, the list says so and links to setup. When it
 stops answering, the list says how long ago it last did, and **Auto** stops

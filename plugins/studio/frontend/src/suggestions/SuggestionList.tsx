@@ -174,6 +174,13 @@ export function SuggestionList({
       {t('studio.suggestions.setUp')}
     </Link>
   );
+  // Seconds for the first minute, then about how many minutes.
+  const stoppedText = (sinceMs: number) =>
+    sinceMs < 60_000
+      ? t('studio.suggestions.stopped', { seconds: Math.round(sinceMs / 1000) })
+      : t('studio.suggestions.stoppedMinutes', {
+          minutes: Math.round(sinceMs / 60_000),
+        });
   if (state === null) return null;
   if (state.state === 'never') {
     return (
@@ -196,10 +203,7 @@ export function SuggestionList({
         role="status"
         data-testid="suggestions-stopped"
       >
-        {t('studio.suggestions.stopped', {
-          seconds: Math.round(state.sinceMs / 1000),
-        })}{' '}
-        {setUp}
+        {stoppedText(state.sinceMs)} {setUp}
       </p>
     );
   }
@@ -218,6 +222,9 @@ export function SuggestionList({
     >
       {state.list.map((suggestion, index) => {
         const line = text(suggestion.reason);
+        // A story that would interrupt reads a little stronger; the order
+        // says the rest.
+        const high = suggestion.stakes === 'high';
         return (
           <li
             key={suggestion.id}
@@ -239,26 +246,24 @@ export function SuggestionList({
                   {index + 1}
                 </kbd>
               )}
-              <span
-                className={cn(
-                  'size-2 shrink-0 rounded-full',
-                  suggestion.stakes === 'high'
-                    ? 'bg-amber-400'
-                    : suggestion.stakes === 'normal'
-                      ? 'bg-sky-500'
-                      : 'bg-slate-400',
-                )}
-                aria-hidden
-              />
               {detail ? (
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="line-clamp-2">{line}</span>
+                  <span className={cn('line-clamp-2', high && 'font-medium')}>
+                    {line}
+                  </span>
                   <span className="line-clamp-2 text-xs text-muted-foreground">
                     {detail(suggestion)}
                   </span>
                 </span>
               ) : (
-                <span className="line-clamp-2 min-w-0 flex-1">{line}</span>
+                <span
+                  className={cn(
+                    'line-clamp-2 min-w-0 flex-1',
+                    high && 'font-medium',
+                  )}
+                >
+                  {line}
+                </span>
               )}
               {shotName ? (
                 <span className="shrink-0 text-xs text-muted-foreground">
