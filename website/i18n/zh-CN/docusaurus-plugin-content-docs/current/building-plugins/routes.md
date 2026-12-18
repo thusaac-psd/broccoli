@@ -308,12 +308,11 @@ function = "results_hold"
 ```
 
 ```rust
-use broccoli_server_sdk::types::{ResultsHold, hold_minutes};
+use broccoli_server_sdk::types::{ResultsHold, ResultsHoldQuery, hold_minutes};
 
 #[plugin_fn]
 pub fn results_hold(input: String) -> FnResult<String> {
-    let query: serde_json::Value = serde_json::from_str(&input)?;
-    let contest_id = query["contest_id"].as_i64().unwrap_or_default() as i32;
+    let ResultsHoldQuery { contest_id } = serde_json::from_str(&input)?;
     let host = Host::new();
     let duration_ms = contest::clock(&host, contest_id)?.clock.duration_ms();
     let rule = ResultsHold::LastMinutes {

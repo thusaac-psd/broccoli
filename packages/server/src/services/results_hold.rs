@@ -24,9 +24,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use broccoli_server_sdk::types::{ResultsHeld, ResultsHold};
+use broccoli_server_sdk::types::{ResultsHeld, ResultsHold, ResultsHoldQuery};
 use sea_orm::EntityTrait;
-use serde::Serialize;
 
 use crate::entity::contest;
 use crate::providers::{FleetProvider, Provided};
@@ -46,12 +45,6 @@ pub const RULE_FRESH: Duration = Duration::from_secs(10);
 pub const MISS_FRESH: Duration = Duration::from_secs(2);
 /// The longest a request waits for the contest type's answer.
 pub const ANSWER_WITHIN: Duration = Duration::from_millis(200);
-
-/// The input of a contest type's `results_hold` query.
-#[derive(Debug, Serialize)]
-pub struct ResultsHoldQuery {
-    pub contest_id: i32,
-}
 
 /// A contest's rule as this replica read it, and when: `None` for a miss.
 type Kept = (Instant, Option<ResultsHold>);

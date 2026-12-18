@@ -15,6 +15,12 @@ use super::ContestClock;
 /// saved value: an hour, applied only when it is at most half the contest.
 pub const DEFAULT_HOLD_MINUTES: i32 = 60;
 
+/// What the host's `results_hold` query asks a contest type about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResultsHoldQuery {
+    pub contest_id: i32,
+}
+
 /// How a contest type holds a contest's results back from the public.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]

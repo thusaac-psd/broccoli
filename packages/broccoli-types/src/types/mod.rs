@@ -77,7 +77,7 @@ pub use persistence::{
 pub use query::{ProblemCheckerInfo, TestCaseData, TestCaseRow};
 pub use refusal::{RefusalCode, SdkRefusal};
 pub use results_hold::{
-    DEFAULT_HOLD_MINUTES, ResultsHeld, ResultsHold, hold_from_ms, hold_minutes,
+    DEFAULT_HOLD_MINUTES, ResultsHeld, ResultsHold, ResultsHoldQuery, hold_from_ms, hold_minutes,
 };
 pub use start_failure::{StartFailureSigns, StartProbe};
 pub use submission::{OnSubmissionInput, OnSubmissionOutput, SourceFile};
