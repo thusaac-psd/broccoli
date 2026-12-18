@@ -302,6 +302,42 @@ test('a read that fails is a failure with its status, never "checking" forever',
   assert.equal(overall(failed), 'fail');
 });
 
+test('the director line says whether the director is posting, before the start too', () => {
+  const ready = {
+    overlayKeys: 1,
+    sources: [{ standing: 'live' as const, release: 'studio@1' }],
+    release: 'studio@1',
+    board: { data: { teams: 200, full: true } },
+    runs: { data: {} },
+    show: { data: show('board') },
+    relay: noFeeds,
+  };
+  const line = (director: Parameters<typeof preflight>[0]['director']) =>
+    preflight({ ...ready, director }).find((c) => c.id === 'director');
+  assert.equal(line(undefined), undefined);
+  assert.deepEqual(line(null), { id: 'director', state: 'unknown' });
+  assert.deepEqual(line({ state: 'live', list: [] }), {
+    id: 'director',
+    state: 'ok',
+  });
+  assert.deepEqual(line({ state: 'never' }), {
+    id: 'director',
+    state: 'warn',
+    reason: 'never',
+  });
+  assert.deepEqual(line({ state: 'stopped', sinceMs: 61_400 }), {
+    id: 'director',
+    state: 'warn',
+    reason: 'stopped',
+    values: { seconds: 61 },
+  });
+  // The director is optional: without it the broadcast still goes on air.
+  assert.equal(
+    overall(preflight({ ...ready, director: { state: 'never' } })),
+    'warn',
+  );
+});
+
 test('a console key is told from an OBS key in every language', () => {
   assert.equal(consoleKeyOwner(consoleKeyLabel('lihua')), 'lihua');
   assert.equal(consoleKeyOwner('OBS main'), null);

@@ -3,6 +3,7 @@
 // rules unit-test.
 import type { Standing } from '../console/model.ts';
 import type { FeedSettings, Show } from '../feed/types.ts';
+import type { SuggestionsState } from '../suggestions/suggestions.ts';
 
 export type CheckState = 'ok' | 'warn' | 'fail' | 'unknown';
 
@@ -20,6 +21,7 @@ export interface Check {
     | 'enrolCode'
     | 'machines'
     | 'results'
+    | 'director'
     | 'onAir';
   state: CheckState;
   /** Which of the line's fixes applies, when it has more than one. */
@@ -62,6 +64,9 @@ export interface PreflightInput {
   } | null;
   /** The capture machines, when any enrolled: how many need someone, and
       how many cannot capture their screen because it runs on Wayland. */
+  /** The director's suggestions as this page reads them, null while not
+      read; left out, the page shows no director line. */
+  director?: SuggestionsState | null;
   machines?: {
     attention: number;
     wayland: number;
@@ -297,6 +302,27 @@ export function preflight(input: PreflightInput): Check[] {
                   values: { count: machines.noTee },
                 }
               : { id: 'machines', state: 'ok' },
+    );
+  }
+
+  // The director posts from before the start, so a pre-show check proves
+  // its key and its machine; Auto and the suggestions need it, the rest of
+  // the broadcast does not.
+  const { director } = input;
+  if (director !== undefined) {
+    checks.push(
+      director === null
+        ? { id: 'director', state: 'unknown' }
+        : director.state === 'live'
+          ? { id: 'director', state: 'ok' }
+          : director.state === 'never'
+            ? { id: 'director', state: 'warn', reason: 'never' }
+            : {
+                id: 'director',
+                state: 'warn',
+                reason: 'stopped',
+                values: { seconds: Math.round(director.sinceMs / 1000) },
+              },
     );
   }
 

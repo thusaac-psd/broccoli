@@ -45,6 +45,7 @@ import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
   CHECK_SOURCE,
@@ -772,6 +773,7 @@ function Preflight({
   });
   const capture = useQueryState(captureQuery);
   const board = feed.board.data;
+  const director = useSuggestions(contestId);
   const checks = preflight({
     overlayKeys: overlayKeys ?? 0,
     sources:
@@ -785,6 +787,7 @@ function Preflight({
     ),
     runs: read(feed.runs, () => feed.runs.data),
     show: read(feed.show, () => show),
+    director,
     relay:
       feedsQuery.data && relayStatus
         ? {
