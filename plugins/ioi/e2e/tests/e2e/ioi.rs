@@ -3085,8 +3085,8 @@ async fn a_config_write_is_checked_against_test_data_a_concurrent_change_commits
 /// Whether a contest's results are held, as a route that asks reads it: a
 /// level that hides the board's per-problem scores holds them while the
 /// contest runs, an end moved later holds them again, a level that shows
-/// them holds nothing, and a board only staff read holds them always. Each
-/// saved setting reads at once.
+/// them holds nothing, and a board only staff read holds them until the
+/// end. Each saved setting reads at once.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_results_hold_follows_the_feedback_level_and_the_end() {
     use broccoli_server_sdk::types::ResultsHeld;
@@ -3138,4 +3138,11 @@ async fn the_results_hold_follows_the_feedback_level_and_the_end() {
     )
     .await;
     assert_eq!(held().await, ResultsHeld::Held, "a board only staff read");
+    // After the end every viewer reads the full board, whoever read it before.
+    set_end(Utc::now() - Duration::minutes(1)).await;
+    assert_eq!(
+        held().await,
+        ResultsHeld::Open,
+        "a staff board, after the end"
+    );
 }

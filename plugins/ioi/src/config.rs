@@ -179,15 +179,17 @@ pub struct ContestConfig {
 
 impl ContestConfig {
     /// How this contest holds its results back from the public, as the host's
-    /// `results_hold` query asks. A board only staff see holds them always;
-    /// a level that hides the scoreboard's per-problem scores from
-    /// contestants holds them until the end, when everyone reads them in
-    /// full ([`FeedbackLevel::for_scores`]); otherwise the board is public as
-    /// it changes.
+    /// `results_hold` query asks. While it runs, a contestant reads other
+    /// contestants' results only on a board every contest viewer reads, and
+    /// there only per problem at a level that shows subtask scores
+    /// ([`crate::scoreboard::full_scoreboard_visible_for_phase`],
+    /// [`FeedbackLevel::for_scores`]); after the end everyone reads the full
+    /// board. So the rule holds until the end unless both show everything,
+    /// and never otherwise.
     pub fn results_hold(&self) -> ResultsHold {
-        if self.scoreboard_visibility == ScoreboardVisibility::AdminsOnly {
-            ResultsHold::Always
-        } else if self.feedback_level.shows_subtask_scores() {
+        if self.scoreboard_visibility == ScoreboardVisibility::AllContestViewers
+            && self.feedback_level.shows_subtask_scores()
+        {
             ResultsHold::Never
         } else {
             ResultsHold::UntilEnd
@@ -260,47 +262,39 @@ mod tests {
     use broccoli_server_sdk::Host;
     use serde_json::json;
 
-    /// The rule follows the scoreboard's audience first, then what a
-    /// contestant's level shows of it during the contest.
+    /// The rule holds exactly while a contestant cannot read every other
+    /// contestant's per-problem results on the board, for every audience and
+    /// level, while the contest runs and after its end.
     #[test]
-    fn the_hold_rule_follows_who_reads_the_board_and_what_it_shows() {
+    fn the_hold_rule_holds_while_a_contestant_cannot_read_the_full_board() {
+        use broccoli_server_sdk::types::ContestClock;
+        const MIN: i64 = 60_000;
+        let clock = ContestClock::new(0, 300 * MIN, Vec::new());
         let mut config = ContestConfig::schema_defaults();
-        let cases = [
-            (
-                ScoreboardVisibility::AllContestViewers,
+        for visibility in [
+            ScoreboardVisibility::AllContestViewers,
+            ScoreboardVisibility::AdminsOnly,
+        ] {
+            for level in [
                 FeedbackLevel::Full,
-                ResultsHold::Never,
-            ),
-            (
-                ScoreboardVisibility::AllContestViewers,
                 FeedbackLevel::SubtaskScores,
-                ResultsHold::Never,
-            ),
-            (
-                ScoreboardVisibility::AllContestViewers,
                 FeedbackLevel::TotalOnly,
-                ResultsHold::UntilEnd,
-            ),
-            (
-                ScoreboardVisibility::AllContestViewers,
                 FeedbackLevel::None,
-                ResultsHold::UntilEnd,
-            ),
-            (
-                ScoreboardVisibility::AdminsOnly,
-                FeedbackLevel::Full,
-                ResultsHold::Always,
-            ),
-            (
-                ScoreboardVisibility::AdminsOnly,
-                FeedbackLevel::None,
-                ResultsHold::Always,
-            ),
-        ];
-        for (visibility, level, rule) in cases {
-            config.scoreboard_visibility = visibility;
-            config.feedback_level = level;
-            assert_eq!(config.results_hold(), rule, "{visibility:?} {level:?}");
+            ] {
+                config.scoreboard_visibility = visibility;
+                config.feedback_level = level;
+                let rule = config.results_hold();
+                for (phase, now) in [("during", 100 * MIN), ("after", 310 * MIN)] {
+                    let readable = crate::scoreboard::full_scoreboard_visible_for_phase(
+                        phase, false, visibility,
+                    ) && level.for_scores(false, phase).shows_subtask_scores();
+                    assert_eq!(
+                        rule.holds_at(&clock, now),
+                        !readable,
+                        "{visibility:?} {level:?} {phase}: {rule:?}"
+                    );
+                }
+            }
         }
     }
 
