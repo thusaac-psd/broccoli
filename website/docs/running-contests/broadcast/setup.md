@@ -96,13 +96,12 @@ A Suggestions key belongs to a program that proposes shots. Beyond what an
 overlay key reads, it can do one thing: propose shots for its own contest. It
 cannot take a shot, hold the show, change a setting or reach another contest.
 Its proposals go to the contest's staff and never reach air on their own. If
-Auto-cut is set to follow them, a leaked Suggestions key can steer what goes on
-air: turn Auto-cut off, or revoke the key, and it stops at once.
+Auto is set to follow them, a leaked Suggestions key can steer what goes on
+air: turn Auto off, or revoke the key, and it stops at once.
 
-To run suggestions, make a Suggestions key. Its dialog shows the command that
-installs them, run with `sudo` from the release bundle's `tools/studio`
-folder, which asks for the key. On the relay machine the relay runs them from
-then on, within seconds and without a restart. With no relay, as in an online
-round, run the command on any machine that reaches the server, and they run as
-a service that starts at boot. They show in the contest's sources as
-`director`. The dialog also shows the command that removes them.
+With a relay, the relay runs the suggestions: **New relay key** makes their key
+too, and the relay's install asks for both. With no relay, as in an online
+round, choose **Key for suggestions** instead and run the command its dialog
+shows, with `sudo` from the release bundle's `tools/studio` folder, on any
+machine that reaches the server. They then run as a service that starts at
+boot. Either way they show in the contest's sources as `director`.
