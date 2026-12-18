@@ -246,7 +246,15 @@ pub fn freeze_view(
 /// board's own freeze: the last `freeze_minutes`, from where the window
 /// opened when that is earlier, until the current window is revealed.
 /// `reveal` and `cut` are the stored reveal record and freeze cut.
+///
+/// Private standings (`public_standings` off) keep every other team's
+/// results from contestants until the end ([`standings_restriction`]), so
+/// the rule holds from the start: until the end with no freeze, and with
+/// one, as a window opened at the start, through the end until the reveal.
+///
+/// [`standings_restriction`]: crate::standings_restriction
 pub fn hold_rule(
+    public_standings: bool,
     freeze_minutes: i32,
     start_epoch_ms: i64,
     duration_ms: i64,
@@ -255,7 +263,12 @@ pub fn hold_rule(
     cut: Option<&str>,
 ) -> (ResultsHold, Option<String>) {
     if freeze_minutes <= 0 {
-        return (ResultsHold::Never, None);
+        let rule = if public_standings {
+            ResultsHold::Never
+        } else {
+            ResultsHold::UntilEnd
+        };
+        return (rule, None);
     }
     let freeze_duration = freeze_duration_ms(freeze_minutes, start_epoch_ms, duration_ms, cut);
     let window =
@@ -281,6 +294,7 @@ pub fn hold_rule(
         .and_then(|c| serde_json::from_str::<FreezeCut>(c).ok())
         .filter(|c| c.start_epoch_ms == start_epoch_ms)
         .map(|c| c.cut_ms);
+    let opened_ms = if public_standings { opened_ms } else { Some(0) };
     let rule = ResultsHold::LastMinutes {
         minutes: freeze_minutes,
         revealed,
@@ -666,14 +680,38 @@ mod tests {
     }
     const MIN: i64 = 60_000;
 
-    /// The rule the host reads holds exactly while a contestant's board is
-    /// frozen, minute by minute, through an end moved later inside the
-    /// window and a reveal after it: the query records the cut itself, so
-    /// it agrees with the board even when no board read the window first.
+    /// The rule the host reads holds exactly while a contestant cannot read
+    /// another team's results on the board, minute by minute, with public
+    /// and private standings, with and without a freeze, through an end
+    /// moved later inside the window and a reveal after it. The query
+    /// records the cut itself, so it agrees with the board even when no
+    /// board read the window first.
+    ///
+    /// Before the start the board restricts every contestant to their own
+    /// row, and no team has a result yet: the rule of public standings
+    /// reads open there, as the shared rule reads a freeze before the start.
     #[test]
-    fn the_hold_rule_holds_while_the_contestant_board_is_frozen() {
+    fn the_hold_rule_holds_while_a_contestant_cannot_read_other_teams_results() {
+        for public in [true, false] {
+            for freeze in [60, 0] {
+                let cut = hold_through_a_contest(public, freeze);
+                if freeze > 0 {
+                    let recorded: FreezeCut = serde_json::from_str(&cut.unwrap()).unwrap();
+                    assert_eq!(
+                        recorded.cut_ms,
+                        240 * MIN,
+                        "the query recorded where it opened"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Walks a five-hour contest, moved to six hours at 250 minutes and
+    /// revealed at 370, asserting the rule against the board each minute;
+    /// the freeze cut it recorded.
+    fn hold_through_a_contest(public: bool, freeze: i32) -> Option<String> {
         let start = 1_000 * MIN;
-        let freeze = 60;
         let mut end = start + 300 * MIN;
         let mut cut: Option<String> = None;
         let mut reveal: Option<String> = None;
@@ -686,9 +724,10 @@ mod tests {
             if minute == 370 {
                 let length = freeze_duration_ms(freeze, start, duration, cut.as_deref());
                 let window = FreezeWindow::current(freeze, start, duration, length);
-                reveal = Some(serde_json::to_string(&window.unwrap()).unwrap());
+                reveal = window.map(|w| serde_json::to_string(&w).unwrap());
             }
             let (rule, new_cut) = hold_rule(
+                public,
                 freeze,
                 start,
                 duration,
@@ -707,33 +746,32 @@ mod tests {
                 m if m * MIN < duration => "during",
                 _ => "after",
             };
-            let board = freeze_view(freeze, phase, false, revealed, length, minute * MIN);
             let clock = broccoli_server_sdk::types::ContestClock::new(start, end, Vec::new());
-            assert_eq!(
-                rule.holds_at(&clock, now),
-                board.frozen,
-                "minute {minute}: {rule:?}"
-            );
+            let holds = rule.holds_at(&clock, now);
+            let context = format!("public {public}, freeze {freeze}, minute {minute}: {rule:?}");
+            if phase == "before" && public {
+                assert!(!holds, "{context}");
+                continue;
+            }
+            let frozen = freeze_view(freeze, phase, false, revealed, length, minute * MIN).frozen;
+            let own_row_only = crate::standings_restriction(phase, false, public, Some(1))
+                != crate::StandingsRestriction::Unrestricted;
+            assert_eq!(holds, frozen || own_row_only, "{context}");
         }
-        let recorded: FreezeCut = serde_json::from_str(cut.as_deref().unwrap()).unwrap();
-        assert_eq!(
-            recorded.cut_ms,
-            240 * MIN,
-            "the query recorded where it opened"
-        );
+        cut
     }
 
     /// No freeze holds nothing, and a cut of another start is not read.
     #[test]
     fn a_contest_without_a_freeze_holds_nothing_and_a_stale_cut_is_ignored() {
-        let (rule, cut) = hold_rule(0, 0, 300 * MIN, 280 * MIN, None, None);
+        let (rule, cut) = hold_rule(true, 0, 0, 300 * MIN, 280 * MIN, None, None);
         assert_eq!((rule, cut), (ResultsHold::Never, None));
         let stale = serde_json::to_string(&FreezeCut {
             start_epoch_ms: 5,
             cut_ms: 10 * MIN,
         })
         .unwrap();
-        let (rule, cut) = hold_rule(60, 0, 300 * MIN, 100 * MIN, None, Some(&stale));
+        let (rule, cut) = hold_rule(true, 60, 0, 300 * MIN, 100 * MIN, None, Some(&stale));
         assert_eq!(
             rule,
             ResultsHold::LastMinutes {
