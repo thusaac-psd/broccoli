@@ -527,6 +527,30 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_first_solve_leads_however_many_came_in_the_same_minute() {
+        let b = board(false, &[]);
+        let mut engine = Engine::new();
+        let labels = ["A", "B", "C", "D", "E", "F", "G"];
+        let mut feed = Vec::new();
+        for (i, label) in labels.iter().enumerate() {
+            let at = 1_500 + 5 * i as i64;
+            feed.push((
+                i as i32 + 1,
+                100 + i as i32,
+                *label,
+                at,
+                "judged",
+                true,
+                true,
+            ));
+            for now in [at + 1, at + 59] {
+                let list = engine.read(&b, &runs(false, &feed), now);
+                assert_eq!(list[0].id, format!("first-solve:{label}"), "at {now}");
+            }
+        }
+    }
+
+    #[test]
     fn a_first_solve_stays_news_after_its_run_leaves_the_feed() {
         let b = board(false, &[(1, 1, &[SOLVED, UNTRIED, UNTRIED])]);
         let mut all = vec![(1, 100, "A", 600, "judged", true, true)];
