@@ -136,8 +136,11 @@ function window(from, to) {
   };
 }
 
+// Up to minute 180, or the end of a shorter contest: shots after the end
+// (the closing show) do not count.
+const BY_MS = Math.min(180 * 60_000, L);
 const shownBy180 = new Set(
-  shots.filter((s) => s.at <= 180 * 60_000 && s.shot.scene === 'team').map((s) => s.shot.params.team),
+  shots.filter((s) => s.at >= 0 && s.at <= BY_MS && s.shot.scene === 'team').map((s) => s.shot.params.team),
 );
 const waits = run.high_waits ?? [];
 const waited = waits.filter((w) => w.waited_ms !== null).map((w) => w.waited_ms).sort((a, b) => a - b);

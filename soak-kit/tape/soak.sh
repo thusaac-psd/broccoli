@@ -157,7 +157,7 @@ cd /tape
 node built.mjs $OUT/$S-tape.jsonl $OUT/$S-log-export.json $OUT/$S-built.json > $OUT/$S-score.log 2>&1
 node scorecard7.mjs $OUT/$S-built.json $TEAMS > $OUT/$S-scorecard.json 2>> $OUT/$S-score.log
 node extras.mjs $OUT/$S-built.json $OUT/$S-log-export.json $OUT/$S-timeline.json \
-  $OUT/$S-overlay.jsonl $OUT/$S-tape.jsonl $TEAMS > $OUT/$S-extras.json 2>> $OUT/$S-score.log
+  $OUT/$S-overlay.jsonl $OUT/$S-tape.jsonl $TEAMS $OUT/$S-watch.log > $OUT/$S-extras.json 2>> $OUT/$S-score.log
 python3 gaps.py $OUT/server.log $OUT/$S-timeline.json $C $OUT/$S-watch.log > $OUT/$S-gaps.txt 2>> $OUT/$S-score.log
 node summary.mjs $OUT/$S-scorecard.json $OUT/$S-extras.json $OUT/$S-gaps.txt > $OUT/$S-summary.md 2>> $OUT/$S-score.log
 log "done: $S-summary.md"

@@ -21,7 +21,7 @@ const rows = [
   ['Not on air within 5 min', s.verdict_to_air_seconds.not_within_5_min],
   ['Verdict to air p50 / p90', `${sec(s.verdict_to_air_seconds.p50)} / ${sec(s.verdict_to_air_seconds.p90)}`],
   ['Cuts, a minute', w.cuts_per_minute],
-  ['Teams shown by minute 180', sc.teams_shown_by_minute_180],
+  ['Teams shown by minute 180 (or the end)', sc.teams_shown_by_minute_180],
   ['Teams shown, whole contest', w.teams_shown],
   ['Team shots on a top-ten team', pct(w.team_shots_on_top_ten)],
   ['Freeze hour: teams shown / on the top ten', `${f.teams_shown} / ${pct(f.team_shots_on_top_ten)}`],
@@ -34,6 +34,16 @@ const extra = [
   ['Cuts to an unshowable team', ex.cuts_to_unshowable_team],
   ['Show log by action', Object.entries(ex.show_log_by_action).map(([k, v]) => `${k} ${v}`).join(', ')],
   ['Auto lapsed (contest minute)', ex.auto_lapsed_at_minute.length ? ex.auto_lapsed_at_minute.join(', ') : 'never'],
+  [
+    'Auto switches the console showed after 3 s',
+    ex.auto_switches === null
+      ? 'not measured'
+      : ex.auto_switches_shown_after_3s.length
+        ? ex.auto_switches_shown_after_3s
+            .map((x) => `${x.action} at minute ${x.minute}: ${x.seconds === null ? 'never shown' : `${x.seconds} s`}`)
+            .join(', ')
+        : `none of ${ex.auto_switches}`,
+  ],
   ['Moves drawn by the overlay', `${o.drawn} of ${o.moves_on_air}, move to drawn p50 ${sec(o.move_to_drawn_seconds.p50)}, p90 ${sec(o.move_to_drawn_seconds.p90)}`],
   ['Stakes drawn within 5 s / 30 s', `${o.stakes_drawn_within_5s} / ${o.stakes_drawn_within_30s} of ${o.stakes}`],
   ['Verdict to drawn p50 / p90', `${sec(o.verdict_to_drawn_seconds.p50)} / ${sec(o.verdict_to_drawn_seconds.p90)}`],

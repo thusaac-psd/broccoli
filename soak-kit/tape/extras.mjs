@@ -1,12 +1,12 @@
 // What the scorecard does not cover, for a run through the real server:
 // the show log by action, cuts to a team the relay stand-in did not have,
 // and what the program overlay drew against what the show log says.
-//   node extras.mjs <built.json> <log-export.json> <timeline.json> <overlay.jsonl> <tape.jsonl> <teams>
+//   node extras.mjs <built.json> <log-export.json> <timeline.json> <overlay.jsonl> <tape.jsonl> <teams> [watch.log]
 import { createReadStream, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { createGunzip } from 'node:zlib';
 
-const [builtPath, logPath, timelinePath, overlayPath, tapePath, teamsArg] = process.argv.slice(2);
+const [builtPath, logPath, timelinePath, overlayPath, tapePath, teamsArg, watchPath] = process.argv.slice(2);
 const built = JSON.parse(readFileSync(builtPath, 'utf8'));
 const exported = JSON.parse(readFileSync(logPath, 'utf8'));
 const timeline = JSON.parse(readFileSync(timelinePath, 'utf8'));
@@ -25,6 +25,27 @@ for (const m of exported.moves ?? []) {
 const lapses = (exported.moves ?? [])
   .filter((m) => m.action === 'auto-lapsed')
   .map((m) => +((Date.parse(m.at) - START) / 60_000).toFixed(1));
+
+// Auto switches the console showed late: each auto-on, auto-off or
+// auto-lapsed in the show log against the console's next matching state in
+// the watch log (on or waiting after an auto-on, off after the other two).
+const SLOW_SWITCH_MS = 3_000;
+const consoleStates = watchPath
+  ? readFileSync(watchPath, 'utf8')
+      .split('\n')
+      .map((line) => line.match(/^(\S+Z) console: Auto (on|off|waiting)$/))
+      .filter(Boolean)
+      .map(([, at, state]) => ({ at: Date.parse(at), state }))
+  : [];
+const switches = (exported.moves ?? [])
+  .filter((m) => ['auto-on', 'auto-off', 'auto-lapsed'].includes(m.action))
+  .map((m) => {
+    const at = Date.parse(m.at);
+    const want = m.action === 'auto-on' ? ['on', 'waiting'] : ['off'];
+    const seen = consoleStates.find((c) => c.at >= at && want.includes(c.state));
+    return { action: m.action, minute: +((at - START) / 60_000).toFixed(1), ms: seen ? seen.at - at : null };
+  });
+const slowSwitches = switches.filter((x) => x.ms === null || x.ms > SLOW_SWITCH_MS);
 
 // Cuts to a team the relay stand-in did not have. The server hears of a
 // drop through the relay's next report (every 2 s), so a cut in the first
@@ -123,6 +144,10 @@ console.log(
       covered_minutes: +(covered / 60_000).toFixed(1),
       show_log_by_action: byAction,
       auto_lapsed_at_minute: lapses,
+      auto_switches: watchPath ? switches.length : null,
+      auto_switches_shown_after_3s: watchPath
+        ? slowSwitches.map((x) => ({ ...x, seconds: seconds(x.ms), ms: undefined }))
+        : null,
       cuts_to_unshowable_team: unshowable.length,
       cuts_to_unshowable_examples: unshowable.slice(0, 10),
       relay_stand_in: {

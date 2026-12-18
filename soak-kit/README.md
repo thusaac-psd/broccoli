@@ -45,7 +45,7 @@ A folder `soak-out-<UTC time>` here holds:
 |---|---|
 | `soak-summary.md` | The run on one page: scorecard v7's rows, then cuts to an unshowable team, the show log by action, what the overlay drew and the gaps in what the server heard |
 | `soak-scorecard.json` | Scorecard v7 in full: stakes are first solves and top-ten accepts, with the older definition as an appendix row; each window (before the freeze, the freeze hour, the last ten minutes) |
-| `soak-extras.json` | The show log by action (auto-cut, auto-return, auto-page, auto-lapsed and moves by hand), cuts to a team the relay stand-in did not have, and the overlay's timings |
+| `soak-extras.json` | The show log by action (auto-cut, auto-return, auto-page, auto-lapsed and moves by hand), cuts to a team the relay stand-in did not have, the overlay's timings, and each Auto switch (on, off, lapsed) the console showed more than 3 s after the show log has it |
 | `soak-gaps.txt` | Gaps between the relay stand-in's reports, the director's posts and the console's relay reads |
 | `soak-health.log` | A line every 10 minutes, and `FAIL` with the reason if the run stopped early |
 | `soak-mem.log` | Every 3 minutes: the memory of the browser's renderers (console and overlay) and of the server |
