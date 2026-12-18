@@ -8,6 +8,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import type { BroadcastScope } from '../src/console/api';
 import {
   board,
   CAPTURE,
@@ -53,7 +54,7 @@ const key = (
   id: number,
   label: string,
   revoked = false,
-  scope: 'overlay' | 'desk' | 'relay' = 'overlay',
+  scope: BroadcastScope = 'overlay',
 ) => ({
   id,
   label,
