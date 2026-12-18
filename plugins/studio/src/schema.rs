@@ -351,6 +351,15 @@ const STATEMENTS: &[&str] = &[
     CREATE INDEX IF NOT EXISTS studio_suggestion_log_contest
         ON studio_suggestion_log (contest_id, id)
     "#,
+    // When the platform log last told of a refused post, and how many were
+    // refused since without a line of their own.
+    r#"
+    CREATE TABLE IF NOT EXISTS studio_suggestion_refusal (
+        contest_id  INTEGER PRIMARY KEY,
+        logged_at   TIMESTAMPTZ NOT NULL,
+        held        BIGINT      NOT NULL
+    )
+    "#,
 ];
 
 pub fn create_tables(host: &Host) -> Result<(), SdkError> {
