@@ -989,6 +989,7 @@ dependencies = [
  "base64 0.22.1",
  "broccoli-cli-core",
  "broccoli-server-sdk",
+ "broccoli-studio-engine",
  "chrono",
  "clap",
  "dialoguer",

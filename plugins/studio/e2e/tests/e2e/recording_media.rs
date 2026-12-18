@@ -96,6 +96,7 @@ async fn the_relay_records_when_told_keeps_live_feeds_when_it_cannot_and_deletes
             dir: relay_dir.clone(),
             take_over: false,
             source: "relay".into(),
+            director: None,
         },
         stop.clone(),
     ));

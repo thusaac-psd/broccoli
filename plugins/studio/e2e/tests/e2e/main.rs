@@ -17,6 +17,7 @@ mod capture_install;
 mod capture_media;
 mod clics;
 mod crib;
+mod director;
 mod feeds;
 mod floor;
 mod presets;

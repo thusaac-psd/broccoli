@@ -8,6 +8,7 @@ import {
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
+import type { BroadcastScope } from '../src/console/api';
 import {
   board,
   CAPTURE,
@@ -53,7 +54,7 @@ const key = (
   id: number,
   label: string,
   revoked = false,
-  scope: 'overlay' | 'desk' | 'relay' = 'overlay',
+  scope: BroadcastScope = 'overlay',
 ) => ({
   id,
   label,
@@ -609,6 +610,48 @@ test.describe('broadcast setup', () => {
       dialog.getByRole('textbox', { name: 'Remove the relay later' }),
     ).toHaveValue('sudo ./broccoli-feeds relay uninstall --contest 1');
     await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
+  });
+
+  test('makes a suggestions key with the command that installs the director', async ({
+    page,
+  }) => {
+    await open(page, {
+      routes: [
+        [
+          'POST',
+          /^\/contests\/1\/broadcast-keys$/,
+          () => ({
+            key: 'bk_director_e2e',
+            broadcast_key: key(7, 'Suggestions', false, 'director'),
+          }),
+        ],
+      ],
+    });
+    const made = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' &&
+        request.url().endsWith('/contests/1/broadcast-keys'),
+    );
+    await page.getByRole('button', { name: 'Key for suggestions' }).click();
+    await page.getByRole('button', { name: 'Make key' }).click();
+    expect((await made).postDataJSON()).toEqual({
+      label: 'Suggestions',
+      scope: 'director',
+    });
+    const dialog = page.getByRole('dialog');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Install suggestions' }),
+    ).toHaveValue(
+      /^sudo \.\/broccoli-feeds director install --server http:\/\/\S+ --contest 1$/,
+    );
+    await expect(
+      dialog.getByRole('textbox', { name: 'Suggestions key' }),
+    ).toHaveValue('bk_director_e2e');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Remove suggestions later' }),
+    ).toHaveValue('sudo ./broccoli-feeds director uninstall --contest 1');
+    await expect(dialog.getByTestId('download-obs')).toHaveCount(0);
+    await expect(dialog.getByTestId('director-commands')).toBeVisible();
   });
 
   test('makes a key for the MC tablet with its address and QR code only', async ({

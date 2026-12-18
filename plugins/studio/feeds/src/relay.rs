@@ -67,6 +67,9 @@ pub struct RelayOptions {
     pub take_over: bool,
     /// The name this relay reports under.
     pub source: String,
+    /// The file a director key of the contest is kept in: while it holds
+    /// one, the relay runs the director beside it ([`crate::director`]).
+    pub director: Option<PathBuf>,
 }
 
 /// The exit code of a relay whose key the server refused: no restart
@@ -282,6 +285,17 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
         &options.key,
         &options.source,
     );
+    // The director stops with the relay, whichever way the relay ends.
+    let director_stop = stop.child_token();
+    let _director = director_stop.clone().drop_guard();
+    if let Some(file) = options.director.clone() {
+        tokio::spawn(crate::director::run_from_file(
+            file,
+            server.clone(),
+            options.contest,
+            director_stop,
+        ));
+    }
     let mut seen = std::collections::BTreeSet::new();
     let mut recorder = Recorder::default();
     loop {

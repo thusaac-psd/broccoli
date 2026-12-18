@@ -19,6 +19,7 @@ axum.workspace = true
 base64.workspace = true
 broccoli-cli-core = { path = "../../../packages/cli-core" }
 broccoli-server-sdk.workspace = true
+broccoli-studio-engine = { path = "../engine" }
 chrono.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 flate2.workspace = true

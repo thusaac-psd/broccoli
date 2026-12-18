@@ -90,10 +90,15 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("repo-guards", &[]),
     // Plugins' native tools: standalone programs that reach the server over
     // HTTP only. The feeds tool reads the board and run feeds in their SDK
-    // shapes, and signs staff in through the CLI's device flow.
+    // shapes, signs staff in through the CLI's device flow, and runs its
+    // plugin's broadcast engine.
     (
         "broccoli-feeds",
-        &["broccoli-server-sdk", "broccoli-cli-core"],
+        &[
+            "broccoli-server-sdk",
+            "broccoli-cli-core",
+            "broccoli-studio-engine",
+        ],
     ),
     // A broadcast engine ranks the moments worth a cut from the feeds in
     // their SDK shapes; the feeds tool runs it.
@@ -215,6 +220,16 @@ fn own_native_tool(dir: &str, dep_dir: &str, members: &[&str]) -> bool {
         && plugin_home(dir) == plugin_home(dep_dir)
 }
 
+/// Whether a workspace crate at `dir` may reach the plugin directory's
+/// crate at `dep_dir`: both are root workspace members of one plugin, as a
+/// plugin's native tool and the library it runs are. Its row still has to
+/// list the edge.
+fn own_plugin_member(dir: &str, dep_dir: &str, members: &[&str]) -> bool {
+    members.contains(&dep_dir)
+        && plugin_home(dir).is_some()
+        && plugin_home(dir) == plugin_home(dep_dir)
+}
+
 /// Where the workspace graph breaks a rule.
 fn workspace_findings<'a>(
     graph: &[(String, String, Vec<LocalDep>)],
@@ -236,7 +251,10 @@ fn workspace_findings<'a>(
             if own_native_tool(dir, &dep.dir, &members) {
                 continue;
             }
-            if dep.dir.starts_with("plugins/") && !is_plugin_test_dir(&dep.dir) {
+            if dep.dir.starts_with("plugins/")
+                && !is_plugin_test_dir(&dep.dir)
+                && !own_plugin_member(dir, &dep.dir, &members)
+            {
                 findings.push(Finding {
                     path: manifest.clone(),
                     line: 1,
@@ -410,6 +428,32 @@ fn the_guard_fires_on_a_plugin_edge_and_an_unlisted_edge() {
         ),
     ];
     let findings = workspace_findings(&tools, &allowed);
+    assert_eq!(findings.len(), 2, "{findings:#?}");
+
+    // A native tool may run a library of its own plugin that the root
+    // workspace builds, when its row lists it; never another plugin's, and
+    // never the plugin's WASM crate.
+    let engines = vec![
+        (
+            "broccoli-studio-engine".to_string(),
+            "plugins/alpha/engine".to_string(),
+            vec![],
+        ),
+        (
+            "broccoli-feeds".to_string(),
+            "plugins/alpha/feeds".to_string(),
+            vec![dep("broccoli-studio-engine", "plugins/alpha/engine")],
+        ),
+        (
+            "broccoli-feeds".to_string(),
+            "plugins/beta/feeds".to_string(),
+            vec![
+                dep("broccoli-studio-engine", "plugins/alpha/engine"),
+                dep("beta-plugin", "plugins/beta"),
+            ],
+        ),
+    ];
+    let findings = workspace_findings(&engines, &allowed);
     assert_eq!(findings.len(), 2, "{findings:#?}");
 
     let plugin = vec![(

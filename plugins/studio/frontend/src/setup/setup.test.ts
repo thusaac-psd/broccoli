@@ -5,6 +5,8 @@ import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
 import {
   consoleAddress,
+  directorInstallCommand,
+  directorUninstallCommand,
   isLoopback,
   overlayAddress,
   relayInstallCommand,
@@ -322,6 +324,17 @@ test('the relay installs as a service and its key never goes on the command line
   assert.equal(
     relayUninstallCommand(7),
     'sudo ./broccoli-feeds relay uninstall --contest 7',
+  );
+});
+
+test('the director installs with its key asked for, never on the command line', () => {
+  assert.equal(
+    directorInstallCommand('http://10.0.0.2:3000', 7),
+    'sudo ./broccoli-feeds director install --server http://10.0.0.2:3000 --contest 7',
+  );
+  assert.equal(
+    directorUninstallCommand(7),
+    'sudo ./broccoli-feeds director uninstall --contest 7',
   );
 });
 
