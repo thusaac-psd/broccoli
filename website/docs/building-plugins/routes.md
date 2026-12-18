@@ -478,6 +478,89 @@ helpers, so every plugin reads them by the same rules:
   for from what your route says, never from the submission's status: the
   viewer may be reading it withheld.
 
+## Ask whether a contest's results are held
+
+A route that shows something only while a contest's results are public (a
+broadcast's live cut, a feed of first solves) declares `results_held`, and its
+request's contest then says whether they are held now:
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/contests/{contest_id}/feed"
+contest = "{contest_id}"
+results_held = true
+handler = "feed"
+```
+
+```rust
+let held = req.contest.as_ref().and_then(|c| c.results_held);
+if !held.is_some_and(|h| h.is_open()) {
+    // Held, or unknown: show nothing that a held result would give away.
+}
+```
+
+The value is `held`, `open` or `unknown`. Treat `unknown` as `held`: it means
+the contest's type declares no rule, or its answer failed or came too late. The
+host asks only for a route that declares `results_held`, so a route that does
+not need it pays nothing. A `results_held` route names a contest and is not
+`shared`, since its answer holds only for the instant it was read.
+
+### Declare the rule of a contest type
+
+A contest type says how it holds results back by answering the `results_hold`
+query with a rule, never a yes or no. The host works out the value on each
+request from the rule, the contest's length as it stands and the contest
+clock, so a hold starts on the next request after its instant, whatever the
+host keeps cached:
+
+```toml
+[[server.queries]]
+topic = "results_hold"
+function = "results_hold"
+```
+
+```rust
+use broccoli_server_sdk::types::{ResultsHold, hold_minutes};
+
+#[plugin_fn]
+pub fn results_hold(input: String) -> FnResult<String> {
+    let query: serde_json::Value = serde_json::from_str(&input)?;
+    let contest_id = query["contest_id"].as_i64().unwrap_or_default() as i32;
+    let host = Host::new();
+    let duration_ms = contest::clock(&host, contest_id)?.clock.duration_ms();
+    let rule = ResultsHold::LastMinutes {
+        minutes: hold_minutes(saved_minutes(&host, contest_id)?, duration_ms),
+        revealed: revealed(&host, contest_id)?,
+        opened_ms: None,
+    };
+    Ok(serde_json::to_string(&rule)?)
+}
+```
+
+The rules are:
+
+| Rule | Before the start | While it runs | After the end |
+| --- | --- | --- | --- |
+| `never` | open | open | open |
+| `always` | held | held | held |
+| `until_end` | open | held | open |
+| `last_minutes` | open | held from `minutes` before the end | held until `revealed` |
+
+A `last_minutes` hold that has already started stays started: give the contest
+time it started at as `opened_ms`, and an end moved later while it holds makes
+the hold longer instead of showing what it held. `hold_minutes` and
+`hold_from_ms` give the same minutes and start as the host, so a board that
+freezes on the rule agrees with it to the millisecond.
+
+The query answers within 200 milliseconds, or the route reads `unknown`. The
+host keeps a contest's rule for up to 10 seconds, and a failed answer for 2.
+Whenever anything your rule reads changes (a reveal, a new hold length, a
+setting saved), call `host.live.hold_changed(contest_id)`, which needs the
+`live` permission: every server drops the rule it keeps and asks again. The
+host reads the contest's times and pauses on every request, and drops the rule
+when the contest is edited, so neither needs a call.
+
 ## Place a submission on the contest's clock
 
 An organizer can pause a running contest. While it is paused the contest's

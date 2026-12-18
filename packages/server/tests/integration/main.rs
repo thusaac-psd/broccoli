@@ -62,6 +62,7 @@ mod readiness;
 mod registration;
 mod rejudge_visibility;
 mod request_rejections;
+mod results_hold;
 mod scaling;
 mod source_invariants;
 mod staff_alerts;

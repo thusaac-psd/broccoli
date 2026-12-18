@@ -261,6 +261,7 @@ impl ServerRuntime {
 
         let worker_slots = crate::dispatcher::fanout::WorkerSlots::default();
         let judging_sessions = crate::services::judging_sessions::JudgingSessions::default();
+        let hold_rules = crate::services::results_hold::HoldRules::default();
         let live = crate::services::live_events::LiveEvents::new(
             redis_client.as_deref().cloned(),
             crate::services::live_events::stream_key(&app_config.mq.operation_queue_name),
@@ -305,6 +306,7 @@ impl ServerRuntime {
                 plugin_config_cache: plugin_config_cache.clone(),
                 judging_sessions: judging_sessions.clone(),
                 live: live.clone(),
+                hold_rules: hold_rules.clone(),
             },
             Some(metrics.clone()),
         )
@@ -383,17 +385,13 @@ impl ServerRuntime {
             plugin_sql,
             last_workers: Default::default(),
             shared_reads: Default::default(),
+            hold_rules,
             clarification_reads: Default::default(),
             import_jobs: Default::default(),
             live,
         });
 
-        {
-            let reads = state.shared_reads.clone();
-            state.live.observe(move |signal| {
-                crate::services::shared_reads::forget_on_live_signal(&reads, signal)
-            });
-        }
+        crate::services::live_events::retire_on_live_signals(&state);
         crate::handlers::system::spawn_queue_depth_sampler(state.clone(), Duration::from_secs(5));
         crate::memory_metrics::register(
             &opentelemetry::global::meter_with_scope(

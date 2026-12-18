@@ -1,0 +1,49 @@
+name = "hold-plugin"
+version = "0.1.0"
+description = "Test fixture contest type that declares its results hold rule"
+
+[server]
+entry = "hold_plugin.wasm"
+permissions = ["storage", "plugin:register", "live"]
+
+# The rule this contest type declares for every contest, as the test stored
+# it at `rule`: a `ResultsHold`, or "slow" (never answers) or "error".
+[[server.queries]]
+topic = "results_hold"
+function = "results_hold"
+
+# Sets the stored rule; the body is the stored value.
+[[server.routes]]
+method = "PUT"
+path = "/rule"
+access = "public"
+handler = "set_rule"
+
+# How many times the host asked for the rule.
+[[server.routes]]
+method = "GET"
+path = "/asked"
+access = "public"
+handler = "asked"
+
+# Echoes the contest the host resolved, with whether its results are held.
+[[server.routes]]
+method = "GET"
+path = "/contests/{contest_id}/held"
+contest = "{contest_id}"
+results_held = true
+handler = "echo_contest"
+
+# The same, for a route that does not ask.
+[[server.routes]]
+method = "GET"
+path = "/contests/{contest_id}/plain"
+contest = "{contest_id}"
+handler = "echo_contest"
+
+# Tells the host the contest's rule changed.
+[[server.routes]]
+method = "POST"
+path = "/contests/{contest_id}/hold-changed"
+access = "public"
+handler = "hold_changed"

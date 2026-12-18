@@ -75,6 +75,11 @@ pub struct RouteContest {
     /// same results; the scope tells a route who holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadcast: Option<BroadcastScope>,
+    /// Whether the contest's results are held now, for a route that asks
+    /// (`results_held = true`); absent on every other route. `Unknown`
+    /// reads as held to anything shown only while results are public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results_held: Option<super::ResultsHeld>,
 }
 
 /// Who a broadcast key is for, chosen when it is made. The host reads the

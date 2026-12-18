@@ -50,6 +50,17 @@ impl Live {
         self.send(None, name, audience)
     }
 
+    /// Tell the host that what this contest type's `results_hold` query
+    /// answers for `contest_id` changed (a reveal, a new freeze length, a
+    /// feedback level): every server drops the rule it keeps and asks again.
+    /// A contest type calls it whenever anything its rule reads changes;
+    /// without it a server reads the old rule for up to ten seconds.
+    pub fn hold_changed(&self, contest_id: i32) -> Result<(), SdkError> {
+        let input = crate::types::host_io::HoldChangedInput { contest_id };
+        unsafe { crate::host::raw::live_hold_changed(serde_json::to_string(&input)?)? };
+        Ok(())
+    }
+
     fn send(
         &self,
         contest_id: Option<i32>,
@@ -71,6 +82,7 @@ impl Live {
 #[derive(Default)]
 pub(super) struct LiveMock {
     published: std::sync::Mutex<Vec<crate::types::host_io::LivePublishInput>>,
+    hold_changed: std::sync::Mutex<Vec<i32>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -104,6 +116,25 @@ impl Live {
                 audience,
             });
         Ok(())
+    }
+
+    pub fn hold_changed(&self, contest_id: i32) -> Result<(), SdkError> {
+        self.inner
+            .hold_changed
+            .lock()
+            .expect("the mock's lock is not poisoned")
+            .push(contest_id);
+        Ok(())
+    }
+
+    /// The contests the plugin said its results hold changed for, oldest
+    /// first.
+    pub fn holds_changed(&self) -> Vec<i32> {
+        self.inner
+            .hold_changed
+            .lock()
+            .expect("the mock's lock is not poisoned")
+            .clone()
     }
 
     /// What the plugin published, oldest first.
