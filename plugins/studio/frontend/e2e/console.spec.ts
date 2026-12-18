@@ -103,6 +103,15 @@ class FakeShow {
   } = { heard_ms_ago: 500, stale: false, list: [] };
   /** Epoch milliseconds program last changed by Auto. */
   onAirAt: number | null = null;
+  /** The replay the server offers, if any, or why none. */
+  replayOffer: {
+    team: number;
+    verdict_at_ms: number;
+    why: Record<string, unknown>;
+    ready_in_ms: number;
+    until_ms: number;
+  } | null = null;
+  replayUnoffered: string | null = null;
   /** The Auto switches the console sent, with their bodies. */
   autoMoves: { action: string; body: Record<string, unknown> }[] = [];
 
@@ -117,6 +126,17 @@ class FakeShow {
       auto: this.auto,
       on_air_at_ms: this.onAirAt,
       manual_at_ms: null,
+      replay_offer: this.replayOffer,
+      replay_unoffered: this.replayOffer ? null : this.replayUnoffered,
+      // The story offered is the last one on air.
+      aired: this.replayOffer
+        ? {
+            team: this.replayOffer.team,
+            verdict_at_ms: this.replayOffer.verdict_at_ms,
+            why: this.replayOffer.why,
+            at_ms: NOW - 1_000,
+          }
+        : null,
     };
   }
 }
@@ -611,6 +631,159 @@ test.describe('director console', () => {
     await page.keyboard.press('h');
     await expect(pane(page, 'program')).toContainText('Frame held');
     expect(state.held).toBe(true);
+  });
+
+  const RELAY_ROUTE: MockRoute = [
+    'GET',
+    at(FEEDS),
+    () => ({ relay_url: 'http://relay.test:8889', tokens_enforced: true }),
+  ];
+  /** Waits for the frames' way in to finish, so a screenshot shows them
+      whole. */
+  const settled = (page: Page) =>
+    page.evaluate(() =>
+      Promise.all(
+        Array.from(document.querySelectorAll('.bc-screen .scene')).flatMap(
+          (el) => el.getAnimations().map((a) => a.finished),
+        ),
+      ).then(() => document.fonts.ready),
+    );
+
+  for (const [locale, words] of [
+    [
+      'en',
+      {
+        label: 'Replay',
+        wait: 'Ready in 5 s',
+        ready: 'Ready to play',
+        onAir: 'On air',
+        monitor: 'Replay ready in 5 s',
+      },
+    ],
+    [
+      'zh-CN',
+      {
+        label: '回放',
+        wait: '5 秒后可播',
+        ready: '可以播放',
+        onAir: '播出中',
+        monitor: '回放 5 秒后开始',
+      },
+    ],
+  ] as const) {
+    test(`offers the replay of the last story on air, counts down to it, and R readies it (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const state = new FakeShow();
+      const team = board(false).rows[2]!;
+      // The verdict was 3 s ago: the clip's end is recorded in 5 s.
+      state.replayOffer = {
+        team: team.user_id,
+        verdict_at_ms: NOW - 3_000,
+        why: { key: 'first-solve', team: team.user_id, problem: 'C' },
+        ready_in_ms: 5_000,
+        until_ms: NOW + 117_000,
+      };
+      await open(page, { state, routes: [RELAY_ROUTE] });
+      const offer = page.getByTestId('replay-offer');
+      await expect(offer).toContainText(words.label);
+      await expect(offer).toContainText(team.display_name);
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.wait,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`replay-wait-${locale}.png`),
+      });
+      await expect(async () => {
+        await page.keyboard.press('r');
+        await expect(
+          pane(page, 'preview').locator('.bc-screen'),
+        ).toHaveAttribute('data-scene', 'replay', { timeout: 1_000 });
+      }).toPass();
+      // Preview draws the team photo where the clip plays, under the mark.
+      await expect(
+        pane(page, 'preview').getByTestId('replay-mark'),
+      ).toBeVisible();
+      await page.keyboard.press('Space');
+      await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+        'data-scene',
+        'replay',
+      );
+      expect(state.program).toEqual({
+        scene: 'replay',
+        params: { team: team.user_id, verdict_at_ms: NOW - 3_000 },
+      });
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.onAir,
+      );
+      // Program says the overlay waits for the clip, until it plays.
+      await expect(page.getByTestId('replay-waiting')).toHaveText(
+        words.monitor,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`replay-on-air-${locale}.png`),
+      });
+    });
+
+    test(`a replay whose clip is recorded says it is ready (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const state = new FakeShow();
+      const team = board(false).rows[2]!;
+      state.replayOffer = {
+        team: team.user_id,
+        verdict_at_ms: NOW - 20_000,
+        why: { key: 'new-leader', team: team.user_id },
+        ready_in_ms: 0,
+        until_ms: NOW + 100_000,
+      };
+      await open(page, { state, routes: [RELAY_ROUTE] });
+      await expect(page.getByTestId('replay-offer-state')).toHaveText(
+        words.ready,
+      );
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`replay-ready-${locale}.png`),
+      });
+    });
+  }
+
+  test('says why no replay is offered, and R readies nothing', async ({
+    page,
+  }) => {
+    const state = new FakeShow();
+    state.replayUnoffered = 'feed-dropped';
+    await open(page, { state, routes: [RELAY_ROUTE] });
+    const none = page.getByTestId('replay-unoffered');
+    await expect(none).toContainText('Team webcam dropped around the verdict');
+    await page.keyboard.press('r');
+    await expect(page.getByTestId('replay-offer')).toHaveCount(0);
+    await expect(pane(page, 'preview').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'board',
+    );
+    state.replayUnoffered = 'no-story';
+    state.version += 1;
+    await expect(none).toContainText('No big story on air yet');
+  });
+
+  test('says nothing of replays without a relay', async ({ page }) => {
+    const state = new FakeShow();
+    state.replayUnoffered = 'not-recorded';
+    await open(page, { state });
+    await expect(pane(page, 'program').locator('.bc-screen')).toHaveAttribute(
+      'data-scene',
+      'board',
+    );
+    await expect(page.getByTestId('replay-unoffered')).toHaveCount(0);
   });
 
   test('a first solve the public board does not show yet is flagged', async ({

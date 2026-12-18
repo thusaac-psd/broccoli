@@ -2,6 +2,7 @@ import {
   expect,
   mockApi,
   type MockRoute,
+  NOW,
   type Page,
   test,
 } from '../../../../packages/web/e2e/api';
@@ -26,6 +27,8 @@ class FakeScreen {
     scene: 'board',
     params: {},
   };
+  /** Its group follows the program instead. */
+  followsProgram = false;
   /** Its key went out with an answer already. */
   given = false;
   asked = 0;
@@ -50,7 +53,9 @@ class FakeScreen {
       id: 4,
       name: 'Left projector',
       code: null,
-      showing: { kind: 'shot', shot: this.shot },
+      showing: this.followsProgram
+        ? { kind: 'program' }
+        : { kind: 'shot', shot: this.shot },
       key,
       identify_ms: key ? 10_000 : 0,
       contest_title: 'Finals',
@@ -126,6 +131,41 @@ test.describe('venue screen', () => {
       expect(offers.every((o) => o.path.endsWith('/cam/whep'))).toBe(true);
     });
   }
+
+  test('following the program through a replay, shows the team and the REPLAY mark, never the clip', async ({
+    page,
+  }) => {
+    const relay = 'http://relay.test:8889';
+    const team = board(false).rows[1]!;
+    const screen = new FakeScreen();
+    screen.paired = true;
+    screen.followsProgram = true;
+    const asked: string[] = [];
+    page.on('request', (request) => asked.push(request.url()));
+    await openScreen(page, screen, 'en', [
+      [
+        'GET',
+        at(SHOW),
+        () => ({
+          ...show('replay', {
+            team: team.user_id,
+            verdict_at_ms: NOW - 10_000,
+          }),
+          replay: { at_ms: NOW - 1_000, back: { scene: 'board', params: {} } },
+        }),
+      ],
+      ['GET', at(FEEDS), () => ({ relay_url: relay, tokens_enforced: true })],
+    ]);
+    const frame = page.locator('.bc-screen[data-scene="replay"]');
+    await expect(frame.getByTestId('replay-mark')).toHaveText('REPLAY');
+    await expect(frame.locator('.focusbar .name')).toHaveText(
+      team.display_name,
+    );
+    // The hall sees the team photo where the stream plays the clip.
+    await expect(frame.locator('.feed .fallback img')).toBeVisible();
+    await expect(frame.getByTestId('replay-clip')).toHaveCount(0);
+    expect(asked.some((url) => /replay\/(token|end)/.test(url))).toBe(false);
+  });
 
   test('shows a code, then its name and its group’s item once paired', async ({
     page,

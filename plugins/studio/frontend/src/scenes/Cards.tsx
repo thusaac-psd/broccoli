@@ -133,3 +133,13 @@ export function HoldFrame({
     </div>
   );
 }
+
+/** The broadcast's mark over a replay, at the top of the big slot. */
+export function ReplayMark() {
+  const { t } = useTranslation();
+  return (
+    <div className="replay-mark" data-testid="replay-mark">
+      {t('studio.screen.replay.mark')}
+    </div>
+  );
+}

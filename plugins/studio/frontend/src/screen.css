@@ -782,6 +782,50 @@
 .bc-screen .focusbar .namebar {
   height: 56px;
 }
+/* Replay: the mark over the top left of the clip, inside the title-safe
+   area, flat, so the clip is never mistaken for live; and the strip under
+   the name bar saying what it replays and when. */
+.bc-screen .replay-mark {
+  position: absolute;
+  left: 96px;
+  top: 72px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  padding: 0 var(--bc-3);
+  border-left: var(--bc-1) solid var(--bc-brand);
+  background: var(--bc-ink);
+  color: var(--bc-paper);
+  font-size: var(--bc-size-l);
+  font-weight: var(--bc-weight-strong);
+  letter-spacing: 0.08em;
+}
+.bc-screen .replay-story {
+  position: absolute;
+  left: var(--bc-safe-x);
+  top: 840px;
+  width: 1280px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: var(--bc-3);
+  padding: 0 var(--bc-2);
+  background: var(--bc-ink-3);
+  font-size: var(--bc-size-m);
+}
+.bc-screen .replay-story .what {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: var(--bc-weight-strong);
+}
+.bc-screen .replay-story .when {
+  margin-left: auto;
+  color: var(--bc-paper-2);
+  font-feature-settings: var(--bc-figures);
+  white-space: nowrap;
+}
 
 /* Problem stats: 1280 wide where the board stands. */
 .bc-screen .stats {

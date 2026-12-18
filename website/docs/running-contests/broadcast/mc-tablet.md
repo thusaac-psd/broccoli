@@ -16,18 +16,21 @@ tablet needs no account. A page opened without a key asks for one.
 
 ## On air and next
 
-The top of the page shows **On air**, what the stream shows, and **Next**,
-what the director has in Preview. The crib opens whatever is on air, so a team
-card on the stream brings up that team's card on the tablet. Open another team
-or problem to read ahead, and choose **Follow on air** to go back to following
-the stream.
+The top of the page shows **On air**, what the stream shows, and **Next**, what
+the director has in Preview. The crib opens whatever is on air, so a team card
+on the stream brings up that team's card on the tablet. Open another team or
+problem to read ahead, and choose **Follow on air** to go back to following the
+stream.
+
+During a replay, a line under the top says **Replay on air** and which story it
+replays, so you can talk over it.
 
 ## The crib
 
-**Teams** lists every team on the public board with its rank, school and how
-to say its name. Use **Find a team** to search by team, username or member.
-A team's card shows how to say its name, its school, short name and members,
-where it stands on the board, and its latest runs with first solves marked.
+**Teams** lists every team on the public board with its rank, school and how to
+say its name. Use **Find a team** to search by team, username or member. A
+team's card shows how to say its name, its school, short name and members, where
+it stands on the board, and its latest runs with first solves marked.
 
 **Problems** lists every problem with how many teams solved and tried it. A
 problem's card shows those counts, the first team to solve it and when, and the
@@ -42,8 +45,8 @@ updating, the list says how long ago they last did.
 ## When the tablet loses the network
 
 When the tablet stops getting updates for five seconds, a banner says how long
-it has been. Ranks and suggestions on screen may then be out of date, so check the
-tablet's network before reading them out.
+it has been. Ranks and suggestions on screen may then be out of date, so check
+the tablet's network before reading them out.
 
 ## Keeping the crib private
 

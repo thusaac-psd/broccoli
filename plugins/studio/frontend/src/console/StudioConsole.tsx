@@ -1,4 +1,8 @@
-import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
+import {
+  serverNow,
+  useErrorMessage,
+  useServerNow,
+} from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
@@ -52,6 +56,7 @@ import {
   screensOnAir,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
+import { readyInMs } from '../replay/clip.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
@@ -89,6 +94,7 @@ import {
   tally,
 } from './model.ts';
 import { Pane } from './Pane.tsx';
+import { ReplayButton, replayShot } from './ReplayButton.tsx';
 import { RunsFeed } from './RunsFeed.tsx';
 import { ShowLog } from './ShowLog.tsx';
 import { Sources } from './Sources.tsx';
@@ -415,6 +421,10 @@ function Desk({
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
         hold();
+      } else if (event.key === 'r' || event.key === 'R') {
+        // R readies the replay the server offers, while it offers one.
+        const offer = latest.current?.replay_offer;
+        if (offer && serverNow() <= offer.until_ms) setDraft(replayShot(offer));
       } else if (event.key === '/') {
         event.preventDefault();
         searchRef.current?.focus();
@@ -761,6 +771,7 @@ function Desk({
               className={MONITOR}
               label={t('studio.console.preview')}
               tone="preview"
+              aired={show?.aired ?? null}
               shot={previewShown}
               contest={contest}
               board={feed.board.data}
@@ -808,6 +819,7 @@ function Desk({
               label={t('studio.console.program')}
               tone="program"
               chatSince={show?.on_air_at_ms ?? null}
+              aired={show?.aired ?? null}
               shot={program}
               contest={contest}
               board={onAir.board}
@@ -824,6 +836,20 @@ function Desk({
               pinnedRun={show?.pinned_run ?? null}
               flags={
                 <>
+                  {program.scene === 'replay' &&
+                  program.verdictAt !== undefined &&
+                  readyInMs(program.verdictAt, now) > 0 ? (
+                    <span
+                      className="text-xs text-muted-foreground tabular-nums"
+                      data-testid="replay-waiting"
+                    >
+                      {t('studio.console.replay.monitorWait', {
+                        seconds: Math.ceil(
+                          readyInMs(program.verdictAt, now) / 1000,
+                        ),
+                      })}
+                    </span>
+                  ) : null}
                   {laterSave ? (
                     <>
                       <span
@@ -910,6 +936,16 @@ function Desk({
                 </kbd>
               </Button>
             </div>
+            {hasFeeds ? (
+              <ReplayButton
+                offer={show?.replay_offer}
+                unoffered={show?.replay_unoffered}
+                board={feed.board.data}
+                now={now}
+                onAir={program.scene === 'replay'}
+                onReady={setDraft}
+              />
+            ) : null}
             <AutoSwitch
               auto={show?.auto}
               state={autoState(show, suggestionsState)}
