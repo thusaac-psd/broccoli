@@ -113,6 +113,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
             dir: dir.join("relay"),
             take_over: false,
             source: "relay".into(),
+            director: None,
         },
         stop.clone(),
     ));

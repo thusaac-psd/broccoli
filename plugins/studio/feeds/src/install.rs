@@ -40,7 +40,8 @@ pub fn unit(exe: &Path, mediamtx: &Path, server: &str, contest: i32) -> String {
          \n\
          [Service]\n\
          ExecStart={exe} relay run --server {server} --contest {contest} \
-         --key-file {key} --mediamtx {mediamtx} --dir {state}/c{contest}\n\
+         --key-file {key} --director-key-file {director} --mediamtx {mediamtx} \
+         --dir {state}/c{contest}\n\
          Restart=always\n\
          RestartSec=2\n\
          RestartPreventExitStatus={REPLACED_EXIT} {REFUSED_EXIT}\n\
@@ -49,6 +50,7 @@ pub fn unit(exe: &Path, mediamtx: &Path, server: &str, contest: i32) -> String {
          WantedBy=multi-user.target\n",
         exe = exe.display(),
         key = key_file(contest).display(),
+        director = director_key_file(contest).display(),
         mediamtx = mediamtx.display(),
         state = STATE_DIR,
     )
@@ -76,6 +78,104 @@ fn systemctl(args: &[&str]) -> anyhow::Result<()> {
         bail!("systemctl {} failed ({status})", args.join(" "));
     }
     Ok(())
+}
+
+/// Contest `contest`'s director key file. The relay runs the director
+/// while this file holds a key; the director's own service reads it too.
+pub fn director_key_file(contest: i32) -> PathBuf {
+    Path::new(KEY_DIR).join(format!("director-c{contest}.key"))
+}
+
+/// The service of contest `contest`'s director, where no relay runs it.
+pub fn director_service(contest: i32) -> String {
+    format!("broccoli-director-c{contest}")
+}
+
+fn unit_file(service: &str) -> PathBuf {
+    Path::new(UNIT_DIR).join(format!("{service}.service"))
+}
+
+/// Whether contest `contest`'s relay is installed on this machine.
+pub fn relay_installed(contest: i32) -> bool {
+    unit_file(&service(contest)).is_file()
+}
+
+/// The systemd unit that runs `exe director run` for `contest` against
+/// `server`.
+pub fn director_unit(exe: &Path, server: &str, contest: i32) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Broccoli director for contest {contest}\n\
+         Wants=network-online.target\n\
+         After=network-online.target\n\
+         \n\
+         [Service]\n\
+         ExecStart={exe} director run --server {server} --contest {contest} \
+         --key-file {key}\n\
+         Restart=always\n\
+         RestartSec=2\n\
+         RestartPreventExitStatus={REFUSED_EXIT}\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        exe = exe.display(),
+        key = director_key_file(contest).display(),
+    )
+}
+
+/// Where contest `contest`'s director runs once installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectorHome {
+    /// Inside the contest's relay on this machine, which takes the key
+    /// from its file within seconds, with no restart.
+    Relay,
+    /// As its own service.
+    Service,
+}
+
+/// Installs contest `contest`'s director with `key`: inside the contest's
+/// relay when it is installed on this machine, else as its own service.
+pub fn install_director(
+    exe: &Path,
+    server: &str,
+    contest: i32,
+    key: &str,
+) -> anyhow::Result<DirectorHome> {
+    fs::create_dir_all(KEY_DIR)
+        .with_context(|| format!("creating {KEY_DIR}; run the install with sudo"))?;
+    write_key(&director_key_file(contest), key)?;
+    if relay_installed(contest) {
+        return Ok(DirectorHome::Relay);
+    }
+    let name = director_service(contest);
+    fs::write(unit_file(&name), director_unit(exe, server, contest))
+        .with_context(|| format!("writing {}", unit_file(&name).display()))?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", &name])?;
+    // A service already running reads the new key only when it starts.
+    systemctl(&["restart", &name])?;
+    Ok(DirectorHome::Service)
+}
+
+/// Stops contest `contest`'s director's own service, if it has one, and
+/// removes it. Its key stays.
+fn remove_director_service(contest: i32) -> anyhow::Result<bool> {
+    let name = director_service(contest);
+    let file = unit_file(&name);
+    if !file.is_file() {
+        return Ok(false);
+    }
+    let _ = systemctl(&["disable", "--now", &name]);
+    remove(&file)?;
+    systemctl(&["daemon-reload"])?;
+    Ok(true)
+}
+
+/// Stops contest `contest`'s director, wherever it runs, and removes its
+/// service and key. A relay running it stops it within seconds and goes on.
+pub fn uninstall_director(contest: i32) -> anyhow::Result<()> {
+    remove_director_service(contest)?;
+    remove(&director_key_file(contest))
 }
 
 /// The service of contest `contest`'s CLICS bridge.
@@ -237,6 +337,9 @@ pub fn install(
     fs::create_dir_all(KEY_DIR)
         .with_context(|| format!("creating {KEY_DIR}; run the install with sudo"))?;
     write_key(&key_file(contest), key)?;
+    // The relay runs the director from its key file: a director service of
+    // the contest here would post a second list.
+    remove_director_service(contest)?;
     let unit_file = Path::new(UNIT_DIR).join(format!("{}.service", service(contest)));
     fs::write(&unit_file, unit(exe, mediamtx, server, contest))
         .with_context(|| format!("writing {}", unit_file.display()))?;
@@ -467,6 +570,7 @@ mod tests {
             "ExecStart=/opt/broccoli/tools/studio/broccoli-feeds relay run \
              --server http://10.0.0.2:3000 --contest 7 \
              --key-file /etc/broccoli-feeds/c7.key \
+             --director-key-file /etc/broccoli-feeds/director-c7.key \
              --mediamtx /opt/broccoli/tools/studio/mediamtx \
              --dir /var/lib/broccoli-feeds/c7\n"
         ));
@@ -475,6 +579,23 @@ mod tests {
         assert!(unit.contains("WantedBy=multi-user.target\n"));
         assert!(!unit.contains("bk_"), "the key stays in its file");
         assert_eq!(service(7), "broccoli-feeds-c7");
+    }
+
+    #[test]
+    fn the_director_unit_restarts_the_director_unless_its_key_was_refused() {
+        let unit = director_unit(
+            Path::new("/opt/broccoli/tools/studio/broccoli-feeds"),
+            "http://10.0.0.2:3000",
+            7,
+        );
+        assert!(unit.contains(
+            "ExecStart=/opt/broccoli/tools/studio/broccoli-feeds director run \
+             --server http://10.0.0.2:3000 --contest 7 \
+             --key-file /etc/broccoli-feeds/director-c7.key\n"
+        ));
+        assert!(unit.contains("Restart=always\n"));
+        assert!(unit.contains("RestartPreventExitStatus=4\n"));
+        assert_eq!(director_service(7), "broccoli-director-c7");
     }
 
     #[test]

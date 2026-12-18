@@ -49,6 +49,8 @@ import { Address } from './Address.tsx';
 import {
   CHECK_SOURCE,
   consoleAddress,
+  directorInstallCommand,
+  directorUninstallCommand,
   DOCK_SOURCES,
   dockAddress,
   isLoopback,
@@ -139,6 +141,11 @@ function Setup({ contestId }: { contestId: number }) {
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
+          <NewKeyButton
+            contestId={contestId}
+            scope="director"
+            onMade={setMade}
+          />
           <NewKeyButton
             contestId={contestId}
             scope="overlay"
@@ -288,6 +295,11 @@ const NEW_KEY_TEXT = {
     hint: 'studio.setup.keys.newRelayHint',
     label: 'studio.setup.keys.defaultRelayLabel',
   },
+  director: {
+    action: 'studio.setup.keys.newDirector',
+    hint: 'studio.setup.keys.newDirectorHint',
+    label: 'studio.setup.keys.defaultDirectorLabel',
+  },
 } as const;
 
 function NewKeyButton({
@@ -409,7 +421,9 @@ function MadeKeyDialog({
               ? t('studio.setup.made.onceDesk')
               : made.scope === 'relay'
                 ? t('studio.setup.made.onceRelay')
-                : t('studio.setup.made.once')}
+                : made.scope === 'director'
+                  ? t('studio.setup.made.onceDirector')
+                  : t('studio.setup.made.once')}
           </DialogDescription>
         </DialogHeader>
         {made.scope === 'relay' ? (
@@ -426,6 +440,25 @@ function MadeKeyDialog({
             <Address
               label={t('studio.setup.made.relayUninstall')}
               value={relayUninstallCommand(contestId)}
+            />
+          </div>
+        ) : made.scope === 'director' ? (
+          <div className="flex flex-col gap-3" data-testid="director-commands">
+            <LoopbackWarning origin={origin} />
+            <Address
+              label={t('studio.setup.made.directorInstall')}
+              value={directorInstallCommand(origin, contestId)}
+            />
+            <Address
+              label={t('studio.setup.made.directorKey')}
+              value={made.key}
+            />
+            <p className="text-xs text-muted-foreground">
+              {t('studio.setup.made.directorHint')}
+            </p>
+            <Address
+              label={t('studio.setup.made.directorUninstall')}
+              value={directorUninstallCommand(contestId)}
             />
           </div>
         ) : made.scope === 'desk' ? (

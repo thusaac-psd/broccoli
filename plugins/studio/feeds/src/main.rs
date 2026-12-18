@@ -1,6 +1,7 @@
 //! `broccoli-feeds`: runs the media relay for Broccoli studio's team feeds,
 //! the capture agent that sends each contestant machine's screen and webcam
-//! to it, and the CLICS bridge that serves a contest to ICPC tools. The
+//! to it, the director that suggests what goes on air, and the CLICS bridge
+//! that serves a contest to ICPC tools. The
 //! setup page prints the whole command. Keys and the enrolment code come
 //! from a file, the environment or a prompt that does not echo them, never
 //! an argument, which the process list and the shell's history keep.
@@ -41,6 +42,10 @@ enum Command {
     /// tools, from the board and run feeds the overlays read.
     #[command(subcommand)]
     Clics(ClicsCommand),
+    /// The director: suggests what goes on air, from the board and run
+    /// feeds. The relay runs it when installed beside it.
+    #[command(subcommand)]
+    Director(DirectorCommand),
     /// Bilibili danmaku: a live room's chat, sent to the contest's studio
     /// inbox for the director to pick from.
     #[command(subcommand)]
@@ -120,6 +125,39 @@ enum ClicsCommand {
         /// Where the bridge keeps its accounts.
         #[arg(long)]
         dir: Option<PathBuf>,
+        /// The contest's id.
+        #[arg(long)]
+        contest: i32,
+    },
+}
+
+#[derive(Subcommand)]
+enum DirectorCommand {
+    /// Run the director here until stopped. The director key is read from
+    /// --key-file, else BROCCOLI_DIRECTOR_KEY, else asked for.
+    Run {
+        #[command(flatten)]
+        target: Target,
+        /// A file holding a director key of the contest.
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        /// The name the director shows in the sources list.
+        #[arg(long, default_value = broccoli_feeds::director::DEFAULT_SOURCE)]
+        name: String,
+    },
+    /// Install the director: inside the contest's relay when the relay is
+    /// installed on this machine, else as a service that starts at boot and
+    /// restarts when it exits. Run with sudo; the key is asked for, or read
+    /// from BROCCOLI_DIRECTOR_KEY.
+    #[cfg(target_os = "linux")]
+    Install {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Stop the contest's director, wherever it runs here, and remove its
+    /// key.
+    #[cfg(target_os = "linux")]
+    Uninstall {
         /// The contest's id.
         #[arg(long)]
         contest: i32,
@@ -219,6 +257,10 @@ enum RelayCommand {
         /// The name this relay shows in the sources list.
         #[arg(long, default_value = "relay")]
         name: String,
+        /// A file that may hold a director key of the contest: while it
+        /// does, the relay runs the director too.
+        #[arg(long)]
+        director_key_file: Option<PathBuf>,
     },
     /// Install the relay as a service that starts at boot and restarts
     /// when it exits. Run with sudo; the key is asked for, or read from
@@ -296,6 +338,74 @@ fn relay_key(file: Option<PathBuf>) -> anyhow::Result<String> {
 /// `BROCCOLI_BROADCAST_KEY`, else a prompt that does not echo it.
 fn broadcast_key(file: Option<PathBuf>) -> anyhow::Result<String> {
     secret(file, "BROCCOLI_BROADCAST_KEY", "broadcast key")
+}
+
+/// A director key, from `file`, else `BROCCOLI_DIRECTOR_KEY`, else a prompt
+/// that does not echo it.
+fn director_key(file: Option<PathBuf>) -> anyhow::Result<String> {
+    secret(file, "BROCCOLI_DIRECTOR_KEY", "director key")
+}
+
+/// Runs a `director` command.
+async fn director_command(command: DirectorCommand) -> ExitCode {
+    use broccoli_feeds::director;
+    match command {
+        DirectorCommand::Run {
+            target,
+            key_file,
+            name,
+        } => {
+            let key = match director_key(key_file) {
+                Ok(key) => key,
+                Err(e) => return logged(Err(e)),
+            };
+            let stop = broccoli_feeds::shutdown::on_stop();
+            let options = director::DirectorOptions {
+                server: target.server,
+                contest_id: target.contest,
+                key,
+                source: name,
+            };
+            match director::run(options, stop).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => failed(&e),
+            }
+        }
+        #[cfg(target_os = "linux")]
+        DirectorCommand::Install { target } => logged(director_install(target)),
+        #[cfg(target_os = "linux")]
+        DirectorCommand::Uninstall { contest } => logged(
+            broccoli_feeds::install::uninstall_director(contest).map(|()| {
+                println!("The director for contest {contest} is stopped and its key removed.");
+            }),
+        ),
+    }
+}
+
+/// Installs the director for `target`: inside the relay here, if there is
+/// one, else as its own service.
+#[cfg(target_os = "linux")]
+fn director_install(target: Target) -> anyhow::Result<()> {
+    use broccoli_feeds::install::{self, DirectorHome};
+    let key = director_key(None)?;
+    let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .context("finding this program")?;
+    match install::install_director(&exe, &target.server, target.contest, &key)? {
+        DirectorHome::Relay => println!(
+            "The relay for contest {contest} runs the director from now on, within seconds.\n\
+             Its log: journalctl -u {service} -f",
+            contest = target.contest,
+            service = install::service(target.contest),
+        ),
+        DirectorHome::Service => println!(
+            "The director for contest {contest} runs as the service {service} and \
+             starts at boot.\nIts log: journalctl -u {service} -f",
+            contest = target.contest,
+            service = install::director_service(target.contest),
+        ),
+    }
+    Ok(())
 }
 
 /// A staff access token for the CLICS bridge, from `file`, else
@@ -468,6 +578,7 @@ async fn run(
     dir: Option<PathBuf>,
     take_over: bool,
     name: String,
+    director: Option<PathBuf>,
 ) -> ExitCode {
     let contest = target.contest;
     let options = RelayOptions {
@@ -478,6 +589,7 @@ async fn run(
         dir: dir.unwrap_or_else(|| std::env::temp_dir().join(format!("broccoli-feeds-c{contest}"))),
         take_over,
         source: name,
+        director,
     };
     let stop = broccoli_feeds::shutdown::on_stop();
     match relay::run(options, stop).await {
@@ -504,6 +616,22 @@ fn install(target: Target) -> anyhow::Result<()> {
         contest = target.contest,
         service = install::service(target.contest),
     );
+    Ok(())
+}
+
+/// Removes the relay for `contest`. A director it ran stops with it; its
+/// key stays, for `director install` to run it on its own.
+#[cfg(target_os = "linux")]
+fn relay_uninstall(contest: i32) -> anyhow::Result<()> {
+    use broccoli_feeds::install;
+    install::uninstall(contest)?;
+    if install::director_key_file(contest).is_file() {
+        println!(
+            "The relay ran the director, which stops with it. To keep suggestions coming, \
+             run `sudo ./broccoli-feeds director install --server <address> --contest {contest}` \
+             here or on another machine."
+        );
+    }
     Ok(())
 }
 
@@ -682,6 +810,7 @@ async fn main() -> ExitCode {
             };
         }
         Command::Capture(command) => return capture_command(command).await,
+        Command::Director(command) => return director_command(command).await,
     };
     match command {
         RelayCommand::Run {
@@ -691,14 +820,26 @@ async fn main() -> ExitCode {
             dir,
             take_over,
             name,
+            director_key_file,
         } => match relay_key(key_file) {
-            Ok(key) => run(target, key, mediamtx, dir, take_over, name).await,
+            Ok(key) => {
+                run(
+                    target,
+                    key,
+                    mediamtx,
+                    dir,
+                    take_over,
+                    name,
+                    director_key_file,
+                )
+                .await
+            }
             Err(e) => logged(Err(e)),
         },
         #[cfg(target_os = "linux")]
         RelayCommand::Install { target } => logged(install(target)),
         #[cfg(target_os = "linux")]
-        RelayCommand::Uninstall { contest } => logged(broccoli_feeds::install::uninstall(contest)),
+        RelayCommand::Uninstall { contest } => logged(relay_uninstall(contest)),
     }
 }
 
