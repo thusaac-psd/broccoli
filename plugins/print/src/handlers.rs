@@ -776,6 +776,7 @@ mod tests {
             participant,
             broadcast: None,
             results_held: None,
+            results_hold: None,
         });
         req.body = Some(body);
         req

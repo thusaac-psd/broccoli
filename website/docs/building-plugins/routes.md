@@ -506,6 +506,11 @@ host asks only for a route that declares `results_held`, so a route that does
 not need it pays nothing. A `results_held` route names a contest and is not
 `shared`, since its answer holds only for the instant it was read.
 
+The same request's `contest.results_hold` is the rule the value came from (see
+below), absent when the value is `unknown`. Read it to say when results will be
+held, not only whether they are now: a contest whose rule is `until_end` reads
+`open` before it starts, yet holds its results for the whole of it.
+
 ### Declare the rule of a contest type
 
 A contest type says how it holds results back by answering the `results_hold`

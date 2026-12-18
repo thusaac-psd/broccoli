@@ -224,10 +224,15 @@ async fn handle_plugin_request_impl(
     };
     let mut request = request;
     if results_held && let Some(contest) = request.contest.as_mut() {
-        contest.results_held = Some(match &row {
-            Some(row) => crate::services::results_hold::results_held_of(&state, row).await,
-            None => crate::services::results_hold::results_held(&state, contest.id).await,
-        });
+        let (held, rule) = match &row {
+            Some(row) => crate::services::results_hold::results_of(&state, row).await,
+            None => (
+                crate::services::results_hold::results_held(&state, contest.id).await,
+                None,
+            ),
+        };
+        contest.results_held = Some(held);
+        contest.results_hold = rule;
     }
 
     info!("Forwarding request to plugin handler: {}", handler_name);

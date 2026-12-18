@@ -17,6 +17,7 @@ pub(crate) fn bracket_contest(id: i32, phase: ContestPhase) -> RouteContest {
         participant: true,
         broadcast: None,
         results_held: None,
+        results_hold: None,
     }
 }
 

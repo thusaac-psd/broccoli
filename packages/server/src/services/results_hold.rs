@@ -204,7 +204,7 @@ async fn rule(state: &AppState, contest_id: i32, contest_type: &str) -> Option<R
 /// Whether `contest_id`'s results are held now.
 pub async fn results_held(state: &AppState, contest_id: i32) -> ResultsHeld {
     match contest::Entity::find_by_id(contest_id).one(&state.db).await {
-        Ok(Some(contest)) => results_held_of(state, &contest).await,
+        Ok(Some(contest)) => results_of(state, &contest).await.0,
         Ok(None) => ResultsHeld::Unknown,
         Err(error) => {
             tracing::warn!(%error, contest_id, "could not read the contest for its results hold");
@@ -213,18 +213,25 @@ pub async fn results_held(state: &AppState, contest_id: i32) -> ResultsHeld {
     }
 }
 
-/// [`results_held`] of a contest row already read.
-pub async fn results_held_of(state: &AppState, contest: &contest::Model) -> ResultsHeld {
-    let contest_id = contest.id;
+/// [`results_held`] of a contest row already read, with the rule it was
+/// worked out from: `None` when the contest's type declares none or cannot
+/// answer.
+pub async fn results_of(
+    state: &AppState,
+    contest: &contest::Model,
+) -> (ResultsHeld, Option<ResultsHold>) {
     let Some(contest_type) = contest.contest_type.as_deref() else {
-        return ResultsHeld::Unknown;
+        return (ResultsHeld::Unknown, None);
     };
-    let Some(rule) = rule(state, contest_id, contest_type).await else {
-        return ResultsHeld::Unknown;
+    let Some(rule) = rule(state, contest.id, contest_type).await else {
+        return (ResultsHeld::Unknown, None);
     };
     let clock =
         crate::utils::contest::clock_of(contest.start_time, contest.end_time, &contest.pauses);
-    rule.at(&clock, state.clock.now().timestamp_millis())
+    (
+        rule.at(&clock, state.clock.now().timestamp_millis()),
+        Some(rule),
+    )
 }
 
 #[cfg(test)]

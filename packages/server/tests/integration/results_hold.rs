@@ -162,7 +162,25 @@ async fn only_a_route_that_asks_reads_it_and_pays_for_it() {
         "{}",
         res.text
     );
+    assert!(
+        res.body["contest"].get("results_hold").is_none(),
+        "{}",
+        res.text
+    );
     assert_eq!(asked(&app).await, 0, "the contest type is never asked");
+
+    // A route that asks reads the value and the rule it came from.
+    let res = app
+        .get_with_token(&proxy(&format!("contests/{contest}/held")), &admin)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["results_held"], "held", "{}", res.text);
+    assert_eq!(
+        res.body["contest"]["results_hold"],
+        FREEZE(false),
+        "{}",
+        res.text
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
