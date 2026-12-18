@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use broccoli_server_sdk::Host;
 use broccoli_server_sdk::contest::elapsed_ms_sql;
 use broccoli_server_sdk::error::SdkError;
-use broccoli_studio_engine::{MAX_SUGGESTIONS, Reason, Stakes};
+use broccoli_studio_engine::{ID_MAX, MAX_SUGGESTIONS, Reason, Stakes};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,7 +35,6 @@ pub const RELAY_FRESH_SECS: f64 = 6.0;
 /// The scenes a suggestion may put on air: the ones the engine proposes.
 pub const SCENES: [&str; 3] = ["team", "first-solve", "board"];
 
-const ID_MAX: usize = 64;
 const ENGINE_MAX: usize = 32;
 const PROBLEM_MAX: usize = 16;
 /// Bounds every count a reason carries (places, tries, misses).
@@ -630,6 +629,26 @@ mod tests {
         };
         assert_eq!(check(&named, &teams()), Ok(()));
         assert_eq!(post.list[1].team(), None);
+    }
+
+    #[test]
+    fn a_label_with_a_space_is_taken_in_the_engines_escaped_id() {
+        let roster = Roster {
+            labels: ["B 2"].into_iter().map(String::from).collect(),
+            ..teams()
+        };
+        let waiting = |id: &str| {
+            post(json!([{
+                "id": id,
+                "shot": { "scene": "team", "params": { "team": 8 } },
+                "reason": { "key": "waiting", "team": 8, "problem": "B 2" },
+                "stakes": "high",
+                "expires_at_seconds": 600,
+            }]))
+            .unwrap()
+        };
+        assert_eq!(check(&waiting("waiting:8:B%202"), &roster), Ok(()));
+        assert!(check(&waiting("waiting:8:B 2"), &roster).is_err());
     }
 
     #[test]

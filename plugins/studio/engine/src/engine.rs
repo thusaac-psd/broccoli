@@ -22,6 +22,10 @@ pub const HEARTBEAT_MS: i64 = 2_000;
 /// is not enough.
 pub const STALE_MS: i64 = 3 * HEARTBEAT_MS;
 
+/// The longest a suggestion's id is, in characters: what the studio plugin
+/// takes.
+pub const ID_MAX: usize = 64;
+
 /// The most suggestions a list holds: what a director can weigh at a glance
 /// and take with the keys 1 to 5.
 pub const MAX_SUGGESTIONS: usize = 5;
@@ -236,20 +240,53 @@ impl Engine {
 }
 
 /// A story's id: its kind and what it is about, which hold while it lasts.
+/// A problem's label goes in escaped, so the id has no space in it and its
+/// parts stay apart; one past `ID_MAX` keeps its start and a hash of all of
+/// it.
 fn id(reason: &Reason) -> String {
-    match reason {
-        Reason::FirstSolve { problem, .. } => format!("first-solve:{problem}"),
+    let full = match reason {
+        Reason::FirstSolve { problem, .. } => format!("first-solve:{}", label(problem)),
         Reason::NewLeader { team } => format!("new-leader:{team}"),
         Reason::Overtake { team, .. } => format!("overtake:{team}"),
         Reason::SolveAfterMisses { team, problem, .. } => {
-            format!("solve-after-misses:{team}:{problem}")
+            format!("solve-after-misses:{team}:{}", label(problem))
         }
         Reason::TopTen { team, .. } => format!("top-ten:{team}"),
         Reason::FreezeSoon { .. } => "freeze-soon".to_string(),
-        Reason::AboutToPass { team, problem, .. } => format!("about-to-pass:{team}:{problem}"),
-        Reason::Waiting { team, problem } => format!("waiting:{team}:{problem}"),
-        Reason::ManyTries { team, problem, .. } => format!("many-tries:{team}:{problem}"),
+        Reason::AboutToPass { team, problem, .. } => {
+            format!("about-to-pass:{team}:{}", label(problem))
+        }
+        Reason::Waiting { team, problem } => format!("waiting:{team}:{}", label(problem)),
+        Reason::ManyTries { team, problem, .. } => {
+            format!("many-tries:{team}:{}", label(problem))
+        }
+    };
+    if full.chars().count() <= ID_MAX {
+        return full;
     }
+    // FNV-1a: the same id on every read, with nothing to seed.
+    let hash = full.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let start: String = full.chars().take(ID_MAX - 17).collect();
+    format!("{start}#{hash:016x}")
+}
+
+/// A problem's label as an id part: each byte of a space, a control
+/// character, `%` or `:` written `%XX`, the rest as it is.
+fn label(text: &str) -> String {
+    let mut part = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_whitespace() || c.is_control() || c == '%' || c == ':' {
+            let mut bytes = [0; 4];
+            for b in c.encode_utf8(&mut bytes).bytes() {
+                part.push_str(&format!("%{b:02X}"));
+            }
+        } else {
+            part.push(c);
+        }
+    }
+    part
 }
 
 /// Orders the stories by stakes, then kind, then weight, then id, so one
@@ -298,6 +335,48 @@ mod tests {
 
     fn none() -> RunFeed {
         runs(false, &[])
+    }
+
+    /// The studio plugin's rule for an id.
+    fn takes(id: &str) -> bool {
+        !id.is_empty()
+            && id.chars().count() <= ID_MAX
+            && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+    }
+
+    #[test]
+    fn an_id_escapes_a_label_with_a_space_and_stays_one_per_story() {
+        let waiting = |problem: &str| Reason::Waiting {
+            team: 7,
+            problem: problem.to_string(),
+        };
+        assert_eq!(id(&waiting("A")), "waiting:7:A");
+        assert_eq!(id(&waiting("甲")), "waiting:7:甲");
+        assert_eq!(id(&waiting("A 1")), "waiting:7:A%201");
+        assert_eq!(id(&waiting("A:1")), "waiting:7:A%3A1");
+        // `%` itself is escaped, so no label reads as another's escape.
+        assert_eq!(id(&waiting("A%201")), "waiting:7:A%25201");
+        assert_eq!(id(&waiting("甲\u{3000}乙")), "waiting:7:甲%E3%80%80乙");
+        for problem in ["A 1", "B\t2", "A:1", "A%201", "甲\u{3000}乙"] {
+            assert!(takes(&id(&waiting(problem))), "{problem:?}");
+        }
+    }
+
+    #[test]
+    fn an_id_past_the_longest_keeps_its_start_and_a_hash_of_all_of_it() {
+        // Eight wide spaces between two letters, ten characters: the longest
+        // label a contest takes, 105 characters in the id once escaped.
+        let wide = |last: &str| Reason::SolveAfterMisses {
+            team: i32::MIN,
+            problem: format!("A{}{last}", "\u{3000}".repeat(8)),
+            misses: 3,
+        };
+        let (one, two) = (id(&wide("B")), id(&wide("C")));
+        assert!(takes(&one) && takes(&two), "{one} {two}");
+        assert_eq!(one.chars().count(), ID_MAX);
+        assert!(one.starts_with("solve-after-misses:-2147483648:A%E3%80%80"));
+        assert_ne!(one, two, "the hash tells them apart");
+        assert_eq!(one, id(&wide("B")), "the same on every read");
     }
 
     #[test]
