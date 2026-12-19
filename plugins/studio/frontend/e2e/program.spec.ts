@@ -2974,9 +2974,8 @@ function watchBoard(page: Page): Promise<Watched> {
     const STEP = 1000 / 60;
     const ours = (a: Animation) =>
       !(a instanceof CSSTransition) && !(a instanceof CSSAnimation);
-    const board = () => [
-      ...document.querySelectorAll('.board .row, .board .sheet'),
-    ];
+    const board = () =>
+      Array.from(document.querySelectorAll('.board .row, .board .sheet'));
     const moves = () =>
       board().flatMap((el) => el.getAnimations().filter(ours));
     const drawn = () =>
@@ -3003,7 +3002,9 @@ function watchBoard(page: Page): Promise<Watched> {
         flying: null,
         passing: null,
       };
-      for (const row of document.querySelectorAll<HTMLElement>('.board .row')) {
+      for (const row of Array.from(
+        document.querySelectorAll<HTMLElement>('.board .row'),
+      )) {
         const name = row.querySelector('.team')!.textContent!;
         const top = row.getBoundingClientRect().top;
         frame.tops[name] = top;
