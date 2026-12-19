@@ -63,6 +63,19 @@ impl std::fmt::Display for NotStaff {
 
 impl std::error::Error for NotStaff {}
 
+/// The server refused the broadcast key: it is revoked, or not one of this
+/// contest's. No retry reads with it again.
+#[derive(Debug)]
+pub struct KeyRefused(pub String);
+
+impl std::fmt::Display for KeyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the server refused the broadcast key: {}", self.0)
+    }
+}
+
+impl std::error::Error for KeyRefused {}
+
 /// A session's answer as a read's error: [`SignedOut`] when it ended.
 fn session_error(e: SessionError) -> anyhow::Error {
     match e {
@@ -154,6 +167,10 @@ impl Source {
             .map(|t| t.timestamp_millis());
         if !status.is_success() {
             let body = response.text().await.unwrap_or_default();
+            if status == reqwest::StatusCode::UNAUTHORIZED && matches!(self.reader, Reader::Key(_))
+            {
+                bail!(KeyRefused(body.chars().take(300).collect()));
+            }
             bail!(
                 "{url} answered {status}: {}",
                 body.chars().take(300).collect::<String>()
@@ -211,6 +228,20 @@ impl Source {
             bail!(NotStaff);
         }
         let at_ms = at.context("the server sent no Date header to time the reading by")?;
+        // Before the start, by the server's own clock, there are no runs and
+        // a key's run feed is hidden: the reading has none, so a reader
+        // keeps going (the director posts its empty list) instead of
+        // failing until the start.
+        if contest.contest_ms(at_ms) < 0 {
+            self.runs.clear();
+            self.swept_at = None;
+            return Ok(Reading {
+                contest,
+                board,
+                runs: Vec::new(),
+                at_ms,
+            });
+        }
         let sweep = self
             .swept_at
             .is_none_or(|t| now.duration_since(t) >= SWEEP_EVERY)

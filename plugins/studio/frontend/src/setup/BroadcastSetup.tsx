@@ -45,10 +45,13 @@ import { RELEASE } from '../heartbeat.ts';
 import { useRelayReach } from '../relay-reach.ts';
 import { resolveShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
+import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import { Address } from './Address.tsx';
 import {
   CHECK_SOURCE,
   consoleAddress,
+  directorInstallCommand,
+  directorUninstallCommand,
   DOCK_SOURCES,
   dockAddress,
   isLoopback,
@@ -127,6 +130,15 @@ function Setup({ contestId }: { contestId: number }) {
     ).length ?? 0;
 
   const [made, setMade] = useState<Made | null>(null);
+  // With a relay set, the relay's key brings the suggestions key with it;
+  // only a site with no relay makes one on its own.
+  const studio = useStudioApi(contestId);
+  const feedsQuery = useQuery({
+    queryKey: ['studio', String(contestId), 'feeds'],
+    queryFn: studio.feeds,
+  });
+  const feedsState = useQueryState(feedsQuery);
+  const noRelay = feedsState.status === 'data' && !feedsState.data.relay_url;
 
   return (
     <PageLayout
@@ -139,6 +151,13 @@ function Setup({ contestId }: { contestId: number }) {
       actions={
         <div className="flex flex-wrap gap-2">
           <NewKeyButton contestId={contestId} scope="desk" onMade={setMade} />
+          {noRelay ? (
+            <NewKeyButton
+              contestId={contestId}
+              scope="director"
+              onMade={setMade}
+            />
+          ) : null}
           <NewKeyButton
             contestId={contestId}
             scope="overlay"
@@ -267,6 +286,8 @@ function Setup({ contestId }: { contestId: number }) {
 /** A key just made, with the name and scope it was made with. */
 interface Made {
   key: string;
+  /** The suggestions key made with a relay key, for the relay to run. */
+  directorKey?: string;
   label: string;
   scope: BroadcastScope;
 }
@@ -288,6 +309,11 @@ const NEW_KEY_TEXT = {
     hint: 'studio.setup.keys.newRelayHint',
     label: 'studio.setup.keys.defaultRelayLabel',
   },
+  director: {
+    action: 'studio.setup.keys.newDirector',
+    hint: 'studio.setup.keys.newDirectorHint',
+    label: 'studio.setup.keys.defaultDirectorLabel',
+  },
 } as const;
 
 function NewKeyButton({
@@ -307,11 +333,27 @@ function NewKeyButton({
   const id = useId();
   const text = NEW_KEY_TEXT[scope];
   const create = useMutation({
-    mutationFn: (name: string) => broadcast.makeKey(name, scope),
-    onSuccess: (key, name) => {
+    // The relay runs the suggestions too: its install takes both keys, so
+    // setting up a relay is one step. The two are made as a pair or not at
+    // all: a relay key whose partner failed is revoked, since its text is
+    // shown nowhere.
+    mutationFn: async (name: string) => {
+      if (scope !== 'relay') {
+        return { key: await broadcast.makeKey(name, scope) };
+      }
+      const relay = await broadcast.makeKeyWithId(name, scope);
+      try {
+        const directorKey = await broadcast.makeKey(name, 'director');
+        return { key: relay.key, directorKey };
+      } catch (error) {
+        await broadcast.revokeKey(relay.id).catch(() => undefined);
+        throw error;
+      }
+    },
+    onSuccess: ({ key, directorKey }, name) => {
       setOpen(false);
       setLabel('');
-      onMade({ key, label: name, scope });
+      onMade({ key, directorKey, label: name, scope });
       void queryClient.invalidateQueries({
         queryKey: ['studio', String(contestId), 'keys'],
       });
@@ -409,7 +451,9 @@ function MadeKeyDialog({
               ? t('studio.setup.made.onceDesk')
               : made.scope === 'relay'
                 ? t('studio.setup.made.onceRelay')
-                : t('studio.setup.made.once')}
+                : made.scope === 'director'
+                  ? t('studio.setup.made.onceDirector')
+                  : t('studio.setup.made.once')}
           </DialogDescription>
         </DialogHeader>
         {made.scope === 'relay' ? (
@@ -420,12 +464,37 @@ function MadeKeyDialog({
               value={relayInstallCommand(origin, contestId)}
             />
             <Address label={t('studio.setup.made.relayKey')} value={made.key} />
+            {made.directorKey ? (
+              <Address
+                label={t('studio.setup.made.relayDirectorKey')}
+                value={made.directorKey}
+              />
+            ) : null}
             <p className="text-xs text-muted-foreground">
               {t('studio.setup.made.relayHint')}
             </p>
             <Address
               label={t('studio.setup.made.relayUninstall')}
               value={relayUninstallCommand(contestId)}
+            />
+          </div>
+        ) : made.scope === 'director' ? (
+          <div className="flex flex-col gap-3" data-testid="director-commands">
+            <LoopbackWarning origin={origin} />
+            <Address
+              label={t('studio.setup.made.directorInstall')}
+              value={directorInstallCommand(origin, contestId)}
+            />
+            <Address
+              label={t('studio.setup.made.directorKey')}
+              value={made.key}
+            />
+            <p className="text-xs text-muted-foreground">
+              {t('studio.setup.made.directorHint')}
+            </p>
+            <Address
+              label={t('studio.setup.made.directorUninstall')}
+              value={directorUninstallCommand(contestId)}
             />
           </div>
         ) : made.scope === 'desk' ? (
@@ -689,6 +758,7 @@ function Preflight({
     queryKey: ['studio', String(contestId), 'feeds'],
     queryFn: studio.feeds,
   });
+  const feedsState = useQueryState(feedsQuery);
   const relayStatus = useRelayStatus(contestId).data;
   const relayUrl = feedsQuery.data?.relay_url ?? null;
   const reachable = useRelayReach(relayUrl);
@@ -703,6 +773,7 @@ function Preflight({
   });
   const capture = useQueryState(captureQuery);
   const board = feed.board.data;
+  const director = useSuggestions(contestId);
   const checks = preflight({
     overlayKeys: overlayKeys ?? 0,
     sources:
@@ -715,7 +786,9 @@ function Preflight({
       board ? { teams: board.rows.length, full: board.full } : null,
     ),
     runs: read(feed.runs, () => feed.runs.data),
+    started: feedsState.status === 'data' ? feedsState.data.started : null,
     show: read(feed.show, () => show),
+    director,
     relay:
       feedsQuery.data && relayStatus
         ? {
@@ -724,6 +797,15 @@ function Preflight({
             addresses: relayStatus.addresses,
             reachable,
             secure: window.location.protocol === 'https:',
+          }
+        : null,
+    results:
+      feedsState.status === 'data'
+        ? {
+            results: feedsState.data.results,
+            hold: feedsState.data.hold,
+            ended: feedsState.data.ended,
+            whileHeld: feedsState.data.screens_while_held,
           }
         : null,
     codeLiveWhileRunning:
@@ -797,6 +879,13 @@ function Preflight({
                     `studio.setup.preflight.${check.id}.fix${
                       check.reason ? `.${check.reason}` : ''
                     }`,
+                    check.values,
+                  )}
+                </div>
+              ) : check.state === 'ok' && check.reason ? (
+                <div className="text-xs text-muted-foreground">
+                  {t(
+                    `studio.setup.preflight.${check.id}.note.${check.reason}`,
                     check.values,
                   )}
                 </div>

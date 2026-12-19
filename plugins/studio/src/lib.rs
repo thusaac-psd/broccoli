@@ -5,6 +5,7 @@
 //! show is. The show never holds contest data: overlays read that through the
 //! contest plugin's own spectator routes, whatever the contest type.
 
+pub mod auto;
 pub mod capture;
 pub mod crib;
 pub mod danmaku;
@@ -22,6 +23,7 @@ pub mod show;
 pub mod slate;
 pub mod slates;
 pub mod store;
+pub mod suggestions;
 pub mod venue;
 pub mod venues;
 
@@ -57,9 +59,6 @@ mod entry {
     http_entry!(api_auto_on => handlers::handle_auto_on);
     http_entry!(api_auto_off => handlers::handle_auto_off);
     http_entry!(api_auto_pause => handlers::handle_auto_pause);
-    http_entry!(api_auto_cut => handlers::handle_auto_cut);
-    http_entry!(api_auto_return => handlers::handle_auto_return);
-    http_entry!(api_auto_beat => handlers::handle_auto_beat);
     http_entry!(api_log => handlers::handle_log);
     http_entry!(api_log_export => handlers::handle_log_export);
     http_entry!(api_crib => handlers::handle_crib);
@@ -70,6 +69,8 @@ mod entry {
     http_entry!(api_save_feeds => handlers::handle_save_feeds);
     http_entry!(api_screens_while_held => handlers::handle_screens_while_held);
     http_entry!(api_feed_token => handlers::handle_feed_token);
+    http_entry!(api_post_suggestions => handlers::handle_post_suggestions);
+    http_entry!(api_suggestions => handlers::handle_suggestions);
     http_entry!(api_relay_config => handlers::handle_relay_config);
     http_entry!(api_relay_auth => handlers::handle_relay_auth);
     http_entry!(api_relay_report => handlers::handle_relay_report);
@@ -89,6 +90,8 @@ mod entry {
     http_entry!(api_delete_recordings => handlers::handle_delete_recordings);
     http_entry!(api_recording_notice => handlers::handle_recording_notice);
     http_entry!(api_playback => handlers::handle_playback);
+    http_entry!(api_replay_token => handlers::handle_replay_token);
+    http_entry!(api_replay_end => handlers::handle_replay_end);
     http_entry!(api_slates => handlers::handle_slates);
     http_entry!(api_venue => handlers::handle_venue);
     http_entry!(api_save_venue => handlers::handle_save_venue);

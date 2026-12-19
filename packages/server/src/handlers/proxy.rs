@@ -119,7 +119,7 @@ async fn handle_plugin_request_impl(
         None => authenticate(&state, &headers).await?,
     };
 
-    let (handler_name, access, shared, list, params) = {
+    let (handler_name, access, shared, list, results_held, params) = {
         let registry = state
             .plugins
             .get_registry()
@@ -163,6 +163,7 @@ async fn handle_plugin_request_impl(
             route_info.access.clone(),
             route_info.shared.clone(),
             route_info.list.clone(),
+            route_info.results_held,
             matched_route
                 .params
                 .iter()
@@ -171,7 +172,25 @@ async fn handle_plugin_request_impl(
         )
     };
 
-    let resolved = authorize(&state, auth_user.as_ref(), pass, &access, &params).await?;
+    // A broadcast route's body cap, before any work on the request.
+    if let plugin_core::manifest::RouteAccess::Broadcast { limits, .. } = &access
+        && body.len() > limits.max_body_bytes
+    {
+        return Err(AppError::PayloadTooLarge(format!(
+            "The body is larger than {} bytes",
+            limits.max_body_bytes
+        )));
+    }
+    let route_key = format!("{plugin_id}:{handler_name}");
+    let resolved = authorize(
+        &state,
+        auth_user.as_ref(),
+        pass,
+        &access,
+        &params,
+        &route_key,
+    )
+    .await?;
     // A listed route's handler computes the whole list; the host pages it.
     let mut query = query;
     let list = list
@@ -180,6 +199,7 @@ async fn handle_plugin_request_impl(
     let mut params = params;
     let mut normalized_path = normalized_path;
     canonical_ids(&access, &resolved, &mut params, &mut normalized_path);
+    let row = resolved.row;
 
     let request = PluginHttpRequest {
         method: method.to_string(),
@@ -202,6 +222,18 @@ async fn handle_plugin_request_impl(
         problem_id: resolved.problem_id,
         viewer: None,
     };
+    let mut request = request;
+    if results_held && let Some(contest) = request.contest.as_mut() {
+        let (held, rule) = match &row {
+            Some(row) => crate::services::results_hold::results_of(&state, row).await,
+            None => (
+                crate::services::results_hold::results_held(&state, contest.id).await,
+                None,
+            ),
+        };
+        contest.results_held = Some(held);
+        contest.results_hold = rule;
+    }
 
     info!("Forwarding request to plugin handler: {}", handler_name);
 

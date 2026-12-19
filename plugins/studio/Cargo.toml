@@ -1,8 +1,11 @@
-# Root plugin crate: outside the main Cargo workspace. An explicit empty
+# Root plugin crate: outside the main Cargo workspace. An explicit
 # `[workspace]` pins this crate as its own workspace root, so cargo resolves it
 # standalone (for wasm32) and the root workspace never takes it in. Its
 # host-side tests are the root workspace member `e2e/` beside it.
 [workspace]
+# The engine crate beside it is the root workspace's; studio uses its
+# reasons, so a post is read with the same types the engine writes.
+exclude = ["engine"]
 
 [package]
 name = "studio-plugin"
@@ -14,6 +17,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 broccoli-server-sdk = { path = "../../packages/server-sdk", features = ["guest"] }
+broccoli-studio-engine = { path = "engine" }
 extism-pdk = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

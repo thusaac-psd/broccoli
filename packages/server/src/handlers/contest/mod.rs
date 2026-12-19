@@ -568,6 +568,8 @@ pub async fn update_contest(
     };
     txn.commit().await?;
     state.live.contest_changed(id);
+    // Its times or type may change what its type's results hold rule says.
+    crate::services::results_hold::changed(&state.hold_rules, &state.live, id);
     if let Some(change) = change {
         change
             .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)

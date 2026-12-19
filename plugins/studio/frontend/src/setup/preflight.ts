@@ -2,7 +2,8 @@
 // its state and what to do about it. Decided here, apart from React, so the
 // rules unit-test.
 import type { Standing } from '../console/model.ts';
-import type { Show } from '../feed/types.ts';
+import type { FeedSettings, Show } from '../feed/types.ts';
+import type { SuggestionsState } from '../suggestions/suggestions.ts';
 
 export type CheckState = 'ok' | 'warn' | 'fail' | 'unknown';
 
@@ -19,9 +20,12 @@ export interface Check {
     | 'relay'
     | 'enrolCode'
     | 'machines'
+    | 'results'
+    | 'director'
     | 'onAir';
   state: CheckState;
-  /** Which of the line's fixes applies, when it has more than one. */
+  /** Why it stands so: for a line that is not ok, which fix to show; for
+      an ok line, a note. */
   reason?: string;
   /** Values the line's text names. */
   values?: Record<string, string | number>;
@@ -44,14 +48,29 @@ export interface PreflightInput {
   board: Read<{ teams: number; full: boolean }>;
   /** Whether the run feed reads; a contest type may serve none. */
   runs: Read<unknown>;
+  /** Whether the contest has started, null or left out while not read.
+      Before the start the run feed is hidden, so its 403 is expected. */
+  started?: boolean | null;
   show: Read<Show>;
   /** The team feeds' relay; null while not read. */
   relay: RelayInput | null;
   /** The contest has started and the capture machines' enrolment code
       still works, so anyone holding it can enrol a machine. */
   codeLiveWhileRunning?: boolean;
+  /** Whether the contest's results are public now, how its type holds
+      them while it runs, whether it has ended, and whether staff let
+      screens on air while results are held; null while not read. */
+  results?: {
+    results: FeedSettings['results'];
+    hold: FeedSettings['hold'];
+    ended: boolean;
+    whileHeld: boolean;
+  } | null;
   /** The capture machines, when any enrolled: how many need someone, and
       how many cannot capture their screen because it runs on Wayland. */
+  /** The director's suggestions as this page reads them, null while not
+      read; left out, the page shows no director line. */
+  director?: SuggestionsState | null;
   machines?: {
     attention: number;
     wayland: number;
@@ -140,6 +159,30 @@ function relayLine(
   return { id: 'relay', state: 'ok' };
 }
 
+/**
+ * The results line, while the contest has not ended, when its type holds
+ * results for the whole of it (always, until the end, or until the reveal
+ * after it), or cannot say. A freeze holds them only for a last stretch,
+ * which the board already shows.
+ */
+function resultsLine(results: PreflightInput['results']): Check | null {
+  if (!results || results.ended) return null;
+  const screens = results.whileHeld ? 'Screens' : '';
+  const reason =
+    results.results === 'unknown' || results.hold === 'unknown'
+      ? 'unknown'
+      : results.hold === 'always'
+        ? 'always'
+        : results.hold === 'until_end'
+          ? 'untilEnd'
+          : results.hold === 'until_reveal'
+            ? 'untilReveal'
+            : null;
+  return reason
+    ? { id: 'results', state: 'warn', reason: `${reason}${screens}` }
+    : null;
+}
+
 /** A feed line: unknown while reading, its failure, or ok. A 404 is the
     contest type serving no such feed, which `missing` rates. */
 function feedLine(
@@ -223,9 +266,20 @@ export function preflight(input: PreflightInput): Check[] {
   }
   // Without runs the board still shows; only the first-solve and ticker
   // scenes go without.
-  checks.push(feedLine('runFeed', input.runs, 'warn'));
+  const runsHidden =
+    input.started === false &&
+    input.runs !== null &&
+    'failed' in input.runs &&
+    input.runs.failed === 403;
+  checks.push(
+    runsHidden
+      ? { id: 'runFeed', state: 'ok', reason: 'hidden' }
+      : feedLine('runFeed', input.runs, 'warn'),
+  );
   const relay = relayLine(input.relay, input.sources);
   if (relay) checks.push(relay);
+  const results = resultsLine(input.results);
+  if (results) checks.push(results);
   if (input.codeLiveWhileRunning) {
     checks.push({ id: 'enrolCode', state: 'warn' });
   }
@@ -261,6 +315,27 @@ export function preflight(input: PreflightInput): Check[] {
                   values: { count: machines.noTee },
                 }
               : { id: 'machines', state: 'ok' },
+    );
+  }
+
+  // The director posts from before the start, so a pre-show check proves
+  // its key and its machine; Auto and the suggestions need it, the rest of
+  // the broadcast does not.
+  const { director } = input;
+  if (director !== undefined) {
+    checks.push(
+      director === null
+        ? { id: 'director', state: 'unknown' }
+        : director.state === 'live'
+          ? { id: 'director', state: 'ok' }
+          : director.state === 'never'
+            ? { id: 'director', state: 'warn', reason: 'never' }
+            : {
+                id: 'director',
+                state: 'warn',
+                reason: 'stopped',
+                values: { seconds: Math.round(director.sinceMs / 1000) },
+              },
     );
   }
 

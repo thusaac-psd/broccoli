@@ -7,8 +7,8 @@ import type {
   Crib,
   Shot,
 } from '../feed/types.ts';
-import type { Moment } from '../moments/moments.ts';
 import { type ProblemStats, problemStats } from '../stats.ts';
+import { reasonTeam, type Suggestion } from '../suggestions/suggestions.ts';
 
 /** What a shot is about: one team, one problem, or nothing in particular. */
 export type Subject =
@@ -23,14 +23,19 @@ const whole = (value: unknown): number | undefined =>
 
 /**
  * What `shot` is about, so the MC's page opens it: the team on a team card
- * or the one a board centres on, the problem of a first solve or the one
+ * or a replay or the one a board centres on, the problem of a first solve or the one
  * problem stats mark.
  */
 export function subjectOf(shot: Shot | null | undefined): Subject {
   if (!shot) return null;
   const params = shot.params ?? {};
   const team = whole(params.team) ?? whole(params.around);
-  if ((shot.scene === 'team' || shot.scene === 'board') && team !== undefined) {
+  if (
+    (shot.scene === 'team' ||
+      shot.scene === 'board' ||
+      shot.scene === 'replay') &&
+    team !== undefined
+  ) {
     return { kind: 'team', userId: team };
   }
   if (
@@ -58,13 +63,15 @@ export function subjectOnAir(
   return subjectOf(shot);
 }
 
-/** What a talking point is about, for the crib to open: its team, else its problem. */
-export function subjectOfMoment(moment: Moment): Subject {
-  if (moment.kind === 'first-solve' && moment.problem) {
-    return { kind: 'problem', label: moment.problem };
+/** What a suggestion is about, for the crib to open: the problem of a
+    first solve, else its team. */
+export function subjectOfSuggestion(suggestion: Suggestion): Subject {
+  const { reason } = suggestion;
+  if (reason.key === 'first-solve') {
+    return { kind: 'problem', label: reason.problem };
   }
-  if (moment.team) return { kind: 'team', userId: moment.team.userId };
-  return null;
+  const team = reasonTeam(reason);
+  return team === null ? null : { kind: 'team', userId: team };
 }
 
 /** Whether two subjects name the same team or problem. */

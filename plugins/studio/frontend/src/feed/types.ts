@@ -3,6 +3,8 @@
 // (`broccoli_server_sdk::board_feed`, `run_feed`). A screen never reads a
 // contest plugin's own JSON.
 
+import type { Reason } from '../suggestions/suggestions.ts';
+
 /** The contest as `spectateContest` answers it, the fields a screen uses. */
 export interface ScreenContest {
   id: number;
@@ -37,53 +39,80 @@ export interface Show {
   changed_at_ms?: number | null;
   /** Who made the last move: read by staff only. */
   changed_by?: string | null;
-  /** Auto-cut: read by staff only. */
+  /** Auto: read by staff only. */
   auto?: Auto;
   /** Epoch milliseconds program last changed. */
   on_air_at_ms?: number | null;
   /** Epoch milliseconds the director last moved by hand. */
   manual_at_ms?: number | null;
+  /** The last high story that went on air: what a replay replays. */
+  aired?: Aired | null;
+  /** The replay on air, while it is. */
+  replay?: Replaying | null;
+  /** The replay the console may take now: read by staff only. */
+  replay_offer?: ReplayOffer | null;
+  /** Why none is offered, when none is: read by staff only. */
+  replay_unoffered?: Unoffered | null;
 }
 
-/** What made auto-cut cut: a suggested moment, in the board's own words. */
-export interface Why {
-  kind:
-    | 'first-solve'
-    | 'new-leader'
-    | 'freeze-soon'
-    | 'about-to-pass'
-    | 'many-tries'
-    | 'judging'
-    | 'submitted';
-  team?: number;
-  name?: string;
-  problem?: string;
-  passes?: string;
-  tries?: number;
-  minutes?: number;
+/** Why no replay is offered. */
+export type Unoffered =
+  | 'no-story'
+  | 'expired'
+  | 'results-held'
+  | 'not-recorded'
+  | 'feed-dropped';
+
+/** A high story that went on air. */
+export interface Aired {
+  team: number;
+  /** When the verdict was given, epoch milliseconds on the server's clock. */
+  verdict_at_ms: number;
+  why: Why;
+  /** When it went on air, epoch milliseconds. */
+  at_ms: number;
 }
 
-/** Why auto-cut stopped. */
+/** A replay on air, and what goes back when it ends. */
+export interface Replaying {
+  /** When it went on air: its name, which an overlay gives back to end it. */
+  at_ms: number;
+  back: Shot;
+}
+
+/** A replay the console may take. */
+export interface ReplayOffer {
+  team: number;
+  verdict_at_ms: number;
+  why: Why;
+  /** How long until its end is recorded: it may be taken before, and the
+      overlay waits. */
+  ready_in_ms: number;
+  /** When the offer goes, epoch milliseconds. */
+  until_ms: number;
+}
+
+/** Why Auto took a shot: the reason of the suggestion it took. */
+export type Why = Reason;
+
+/** Why Auto stopped. `take` and `undo` are an older show's reasons. */
 export type AutoOffReason = 'turned-off' | 'take' | 'undo' | 'lapsed';
 
-/** The last thing auto-cut did. */
+/** The last thing Auto did. */
 export type AutoNote =
   | { kind: 'cut'; why: Why; at_ms: number }
   | { kind: 'return'; at_ms: number }
   | { kind: 'off'; reason: AutoOffReason; by: string; at_ms: number };
 
-/** Auto-cut: off while it has no driver. */
+/** Auto: off while it has no driver. The server cuts; consoles only
+    turn it on or off and pin the shot on air. */
 export interface Auto {
-  /** The console that turned it on, which alone cuts. */
-  driver: { console: string; by: string; beat_at_ms: number } | null;
-  /** The director keeps the shot on air. */
+  /** Who turned it on, and when. */
+  driver: { by: string; on_at_ms: number } | null;
+  /** The director pinned the shot on air. */
   paused: boolean;
-  /** The shot it first cut away from, which it goes back to. */
-  returns_to: Shot | null;
   /** The shot it put on air, while that is on air. */
   own: Shot | null;
-  /** Teams it cut to in the last minute. */
-  recent: { team: number; at_ms: number }[];
   last: AutoNote | null;
 }
 
@@ -158,6 +187,17 @@ export interface FeedSettings {
   tokens_enforced: boolean;
   /** Staff let team screens on air while results are hidden. */
   screens_while_held: boolean;
+  /** Whether the contest's results are public now, by its type's rule:
+      `unknown` when the type declares none or could not answer. */
+  results: 'held' | 'open' | 'unknown';
+  /** How the type's rule holds results while the contest runs:
+      `until_reveal` from the start, through the end until staff reveal
+      them; `late` only for a last stretch (a freeze). */
+  hold: 'always' | 'until_end' | 'until_reveal' | 'late' | 'never' | 'unknown';
+  /** The contest has started: before it, the run feed is hidden. */
+  started: boolean;
+  /** The contest has ended. */
+  ended: boolean;
 }
 
 /** How one team feed stands on the relay. */
@@ -326,7 +366,12 @@ export interface SeatsApplied {
 }
 
 /** Which feeds the relay records. */
-export type RecordingMode = 'off' | 'webcams' | 'screens' | 'both';
+/** What is recorded: `replays` keeps the last 10 minutes of webcams for the
+    broadcast's replays; the others keep what they name for the days set. */
+export type RecordingMode = 'off' | 'replays' | 'webcams' | 'screens' | 'both';
+
+/** The modes that keep recordings for days. */
+export type FullRecordingMode = 'webcams' | 'screens' | 'both';
 
 /** The relay's disk, as it last reported it. */
 export interface RelayDisk {
@@ -369,6 +414,9 @@ export interface Danmaku {
 /** Recording, for the setup page (`studio`'s `recording` route). */
 export interface Recording {
   mode: RecordingMode;
+  /** Staff saved a choice; until then `mode` is the default: replays once
+      a relay is set, else off. */
+  chosen: boolean;
   retention_days: number;
   /** From half an hour before the start to half an hour after the close. */
   window_start_ms: number;
@@ -380,8 +428,14 @@ export interface Recording {
   stopped_for_space: boolean;
   /** Machines assigned a team and not stopped. */
   machines: number;
-  /** What each mode takes over the window, in bytes. */
-  estimates: { webcams: number; screens: number; both: number };
+  /** What each mode takes over the window, in bytes; replays at any one
+      time, since they keep only the last minutes. */
+  estimates: {
+    replays: number;
+    webcams: number;
+    screens: number;
+    both: number;
+  };
   disk: RelayDisk | null;
   relay_heard_secs_ago: number | null;
   /** When the newest recordings are due for deletion. */

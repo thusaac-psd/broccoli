@@ -2,6 +2,7 @@ import { cn } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 import type {
+  Aired,
   BoardFeed,
   CeremonyFeed,
   FeedSettings,
@@ -44,6 +45,8 @@ interface Props {
   flags?: ReactNode;
   /** When program went on air, for how long its danmaku shows. */
   chatSince?: number | null;
+  /** The last high story on air: what a replay of it says it shows. */
+  aired?: Aired | null;
 }
 
 /**
@@ -70,6 +73,7 @@ export function Pane({
   slates,
   flags,
   chatSince,
+  aired = null,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const scale = useFrameScale(box);
@@ -134,6 +138,7 @@ export function Pane({
               feedToken={feedToken}
               slates={slates}
               chatSince={tone === 'program' ? (chatSince ?? null) : undefined}
+              aired={aired}
             />
           </div>
         ) : null}

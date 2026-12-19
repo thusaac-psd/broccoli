@@ -30,7 +30,10 @@ export function recordingState(view: Recording): RecordingState {
   return view.now_ms < view.window_start_ms ? 'before_window' : 'after_window';
 }
 
-/** What `mode` takes over the window. */
+/** How long replays keep webcams, in minutes. */
+export const REPLAY_KEEP_MINUTES = 10;
+
+/** What `mode` takes over the window; replays, at any one time. */
 export function estimateOf(view: Recording, mode: RecordingMode): number {
   return mode === 'off' ? 0 : view.estimates[mode];
 }

@@ -15,15 +15,15 @@ frozen here even when your account could see live results.
 
 ## Preview, then Take
 
-The console has two monitors. **Program** shows what is on air now.
-**Preview** shows the shot you are building. Pick a scene, fill in its fields,
-check Preview, then choose **Take** to put it on air. Every overlay follows
-within a moment.
+The console has two monitors. **Program** shows what is on air now. **Preview**
+shows the shot you are building. Pick a scene, fill in its fields, check
+Preview, then choose **Take** to put it on air. Every overlay follows within a
+moment.
 
-**Undo** puts the previous shot back on air. **Hold frame** freezes the
-overlays on what they show now, contest data included, while the clock keeps
-running. Use it when something on the board should not go out yet.
-**Release frame** lets them move again.
+**Undo** puts the previous shot back on air. **Hold frame** freezes the overlays
+on what they show now, contest data included, while the clock keeps running. Use
+it when something on the board should not go out yet. **Release frame** lets
+them move again.
 
 When two people direct at once, the console that moves first wins. The other
 console tells you the show changed and keeps your Preview, so check Program
@@ -31,65 +31,131 @@ before you take again.
 
 ## Scenes
 
-| Key | Scene         | What it shows                                                                                   |
-| --- | ------------- | ----------------------------------------------------------------------------------------------- |
-| 1   | Board         | The standings. Centre the board on a team, turn its pages, and mark a problem.                  |
-| 2   | Team card     | One team, with its photo, rank, school and logo, members, problems and latest runs.                                 |
+| Key | Scene         | What it shows                                                                                        |
+| --- | ------------- | ---------------------------------------------------------------------------------------------------- |
+| 1   | Board         | The standings. Centre the board on a team, turn its pages, and mark a problem.                       |
+| 2   | Team card     | One team, with its photo, rank, school and logo, members, problems and latest runs.                  |
 | 3   | Problem stats | How many teams solved and tried each problem, and who solved it first. Mark one problem if you like. |
-| 4   | First solve   | The first team to solve a problem. The board stays up until the public board shows the solve.  |
-| 5   | Lower third   | A name and a role, for whoever is on camera.                                                    |
-| 6   | Paused        | The contest is paused, with a reason and what happens next.                                     |
-| 7   | Hold card     | A full screen card with your text, **Back shortly** by default.                                 |
-| 8   | Clear         | Nothing. OBS shows only its own sources.                                                        |
+| 4   | First solve   | The first team to solve a problem. The board stays up until the public board shows the solve.        |
+| 5   | Lower third   | A name and a role, for whoever is on camera.                                                         |
+| 6   | Paused        | The contest is paused, with a reason and what happens next.                                          |
+| 7   | Hold card     | A full screen card with your text, **Back shortly** by default.                                      |
+| 8   | Clear         | Nothing. OBS shows only its own sources.                                                             |
 
 Every scene but the hold card and Clear carries a bar along the bottom with the
 contest clock. Add a **Notice on the bar** to put a line of text there. The
 console offers a few ready lines, such as **One hour to go**.
 
-A team card or first solve that has nothing to show keeps the board up. A
-team that is not on the public board, or a problem nobody has solved there yet,
-never reaches the stream.
+A team card or first solve that has nothing to show keeps the board up. A team
+that is not on the public board, or a problem nobody has solved there yet, never
+reaches the stream.
 
 ## Keys
 
 The console works from the keyboard. Keys do nothing while you type in a field.
 
-| Key       | Does                                                 |
-| --------- | ---------------------------------------------------- |
-| Space     | Take. Holding it down takes once.                    |
-| U         | Undo.                                                |
-| H         | Hold frame, or release it.                           |
-| M         | Put the top suggested moment in Preview.             |
-| /         | Search for a team on the board or the team card.     |
-| 1 to 8    | Pick a scene, in the order of the table above.       |
+| Key                | Does                                             |
+| ------------------ | ------------------------------------------------ |
+| Space              | Take. Holding it down takes once.                |
+| U                  | Undo.                                            |
+| H                  | Hold frame, or release it.                       |
+| R                  | Put the offered replay in Preview.               |
+| 1 to 5             | Put that suggestion's shot in Preview.           |
+| /                  | Search for a team on the board or the team card. |
+| Shift+1 to Shift+8 | Pick a scene, in the order of the table above.   |
 
-## Moments
+## Suggestions
 
-**Moments** suggests what is worth a cut right now, read from the public board
-and runs alone, with the most newsworthy first.
+**Suggestions** lists up to five shots worth taking right now, most newsworthy
+first. They come from the suggestions engine, which reads the public board and
+the runs, and works beside the relay or on its own (see
+[Setting up a broadcast](./setup.md)). Each one says why in a plain sentence:
 
-- A team solves a problem first. It stays a moment for ten minutes.
-- A team takes the lead. It also stays for ten minutes.
+- A team solves a problem first, or takes the lead. Either stays news for ten
+  minutes.
+- A team in the top ten passes or draws level with the team above it, or climbs
+  into the top ten.
 - The board freezes in five minutes or less.
-- A team level with the team above it has a run being judged that would put
-  it ahead.
-- A team has three or more rejected tries on one problem it has not solved.
+- In the freeze, a team at the top, or one level with the team above it, waits
+  for a run that could change the order.
+- A team keeps trying a problem after five rejected runs.
+- Any solve in the last three minutes. A top-ten team's solve is among the
+  biggest stories, and says how many rejected runs came first when there were
+  four or more.
+- A team that sent a run in the last three minutes is at work on a problem,
+  whatever its result.
 
-Click a moment, or press M for the top one, to put its shot in Preview. When
-the board stops updating, the list dims and says its moments may be out of
-date. Disqualified teams never make a moment.
+Click a suggestion, or press its number, to put its shot in Preview, then take
+it with Space. The biggest stories, such as a first solve, a new leader or a
+move into the top three, read a little bolder. When results are held and a
+team's feed would play its webcam alone, the suggestion says so. Disqualified
+teams are never suggested.
+
+Once a suggestion's shot goes on air, whether you took it or **Auto** did, the
+suggestion leaves the list and the next one moves up.
+
+When the engine is not set up, the list says so and links to setup. When it
+stops answering, the list says how long ago it last did, and **Auto** stops
+following it until it is back.
+
+## Auto
+
+**Auto** cuts from the suggestions for you. Any console turns it on or off, and
+**Esc** turns it off. It runs on the server as the suggestions arrive, so it
+keeps going with every console closed.
+
+| Story                                                                                       | When Auto puts it on air                                                                            |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| The biggest: a first solve, a new leader, a move into the top three, a top-ten team's solve | Within 3 s, over the standings or another story. Over another of the biggest, after it has run 8 s. |
+| Other stories                                                                               | Once the standings, or a minor story's shot, have been on air 12 s. Never over another story.       |
+| Minor stories: a team at work, a solve outside the top ten                                  | Once the standings have been on air 30 s, the team shown longest ago first.                         |
+
+Auto goes back to the standings after a minute on a story, or 30 seconds on a
+minor one. With nothing to show, it turns a page of the standings each minute.
+It shows a team again only 90 seconds later for one of the biggest stories, and
+4 minutes later for any other.
+
+- **A move by hand** keeps Auto quiet for 20 seconds. After that, Auto may move
+  on from **Board**, **Team card** or **First solve**, whoever put it on air.
+- **Pin this shot** keeps the shot on air until you unpin it.
+- Auto never leaves any other scene, such as **Hold card**, **Paused**, a slate
+  or the ceremony, and never moves while the frame is held.
+- When the suggestions stop, the switch says **Waiting for suggestions** and
+  Auto makes no move. After a minute without them, Auto turns itself off and
+  every console says so.
+
+## Replays
+
+With **Replays only** or **Full** recording, the console offers a replay of the
+last big story that went on air, by Auto or by hand, for two minutes after its
+verdict. **Replay** appears beside Auto with the story; press it or **R** to put
+it in Preview, then Take. The replay plays the team's webcam from 3 s before the
+verdict to 7 s after, under a **REPLAY** mark, with the moment and its contest
+time beneath, then the shot it replaced comes back by itself.
+
+- It may be taken before the clip's end is recorded: the button counts down
+  (**Ready in 5 s**), and the stream shows the team photo until it plays.
+- When nothing can be replayed, the row says why: no story on air yet, the last
+  one is over 2 minutes old, results were hidden, webcams are not recorded, or
+  the webcam dropped.
+- A story is offered only when the team's webcam was up through the clip, and
+  never for a verdict given while results were hidden.
+- If the clip cannot play (the webcam dropped inside it), the stream keeps the
+  team photo and goes back at once. The log says **Replay could not play**.
+- Venue screens following the program show the team photo and the mark, never
+  the clip.
 
 ## Overlay health
 
 **Overlays** lists every overlay page that has reported to Broccoli, and the
 status strip along the top counts them.
 
-| Status         | Means                                                                             |
-| -------------- | --------------------------------------------------------------------------------- |
-| Live           | Reporting, up to date and showing Program.                                        |
-| Not on Program | Live, but still showing something else five seconds after a take.                |
-| Behind         | Its data is more than two seconds older than the server's.                        |
-| Silent         | No report for ten seconds. It still shows its last frame.                          |
+| Status         | Means                                                             |
+| -------------- | ----------------------------------------------------------------- |
+| Live           | Reporting, up to date and showing Program.                        |
+| Not on Program | Live, but still showing something else five seconds after a take. |
+| Behind         | Its data is more than two seconds older than the server's.        |
+| Silent         | No report for ten seconds. It still shows its last frame.         |
 
 A silent overlay usually means its OBS machine lost the network or the browser
 source was hidden. Refresh the source in OBS. **Log** lists every move, newest

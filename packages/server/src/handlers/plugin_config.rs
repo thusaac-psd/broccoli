@@ -369,6 +369,8 @@ pub async fn upsert_plugin_global_config(
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;
+    // A contest type's hold rule may read this config.
+    crate::services::results_hold::changed_everywhere(&state.hold_rules, &state.live);
     Ok(Json(result))
 }
 
@@ -412,6 +414,7 @@ pub async fn delete_plugin_global_config(
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;
+    crate::services::results_hold::changed_everywhere(&state.hold_rules, &state.live);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1089,6 +1092,8 @@ pub async fn upsert_contest_config(
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;
+    // A contest type's hold rule may read this config.
+    crate::services::results_hold::changed(&state.hold_rules, &state.live, contest_id);
     Ok(Json(result))
 }
 
@@ -1135,6 +1140,7 @@ pub async fn delete_contest_config(
     change
         .recheck(&state.db, &ConfigChecker::of(&state), Reads::Committed)
         .await;
+    crate::services::results_hold::changed(&state.hold_rules, &state.live, contest_id);
     Ok(StatusCode::NO_CONTENT)
 }
 

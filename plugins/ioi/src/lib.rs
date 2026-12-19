@@ -163,6 +163,18 @@ pub fn decide_visibility(input: String) -> FnResult<String> {
     Ok(serde_json::to_string(&VisibilityQueryOutput { decisions })?)
 }
 
+/// The host's `results_hold` query: this contest's rule, from its settings
+/// alone. The host drops the rule it keeps when they are saved.
+#[cfg(target_arch = "wasm32")]
+#[plugin_fn]
+pub fn results_hold(input: String) -> FnResult<String> {
+    let host = Host::new();
+    let query: broccoli_server_sdk::types::ResultsHoldQuery = serde_json::from_str(&input)?;
+    let config: config::ContestConfig =
+        broccoli_server_sdk::contest::load_config(&host, query.contest_id)?;
+    Ok(serde_json::to_string(&config.results_hold())?)
+}
+
 #[cfg(target_arch = "wasm32")]
 #[plugin_fn]
 pub fn api_use_token(input: String) -> FnResult<String> {

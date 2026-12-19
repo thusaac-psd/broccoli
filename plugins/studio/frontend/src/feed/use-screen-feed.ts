@@ -12,11 +12,12 @@ import { contestClock } from '../clock.ts';
 import { readFloor } from '../slate/floor.ts';
 import { kitPictures, readKit } from '../slate/kit.ts';
 import type { SlateSource } from '../slate/SlateScene.tsx';
+import type { Served } from '../suggestions/suggestions.ts';
 import { Coalescer } from './coalesce.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
-import { notUpdatingFor } from './stale.ts';
+import { notUpdatingFor, READ_TIMEOUT_MS } from './stale.ts';
 import type {
   BoardFeed,
   CeremonyFeed,
@@ -37,6 +38,7 @@ export const POLL_MS = {
   runs: 2_000,
   contest: 15_000,
   crib: 15_000,
+  suggestions: 2_000,
   ceremony: 2_000,
   feeds: 15_000,
   kit: 15_000,
@@ -44,6 +46,11 @@ export const POLL_MS = {
 };
 /** How often each read runs anyway while the stream is up. */
 const LIVE_POLL_MS = 15_000;
+/**
+ * Reads whose change a key never hears of (the topic goes to staff alone):
+ * they keep their pace while the stream is up.
+ */
+const UNHEARD: ReadonlySet<Name> = new Set(['suggestions']);
 
 /** How long arrivals gather before a screen redraws with them. */
 const PICTURE_DRAW_MS = 150;
@@ -75,6 +82,9 @@ export interface ScreenFeed {
   runs: Source<RunFeed>;
   /** The MC's crib, read only by a page that asks for it. */
   crib: Source<Crib>;
+  /** The director's suggestions, read only by a page that asks for them
+      (a desk key). */
+  suggestions: Source<Served>;
   /** The awards ceremony as revealed so far, from a contest plugin that
       serves one: a plugin that does not answers 404 (`ceremonyOffered`). */
   ceremony: Source<CeremonyFeed>;
@@ -95,7 +105,15 @@ export interface ScreenFeed {
   feedToken: FeedToken;
   /** Slates by version, and the broadcast pictures they draw. */
   slates: SlateSource;
+  /** Calls one of studio's contest routes (`replay/token`) with the key. */
+  studio: StudioCall;
 }
+
+/** Calls studio's route `path` under the contest, with the screen's key. */
+export type StudioCall = (
+  path: string,
+  init?: RequestInit,
+) => Promise<Response>;
 
 /** Hands out the page's current feed token (`FeedTokens`). */
 export type FeedToken = () => Promise<string | null>;
@@ -120,6 +138,7 @@ type Name =
   | 'board'
   | 'runs'
   | 'crib'
+  | 'suggestions'
   | 'ceremony'
   | 'feeds'
   | 'kit'
@@ -148,13 +167,16 @@ export function useScreenFeed(
   {
     withPictures = true,
     withCrib = false,
+    withSuggestions = false,
     staffShow = false,
     onVenue,
   }: {
     withPictures?: boolean;
     withCrib?: boolean;
+    /** Reads the director's suggestions too, which a desk key may. */
+    withSuggestions?: boolean;
     /** Reads the show as the signed-in staff member instead of with the
-        key: the desk's own part of it (who drives auto-cut, who moved last)
+        key: the desk's own part of it (who turned Auto on, who moved last)
         is served to staff alone. */
     staffShow?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
@@ -168,13 +190,17 @@ export function useScreenFeed(
   const base = useApiBasePath();
   const apiFetch = useApiFetch();
   const [feed, setFeed] = useState<
-    Omit<ScreenFeed, 'pictures' | 'teamRuns' | 'feedToken' | 'slates'>
+    Omit<
+      ScreenFeed,
+      'pictures' | 'teamRuns' | 'feedToken' | 'slates' | 'studio'
+    >
   >(() => ({
     contest: empty(),
     show: empty(),
     board: empty(),
     runs: empty(),
     crib: empty(),
+    suggestions: empty(),
     ceremony: empty(),
     feeds: empty(),
     kit: empty(),
@@ -326,6 +352,9 @@ export function useScreenFeed(
       crib: withCrib
         ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/crib`
         : null,
+      suggestions: withSuggestions
+        ? `${base}/p/studio/api/plugins/studio/contests/${contestId}/suggestions`
+        : null,
       ceremony: contestType
         ? `${base}/p/${contestType}/api/plugins/${contestType}/contests/${contestId}/ceremony`
         : null,
@@ -346,9 +375,11 @@ export function useScreenFeed(
         if (!url) return;
         const startedAt = performance.now();
         try {
+          // A read that hangs is cut, so it fails and is asked again.
+          const signal = AbortSignal.timeout(READ_TIMEOUT_MS);
           const response = await (name === 'show' && staffShow
-            ? apiFetch(url, { cache: 'no-store' })
-            : keyedFetch(url));
+            ? apiFetch(url, { cache: 'no-store', signal })
+            : keyedFetch(url, { signal }));
           if (!response.ok) throw new ReadFailed(response.status);
           const data: unknown = await response.json();
           update(name, (source) => ({
@@ -426,7 +457,10 @@ export function useScreenFeed(
       void (async () => {
         while (!controller.signal.aborted) {
           const live = connection.getState() === 'live';
-          await sleep(live ? LIVE_POLL_MS : POLL_MS[name], controller.signal);
+          await sleep(
+            live && !UNHEARD.has(name) ? LIVE_POLL_MS : POLL_MS[name],
+            controller.signal,
+          );
           // A plugin that serves no ceremony is not asked again.
           const absent =
             name === 'ceremony' && latest.current.ceremony.failed === 404;
@@ -447,6 +481,7 @@ export function useScreenFeed(
     keyedFetch,
     staffShow,
     withCrib,
+    withSuggestions,
     withVenue,
   ]);
 
@@ -476,9 +511,17 @@ export function useScreenFeed(
     );
     return () => tokens.get();
   }, [keyedFetch, base, contestId]);
+  const studio = useCallback<StudioCall>(
+    (path, init) =>
+      keyedFetch(
+        `${base}/p/studio/api/plugins/studio/contests/${contestId}/${path}`,
+        init,
+      ),
+    [keyedFetch, base, contestId],
+  );
   return useMemo(
-    () => ({ ...feed, pictures, teamRuns, feedToken, slates }),
-    [feed, pictures, teamRuns, feedToken, slates],
+    () => ({ ...feed, pictures, teamRuns, feedToken, slates, studio }),
+    [feed, pictures, teamRuns, feedToken, slates, studio],
   );
 }
 
@@ -513,7 +556,7 @@ export function dataAgeMs(feed: ScreenFeed, now: number): number | null {
 
 /**
  * Where a team's screen would be drawn: on the `stream` (the program
- * overlay, the console's panes and auto-cut), or in the `hall` (a venue
+ * overlay and the console's panes), or in the `hall` (a venue
  * screen in contestants' sight).
  */
 export type ScreenSurface = 'stream' | 'hall';

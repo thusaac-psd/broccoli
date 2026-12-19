@@ -567,7 +567,7 @@ fn plan_export(args: &ReplayArgs, dir: &std::path::Path) -> anyhow::Result<Plan>
             continue;
         }
         let id = index as i32;
-        let wait = crate::export::latency(index as u64).div_f64(args.speed);
+        let wait = crate::export::latency(index as u64, row.minute).div_f64(args.speed);
         due.push(Replayed {
             id,
             user_id,

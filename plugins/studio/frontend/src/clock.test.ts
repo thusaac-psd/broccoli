@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { contestClock, formatClock, lengthParts } from './clock.ts';
+import {
+  contestClock,
+  elapsedAtMs,
+  formatClock,
+  lengthParts,
+} from './clock.ts';
 import type { ScreenContest } from './feed/types.ts';
 
 const at = (minute: number) =>
@@ -65,4 +70,26 @@ test('a length reads as whole hours and minutes, to the nearest minute', () => {
   assert.deepEqual(lengthParts(4.5 * 3600 + 29), { hours: 4, minutes: 30 });
   assert.deepEqual(lengthParts(45 * 60 + 31), { hours: 0, minutes: 46 });
   assert.deepEqual(lengthParts(-10), { hours: 0, minutes: 0 });
+});
+
+test('a moment a little while back reads its own contest time, a pause since included', () => {
+  // 200 minutes in, a moment 10 s ago was 10 s less.
+  assert.equal(
+    elapsedAtMs(
+      contest(at(300)),
+      Date.parse(at(200)),
+      Date.parse(at(200)) - 10_000,
+    ),
+    200 * 60_000 - 10_000,
+  );
+  // Paused at 200 for 2 minutes: a moment 10 s before the pause, read in
+  // the pause, is still 10 s before the clock stopped.
+  assert.equal(
+    elapsedAtMs(
+      contest(at(300), at(200)),
+      Date.parse(at(202)),
+      Date.parse(at(200)) - 10_000,
+    ),
+    200 * 60_000 - 10_000,
+  );
 });

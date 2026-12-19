@@ -1,5 +1,6 @@
-//! Broadcast keys: read-only, revocable credentials for one contest's
-//! spectator view, for the broadcast's overlays and the MC's screen.
+//! Broadcast keys: revocable credentials for one contest's spectator view,
+//! for the broadcast's overlays and the MC's screen. A key reads, except on
+//! a plugin route declared `access = "broadcast"`, which only a key reaches.
 //!
 //! A key rides the `X-Broadcast-Key` header, never `Authorization`, so it is
 //! never mistaken for a sign-in and never forwarded to a plugin. On plugin

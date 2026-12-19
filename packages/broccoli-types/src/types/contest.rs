@@ -75,6 +75,18 @@ pub struct RouteContest {
     /// same results; the scope tells a route who holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadcast: Option<BroadcastScope>,
+    /// Whether the contest's results are held now, for a route that asks
+    /// (`results_held = true`); absent on every other route. `Unknown`
+    /// reads as held to anything shown only while results are public.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results_held: Option<super::ResultsHeld>,
+    /// The rule `results_held` was worked out from, as the contest type
+    /// declares it, for a route that asks; absent when it asks of a type
+    /// that declares none or cannot answer. A route says from it when
+    /// results will be held (`UntilEnd`: until the end), where the value
+    /// says only whether they are held now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results_hold: Option<super::ResultsHold>,
 }
 
 /// Who a broadcast key is for, chosen when it is made. The host reads the
@@ -85,7 +97,9 @@ pub struct RouteContest {
 /// relay key, held by the machine that serves the broadcast's media, for
 /// what only that machine does. A display key is held by a screen in
 /// public view, where anyone in the room reads it: a route shows it what it
-/// shows an overlay key at most, and may show it less.
+/// shows an overlay key at most, and may show it less. A director key is
+/// held by a program that proposes what goes on air: it reads what an
+/// overlay key reads, draws nothing, and a route may take its proposals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[cfg_attr(
@@ -105,6 +119,8 @@ pub enum BroadcastScope {
     /// A screen in public view: a projector in the hall, a lobby TV, a
     /// contestant's own machine.
     Display,
+    /// A program that proposes what goes on air.
+    Director,
 }
 
 impl BroadcastScope {
@@ -114,6 +130,7 @@ impl BroadcastScope {
             Self::Desk => "desk",
             Self::Relay => "relay",
             Self::Display => "display",
+            Self::Director => "director",
         }
     }
 }
@@ -124,7 +141,8 @@ impl std::fmt::Display for BroadcastScope {
     }
 }
 
-/// A scope name that is not `overlay`, `desk`, `relay` or `display`.
+/// A scope name that is not `overlay`, `desk`, `relay`, `display` or
+/// `director`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownBroadcastScope(pub String);
 
@@ -145,6 +163,7 @@ impl std::str::FromStr for BroadcastScope {
             "desk" => Ok(Self::Desk),
             "relay" => Ok(Self::Relay),
             "display" => Ok(Self::Display),
+            "director" => Ok(Self::Director),
             _ => Err(UnknownBroadcastScope(s.to_string())),
         }
     }
@@ -161,6 +180,7 @@ mod tests {
             BroadcastScope::Desk,
             BroadcastScope::Relay,
             BroadcastScope::Display,
+            BroadcastScope::Director,
         ] {
             assert_eq!(scope.as_str().parse::<BroadcastScope>(), Ok(scope));
             assert_eq!(

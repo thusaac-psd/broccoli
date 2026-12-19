@@ -1384,7 +1384,7 @@ export interface paths {
     put?: never;
     /**
      * Make a broadcast key
-     * @description Makes a read-only key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, and take a relay key for what only that machine does. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
+     * @description Makes a key for the contest's broadcast: overlays and the presenters' screens send it as the `X-Broadcast-Key` header and read what a spectator reads (`spectateContest` and the contest's plugin routes declared with `access = "spectator"`), whether or not the contest publishes its results; a program holding one also sends to the contest's plugin routes declared with `access = "broadcast"` that take its scope, which nothing else reaches. On those routes a request that carries a key is the key's: a signed-in user's token beside it is ignored, so a preview shows what goes on air. Every other route ignores the header. Its `scope` says who holds it: `overlay` (the default) for the on-air sources, `desk` for the people presenting the broadcast, `relay` for the machine that serves the broadcast's media, `display` for a screen in public view, such as a projector in the hall or a contestant's own machine, which a route treats as anyone in the room, `director` for a program that proposes what goes on air. All read the same results; a plugin route is told the scope (`contest.broadcast`), so it may show a desk key notes for the presenters that an overlay key, whose address sits in every on-air source, never reads, take a relay key for what only that machine does, and take a director key's proposals. The key does not expire; revoke it with `revokeBroadcastKey`. The key itself is in this response only: only its hash is kept. Requires `contest:manage`.
      */
     post: operations['createBroadcastKey'];
     delete?: never;
@@ -4616,10 +4616,12 @@ export interface components {
      *     relay key, held by the machine that serves the broadcast's media, for
      *     what only that machine does. A display key is held by a screen in
      *     public view, where anyone in the room reads it: a route shows it what it
-     *     shows an overlay key at most, and may show it less.
+     *     shows an overlay key at most, and may show it less. A director key is
+     *     held by a program that proposes what goes on air: it reads what an
+     *     overlay key reads, draws nothing, and a route may take its proposals.
      * @enum {string}
      */
-    BroadcastScope: 'overlay' | 'desk' | 'relay' | 'display';
+    BroadcastScope: 'overlay' | 'desk' | 'relay' | 'display' | 'director';
     /**
      * @description How a source stands by its reports alone. A source that reports on time
      *     with fresh data but follows an older show version than the show's is
@@ -8725,7 +8727,22 @@ export interface components {
      * @description The `access` key of a route.
      * @enum {string}
      */
-    RouteAccessLevel: 'public' | 'user' | 'participant' | 'spectator';
+    RouteAccessLevel:
+      | 'public'
+      | 'user'
+      | 'participant'
+      | 'spectator'
+      | 'broadcast';
+    /**
+     * @description A `[server.routes.limits]` table: the largest body a `broadcast` route
+     *     takes (413 past it) and the most requests one key sends it in a second
+     *     (429 past it, counted across every replica).
+     */
+    RouteLimits: {
+      max_body_bytes: number;
+      /** Format: int32 */
+      per_second: number;
+    };
     /**
      * @description A `[server.routes.list]` table: the route's answer is a JSON object whose
      *     `field` holds every row of a list, in order, and the host serves each
@@ -8947,6 +8964,7 @@ export interface components {
        */
       contest_type?: string | null;
       handler: string;
+      limits?: components['schemas']['RouteLimits'] | null;
       list?: components['schemas']['RouteList'] | null;
       method: string;
       path: string;
@@ -8959,6 +8977,19 @@ export interface components {
        *     problem there.
        */
       problem?: string | null;
+      /**
+       * @description The route reads whether its contest's results are held now
+       *     ([`crate::types::RouteContest::results_held`]). Only a route that
+       *     names a contest and shares no answer may ask: the host asks the
+       *     contest's type on each request, so no other route pays for it.
+       */
+      results_held?: boolean;
+      /**
+       * @description The broadcast key scopes a `broadcast` route takes. A key of any
+       *     other scope is refused with 403 before the plugin runs. A broadcast
+       *     route must name at least one, and no other route may.
+       */
+      scopes?: components['schemas']['BroadcastScope'][];
       shared?: components['schemas']['SharedRead'] | null;
     };
     /**

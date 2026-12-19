@@ -5,6 +5,8 @@ import { consoleKeyLabel, consoleKeyOwner } from '../console/key-label.ts';
 import type { Show } from '../feed/types.ts';
 import {
   consoleAddress,
+  directorInstallCommand,
+  directorUninstallCommand,
   isLoopback,
   overlayAddress,
   relayInstallCommand,
@@ -17,7 +19,7 @@ import {
   sceneCollection,
   SOURCE_NAMES,
 } from './obs.ts';
-import { overall, preflight } from './preflight.ts';
+import { overall, preflight, type Read } from './preflight.ts';
 
 test('an overlay address carries the key and its name in the fragment only', () => {
   const url = overlayAddress('https://oj.example', 7, 'bk_a-b_c', {
@@ -300,6 +302,42 @@ test('a read that fails is a failure with its status, never "checking" forever',
   assert.equal(overall(failed), 'fail');
 });
 
+test('the director line says whether the director is posting, before the start too', () => {
+  const ready = {
+    overlayKeys: 1,
+    sources: [{ standing: 'live' as const, release: 'studio@1' }],
+    release: 'studio@1',
+    board: { data: { teams: 200, full: true } },
+    runs: { data: {} },
+    show: { data: show('board') },
+    relay: noFeeds,
+  };
+  const line = (director: Parameters<typeof preflight>[0]['director']) =>
+    preflight({ ...ready, director }).find((c) => c.id === 'director');
+  assert.equal(line(undefined), undefined);
+  assert.deepEqual(line(null), { id: 'director', state: 'unknown' });
+  assert.deepEqual(line({ state: 'live', list: [] }), {
+    id: 'director',
+    state: 'ok',
+  });
+  assert.deepEqual(line({ state: 'never' }), {
+    id: 'director',
+    state: 'warn',
+    reason: 'never',
+  });
+  assert.deepEqual(line({ state: 'stopped', sinceMs: 61_400 }), {
+    id: 'director',
+    state: 'warn',
+    reason: 'stopped',
+    values: { seconds: 61 },
+  });
+  // The director is optional: without it the broadcast still goes on air.
+  assert.equal(
+    overall(preflight({ ...ready, director: { state: 'never' } })),
+    'warn',
+  );
+});
+
 test('a console key is told from an OBS key in every language', () => {
   assert.equal(consoleKeyOwner(consoleKeyLabel('lihua')), 'lihua');
   assert.equal(consoleKeyOwner('OBS main'), null);
@@ -322,6 +360,17 @@ test('the relay installs as a service and its key never goes on the command line
   assert.equal(
     relayUninstallCommand(7),
     'sudo ./broccoli-feeds relay uninstall --contest 7',
+  );
+});
+
+test('the director installs with its key asked for, never on the command line', () => {
+  assert.equal(
+    directorInstallCommand('http://10.0.0.2:3000', 7),
+    'sudo ./broccoli-feeds director install --server http://10.0.0.2:3000 --contest 7',
+  );
+  assert.equal(
+    directorUninstallCommand(7),
+    'sudo ./broccoli-feeds director uninstall --contest 7',
   );
 });
 
@@ -350,6 +399,49 @@ test('a code machines still enrol with warns once the contest runs', () => {
     { id: 'enrolCode', state: 'warn' },
   );
   assert.equal(overall(lines(true)), 'warn');
+});
+
+test('a contest that holds its results while it runs says how, and a freeze does not', () => {
+  type Hold =
+    | 'always'
+    | 'until_end'
+    | 'until_reveal'
+    | 'late'
+    | 'never'
+    | 'unknown';
+  const at = (
+    hold: Hold,
+    {
+      ended = false,
+      whileHeld = false,
+      results = 'held' as 'held' | 'open' | 'unknown',
+    } = {},
+  ) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 200, full: true } },
+      runs: { data: {} },
+      show: { data: show('board') },
+      relay: noFeeds,
+      results: { results, hold, ended, whileHeld },
+    }).find((c) => c.id === 'results');
+  const warn = (reason: string) => ({ id: 'results', state: 'warn', reason });
+  assert.deepEqual(at('always'), warn('always'));
+  assert.deepEqual(at('until_end', { results: 'open' }), warn('untilEnd'));
+  assert.deepEqual(at('until_reveal'), warn('untilReveal'));
+  assert.deepEqual(at('unknown', { results: 'unknown' }), warn('unknown'));
+  assert.deepEqual(
+    at('until_end', { whileHeld: true }),
+    warn('untilEndScreens'),
+  );
+  // A freeze holds only a last stretch, which the board shows; nothing
+  // holds once the contest is over that the board does not say.
+  assert.equal(at('late'), undefined);
+  assert.equal(at('never', { results: 'open' }), undefined);
+  assert.equal(at('until_end', { ended: true, results: 'open' }), undefined);
+  assert.equal(at('until_reveal', { ended: true }), undefined);
 });
 
 test('the machines line names Wayland desktops before other trouble', () => {
@@ -478,4 +570,31 @@ test('the relay line is left out without team feeds and says what to fix with th
     })?.state,
     'ok',
   );
+});
+
+test('before the start the run feed is hidden, and the line says so as fine', () => {
+  const runFeed = (runs: Read<unknown>, started?: boolean | null) =>
+    preflight({
+      overlayKeys: 1,
+      sources: [{ standing: 'live', release: 'studio@1' }],
+      release: 'studio@1',
+      board: { data: { teams: 3, full: true } },
+      runs,
+      started,
+      show: { data: show('board') },
+      relay: noFeeds,
+    }).find((c) => c.id === 'runFeed');
+
+  assert.deepEqual(runFeed({ failed: 403 }, false), {
+    id: 'runFeed',
+    state: 'ok',
+    reason: 'hidden',
+  });
+  // Once it has started, or while that is not read, a 403 is a failure.
+  assert.equal(runFeed({ failed: 403 }, true)!.state, 'fail');
+  assert.equal(runFeed({ failed: 403 }, null)!.state, 'fail');
+  assert.equal(runFeed({ failed: 403 })!.state, 'fail');
+  // Any other failure before the start is still one.
+  assert.equal(runFeed({ failed: 503 }, false)!.state, 'fail');
+  assert.equal(runFeed({ data: {} }, false)!.state, 'ok');
 });

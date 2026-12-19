@@ -252,6 +252,10 @@ async fn a_picture_is_read_by_staff_and_the_contests_keys_and_no_one_else() {
     let relay = scoped_key(&app, contest, &admin, "relay").await;
     let res = with_key(&app, &asset(contest, &hash), &relay).await;
     assert_eq!(res.status, 404, "{}", res.text);
+    // Nor does a director, which proposes shots.
+    let director = scoped_key(&app, contest, &admin, "director").await;
+    let res = with_key(&app, &asset(contest, &hash), &director).await;
+    assert_eq!(res.status, 404, "{}", res.text);
     // Another contest's key, a contestant and nobody read nothing, even
     // once the contest publishes its results.
     let other = app.create_contest(&admin, "Other", true, false).await;

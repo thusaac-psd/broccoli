@@ -67,6 +67,9 @@ pub struct RelayOptions {
     pub take_over: bool,
     /// The name this relay reports under.
     pub source: String,
+    /// The file a director key of the contest is kept in: while it holds
+    /// one, the relay runs the director beside it ([`crate::director`]).
+    pub director: Option<PathBuf>,
 }
 
 /// The exit code of a relay whose key the server refused: no restart
@@ -121,6 +124,10 @@ pub struct FeedReport {
     pub ready: bool,
     pub readers: u32,
     pub bytes_received: u64,
+    /// How long it has been up without a break, in seconds by the relay's
+    /// clock, while it is: a replay plays only a stretch a feed covered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ready_secs: Option<f64>,
     /// Who publishes it, for dropping them; kept on the relay.
     #[serde(skip)]
     pub source: Option<Source>,
@@ -165,11 +172,14 @@ struct PathItem {
     #[serde(default)]
     bytes_received: u64,
     #[serde(default)]
+    ready_time: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
     source: Option<Source>,
 }
 
-/// The feeds in MediaMTX's path list `body`.
-pub fn feeds_of(body: &str) -> anyhow::Result<Vec<FeedReport>> {
+/// The feeds in MediaMTX's path list `body`, read at `now` on the relay's
+/// clock.
+pub fn feeds_of(body: &str, now: chrono::DateTime<chrono::Utc>) -> anyhow::Result<Vec<FeedReport>> {
     let list: PathList = serde_json::from_str(body).context("MediaMTX's path list")?;
     Ok(list
         .items
@@ -179,6 +189,10 @@ pub fn feeds_of(body: &str) -> anyhow::Result<Vec<FeedReport>> {
             ready: item.ready,
             readers: u32::try_from(item.readers.len()).unwrap_or(u32::MAX),
             bytes_received: item.bytes_received,
+            ready_secs: item
+                .ready_time
+                .filter(|_| item.ready)
+                .map(|at| (now - at).num_milliseconds().max(0) as f64 / 1000.0),
             source: item.source,
         })
         .collect())
@@ -203,6 +217,7 @@ pub fn with_dropped(
                 ready: false,
                 readers: 0,
                 bytes_received: 0,
+                ready_secs: None,
                 source: None,
             });
         }
@@ -282,6 +297,17 @@ pub async fn run(options: RelayOptions, stop: CancellationToken) -> anyhow::Resu
         &options.key,
         &options.source,
     );
+    // The director stops with the relay, whichever way the relay ends.
+    let director_stop = stop.child_token();
+    let _director = director_stop.clone().drop_guard();
+    if let Some(file) = options.director.clone() {
+        tokio::spawn(crate::director::run_from_file(
+            file,
+            server.clone(),
+            options.contest,
+            director_stop,
+        ));
+    }
     let mut seen = std::collections::BTreeSet::new();
     let mut recorder = Recorder::default();
     loop {
@@ -575,7 +601,12 @@ async fn read_feeds(client: &reqwest::Client) -> anyhow::Result<Vec<FeedReport>>
         .error_for_status()?
         .text()
         .await?;
-    feeds_of(&body)
+    // MediaMTX stamps when a feed came up on this machine's clock, so how
+    // long it has been up is read against the same clock; only that
+    // duration leaves the relay.
+    #[allow(clippy::disallowed_methods)]
+    let now = chrono::Utc::now();
+    feeds_of(&body, now)
 }
 
 /// What studio answers a report: how the feeds stand against the teams
@@ -677,9 +708,9 @@ fn own_addresses() -> Vec<String> {
 /// What the relay records, and the delete it is carrying out.
 #[derive(Debug, Default)]
 struct Recorder {
-    /// What MediaMTX was last told: webcams, screens, retention. None after
-    /// MediaMTX starts, so it is told again.
-    applied: Option<(bool, bool, i32)>,
+    /// What MediaMTX was last told: webcams, screens, minutes kept. None
+    /// after MediaMTX starts, so it is told again.
+    applied: Option<(bool, bool, i64)>,
     disk: Option<DiskReport>,
     /// When the disk was last measured, and the walk running, if any: a
     /// report never waits on it.
@@ -737,10 +768,10 @@ impl Recorder {
     /// What to set once the window has closed by studio's last answer while
     /// something still records: nothing records past it, even when studio
     /// cannot be reached to say so.
-    fn past_window(&self, now: Instant) -> Option<(bool, bool, i32)> {
-        let (webcams, screens, days) = self.applied?;
+    fn past_window(&self, now: Instant) -> Option<(bool, bool, i64)> {
+        let (webcams, screens, keep) = self.applied?;
         (self.stop_at.is_some_and(|at| now >= at) && (webcams || screens))
-            .then_some((false, false, days))
+            .then_some((false, false, keep))
     }
 
     /// Turns recording on or off as studio answers, and starts a delete it
@@ -759,7 +790,7 @@ impl Recorder {
             self.set(
                 client,
                 options.contest,
-                (false, false, record.delete_after_days),
+                (false, false, record.keep_minutes()),
             )
             .await;
             let dir = options.dir.clone();
@@ -769,24 +800,24 @@ impl Recorder {
             ));
         }
         let wanted = if self.deleting.is_some() {
-            (false, false, record.delete_after_days)
+            (false, false, record.keep_minutes())
         } else {
-            (record.webcams, record.screens, record.delete_after_days)
+            (record.webcams, record.screens, record.keep_minutes())
         };
         self.set(client, options.contest, wanted).await;
     }
 
-    async fn set(&mut self, client: &reqwest::Client, contest: i32, wanted: (bool, bool, i32)) {
+    async fn set(&mut self, client: &reqwest::Client, contest: i32, wanted: (bool, bool, i64)) {
         if self.applied == Some(wanted) {
             return;
         }
-        let (webcams, screens, days) = wanted;
+        let (webcams, screens, keep_minutes) = wanted;
         let mut ok = true;
         for (kind, on) in [("cam", webcams), ("screen", screens)] {
             let route = recording::patch_route(&recording::path_name(contest, kind));
             match client
                 .patch(format!("{MEDIAMTX_API}{route}"))
-                .json(&recording::patch_body(on, days))
+                .json(&recording::patch_body(on, keep_minutes))
                 .send()
                 .await
             {
@@ -806,7 +837,7 @@ impl Recorder {
             }
         }
         if ok {
-            info!(webcams, screens, days, "recording set");
+            info!(webcams, screens, keep_minutes, "recording set");
             self.applied = Some(wanted);
         }
     }
@@ -852,7 +883,8 @@ mod tests {
              "readers":[{"type":"webRTCSession","id":"a"},{"type":"webRTCSession","id":"b"}]},
             {"name":"c7/u4/screen","ready":false,"readers":[],"bytesReceived":0}
         ]}"#;
-        let feeds = feeds_of(body).unwrap();
+        let now = "2026-12-14T10:00:42.5Z".parse().unwrap();
+        let feeds = feeds_of(body, now).unwrap();
         assert_eq!(
             feeds,
             vec![
@@ -861,6 +893,7 @@ mod tests {
                     ready: true,
                     readers: 2,
                     bytes_received: 123456,
+                    ready_secs: Some(42.5),
                     source: Some(Source {
                         kind: "webRTCSession".into(),
                         id: "x".into()
@@ -871,6 +904,7 @@ mod tests {
                     ready: false,
                     readers: 0,
                     bytes_received: 0,
+                    ready_secs: None,
                     source: None,
                 },
             ]
@@ -905,6 +939,7 @@ mod tests {
             ready,
             readers: 0,
             bytes_received: 0,
+            ready_secs: None,
             source: None,
         };
         let mut seen = std::collections::BTreeSet::new();
@@ -929,9 +964,10 @@ mod tests {
 
     #[test]
     fn an_empty_relay_reports_no_feeds() {
-        let feeds = feeds_of(r#"{"itemCount":0,"pageCount":0,"items":[]}"#).unwrap();
+        let now = "2026-12-14T10:00:00Z".parse().unwrap();
+        let feeds = feeds_of(r#"{"itemCount":0,"pageCount":0,"items":[]}"#, now).unwrap();
         assert!(feeds.is_empty());
-        assert!(feeds_of("not json").is_err());
+        assert!(feeds_of("not json", now).is_err());
     }
 
     #[tokio::test]

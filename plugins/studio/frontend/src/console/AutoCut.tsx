@@ -3,36 +3,33 @@ import { Button, Switch } from '@broccoli/web-sdk/ui';
 import { Undo2 } from 'lucide-react';
 import { useId } from 'react';
 
-import type { Auto, AutoNote, Why } from '../feed/types.ts';
-import { useMomentText } from '../moments/MomentList.tsx';
-import { NOTE_SHOWN_MS, OFF_SHOWN_MS } from './auto.ts';
+import type { Auto, AutoNote, BoardFeed } from '../feed/types.ts';
+import { useReasonText } from '../suggestions/SuggestionList.tsx';
+import { type AutoState, NOTE_SHOWN_MS, OFF_SHOWN_MS } from './auto.ts';
 
-/** Auto-cut's switch, and who drives it. */
+/** Auto's switch, and what it is doing. */
 export function AutoSwitch({
   auto,
-  driving,
+  state,
   onChange,
 }: {
   auto: Auto | undefined;
-  driving: boolean;
+  state: AutoState;
   onChange: (on: boolean) => void;
 }) {
   const { t } = useTranslation();
   const id = useId();
-  const driver = auto?.driver ?? null;
-  const state =
-    driver === null
-      ? t('studio.console.auto.off')
-      : auto?.paused
-        ? t('studio.console.auto.kept')
-        : driving
-          ? t('studio.console.auto.here')
-          : t('studio.console.auto.elsewhere', { name: driver.by });
+  const label = {
+    off: t('studio.console.auto.off'),
+    on: t('studio.console.auto.on', { name: auto?.driver?.by ?? '' }),
+    pinned: t('studio.console.auto.kept'),
+    waiting: t('studio.console.auto.waiting'),
+  }[state];
   return (
     <div className="flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
       <Switch
         id={id}
-        checked={driver !== null}
+        checked={state !== 'off'}
         disabled={auto === undefined}
         onCheckedChange={onChange}
         data-testid="auto-cut"
@@ -41,40 +38,26 @@ export function AutoSwitch({
         {t('studio.console.auto.label')}
       </label>
       <span
-        className="ml-auto min-w-0 truncate text-xs text-muted-foreground"
-        title={state}
+        className={
+          'ml-auto min-w-0 truncate text-xs ' +
+          (state === 'waiting'
+            ? 'text-amber-700 dark:text-amber-300'
+            : 'text-muted-foreground')
+        }
+        title={label}
         data-testid="auto-cut-state"
+        data-state={state}
       >
-        {state}
+        {label}
       </span>
     </div>
   );
 }
 
-/** A reason in the words the moment list uses. */
-function useWhyText() {
-  const text = useMomentText();
-  return (why: Why) =>
-    text({
-      id: '',
-      kind: why.kind,
-      weight: 0,
-      team:
-        why.name !== undefined
-          ? { userId: why.team ?? 0, name: why.name }
-          : undefined,
-      problem: why.problem,
-      passes: why.passes,
-      tries: why.tries,
-      minutes: why.minutes,
-      shot: { scene: 'board', params: {} },
-    });
-}
-
-/** What auto-cut did, and why, in a line. */
-export function useNoteText() {
+/** What Auto did, and why, in a line, naming teams as `board` does. */
+export function useNoteText(board: BoardFeed | null) {
   const { t } = useTranslation();
-  const why = useWhyText();
+  const why = useReasonText(board);
   return (note: AutoNote): string => {
     switch (note.kind) {
       case 'cut':
@@ -101,26 +84,29 @@ export function useNoteText() {
 }
 
 /**
- * The line that tells the director what auto-cut just did and why, with
- * Undo and Keep this shot at hand; and, when it stopped, why it stopped.
+ * The line that tells the director what Auto just did and why, with Undo
+ * and Pin this shot at hand; and, when it stopped, why it stopped.
  */
 export function AutoBanner({
   auto,
+  board,
   nowMs,
   ownOnAir,
   onUndo,
   onKeep,
 }: {
   auto: Auto | undefined;
+  /** Names the teams in Auto's reasons. */
+  board: BoardFeed | null;
   /** The server's clock. */
   nowMs: number;
-  /** Auto-cut's own shot is on air: Undo puts back what it replaced. */
+  /** Auto's own shot is on air: Undo puts back what it replaced. */
   ownOnAir: boolean;
   onUndo: () => void;
   onKeep: (kept: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const text = useNoteText();
+  const text = useNoteText(board);
   const note = auto?.last;
   if (!auto || !note) return null;
   const age = nowMs - note.at_ms;

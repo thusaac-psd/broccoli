@@ -1,6 +1,6 @@
 //! Broadcast keys: organizers make, list and revoke them, and a key reads
 //! its own contest's spectator view, whatever the contest publishes, as a
-//! spectator and nothing more.
+//! spectator and nothing more, and sends to its contest's broadcast routes.
 
 use serde_json::json;
 use test_support::TestResponse;
@@ -218,6 +218,21 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
     let res = get_with_key(&app, &routes::contest(contest), &display, None).await;
     assert_eq!(res.status, 401, "{}", res.text);
+    // And a director key, for a program that proposes what goes on air.
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": "Director", "scope": "director" }),
+            &admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    assert_eq!(res.body["broadcast_key"]["scope"], "director");
+    let director = res.body["key"].as_str().unwrap().to_string();
+    let res = get_with_key(&app, &route, &director, None).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["broadcast"], "director");
+    assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
     let res = app
         .post_with_token(
             &keys(contest),
@@ -273,4 +288,121 @@ async fn a_key_reads_its_own_contest_as_a_spectator_and_nothing_else() {
     // with it as without it.
     let keyed = get_with_key(&app, &route, &key, None).await;
     assert_eq!(keyed.body["headers"], anonymous.body["headers"]);
+}
+
+/// POST `body` to `path` with broadcast key `key` and `bearer` beside it,
+/// each when given.
+async fn post_with_key(
+    app: &TestApp,
+    path: &str,
+    key: Option<&str>,
+    bearer: Option<&str>,
+    body: &serde_json::Value,
+) -> TestResponse {
+    let mut req = app.client.post(app.url(path)).json(body);
+    if let Some(key) = key {
+        req = req.header("X-Broadcast-Key", key);
+    }
+    if let Some(token) = bearer {
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+    TestResponse::from_response(req.send().await.expect("POST")).await
+}
+
+async fn scoped_key(app: &TestApp, admin: &str, contest: i32, scope: &str) -> (i32, String) {
+    let res = app
+        .post_with_token(
+            &keys(contest),
+            &json!({ "label": scope, "scope": scope }),
+            admin,
+        )
+        .await;
+    assert_eq!(res.status, 201, "{}", res.text);
+    let id = res.body["broadcast_key"]["id"].as_i64().expect("id") as i32;
+    (id, res.body["key"].as_str().unwrap().to_string())
+}
+
+/// A broadcast route takes what a key of a scope it names sends, with any
+/// method, and nothing else: no person, signed in or not; no key of another
+/// scope; no key in the query; no key for another contest; no revoked key.
+/// Its size and rate limits apply before the plugin runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broadcast_route_takes_only_its_scopes_keys_within_its_limits() {
+    let app = TestApp::spawn_with_plugins().await;
+    let admin = app
+        .create_user_with_role("bk_admin5", "securepass", "admin")
+        .await;
+    let contest = app.create_contest(&admin, "Finals", true, true).await;
+    let other = app.create_contest(&admin, "Other", true, true).await;
+    let (director_id, director) = scoped_key(&app, &admin, contest, "director").await;
+    let (_, other_director) = scoped_key(&app, &admin, other, "director").await;
+    let route = proxy(&format!("contests/{contest}/propose"));
+    let list = json!({ "list": [] });
+
+    let res = post_with_key(&app, &route, Some(&director), None, &list).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+    assert_eq!(res.body["contest"]["id"], contest);
+    assert_eq!(res.body["contest"]["broadcast"], "director");
+    assert!(res.body["auth_user_id"].is_null(), "{}", res.text);
+
+    // Every other scope is refused by the host, before the plugin runs.
+    for scope in ["overlay", "desk", "relay", "display"] {
+        let (_, key) = scoped_key(&app, &admin, contest, scope).await;
+        let res = post_with_key(&app, &route, Some(&key), None, &list).await;
+        assert_eq!(res.status, 403, "{scope}: {}", res.text);
+        assert_eq!(res.body["code"], "PERMISSION_DENIED", "{scope}");
+    }
+
+    // A person never reaches it: not anonymously, though the contest is
+    // public, and not as its organizer.
+    let res = post_with_key(&app, &route, None, None, &list).await;
+    assert_eq!(res.status, 401, "{}", res.text);
+    let res = post_with_key(&app, &route, None, Some(&admin), &list).await;
+    assert_eq!(res.status, 401, "{}", res.text);
+
+    // The key is read from its header only: in the query it is no key.
+    let res = post_with_key(&app, &format!("{route}?key={director}"), None, None, &list).await;
+    assert_eq!(res.status, 401, "{}", res.text);
+
+    let res = post_with_key(&app, &route, Some(&other_director), None, &list).await;
+    assert_eq!(res.status, 404, "{}", res.text);
+    let res = post_with_key(&app, &route, Some("bk_notakey"), None, &list).await;
+    assert_eq!(res.status, 401, "{}", res.text);
+    assert_eq!(res.body["code"], "BROADCAST_KEY_INVALID");
+
+    // A body past the route's cap is refused before anything else.
+    let big = json!({ "list": "x".repeat(300) });
+    let res = post_with_key(&app, &route, Some(&director), None, &big).await;
+    assert_eq!(res.status, 413, "{}", res.text);
+
+    // At most 1 a second from one key: of a burst of 8, those past the
+    // first in its second are refused, and the window passes.
+    let mut statuses = Vec::new();
+    for _ in 0..8 {
+        statuses.push(
+            post_with_key(&app, &route, Some(&director), None, &list)
+                .await
+                .status,
+        );
+    }
+    assert!(statuses.contains(&429), "{statuses:?}");
+    assert!(
+        statuses.iter().all(|s| *s == 200 || *s == 429),
+        "{statuses:?}"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    let res = post_with_key(&app, &route, Some(&director), None, &list).await;
+    assert_eq!(res.status, 200, "{}", res.text);
+
+    // Revoked, the key stops at its next request.
+    let res = app
+        .post_with_token(
+            &format!("{}/{director_id}/revoke", keys(contest)),
+            &json!({}),
+            &admin,
+        )
+        .await;
+    assert!(res.status < 300, "{}", res.text);
+    let res = post_with_key(&app, &route, Some(&director), None, &list).await;
+    assert_eq!(res.status, 401, "{}", res.text);
 }

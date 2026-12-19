@@ -72,12 +72,6 @@ export const DOCK_SOURCES = ['dock@obs-main', 'dock@obs-backup'] as const;
  */
 export const CHECK_SOURCE = 'check@obs-main';
 
-/**
- * The command that installs contest `contestId`'s relay as a service on
- * the relay machine, from the bundle's `tools/studio`. It asks for the key
- * without echoing it, so the key stays off the command line and out of the
- * shell's history.
- */
 /** The commands that set up the danmaku agent on the streaming machine:
     its secrets first, asked for on the terminal, then the service. */
 export function danmakuCommands(
@@ -91,6 +85,12 @@ export function danmakuCommands(
   };
 }
 
+/**
+ * The command that installs contest `contestId`'s relay as a service on
+ * the relay machine, from the bundle's `tools/studio`. It asks for the key
+ * without echoing it, so the key stays off the command line and out of the
+ * shell's history.
+ */
 export function relayInstallCommand(origin: string, contestId: number): string {
   return `sudo ./broccoli-feeds relay install --server ${origin} --contest ${contestId}`;
 }
@@ -115,4 +115,21 @@ export const CAPTURE_MANIFEST_PATH = '/downloads/feeds/manifest.json';
 /** The command that stops and removes contest `contestId`'s relay service. */
 export function relayUninstallCommand(contestId: number): string {
   return `sudo ./broccoli-feeds relay uninstall --contest ${contestId}`;
+}
+
+/**
+ * The command that installs contest `contestId`'s director, which suggests
+ * what goes on air: on the relay machine the relay runs it, anywhere else
+ * it runs as its own service. It asks for the key without echoing it.
+ */
+export function directorInstallCommand(
+  origin: string,
+  contestId: number,
+): string {
+  return `sudo ./broccoli-feeds director install --server ${origin} --contest ${contestId}`;
+}
+
+/** The command that stops contest `contestId`'s director and removes its key. */
+export function directorUninstallCommand(contestId: number): string {
+  return `sudo ./broccoli-feeds director uninstall --contest ${contestId}`;
 }

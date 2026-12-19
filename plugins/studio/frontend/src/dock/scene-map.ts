@@ -25,6 +25,7 @@ export const SCENE_ROLE: Record<Scene, Role> = {
   hold: 'graphics',
   ceremony: 'graphics',
   slate: 'graphics',
+  replay: 'graphics',
 };
 
 /** The names the downloaded collection gives the scenes of each role,

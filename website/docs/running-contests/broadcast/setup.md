@@ -66,16 +66,17 @@ to 2,000. Clear both fields to remove a problem's notes.
 **Preflight** checks what must hold before you go live and says how to fix
 whatever does not.
 
-| Check                          | What it wants                                                    |
-| ------------------------------ | ---------------------------------------------------------------- |
-| A broadcast key for OBS        | At least one live key made for OBS.                              |
-| Overlays connected             | At least one overlay open in OBS.                                |
-| Overlays live and on Program   | Every overlay reporting, up to date and showing what is on air.  |
-| Overlays on this release       | No overlay left on an older release. Refresh its browser source. |
-| Board feed for broadcast       | The contest's format serves a board the overlays can read.       |
-| Teams on the board             | The board is public and lists teams.                             |
-| Run feed for broadcast         | The contest's format serves the runs behind first solves.        |
-| Something on air               | Program is not blank.                                            |
+| Check                           | What it wants                                                                                                                                       |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A broadcast key for OBS         | At least one live key made for OBS.                                                                                                                 |
+| Overlays connected              | At least one overlay open in OBS.                                                                                                                   |
+| Overlays live and on Program    | Every overlay reporting, up to date and showing what is on air.                                                                                     |
+| Overlays on this release        | No overlay left on an older release. Refresh its browser source.                                                                                    |
+| Board feed for broadcast        | The contest's format serves a board the overlays can read.                                                                                          |
+| Teams on the board              | The board is public and lists teams.                                                                                                                |
+| Run feed for broadcast          | The contest's format serves the runs behind first solves. Before the start the feed is hidden, and the line says so as fine.                        |
+| Director (Auto and suggestions) | The director is posting. It posts from before the start, so this checks its key and machine in the pre-show; only Auto and the suggestions need it. |
+| Something on air                | Program is not blank.                                                                                                                               |
 
 The broadcast shows no standings while contestants see only their own row.
 For an ICPC contest, turn on **Public Live Scoreboard** in the contest's
@@ -91,3 +92,17 @@ shows when each key was last used.
 The director console makes a key of its own the first time a browser opens it
 and lists it as **Console**. Revoke it to sign that browser's console out of
 the broadcast. The console makes a new one the next time it opens.
+
+A Suggestions key belongs to a program that proposes shots. Beyond what an
+overlay key reads, it can do one thing: propose shots for its own contest. It
+cannot take a shot, hold the show, change a setting or reach another contest.
+Its proposals go to the contest's staff and never reach air on their own. If
+Auto is set to follow them, a leaked Suggestions key can steer what goes on
+air: turn Auto off, or revoke the key, and it stops at once.
+
+With a relay, the relay runs the suggestions: **New relay key** makes their key
+too, and the relay's install asks for both. With no relay, as in an online
+round, choose **Key for suggestions** instead and run the command its dialog
+shows, with `sudo` from the release bundle's `tools/studio` folder, on any
+machine that reaches the server. They then run as a service that starts at
+boot. Either way they show in the contest's sources as `director`.

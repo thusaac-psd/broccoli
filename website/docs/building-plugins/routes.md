@@ -31,17 +31,21 @@ contest_type = "ioi"
 | Key | Meaning |
 | --- | --- |
 | `method`, `path`, `handler` | The HTTP method, the path pattern and the exported function that answers it. |
-| `access` | Who may call the route: `public`, `user` (the default), `participant` or `spectator`. |
+| `access` | Who may call the route: `public`, `user` (the default), `participant`, `spectator` or `broadcast`. |
 | `permission` | A permission the caller must hold, such as `contest:manage`. |
 | `contest` | The path parameter that names the contest the route acts on, written as it appears in `path`. |
 | `problem` | The path parameter that names a problem: one of the route's contest when it declares `contest`, else a standalone problem. |
 | `contest_type` | The only contest type the route serves. Needs `contest`. |
+| `scopes` | The broadcast key scopes a `broadcast` route takes, such as `["director"]`. |
+| `limits` | A `broadcast` route's `max_body_bytes` (at most 1 MiB) and `per_second`, the most requests one key sends it in a second (at most 100). |
 
 A manifest that combines these keys in a way the server cannot enforce does not
 load, and `broccoli-dev plugin build` reports it: a `public` route that names a
 contest, a problem or a permission, `participant` without `contest`, a
 `spectator` route that is not a `GET`, names no contest, or names a problem or
-a permission,
+a permission, a `broadcast` route that names no contest, names a problem or
+a permission, or lacks `scopes` or `limits`, `scopes` or `limits` on any other
+route,
 `contest_type` without `contest`, a parameter missing from `path`, or an unknown
 key. A manifest that declares the same `method` and `path` twice does not load
 either, so a route's access is never replaced by a later declaration.
@@ -54,6 +58,7 @@ either, so a route's access is never replaced by a later declaration.
 | `user` | A signed-in user. |
 | `participant` | A signed-in user registered in the route's contest, or one holding `contest:manage`. |
 | `spectator` | Whoever may read the route's contest, as for `user`, and, while an organizer has made the contest's results public, anyone else too, signed in or not. A broadcast key for the contest reads it either way. Only a `GET` route that names a contest and no problem or permission. |
+| `broadcast` | A broadcast key for the route's contest, of a scope the route names in `scopes`, and nobody else, signed in or not. Any method. A route that names a contest and no problem or permission, and declares its `limits`. |
 
 A request with an invalid, expired or stale access token is answered `401` on
 every route, `public` ones included, so the web client refreshes the token. A
@@ -81,7 +86,7 @@ that is hidden during the contest or frozen near its end stays hidden or frozen
 for spectators too. Only declare `spectator` on a route whose answer you would
 show anyone who reads the contest; never on one that reads its problems.
 
-A broadcast key is a read-only key an organizer makes for one contest's
+A broadcast key is a key an organizer makes for one contest's
 broadcast: overlays send it in the `X-Broadcast-Key` header and read the
 contest's spectator routes whether or not its results are public, and no other
 route. Your handler sees such a caller as a spectator with no `auth`, and
@@ -105,6 +110,38 @@ handler = "api_standings"
 access = "spectator"
 contest = "{contest_id}"
 contest_type = "icpc"
+```
+
+### Programs that send
+
+A key reads, except on a `broadcast` route. That is how a program holding a
+key sends to your plugin, such as a director that proposes the next shot.
+The server checks the route's rules before your handler runs:
+
+- Only a key for the route's contest, of a scope in `scopes`, reaches it, with
+  any method. A request without a key gets `401`, even beside an organizer's
+  token. A key of another scope gets `403`, and a key for another contest
+  gets `404`. The key is read from its header only, never from the query.
+- A body larger than `limits.max_body_bytes` gets `413`. More than
+  `limits.per_second` requests from one key in a second get `429`, counted
+  across every server.
+- A revoked key stops working at its next request.
+
+Your handler sees the caller as it would on a spectator route, with no `auth`
+and with `contest.broadcast` set. Still check the body: the key's holder is a
+program, and whoever holds a leaked key can send anything your route accepts
+for that one contest. Keep what a broadcast route can change to what its
+scopes are for.
+
+```toml
+[[server.routes]]
+method = "POST"
+path = "/api/plugins/studio/contests/{contest_id}/suggestions"
+handler = "api_post_suggestions"
+access = "broadcast"
+contest = "{contest_id}"
+scopes = ["director"]
+limits = { max_body_bytes = 8192, per_second = 10 }
 ```
 
 ## What the server checks
@@ -440,6 +477,94 @@ helpers, so every plugin reads them by the same rules:
   host reads it again with the rest. Decide what such an action is offered
   for from what your route says, never from the submission's status: the
   viewer may be reading it withheld.
+
+## Ask whether a contest's results are held
+
+A route that shows something only while a contest's results are public (a
+broadcast's live cut, a feed of first solves) declares `results_held`, and its
+request's contest then says whether they are held now:
+
+```toml
+[[server.routes]]
+method = "GET"
+path = "/contests/{contest_id}/feed"
+contest = "{contest_id}"
+results_held = true
+handler = "feed"
+```
+
+```rust
+let held = req.contest.as_ref().and_then(|c| c.results_held);
+if !held.is_some_and(|h| h.is_open()) {
+    // Held, or unknown: show nothing that a held result would give away.
+}
+```
+
+The value is `held`, `open` or `unknown`. Treat `unknown` as `held`: it means
+the contest's type declares no rule, or its answer failed or came too late. The
+host asks only for a route that declares `results_held`, so a route that does
+not need it pays nothing. A `results_held` route names a contest and is not
+`shared`, since its answer holds only for the instant it was read.
+
+The same request's `contest.results_hold` is the rule the value came from (see
+below), absent when the value is `unknown`. Read it to say when results will be
+held, not only whether they are now: a contest whose rule is `until_end` reads
+`open` before it starts, yet holds its results for the whole of it.
+
+### Declare the rule of a contest type
+
+A contest type says how it holds results back by answering the `results_hold`
+query with a rule, never a yes or no. The host works out the value on each
+request from the rule, the contest's length as it stands and the contest
+clock, so a hold starts on the next request after its instant, whatever the
+host keeps cached:
+
+```toml
+[[server.queries]]
+topic = "results_hold"
+function = "results_hold"
+```
+
+```rust
+use broccoli_server_sdk::types::{ResultsHold, ResultsHoldQuery, hold_minutes};
+
+#[plugin_fn]
+pub fn results_hold(input: String) -> FnResult<String> {
+    let ResultsHoldQuery { contest_id } = serde_json::from_str(&input)?;
+    let host = Host::new();
+    let duration_ms = contest::clock(&host, contest_id)?.clock.duration_ms();
+    let rule = ResultsHold::LastMinutes {
+        minutes: hold_minutes(saved_minutes(&host, contest_id)?, duration_ms),
+        revealed: revealed(&host, contest_id)?,
+        opened_ms: None,
+    };
+    Ok(serde_json::to_string(&rule)?)
+}
+```
+
+The rules are:
+
+| Rule | Before the start | While it runs | After the end |
+| --- | --- | --- | --- |
+| `never` | open | open | open |
+| `always` | held | held | held |
+| `until_end` | open | held | open |
+| `last_minutes` | open | held from `minutes` before the end | held until `revealed` |
+
+A `last_minutes` hold that has already started stays started: give the contest
+time it started at as `opened_ms`, and an end moved later while it holds makes
+the hold longer instead of showing what it held. `hold_minutes` and
+`hold_from_ms` give the same minutes and start as the host, so a board that
+freezes on the rule agrees with it to the millisecond.
+
+The query answers within 200 milliseconds, or the route reads `unknown`. The
+host keeps a contest's rule for up to 10 seconds, and a failed answer for 2.
+Whenever anything your rule reads in your own storage changes (a reveal, say),
+call `host.live.hold_changed(contest_id)`, which needs the `live` permission:
+every server drops the rule it keeps and asks again. The host reads the
+contest's times and pauses on every request, and drops the rule itself when the
+contest is edited or a plugin setting of the contest (or a plugin-wide one) is
+saved, so none of those needs a call.
 
 ## Place a submission on the contest's clock
 

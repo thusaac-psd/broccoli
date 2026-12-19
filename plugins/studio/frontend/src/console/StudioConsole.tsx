@@ -1,4 +1,8 @@
-import { useErrorMessage, useServerNow } from '@broccoli/web-sdk/api';
+import {
+  serverNow,
+  useErrorMessage,
+  useServerNow,
+} from '@broccoli/web-sdk/api';
 import { useAuth } from '@broccoli/web-sdk/auth';
 import { useQueryState } from '@broccoli/web-sdk/hooks';
 import { useTranslation } from '@broccoli/web-sdk/i18n';
@@ -52,12 +56,17 @@ import {
   screensOnAir,
   useScreenFeed,
 } from '../feed/use-screen-feed.ts';
-import { MomentList, useMomentText } from '../moments/MomentList.tsx';
-import { useMoments } from '../moments/use-moments.ts';
+import { readyInMs } from '../replay/clip.ts';
 import { resolveShot, type Scene, type SceneShot } from '../shot.ts';
 import { shotName } from '../ShotFrame.tsx';
 import type { SlateSummary } from '../slate/model.ts';
 import { toggleTeam } from '../split.ts';
+import {
+  SuggestionList,
+  useReasonText,
+} from '../suggestions/SuggestionList.tsx';
+import { type Suggestion, suggestionTeam } from '../suggestions/suggestions.ts';
+import { useSuggestions } from '../suggestions/use-suggestions.ts';
 import {
   type Move,
   type Presets,
@@ -65,6 +74,7 @@ import {
   useMoveQueue,
   useStudioApi,
 } from './api.ts';
+import { autoState } from './auto.ts';
 import { AutoBanner, AutoSwitch } from './AutoCut.tsx';
 import {
   Composer,
@@ -84,13 +94,13 @@ import {
   tally,
 } from './model.ts';
 import { Pane } from './Pane.tsx';
+import { ReplayButton, replayShot } from './ReplayButton.tsx';
 import { RunsFeed } from './RunsFeed.tsx';
 import { ShowLog } from './ShowLog.tsx';
 import { Sources } from './Sources.tsx';
 import { Standings } from './Standings.tsx';
 import { StatusStrip } from './StatusStrip.tsx';
 import { TeamBrief } from './TeamBrief.tsx';
-import { useAutoCut, useShowable } from './use-auto-cut.ts';
 
 /** How often the console asks how the sources stand. */
 const SOURCES_POLL_MS = 2_000;
@@ -113,6 +123,12 @@ const MONITOR = 'flex-1 sm:max-w-[calc(36svh*16/9)]';
  * director's own account may see (a frozen board's hidden results) reaches
  * a pane, a team search or a template.
  */
+/** No suggestions, kept one identity across renders. */
+const NO_SUGGESTIONS: readonly Suggestion[] = [];
+/** The scenes that play a team's feed: its webcam alone while screens may
+    not go on air. */
+const CAM_ONLY_SCENES: ReadonlySet<string> = new Set(['team', 'split']);
+
 export function StudioConsole() {
   const { t } = useTranslation();
   const { pathname } = useLocation();
@@ -214,7 +230,8 @@ function Desk({
   const scenesRef = useRef(scenes);
   scenesRef.current = scenes;
   const now = useServerNow(250);
-  // When the console opened, for reads never answered.
+  // When the console opened, for reads never answered: it renders four
+  // times a second with the clock, so the age below stays current.
   const [openedAt] = useState(() => performance.now());
   const studio = useStudioApi(contestId);
   const broadcast = useBroadcastApi(contestId);
@@ -404,15 +421,24 @@ function Desk({
         undo();
       } else if (event.key === 'h' || event.key === 'H') {
         hold();
-      } else if (event.key === 'm' || event.key === 'M') {
-        const top = topMoment.current;
-        if (top) setDraft(top);
+      } else if (event.key === 'r' || event.key === 'R') {
+        // R readies the replay the server offers, while it offers one.
+        const offer = latest.current?.replay_offer;
+        if (offer && serverNow() <= offer.until_ms) setDraft(replayShot(offer));
       } else if (event.key === '/') {
         event.preventDefault();
         searchRef.current?.focus();
-      } else if (/^[1-9]$/.test(event.key)) {
-        const scene = scenesRef.current[Number(event.key) - 1];
-        if (scene) setDraft({ scene, params: {} });
+      } else if (/^Digit[1-9]$/.test(event.code)) {
+        const n = Number(event.code.slice('Digit'.length));
+        // 1 to 5 ready the suggestion of that number; with Shift, 1 to 9
+        // ready the scene of that number.
+        if (event.shiftKey) {
+          const scene = scenesRef.current[n - 1];
+          if (scene) setDraft({ scene, params: {} });
+        } else {
+          const suggestion = suggestionsRef.current[n - 1];
+          if (suggestion) setDraft(suggestion.shot);
+        }
       }
     };
     // A button presses on Space's keyup: that one is the console's too.
@@ -429,10 +455,10 @@ function Desk({
     };
   }, [hold, setDraft, take, undo]);
 
-  // Auto-cut's switch, for Esc, read when the key lands.
+  // Auto's switch, for Esc, read when the key lands.
   const autoSwitch = useRef<(on: boolean) => void>(() => undefined);
-  // The top suggestion for the M key, read when the key lands.
-  const topMoment = useRef<Shot | null>(null);
+  // The suggestions for the keys 1 to 5, read when a key lands.
+  const suggestionsRef = useRef<readonly Suggestion[]>([]);
 
   // What is on air, as the overlays draw it.
   const lastProgram = useRef<SceneShot>({ scene: 'blank' });
@@ -463,49 +489,24 @@ function Desk({
     ? contestClock(contest, now, feed.board.data?.holds_from_seconds)
     : null;
 
-  // Suggestions read the feed live, never the held frame: what is worth
-  // the next cut is what is happening now.
-  const suggested = useMoments(
-    feed.board.data,
-    feed.runs.data,
-    clock && clock.state !== 'before' ? clock.elapsedMs / 1000 : null,
+  // The director's suggestions: the engine reads the public feeds live,
+  // never the held frame, so what is worth the next cut is what is
+  // happening now.
+  const suggestionsState = useSuggestions(contestId);
+  const suggested = useMemo(
+    () =>
+      suggestionsState?.state === 'live'
+        ? suggestionsState.list
+        : NO_SUGGESTIONS,
+    [suggestionsState],
   );
-  topMoment.current = suggested[0]?.shot ?? null;
-  // The console renders with its clock, so the board's age stays current.
-  const boardStale =
-    notUpdatingFor(
-      [feed.show, feed.board],
-      feed.live === 'live',
-      performance.now(),
-      openedAt,
-    ) !== null;
+  suggestionsRef.current = suggested;
 
   const screens = screensOnAir(feed, now, performance.now(), 'stream');
 
-  // Auto-cut: this console drives it once it turns it on.
-  const showable = useShowable(
-    contestId,
-    feed.feeds.data?.relay_url ?? null,
-    screens,
-  );
-  const autoCut = useAutoCut({
-    show,
-    moments: suggested,
-    nowMs: now,
-    screens,
-    showable,
-    queue,
-    beat: studio.autoBeat,
-    reread,
-  });
   const setAuto = useCallback(
-    (on: boolean) =>
-      void send(
-        on
-          ? { kind: 'auto-on', console: autoCut.consoleId }
-          : { kind: 'auto-off' },
-      ),
-    [autoCut.consoleId, send],
+    (on: boolean) => void send(on ? { kind: 'auto-on' } : { kind: 'auto-off' }),
+    [send],
   );
   autoSwitch.current = setAuto;
 
@@ -664,7 +665,7 @@ function Desk({
   const onAirTeam = teamOf(show?.program ?? null);
   const hasFeeds = Boolean(feed.feeds.data?.relay_url);
   const [lower, setLower] = useLower(contestId);
-  const [tab, setTab] = useState('moments');
+  const [tab, setTab] = useState('suggestions');
   const wallShown = hasFeeds && lower !== 'standings';
   const standingsShown = !hasFeeds || lower !== 'wall';
   const beside = wallShown && standingsShown;
@@ -672,20 +673,23 @@ function Desk({
   const [query, setQuery] = useState('');
   const suggestedTeams = useMemo(
     () =>
-      suggested.flatMap((moment) => (moment.team ? [moment.team.userId] : [])),
+      suggested.flatMap((suggestion) => {
+        const team = suggestionTeam(suggestion);
+        return team === null ? [] : [team];
+      }),
     [suggested],
   );
-  const momentText = useMomentText();
+  const reasonText = useReasonText(feed.board.data);
   const reasons = useMemo(() => {
     const byTeam = new Map<number, string>();
-    for (const moment of suggested) {
-      const team = moment.team?.userId;
-      if (team !== undefined && !byTeam.has(team)) {
-        byTeam.set(team, momentText(moment));
+    for (const suggestion of suggested) {
+      const team = suggestionTeam(suggestion);
+      if (team !== null && !byTeam.has(team)) {
+        byTeam.set(team, reasonText(suggestion.reason));
       }
     }
     return byTeam;
-  }, [momentText, suggested]);
+  }, [reasonText, suggested]);
   const lowerSwitch = hasFeeds ? (
     <Choice
       label={t('studio.console.wall.switch')}
@@ -714,6 +718,12 @@ function Desk({
         pollMs={POLL_MS.show}
         counts={counts}
         held={held}
+        notUpdatingMs={notUpdatingFor(
+          [feed.show, feed.board, feed.runs],
+          feed.live === 'live',
+          performance.now(),
+          openedAt,
+        )}
         screensWhileHeld={feed.feeds.data?.screens_while_held ?? false}
         actions={
           <>
@@ -747,6 +757,7 @@ function Desk({
       <div className="flex flex-col gap-3 p-3 lg:min-h-0 lg:flex-1">
         <AutoBanner
           auto={show?.auto}
+          board={feed.board.data}
           nowMs={now}
           ownOnAir={Boolean(
             show?.auto?.own && sameShot(show.auto.own, show.program),
@@ -760,6 +771,7 @@ function Desk({
               className={MONITOR}
               label={t('studio.console.preview')}
               tone="preview"
+              aired={show?.aired ?? null}
               shot={previewShown}
               contest={contest}
               board={feed.board.data}
@@ -807,6 +819,7 @@ function Desk({
               label={t('studio.console.program')}
               tone="program"
               chatSince={show?.on_air_at_ms ?? null}
+              aired={show?.aired ?? null}
               shot={program}
               contest={contest}
               board={onAir.board}
@@ -823,6 +836,20 @@ function Desk({
               pinnedRun={show?.pinned_run ?? null}
               flags={
                 <>
+                  {program.scene === 'replay' &&
+                  program.verdictAt !== undefined &&
+                  readyInMs(program.verdictAt, now) > 0 ? (
+                    <span
+                      className="text-xs text-muted-foreground tabular-nums"
+                      data-testid="replay-waiting"
+                    >
+                      {t('studio.console.replay.monitorWait', {
+                        seconds: Math.ceil(
+                          readyInMs(program.verdictAt, now) / 1000,
+                        ),
+                      })}
+                    </span>
+                  ) : null}
                   {laterSave ? (
                     <>
                       <span
@@ -909,9 +936,19 @@ function Desk({
                 </kbd>
               </Button>
             </div>
+            {hasFeeds ? (
+              <ReplayButton
+                offer={show?.replay_offer}
+                unoffered={show?.replay_unoffered}
+                board={feed.board.data}
+                now={now}
+                onAir={program.scene === 'replay'}
+                onReady={setDraft}
+              />
+            ) : null}
             <AutoSwitch
               auto={show?.auto}
-              driving={autoCut.driving}
+              state={autoState(show, suggestionsState)}
               onChange={setAuto}
             />
             {inPreview !== null ? (
@@ -944,8 +981,8 @@ function Desk({
               className="flex min-h-48 flex-col max-lg:order-2 max-lg:h-[24rem] lg:flex-1"
             >
               <TabsList className="self-start">
-                <TabsTrigger value="moments">
-                  {t('studio.moments.title')}
+                <TabsTrigger value="suggestions">
+                  {t('studio.suggestions.title')}
                 </TabsTrigger>
                 <TabsTrigger value="runs">
                   {t('studio.console.runs.title')}
@@ -967,17 +1004,28 @@ function Desk({
                   </TabsTrigger>
                 ) : null}
               </TabsList>
-              <TabsContent value="moments" className="min-h-0 overflow-y-auto">
-                <MomentList
-                  moments={suggested}
-                  label={t('studio.moments.title')}
-                  pickLabel={(what) => t('studio.moments.toPreview', { what })}
-                  onPick={(moment) => setDraft(moment.shot)}
-                  stale={boardStale}
-                  topKey={t('studio.console.keys.moment')}
-                  shotName={(moment) =>
-                    t(`studio.console.scenes.${moment.shot.scene}`)
-                  }
+              <TabsContent
+                value="suggestions"
+                className="min-h-0 overflow-y-auto"
+              >
+                <SuggestionList
+                  state={suggestionsState}
+                  board={feed.board.data}
+                  setupHref={`/contests/${contestId}/studio/setup`}
+                  onPick={(suggestion) => setDraft(suggestion.shot)}
+                  shotName={(suggestion) => {
+                    const shot = t(
+                      `studio.console.scenes.${suggestion.shot.scene}`,
+                    );
+                    // A team's feed plays its webcam alone while screens
+                    // may not go on air: said here, so a pick never
+                    // surprises.
+                    return hasFeeds &&
+                      !screens &&
+                      CAM_ONLY_SCENES.has(suggestion.shot.scene)
+                      ? t('studio.suggestions.webcamOnly', { shot })
+                      : shot;
+                  }}
                 />
               </TabsContent>
               <TabsContent value="runs" className="flex min-h-0 flex-col">
@@ -1016,7 +1064,11 @@ function Desk({
                 </QueryView>
               </TabsContent>
               <TabsContent value="log" className="min-h-0 overflow-y-auto">
-                <ShowLog contestId={contestId} version={show?.version ?? 0} />
+                <ShowLog
+                  contestId={contestId}
+                  version={show?.version ?? 0}
+                  board={feed.board.data}
+                />
               </TabsContent>
               {danmaku ? (
                 <TabsContent value="danmaku" className="flex min-h-0 flex-col">

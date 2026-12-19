@@ -18,9 +18,9 @@ import type {
   SeatsApplied,
   Shot,
   Show,
-  Why,
 } from '../feed/types.ts';
 import type { SlateSummary } from '../slate/model.ts';
+import type { Served } from '../suggestions/suggestions.ts';
 import type { LogExport } from './log-csv.ts';
 import type { Source } from './model.ts';
 
@@ -34,17 +34,9 @@ export type Move =
   | { kind: 'hold'; held: boolean }
   | { kind: 'pin'; run: number | null }
   | { kind: 'update-slate'; slate: number }
-  | { kind: 'auto-on'; console: string }
+  | { kind: 'auto-on' }
   | { kind: 'auto-off' }
   | { kind: 'auto-pause'; paused: boolean }
-  | {
-      kind: 'auto-cut';
-      console: string;
-      shot: Shot;
-      why: Why;
-      screens: boolean;
-    }
-  | { kind: 'auto-return'; console: string }
   | { kind: 'chat-preview'; msgId: string }
   | { kind: 'chat-off' };
 
@@ -63,24 +55,11 @@ function movePath(version: number, mv: Move): [string, object] {
     case 'undo':
       return [mv.kind, { version }];
     case 'auto-on':
-      return ['auto/on', { version, console: mv.console }];
+      return ['auto/on', { version }];
     case 'auto-off':
       return ['auto/off', { version }];
     case 'auto-pause':
       return ['auto/pause', { version, paused: mv.paused }];
-    case 'auto-cut':
-      return [
-        'auto/cut',
-        {
-          version,
-          console: mv.console,
-          shot: mv.shot,
-          why: mv.why,
-          screens: mv.screens,
-        },
-      ];
-    case 'auto-return':
-      return ['auto/return', { version, console: mv.console }];
     case 'chat-preview':
       return ['danmaku/preview', { version, msg_id: mv.msgId }];
     case 'chat-off':
@@ -123,14 +102,13 @@ export function useStudioApi(contestId: number) {
     return {
       move,
       show: () => api.get<Show>(`${base}/show`),
-      /** The driving console is still there; answers whether it drives. */
-      autoBeat: (console: string) =>
-        send<{ driving: boolean }>('POST', `${base}/auto/beat`, { console }),
       log: (limit = 50) =>
         api.get<{ entries: LogEntry[] }>(`${base}/log?limit=${limit}`),
       /** The whole log, oldest first, for its CSV file. */
       logExport: () => api.get<LogExport>(`${base}/log/export`),
       crib: () => api.get<Crib>(`${base}/crib`),
+      /** The director's suggestions, as studio serves them to staff. */
+      suggestions: () => api.get<Served>(`${base}/suggestions`),
       presets: () => api.get<Presets>(`${base}/presets`),
       /** The contest's slates, as the console lists them. */
       slates: () =>
@@ -247,7 +225,7 @@ export interface LogEntry {
   held: boolean;
   at_ms: number;
   by: string;
-  /** Auto-cut's reason for its move, or why it stopped. */
+  /** Auto's reason for its move, or why it stopped. */
   note?: AutoNote | null;
 }
 
@@ -256,7 +234,12 @@ export interface LogEntry {
  * the broadcast, who alone read the desk's notes, the media relay, or a
  * screen in public view (a venue screen).
  */
-export type BroadcastScope = 'overlay' | 'desk' | 'relay' | 'display';
+export type BroadcastScope =
+  | 'overlay'
+  | 'desk'
+  | 'relay'
+  | 'display'
+  | 'director';
 
 /** A broadcast key as the host lists it; the key itself is never listed. */
 export interface BroadcastKey {
@@ -308,6 +291,18 @@ export function useBroadcastApi(contestId: number) {
         );
         if (error) throw error;
         return data.key;
+      },
+      /** A key of `scope`, with its id to revoke it by. */
+      makeKeyWithId: async (
+        label: string,
+        scope: BroadcastScope,
+      ): Promise<{ key: string; id: number }> => {
+        const { data, error } = await client.POST(
+          '/contests/{id}/broadcast-keys',
+          { params: { path: { id: contestId } }, body: { label, scope } },
+        );
+        if (error) throw error;
+        return { key: data.key, id: data.broadcast_key.id };
       },
       /** A display key for one venue screen: the key, and its id to
           revoke it by when the screen is forgotten. */

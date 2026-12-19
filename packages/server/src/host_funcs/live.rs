@@ -1,12 +1,16 @@
 //! `host.live.publish`: a plugin tells a contest's pages that one of its own
-//! topics changed (see [`crate::services::live_events`]).
+//! topics changed (see [`crate::services::live_events`]); and
+//! `host.live.hold_changed`: a contest type tells every server that its
+//! results hold rule for a contest changed (see
+//! [`crate::services::results_hold`]).
 
 use std::sync::Arc;
 
-use broccoli_server_sdk::types::host_io::LivePublishInput;
+use broccoli_server_sdk::types::host_io::{HoldChangedInput, LivePublishInput};
 use extism::host_fn;
 
 use crate::services::live_events::{LiveEvent, LiveEvents};
+use crate::services::results_hold::HoldRules;
 
 /// The longest topic name a plugin may publish.
 pub const MAX_NAME_LEN: usize = 40;
@@ -44,6 +48,15 @@ host_fn!(pub live_publish(user_data: Arc<(String, LiveEvents)>; input: String) -
     let parsed: LivePublishInput = serde_json::from_str(&input)
         .map_err(|e| extism::Error::new(e).context("Invalid live_publish input"))?;
     live.publish(event_of(plugin_id, parsed).map_err(extism::Error::msg)?);
+    Ok(())
+});
+
+host_fn!(pub live_hold_changed(user_data: Arc<(String, LiveEvents, HoldRules)>; input: String) -> () {
+    let call = super::HostCall::enter(&user_data, "live_hold_changed")?;
+    let (_, live, rules) = &*call;
+    let parsed: HoldChangedInput = serde_json::from_str(&input)
+        .map_err(|e| extism::Error::new(e).context("Invalid live_hold_changed input"))?;
+    crate::services::results_hold::changed(rules, live, parsed.contest_id);
     Ok(())
 });
 

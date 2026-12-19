@@ -2438,3 +2438,252 @@ test.describe('program overlay', () => {
     await expect(frame.locator('.stage')).toHaveCount(0);
   });
 });
+
+test.describe('program overlay replay', () => {
+  test.afterEach(({ page }) => page.unrouteAll({ behavior: 'ignoreErrors' }));
+  test.skip(
+    ({ viewport }) => (viewport?.width ?? 0) < 1000,
+    'a 1920×1080 frame',
+  );
+
+  const PLAYBACK = 'http://relay.test:9996';
+  const REPLAY_TOKEN = 'rt_e2e_token';
+  const TOKEN = SHOW.replace(/\/show$/, '/replay/token');
+  const END = SHOW.replace(/\/show$/, '/replay/end');
+  const team = board(false).rows[3]!;
+  const path = `c1/u${team.user_id}/cam`;
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  /** A replay of `team` on air since `atMs`, its verdict at `verdictAtMs`. */
+  const replayShow = (verdictAtMs: number, atMs = NOW - 1_000) => ({
+    ...show('replay', { team: team.user_id, verdict_at_ms: verdictAtMs }, 7),
+    aired: {
+      team: team.user_id,
+      verdict_at_ms: verdictAtMs,
+      why: { key: 'first-solve', team: team.user_id, problem: 'C' },
+      at_ms: atMs - 1_000,
+    },
+    replay: { at_ms: atMs, back: { scene: 'board', params: {} } },
+  });
+
+  /** A second of the canvas the fake relay paints, as WebM: a real clip
+      the overlay plays to its end. */
+  const recordClip = (page: Page) =>
+    page.evaluate(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 180;
+      const paint = canvas.getContext('2d')!;
+      const stream = canvas.captureStream(25);
+      const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+      const parts: Blob[] = [];
+      recorder.ondataavailable = (event) => parts.push(event.data);
+      const stopped = new Promise((done) => (recorder.onstop = done));
+      let hue = 0;
+      const timer = setInterval(() => {
+        hue = (hue + 9) % 360;
+        paint.fillStyle = `hsl(${hue} 70% 50%)`;
+        paint.fillRect(0, 0, 320, 180);
+      }, 40);
+      recorder.start();
+      await new Promise((done) => setTimeout(done, 1_000));
+      recorder.stop();
+      await stopped;
+      clearInterval(timer);
+      const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
+      return Array.from(bytes);
+    });
+
+  /**
+   * The relay's playback server: lists `recorded` and serves `clip` for a
+   * request that shows the replay token as a bearer token, and records
+   * every request.
+   */
+  async function servePlayback(
+    page: Page,
+    recorded: { start: string; duration: number }[],
+    clip: number[] | null,
+  ) {
+    const asked: { url: URL; bearer: string | null }[] = [];
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Headers': 'Authorization',
+    };
+    await page.route(`${PLAYBACK}/**`, (route, request) => {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({ status: 204, headers: cors });
+      }
+      const url = new URL(request.url());
+      const bearer = request.headers()['authorization'] ?? null;
+      asked.push({ url, bearer });
+      if (bearer !== `Bearer ${REPLAY_TOKEN}`) {
+        return route.fulfill({ status: 401, headers: cors });
+      }
+      if (url.pathname === '/list') {
+        return route.fulfill({ headers: cors, json: recorded });
+      }
+      if (url.pathname === '/get' && clip) {
+        return route.fulfill({
+          headers: { ...cors, 'Content-Type': 'video/mp4' },
+          body: Buffer.from(clip),
+        });
+      }
+      return route.fulfill({ status: 404, headers: cors });
+    });
+    return asked;
+  }
+
+  const routes = (verdictAtMs: number): MockRoute[] => [
+    ['GET', at(SHOW), () => replayShow(verdictAtMs)],
+    ['GET', at(FEEDS), () => ({ relay_url: RELAY, tokens_enforced: true })],
+    [
+      'GET',
+      at(TOKEN),
+      () => ({
+        token: REPLAY_TOKEN,
+        expires_in_secs: 60,
+        base: PLAYBACK,
+        path,
+      }),
+    ],
+    ['POST', at(END), () => ({ ended: true })],
+  ];
+
+  test('plays the team’s webcam around the verdict under a REPLAY mark, then reports the end', async ({
+    page,
+  }) => {
+    const clip = await (async () => {
+      await page.goto('about:blank');
+      return recordClip(page);
+    })();
+    const verdict = NOW - 10_000;
+    const asked = await servePlayback(
+      page,
+      [{ start: iso(NOW - 60_000), duration: 60 }],
+      clip,
+    );
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    const { leaked, unanswered } = await open(page, routes(verdict));
+    const screen = page.locator('.bc-screen');
+    await expect(screen).toHaveAttribute('data-scene', 'replay');
+    await expect(screen.getByTestId('replay-mark')).toHaveText('REPLAY');
+    await expect(screen.locator('.focusbar .name')).toHaveText(
+      team.display_name,
+    );
+    const request = await ended;
+    expect(request.postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: false,
+    });
+    // The clip: from about 3 s before the verdict, 10 s long, of the team's
+    // webcam, asked with the replay token as a bearer token alone.
+    const get = asked.find((ask) => ask.url.pathname === '/get')!;
+    expect(get.url.searchParams.get('path')).toBe(path);
+    // The relay's list ends where the fixture says, while the page's
+    // server clock runs on from the read: the start lands up to a second
+    // early, never late.
+    const start = Date.parse(get.url.searchParams.get('start')!);
+    expect(start).toBeLessThanOrEqual(verdict - 3_000);
+    expect(start).toBeGreaterThan(verdict - 4_000);
+    expect(get.url.searchParams.get('duration')).toBe('10');
+    expect(asked.every((ask) => ask.bearer === `Bearer ${REPLAY_TOKEN}`)).toBe(
+      true,
+    );
+    expect(asked.every((ask) => !ask.url.href.includes(REPLAY_TOKEN))).toBe(
+      true,
+    );
+    expect(leaked).toEqual([]);
+    expect(unanswered).toEqual([]);
+  });
+
+  for (const [locale, mark, story] of [
+    ['en', 'REPLAY', 'First to solve C'],
+    ['zh-CN', '回放', 'C 题一血'],
+  ] as const) {
+    test(`waits for the end of the clip to be recorded, showing the team photo (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      // The verdict was 2 s ago: its clip ends 5 s from now.
+      const asked = await servePlayback(page, [], null);
+      const { unanswered } = await open(page, routes(NOW - 2_000));
+      const screen = page.locator('.bc-screen');
+      await expect(screen.getByTestId('replay-mark')).toHaveText(mark);
+      await expect(screen.getByTestId('replay-story')).toContainText(story);
+      // The card beside the clip draws no second picture of the team.
+      await expect(screen.locator('.tc .photo')).toHaveCount(0);
+      const clip = screen.getByTestId('replay-clip');
+      await expect(clip).toHaveAttribute('data-state', 'waiting');
+      await expect(clip.locator('.fallback img')).toBeVisible();
+      expect(asked).toEqual([]);
+      expect(unanswered).toEqual([]);
+      await settled(page);
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath(`replay-${locale}.png`) });
+    });
+  }
+
+  test('a relay that does not answer makes the replay unavailable within seconds', async ({
+    page,
+  }) => {
+    // The playback server takes the request and never answers.
+    let listed = false;
+    await page.route(`${PLAYBACK}/**`, (route, request) => {
+      if (request.method() === 'OPTIONS') {
+        return route.fulfill({
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Headers': 'Authorization',
+          },
+        });
+      }
+      listed = true;
+      return new Promise<void>(() => {});
+    });
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(NOW - 10_000));
+    await expect.poll(() => listed).toBe(true);
+    await page.clock.runFor(3_500);
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: true,
+    });
+    await expect(page.getByTestId('replay-clip')).toHaveAttribute(
+      'data-state',
+      'failed',
+    );
+  });
+
+  test('a clip the relay did not record whole is reported unavailable, and the photo stays', async ({
+    page,
+  }) => {
+    // The webcam dropped inside the clip: two stretches around the verdict.
+    const verdict = NOW - 10_000;
+    await servePlayback(
+      page,
+      [
+        { start: iso(NOW - 60_000), duration: 49 },
+        { start: iso(NOW - 9_000), duration: 9 },
+      ],
+      null,
+    );
+    const ended = page.waitForRequest((request) =>
+      request.url().endsWith('/replay/end'),
+    );
+    await open(page, routes(verdict));
+    expect((await ended).postDataJSON()).toEqual({
+      at_ms: NOW - 1_000,
+      unavailable: true,
+    });
+    const clip = page.getByTestId('replay-clip');
+    await expect(clip).toHaveAttribute('data-state', 'failed');
+    await expect(clip.locator('.fallback img')).toBeVisible();
+  });
+});

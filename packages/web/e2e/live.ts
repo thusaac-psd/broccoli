@@ -17,7 +17,8 @@ export interface LiveChange {
 
 /**
  * Serves the tab's live stream (`GET /events`) from inside the page, held
- * open for as long as the page wants it, where the API mock can only answer
+ * open for as long as the page wants it (a page's own stream, or a broadcast
+ * key's stream of one contest), where the API mock can only answer
  * once and close. It opens with `ready` for the contests asked, beats every
  * 15 s as the server does, and tells each change `sendLiveChange` names.
  * Without it, or after `takeLiveDown`, the mock answers that live updates
@@ -69,14 +70,18 @@ export async function serveLiveStream(page: Page): Promise<void> {
             : input.url,
         location.href,
       );
-      if (live.down || !/\/api\/v1\/events$/.test(url.pathname)) {
+      // A page's own stream, or a broadcast key's stream of one contest.
+      const keyed = /\/api\/v1\/contests\/(\d+)\/events$/.exec(url.pathname);
+      if (live.down || (!keyed && !/\/api\/v1\/events$/.test(url.pathname))) {
         return send(input, init);
       }
       live.opened += 1;
-      const contests = (url.searchParams.get('contests') ?? '')
-        .split(',')
-        .filter(Boolean)
-        .map(Number);
+      const contests = keyed
+        ? [Number(keyed[1])]
+        : (url.searchParams.get('contests') ?? '')
+            .split(',')
+            .filter(Boolean)
+            .map(Number);
       const body = new ReadableStream<Uint8Array>({
         start(stream) {
           open.add(stream);

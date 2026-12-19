@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use broccoli_server_sdk::types::RouteContest;
+use broccoli_server_sdk::types::{BroadcastScope, RouteContest};
 use plugin_core::manifest::{ContestTarget, RouteAccess, RouteTarget};
 
 use crate::error::AppError;
@@ -29,18 +29,24 @@ use crate::visibility::{Action, ProblemScope, Resource, Subject, VisibilityKerne
 pub struct Resolved {
     pub contest: Option<RouteContest>,
     pub problem_id: Option<i32>,
+    /// The contest's row as authorizing read it, so what the route asks of
+    /// the contest next (`results_held`) reads no row again.
+    pub row: Option<crate::entity::contest::Model>,
 }
 
 /// Check that `caller` may call a route with `access`, and resolve what the
 /// route addresses from its path `params`. A request that carries a
 /// broadcast key (`pass`) has no `caller`: the key reads its contest's
-/// spectator routes and is anonymous everywhere else.
+/// spectator routes, sends to its contest's broadcast routes of its scope,
+/// and is anonymous everywhere else. `route_key` names the route for a
+/// broadcast route's per-key quota.
 pub async fn authorize(
     state: &AppState,
     caller: Option<&AuthUser>,
     pass: Option<BroadcastPass>,
     access: &RouteAccess,
     params: &HashMap<String, String>,
+    route_key: &str,
 ) -> Result<Resolved, AppError> {
     let (permission, target) = match access {
         RouteAccess::Public => return Ok(Resolved::default()),
@@ -50,6 +56,27 @@ pub async fn authorize(
             contest_type,
         } => {
             return spectate(state, caller, pass, contest, contest_type.as_ref(), params).await;
+        }
+        RouteAccess::Broadcast {
+            contest,
+            contest_type,
+            scopes,
+            limits,
+        } => {
+            let resolved =
+                send_with_key(state, pass, contest, contest_type.as_ref(), scopes, params).await?;
+            // Counted only once the key is known to be this route's: a key
+            // that may not send here never spends its own quota.
+            if let Some(pass) = pass {
+                crate::services::window_quota::admit(
+                    &state.mq,
+                    &format!("broadcast-route:{}:{}", pass.key_id, route_key),
+                    u64::from(limits.per_second),
+                    std::time::Duration::from_secs(1),
+                )
+                .await?;
+            }
+            return Ok(resolved);
         }
     };
     let user = caller.ok_or(AppError::TokenMissing)?;
@@ -73,6 +100,7 @@ pub async fn authorize(
             Ok(Resolved {
                 contest: None,
                 problem_id: Some(problem_id),
+                row: None,
             })
         }
         RouteTarget::Contest(target) => resolve_contest(state, user, target, params).await,
@@ -145,13 +173,16 @@ async fn resolve_contest(
     Ok(Resolved {
         contest: Some(RouteContest {
             id: contest.id,
-            contest_type: contest.contest_type,
+            contest_type: contest.contest_type.clone(),
             is_public: contest.is_public,
             phase,
             participant,
             broadcast: None,
+            results_held: None,
+            results_hold: None,
         }),
         problem_id,
+        row: Some(contest),
     })
 }
 
@@ -194,13 +225,58 @@ async fn spectate(
     Ok(Resolved {
         contest: Some(RouteContest {
             id: contest.id,
-            contest_type: contest.contest_type,
+            contest_type: contest.contest_type.clone(),
             is_public: contest.is_public,
             phase,
             participant: false,
             broadcast,
+            results_held: None,
+            results_hold: None,
         }),
         problem_id: None,
+        row: Some(contest),
+    })
+}
+
+/// A broadcast route: only a broadcast key of a scope it takes, for the
+/// contest it names, reaches it. Without a key it answers 401, as a
+/// signed-in route answers a caller with no token; a key for another
+/// contest, or a contest of another type, answers 404, as a contest the
+/// caller cannot read does; a key of another scope answers 403.
+async fn send_with_key(
+    state: &AppState,
+    pass: Option<BroadcastPass>,
+    contest: &str,
+    contest_type: Option<&String>,
+    scopes: &[BroadcastScope],
+    params: &HashMap<String, String>,
+) -> Result<Resolved, AppError> {
+    let pass = pass.ok_or(AppError::TokenMissing)?;
+    let contest_id = path_id(params, contest)?;
+    if pass.contest_id != contest_id {
+        return Err(AppError::NotFound("Contest not found".into()));
+    }
+    if !scopes.contains(&pass.scope) {
+        return Err(AppError::PermissionDenied);
+    }
+    let contest = find_contest(&state.db, contest_id).await?;
+    if contest_type.is_some_and(|served| contest.contest_type.as_ref() != Some(served)) {
+        return Err(AppError::NotFound("Contest not found".into()));
+    }
+    let phase = contest_phase(&contest, state.clock.now());
+    Ok(Resolved {
+        contest: Some(RouteContest {
+            id: contest.id,
+            contest_type: contest.contest_type.clone(),
+            is_public: contest.is_public,
+            phase,
+            participant: false,
+            broadcast: Some(pass.scope),
+            results_held: None,
+            results_hold: None,
+        }),
+        problem_id: None,
+        row: Some(contest),
     })
 }
 
@@ -240,12 +316,14 @@ pub fn canonical_ids(
 ) {
     let target = match access {
         RouteAccess::Public => return,
-        RouteAccess::Spectator { contest, .. } => &RouteTarget::Contest(ContestTarget {
-            contest: contest.clone(),
-            problem: None,
-            contest_type: None,
-            participant: false,
-        }),
+        RouteAccess::Spectator { contest, .. } | RouteAccess::Broadcast { contest, .. } => {
+            &RouteTarget::Contest(ContestTarget {
+                contest: contest.clone(),
+                problem: None,
+                contest_type: None,
+                participant: false,
+            })
+        }
         RouteAccess::SignedIn { target, .. } => target,
     };
     let named: Vec<(&str, Option<i32>)> = match target {
@@ -309,8 +387,11 @@ mod tests {
                 phase: ContestPhase::Running,
                 participant: false,
                 broadcast: None,
+                results_held: None,
+                results_hold: None,
             }),
             problem_id: Some(problem),
+            row: None,
         }
     }
 

@@ -27,6 +27,9 @@ broccoli_server_sdk::refusal_codes! {
         /// A relay key asked for what only overlays, the desk and staff
         /// read.
         RelayKey = "RELAY_KEY",
+        /// A director key asked for a feed: it proposes shots and plays
+        /// nothing.
+        DirectorKey = "DIRECTOR_KEY",
         /// A route only the relay calls was called with another key, or
         /// none.
         NotRelay = "NOT_RELAY",
@@ -77,12 +80,11 @@ broccoli_server_sdk::refusal_codes! {
         InvalidKit = "INVALID_KIT",
         /// The brand kit was saved since the editor read it.
         KitChanged = "KIT_CHANGED",
-        /// An auto-cut move from a console that does not drive auto-cut, or
-        /// while it is off.
+        /// A pin of the shot, or a move of Auto's, while Auto is off.
         AutoNotDriver = "AUTO_NOT_DRIVER",
-        /// Auto-cut may not move now: the director keeps the shot or moved
-        /// by hand lately, the shot on air is too new or not one it may
-        /// leave, or it showed the team lately.
+        /// Auto may not move now: the shot is pinned, the show is held, the
+        /// director moved by hand lately, or the shot on air is not one it
+        /// leaves.
         AutoWaits = "AUTO_WAITS",
         /// A venue plan or screen that does not check: a bad group id, a
         /// group twice, a name too long, or a slate item with no slate.
@@ -108,6 +110,18 @@ broccoli_server_sdk::refusal_codes! {
         /// No such danmaku is kept: danmaku is off, or it is older than the
         /// ones kept.
         NoSuchDanmaku = "NO_SUCH_DANMAKU",
+        /// Suggestions were posted with a key that is not a director key.
+        NotDirector = "NOT_DIRECTOR",
+        /// A post of suggestions is malformed, or names what the contest has
+        /// not.
+        InvalidSuggestions = "INVALID_SUGGESTIONS",
+        /// Suggestions are read by the contest's staff and the desk only:
+        /// their reasons hold only what the public feeds show, but they are
+        /// the desk's working list, not something to put on screen.
+        SuggestionsHidden = "SUGGESTIONS_HIDDEN",
+        /// A replay's clip was asked for while no replay is on air or in
+        /// preview, or by a key that plays none.
+        NoReplay = "NO_REPLAY",
     }
 }
 
