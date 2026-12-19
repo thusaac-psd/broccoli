@@ -32,23 +32,30 @@ use tracing::instrument;
 // 403-vs-404; it does not replace the inline admin/author/recipient check.
 // `claim_clarification` and `answer_clarifications` are staff-only writes
 // (`contest:manage`, which rule 1 allows everywhere) whose results also go
-// through `render_threads`. `clarification_template` holds staff text no
+// through `render_threads`. A judge assigned to problems of the contest
+// (`services::judge_scope`) is staff only on the questions about those and
+// the general ones: their list leaves the others out and every write on one
+// is refused. `clarification_template` holds staff text no
 // participant reads; its handlers require `contest:manage` before any lookup.
 // `contest_problem` is read only to check a clarification's problem belongs
-// to its contest.
+// to its contest. `contest_problem_judge` (who answers which problem's
+// questions) and the accounts that may be assigned are staff data: the
+// handlers that read or write them require `contest:manage` before any
+// lookup.
 // `user` here is read by `resolve_usernames`, a display helper, and by the
 // recipient lookup, which accepts only an active participant. Pinned by the
 // `tests/integration/visibility_matrix.rs::contest_clarification_list` suite
 // and `tests/integration/clarification.rs::clarification_actions`.
 use crate::entity::{
     clarification, clarification_reply, clarification_template, contest, contest_problem,
-    contest_user, user,
+    contest_problem_judge, contest_user, user,
 };
 use crate::error::{AppError, ErrorBody};
 use crate::extractors::auth::AuthUser;
 use crate::extractors::json::AppJson;
 use crate::extractors::path::AppPath;
 use crate::models::clarification::*;
+use crate::services::judge_scope::JudgeScope;
 use crate::services::shared_reads::{self, Kept, Unserved};
 use crate::state::AppState;
 use crate::utils::contest::{
@@ -295,7 +302,8 @@ async fn render_written(
     tag = "Clarifications",
     operation_id = "listClarifications",
     summary = "List clarifications for a contest",
-    description = "Returns clarifications visible to the current user. Users with `contest:manage` see all; \
+    description = "Returns clarifications visible to the current user. Users with `contest:manage` see all, \
+                   but a judge assigned to problems of the contest (`/judges`) sees the questions about those and the general ones; \
                    others see their own questions, public announcements, public replies, \
                    and direct messages addressed to them.",
     params(
@@ -380,6 +388,14 @@ pub async fn list_clarifications(
 
     if let Some(ref type_filter) = query.r#type {
         select = select.filter(clarification::Column::ClarificationType.eq(type_filter.as_str()));
+    }
+    // A judge assigned to some of the contest's problems lists the questions
+    // they answer.
+    if let Some(listed) = JudgeScope::of(&state.db, &auth_user, contest_id)
+        .await?
+        .listed()
+    {
+        select = select.filter(listed);
     }
 
     // Which rows this viewer may see is the kernel's job
@@ -729,6 +745,15 @@ pub async fn create_clarification(
     // contest in general.
     if let Some(problem_id) = payload.problem_id {
         require_contest_problem(&state.db, contest_id, problem_id).await?;
+        // A judge assigned to problems writes about those, or the contest
+        // in general.
+        if is_admin
+            && !JudgeScope::of(&state.db, &auth_user, contest_id)
+                .await?
+                .covers(Some(problem_id))
+        {
+            return Err(AppError::PermissionDenied);
+        }
     }
 
     // Only admins may publish a clarification to ALL participants. A non-admin's
@@ -833,7 +858,11 @@ pub async fn reply_clarification(
     )
     .await?;
 
-    let is_admin = auth_user.has_permission(perm::CONTEST_MANAGE);
+    // Staff on this thread: a judge assigned to other problems answers it
+    // only as its author or recipient would.
+    let is_admin = JudgeScope::of(&state.db, &auth_user, contest_id)
+        .await?
+        .covers_thread(&existing);
     let is_author = existing.author_id == auth_user.user_id;
     let is_recipient = existing.recipient_id == Some(auth_user.user_id);
 
@@ -942,6 +971,13 @@ pub async fn set_reply_public(
     )
     .await?;
 
+    if !JudgeScope::of(&txn, &auth_user, contest_id)
+        .await?
+        .covers_thread(&parent)
+    {
+        return Err(AppError::PermissionDenied);
+    }
+
     let reply = clarification_reply::Entity::find_by_id(reply_id)
         .filter(clarification_reply::Column::ClarificationId.eq(clarification_id))
         .one(&txn)
@@ -1040,7 +1076,9 @@ pub async fn resolve_clarification(
     )
     .await?;
 
-    let is_admin = auth_user.has_permission(perm::CONTEST_MANAGE);
+    let is_admin = JudgeScope::of(&state.db, &auth_user, contest_id)
+        .await?
+        .covers_thread(&existing);
     let is_author = existing.author_id == auth_user.user_id;
 
     if !is_admin && !is_author {
@@ -1116,6 +1154,13 @@ pub async fn claim_clarification(
         "Clarification",
     )
     .await?;
+
+    if !JudgeScope::of(&state.db, &auth_user, contest_id)
+        .await?
+        .covers_thread(&existing)
+    {
+        return Err(AppError::PermissionDenied);
+    }
 
     if payload.claimed && (existing.clarification_type != "question" || existing.resolved) {
         return Err(AppError::Validation(
@@ -1330,6 +1375,10 @@ pub async fn answer_clarifications(
         return Err(AppError::Validation(
             "Only questions can be answered together".into(),
         ));
+    }
+    let scope = JudgeScope::of(&txn, &auth_user, contest_id).await?;
+    if !rows.iter().all(|r| scope.covers_thread(r)) {
+        return Err(AppError::PermissionDenied);
     }
 
     let now = state.clock.now();
@@ -1553,4 +1602,218 @@ pub async fn delete_clarification_template(
         return Err(AppError::NotFound("Canned reply not found".into()));
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The most judges one problem names.
+const PROBLEM_JUDGES_MAX: usize = 50;
+
+/// The accounts that hold `contest:manage`, by username, among `only` when
+/// given: who may be assigned a contest problem's questions.
+async fn judge_candidates<C: ConnectionTrait>(
+    db: &C,
+    only: Option<&[i32]>,
+) -> Result<Vec<ClarificationJudge>, AppError> {
+    #[derive(FromQueryResult)]
+    struct Row {
+        user_id: i32,
+        username: String,
+        display_name: String,
+    }
+    let mut values: Vec<Value> = vec![perm::CONTEST_MANAGE.into()];
+    let only_sql = match only {
+        Some(ids) => {
+            values.push(ids.to_vec().into());
+            " AND u.id = ANY($2)"
+        }
+        None => "",
+    };
+    let rows = Row::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        format!(
+            "SELECT DISTINCT u.id AS user_id, u.username, u.display_name \
+             FROM \"user\" u \
+             JOIN user_role ur ON ur.user_id = u.id \
+             JOIN role_permission rp ON rp.role = ur.role \
+             WHERE rp.permission = $1 AND u.deleted_at IS NULL{only_sql} \
+             ORDER BY u.username"
+        ),
+        values,
+    ))
+    .all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| ClarificationJudge {
+            user_id: r.user_id,
+            username: r.username,
+            display_name: r.display_name,
+        })
+        .collect())
+}
+
+#[utoipa::path(
+    get,
+    path = "/judges",
+    tag = "Clarifications",
+    operation_id = "listClarificationJudges",
+    summary = "Who answers the questions about which problem",
+    description = "Requires `contest:manage` permission. The judges assigned to each problem of the contest, who can be assigned, \
+                   and the problems the caller is assigned. A judge assigned to any problem of a contest answers only the questions \
+                   about their problems and the questions about the contest in general; a judge assigned to none answers every question.",
+    params(("id" = i32, Path, description = "Contest ID")),
+    responses(
+        (status = 200, description = "The contest's judge assignments", body = ClarificationJudgesResponse),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user))]
+pub async fn list_clarification_judges(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath(contest_id): AppPath<i32>,
+) -> Result<Json<ClarificationJudgesResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    find_contest(&state.db, contest_id).await?;
+
+    #[derive(FromQueryResult)]
+    struct Row {
+        problem_id: i32,
+        user_id: i32,
+        username: String,
+        display_name: String,
+    }
+    let rows = Row::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT j.problem_id, u.id AS user_id, u.username, u.display_name \
+         FROM contest_problem_judge j \
+         JOIN contest_problem cp \
+           ON cp.contest_id = j.contest_id AND cp.problem_id = j.problem_id \
+         JOIN \"user\" u ON u.id = j.user_id \
+         WHERE j.contest_id = $1 AND u.deleted_at IS NULL \
+         ORDER BY cp.position, cp.problem_id, u.username",
+        [contest_id.into()],
+    ))
+    .all(&state.db)
+    .await?;
+    let mut problems: Vec<ProblemJudges> = Vec::new();
+    let mut mine = Vec::new();
+    for r in rows {
+        if r.user_id == auth_user.user_id {
+            mine.push(r.problem_id);
+        }
+        let judge = ClarificationJudge {
+            user_id: r.user_id,
+            username: r.username,
+            display_name: r.display_name,
+        };
+        match problems.last_mut() {
+            Some(last) if last.problem_id == r.problem_id => last.judges.push(judge),
+            _ => problems.push(ProblemJudges {
+                problem_id: r.problem_id,
+                judges: vec![judge],
+            }),
+        }
+    }
+    let candidates = judge_candidates(&state.db, None).await?;
+    let can_assign = mine.is_empty();
+    Ok(Json(ClarificationJudgesResponse {
+        problems,
+        candidates,
+        mine,
+        can_assign,
+    }))
+}
+
+#[utoipa::path(
+    put,
+    path = "/judges/{problem_id}",
+    tag = "Clarifications",
+    operation_id = "setProblemJudges",
+    summary = "Set who answers the questions about a problem",
+    description = "Requires `contest:manage` permission, and that the caller is assigned to no problem of the contest, \
+                   so a judge cannot widen their own scope. Replaces the problem's judges with those named, at most 50, \
+                   each an account holding `contest:manage`; an empty list clears them. \
+                   A judge assigned to any problem answers only the questions about their problems and the general ones.",
+    params(
+        ("id" = i32, Path, description = "Contest ID"),
+        ("problem_id" = i32, Path, description = "Problem ID"),
+    ),
+    request_body = SetProblemJudgesRequest,
+    responses(
+        (status = 200, description = "The contest's judge assignments, as the change left them", body = ClarificationJudgesResponse),
+        (status = 400, description = "Too many judges, or an account named does not hold `contest:manage` (VALIDATION_ERROR)", body = ErrorBody),
+        (status = 401, description = "Unauthorized (TOKEN_MISSING, TOKEN_INVALID)", body = ErrorBody),
+        (status = 403, description = "Forbidden (PERMISSION_DENIED)", body = ErrorBody),
+        (status = 404, description = "Contest not found, or the problem is not in it (NOT_FOUND)", body = ErrorBody),
+    ),
+    security(("jwt" = [])),
+)]
+#[instrument(skip(state, auth_user, payload))]
+pub async fn set_problem_judges(
+    auth_user: AuthUser,
+    State(state): State<AppState>,
+    AppPath((contest_id, problem_id)): AppPath<(i32, i32)>,
+    AppJson(payload): AppJson<SetProblemJudgesRequest>,
+) -> Result<Json<ClarificationJudgesResponse>, AppError> {
+    auth_user.require_permission(perm::CONTEST_MANAGE)?;
+    let user_ids: Vec<i32> = payload
+        .user_ids
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if user_ids.len() > PROBLEM_JUDGES_MAX {
+        return Err(AppError::Validation(format!(
+            "At most {PROBLEM_JUDGES_MAX} judges a problem"
+        )));
+    }
+    find_contest(&state.db, contest_id).await?;
+    require_contest_problem(&state.db, contest_id, problem_id).await?;
+
+    let txn = state.db.begin().await?;
+    if !JudgeScope::of(&txn, &auth_user, contest_id)
+        .await?
+        .assigns()
+    {
+        return Err(AppError::PermissionDenied);
+    }
+    if !user_ids.is_empty() {
+        let found = judge_candidates(&txn, Some(&user_ids)).await?;
+        if found.len() != user_ids.len() {
+            return Err(AppError::Validation(
+                "Every judge assigned must hold contest:manage".into(),
+            ));
+        }
+    }
+    contest_problem_judge::Entity::delete_many()
+        .filter(contest_problem_judge::Column::ContestId.eq(contest_id))
+        .filter(contest_problem_judge::Column::ProblemId.eq(problem_id))
+        .exec(&txn)
+        .await?;
+    if !user_ids.is_empty() {
+        contest_problem_judge::Entity::insert_many(user_ids.iter().map(|&user_id| {
+            contest_problem_judge::ActiveModel {
+                contest_id: Set(contest_id),
+                problem_id: Set(problem_id),
+                user_id: Set(user_id),
+            }
+        }))
+        .exec(&txn)
+        .await?;
+    }
+    txn.commit().await?;
+    state.live.clarification_judges_changed(contest_id);
+    tracing::info!(
+        contest_id,
+        problem_id,
+        by = auth_user.user_id,
+        judges = user_ids.len(),
+        "problem judges set"
+    );
+
+    list_clarification_judges(auth_user, State(state), AppPath(contest_id)).await
 }

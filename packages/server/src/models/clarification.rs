@@ -2,10 +2,11 @@ use serde::Deserialize;
 
 use crate::error::AppError;
 pub use broccoli_api_types::clarification::{
-    AnswerClarificationsRequest, ClaimClarificationRequest, ClarificationListResponse,
-    ClarificationReplyResponse, ClarificationResponse, ClarificationTemplateListResponse,
-    ClarificationTemplateResponse, CreateClarificationRequest, CreateClarificationTemplateRequest,
-    PinClarificationRequest,
+    AnswerClarificationsRequest, ClaimClarificationRequest, ClarificationJudge,
+    ClarificationJudgesResponse, ClarificationListResponse, ClarificationReplyResponse,
+    ClarificationResponse, ClarificationTemplateListResponse, ClarificationTemplateResponse,
+    CreateClarificationRequest, CreateClarificationTemplateRequest, PinClarificationRequest,
+    ProblemJudges, SetProblemJudgesRequest,
 };
 
 /// The visibility a reply should have. A desired state, not a flip, so two

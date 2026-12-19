@@ -151,3 +151,51 @@ pub struct CreateClarificationTemplateRequest {
     #[schema(example = "All constraints are as stated in the problem statement.")]
     pub content: String,
 }
+
+/// A judge, as the judge assignments name one.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClarificationJudge {
+    #[schema(example = 4)]
+    pub user_id: i32,
+    #[schema(example = "setter_alice")]
+    pub username: String,
+    #[schema(example = "Alice")]
+    pub display_name: String,
+}
+
+/// The judges assigned to one problem of the contest.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ProblemJudges {
+    #[schema(example = 12)]
+    pub problem_id: i32,
+    pub judges: Vec<ClarificationJudge>,
+}
+
+/// Who answers the questions about which problem of a contest.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClarificationJudgesResponse {
+    /// Each problem with judges assigned, in the contest's order. A judge
+    /// assigned to any problem answers only the questions about their
+    /// problems and the general ones; a judge assigned to none answers every
+    /// question.
+    pub problems: Vec<ProblemJudges>,
+    /// Every account that holds `contest:manage`, by username: who can be
+    /// assigned.
+    pub candidates: Vec<ClarificationJudge>,
+    /// The problems the caller is assigned, empty when they answer every
+    /// question.
+    #[schema(example = json!([12]))]
+    pub mine: Vec<i32>,
+    /// Whether the caller may change the assignments: a judge assigned to no
+    /// problem of the contest.
+    pub can_assign: bool,
+}
+
+/// The judges to answer the questions about one problem, replacing those
+/// assigned before. Empty clears the problem's judges.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SetProblemJudgesRequest {
+    /// At most 50 accounts, each holding `contest:manage`.
+    #[schema(example = json!([4, 9]))]
+    pub user_ids: Vec<i32>,
+}
