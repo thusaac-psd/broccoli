@@ -47,8 +47,11 @@ export interface Counts {
   delivered: number;
 }
 
-/** What every view of the page needs, without the lists themselves. */
-export interface Board {
+/**
+ * The board every runner of a room shares (the plugin's `handlers::Board`):
+ * what anyone carries counts as `out`, and `mine` and `mine_revoked` are 0.
+ */
+export interface SharedBoard {
   contest: {
     id: number;
     title: string;
@@ -58,14 +61,26 @@ export interface Board {
   problems: Problem[];
   rooms: string[];
   counts: Counts;
-  /** The balloons the caller carries, by problem. */
-  pickup: { problem_id: number; count: number }[];
   /** When the hold window opens, epoch seconds. */
   hold_from: number | null;
   participant_count: number;
   unseated_count: number;
   /** The first few contestants with no seat. */
   unseated: string[];
+}
+
+/** What the caller carries (the plugin's `handlers::Mine`). */
+export interface Mine {
+  me: number;
+  mine: number;
+  mine_revoked: number;
+  /** The balloons the caller carries, by problem. */
+  pickup: { problem_id: number; count: number }[];
+}
+
+/** What every view of the page needs: the shared board with the caller's own. */
+export interface Board extends SharedBoard {
+  pickup: Mine['pickup'];
   me: number;
 }
 

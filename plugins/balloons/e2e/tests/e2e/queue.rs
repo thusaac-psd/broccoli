@@ -99,12 +99,36 @@ async fn set_verdict(app: &E2eTestApp, submission: i32, verdict: &str) {
         .expect("set verdict");
 }
 
+/// The board as a runner's page shows it: the shared board with what the
+/// runner carries. Tests change submissions and pauses with their own
+/// statements, which no write of the plugin forgets, so it reads the board
+/// fresh; [`the_runners_share_one_board_and_each_reads_their_own_at_once`]
+/// checks the sharing itself.
 async fn board(app: &E2eTestApp, c: &Contest, token: &str) -> Value {
+    app.forget_shared_reads();
     let res = app
         .get_with_token(&format!("{BALLOONS}/{}/board", c.id), token)
         .await;
     assert_eq!(res.status, 200, "{}", res.text);
+    with_mine(res.body, mine(app, c, token).await)
+}
+
+async fn mine(app: &E2eTestApp, c: &Contest, token: &str) -> Value {
+    let res = app
+        .get_with_token(&format!("{BALLOONS}/{}/mine", c.id), token)
+        .await;
+    assert_eq!(res.status, 200, "{}", res.text);
     res.body
+}
+
+/// What the page's `withMine` does: the shared counts already hold the
+/// runner's balloons in `out` and `fetch`.
+fn with_mine(mut board: Value, mine: Value) -> Value {
+    board["counts"]["mine"] = mine["mine"].clone();
+    board["counts"]["mine_revoked"] = mine["mine_revoked"].clone();
+    board["pickup"] = mine["pickup"].clone();
+    board["me"] = mine["me"].clone();
+    board
 }
 
 pub(crate) async fn act(
@@ -643,6 +667,7 @@ async fn a_result_still_in_flight_earns_no_balloon_and_a_removed_team_is_still_n
 
     // A runner who picked a room still gets a board when a balloon belongs
     // to a team with no room (removed here, or never seated).
+    app.forget_shared_reads();
     let res = app
         .get_with_token(&format!("{BALLOONS}/{}/board?room=Hall%20A", c.id), &runner)
         .await;
@@ -701,6 +726,51 @@ async fn a_balloon_a_runner_carries_when_its_solve_goes_is_brought_back_to_the_d
 /// Runners tap Take on the top of the same queue at once, each having
 /// ticked the teams in their own order: every request is answered and every
 /// balloon has exactly one runner.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_runners_share_one_board_and_each_reads_their_own_at_once() {
+    let app = E2eTestApp::start(crate::common::stack()).await;
+    let c = contest(&app, "share", 24 * 60, 0).await;
+    let [a, b] = c.problems;
+    let (token, id) = team(&app, &c, "share_team", "S1").await;
+    let runner = app
+        .create_user_with_permissions("share_runner", "password", &["contest:assist"])
+        .await;
+    let other = app
+        .create_user_with_permissions("share_other", "password", &["contest:assist"])
+        .await;
+    solve(&app, &c, &token, a).await;
+    solve(&app, &c, &token, b).await;
+    app.forget_shared_reads();
+    let url = format!("{BALLOONS}/{}/board", c.id);
+
+    let seen = app.get_with_token(&url, &runner).await;
+    assert_eq!(seen.status, 200, "{}", seen.text);
+    assert_eq!(seen.body["counts"]["waiting"], 2, "{}", seen.text);
+    assert!(
+        seen.body.get("me").is_none(),
+        "it names no runner: {}",
+        seen.text
+    );
+    let theirs = app.get_with_token(&url, &other).await;
+    assert_eq!(theirs.body, seen.body, "every runner reads the same board");
+
+    // No forgetting from here: the claim, a write of the plugin's own,
+    // makes the server read the board again.
+    act(&app, &c, &runner, "claim", item(id, a)).await;
+    let own = mine(&app, &c, &runner).await;
+    assert_eq!(own["mine"], 1, "their own claim shows at once: {own}");
+    assert_eq!(
+        own["pickup"],
+        json!([{ "problem_id": a, "count": 1 }]),
+        "{own}"
+    );
+    assert_eq!(mine(&app, &c, &other).await["mine"], 0);
+    let after = app.get_with_token(&url, &other).await;
+    assert_eq!(after.body["counts"]["out"], 1, "{}", after.text);
+    assert_eq!(after.body["counts"]["waiting"], 1, "{}", after.text);
+    assert_eq!(after.body["counts"]["mine"], 0, "{}", after.text);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn runners_taking_the_same_balloons_at_once_in_any_order_each_get_an_answer() {
     let app = E2eTestApp::start(crate::common::stack()).await;

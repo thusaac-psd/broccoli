@@ -10,6 +10,7 @@ import {
   minutesSince,
   missedOutcomes,
   waitTone,
+  withMine,
 } from './board.ts';
 import { contestIdOf } from './contest-route.ts';
 import { isLight, paletteKey } from './palette.ts';
@@ -179,4 +180,35 @@ test('undoing a delivery made by another runner is not reported as missed', () =
     missed.map((o) => o.user_id),
     [2],
   );
+});
+
+test('the shared board takes what the caller carries from their own read', () => {
+  const counts = {
+    waiting: 2,
+    waiting_teams: 2,
+    held: 0,
+    mine: 0,
+    fetch: 3,
+    mine_revoked: 0,
+    out: 5,
+    delivered: 1,
+  };
+  const board = withMine(
+    {
+      contest: { id: 1, title: 'Final', now: 0 },
+      settings: { enabled: true, hold_last_minutes: 0 },
+      problems: [problem(1, 'A', '#ff0000')],
+      rooms: [],
+      counts,
+      hold_from: null,
+      participant_count: 4,
+      unseated_count: 0,
+      unseated: [],
+    },
+    { me: 9, mine: 2, mine_revoked: 1, pickup: [{ problem_id: 1, count: 2 }] },
+  );
+  assert.equal(board.me, 9);
+  assert.deepEqual(board.pickup, [{ problem_id: 1, count: 2 }]);
+  // Out and fetch already count the caller's balloons with everyone's.
+  assert.deepEqual(board.counts, { ...counts, mine: 2, mine_revoked: 1 });
 });

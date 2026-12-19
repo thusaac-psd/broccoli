@@ -397,11 +397,13 @@ async fn runner(client: Client, n: usize, done: Arc<AtomicBool>) -> Vec<(i32, i3
     let mut handed = Vec::new();
     loop {
         let tick = Instant::now();
-        let Some(board) = client.get("board", "board").await else {
+        // The page reads the shared board and what it carries together.
+        let (board, mine) = tokio::join!(client.get("board", "board"), client.get("mine", "mine"));
+        let (Some(board), Some(mine)) = (board, mine) else {
             tokio::time::sleep(PAGE_EVERY).await;
             continue;
         };
-        let me = board["me"].as_i64().expect("me");
+        let me = mine["me"].as_i64().expect("me");
         let queue = client
             .get("teams?queue", "teams?view=queue&page=1&per_page=20")
             .await;
@@ -464,7 +466,7 @@ async fn runner(client: Client, n: usize, done: Arc<AtomicBool>) -> Vec<(i32, i3
 async fn desk(client: Client, done: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
     while !(done.load(Ordering::SeqCst) && stop.load(Ordering::SeqCst)) {
         let tick = Instant::now();
-        client.get("board", "board").await;
+        tokio::join!(client.get("board", "board"), client.get("mine", "mine"));
         client
             .get("balloons?out", "balloons?view=out&page=1&per_page=20")
             .await;
@@ -571,6 +573,9 @@ async fn rush(
         started.elapsed()
     );
 
+    // The shared board may be up to a second old: the totals are checked
+    // on one computed now.
+    app.forget_shared_reads();
     let board = client(admin).get("board", "board").await.expect("board");
     let counts = &board["counts"];
     let timings = timings.lock().await;
