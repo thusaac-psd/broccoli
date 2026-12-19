@@ -1619,6 +1619,54 @@
   background: var(--bc-slate-accent);
 }
 
+.bc-screen .bc-floor .desk {
+  position: absolute;
+  display: flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  border: var(--bc-hairline) solid var(--bc-paper-2);
+  border-radius: 4px;
+  background: var(--bc-ink);
+  color: var(--bc-paper);
+  white-space: nowrap;
+}
+/* Deliveries: a dot in the problem's colour on the seat's top edge, ringed
+   in ink so it reads against any seat, and a flat line from the desk to it
+   while it is on its way. A feed with no colour draws in paper. */
+.bc-screen .bc-floor .runs {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.bc-screen .bc-floor .runs line {
+  stroke: var(--bc-paper);
+  stroke-width: 2px;
+  stroke-linecap: round;
+}
+.bc-screen .bc-floor .runs circle {
+  fill: var(--bc-paper);
+  stroke: var(--bc-ink);
+  stroke-width: 3px;
+}
+.bc-screen .bc-floor .legend i[data-run] {
+  border-radius: 50%;
+  background: var(--bc-paper);
+  box-shadow: 0 0 0 3px var(--bc-ink);
+  width: 20px;
+  height: 20px;
+}
+.bc-screen .bc-floor .legend i[data-run='out'] {
+  width: 32px;
+  height: 3px;
+  border-radius: 2px;
+  box-shadow: none;
+}
+
 /* A clock in its units: each figure with its name beneath, flat, and a
    ring that empties as the time runs out, in the accent on the row ground. */
 .bc-screen .bc-slate-units {

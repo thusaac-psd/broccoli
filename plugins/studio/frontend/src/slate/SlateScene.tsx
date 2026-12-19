@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 
+import type { DeliveryReader } from '../feed/deliveries.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
 import type { Place } from './floor.ts';
 import type { Kit } from './kit.ts';
@@ -20,6 +21,9 @@ export interface SlateSource {
   kit: Kit;
   /** Where each team sits, read live; null until read. */
   floor: Place[] | null;
+  /** The contest's delivery feeds, for a floor map that draws one; null
+      where the screen reads none. */
+  deliveries?: DeliveryReader | null;
 }
 
 type Loaded =
@@ -80,6 +84,7 @@ export function SlateScene({
         {...data}
         kit={source.kit}
         floor={source.floor}
+        deliveries={source.deliveries}
       />
     ) : null;
   }
@@ -91,6 +96,7 @@ export function SlateScene({
       {...data}
       kit={source.kit}
       floor={source.floor}
+      deliveries={source.deliveries}
     />
   );
 }

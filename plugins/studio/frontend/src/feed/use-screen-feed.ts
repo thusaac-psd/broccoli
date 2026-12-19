@@ -14,6 +14,7 @@ import { kitPictures, readKit } from '../slate/kit.ts';
 import type { SlateSource } from '../slate/SlateScene.tsx';
 import type { Served } from '../suggestions/suggestions.ts';
 import { Coalescer } from './coalesce.ts';
+import { type DeliveryReader, DeliveryReads } from './deliveries.ts';
 import { FeedTokens, type IssuedToken } from './feed-token.ts';
 import { PictureCache, pictureHashes } from './pictures.ts';
 import { screensAllowed } from './screens.ts';
@@ -169,6 +170,7 @@ export function useScreenFeed(
     withCrib = false,
     withSuggestions = false,
     staffShow = false,
+    withDeliveryFeeds = false,
     onVenue,
   }: {
     withPictures?: boolean;
@@ -179,6 +181,9 @@ export function useScreenFeed(
         key: the desk's own part of it (who turned Auto on, who moved last)
         is served to staff alone. */
     staffShow?: boolean;
+    /** Keeps the contest's delivery feeds listed even while no floor map
+        reads one: the slate editor offers them. */
+    withDeliveryFeeds?: boolean;
     /** Called when the venue's screens or groups change: a venue screen
         listens on the same stream to learn what to show. */
     onVenue?: () => void;
@@ -306,6 +311,37 @@ export function useScreenFeed(
   }, [artworkCache, kit]);
   const floorBody = feed.floor.data;
   const floor = useMemo(() => readFloor(floorBody), [floorBody]);
+  // Delivery feeds, read only for the floor maps drawn that ask for one.
+  const [reads, setReads] = useState<DeliveryReads | null>(null);
+  const [deliveryVersion, setDeliveryVersion] = useState(0);
+  useEffect(() => {
+    const next = new DeliveryReads({
+      lookupUrl: `${base}/contests/${contestId}/feeds?kind=deliveries`,
+      urlOf: (found) => `${base}/p/${found.plugin_id}${found.path}`,
+      fetch: (url) =>
+        fetchRef.current(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) }),
+      sleep,
+      onChange: () => setDeliveryVersion((v) => v + 1),
+      lookupAlways: withDeliveryFeeds,
+    });
+    setReads(next);
+    return () => next.close();
+  }, [base, contestId, withDeliveryFeeds]);
+  const want = useMemo(
+    () => (reads ? (plugin: string) => reads.want(plugin) : null),
+    [reads],
+  );
+  const deliveries = useMemo<DeliveryReader | null>(
+    () =>
+      reads && want
+        ? {
+            feeds: reads.feeds,
+            of: (plugin) => reads.of(plugin),
+            want,
+          }
+        : null,
+    [reads, want, deliveryVersion],
+  );
   const slates = useMemo<SlateSource>(() => {
     // One version of a slate never changes: each is read once.
     const versions = new Map<string, Promise<unknown>>();
@@ -330,8 +366,18 @@ export function useScreenFeed(
       want: (hashes) => artworkCache?.want(hashes),
       kit,
       floor,
+      deliveries,
     };
-  }, [keyedFetch, base, contestId, artwork, artworkCache, kit, floor]);
+  }, [
+    keyedFetch,
+    base,
+    contestId,
+    artwork,
+    artworkCache,
+    kit,
+    floor,
+    deliveries,
+  ]);
   const boardRows = feed.board.data?.rows;
   useEffect(() => {
     if (withPictures && cache && boardRows) {

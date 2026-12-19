@@ -45,6 +45,10 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const RELAY = 'http://relay.test:8889';
 
 /** Waits for the shot's way in to finish, so a screenshot shows it whole. */
+/** A `#rrggbb` colour as computed styles write it. */
+const hexToRgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
 const settled = (page: Page) =>
   page
     .locator('.bc-screen .scene')
@@ -62,12 +66,14 @@ async function open(
   failPictures = new Set<string>(),
   art: Record<string, Buffer> = {},
   dateFollowsClock = false,
+  translations: Record<string, Record<string, string>> = {},
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const unanswered = await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: routes,
     dateFollowsClock,
+    translations,
   });
   const pictures = await servePictures(page, KEY, failPictures);
   // Broadcast pictures for slates, answered only with the key.
@@ -1199,6 +1205,246 @@ test.describe('program overlay', () => {
       await page.screenshot({ path: info.outputPath(`floor-${locale}.png`) });
     });
   }
+
+  /** A venue's delivery feed, served by a plugin the map knows only from the
+      contest's feed lookup. */
+  const DESK_PLUGIN = 'venue-desk';
+  const DELIVERIES = `/p/${DESK_PLUGIN}/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`;
+  const DESK_NAMES = {
+    en: { [`${DESK_PLUGIN}.feed.deliveries`]: 'Balloons' },
+    'zh-CN': { [`${DESK_PLUGIN}.feed.deliveries`]: '气球' },
+  };
+  const COLOURS = [
+    '#e53935',
+    '#fb8c00',
+    '#fdd835',
+    '#43a047',
+    '#1e88e5',
+    '#8e24aa',
+    '#f5f5f5',
+    '#ec407a',
+    '#00acc1',
+    '#6d4c41',
+    '#7cb342',
+    '#3949ab',
+    '#c0ca33',
+  ];
+  /** What the feed lists over `served`, as a busy hour looks: every tenth
+      team's first solved problem on its way, every fourth team's second
+      handed over; and two entries the board does not show solved, which
+      must not draw. */
+  function deliveriesOver(served: ReturnType<typeof board>) {
+    const list: Record<string, unknown>[] = [];
+    served.rows.forEach((row, i) => {
+      const solved = row.cells.flatMap((cell, j) =>
+        cell.status === 'solved' ? [j] : [],
+      );
+      const add = (j: number | undefined, state: string) => {
+        if (j === undefined) return;
+        list.push({
+          user_id: row.user_id,
+          problem_id: served.problems[j]!.id,
+          color: COLOURS[j],
+          state,
+          at_ms: 0,
+        });
+      };
+      if (i % 10 === 0) add(solved[0], 'out');
+      if (i % 4 === 0) add(solved[1], 'handed');
+    });
+    const pending = served.rows.findIndex((row) =>
+      row.cells.some((cell) => cell.status === 'pending'),
+    );
+    const row = served.rows[pending]!;
+    const j = row.cells.findIndex((cell) => cell.status === 'pending');
+    list.push(
+      {
+        user_id: row.user_id,
+        problem_id: served.problems[j]!.id,
+        color: COLOURS[j],
+        state: 'out',
+        at_ms: 0,
+      },
+      { user_id: 99_999, problem_id: 100, state: 'out', at_ms: 0 },
+    );
+    return {
+      list,
+      frozen: { user_id: row.user_id, problem: served.problems[j]!.id },
+    };
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`deliveries draw on the floor map from the desk, only where the board shows a solve (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true, { teams: 240 });
+      const { list, frozen: held } = deliveriesOver(frozen);
+      const template = TEMPLATES.find((t) => t.id === 'floor')!;
+      const slate = instantiate(template, words(locale));
+      const map = slate.blocks.find((b) => b.kind === 'floor')!;
+      Object.assign(map.props, {
+        room: 'Hall A',
+        deliveries: DESK_PLUGIN,
+        desk_row: 1,
+        desk_col: 1,
+      });
+      const { keyed } = await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => frozen],
+          ['GET', at(FLOOR), () => floor(240)],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'floor', version: 2, slate }),
+          ],
+          [
+            'GET',
+            /^\/contests\/1\/feeds$/,
+            () => [
+              {
+                plugin_id: DESK_PLUGIN,
+                kind: 'deliveries',
+                path: `/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`,
+                label: `${DESK_PLUGIN}.feed.deliveries`,
+              },
+            ],
+          ],
+          ['GET', at(DELIVERIES), () => ({ deliveries: list })],
+        ],
+        PAGE,
+        new Set(),
+        {},
+        false,
+        DESK_NAMES,
+      );
+      const floorMap = page.locator('.bc-floor');
+      await expect(floorMap.locator('.room')).toHaveCount(1);
+      await expect(floorMap.locator('.desk')).toBeVisible();
+      // Hall A's teams: every fourth one has a delivery out and one handed.
+      const hallA = new Set(
+        floor(240)
+          .places.filter((p) => p.room === 'Hall A')
+          .map((p) => p.user_id),
+      );
+      const drawn = list.filter(
+        (d) =>
+          hallA.has(d.user_id as number) &&
+          !(d.user_id === held.user_id && d.problem_id === held.problem) &&
+          d.user_id !== 99_999,
+      );
+      expect(drawn.length).toBeGreaterThan(10);
+      await expect(floorMap.locator('.runs circle')).toHaveCount(drawn.length);
+      await expect(floorMap.locator('.runs line')).toHaveCount(
+        drawn.filter((d) => d.state === 'out').length,
+      );
+      // A cell the frozen board shows pending draws nothing, whatever the
+      // feed says.
+      await expect(
+        floorMap.locator(
+          `.runs circle[data-run="${held.user_id}:${held.problem}"]`,
+        ),
+      ).toHaveCount(0);
+      // Each dot in its problem's colour, on its seat's top edge.
+      const first = drawn[0]!;
+      const dot = floorMap.locator(
+        `.runs circle[data-run="${first.user_id}:${first.problem_id}"]`,
+      );
+      await expect(dot).toHaveCSS('fill', hexToRgb(first.color as string));
+      const seat = (await floorMap
+        .locator(`.seat[data-team="${first.user_id}"]`)
+        .boundingBox())!;
+      const mark = (await dot.boundingBox())!;
+      expect(Math.abs(mark.y + mark.height / 2 - seat.y)).toBeLessThan(1);
+      expect(mark.x).toBeGreaterThanOrEqual(seat.x - 0.5);
+      expect(mark.x + mark.width).toBeLessThanOrEqual(
+        seat.x + seat.width + 0.5,
+      );
+      // The legend names the feed by its own label, and never a runner.
+      const name = locale === 'en' ? 'Balloons' : '气球';
+      await expect(floorMap.locator('.legend')).toContainText(name);
+      // The feed is read with the screen's key.
+      expect(keyed.some((url) => url.includes('/deliveries'))).toBe(true);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`floor-deliveries-${locale}.png`),
+      });
+    });
+  }
+
+  test('every room at 240 seats: deliveries draw as dots alone, and a feed that refuses draws nothing', async ({
+    page,
+  }) => {
+    const frozen = board(true, { teams: 240 });
+    const { list } = deliveriesOver(frozen);
+    const template = TEMPLATES.find((t) => t.id === 'floor')!;
+    const slate = instantiate(template, words('en'));
+    const map = slate.blocks.find((b) => b.kind === 'floor')!;
+    Object.assign(map.props, {
+      deliveries: DESK_PLUGIN,
+      desk_row: 1,
+      desk_col: 1,
+    });
+    let refuse = false;
+    await open(
+      page,
+      [
+        ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+        ['GET', at(`${FEED}/board`), () => frozen],
+        ['GET', at(FLOOR), () => floor(240)],
+        [
+          'GET',
+          at(SHOW.replace(/\/show$/, '/slates/7')),
+          () => ({ id: 7, name: 'floor', version: 2, slate }),
+        ],
+        [
+          'GET',
+          /^\/contests\/1\/feeds$/,
+          () => [
+            {
+              plugin_id: DESK_PLUGIN,
+              kind: 'deliveries',
+              path: `/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`,
+              label: `${DESK_PLUGIN}.feed.deliveries`,
+            },
+          ],
+        ],
+        [
+          'GET',
+          at(DELIVERIES),
+          () =>
+            refuse
+              ? new ErrorReply(403, {
+                  code: 'venue-desk.DELIVERIES_HIDDEN',
+                  message: '',
+                })
+              : { deliveries: list },
+        ],
+      ],
+      PAGE,
+      new Set(),
+      {},
+      false,
+      DESK_NAMES,
+    );
+    const floorMap = page.locator('.bc-floor');
+    await expect(floorMap.locator('.seat')).toHaveCount(240);
+    await expect(floorMap.locator('.room')).toHaveCount(3);
+    // A desk by row and column belongs to one room: with every room drawn
+    // there is none, and no line.
+    await expect(floorMap.locator('.desk')).toHaveCount(0);
+    await expect(floorMap.locator('.runs circle').first()).toBeVisible();
+    await expect(floorMap.locator('.runs line')).toHaveCount(0);
+    // The feed refuses the key: its marks go on the next read, the map stays.
+    refuse = true;
+    await page.clock.runFor(6_000);
+    await expect(floorMap.locator('.runs circle')).toHaveCount(0);
+    await expect(floorMap.locator('.seat')).toHaveCount(240);
+  });
 
   /** Opens the standings template over `served`, in `locale`. */
   async function standings(
