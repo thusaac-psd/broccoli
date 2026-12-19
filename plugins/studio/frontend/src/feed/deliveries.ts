@@ -4,7 +4,11 @@
 
 import { pluginName } from '@broccoli/web-sdk/i18n';
 
-import { type Delivery, readDeliveries } from '../slate/floor.ts';
+import {
+  type Delivery,
+  type DeliveryList,
+  readDeliveries,
+} from '../slate/floor.ts';
 
 /** One feed the contest's feed lookup lists. */
 export interface DeliveryFeed {
@@ -28,7 +32,8 @@ export interface DeliveryReader {
 }
 
 /** How often a wanted feed is read, and the longest wait a run of failed
-    reads backs off to. */
+    reads backs off to. A read whose version is still current costs a few
+    bytes. */
 export const DELIVERY_MS = { read: 5_000, most: 60_000 };
 /** How often the lookup is asked again while anything reads it. */
 export const LOOKUP_MS = 60_000;
@@ -56,7 +61,7 @@ export class DeliveryReads {
   private readonly onChange: () => void;
   private readonly wanted = new Map<string, number>();
   private readonly loops = new Map<string, AbortController>();
-  private readonly lists = new Map<string, Delivery[]>();
+  private readonly lists = new Map<string, DeliveryList>();
   private feedList: DeliveryFeed[] | null = null;
   private lookedAt: Promise<void> | null = null;
   private readonly closed = new AbortController();
@@ -84,7 +89,7 @@ export class DeliveryReads {
   }
 
   of(plugin: string): Delivery[] | null {
-    return this.lists.get(plugin) ?? null;
+    return this.lists.get(plugin)?.deliveries ?? null;
   }
 
   want(plugin: string): () => void {
@@ -170,11 +175,21 @@ export class DeliveryReads {
         this.clear(plugin);
       } else {
         try {
-          const response = await this.fetch(this.urlOf(feed));
+          // The version held: while it is current, the answer is the
+          // version alone.
+          const held = this.lists.get(plugin) ?? null;
+          const url = this.urlOf(feed);
+          const response = await this.fetch(
+            held
+              ? `${url}${url.includes('?') ? '&' : '?'}version=${encodeURIComponent(held.version)}`
+              : url,
+          );
           if (!response.ok) throw new Refused(response.status);
-          const list = readDeliveries(await response.json());
+          const list = readDeliveries(await response.json(), held);
           if (signal.aborted) return;
-          if (list) {
+          if (list === held) {
+            // Nothing changed.
+          } else if (list) {
             this.lists.set(plugin, list);
             this.onChange();
           } else {

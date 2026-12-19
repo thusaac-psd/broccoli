@@ -138,7 +138,7 @@ async function open(page: Page, state = new FakeSlates(), locale = 'en') {
       [
         'GET',
         /^\/p\/venue-desk\/api\/plugins\/venue-desk\/contests\/1\/deliveries$/,
-        () => ({ deliveries: [] }),
+        () => ({ version: 'v0', deliveries: [] }),
       ],
       [
         'POST',

@@ -5,8 +5,8 @@ import type { BoardFeed, BoardRow } from '../feed/types.ts';
 import { readAisles } from './editor/aisles.ts';
 import {
   type Cell,
-  cellBox,
   type Delivery,
+  fitMarks,
   fittedName,
   type FloorProps,
   gridCells,
@@ -15,7 +15,6 @@ import {
   plan,
   readDeliveries,
   readFloor,
-  runMarks,
   shownDeliveries,
   textEms,
 } from './floor.ts';
@@ -248,22 +247,55 @@ const solvedBoard = (): BoardFeed => ({
   ],
 });
 
-test('a delivery feed answer is read with a guard', () => {
+test('a delivery feed answer is read with a guard, its colours sent once', () => {
   assert.equal(readDeliveries({}), null);
+  assert.equal(readDeliveries({ deliveries: [] }), null);
   assert.deepEqual(
     readDeliveries({
+      version: 'v1',
+      colors: { '10': '#FF0000', '11': 'red' },
       deliveries: [
-        { user_id: 2, problem_id: 10, color: '#FF0000', state: 'out' },
-        { user_id: 2, problem_id: 11, color: 'red', state: 'handed' },
+        { user_id: 2, problem_id: 10, state: 'out' },
+        { user_id: 2, problem_id: 11, state: 'handed' },
+        { user_id: 3, problem_id: 12, state: 'handed' },
         { user_id: 3, problem_id: 11, state: 'lost' },
         { user_id: '3', problem_id: 11, state: 'out' },
       ],
     }),
-    [
-      { user_id: 2, problem_id: 10, color: '#FF0000', state: 'out' },
-      { user_id: 2, problem_id: 11, color: undefined, state: 'handed' },
-    ],
+    {
+      version: 'v1',
+      deliveries: [
+        { user_id: 2, problem_id: 10, color: '#FF0000', state: 'out' },
+        { user_id: 2, problem_id: 11, color: undefined, state: 'handed' },
+        { user_id: 3, problem_id: 12, color: undefined, state: 'handed' },
+      ],
+    },
   );
+});
+
+test('an answer with the version alone keeps the list read at that version', () => {
+  const held = readDeliveries({
+    version: 'v1',
+    deliveries: [{ user_id: 2, problem_id: 10, state: 'handed' }],
+  });
+  assert.equal(readDeliveries({ version: 'v1' }, held), held);
+  // A version the reader does not hold, with no list, is no answer.
+  assert.equal(readDeliveries({ version: 'v2' }, held), null);
+  assert.equal(readDeliveries({ version: 'v1' }), null);
+});
+
+test("a seat's marks all fit, or leave room for the +n that counts the rest", () => {
+  // Eight-pixel marks with three between: 87 pixels hold eight.
+  const more = (n: number) => 12 + 8 * String(n).length;
+  assert.deepEqual(fitMarks(3, 87, 8, 3, more), { shown: 3, more: 0 });
+  assert.deepEqual(fitMarks(8, 87, 8, 3, more), { shown: 8, more: 0 });
+  // Thirteen problems solved: as many as leave room for "+n".
+  const fit = fitMarks(13, 87, 8, 3, more);
+  assert.equal(fit.shown + fit.more, 13);
+  assert.ok(fit.shown * 11 + more(fit.more) <= 87);
+  assert.ok((fit.shown + 1) * 11 + more(fit.more - 1) > 87);
+  // A row too narrow for one mark counts them all.
+  assert.deepEqual(fitMarks(2, 4, 8, 3, more), { shown: 0, more: 2 });
 });
 
 test('only a delivery the board shows solved is drawn, whatever the feed lists', () => {
@@ -290,36 +322,4 @@ test('only a delivery the board shows solved is drawn, whatever the feed lists',
   );
   assert.deepEqual(shownDeliveries(feed, null), []);
   assert.deepEqual(shownDeliveries(null, solvedBoard()), []);
-});
-
-test('a delivery on its way runs from the desk to a dot on its seat', () => {
-  const [room] = layoutRooms(
-    places.filter((p) => p.room === 'Hall A'),
-    solvedBoard(),
-    props({ room: 'Hall A', cols: 3, desk_row: 2, desk_col: 3 }),
-    () => 9,
-  );
-  const shown: Delivery[] = [
-    { user_id: 2, problem_id: 10, color: '#d4a72c', state: 'out' },
-    { user_id: 2, problem_id: 11, state: 'handed' },
-    { user_id: 3, problem_id: 11, state: 'handed' },
-  ];
-  const marks = runMarks(room!, shown, 200);
-  const desk = cellBox(room!, 1, 2, 200);
-  const seat = cellBox(room!, 0, 0, 200);
-  assert.equal(marks.length, 3);
-  assert.deepEqual(marks[0]!.from, {
-    x: desk.x + desk.w / 2,
-    y: desk.y + desk.h / 2,
-  });
-  // Both of a seat's dots sit on its top edge, inside it, the first right.
-  assert.equal(marks[0]!.y, seat.y);
-  assert.ok(marks[0]!.x > marks[1]!.x);
-  assert.ok(marks[1]!.x - marks[1]!.r >= seat.x);
-  assert.ok(marks[0]!.x + marks[0]!.r <= seat.x + seat.w);
-  // A handed delivery has no line.
-  assert.equal(marks[1]!.from, null);
-  // With no desk, a delivery on its way is a dot alone.
-  const bare = { ...room!, desk: null };
-  assert.equal(runMarks(bare, shown, 200)[0]!.from, null);
 });

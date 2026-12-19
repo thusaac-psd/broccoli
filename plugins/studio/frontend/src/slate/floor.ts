@@ -337,23 +337,48 @@ export function fittedName(cell: Cell, room: number): string {
 }
 
 /** A hand-out a `deliveries` feed lists: on its way to a team's seat, or
-    handed over a moment ago. */
+    at the seat. */
 export interface Delivery {
   user_id: number;
   problem_id: number;
-  /** The problem's colour, as `#rrggbb`. */
+  /** The problem's colour, as `#rrggbb`, where the venue gave one. */
   color?: string;
   state: 'out' | 'handed';
 }
 
+/** A feed's list as last read, and the version it was read at. */
+export interface DeliveryList {
+  version: string;
+  deliveries: Delivery[];
+}
+
 const COLOR = /^#[0-9a-f]{6}$/i;
 
-/** The deliveries in a `deliveries` feed's answer, each read with a guard;
-    null for an answer that is not one. */
-export function readDeliveries(body: unknown): Delivery[] | null {
-  const list = (body as { deliveries?: unknown } | null)?.deliveries;
-  if (!Array.isArray(list)) return null;
-  return list.flatMap((raw: unknown) => {
+/**
+ * The list in a `deliveries` feed's answer, each entry read with a guard and
+ * given its problem's colour. An answer that carries only the version
+ * `held` was read at means nothing changed, so it is `held` again. Null for
+ * an answer that is neither.
+ */
+export function readDeliveries(
+  body: unknown,
+  held: DeliveryList | null = null,
+): DeliveryList | null {
+  const feed = body as {
+    version?: unknown;
+    colors?: unknown;
+    deliveries?: unknown;
+  } | null;
+  if (!feed || typeof feed.version !== 'string') return null;
+  if (feed.deliveries === undefined) {
+    return held?.version === feed.version ? held : null;
+  }
+  if (!Array.isArray(feed.deliveries)) return null;
+  const colors =
+    feed.colors && typeof feed.colors === 'object'
+      ? (feed.colors as Record<string, unknown>)
+      : {};
+  const deliveries = feed.deliveries.flatMap((raw: unknown): Delivery[] => {
     const d = raw as Record<string, unknown> | null;
     if (
       !d ||
@@ -363,18 +388,18 @@ export function readDeliveries(body: unknown): Delivery[] | null {
     ) {
       return [];
     }
+    const color = colors[String(d.problem_id)];
     return [
       {
         user_id: d.user_id,
         problem_id: d.problem_id,
         color:
-          typeof d.color === 'string' && COLOR.test(d.color)
-            ? d.color
-            : undefined,
+          typeof color === 'string' && COLOR.test(color) ? color : undefined,
         state: d.state,
       },
     ];
   });
+  return { version: feed.version, deliveries };
 }
 
 /**
@@ -424,59 +449,24 @@ export function cellBox(
   };
 }
 
-/** A delivery as a map draws it: a dot on its seat's top edge and, while it
-    is on its way, a line to it from the desk. */
-export interface RunMark {
-  user_id: number;
-  problem_id: number;
-  state: Delivery['state'];
-  color: string | undefined;
-  /** The dot's centre and radius. */
-  x: number;
-  y: number;
-  r: number;
-  /** Where the line starts: the desk's centre; null for no line. */
-  from: { x: number; y: number } | null;
-}
-
 /**
- * The marks of `room` for `shown` (`shownDeliveries`), cells `cell` wide.
- * A seat's dots line up from its right along its top edge, in the board's
- * problem order, as many as fit; a delivery on its way draws its line only
- * where the room has a desk.
+ * How many of a seat's `count` marks fit in a row `width` pixels wide,
+ * each `dot` wide with `gap` between: all of them, or as many as leave room
+ * for the "+n" that counts the rest, `more(n)` pixels wide.
  */
-export function runMarks(
-  room: Room,
-  shown: Delivery[],
-  cell: number,
-): RunMark[] {
-  const seats = new Map(room.cells.map((c) => [c.place.user_id, c]));
-  const desk = room.desk
-    ? cellBox(room, room.desk.row, room.desk.col, cell)
-    : null;
-  const from = desk ? { x: desk.x + desk.w / 2, y: desk.y + desk.h / 2 } : null;
-  const r = Math.max(5, Math.min(14, Math.round(cell * SHAPE.height * 0.14)));
-  const step = r * 2.6;
-  const fits = Math.max(1, Math.floor((cell - r) / step));
-  const placed = new Map<number, number>();
-  const marks: RunMark[] = [];
-  for (const d of shown) {
-    const seat = seats.get(d.user_id);
-    if (!seat) continue;
-    const k = placed.get(d.user_id) ?? 0;
-    if (k >= fits) continue;
-    placed.set(d.user_id, k + 1);
-    const box = cellBox(room, seat.row, seat.col, cell);
-    marks.push({
-      user_id: d.user_id,
-      problem_id: d.problem_id,
-      state: d.state,
-      color: d.color,
-      x: box.x + box.w - r * 1.6 - k * step,
-      y: box.y,
-      r,
-      from: d.state === 'out' ? from : null,
-    });
+export function fitMarks(
+  count: number,
+  width: number,
+  dot: number,
+  gap: number,
+  more: (n: number) => number,
+): { shown: number; more: number } {
+  const fits = (room: number) =>
+    Math.max(0, Math.floor((room + gap) / (dot + gap)));
+  if (count <= fits(width)) return { shown: count, more: 0 };
+  for (let shown = Math.min(count, fits(width)); shown >= 0; shown -= 1) {
+    const rest = count - shown;
+    if (shown * (dot + gap) + more(rest) <= width) return { shown, more: rest };
   }
-  return marks;
+  return { shown: 0, more: count };
 }

@@ -1631,40 +1631,77 @@
   color: var(--bc-paper);
   white-space: nowrap;
 }
-/* Deliveries: a dot in the problem's colour on the seat's top edge, ringed
-   in ink so it reads against any seat, and a flat line from the desk to it
-   while it is on its way. A feed with no colour draws in paper. */
-.bc-screen .bc-floor .runs {
+/* Deliveries, inside the seat along its bottom edge: a filled dot in the
+   problem's colour once the balloon is at the seat, a ring in it that
+   gently pulses while it is on its way. A thin light outline keeps a dark
+   colour visible on the dark seat, a dark one on a top-three seat. A feed
+   with no colour draws in paper. */
+.bc-screen .bc-floor .marks {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: max(var(--bc-mark), 12px);
   pointer-events: none;
 }
-.bc-screen .bc-floor .runs line {
-  stroke: var(--bc-paper);
-  stroke-width: 2px;
-  stroke-linecap: round;
+.bc-screen .bc-floor .marks i,
+.bc-screen .bc-floor .flight {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--bc-mark);
+  height: var(--bc-mark);
+  border-radius: 50%;
+  background: var(--bc-run, var(--bc-paper));
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7);
 }
-.bc-screen .bc-floor .runs circle {
-  fill: var(--bc-paper);
-  stroke: var(--bc-ink);
-  stroke-width: 3px;
+.bc-screen .bc-floor .marks i[data-state='out'] {
+  border: max(2px, calc(var(--bc-mark) / 4)) solid
+    var(--bc-run, var(--bc-paper));
+  background: transparent;
+  animation: bc-floor-pulse 1.6s ease-in-out infinite;
+}
+.bc-screen .bc-floor .seat[data-top] .marks i {
+  box-shadow: 0 0 0 1px rgb(18 11 38 / 0.8);
+}
+.bc-screen .bc-floor .marks em {
+  font-size: 12px;
+  font-style: normal;
+  font-weight: var(--bc-weight-strong);
+  line-height: 1;
+  color: var(--bc-paper-2);
+  font-feature-settings: var(--bc-figures);
+}
+.bc-screen .bc-floor .seat[data-top] .marks em {
+  color: inherit;
+}
+.bc-screen .bc-floor .flight {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+}
+@keyframes bc-floor-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bc-screen .bc-floor .marks i[data-state='out'] {
+    animation: none;
+  }
 }
 .bc-screen .bc-floor .legend i[data-run] {
-  border-radius: 50%;
-  background: var(--bc-paper);
-  box-shadow: 0 0 0 3px var(--bc-ink);
+  box-sizing: border-box;
   width: 20px;
   height: 20px;
+  border-radius: 50%;
+  background: var(--bc-paper);
 }
 .bc-screen .bc-floor .legend i[data-run='out'] {
-  width: 32px;
-  height: 3px;
-  border-radius: 2px;
-  box-shadow: none;
+  border: 4px solid var(--bc-paper);
+  background: transparent;
 }
 
 /* A clock in its units: each figure with its name beneath, flat, and a

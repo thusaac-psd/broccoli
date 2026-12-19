@@ -16,7 +16,7 @@ const FEED = {
   label: 'venue-desk.feed.deliveries',
 };
 const URL_OF = '/p/venue-desk/api/plugins/venue-desk/contests/1/deliveries';
-const OUT = { user_id: 1, problem_id: 10, state: 'out', at_ms: 0 };
+const OUT = { user_id: 1, problem_id: 10, state: 'out' };
 
 /** Lets every queued promise settle. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -40,7 +40,10 @@ function harness({
     urlOf: (feed) => `/p/${feed.plugin_id}${feed.path}`,
     fetch: (url) => {
       asked.push(url);
-      const [status, body] = answers.get(url)?.shift() ?? [404, {}];
+      // An answer is queued for the address without the version held.
+      const [status, body] = answers
+        .get(url.replace(/[?&]version=[^&]*$/, ''))
+        ?.shift() ?? [404, {}];
       if (status === 0) return Promise.reject(new TypeError('offline'));
       return Promise.resolve(new Response(JSON.stringify(body), { status }));
     },
@@ -80,7 +83,7 @@ test('nothing is read until a map wants a feed, and nothing once it goes', async
   await settle();
   assert.deepEqual(h.asked, []);
   h.answer(LOOKUP, [200, [FEED]]);
-  h.answer(URL_OF, [200, { deliveries: [OUT] }]);
+  h.answer(URL_OF, [200, { version: 'v1', deliveries: [OUT] }]);
   const stop = h.reads.want('venue-desk');
   await settle();
   assert.deepEqual(h.asked, [LOOKUP, URL_OF]);
@@ -97,10 +100,41 @@ test('nothing is read until a map wants a feed, and nothing once it goes', async
   assert.equal(h.waits.length, 0);
 });
 
+test('a read sends the version it holds, and an answer of that version alone keeps the list', async () => {
+  const h = harness();
+  h.answer(LOOKUP, [200, [FEED]]);
+  h.answer(
+    URL_OF,
+    [200, { version: 'v1', colors: { '10': '#d4a72c' }, deliveries: [OUT] }],
+    [200, { version: 'v1' }],
+    [200, { version: 'v2', deliveries: [] }],
+  );
+  h.reads.want('venue-desk');
+  await settle();
+  const first = h.reads.of('venue-desk');
+  assert.deepEqual(first, [
+    { user_id: 1, problem_id: 10, color: '#d4a72c', state: 'out' },
+  ]);
+  const changes = h.changes();
+  await h.tick();
+  assert.equal(h.asked[h.asked.length - 1], `${URL_OF}?version=v1`);
+  // Unchanged: the same list, and nothing redraws.
+  assert.equal(h.reads.of('venue-desk'), first);
+  assert.equal(h.changes(), changes);
+  await h.tick();
+  assert.equal(h.asked[h.asked.length - 1], `${URL_OF}?version=v1`);
+  assert.deepEqual(h.reads.of('venue-desk'), []);
+  assert.equal(h.changes(), changes + 1);
+});
+
 test('two maps of one feed share one read, which stops when both go', async () => {
   const h = harness();
   h.answer(LOOKUP, [200, [FEED]]);
-  h.answer(URL_OF, [200, { deliveries: [] }], [200, { deliveries: [] }]);
+  h.answer(
+    URL_OF,
+    [200, { version: 'v0', deliveries: [] }],
+    [200, { version: 'v0', deliveries: [] }],
+  );
   const first = h.reads.want('venue-desk');
   const second = h.reads.want('venue-desk');
   await settle();
@@ -108,7 +142,7 @@ test('two maps of one feed share one read, which stops when both go', async () =
   first();
   first();
   await h.tick();
-  assert.deepEqual(h.asked, [LOOKUP, URL_OF, URL_OF]);
+  assert.deepEqual(h.asked, [LOOKUP, URL_OF, `${URL_OF}?version=v0`]);
   second();
   await h.tick();
   assert.equal(h.asked.length, 3);
@@ -119,7 +153,7 @@ test('failed reads back off to a minute; a refusal clears the marks, an outage k
   h.answer(LOOKUP, [200, [FEED]]);
   h.answer(
     URL_OF,
-    [200, { deliveries: [OUT] }],
+    [200, { version: 'v1', deliveries: [OUT] }],
     [0, null],
     [503, {}],
     [503, {}],
@@ -139,7 +173,7 @@ test('failed reads back off to a minute; a refusal clears the marks, an outage k
   for (let i = 0; i < 4; i++) waits.push(await h.tick());
   assert.deepEqual(waits, [20_000, 40_000, DELIVERY_MS.most, DELIVERY_MS.most]);
   // A good answer brings the pace back.
-  h.answer(URL_OF, [200, { deliveries: [OUT] }]);
+  h.answer(URL_OF, [200, { version: 'v1', deliveries: [OUT] }]);
   await h.tick();
   assert.notEqual(h.reads.of('venue-desk'), null);
   assert.equal(h.waits[0]?.ms, DELIVERY_MS.read);
@@ -152,7 +186,7 @@ test('a feed the lookup stops listing draws nothing; the lookup is asked again e
     URL_OF,
     ...Array.from({ length: 20 }, (): [number, unknown] => [
       200,
-      { deliveries: [OUT] },
+      { version: 'v1', deliveries: [OUT] },
     ]),
   );
   h.reads.want('venue-desk');
