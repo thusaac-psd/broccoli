@@ -83,6 +83,8 @@ class FakeSlates {
   kitSaves: Record<string, unknown>[] = [];
   /** Where the teams sit. */
   floor: unknown = { places: [] };
+  /** The contest's delivery feeds, as the feed lookup lists them. */
+  feeds: unknown[] = [];
   /** The scene on program. */
   program = 'board';
   /** Uploads are refused as too large. */
@@ -120,16 +122,24 @@ class FakeSlates {
 }
 
 async function open(page: Page, state = new FakeSlates(), locale = 'en') {
+  const desk = 'venue-desk.feed.deliveries';
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.addInitScript((lang) => {
     if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
   }, locale);
   await mockApi(page, 'admin', {
     plugins: ['studio'],
+    translations: { en: { [desk]: 'Balloons' }, 'zh-CN': { [desk]: '气球' } },
     pluginRoutes: [
       ['GET', at(SHOW), () => show(state.program, { slate: 3 })],
       ['GET', at(`${FEED}/board`), () => board(false)],
       ['GET', at(FLOOR), () => state.floor],
+      ['GET', /^\/contests\/1\/feeds$/, () => state.feeds],
+      [
+        'GET',
+        /^\/p\/venue-desk\/api\/plugins\/venue-desk\/contests\/1\/deliveries$/,
+        () => ({ version: 'v0', deliveries: [] }),
+      ],
       [
         'POST',
         /^\/contests\/1\/broadcast-keys$/,
@@ -907,6 +917,64 @@ test.describe('slate editor layout', () => {
     await expect(inspector.getByLabel('Columns', { exact: true })).toHaveCount(
       0,
     );
+  });
+
+  test("a floor map offers the contest's delivery feed by its own name, and places the desk", async ({
+    page,
+  }, info) => {
+    const state = new FakeSlates();
+    state.floor = floor(200);
+    state.slate.slate = {
+      theme: 'default',
+      background: { source: 'theme', fit: 'cover' },
+      blocks: [
+        {
+          id: 'a',
+          x: 96,
+          y: 96,
+          w: 1728,
+          h: 888,
+          kind: 'floor',
+          props: { room: 'Hall B', rows: 0, cols: 0, aisles: [], grid: '' },
+        },
+      ],
+    };
+    // A contest with no feed says so, and offers nothing to turn on.
+    await open(page, state);
+    await page.locator('[data-edit-block="a"]').click();
+    const inspector = page.getByTestId('inspector-block');
+    await expect(inspector.locator('[data-note="no-deliveries"]')).toHaveText(
+      'This contest has no delivery feed.',
+    );
+    await expect(
+      inspector.getByRole('combobox', { name: 'Deliveries on the map' }),
+    ).toHaveCount(0);
+
+    state.feeds = [
+      {
+        plugin_id: 'venue-desk',
+        kind: 'deliveries',
+        path: '/api/plugins/venue-desk/contests/1/deliveries',
+        label: 'venue-desk.feed.deliveries',
+      },
+    ];
+    await page.reload();
+    await page.locator('[data-edit-block="a"]').click();
+    const choice = inspector.getByRole('combobox', {
+      name: 'Deliveries on the map',
+    });
+    await expect(choice).toHaveText('Off');
+    await choice.click();
+    await page.getByRole('option', { name: 'Balloons' }).click();
+    await inspector.getByLabel('Desk row').fill('1');
+    await inspector.getByLabel('Desk column').fill('1');
+    const canvas = page.getByTestId('slate-canvas');
+    await expect(canvas.locator('.bc-floor .desk')).toHaveText('Desk');
+    // The desk takes the first cell; Hall B's 96 teams all keep a seat.
+    await expect(canvas.locator('.bc-floor .seat')).toHaveCount(96);
+    await page.screenshot({
+      path: info.outputPath('floor-deliveries-inspector.png'),
+    });
   });
 
   for (const locale of ['en', 'zh-CN']) {

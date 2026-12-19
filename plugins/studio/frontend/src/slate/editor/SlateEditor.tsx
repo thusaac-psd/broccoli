@@ -159,7 +159,9 @@ function Workbench({
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const api = useSlatesApi(contestId);
-  const feed = useScreenFeed(contestId, consoleKey);
+  const feed = useScreenFeed(contestId, consoleKey, {
+    withDeliveryFeeds: true,
+  });
   const now = useServerNow(1_000);
   const rooms = useMemo(
     () => floorRooms(feed.slates.floor),
@@ -565,6 +567,7 @@ function Workbench({
             now,
             kit: feed.slates.kit,
             floor: feed.slates.floor,
+            deliveries: feed.slates.deliveries,
           }
         : null,
     [
@@ -574,6 +577,7 @@ function Workbench({
       now,
       feed.slates.kit,
       feed.slates.floor,
+      feed.slates.deliveries,
     ],
   );
 
@@ -1044,6 +1048,7 @@ function Workbench({
               artwork={feed.slates.artwork}
               kit={feed.slates.kit}
               rooms={rooms}
+              deliveryFeeds={feed.slates.deliveries?.feeds ?? null}
               onProps={(patch) =>
                 block && change(ops.setProps(slate, block.id, patch))
               }

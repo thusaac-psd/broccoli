@@ -45,6 +45,10 @@ const at = (path: string) => new RegExp(`^${path.replace(/[/.]/g, '\\$&')}$`);
 const RELAY = 'http://relay.test:8889';
 
 /** Waits for the shot's way in to finish, so a screenshot shows it whole. */
+/** A `#rrggbb` colour as computed styles write it. */
+const hexToRgb = (hex: string) =>
+  `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+
 const settled = (page: Page) =>
   page
     .locator('.bc-screen .scene')
@@ -62,12 +66,14 @@ async function open(
   failPictures = new Set<string>(),
   art: Record<string, Buffer> = {},
   dateFollowsClock = false,
+  translations: Record<string, Record<string, string>> = {},
 ) {
   await page.setViewportSize({ width: 1920, height: 1080 });
   const unanswered = await mockApi(page, 'guest', {
     plugins: ['studio'],
     pluginRoutes: routes,
     dateFollowsClock,
+    translations,
   });
   const pictures = await servePictures(page, KEY, failPictures);
   // Broadcast pictures for slates, answered only with the key.
@@ -1197,6 +1203,423 @@ test.describe('program overlay', () => {
       expect(overlaps).toEqual([]);
       await settled(page);
       await page.screenshot({ path: info.outputPath(`floor-${locale}.png`) });
+    });
+  }
+
+  /** A venue's delivery feed, served by a plugin the map knows only from the
+      contest's feed lookup. */
+  const DESK_PLUGIN = 'venue-desk';
+  const DELIVERIES = `/p/${DESK_PLUGIN}/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`;
+  const DESK_NAMES = {
+    en: { [`${DESK_PLUGIN}.feed.deliveries`]: 'Balloons' },
+    'zh-CN': { [`${DESK_PLUGIN}.feed.deliveries`]: '气球' },
+  };
+  const COLOURS = [
+    '#e53935',
+    '#fb8c00',
+    '#fdd835',
+    '#43a047',
+    '#1e88e5',
+    '#8e24aa',
+    '#f5f5f5',
+    '#ec407a',
+    '#00acc1',
+    '#6d4c41',
+    '#7cb342',
+    '#3949ab',
+    '#c0ca33',
+  ];
+  /** What the feed answers over `served`, as a busy hour looks: every
+      twenty-fourth team's first solved problem on its way (ten at 240
+      teams), every third team's next two at the seat, and every one of the
+      leader's at its seat; and two entries the board does not show solved,
+      which must not draw. `extra` adds entries, `version` names the list. */
+  function deliveriesOver(
+    served: ReturnType<typeof board>,
+    { version = 'v1', extra = [] as Record<string, unknown>[] } = {},
+  ) {
+    const list: Record<string, unknown>[] = [];
+    served.rows.forEach((row, i) => {
+      const solved = row.cells.flatMap((cell, j) =>
+        cell.status === 'solved' ? [j] : [],
+      );
+      const add = (j: number | undefined, state: string) => {
+        if (j === undefined) return;
+        list.push({
+          user_id: row.user_id,
+          problem_id: served.problems[j]!.id,
+          state,
+        });
+      };
+      if (i % 24 === 0) add(solved[0], 'out');
+      if (i === 0) solved.slice(1).forEach((j) => add(j, 'handed'));
+      else if (i % 3 === 0) solved.slice(1, 3).forEach((j) => add(j, 'handed'));
+      else if (i % 9 === 1) add(solved[1], 'handed');
+    });
+    const pending = served.rows.findIndex((row) =>
+      row.cells.some((cell) => cell.status === 'pending'),
+    );
+    const row = served.rows[pending]!;
+    const j = row.cells.findIndex((cell) => cell.status === 'pending');
+    list.push(
+      {
+        user_id: row.user_id,
+        problem_id: served.problems[j]!.id,
+        state: 'out',
+      },
+      { user_id: 99_999, problem_id: 100, state: 'out' },
+      ...extra,
+    );
+    const colors = Object.fromEntries(
+      served.problems.map((p, k) => [String(p.id), COLOURS[k]]),
+    );
+    return {
+      body: { version, colors, deliveries: list },
+      list,
+      colors,
+      frozen: { user_id: row.user_id, problem: served.problems[j]!.id },
+    };
+  }
+
+  /** The feed the floor map's tests serve: the lookup lists it, and its
+      answers come from `answer`, given the version the map holds. */
+  function deliveryRoutes(
+    answer: (held: string | null) => unknown,
+  ): [string, RegExp, (url: URL) => unknown][] {
+    return [
+      [
+        'GET',
+        /^\/contests\/1\/feeds$/,
+        () => [
+          {
+            plugin_id: DESK_PLUGIN,
+            kind: 'deliveries',
+            path: `/api/plugins/${DESK_PLUGIN}/contests/1/deliveries`,
+            label: `${DESK_PLUGIN}.feed.deliveries`,
+          },
+        ],
+      ],
+      [
+        'GET',
+        at(DELIVERIES),
+        (url: URL) => answer(url.searchParams.get('version')),
+      ],
+    ];
+  }
+
+  /** What a floor map draws for its deliveries, per seat: each mark's
+      key, state and box, the "+n" it counts, and the boxes of the seat, its
+      name and figure. */
+  async function drawnMarks(page: Page) {
+    return page.locator('.bc-floor .seat').evaluateAll((seats) =>
+      seats.flatMap((seat) => {
+        const marks = Array.from(
+          seat.querySelectorAll<HTMLElement>('.marks i'),
+        );
+        const more = seat.querySelector<HTMLElement>('.marks em');
+        if (marks.length === 0 && !more) return [];
+        const box = (el: Element | null) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y, w: r.width, h: r.height };
+        };
+        return [
+          {
+            team: Number((seat as HTMLElement).dataset.team),
+            top: (seat as HTMLElement).dataset.top ?? null,
+            seat: box(seat)!,
+            name: box(seat.querySelector('.name')),
+            nameText: seat.querySelector('.name')?.textContent ?? '',
+            figure: box(seat.querySelector('.figure')),
+            marks: marks.map((m) => ({
+              key: m.dataset.run!,
+              state: m.dataset.state!,
+              box: box(m)!,
+              fill: getComputedStyle(m).backgroundColor,
+              ring: getComputedStyle(m).borderTopColor,
+            })),
+            more: more ? Number(more.dataset.more) : 0,
+            moreBox: box(more),
+          },
+        ];
+      }),
+    );
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`deliveries draw inside their seats on the floor map, only where the board shows a solve (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true, { teams: 240 });
+      const first = deliveriesOver(frozen);
+      // A balloon sent out after the map is on air: the first of Hall A's
+      // teams with a solve that is neither on its way nor at the seat.
+      const hallA = new Set(
+        floor(240)
+          .places.filter((p) => p.room === 'Hall A')
+          .map((p) => p.user_id),
+      );
+      const listed = new Set(
+        first.list.map((d) => `${d.user_id}:${d.problem_id}`),
+      );
+      const sent = frozen.rows.flatMap((row) =>
+        hallA.has(row.user_id)
+          ? row.cells.flatMap((cell, j) =>
+              cell.status === 'solved' &&
+              !listed.has(`${row.user_id}:${frozen.problems[j]!.id}`)
+                ? [
+                    {
+                      user_id: row.user_id,
+                      problem_id: frozen.problems[j]!.id,
+                      state: 'out',
+                    },
+                  ]
+                : [],
+            )
+          : [],
+      )[3]!;
+      const second = deliveriesOver(frozen, { version: 'v2', extra: [sent] });
+      let served = first;
+      const asked: (string | null)[] = [];
+      const template = TEMPLATES.find((t) => t.id === 'floor')!;
+      const slate = instantiate(template, words(locale))!;
+      const map = slate.blocks.find((b) => b.kind === 'floor')!;
+      Object.assign(map.props, {
+        room: 'Hall A',
+        deliveries: DESK_PLUGIN,
+        desk_row: 1,
+        desk_col: 1,
+      });
+      const { keyed } = await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => frozen],
+          ['GET', at(FLOOR), () => floor(240)],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'floor', version: 2, slate }),
+          ],
+          ...deliveryRoutes((held) => {
+            asked.push(held);
+            return held === served.body.version
+              ? { version: held }
+              : served.body;
+          }),
+        ],
+        PAGE,
+        new Set(),
+        {},
+        false,
+        DESK_NAMES,
+      );
+      const floorMap = page.locator('.bc-floor');
+      await expect(floorMap.locator('.room')).toHaveCount(1);
+      await expect(floorMap.locator('.desk')).toBeVisible();
+      const drawn = first.list.filter(
+        (d) =>
+          hallA.has(d.user_id as number) &&
+          !(
+            d.user_id === first.frozen.user_id &&
+            d.problem_id === first.frozen.problem
+          ) &&
+          d.user_id !== 99_999,
+      );
+      expect(drawn.length).toBeGreaterThan(20);
+      await expect(floorMap.locator('.marks').first()).toBeVisible();
+      // No lines: every mark sits in its seat.
+      await expect(floorMap.locator('svg, line')).toHaveCount(0);
+      const seats = await drawnMarks(page);
+      // Every delivery the board shows solved is a mark or counted in "+n".
+      expect(seats.reduce((sum, s) => sum + s.marks.length + s.more, 0)).toBe(
+        drawn.length,
+      );
+      // A cell the frozen board shows pending draws nothing, whatever the
+      // feed says.
+      expect(seats.flatMap((s) => s.marks.map((m) => m.key))).not.toContain(
+        `${first.frozen.user_id}:${first.frozen.problem}`,
+      );
+      for (const s of seats) {
+        for (const m of [...s.marks.map((m) => m.box), s.moreBox]) {
+          if (!m) continue;
+          // Inside the tile, along its bottom edge, under the name.
+          expect(m.x).toBeGreaterThanOrEqual(s.seat.x);
+          expect(m.x + m.w).toBeLessThanOrEqual(s.seat.x + s.seat.w + 0.5);
+          expect(m.y + m.h).toBeLessThanOrEqual(s.seat.y + s.seat.h);
+          expect(m.y).toBeGreaterThan(s.seat.y + s.seat.h / 2);
+          if (s.name)
+            expect(m.y).toBeGreaterThanOrEqual(s.name.y + s.name.h - 2);
+          if (s.figure) {
+            expect(m.y).toBeGreaterThanOrEqual(s.figure.y + s.figure.h - 2);
+          }
+        }
+        // Each mark in its problem's colour: filled at the seat, a ring on
+        // its way.
+        for (const m of s.marks) {
+          const problem = Number(m.key.split(':')[1]);
+          const colour = hexToRgb(first.colors[String(problem)]!);
+          if (m.state === 'handed') expect(m.fill).toBe(colour);
+          else {
+            expect(m.ring).toBe(colour);
+            expect(m.fill).toBe('rgba(0, 0, 0, 0)');
+          }
+        }
+      }
+      // The leader's eleven solves: as many as fit, then "+n"; its rank and
+      // count stay readable above them.
+      const leader = seats.find((s) => s.team === frozen.rows[0]!.user_id);
+      if (leader) {
+        expect(leader.top).toBe('1');
+        expect(leader.more).toBeGreaterThan(0);
+        expect(leader.figure).not.toBeNull();
+        expect(leader.figure!.h).toBeGreaterThan(0);
+      }
+      expect(seats.some((s) => s.top !== null)).toBe(true);
+      // The legend: a ring for on the way, a dot for at the seat, named by
+      // the feed's own label, and no colours to list.
+      const name = locale === 'en' ? 'Balloons' : '气球';
+      const legend = floorMap.locator('.legend');
+      await expect(legend.locator('i[data-run="out"]')).toBeVisible();
+      await expect(legend.locator('i[data-run="handed"]')).toBeVisible();
+      await expect(legend).toContainText(name);
+      // The feed is read with the screen's key, then with the version held.
+      expect(keyed.some((url) => url.includes('/deliveries'))).toBe(true);
+      await page.clock.runFor(6_000);
+      await expect.poll(() => asked.includes('v1')).toBe(true);
+      // Nothing has been sent out since the map went on air: no flight.
+      await expect(floorMap.locator('.flight')).toHaveCount(0);
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`floor-deliveries-${locale}.png`),
+      });
+      // A balloon goes out: one dot travels from the desk to its ring, once.
+      // Each flight is recorded as it comes and goes, since the clock may
+      // run past its whole life before the check looks.
+      await floorMap.evaluate((map) => {
+        const seen: string[] = [];
+        (window as unknown as { flights: string[] }).flights = seen;
+        new MutationObserver((changes) => {
+          for (const change of changes) {
+            for (const node of Array.from(change.addedNodes)) {
+              const key = (node as HTMLElement).dataset?.flight;
+              if (key) seen.push(key);
+            }
+            for (const node of Array.from(change.removedNodes)) {
+              const key = (node as HTMLElement).dataset?.flight;
+              if (key) seen.push(`gone ${key}`);
+            }
+          }
+        }).observe(map, { childList: true, subtree: true });
+      });
+      const flights = () =>
+        page.evaluate(
+          () => (window as unknown as { flights: string[] }).flights,
+        );
+      served = second;
+      const key = `${sent.user_id}:${sent.problem_id}`;
+      await page.clock.runFor(5_000);
+      await expect.poll(flights).toContain(key);
+      const ring = floorMap.locator(`.marks i[data-run="${key}"]`);
+      await expect(ring).toHaveAttribute('data-state', 'out');
+      // It lands after its run and leaves the ring.
+      await page.clock.runFor(1_500);
+      await expect.poll(flights).toEqual([key, `gone ${key}`]);
+      await expect(floorMap.locator('.flight')).toHaveCount(0);
+      await expect(ring).toBeVisible();
+      // The next read changes nothing: no flight again.
+      await page.clock.runFor(5_000);
+      await expect
+        .poll(() => asked.filter((v) => v === 'v2').length)
+        .toBeGreaterThanOrEqual(1);
+      expect(await flights()).toEqual([key, `gone ${key}`]);
+    });
+  }
+
+  for (const locale of ['en', 'zh-CN']) {
+    test(`every room at 240 seats: deliveries draw inside the seats, and a feed that refuses draws nothing (${locale})`, async ({
+      page,
+    }, info) => {
+      await page.addInitScript((lang) => {
+        if (lang !== 'en') localStorage.setItem('broccoli-locale', lang);
+      }, locale);
+      const frozen = board(true, { teams: 240 });
+      const { body, list } = deliveriesOver(frozen);
+      const template = TEMPLATES.find((t) => t.id === 'floor')!;
+      const slate = instantiate(template, words(locale))!;
+      const map = slate.blocks.find((b) => b.kind === 'floor')!;
+      Object.assign(map.props, {
+        deliveries: DESK_PLUGIN,
+        desk_row: 1,
+        desk_col: 1,
+      });
+      let refuse = false;
+      await open(
+        page,
+        [
+          ['GET', at(SHOW), () => show('slate', { slate: 7, version: 2 })],
+          ['GET', at(`${FEED}/board`), () => frozen],
+          ['GET', at(FLOOR), () => floor(240)],
+          [
+            'GET',
+            at(SHOW.replace(/\/show$/, '/slates/7')),
+            () => ({ id: 7, name: 'floor', version: 2, slate }),
+          ],
+          ...deliveryRoutes(() =>
+            refuse
+              ? new ErrorReply(403, {
+                  code: 'venue-desk.DELIVERIES_HIDDEN',
+                  message: '',
+                })
+              : body,
+          ),
+        ],
+        PAGE,
+        new Set(),
+        {},
+        false,
+        DESK_NAMES,
+      );
+      const floorMap = page.locator('.bc-floor');
+      await expect(floorMap.locator('.seat')).toHaveCount(240);
+      await expect(floorMap.locator('.room')).toHaveCount(3);
+      // A desk by row and column belongs to one room: with every room drawn
+      // there is none, and nothing travels.
+      await expect(floorMap.locator('.desk')).toHaveCount(0);
+      await expect(floorMap.locator('.marks i').first()).toBeVisible();
+      const seats = await drawnMarks(page);
+      const out = seats
+        .flatMap((s) => s.marks)
+        .filter((m) => m.state === 'out');
+      const handed = seats
+        .flatMap((s) => s.marks)
+        .filter((m) => m.state === 'handed');
+      // About ten on their way and about a hundred and fifty at the seat.
+      expect(out.length).toBe(list.filter((d) => d.state === 'out').length - 2);
+      expect(out.length).toBeGreaterThanOrEqual(9);
+      expect(
+        handed.length + seats.reduce((sum, s) => sum + s.more, 0),
+      ).toBeGreaterThanOrEqual(140);
+      // A seat's name stays readable with its marks on.
+      for (const s of seats) {
+        expect(s.nameText).not.toBe('');
+        for (const m of s.marks) {
+          if (s.name)
+            expect(m.box.y).toBeGreaterThanOrEqual(s.name.y + s.name.h - 2);
+        }
+      }
+      await settled(page);
+      await page.screenshot({
+        path: info.outputPath(`floor-deliveries-every-room-${locale}.png`),
+      });
+      // The feed refuses the key: its marks go on the next read, the map stays.
+      refuse = true;
+      await page.clock.runFor(6_000);
+      await expect(floorMap.locator('.marks')).toHaveCount(0);
+      await expect(floorMap.locator('.seat')).toHaveCount(240);
     });
   }
 

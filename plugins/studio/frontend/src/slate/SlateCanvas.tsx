@@ -15,6 +15,7 @@ import {
   formatClock,
   lengthParts,
 } from '../clock.ts';
+import type { DeliveryReader } from '../feed/deliveries.ts';
 import type { BoardFeed, RunFeed, ScreenContest } from '../feed/types.ts';
 import type { Pictures } from '../feed/use-screen-feed.ts';
 import { Qr } from '../setup/Qr.tsx';
@@ -67,6 +68,8 @@ export interface SlateData {
   kit?: Kit;
   /** Where each team sits, for a floor map; null until read. */
   floor?: Place[] | null;
+  /** The contest's delivery feeds, for a floor map that draws one. */
+  deliveries?: DeliveryReader | null;
   /** This screen plays sound: only the program overlay does, so a test
       tone is heard on air and nowhere else. */
   audible?: boolean;

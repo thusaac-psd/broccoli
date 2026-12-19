@@ -79,6 +79,11 @@ Open the screen address from **Venue screens** on each projector or TV, full
 screen. Each screen shows a code. Enter it under **Pair a screen**, give the
 screen a name and a group, and check that the name appears on that screen.
 
+A floor map on a venue screen shows the seats but no balloons. Balloons serves
+its deliveries only to overlay, desk and director keys and to the contest's
+staff, since everyone in the hall can see a venue screen. The map draws no
+marks there and shows no error.
+
 ## The tech check
 
 Run it with the teams at their machines, before the contest starts.

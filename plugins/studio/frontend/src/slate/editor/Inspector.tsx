@@ -1,4 +1,4 @@
-import { useTranslation } from '@broccoli/web-sdk/i18n';
+import { pluginName, useTranslation } from '@broccoli/web-sdk/i18n';
 import {
   Button,
   Input,
@@ -15,6 +15,7 @@ import {
 import { cn } from '@broccoli/web-sdk/utils';
 import { type ReactNode, useId } from 'react';
 
+import { type DeliveryFeed, feedName } from '../../feed/deliveries.ts';
 import type { Pictures } from '../../feed/use-screen-feed.ts';
 import type { FloorProps } from '../floor.ts';
 import { type Kit, readableColour } from '../kit.ts';
@@ -91,6 +92,9 @@ interface Props {
   kit: Kit;
   /** The rooms teams sit in, for a floor map's room. */
   rooms: string[];
+  /** The contest's delivery feeds, for a floor map's deliveries; null
+      until looked up. */
+  deliveryFeeds: DeliveryFeed[] | null;
   onProps: (patch: Record<string, unknown>) => void;
   onPlace: (rect: Rect) => void;
   onBackground: (background: Slate['background']) => void;
@@ -109,6 +113,7 @@ export function Inspector({
   artwork,
   kit,
   rooms,
+  deliveryFeeds,
   onProps,
   onPlace,
   onBackground,
@@ -430,7 +435,12 @@ export function Inspector({
         </>
       ) : null}
       {block.kind === 'floor' ? (
-        <FloorFields props={block.props} rooms={rooms} onProps={onProps} />
+        <FloorFields
+          props={block.props}
+          rooms={rooms}
+          feeds={deliveryFeeds}
+          onProps={onProps}
+        />
       ) : null}
       {block.kind === 'chart' ? (
         <SelectField
@@ -693,13 +703,18 @@ function FitField({
 function FloorFields({
   props,
   rooms,
+  feeds,
   onProps,
 }: {
   props: FloorProps;
   rooms: string[];
+  feeds: DeliveryFeed[] | null;
   onProps: (patch: Record<string, unknown>) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, lookup } = useTranslation();
+  const chosen = props.deliveries ?? '';
+  // One room by rows and columns: the desk is a row and column of it.
+  const oneRoom = props.room !== '' || rooms.length <= 1;
   const pasted = props.grid.trim() !== '';
   const every = '\u0000every';
   return (
@@ -782,9 +797,85 @@ function FloorFields({
       <p className="text-muted-foreground text-xs">
         {t('studio.slates.editor.floor.gridHelp')}
       </p>
+      {feeds === null ? null : feeds.length === 0 && chosen === '' ? (
+        <p className="text-muted-foreground text-xs" data-note="no-deliveries">
+          {t('studio.slates.editor.floor.noDeliveries')}
+        </p>
+      ) : (
+        <SelectField
+          label={t('studio.slates.editor.floor.deliveries')}
+          value={chosen === '' ? OFF : chosen}
+          options={[
+            { value: OFF, label: t('studio.slates.editor.floor.off') },
+            ...feeds.map((feed) => ({
+              value: feed.plugin_id,
+              label: feedName(lookup, feed),
+            })),
+            // A choice the contest no longer serves stays shown, so it can
+            // be turned off.
+            ...(chosen !== '' && !feeds.some((f) => f.plugin_id === chosen)
+              ? [
+                  {
+                    value: chosen,
+                    label: t('studio.slates.editor.floor.goneDeliveries', {
+                      name: pluginName(lookup, chosen),
+                    }),
+                  },
+                ]
+              : []),
+          ]}
+          onChange={(value) =>
+            onProps({ deliveries: value === OFF ? '' : value })
+          }
+        />
+      )}
+      {chosen !== '' && !pasted && oneRoom ? (
+        <div className="grid grid-cols-2 gap-2">
+          <Field label={t('studio.slates.editor.floor.deskRow')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={props.desk_row ?? 0}
+                integer
+                min={0}
+                max={60}
+                onChange={(row) =>
+                  row !== undefined && onProps({ desk_row: row })
+                }
+              />
+            )}
+          </Field>
+          <Field label={t('studio.slates.editor.floor.deskCol')}>
+            {(id) => (
+              <NumberInput
+                id={id}
+                value={props.desk_col ?? 0}
+                integer
+                min={0}
+                max={60}
+                onChange={(col) =>
+                  col !== undefined && onProps({ desk_col: col })
+                }
+              />
+            )}
+          </Field>
+        </div>
+      ) : null}
+      {chosen !== '' ? (
+        <p className="text-muted-foreground text-xs">
+          {pasted
+            ? t('studio.slates.editor.floor.deskGrid')
+            : oneRoom
+              ? t('studio.slates.editor.floor.deskHelp')
+              : t('studio.slates.editor.floor.deskOneRoom')}
+        </p>
+      ) : null}
     </>
   );
 }
+
+/** The deliveries option that draws none: no plugin id has a space. */
+const OFF = 'off ';
 
 export function Field({
   label,
