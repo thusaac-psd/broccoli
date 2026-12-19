@@ -1184,7 +1184,7 @@
 'studio.notice.screens' = "Your screen is recorded during the contest for the broadcast and to review the contest's integrity, and your webcam is shown on the broadcast. Recordings are kept for {days} days and seen only by staff."
 'studio.notice.live' = 'Your webcam and screen are shown on the contest broadcast. They are not recorded.'
 'studio.notice.close' = 'Close the notice'
-'studio.notice.withActivity' = '{notice} The capture program also counts how much your screen changes, as one number every few seconds, to help the broadcast choose which team to show. It keeps no picture or keystroke for this.'
+'studio.notice.withActivity' = '{notice} The capture program also counts how much your screen changes, as one number every few seconds. The broadcast uses it to mark your team as working while your team is on air. It keeps no picture or keystroke for this.'
 'studio.screen.chat.source' = 'Bilibili chat'
 'studio.danmaku.title' = 'Danmaku'
 'studio.danmaku.state.waiting' = 'Waiting for the agent'

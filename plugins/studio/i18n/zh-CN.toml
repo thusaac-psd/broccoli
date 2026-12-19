@@ -1184,7 +1184,7 @@
 'studio.notice.screens' = '比赛期间将录制你的屏幕画面，用于直播和赛事公正性审查；摄像头画面会在直播中出现。录像保存 {days} 天，仅工作人员可查看。'
 'studio.notice.live' = '你的摄像头和屏幕画面会出现在比赛直播中，但不会录制。'
 'studio.notice.close' = '关闭提示'
-'studio.notice.withActivity' = '{notice}采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值，用于帮助直播挑选要展示的队伍。这项统计不保存任何画面或按键。'
+'studio.notice.withActivity' = '{notice}采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值。你的队伍出现在直播中时，直播会据此标注队伍“忙碌中”。这项统计不保存任何画面或按键。'
 'studio.screen.chat.source' = 'B站弹幕'
 'studio.danmaku.title' = '弹幕'
 'studio.danmaku.state.waiting' = '等待弹幕程序连接'

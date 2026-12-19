@@ -63,8 +63,9 @@ the screen is kept: no picture, no keystroke, no history.
   notice on each machine both say the screen's amount of change is counted.
 - It adds well under 1% of one core to capture. Check it on one lab machine
   before turning it on for a contest (see the tech check).
-- Machines read under Xorg and on Windows. A Mac sends no number, and a team
-  with no number is never marked.
+- Machines measure under Xorg on Linux. Measuring on Windows is not checked
+  yet, so leave it off for a contest whose team machines run Windows. A Mac
+  sends no number, and a team with no number is never marked.
 
 ### Media relay
 

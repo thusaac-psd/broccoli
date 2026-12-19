@@ -1802,11 +1802,11 @@ test.describe('recording', () => {
   for (const [locale, text] of [
     [
       'en',
-      'Your webcam and screen are shown on the contest broadcast. They are not recorded. The capture program also counts how much your screen changes, as one number every few seconds, to help the broadcast choose which team to show. It keeps no picture or keystroke for this.',
+      'Your webcam and screen are shown on the contest broadcast. They are not recorded. The capture program also counts how much your screen changes, as one number every few seconds. The broadcast uses it to mark your team as working while your team is on air. It keeps no picture or keystroke for this.',
     ],
     [
       'zh-CN',
-      '你的摄像头和屏幕画面会出现在比赛直播中，但不会录制。采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值，用于帮助直播挑选要展示的队伍。这项统计不保存任何画面或按键。',
+      '你的摄像头和屏幕画面会出现在比赛直播中，但不会录制。采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值。你的队伍出现在直播中时，直播会据此标注队伍“忙碌中”。这项统计不保存任何画面或按键。',
     ],
   ] as const) {
     test(`tells contestants their screen's changes are counted (${locale})`, async ({

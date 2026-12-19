@@ -43,10 +43,11 @@ pub fn text(told: Told) -> &'static str {
         Told::Measuring => {
             "Your screen and webcam are being sent to the contest's broadcast and recordings. \
              The capture program also counts how much your screen changes, as one number every \
-             few seconds, to help the broadcast choose which team to show. It keeps no picture \
-             or keystroke for this.\n\
+             few seconds. The broadcast uses it to mark your team as working while your team is \
+             on air. It keeps no picture or keystroke for this.\n\
              你的屏幕和摄像头画面正在发送给比赛直播和录像。\
-             采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值，用于帮助直播挑选要展示的队伍。\
+             采集程序还会统计屏幕画面的变化程度，每隔几秒记一个数值。\
+             你的队伍出现在直播中时，直播会据此标注队伍“忙碌中”。\
              这项统计不保存任何画面或按键。"
         }
         Told::Stopped => {
@@ -343,8 +344,10 @@ mod tests {
         let text = text(Told::Measuring);
         assert!(text.starts_with(text_first_line()));
         assert!(text.contains("how much your screen changes"));
+        assert!(text.contains("mark your team as working while your team is on air"));
         assert!(text.contains("It keeps no picture or keystroke"));
         assert!(text.contains("屏幕画面的变化程度"));
+        assert!(text.contains("直播会据此标注队伍“忙碌中”"));
         assert!(text.contains("不保存任何画面或按键"));
         assert!(notify_args(Told::Measuring).contains(&"--urgency=critical".to_string()));
     }
