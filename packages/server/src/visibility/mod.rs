@@ -724,6 +724,7 @@ mod tests {
                 default_checker_format: None,
                 practice_contest_types: Vec::new(),
                 archive: None,
+                feeds: Vec::new(),
             }),
             web: None,
             translations: HashMap::new(),

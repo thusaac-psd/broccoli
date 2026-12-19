@@ -1818,6 +1818,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/contests/{id}/feeds': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Find the plugins that serve a kind of feed for a contest
+     * @description Lists, for the contest, the feeds of `kind` that the plugins loaded on this server declare (`[[server.feeds]]`): the plugin, the route that serves the feed for this contest and the key of its name in the plugin's translations. A broadcast program finds a delivery feed this way without naming the plugin that serves it. Each route keeps its own access rule and may still refuse the reader, or answer that the contest does not use it. Read by whoever may read the contest's board: a broadcast key for the contest (the `X-Broadcast-Key` header), anyone while the contest is active and publishes its results, or a signed-in user who can read the contest. Any other reader gets 404.
+     */
+    get: operations['listContestFeeds'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/contests/{id}/me': {
     parameters: {
       query?: never;
@@ -5538,6 +5558,27 @@ export interface components {
       window_from: string;
       /** Format: date-time */
       window_to: string;
+    };
+    /** @description One feed of a contest. */
+    ContestFeed: {
+      /** @example deliveries */
+      kind: string;
+      /**
+       * @description The key, in the plugin's own translations, of the feed's name.
+       * @example balloons.feed.deliveries
+       */
+      label: string;
+      /**
+       * @description The route that serves it, for this contest, as the plugin proxy
+       *     serves the plugin's routes. It keeps its own access rule.
+       * @example /api/plugins/balloons/contests/7/deliveries
+       */
+      path: string;
+      /**
+       * @description The plugin that serves it.
+       * @example balloons
+       */
+      plugin_id: string;
     };
     /**
      * @description One contest in a contest list. The server always sends `timeline`; a
@@ -16349,6 +16390,52 @@ export interface operations {
       };
       /** @description Live updates are off (LIVE_UPDATES_OFF), or this server cannot read their stream right now (QUEUE_UNAVAILABLE); carries Retry-After */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+    };
+  };
+  listContestFeeds: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description A broadcast key for this contest */
+        'X-Broadcast-Key'?: string | null;
+      };
+      path: {
+        /** @description Contest ID */
+        id: number;
+        /** @description The kind of feed (`deliveries`). */
+        kind: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The feeds, by plugin id */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ContestFeed'][];
+        };
+      };
+      /** @description The broadcast key is malformed, unknown or revoked (BROADCAST_KEY_INVALID) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorBody'];
+        };
+      };
+      /** @description No such contest for this reader (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };

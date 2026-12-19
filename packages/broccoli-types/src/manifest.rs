@@ -216,6 +216,81 @@ pub struct ServerConfig {
     /// contest to a contest archive. Declaring it is the opt-in.
     #[serde(default)]
     pub archive: Option<ServerArchive>,
+
+    /// `[[server.feeds]]`: what this plugin serves for a contest under a kind
+    /// other plugins read without naming it ([`ServerFeed`]).
+    #[serde(default)]
+    pub feeds: Vec<ServerFeed>,
+}
+
+/// A `[[server.feeds]]` declaration: one of the plugin's own `GET` routes
+/// that names a contest, served as a feed of `kind` (`deliveries`). The host
+/// lists every loaded plugin's feeds of a kind for a contest
+/// (`listContestFeeds`), so a reader finds the plugin that serves one, and
+/// its route, without naming it. The route keeps its own access rule: the
+/// listing only tells where it is.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerFeed {
+    /// Lowercase ASCII letters, digits and dashes.
+    pub kind: String,
+    /// The path of one of the plugin's `GET` routes, as it declares it.
+    pub route: String,
+    /// The key, in the plugin's own translations, of the feed's name as a
+    /// reader shows it.
+    pub label: String,
+}
+
+impl ServerConfig {
+    /// Each feed's route checked against the plugin's routes: a declared
+    /// `GET` route that names a contest. Answers, per feed, the path
+    /// parameter that names it.
+    pub fn feed_contest_params(&self) -> Result<Vec<String>, String> {
+        let mut params = Vec::new();
+        for feed in &self.feeds {
+            let kind_ok = !feed.kind.is_empty()
+                && feed
+                    .kind
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            if !kind_ok {
+                return Err(format!(
+                    "feed kind '{}' must be lowercase letters, digits and dashes",
+                    feed.kind
+                ));
+            }
+            if feed.label.trim().is_empty() {
+                return Err(format!("feed '{}' names no label", feed.kind));
+            }
+            let route = self
+                .routes
+                .iter()
+                .find(|r| r.path == feed.route && r.method.eq_ignore_ascii_case("GET"))
+                .ok_or_else(|| {
+                    format!(
+                        "feed '{}' names {}, which is not one of the plugin's GET routes",
+                        feed.kind, feed.route
+                    )
+                })?;
+            let contest = match route.access()? {
+                RouteAccess::Spectator { contest, .. } | RouteAccess::Broadcast { contest, .. } => {
+                    contest
+                }
+                RouteAccess::SignedIn {
+                    target: RouteTarget::Contest(target),
+                    ..
+                } => target.contest,
+                RouteAccess::Public | RouteAccess::SignedIn { .. } => {
+                    return Err(format!(
+                        "feed '{}' names {}, which names no contest",
+                        feed.kind, feed.route
+                    ));
+                }
+            };
+            params.push(contest);
+        }
+        Ok(params)
+    }
 }
 
 /// `[server.archive]`. The host calls `function` once or more for each contest
@@ -2372,6 +2447,41 @@ mod tests {
         );
         assert!(shared.access().unwrap_err().contains("shared route"));
         assert!(!route("contest = \"{contest_id}\"").results_held);
+    }
+
+    #[test]
+    fn a_feed_names_one_of_the_plugins_get_routes_that_names_a_contest() {
+        let server = |feeds: &str| -> Result<Vec<String>, String> {
+            let config: ServerConfig = toml::from_str(&format!(
+                "entry = \"x.wasm\"\n\
+                 [[routes]]\nmethod = \"GET\"\npath = \"/c/{{cid}}/d\"\nhandler = \"h\"\n\
+                 access = \"spectator\"\ncontest = \"{{cid}}\"\n\
+                 [[routes]]\nmethod = \"POST\"\npath = \"/c/{{cid}}/p\"\nhandler = \"h\"\n\
+                 contest = \"{{cid}}\"\n\
+                 [[routes]]\nmethod = \"GET\"\npath = \"/plain\"\nhandler = \"h\"\n{feeds}"
+            ))
+            .map_err(|e| e.to_string())?;
+            config.feed_contest_params()
+        };
+        let feed = |kind: &str, route: &str, label: &str| {
+            format!("[[feeds]]\nkind = \"{kind}\"\nroute = \"{route}\"\nlabel = \"{label}\"\n")
+        };
+        assert_eq!(server(""), Ok(vec![]));
+        assert_eq!(
+            server(&feed("deliveries", "/c/{cid}/d", "b.feed")),
+            Ok(vec!["cid".to_string()])
+        );
+        for bad in [
+            feed("Deliveries", "/c/{cid}/d", "b.feed"),
+            feed("", "/c/{cid}/d", "b.feed"),
+            feed("deliveries", "/c/{cid}/d", " "),
+            // Not a route, not a GET route, or a route that names no contest.
+            feed("deliveries", "/c/{cid}/x", "b.feed"),
+            feed("deliveries", "/c/{cid}/p", "b.feed"),
+            feed("deliveries", "/plain", "b.feed"),
+        ] {
+            assert!(server(&bad).is_err(), "accepted: {bad}");
+        }
     }
 
     #[test]
