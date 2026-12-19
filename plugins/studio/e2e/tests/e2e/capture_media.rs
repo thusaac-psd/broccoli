@@ -265,6 +265,7 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
             },
             &capture::publish_url("rtsp://127.0.0.1:8554", &path, &token),
             None,
+            false,
         ))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -290,6 +291,64 @@ async fn a_capture_agent_sends_its_teams_feeds_and_stops_when_told() {
     let agent = run_agent(halt.clone());
     until("both feeds are up from the agent again", || async {
         feeds_of(&app, &admin, contest, user).await == ("up".into(), "up".into())
+    })
+    .await;
+
+    // Screen activity is off unless the contest turns it on: the beat
+    // carries no value and the screen's ffmpeg runs no meter.
+    let report = || {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .get_with_token(&studio(contest, "capture"), &admin)
+                .await;
+            res.body["agents"][0]["report"].clone()
+        }
+    };
+    let switch = |on: bool| {
+        let (app, admin) = (&app, admin.clone());
+        async move {
+            let res = app
+                .put_with_token(
+                    &studio(contest, "capture"),
+                    &json!({ "activity": on }),
+                    &admin,
+                )
+                .await;
+            assert_eq!(res.status, 200, "{}", res.text);
+            assert_eq!(res.body["activity"], on, "{}", res.text);
+        }
+    };
+    assert_eq!(report().await["activity"], Value::Null);
+    // On, the screen's small copy also goes through the meter; a value
+    // comes once a minute of baseline is in, which takes longer than the
+    // relay's checks wait.
+    switch(true).await;
+    let started = tokio::time::Instant::now();
+    let value = loop {
+        if let Some(value) = report().await["activity"].as_f64() {
+            break value;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(150),
+            "the beat carries the screen's activity a minute after the meter starts"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    };
+    // The test pattern moves the same every frame: it reads as its own
+    // baseline.
+    assert!((0.8..=1.2).contains(&value), "{value}");
+    for kind in ["screen", "screen-thumb"] {
+        let path = format!("c{contest}/u{user}/{kind}");
+        until(&format!("{path} is up with the meter on"), || {
+            on_relay(&path)
+        })
+        .await;
+    }
+    // Off again, the value goes with the next beat.
+    switch(false).await;
+    until("the beat carries no activity once it is off", || async {
+        report().await["activity"].is_null()
     })
     .await;
 

@@ -21,6 +21,7 @@ use tokio::process::{Child, Command};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
+use crate::activity::{self, Meter};
 use crate::devices::{Desktop, Devices, Input};
 use crate::notice::{self, Told};
 use crate::relay::{Refusal, Refused};
@@ -137,11 +138,15 @@ pub struct Orders {
     /// team is off air, since the feed blips.
     #[serde(default)]
     pub respawn: Vec<String>,
+    /// Whether the contest measures screen activity: the screen's small
+    /// copy also goes through the meter, and the beat carries its value.
+    #[serde(default)]
+    pub activity: bool,
     pub beat_secs: u32,
 }
 
 /// What the agent reports with each beat.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Report {
     pub cameras: Vec<String>,
     pub screen: bool,
@@ -158,6 +163,11 @@ pub struct Report {
     /// The feeds, `cam` or `screen`, whose lost small copy it gave up
     /// bringing back.
     pub copy_lost: Vec<String>,
+    /// How much the screen changes against its own last 10 minutes, from 0
+    /// to [`activity::CLAMP`]: none while the contest does not measure it,
+    /// the screen or its small copy is not sent, the first minute fills
+    /// the baseline, or steady motion such as a video is held.
+    pub activity: Option<f64>,
 }
 
 /// The two feeds a machine sends.
@@ -356,7 +366,17 @@ pub fn ffmpeg_problem(path: &Path) -> Option<String> {
 /// little delay, on one thread. With a `thumb`, the same capture is also
 /// encoded small and sent to its own address; that copy failing never stops
 /// the feed itself.
-pub fn output_args(encode: &Encode, url: &str, thumb: Option<(&Encode, &str)>) -> Vec<String> {
+/// The arguments that encode and publish a capture to `url`, with its small
+/// copy to `thumb`'s path if any. With `meter`, the small copy also goes
+/// through the activity meter ([`activity::METER_FILTER`]), which prints one
+/// line a frame on standard output; without it the graph has no meter at
+/// all. The meter needs the small copy, so with no `thumb` it is not run.
+pub fn output_args(
+    encode: &Encode,
+    url: &str,
+    thumb: Option<(&Encode, &str)>,
+    meter: bool,
+) -> Vec<String> {
     let common = [
         "-an",
         "-c:v",
@@ -384,11 +404,20 @@ pub fn output_args(encode: &Encode, url: &str, thumb: Option<(&Encode, &str)>) -
     };
     let mut args = vec![
         "-filter_complex".to_string(),
-        format!(
-            "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{}[small]",
-            filter(encode),
-            filter(small)
-        ),
+        if meter {
+            format!(
+                "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{},split=2[small][m];[m]{}",
+                filter(encode),
+                filter(small),
+                activity::METER_FILTER
+            )
+        } else {
+            format!(
+                "[0:v]split=2[feed][thumb];[feed]{}[main];[thumb]{}[small]",
+                filter(encode),
+                filter(small)
+            )
+        },
         "-map".to_string(),
         "[main]".to_string(),
         "-map".to_string(),
@@ -485,6 +514,8 @@ struct Want {
     path: String,
     /// The small copy for the feed wall: how it is encoded and its path.
     thumb: Option<(Encode, String)>,
+    /// The small copy also goes through the activity meter.
+    meter: bool,
 }
 
 /// One feed and the ffmpeg that sends it.
@@ -502,6 +533,8 @@ struct Feed {
     retry_at: Instant,
     error: Arc<Mutex<Option<String>>>,
     copy: CopyRetry,
+    /// The screen's activity meter while the feed measures it.
+    meter: Arc<Mutex<Meter>>,
 }
 
 impl Feed {
@@ -519,11 +552,21 @@ impl Feed {
             retry_at: now,
             error: Arc::new(Mutex::new(None)),
             copy: CopyRetry::default(),
+            meter: Arc::new(Mutex::new(Meter::default())),
         }
     }
 
     fn running(&self) -> bool {
         self.child.is_some()
+    }
+
+    /// The activity value to report: only while the feed runs and measures.
+    fn activity(&self) -> Option<f64> {
+        if !self.running() || !self.want.as_ref().is_some_and(|want| want.meter) {
+            return None;
+        }
+        let value = self.meter.lock().ok()?.value()?;
+        Some((value * 100.0).round() / 100.0)
     }
 
     fn last_error(&self) -> Option<String> {
@@ -549,6 +592,7 @@ fn spawn(
     want: &Want,
     token: &str,
     error: Arc<Mutex<Option<String>>>,
+    meter: Arc<Mutex<Meter>>,
 ) -> anyhow::Result<Child> {
     let url = publish_url(&want.base, &want.path, token);
     let thumb = want
@@ -563,16 +607,34 @@ fn spawn(
             &want.encode,
             &url,
             thumb.as_ref().map(|(encode, url)| (*encode, url.as_str())),
+            want.meter,
         ))
         .envs(want.input.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(if want.meter {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     low_priority(&mut command);
     let mut child = command
         .spawn()
         .with_context(|| format!("starting {}", ffmpeg.display()))?;
+    if let Some(stdout) = child.stdout.take() {
+        if let Ok(mut meter) = meter.lock() {
+            meter.restarted();
+        }
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Ok(mut meter) = meter.lock() {
+                    meter.line(&line);
+                }
+            }
+        });
+    }
     if let Some(stderr) = child.stderr.take() {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
@@ -744,6 +806,7 @@ pub async fn run(
                     .filter(|feed| feed.copy.gave_up)
                     .map(|feed| feed.kind.key().to_owned())
                     .collect(),
+                activity: feeds[1].activity(),
             };
             next_beat = now + beat_every;
             match beat(&client, &beat_url, &report).await {
@@ -782,24 +845,34 @@ pub async fn run(
                                 .thumb
                                 .zip(orders.cam_thumb_path.clone())
                                 .filter(|_| options.tee),
+                            meter: false,
                         });
                     let screen_want = publish
                         .as_ref()
                         .zip(orders.screen_path.clone())
                         .zip(screen.ok())
-                        .map(|(((base, _), path), input)| Want {
-                            input,
-                            encode: orders.screen,
-                            base: base.clone(),
-                            path,
-                            thumb: orders
+                        .map(|(((base, _), path), input)| {
+                            let thumb = orders
                                 .thumb
                                 .zip(orders.screen_thumb_path.clone())
-                                .filter(|_| options.tee),
+                                .filter(|_| options.tee);
+                            Want {
+                                input,
+                                encode: orders.screen,
+                                base: base.clone(),
+                                path,
+                                meter: orders.activity && thumb.is_some(),
+                                thumb,
+                            }
                         });
                     for (feed, want) in feeds.iter_mut().zip([cam_want, screen_want]) {
                         if feed.want != want {
                             feed.stop().await;
+                            // A meter turned off keeps nothing of what it
+                            // measured.
+                            if !want.as_ref().is_some_and(|want| want.meter) {
+                                feed.meter = Arc::new(Mutex::new(Meter::default()));
+                            }
                             feed.want = want;
                             feed.stops = 0;
                             feed.set_error(None);
@@ -865,7 +938,13 @@ pub async fn run(
             let (Some(want), Some(token)) = (&feed.want, &token) else {
                 continue;
             };
-            match spawn(&options.ffmpeg, want, token, feed.error.clone()) {
+            match spawn(
+                &options.ffmpeg,
+                want,
+                token,
+                feed.error.clone(),
+                feed.meter.clone(),
+            ) {
                 Ok(child) => {
                     info!(
                         feed = feed.kind.name(),
@@ -963,7 +1042,13 @@ mod tests {
 
     #[test]
     fn a_feed_is_low_delay_h264_on_one_thread_over_rtsp() {
-        let args = output_args(&WEBCAM, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam", None).join(" ");
+        let args = output_args(
+            &WEBCAM,
+            "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam",
+            None,
+            false,
+        )
+        .join(" ");
         for part in [
             "scale=1280:720:force_original_aspect_ratio=decrease",
             "fps=30",
@@ -993,6 +1078,7 @@ mod tests {
             &WEBCAM,
             "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam",
             Some((&small, "rtsp://agent:t@10.0.0.5:8554/c1/u2/cam-thumb")),
+            false,
         );
         let joined = args.join(" ");
         for part in [
@@ -1016,6 +1102,47 @@ mod tests {
                  rtsp://agent:t@10.0.0.5:8554/c1/u2/cam-thumb"
                     .to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn the_meter_rides_on_the_small_copy_and_is_absent_when_off() {
+        let small = Encode {
+            width: 320,
+            height: 180,
+            fps: 2,
+            kbps: 60,
+            keyframe_secs: 1,
+        };
+        let thumb = Some((&small, "rtsp://agent:t@10.0.0.5:8554/c1/u2/screen-thumb"));
+        let url = "rtsp://agent:t@10.0.0.5:8554/c1/u2/screen";
+        let off = output_args(&WEBCAM, url, thumb, false);
+        let on = output_args(&WEBCAM, url, thumb, true);
+        assert_eq!(
+            off[1],
+            "[0:v]split=2[feed][thumb];\
+             [feed]fps=30,scale=1280:720:force_original_aspect_ratio=decrease,\
+             pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p[main];\
+             [thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,\
+             pad=320:180:(ow-iw)/2:(oh-ih)/2,format=yuv420p[small]",
+            "off, the graph is the one shipped without a meter"
+        );
+        assert!(!off.join(" ").contains("signalstats"));
+        assert_eq!(
+            on[1],
+            "[0:v]split=2[feed][thumb];\
+             [feed]fps=30,scale=1280:720:force_original_aspect_ratio=decrease,\
+             pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p[main];\
+             [thumb]fps=2,scale=320:180:force_original_aspect_ratio=decrease,\
+             pad=320:180:(ow-iw)/2:(oh-ih)/2,format=yuv420p,split=2[small][m];\
+             [m]extractplanes=y,tblend=all_mode=difference,signalstats,\
+             metadata=print:key=lavfi.signalstats.YAVG:file=pipe\\\\:1:direct=1,nullsink"
+        );
+        assert_eq!(off[2..], on[2..], "the rest is the same");
+        assert_eq!(
+            output_args(&WEBCAM, url, None, true),
+            output_args(&WEBCAM, url, None, false),
+            "no small copy, no meter"
         );
     }
 
