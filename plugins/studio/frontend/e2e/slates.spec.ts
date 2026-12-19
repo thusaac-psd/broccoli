@@ -966,8 +966,14 @@ test.describe('slate editor layout', () => {
     await expect(choice).toHaveText('Off');
     await choice.click();
     await page.getByRole('option', { name: 'Balloons' }).click();
+    // The closing list hands focus back to its field once it has gone; a
+    // number typed before then would lose focus mid-edit.
+    await expect(choice).toBeFocused();
+    // A number field takes its value on Enter or on leaving it.
     await inspector.getByLabel('Desk row').fill('1');
+    await inspector.getByLabel('Desk row').press('Enter');
     await inspector.getByLabel('Desk column').fill('1');
+    await inspector.getByLabel('Desk column').press('Enter');
     const canvas = page.getByTestId('slate-canvas');
     await expect(canvas.locator('.bc-floor .desk')).toHaveText('Desk');
     // The desk takes the first cell; Hall B's 96 teams all keep a seat.
