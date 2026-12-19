@@ -19,6 +19,18 @@ export async function serveRelay(
     'Access-Control-Expose-Headers': 'Location',
   };
   await page.route(`${relay}/**`, async (route, request) => {
+    if (request.method() === 'DELETE') {
+      // The session's peer goes with it.
+      const session = new URL(request.url()).pathname;
+      await page
+        .evaluate((id) => {
+          const relay = (window as RelayWindow).__fakeRelay;
+          relay?.peers.get(id)?.close();
+          relay?.peers.delete(id);
+        }, session)
+        .catch(() => {});
+      return route.fulfill({ status: 204, headers: cors });
+    }
     if (request.method() !== 'POST') {
       return route.fulfill({ status: 204, headers: cors });
     }
@@ -31,39 +43,63 @@ export async function serveRelay(
     if (offers.length <= refuse) {
       return route.fulfill({ status: 503, headers: cors });
     }
-    const answer = await page.evaluate(async (offer) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 320;
-      canvas.height = 180;
-      const paint = canvas.getContext('2d')!;
-      let hue = 0;
-      setInterval(() => {
-        hue = (hue + 7) % 360;
-        paint.fillStyle = `hsl(${hue} 70% 50%)`;
-        paint.fillRect(0, 0, 320, 180);
-      }, 40);
-      const stream = canvas.captureStream(25);
-      const peer = new RTCPeerConnection();
-      for (const track of stream.getTracks()) peer.addTrack(track, stream);
-      await peer.setRemoteDescription({ type: 'offer', sdp: offer });
-      await peer.setLocalDescription(await peer.createAnswer());
-      await new Promise<void>((done) => {
-        if (peer.iceGatheringState === 'complete') return done();
-        peer.onicegatheringstatechange = () => {
-          if (peer.iceGatheringState === 'complete') done();
-        };
-      });
-      return peer.localDescription!.sdp;
-    }, request.postData() ?? '');
+    const session = `/session/${offers.length}`;
+    const answer = await page.evaluate(
+      async ({ offer, session }) => {
+        // One painted canvas feeds every answer: a page clock the checks
+        // install runs each timer as its own task, so a painter per offer
+        // would leave the clock further behind with every tile that plays.
+        const host = window as RelayWindow;
+        if (!host.__fakeRelay) {
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 180;
+          const paint = canvas.getContext('2d')!;
+          let hue = 0;
+          setInterval(() => {
+            hue = (hue + 7) % 360;
+            paint.fillStyle = `hsl(${hue} 70% 50%)`;
+            paint.fillRect(0, 0, 320, 180);
+          }, 40);
+          host.__fakeRelay = {
+            stream: canvas.captureStream(25),
+            peers: new Map(),
+          };
+        }
+        const { stream, peers } = host.__fakeRelay;
+        const peer = new RTCPeerConnection();
+        peers.set(session, peer);
+        for (const track of stream.getTracks()) peer.addTrack(track, stream);
+        await peer.setRemoteDescription({ type: 'offer', sdp: offer });
+        await peer.setLocalDescription(await peer.createAnswer());
+        await new Promise<void>((done) => {
+          if (peer.iceGatheringState === 'complete') return done();
+          peer.onicegatheringstatechange = () => {
+            if (peer.iceGatheringState === 'complete') done();
+          };
+        });
+        return peer.localDescription!.sdp;
+      },
+      { offer: request.postData() ?? '', session },
+    );
     return route.fulfill({
       status: 201,
       headers: {
         ...cors,
         'Content-Type': 'application/sdp',
-        Location: `/session/${offers.length}`,
+        Location: session,
       },
       body: answer,
     });
   });
   return offers;
 }
+
+/** The page's fake relay: the one stream it sends, and each session's
+    peer. */
+type RelayWindow = Window & {
+  __fakeRelay?: {
+    stream: MediaStream;
+    peers: Map<string, RTCPeerConnection>;
+  };
+};

@@ -1824,8 +1824,25 @@ test.describe('feed wall', () => {
     const live = await playing.count();
     expect(live).toBeGreaterThan(0);
     expect(live).toBeLessThan(48);
-    // Screen and webcam copies, never a full feed.
-    await expect.poll(() => offers().length).toBeGreaterThanOrEqual(live * 2);
+    // Every tile playing asks for its screen and webcam copies, never a full
+    // feed. Which tiles play is read again each time: on a loaded machine
+    // the console's own stutter guard may lower the cap meanwhile.
+    await expect
+      .poll(async () => {
+        const teams = await playing.evaluateAll((tiles) =>
+          tiles.map((tile) => (tile as HTMLElement).dataset.team),
+        );
+        const asked = new Set(offers().map((offer) => offer.path));
+        return (
+          teams.length > 0 &&
+          teams.every(
+            (team) =>
+              asked.has(`/c1/u${team}/screen-thumb/whep`) &&
+              asked.has(`/c1/u${team}/cam-thumb/whep`),
+          )
+        );
+      })
+      .toBe(true);
     const paths = offers().map((offer) => offer.path);
     expect(
       paths.every((path) => /\/c1\/u\d+\/(screen|cam)-thumb\/whep$/.test(path)),
