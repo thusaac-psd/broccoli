@@ -11,7 +11,7 @@ import {
 
 import { BOARD_ROWS, boardCell, boardColumns } from '../cells.ts';
 import type { BoardCell, BoardFeed, BoardRow } from '../feed/types.ts';
-import { figuresOf, isScored, placeOf } from '../standing.ts';
+import { figuresOf, isScored, standingOf } from '../standing.ts';
 import {
   FLIGHT_EASING,
   flightMs,
@@ -448,8 +448,10 @@ export function Board({ board, page, around, armed = null }: BoardProps) {
           0,
           Math.min(board.rows.length - 1, Math.round(y / ROW_PX)),
         );
-        const row = board.rows[place];
-        const text = String((row && placeOf(row)) ?? place + 1);
+        // The number the row it passes shows; past a row that shows none,
+        // the count holds.
+        const shown = board.rows[place] && standingOf(board.rows[place]);
+        const text = shown ? String(shown.place) : passing;
         if (text !== passing) {
           passing = text;
           rankEl.dataset.passing = text;
@@ -608,6 +610,7 @@ const Line = memo(function Line({
     [bind, id],
   );
   const figures = figuresOf(row);
+  const standing = standingOf(row);
   return (
     <div
       ref={ref}
@@ -620,7 +623,9 @@ const Line = memo(function Line({
       style={{ gridTemplateColumns: columns, transform: at(place) }}
       aria-hidden={offView || undefined}
     >
-      <div className="rank">{placeOf(row) ?? ''}</div>
+      <div className={standing && !standing.final ? 'rank so-far' : 'rank'}>
+        {standing?.place ?? ''}
+      </div>
       <div className="team">{row.display_name}</div>
       {scored ? (
         <div className="num">{figures.score ?? ''}</div>

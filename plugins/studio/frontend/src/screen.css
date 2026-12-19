@@ -241,6 +241,13 @@
   text-align: center;
   font-size: var(--bc-size-m);
   font-weight: var(--bc-weight-strong);
+  transition: color var(--bc-base) var(--bc-ease);
+}
+/* Where a row stands before its place is final: the row order already
+   shows it, so it is muted, and firms up when the place is announced. */
+.bc-screen .board .rank.so-far {
+  color: var(--bc-paper-3);
+  font-weight: var(--bc-weight);
 }
 .bc-screen .board .team {
   padding-left: var(--bc-2);

@@ -148,6 +148,11 @@ export interface BoardRow {
   score?: number;
   disqualified?: boolean;
   cells: BoardCell[];
+  /**
+   * Where the row stands as revealed so far, while its `rank` is not final:
+   * a ceremony's rows carry it. A live board's rows never do.
+   */
+  position?: number;
 }
 
 export interface BoardFeed {

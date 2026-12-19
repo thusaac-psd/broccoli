@@ -2096,8 +2096,9 @@ fn handle_ceremony(host: &Host, req: &PluginHttpRequest) -> Result<PluginHttpRes
                 .rows
                 .into_iter()
                 // A place in the ceremony's shape is a final one, which no
-                // row has before it starts.
+                // row has before it starts; where it stands is its position.
                 .map(|row| CeremonyRow {
+                    position: row.rank,
                     row: BoardRow { rank: None, ..row },
                     award: None,
                 })
