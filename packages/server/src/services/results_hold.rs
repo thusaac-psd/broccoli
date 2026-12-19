@@ -49,14 +49,32 @@ pub const ANSWER_WITHIN: Duration = Duration::from_millis(200);
 /// A contest's rule as this replica read it, and when: `None` for a miss.
 type Kept = (Instant, Option<ResultsHold>);
 
-/// Each contest's rule as this replica last read it. Cheap to clone; clones
-/// share entries.
-#[derive(Clone, Default)]
-pub struct HoldRules(Arc<Mutex<HashMap<i32, Kept>>>);
+/// Each contest's rule as this replica last read it, and how long a request
+/// waits for one. Cheap to clone; clones share entries.
+#[derive(Clone)]
+pub struct HoldRules {
+    kept: Arc<Mutex<HashMap<i32, Kept>>>,
+    answer_within: Duration,
+}
+
+impl Default for HoldRules {
+    fn default() -> Self {
+        Self::answering_within(ANSWER_WITHIN)
+    }
+}
 
 impl HoldRules {
+    /// Rules asked for within `answer_within` in place of [`ANSWER_WITHIN`]:
+    /// for a test that checks what a contest type answers, not how fast.
+    pub fn answering_within(answer_within: Duration) -> Self {
+        Self {
+            kept: Arc::default(),
+            answer_within,
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<i32, Kept>> {
-        self.0
+        self.kept
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -154,16 +172,18 @@ fn querier(state: &AppState, contest_type: &str) -> Option<(String, String)> {
     Some((plugin_id, function))
 }
 
-/// Ask the contest type for `contest_id`'s rule, within [`ANSWER_WITHIN`].
+/// Ask the contest type for `contest_id`'s rule, within the wait
+/// [`HoldRules`] carries: [`ANSWER_WITHIN`] outside tests.
 async fn ask(state: &AppState, contest_id: i32, contest_type: &str) -> Option<ResultsHold> {
     let (plugin_id, function) = querier(state, contest_type)?;
     let input = serde_json::to_vec(&ResultsHoldQuery { contest_id }).ok()?;
-    let deadline = (Instant::now() + ANSWER_WITHIN).min(crate::request_deadline());
+    let answer_within = state.hold_rules.answer_within;
+    let deadline = (Instant::now() + answer_within).min(crate::request_deadline());
     let options = crate::request_call(plugin_core::admission::CallKind::Request, deadline);
     let call = state
         .plugins
         .call_raw(&plugin_id, &function, input, options);
-    match tokio::time::timeout(ANSWER_WITHIN, call).await {
+    match tokio::time::timeout(answer_within, call).await {
         Ok(Ok(bytes)) => match serde_json::from_slice::<ResultsHold>(&bytes) {
             Ok(rule) => Some(rule),
             Err(error) => {
