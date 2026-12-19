@@ -1861,28 +1861,80 @@ test.describe('feed wall', () => {
     await expect(
       wall(page).locator('li[data-state="live"]').first(),
     ).toBeVisible();
-    // Down to the middle and on to the end within a few frames.
-    const passed = await wall(page)
-      .locator('ul')
-      .evaluate(async (list) => {
-        const frames = () =>
-          new Promise((done) =>
-            requestAnimationFrame(() => requestAnimationFrame(done)),
-          );
-        list.scrollTop = list.scrollHeight / 2;
-        await frames();
+    // The page's timers hold while the list scrolls, so the wall's settle
+    // wait cannot lapse between the two scrolls however slow the machine.
+    await page.clock.pauseAt(NOW + 1_000);
+    // Each scroll is waited out by the intersection answer the wall reads
+    // too, and every tile that turns live meanwhile is noted.
+    const list = wall(page).locator('ul');
+    const scroll = (to: 'middle' | 'end') =>
+      list.evaluate(async (list, to) => {
+        type Watch = {
+          next: () => Promise<void>;
+          wentLive: Set<string>;
+          stop: () => void;
+        };
+        const host = window as unknown as { wallWatch?: Watch };
+        if (!host.wallWatch) {
+          let answered = () => {};
+          const watcher = new IntersectionObserver(() => answered(), {
+            root: list,
+          });
+          const wentLive = new Set<string>();
+          const states = new MutationObserver((changes) => {
+            for (const change of changes) {
+              const tile = change.target as HTMLElement;
+              if (tile.dataset.state === 'live' && tile.dataset.team)
+                wentLive.add(tile.dataset.team);
+            }
+          });
+          states.observe(list, {
+            subtree: true,
+            attributeFilter: ['data-state'],
+          });
+          const first = new Promise<void>((done) => {
+            answered = done;
+          });
+          for (const tile of Array.from(list.querySelectorAll('[data-team]')))
+            watcher.observe(tile);
+          await first;
+          host.wallWatch = {
+            next: () =>
+              new Promise<void>((done) => {
+                answered = done;
+              }),
+            wentLive,
+            stop: () => {
+              watcher.disconnect();
+              states.disconnect();
+            },
+          };
+        }
+        const watch = host.wallWatch;
+        const answer = watch.next();
+        list.scrollTop =
+          to === 'middle' ? list.scrollHeight / 2 : list.scrollHeight;
+        await answer;
         const box = list.getBoundingClientRect();
-        const teams = Array.from(
+        const onScreen = Array.from(
           list.querySelectorAll<HTMLElement>('[data-team]'),
         )
           .filter((tile) => {
             const at = tile.getBoundingClientRect();
             return at.bottom > box.top && at.top < box.bottom;
           })
-          .map((tile) => tile.dataset.team);
-        list.scrollTop = list.scrollHeight;
-        return teams;
-      });
+          .map((tile) => tile.dataset.team!);
+        if (to === 'end') watch.stop();
+        return { onScreen, wentLive: [...watch.wentLive] };
+      }, to);
+    const { onScreen: passed } = await scroll('middle');
+    // Animation frames run while the timers hold, so the wall renders what
+    // the middle scroll left it.
+    await page.clock.runFor(100);
+    const { wentLive } = await scroll('end');
+    expect(wentLive.filter((team) => passed.includes(team))).toEqual([]);
+    await page.clock.runFor(1_000);
+    await page.clock.resume();
     expect(passed.length).toBeGreaterThan(0);
     await expect(tile(page, 1199)).toHaveAttribute('data-state', 'live');
     await expect
